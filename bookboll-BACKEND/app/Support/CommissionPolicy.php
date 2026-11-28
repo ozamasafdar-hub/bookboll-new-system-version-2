@@ -38,7 +38,7 @@ class CommissionPolicy
      */
     public static function standardRatePct(?Listing $listing): float
     {
-        return (float) app(BookingWalletService::class)->courtCommissionPct($listing);
+        return self::effectiveRatePct($listing, self::CHANNEL_MARKETPLACE);
     }
 
     /** The business that owns a listing, or null when it cannot be resolved. */
@@ -62,16 +62,35 @@ class CommissionPolicy
      */
     public static function effectiveRatePct(?Listing $listing, string $channel, ?Business $business = null): float
     {
-        $standard = self::standardRatePct($listing);
+        return self::resolve($listing, $channel, $business)['rate'];
+    }
 
-        if ($channel !== self::CHANNEL_SITE) {
-            return $standard;
+    /** The same resolution is used by checkout and authenticated fee previews. */
+    public static function resolve(?Listing $listing, string $channel, ?Business $business = null): array
+    {
+        $site = $channel === self::CHANNEL_SITE;
+        $field = $site ? 'website_commission_rate' : 'commission_rate';
+        if ($listing?->$field !== null && $listing?->$field !== '') {
+            return ['rate' => (float) $listing->$field, 'source' => 'listing'];
         }
-
-        return app(MarketSettings::class)->websiteRate(
-            app(BookingWalletService::class)->countryIdForVenue($listing?->venue),
-            $listing?->venue?->city_id
+        $business ??= self::businessFor($listing);
+        $field = $site ? 'website_commission_rate' : 'marketplace_commission_rate';
+        if ($business?->$field !== null && $business?->$field !== '') {
+            return ['rate' => (float) $business->$field, 'source' => 'business'];
+        }
+        $venue = $listing?->venue;
+        $config = app(MarketSettings::class)->config(
+            app(BookingWalletService::class)->countryIdForVenue($venue),
+            $venue?->city_id ? \Nnjeim\World\Models\City::find($venue->city_id) : null
         );
+        $key = $site ? 'site' : 'facility';
+        return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
+    }
+
+    public static function fixedDeposit(?Listing $listing): float
+    {
+        $options = $listing?->payment_options ?? [];
+        return max(0, (float) ($options['deposit']['amount'] ?? $options['deposit_amount'] ?? 0));
     }
 
     /**
@@ -127,6 +146,11 @@ class CommissionPolicy
         $effective = self::effectiveRatePct($listing, $channel, $business);
 
         $split = Money::split(max(0, $totalMinor), $effective);
+        $fixed = $channel !== self::CHANNEL_SITE && $method === 'deposit' && self::fixedDeposit($listing) > 0;
+        if ($fixed) {
+            $split['fee'] = min(max(0, $totalMinor), Money::toMinor(self::fixedDeposit($listing), $currency));
+            $split['remainder'] = max(0, $totalMinor) - $split['fee'];
+        }
 
         // Deposit: the customer pays Bookboll's fee online now and the rest to
         // the merchant on arrival. Full online: the customer pays everything
@@ -138,6 +162,8 @@ class CommissionPolicy
             'channel'               => $channel,
             'standard_rate_pct'     => $standard,
             'effective_rate_pct'    => $effective,
+            'rate_source'           => $fixed ? 'listing' : self::resolve($listing, $channel, $business)['source'],
+            'fee_type'              => $fixed ? 'fixed_deposit' : 'percentage',
             'plan_eligible'         => $eligible,
             'currency'              => strtoupper($currency),
             'total_minor'           => max(0, $totalMinor),

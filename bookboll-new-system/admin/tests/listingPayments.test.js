@@ -36,9 +36,9 @@ const saveNode = ast.find(node => node.type === 'FunctionDeclaration' && node.id
 test('listing save payload retires own-site cash and uses the shared website fee with or without payouts', () => {
   const body = saveNode.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
   const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
-  const payload = new Function('pay','payExample','onlineAllowed','depPct','return '+script.slice(payment.start,payment.end))
+  const payload = new Function('pay','payExample','onlineAllowed','depPct','isSuperAdmin','return '+script.slice(payment.start,payment.end))
   for (const connected of [false,true]) {
-    const result = payload(ref({deposit_enabled:true,site_deposit_enabled:true,site_deposit_percentage:99,site_cash_enabled:true,site_online_enabled:true}),ref(paymentExample(100,15)),ref(connected),15)
+    const result = payload(ref({deposit_enabled:true,site_deposit_enabled:true,site_deposit_percentage:99,site_cash_enabled:true,site_online_enabled:true}),ref(paymentExample(100,15)),ref(connected),15,ref(false))
     assert.equal(result.site_cash_enabled,false)
     assert.equal(result.site_deposit_percentage,10)
     assert.equal(result.deposit_percentage,15)
@@ -193,4 +193,13 @@ test('changing venue starts its payout check immediately, even while hours are l
   assert.deepEqual(checked,[22])
   resolveHours()
   await changing
+})
+
+test('fixed marketplace deposit survives preview without altering online or website percentage splits', () => {
+ const ex=paymentExample(350,15,{site:10},100)
+ assert.equal(ex.marketplaceDeposit,100); assert.equal(ex.marketplaceArrival,250)
+ assert.equal(ex.fee,52.5); assert.equal(ex.share,297.5)
+ assert.equal(ex.siteDep,35); assert.equal(ex.siteRest,315)
+ assert.equal(paymentExample(50,15,{site:10},100).marketplaceDeposit,50)
+ assert.equal(paymentExample(350,15,{site:10},0).marketplaceDeposit,52.5)
 })

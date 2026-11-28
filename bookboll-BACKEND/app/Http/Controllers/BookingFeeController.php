@@ -58,6 +58,15 @@ class BookingFeeController extends Controller
         ]);
     }
 
+    private function venueRates(Venue $venue): array
+    {
+        $listing = (new \App\Models\Listing())->setRelation('venue', $venue);
+        $marketplace = \App\Support\CommissionPolicy::resolve($listing, 'marketplace');
+        $website = \App\Support\CommissionPolicy::resolve($listing, 'site');
+        return ['rates' => ['facility' => $marketplace['rate'], 'site' => $website['rate']],
+            'sources' => ['facility' => $marketplace['source'], 'site' => $website['source']]];
+    }
+
     public function provider(Request $request)
     {
         $user = $request->user();
@@ -70,7 +79,7 @@ class BookingFeeController extends Controller
             $venues = $query->with(['country', 'city'])->orderBy('name')->get()->map(fn ($venue) => [
                 'id' => $venue->id, 'name' => $venue->name,
                 'location' => implode(', ', array_filter([$venue->city?->name, $venue->country?->name])),
-                ...$this->rates($venue->country_id, $venue->city),
+                ...$this->venueRates($venue),
             ])->values()->all();
         }
         return sendSuccess('Your booking fees', ['base' => $base, 'venues' => $venues]);

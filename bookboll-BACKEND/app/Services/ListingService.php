@@ -83,6 +83,7 @@ class ListingService
     public function create($request)
     {
         $formData = $this->parseAndValidateRequest($request);
+        $formData = \App\Support\ListingFeeControl::prepare($request, $formData, null, 'payment_options');
 
         try {
             DB::beginTransaction();
@@ -143,12 +144,14 @@ class ListingService
         $listing = $this->listingModel->findOrFail($id);
 
         $formData = $this->parseAndValidateRequest($request, true);
+        $formData = \App\Support\ListingFeeControl::prepare($request, $formData, $listing, 'payment_options');
 
         try {
 
             DB::beginTransaction();
 
             $listingUpdateData = $this->extractListingData($formData);
+            if (!array_key_exists('payment_options', $formData)) unset($listingUpdateData['payment_options']);
 
             if ($request->hasFile('images')) {
                 $this->deleteListingAssets($listing);
@@ -579,6 +582,10 @@ class ListingService
             'max_multiple_bookings'   => $data['max_multiple_bookings'] ?? null,
             'allow_multiple_bookings' => $data['allow_multiple_bookings'] ? 1 : 0,
         ];
+
+        foreach (['commission_rate', 'website_commission_rate'] as $feeField) {
+            if (array_key_exists($feeField, $data)) $listingData[$feeField] = $data[$feeField];
+        }
 
         // Only touch visibility when the caller actually sent it, so a partial
         // update can never silently re-expose a hidden listing.

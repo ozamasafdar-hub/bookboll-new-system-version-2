@@ -517,6 +517,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('users/{id}/security', [\App\Http\Controllers\Admin\AccountManagementController::class, 'account']);
             Route::post('users/{id}/security', [\App\Http\Controllers\Admin\AccountManagementController::class, 'security'])->middleware('throttle:10,1');
             Route::get('businesses/{id}/plan-management', [\App\Http\Controllers\Admin\AccountManagementController::class, 'plan']);
+            Route::get('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'show']);
+            Route::put('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'update']);
             Route::put('businesses/{id}/plan-management', [\App\Http\Controllers\Admin\AccountManagementController::class, 'updatePlan']);
             Route::apiResource('users', UserController::class);
             Route::get('businesses', [BusinessController::class, 'adminIndex'])->name('businesses.index');

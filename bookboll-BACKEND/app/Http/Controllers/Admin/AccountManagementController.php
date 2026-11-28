@@ -77,8 +77,11 @@ class AccountManagementController extends Controller
         return sendSuccess('Business plan', [
             'plan' => $business->plan ?: 'free',
             'override' => $business->plan_override,
+            'expires_on' => $business->plan_override_expires_on?->toDateString(),
+            'timezone' => config('app.timezone'),
+            'today' => now()->toDateString(),
             'billing_conflict' => $this->billingConflict($business),
-            'history' => AccountAdministration::history('business', $id),
+            'history' => AccountAdministration::history('business', $id)->whereIn('action', ['business.plan_changed', 'business.plan_expired'])->values(),
         ]);
     }
 
@@ -91,21 +94,26 @@ class AccountManagementController extends Controller
     public function updatePlan(Request $request, int $id)
     {
         $this->authorizeActor($request);
-        $data = $request->validate(['plan' => 'required|in:premium,free,billing', 'reason' => 'required|string|min:5|max:500', 'expected_plan' => 'required|in:premium,free', 'expected_override' => 'present|nullable|in:premium,free']);
+        $data = $request->validate(['plan' => 'required|in:premium,free,billing', 'reason' => 'required|string|min:5|max:500', 'expected_plan' => 'required|in:premium,free', 'expected_override' => 'present|nullable|in:premium,free',
+            'expires_on' => 'nullable|date_format:Y-m-d|after_or_equal:today',
+            'expected_expires_on' => 'nullable|date_format:Y-m-d']);
+        abort_if(!empty($data['expires_on']) && $data['plan'] !== 'premium', 422, 'An expiry date applies only to complimentary Premium.');
         return DB::transaction(function () use ($request, $id, $data) {
             $business = Business::whereKey($id)->lockForUpdate()->firstOrFail();
             abort_if(($business->plan ?: 'free') !== $data['expected_plan'] || $business->plan_override !== $data['expected_override'], 409, 'The plan changed. Refresh this review before saving.');
+            abort_if($business->plan_override_expires_on?->toDateString() !== ($data['expected_expires_on'] ?? null), 409, 'The expiry date changed. Refresh before saving.');
             abort_if($data['plan'] !== 'billing' && $this->billingConflict($business), 409, 'This business has a Stripe subscription or unfinished checkout. Resolve its billing first; a complimentary plan must not leave it being charged.');
-            $before = ['plan' => $business->plan, 'override' => $business->plan_override];
+            $before = ['plan' => $business->plan, 'override' => $business->plan_override, 'expires_on' => $business->plan_override_expires_on?->toDateString()];
             $override = $data['plan'] === 'billing' ? null : $data['plan'];
             $plan = $override ?? ($business->currentSubscription()->first()?->isEntitling() ? 'premium' : 'free');
             $business->forceFill([
                 'plan' => $plan, 'plan_override' => $override,
+                'plan_override_expires_on' => $override === 'premium' ? ($data['expires_on'] ?? null) : null,
                 'plan_override_by' => $request->user()->id, 'plan_override_at' => now(),
                 'premium_since' => $plan === 'premium' ? ($business->premium_since ?: now()) : null,
                 'brand_whitelabel' => $plan === 'free' ? false : $business->brand_whitelabel,
             ])->save();
-            AccountAdministration::audit($request, 'business.plan_changed', 'business', $id, ['before' => $before, 'after' => ['plan' => $plan, 'override' => $override], 'reason' => $data['reason']]);
+            AccountAdministration::audit($request, 'business.plan_changed', 'business', $id, ['before' => $before, 'after' => ['plan' => $plan, 'override' => $override, 'expires_on' => $business->plan_override_expires_on?->toDateString()], 'reason' => $data['reason']]);
             return sendSuccess('Business plan updated. No payment was taken.', ['plan' => $plan, 'override' => $override]);
         });
     }

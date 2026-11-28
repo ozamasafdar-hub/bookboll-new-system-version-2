@@ -237,7 +237,7 @@ final class PaymentReportService
         $row = array_intersect_key($row, array_flip([
             'id','payment_id','source_payment_id','amount','currency','method','status','type',
             'charge_id','payment_intent_id','operator','channel','business_id','category',
-            'recipient_kind','recipient_label','fee_rate','row_kind','source_receipt_ids',
+            'recipient_kind','recipient_label','fee_rate','fee_type','fee_source','row_kind','source_receipt_ids',
             'review_reason','review_decision_id','bulk_correction_id','snapshot_recorded','payment_date','allocation_id','receipt_amount','allocation_basis',
         ]));
         if ($details) $row['notes'] = $payment->notes;

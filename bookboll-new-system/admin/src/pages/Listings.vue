@@ -511,7 +511,7 @@ async function loadList() {
   cities.value = ref.cities
   countries.value = ref.countries
   const venuePlans = new Map(ref.venues.map(v => [cid(v.id), v.business_plan]))
-  locations.value = (venuesRes.data?.locations || []).map(v => ({ ...v, business_plan: venuePlans.get(cid(v.id)) }))
+  locations.value = (venuesRes.data?.locations || []).map(v => ({ ...v, business_plan: venuePlans.get(cid(v.id)), booking_fees: ref.venues.find(r => cid(r.id) === cid(v.id))?.booking_fees }))
 
   venueCards.value = grouped ? (cardsRes?.data?.locations || []) : []
   venueTotal.value = cardsRes?.data?.pagination?.total ?? venueCards.value.length
@@ -1043,7 +1043,7 @@ function defaultForm() {
     // while hidden from customers, or the reverse. Both off = inactive.
     show_on_admin: true, show_on_customer: true,
     loyalty_points: 0, booking_color: '#10b981', listing_type: 'per_space',
-    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null,
+    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null,
     extension_pricing: 'none', extension_value: 0, extension_max_slots: 1,
   }
 }
@@ -1057,13 +1057,13 @@ function countryIdOfLocation(locationId) {
 
 /* ── Effective commission rate for the listing being edited ─── */
 const effectiveCommissionRate = computed(() => {
-  if (form.value.commission_rate !== null && form.value.commission_rate !== '') {
+  if (form.value.commission_rate != null && form.value.commission_rate !== '') {
     return Number(form.value.commission_rate)
   }
   const countryId = countryIdOfLocation(form.value.location_id)
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
-  return city?.commission_rates?.facility ?? commissionRates.value[countryId]?.facility ?? 15
+  return loc?.booking_fees?.marketplace?.rate ?? city?.commission_rates?.facility ?? commissionRates.value[countryId]?.facility ?? 15
 })
 
 /* ── Live money example for Booking & payments ───────────────
@@ -1075,9 +1075,14 @@ const ownSiteFees = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
   const country = countries.value.find(c => cid(c.id) === cid(countryIdOfLocation(form.value.location_id)))
-  return city?.website_fees || country?.website_fees || {}
+  return { site: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? Number(form.value.website_commission_rate) : (loc?.booking_fees?.website?.rate ?? city?.website_fees?.site ?? country?.website_fees?.site ?? 10) }
 })
-const payExample = computed(() => paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value))
+const payExample = computed(() => {
+  const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
+  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount),
+    marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : (loc?.booking_fees?.marketplace?.source || 'country'),
+    websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : (loc?.booking_fees?.website?.source || 'country') }
+})
 const fmtPay = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 /* ── Provider country lock ──────────────────────────────────── */
@@ -1989,7 +1994,10 @@ async function save() {
     listing_type: 'per_space',   // all listings are per-space; per-person is handled via Events now
     max_bookings_per_slot: Number(form.value.max_bookings_per_slot) || 1,
     show_slot_capacity: form.value.show_slot_capacity !== false,
-    commission_rate: (form.value.commission_rate !== null && form.value.commission_rate !== '') ? Number(form.value.commission_rate) : null,
+    ...(isSuperAdmin.value ? {
+      commission_rate: form.value.commission_rate != null && form.value.commission_rate !== '' ? Number(form.value.commission_rate) : null,
+      website_commission_rate: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? Number(form.value.website_commission_rate) : null,
+    } : {}),
   }
 
   // stageMode: 'full' = whole listing under first/re-review · 'content' = live stays,
@@ -2058,7 +2066,7 @@ async function save() {
     payment: {
       cash_on_arrival: !!pay.value.cash_on_arrival,
       deposit_enabled: !!pay.value.deposit_enabled,
-      deposit_amount: 0,
+      ...(isSuperAdmin.value ? { deposit_amount: Number(pay.value.deposit_amount) || 0 } : {}),
       deposit_percentage: depPct,
       online_payment_enabled: !!pay.value.online_payment_enabled,
       site_deposit_enabled: !!pay.value.site_deposit_enabled,
@@ -3270,10 +3278,11 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <ListingPayments v-show="listingStep === 'payments'"
           :form="form" :payment="pay" :example="payExample" :currency="payCur" :role="userRole"
           :channel="payChannel" :online-allowed="onlineAllowed" :bookboll-owned="locationIsBookbollOwned"
-          :payout-status="payoutStatus"
+          :payout-status="payoutStatus" :can-manage-fees="isSuperAdmin"
           :show-errors="listingTriedSave"
           @channel="payChannel = $event" @placement="updatePaymentPlacement" @method="updatePaymentMethod"
           @commission="form.commission_rate = $event; markDirty()"
+          @website-commission="form.website_commission_rate = $event; markDirty()" @fixed-deposit="pay.deposit_amount = $event; markDirty()"
           @connect="connectListingPayouts" @retry="checkProviderOnline(form.location_id)"
           @choose-venue="selectListingStep('details')" />
 

@@ -428,6 +428,7 @@ class BusinessService
                 'plan'            => $b->plan ?: 'free',
                 'premium_since'   => $b->premium_since?->toIso8601String(),
                 'plan_override' => $b->plan_override,
+                'plan_override_expires_on' => $b->plan_override_expires_on?->toDateString(),
                 'brand_subdomain' => $b->brand_subdomain ?: $b->username,
                 'brand_enabled' => (bool) $b->brand_enabled,
                 'brand_custom_domain' => $b->brand_domain_status === 'active' ? $b->brand_custom_domain : null,

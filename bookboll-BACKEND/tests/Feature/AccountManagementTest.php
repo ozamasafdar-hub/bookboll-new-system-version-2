@@ -24,6 +24,33 @@ function managementPlanPayload(array $data = []): array {
     return array_merge(['plan'=>'premium','expected_plan'=>'free','expected_override'=>null,'reason'=>'Complimentary account requested'], $data);
 }
 
+it('expires complimentary premium after the selected day without billing or repeated audit entries', function () {
+    $this->travelTo(\Carbon\Carbon::parse('2026-12-01 18:00:00', config('app.timezone')));
+    $b=managementBusiness(); $this->actingAs(managementUser());
+    $this->putJson("/api/admin/businesses/$b->id/plan-management", managementPlanPayload(['expires_on'=>'2026-12-01']))->assertOk();
+    expect(PremiumPlan::businessEntitled($b->fresh()))->toBeTrue();
+    $this->travelTo(\Carbon\Carbon::parse('2026-12-02 00:00:00', config('app.timezone')));
+    $expired=$b->fresh();
+    expect($expired->plan)->toBe('free')->and($expired->plan_override)->toBeNull()
+        ->and($expired->brand_whitelabel)->toBeFalse()->and($expired->plan_override_expires_on)->toBeNull();
+    $b->fresh(); $b->fresh();
+    expect(AuditLog::where('action','business.plan_expired')->count())->toBe(1)->and(BusinessSubscription::count())->toBe(0);
+    $this->travelBack();
+});
+
+it('validates expiry dates and protects against stale expiry edits', function () {
+    $b=managementBusiness(); $this->actingAs(managementUser()); $url="/api/admin/businesses/$b->id/plan-management";
+    $this->putJson($url,managementPlanPayload(['expires_on'=>now()->subDay()->toDateString()]))->assertUnprocessable();
+    $this->putJson($url,managementPlanPayload(['plan'=>'free','expires_on'=>now()->addDay()->toDateString()]))->assertUnprocessable();
+    $expiry=now()->addMonth()->toDateString();
+    $this->putJson($url,managementPlanPayload(['expires_on'=>$expiry]))->assertOk();
+    $this->putJson($url,managementPlanPayload(['expected_plan'=>'premium','expected_override'=>'premium']))->assertConflict();
+    $this->putJson($url,managementPlanPayload(['expected_plan'=>'premium','expected_override'=>'premium','expected_expires_on'=>$expiry,'expires_on'=>null]))->assertOk();
+    $this->travel(2)->months();
+    expect($b->fresh()->plan)->toBe('premium');
+    $this->travelBack();
+});
+
 it('allows only a platform superadmin to use security and plan management', function ($role) {
     $target=managementUser('platform_staff'); $business=managementBusiness();
     $this->actingAs(managementUser($role));

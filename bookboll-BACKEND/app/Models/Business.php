@@ -89,6 +89,9 @@ class Business extends Model
             'brand_whitelabel'        => 'boolean',
             'premium_since'           => 'datetime',
             'plan_override_at' => 'datetime',
+            'plan_override_expires_on' => 'date:Y-m-d',
+            'marketplace_commission_rate' => 'decimal:2',
+            'website_commission_rate' => 'decimal:2',
             'brand_show_venues'       => 'boolean',
             'brand_show_events'       => 'boolean',
             'brand_show_programs'     => 'boolean',
@@ -99,6 +102,16 @@ class Business extends Model
     public function owner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    protected static function booted(): void
+    {
+        static::retrieved(fn (self $business) => \App\Support\ComplimentaryPlanExpiry::expire($business));
+    }
+
+    public function getPlanAttribute($value): string
+    {
+        return \App\Support\ComplimentaryPlanExpiry::expired($this) ? 'free' : ($value ?: 'free');
     }
 
     /**

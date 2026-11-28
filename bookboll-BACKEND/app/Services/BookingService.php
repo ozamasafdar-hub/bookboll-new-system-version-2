@@ -3854,6 +3854,8 @@ class BookingService
             'commission_channel'       => $quote['channel'],
             'commission_standard_pct'  => $quote['standard_rate_pct'],
             'commission_effective_pct' => $quote['effective_rate_pct'],
+            'commission_rate_source'   => $quote['rate_source'],
+            'commission_fee_type'      => $quote['fee_type'],
             'commission_plan_eligible' => $quote['plan_eligible'],
             'commission_fee_minor' => $fee = Money::toMinor(\App\Support\BookingPromotion::fee($listing, $totalPrice, $channel, $formData['payment_method'] ?? 'online_payment'), $currency),
             'merchant_share_minor' => max(0, Money::toMinor($totalPrice, $currency) - $fee),

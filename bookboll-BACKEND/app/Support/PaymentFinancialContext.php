@@ -48,6 +48,8 @@ final class PaymentFinancialContext
             'provider_recipient' => $operator === 'provider' ? PaymentRecipient::forBusiness($business) : null,
             'channel' => PaymentReportRules::channel($booking->getAttributes()),
             'fee_rate' => PaymentReportRules::channel($booking->getAttributes()) === 'admin' ? 0 : $booking->commission_effective_pct,
+            'fee_type' => $booking->commission_fee_type,
+            'fee_source' => $booking->commission_rate_source,
             'fee_minor' => $booking->commission_fee_minor,
             'net_fee_minor' => $booking->commission_fee_minor === null ? null : max(0,
                 (int) $booking->commission_fee_minor - Money::toMinor((float) ($booking->loyalty_discount ?? 0) + (float) ($booking->platform_promo_discount ?? 0), $booking->commission_currency)),

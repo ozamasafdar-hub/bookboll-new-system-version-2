@@ -3,7 +3,7 @@ import { Building2, ChevronDown, Plus, ExternalLink, Phone, MessageCircle, Penci
 import { roleLabel } from '../lib/permissions.js'
 import { ownerAccessWarning } from '../lib/businessTeam.js'
 const props=defineProps({ group:Object, expanded:Boolean, superadmin:Boolean, currentUserId:[Number,String], website:String, country:String, premium:Boolean, scopeLabel:Function, lastSeen:Function })
-defineEmits(['toggle','invite','assign','edit','security','remove','plan','contact','copyWebsite','copyPhone','support'])
+defineEmits(['toggle','invite','assign','edit','security','remove','plan','fees','contact','copyWebsite','copyPhone','support'])
 const initials = name => (name || '?').split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()
 const blocked = member => ownerAccessWarning(member,props.group.staff,props.currentUserId)
 const businessStatus = status => ({active:'Active business',approved:'Active business',pending:'Awaiting approval',suspended:'Suspended business',rejected:'Not approved'}[status] || 'Status unavailable')
@@ -25,6 +25,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
     </div>
     <div class="business-facts">
       <span class="badge" :class="premium?'badge-warning':'badge-neutral'">{{ premium?'Premium':'Free' }}{{ group.provider.plan_override==='premium'?' · complimentary':'' }}</span>
+      <span v-if="premium && group.provider.plan_override_expires_on" class="website-state">Premium through {{ group.provider.plan_override_expires_on }}</span>
       <span class="business-state" :class="{warning:!['active','approved'].includes(group.provider.business_status)}">{{ businessStatus(group.provider.business_status) }}</span>
       <span class="website-state">Website {{ group.provider.brand_enabled?'published':'draft' }}</span>
       <span class="contact-actions" v-if="group.provider.contact">
@@ -55,6 +56,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
       <p v-else class="business-team-empty">Start by adding an owner. You can add managers and staff afterward.</p>
       <details class="business-settings"><summary>Business settings &amp; existing accounts<ChevronDown :size="14" /></summary><div>
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('plan')"><Crown :size="14" />Manage plan</button>
+        <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('fees')">Booking fees</button>
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('contact')"><Phone :size="14" />Edit business phone</button>
         <button v-if="website" class="btn btn-sm btn-secondary" @click="$emit('copyWebsite')"><Copy :size="14" />Copy website link</button>
         <button v-if="group.provider.contact" class="btn btn-sm btn-secondary" @click="$emit('copyPhone')"><Copy :size="14" />Copy phone</button>

@@ -2,6 +2,7 @@
 import BusinessSupportDialog from '../components/BusinessSupportDialog.vue'
 import AccountSecurity from '../components/AccountSecurity.vue'
 import BusinessPlanManagement from '../components/BusinessPlanManagement.vue'
+import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import '../styles/management.css'
 import BusinessSetup from '../components/BusinessSetup.vue'
 import BusinessContact from '../components/BusinessContact.vue'
@@ -133,7 +134,7 @@ const isScopedRole = (r) => SCOPED_ROLES.includes(r)
 const commissionRates = ref({})
 const teamView = ref('businesses')
 const businessReview = ref(false)
-const securityAccount = ref(null), planBusiness = ref(null)
+const securityAccount = ref(null), planBusiness = ref(null), feeBusiness = ref(null)
 const directoryStatus = ref(''), directoryRole = ref(''), directoryLogin = ref('')
 const loadError = ref(''), loadingDirectory = ref(true)
 const businessQuickFilter = ref('all'), businessSort = ref('name')
@@ -1039,11 +1040,12 @@ function avatarColor(id) {
         <div v-if="loadingDirectory && !providerGroups.length" class="directory-loading"><RefreshCw :size="22" /><span>Loading your directory…</span></div>
         <div v-else-if="!filteredProviderGroups.length && !loadError" class="workspace-empty"><strong>No businesses match these filters.</strong><p>Try another name or clear your filters.</p><button class="btn btn-secondary" @click="clearBusinessFilters">Clear filters</button></div>
         <BusinessTeamCard v-for="g in paginatedBusinesses" :key="g.provider.business_id" :group="g" :expanded="expandedBusinesses.has(g.provider.business_id)" :superadmin="isSuperAdmin" :current-user-id="currentUser?.id" :website="g.provider.brand_subdomain || g.provider.username ? websiteLink(g.provider) : ''" :country="countryName(g.provider.country_id)" :premium="isPremiumPlan(g.provider)" :scope-label="scopeSummary" :last-seen="timeAgo"
-          @toggle="toggleBusiness(g.provider.business_id)" @support="supportBusiness=g.provider" @invite="inviteBusiness=g.provider" @assign="assignmentBusiness=g.provider" @edit="openAdminEdit" @security="securityAccount=$event" @remove="removeAdmin" @plan="planBusiness=g.provider" @contact="contactBusiness=g.provider" @copy-website="copyWebsite(g.provider)" @copy-phone="copyBusinessPhone(g.provider.phone)" />
+          @toggle="toggleBusiness(g.provider.business_id)" @support="supportBusiness=g.provider" @invite="inviteBusiness=g.provider" @assign="assignmentBusiness=g.provider" @edit="openAdminEdit" @security="securityAccount=$event" @remove="removeAdmin" @plan="planBusiness=g.provider" @fees="feeBusiness=g.provider" @contact="contactBusiness=g.provider" @copy-website="copyWebsite(g.provider)" @copy-phone="copyBusinessPhone(g.provider.phone)" />
         <PaginationBar v-if="filteredProviderGroups.length" :page="businessPage" :per-page="businessPerPage" :total="filteredProviderGroups.length" :total-pages="businessTotalPages" :visible-pages="businessVisiblePages" @goTo="businessGoTo" @update:perPage="businessPerPage=$event" />
       </section>
 
       <AccountSecurity v-if="securityAccount && isSuperAdmin" :account="securityAccount" @close="securityAccount=null" @saved="load" />
+      <BusinessFeeManagement v-if="feeBusiness && isSuperAdmin" :business="feeBusiness" @close="feeBusiness=null" @saved="load" />
       <BusinessPlanManagement v-if="planBusiness && isSuperAdmin" :business="planBusiness" @close="planBusiness=null" @saved="load" />
       <BusinessContact v-if="contactBusiness && isSuperAdmin" :business="contactBusiness" :default-iso="contactCountryIso(contactBusiness)" @close="contactBusiness=null" @saved="load" />
       <BusinessSetup v-if="showBusinessSetup" :countries="countries.filter(c => !jurisdictionCountryIds || jurisdictionCountryIds.has(c.id) || jurisdictionCountryIds.has(String(c.id)))" @close="showBusinessSetup=false" @created="createdBusiness" @invite="inviteBusiness=$event" @assign="assignNewBusiness" />

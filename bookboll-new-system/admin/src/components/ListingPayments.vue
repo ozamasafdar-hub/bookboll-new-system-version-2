@@ -8,9 +8,9 @@ const props = defineProps({
   form: Object, payment: Object, example: Object, currency: String,
   channel: String, role: String, onlineAllowed: Boolean, bookbollOwned: Boolean,
   payoutStatus: String,
-  showErrors: Boolean,
+  showErrors: Boolean, canManageFees: Boolean,
 })
-const emit = defineEmits(['channel', 'placement', 'method', 'commission', 'connect', 'retry', 'choose-venue'])
+const emit = defineEmits(['channel', 'placement', 'method', 'commission', 'website-commission', 'fixed-deposit', 'connect', 'retry', 'choose-venue'])
 const isSite = computed(() => props.channel === 'site')
 const visible = computed(() => isSite.value ? props.form.show_on_provider_site : props.form.show_on_marketplace)
 const noMethod = computed(() => isSite.value
@@ -22,13 +22,13 @@ const depositRows = computed(() => isSite.value ? [
   money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.siteDep),
   money('Customer pays on arrival', 'You collect and keep this amount', props.example.siteRest),
 ] : [
-  money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.fee),
-  money('Customer pays on arrival', props.bookbollOwned ? 'Collected by Bookboll' : 'You collect and keep this amount', props.example.share),
+  money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.marketplaceDeposit),
+  money('Customer pays on arrival', props.bookbollOwned ? 'Collected by Bookboll' : 'You collect and keep this amount', props.example.marketplaceArrival),
 ])
 const onlineRows = computed(() => isSite.value ? [
-  money('Your share', 'To your connected Stripe account', props.example.siteRest),
+  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your connected Stripe account', props.example.siteRest),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.siteDep),
-] : props.bookbollOwned ? [money('Customer pays online', 'Collected by Bookboll', props.example.total)] : [
+] : props.bookbollOwned ? [money('Own venue revenue', 'After the internal platform fee', props.example.share), money('Bookboll platform fee', 'Included in the booking price', props.example.fee)] : [
   money('Your share', 'To your connected Stripe account', props.example.share),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.fee),
 ])
@@ -75,22 +75,26 @@ function methodClick(kind, e) {
         <input type="checkbox" :checked="visible" @change="emit('placement', channel, $event.target.checked)" />
       </label>
       <p v-if="!visible" class="lp-muted">This channel is off. Turn it on to offer this listing here.</p>
-      <p v-else-if="isSite && bookbollOwned" class="lp-muted">This venue is owned by Bookboll. Its website bookings use the payment methods configured under Bookboll marketplace.</p>
       <template v-else>
         <div v-if="statusUncertain" class="lp-status lp-error" role="status"><AlertCircle :size="18" /><span>{{ payoutStatus === 'idle' ? 'Choose a venue to load the available payment methods.' : payoutStatus === 'loading' ? 'Checking your payout connection…' : 'We couldn’t check your payouts. Retry before choosing or saving payment options.' }}</span><button v-if="payoutStatus === 'idle'" type="button" @click="emit('choose-venue')">Choose venue</button><button v-else-if="payoutStatus === 'error'" type="button" @click="emit('retry')">Retry</button></div>
-        <p class="lp-fee-rule" v-if="!isSite && !bookbollOwned"><strong>Bookboll platform fee: {{ example.feePct }}%.</strong> With a deposit, the deposit is this fee. With full online payment, the fee is deducted before Stripe sends your share to your connected account.</p>
+        <p class="lp-fee-rule" v-if="!isSite"><strong>Marketplace percentage fee: {{ example.feePct }}%.</strong> {{ example.marketplaceSource }} rate. <template v-if="example.fixedDeposit">Deposit bookings use the fixed {{ currency }} {{ example.fixedDeposit }} override per booked slot. Full online payments use {{ example.feePct }}%.</template><template v-else>Applies to deposit and full online bookings. The fee is included in the booking price.</template></p>
         <aside v-else-if="isSite && !statusUncertain" class="lp-commission" aria-label="Your website commission">
-          <div><strong>Your website commission: {{ example.sitePct }}%</strong><p>One rate for this venue on Free and Premium. This applies with or without connected payouts. Marketplace bookings keep their separate rate.</p></div>
+          <div><strong>Your website commission: {{ example.sitePct }}%</strong><p>{{ example.websiteSource }} rate. The same rate applies on Free and Premium, for deposit and full online payments.</p></div>
         </aside>
 
-        <details v-if="role !== 'provider' && !isSite && !bookbollOwned" class="lp-admin"><summary>Platform fee override</summary><label>Fee percentage<input type="number" min="0" max="100" step="0.5" :value="form.commission_rate" :placeholder="`Default ${example.feePct}%`" @input="emit('commission', $event.target.value)" /></label><p class="lp-muted">Leave blank to use the country default.</p></details>
+        <details v-if="canManageFees" class="lp-admin"><summary>{{ isSite ? 'Website fee override' : 'Marketplace fee overrides' }}</summary>
+          <label>Percentage fee<input type="number" min="0" max="100" step="0.01" :value="isSite ? form.website_commission_rate : form.commission_rate" placeholder="Leave blank to inherit" @input="emit(isSite ? 'website-commission' : 'commission', $event.target.value)" /></label>
+          <p class="lp-muted">Leave blank to inherit the business rate, then city, country or global default. Enter 0 for no fee.</p>
+          <template v-if="!isSite"><label>Fixed deposit per booked slot ({{ currency }})<input type="number" min="0" max="99999999.99" step="0.01" :value="payment.deposit_amount" @input="emit('fixed-deposit', $event.target.value)" /></label><p class="lp-muted">0 uses the percentage above. A fixed amount applies only to marketplace deposit bookings and cannot exceed the slot price.</p></template>
+        </details>
         <fieldset class="lp-methods" :disabled="statusUncertain">
           <legend>How can customers pay?</legend>
           <p class="lp-muted">Enable one or more methods. Customers choose at checkout.</p>
           <article class="lp-method" :class="{ selected: depositOn, invalid: methodError }">
             <label class="lp-method-choice"><input type="checkbox" :checked="depositOn" :class="{ 'input-invalid': methodError }" @change="emit('method', depositKey, $event.target.checked)" /><span><strong>Deposit + on arrival</strong><small>Bookboll keeps the online deposit fee. You collect the remaining balance on arrival.</small></span></label>
             <div v-if="depositOn" class="lp-method-details">
-              <p v-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The rate follows your venue’s country and city settings. No payout connection is needed for this method.</p>
+              <p v-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The resolved rate includes any business or listing override. No payout connection is needed for this method.</p>
+              <p v-else-if="example.fixedDeposit" class="lp-explanation">The fixed deposit is {{ currency }} {{ example.fixedDeposit }} per booked slot, capped at the booking price. Bookboll keeps this deposit; collect the balance shown below on arrival.</p>
               <p v-else class="lp-explanation">The {{ example.feePct }}% deposit is included in the booking price. It is Bookboll’s fee, not money owed to your business. Collect only the remaining {{ +(100 - example.feePct).toFixed(2) }}% when the customer arrives.</p>
               <PaymentExample :currency="currency" :total="example.total" :rows="depositRows" />
             </div>

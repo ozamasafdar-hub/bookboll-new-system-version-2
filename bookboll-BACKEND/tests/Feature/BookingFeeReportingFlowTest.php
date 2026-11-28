@@ -136,8 +136,21 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     if ($level !== 'global') MarketSetting::updateOrCreate(['scope'=>'country','scope_id'=>$this->country->id],['values'=>['facility'=>18.5,'site'=>8.25]]);
     if (in_array($level, ['city','zero'])) MarketSetting::updateOrCreate(['scope'=>'city','scope_id'=>$this->city->id],['values'=>$level==='zero'?['facility'=>0,'site'=>0]:['facility'=>12.75,'site'=>6.5]]);
     app(MarketSettings::class)->clear();
-    $rate = ['global'=>['marketplace'=>15,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][$level][$surface];
-    $fee = $rate * 2; // Two QAR 100 slots, not one fee counted twice.
+    $rate = ['global'=>['marketplace'=>15,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][in_array($level,['business','listing','fixed','listing-zero'])?'country':$level][$surface];
+    if (in_array($level, ['business','listing','fixed','listing-zero'])) {
+        $this->business->forceFill(['marketplace_commission_rate'=>23,'website_commission_rate'=>9.5])->save();
+        $rate=$operator==='provider'?($surface==='site'?9.5:23):($surface==='site'?8.25:18.5);
+        if ($level!=='business') {
+            $this->listing->forceFill(['commission_rate'=>$level==='listing-zero'?0:19.25,'website_commission_rate'=>$level==='listing-zero'?0:7.5])->save();
+            $rate=$level==='listing-zero'?0:($surface==='site'?7.5:19.25);
+        }
+        if ($level==='fixed') $this->listing->update(['payment_options'=>array_replace_recursive($this->listing->payment_options,['deposit'=>['amount'=>25],'deposit_amount'=>99])]);
+    }
+    $fixed=$level==='fixed' && $surface==='marketplace' && $method==='deposit_remaining_on_arrival';
+    $catalog=(new ReflectionMethod(\App\Services\MarketplaceCatalogService::class,'paymentOptions'))->invoke(app(\App\Services\MarketplaceCatalogService::class), $this->listing->fresh());
+    expect((float)$catalog[$surface==='site'?'site_deposit_percentage':'deposit_percentage'])->toBe($level==='fixed' && $surface==='marketplace'?0.0:(float)$rate);
+    if ($level==='fixed') expect((float)$catalog['deposit_amount'])->toBe(25.0);
+    $fee = ($fixed ? 25 : $rate) * 2; // Two QAR 100 slots, not one fee counted twice.
     $share = 200 - $fee;
     $deposit = $method === 'deposit_remaining_on_arrival';
     if (!$deposit && $operator === 'provider') BusinessPaymentConnection::create([
@@ -160,16 +173,17 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     foreach ($bookings as $b) {
         expect((float)$b->total_price)->toBe(100.0)
             ->and((float)$b->commission_effective_pct)->toBe((float)$rate)
-            ->and((int)$b->commission_fee_minor)->toBe((int)round($rate * 100))
-            ->and((int)$b->merchant_share_minor)->toBe(10000 - (int)round($rate * 100))
+            ->and((int)$b->commission_fee_minor)->toBe((int)round($fee * 50))
+            ->and((int)$b->merchant_share_minor)->toBe(10000 - (int)round($fee * 50))
+            ->and($b->commission_fee_type)->toBe($fixed?'fixed_deposit':'percentage')
             ->and($b->financial_context['channel'])->toBe($surface)
             ->and($b->financial_context['operator'])->toBe($operator);
     }
     expect((float)Payment::sum('amount'))->toBe(200.0);
     if (!$deposit) foreach ($bookings as $b) {
         $allocations = $b->payments()->where('type','full')->firstOrFail()->ownedAllocations;
-        expect($allocations->where('bucket','platform')->sum('amount_minor'))->toBe((int)round($rate*100))
-            ->and($allocations->where('bucket','venue')->sum('amount_minor'))->toBe(10000-(int)round($rate*100));
+        expect($allocations->where('bucket','platform')->sum('amount_minor'))->toBe((int)round($fee*50))
+            ->and($allocations->where('bucket','venue')->sum('amount_minor'))->toBe(10000-(int)round($fee*50));
     }
     feeFlowReport($this->platform, [
         'total_sales'=>200,'platform_fees'=>0,'bookboll_received'=>0,
@@ -183,6 +197,8 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     app(MarketSettings::class)->clear();
     $this->business->update(['plan'=>$plan==='free'?'premium':'free']);
     $this->business->subscriptions()->update(['status'=>'canceled']);
+    $this->business->forceFill(['marketplace_commission_rate'=>41,'website_commission_rate'=>32])->save();
+    $this->listing->forceFill(['commission_rate'=>43,'website_commission_rate'=>34])->save();
     if ($deposit && $rate == 0) {
         expect($this->stripeTransport->calls)->toBe([]);
         $response->assertJsonPath('data.remaining_on_arrival', true);
@@ -269,7 +285,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         if (!$owned) feeFlowReport($this->owner, $expected, $entries);
         expect((float)Payment::where('status','paid')->sum('amount'))->toBe(200.0);
     }
-})->with(['free','premium'])->with(['marketplace','site'])->with(['global','country','city','zero'])
+})->with(['free','premium'])->with(['marketplace','site'])->with(['global','country','city','zero','business','listing','fixed','listing-zero'])
   ->with(['deposit_remaining_on_arrival','online_payment'])->with(['provider','bookboll']);
 
 it('keeps sequential different-listing checkouts distinct even when payment returns arrive out of order', function ($plan, $surface, $method) {

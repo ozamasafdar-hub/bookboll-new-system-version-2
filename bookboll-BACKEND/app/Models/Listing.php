@@ -60,6 +60,7 @@ class Listing extends Model
         'extension_value',
         'extension_max_slots',
         'commission_rate',
+        'website_commission_rate',
         'submitted_at',
         'submitted_by_name',
     ];
@@ -77,6 +78,7 @@ class Listing extends Model
         'base_price'              => 'decimal:2',
         'extension_value'         => 'decimal:2',
         'commission_rate'         => 'decimal:2',
+        'website_commission_rate' => 'decimal:2',
         'allow_multiple_bookings' => 'boolean',
         'online_payment'          => 'boolean',
         'show_on_marketplace'     => 'boolean',
@@ -723,6 +725,7 @@ class Listing extends Model
             'extension_value',
             'extension_max_slots',
             'commission_rate',
+            'website_commission_rate',
             'submitted_at',
             'submitted_by_name',
         ];

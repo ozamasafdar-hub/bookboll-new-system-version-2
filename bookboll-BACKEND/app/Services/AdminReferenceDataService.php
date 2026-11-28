@@ -55,6 +55,11 @@ class AdminReferenceDataService
         foreach ($venues as $venue) {
             $business = $venue->business_id ? $byId->get($venue->business_id) : $byOwner->get($venue->owner_user_id);
             $venue->setAttribute('business_plan', ['own_site_commission_discount_eligible' => false]);
+            $preview = (new Listing())->setRelation('venue', $venue);
+            $venue->setAttribute('booking_fees', [
+                'marketplace' => \App\Support\CommissionPolicy::resolve($preview, 'marketplace', $business),
+                'website' => \App\Support\CommissionPolicy::resolve($preview, 'site', $business),
+            ]);
         }
 
         $listings = Listing::query()

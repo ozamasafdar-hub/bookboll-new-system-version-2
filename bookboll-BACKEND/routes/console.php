@@ -49,6 +49,11 @@ Schedule::command('payments:backfill-stripe-urls --limit=100')->hourlyAt(17)->wi
 // it needs --delete-unreferenced and a human who has read its --dry-run first.
 Schedule::command('uploads:prune')->dailyAt('03:10');
 
+Schedule::call(function () {
+    \App\Models\Business::where('plan_override', 'premium')->where('plan_override_expires_on', '<', now()->toDateString())
+        ->eachById(fn ($business) => \App\Support\ComplimentaryPlanExpiry::expire($business));
+})->everyMinute()->name('complimentary-premium-expiry')->withoutOverlapping();
+
 // Contract uploads nobody attached to an agreement. Only unlinked rows are
 // ever considered, so a contract in use is never at risk.
 Schedule::command('contracts:prune-temporary')->dailyAt('03:25');

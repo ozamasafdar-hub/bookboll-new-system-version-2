@@ -74,6 +74,7 @@ class ProviderPlanService
             'is_premium'            => $platform ? true : PremiumPlan::businessEntitled($b),
             'is_platform'           => $platform,
             'admin_managed' => (bool) $b?->plan_override,
+            'complimentary_expires_on' => $b?->plan_override_expires_on?->toDateString(),
             'plan_source' => $b?->plan_override ? 'superadmin' : 'billing',
             'billing'               => $sub?->billing,
             'status'                => $sub?->status,

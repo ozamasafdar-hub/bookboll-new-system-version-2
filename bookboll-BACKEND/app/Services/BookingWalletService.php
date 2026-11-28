@@ -214,11 +214,7 @@ class BookingWalletService
     /** Listing override → the venue's country rate → the platform default. */
     public function courtCommissionPct(?Listing $listing): float
     {
-        if ($listing && $listing->commission_rate !== null && $listing->commission_rate !== '') {
-            return (float) $listing->commission_rate;
-        }
-        return app(\App\Support\MarketSettings::class)->rate('facility',
-            $listing ? $this->countryIdForVenue($listing->venue) : null, $listing?->venue?->city_id);
+        return \App\Support\CommissionPolicy::effectiveRatePct($listing, 'marketplace');
 
     }
 

@@ -955,7 +955,7 @@ class MarketplaceCatalogService
         return [
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
-            'deposit_amount'          => (float) ($po['deposit_amount'] ?? ($deposit['amount'] ?? 0)),
+            'deposit_amount'          => CommissionPolicy::fixedDeposit($listing),
             // LIVE, not the stored snapshot. On the marketplace the deposit is
             // Bookboll's platform fee, so it has to be the same number
             // PaymentService::depositToCharge() will bill — otherwise the storefront

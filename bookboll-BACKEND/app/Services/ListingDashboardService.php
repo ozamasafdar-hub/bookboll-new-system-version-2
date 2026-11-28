@@ -437,6 +437,12 @@ class ListingDashboardService
         }
 
         $payload = $this->duplicatePayload($data, $targetVenueId, (string) $request->input('name', ''));
+        if (!\App\Support\AccountAdministration::isSuperAdmin($request->user() ?? auth()->user())) {
+            // A provider may copy their listing, but cannot extend a negotiated
+            // listing exception to new listings or another venue themselves.
+            unset($payload['commission_rate'], $payload['website_commission_rate']);
+            $payload['payment']['deposit_amount'] = 0;
+        }
 
         $created = $this->store(new \Illuminate\Http\Request($payload));
 
@@ -567,6 +573,7 @@ class ListingDashboardService
     public function store($request)
     {
         $validated = $this->validatePayload($request, true);
+        $validated = \App\Support\ListingFeeControl::prepare($request, $validated);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }
@@ -631,6 +638,7 @@ class ListingDashboardService
         }
 
         $validated = $this->validatePayload($request, false);
+        $validated = \App\Support\ListingFeeControl::prepare($request, $validated, $listing);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }
@@ -650,6 +658,14 @@ class ListingDashboardService
             $wasPending = ($listing->approval_status ?? null) === Listing::APPROVAL_PENDING;
 
             $attrs = $this->normalizeListingAttrs($validated);
+            // Fee-only and other partial edits must never reset prices, names,
+            // visibility or scheduling to the defaults used for new listings.
+            foreach (array_keys($attrs) as $key) {
+                $sent = array_key_exists($key, $validated)
+                    || ($key === 'calendar_color' && array_key_exists('booking_color', $validated))
+                    || ($key === 'photo_url' && array_key_exists('photos', $validated));
+                if (!$sent) unset($attrs[$key]);
+            }
             $attrs['venue_id'] = $venueId;
             $listing->update($attrs);
             $this->syncChildren($listing->fresh(), $validated);
@@ -777,7 +793,7 @@ class ListingDashboardService
             $this->syncPricing($listing, $validated['pricing_groups'] ?? [], $validated['pricing_cells'] ?? []);
         }
         if (array_key_exists('payment', $validated)) {
-            $pay = $this->mapPaymentIn($validated['payment'] ?? []);
+            $pay = $this->mapPaymentIn(array_replace($this->mapPaymentOut($listing), $validated['payment'] ?? []));
             $listing->update([
                 'online_payment'  => $pay['online_payment'],
                 'payment_options' => $pay['payment_options'],
@@ -1108,6 +1124,7 @@ class ListingDashboardService
             'listing_type'            => $l->listing_type ?? 'per_space',
             'max_bookings_per_slot'   => (int) ($l->max_bookings_per_slot ?? 1),
             'commission_rate'         => $l->commission_rate !== null ? (float) $l->commission_rate : null,
+            'website_commission_rate' => $l->website_commission_rate !== null ? (float) $l->website_commission_rate : null,
             'photo_url'               => $l->photo_url ?? ($photos[0] ?? ''),
             'photos'                  => $photos,
             'approval_status'         => $l->approval_status ?? Listing::APPROVAL_APPROVED,
@@ -1160,7 +1177,7 @@ class ListingDashboardService
         return [
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
-            'deposit_amount'          => (float) ($po['deposit_amount'] ?? ($deposit['amount'] ?? 0)),
+            'deposit_amount'          => \App\Support\CommissionPolicy::fixedDeposit($l),
             'deposit_percentage'      => (float) ($po['deposit_percentage'] ?? ($deposit['percentage'] ?? 20)),
             'online_payment_enabled'  => (bool) ($l->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
@@ -1262,6 +1279,7 @@ class ListingDashboardService
                 ? ['show_slot_capacity' => filter_var($v['show_slot_capacity'], FILTER_VALIDATE_BOOLEAN)]
                 : []),
             'commission_rate'       => array_key_exists('commission_rate', $v) ? $v['commission_rate'] : null,
+            'website_commission_rate' => $v['website_commission_rate'] ?? null,
             'photo_url'             => $photoUrl ?: '',
             'photos'                => $photos,
             'approval_status'       => $v['approval_status'] ?? null,
@@ -1294,7 +1312,7 @@ class ListingDashboardService
         // do not wipe previous_snapshot / submitted_* / etc.
         foreach ([
             'previous_snapshot', 'pending_content', 'submitted_at', 'submitted_by_name',
-            'admin_note', 'approval_status', 'eligibility_status', 'commission_rate',
+            'admin_note', 'approval_status', 'eligibility_status', 'commission_rate', 'website_commission_rate',
             'booking_hold_minutes', 'sport_category',
             'show_on_admin', 'show_on_customer',
         ] as $optionalKey) {
@@ -1306,7 +1324,7 @@ class ListingDashboardService
         return array_filter(
             $attrs,
             fn ($val, $key) => $val !== null || in_array($key, [
-                'commission_rate', 'pending_content', 'previous_snapshot', 'admin_note',
+                'commission_rate', 'website_commission_rate', 'pending_content', 'previous_snapshot', 'admin_note',
                 'submitted_at', 'submitted_by_name', 'approval_status', 'eligibility_status',
             ], true),
             ARRAY_FILTER_USE_BOTH
@@ -1417,7 +1435,8 @@ class ListingDashboardService
             'listing_type'            => 'nullable|string|max:64',
             'max_bookings_per_slot'   => 'nullable|integer|min:1',
             'show_slot_capacity'      => 'sometimes|boolean',
-            'commission_rate'         => 'nullable|numeric',
+            'commission_rate'         => 'nullable|numeric|between:0,100|decimal:0,2',
+            'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'photo_url'               => 'nullable|string|max:1024',
             'photos'                  => 'nullable|array',
             'approval_status'         => 'nullable|in:pending,approved,rejected',
