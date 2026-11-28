@@ -203,3 +203,23 @@ test('fixed marketplace deposit survives preview without altering online or webs
  assert.equal(paymentExample(50,15,{site:10},100).marketplaceDeposit,50)
  assert.equal(paymentExample(350,15,{site:10},0).marketplaceDeposit,52.5)
 })
+
+test('website fixed deposit is independent from marketplace and full-online fees', () => {
+ const ex=paymentExample(350,15,{site:10},100,60)
+ assert.equal(ex.siteDep,60); assert.equal(ex.siteRest,290)
+ assert.equal(ex.siteFee,35); assert.equal(ex.siteShare,315)
+ assert.equal(ex.marketplaceDeposit,100); assert.equal(ex.marketplaceArrival,250)
+ assert.equal(paymentExample(40,15,{site:10},100,60).siteDep,40)
+ assert.equal(paymentExample(350,15,{site:10},100,0).siteDep,35)
+})
+
+test('only superadmin form saves include either fixed-deposit override', () => {
+ const body = saveNode.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
+ const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
+ const payload = new Function('pay','payExample','onlineAllowed','depPct','isSuperAdmin','return '+script.slice(payment.start,payment.end))
+ const values=ref({deposit_amount:100,site_deposit_amount:60})
+ const args=[values,ref(paymentExample(350,15,{site:10},100,60)),ref(true),15]
+ const admin=payload(...args,ref(true)), provider=payload(...args,ref(false))
+ assert.equal(admin.deposit_amount,100); assert.equal(admin.site_deposit_amount,60)
+ assert.equal(provider.deposit_amount,undefined); assert.equal(provider.site_deposit_amount,undefined)
+})

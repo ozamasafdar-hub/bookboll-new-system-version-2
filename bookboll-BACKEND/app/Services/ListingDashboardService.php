@@ -442,6 +442,7 @@ class ListingDashboardService
             // listing exception to new listings or another venue themselves.
             unset($payload['commission_rate'], $payload['website_commission_rate']);
             $payload['payment']['deposit_amount'] = 0;
+            $payload['payment']['site_deposit_amount'] = 0;
         }
 
         $created = $this->store(new \Illuminate\Http\Request($payload));
@@ -1181,6 +1182,7 @@ class ListingDashboardService
             'deposit_percentage'      => (float) ($po['deposit_percentage'] ?? ($deposit['percentage'] ?? 20)),
             'online_payment_enabled'  => (bool) ($l->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
+            'site_deposit_amount'     => \App\Support\CommissionPolicy::fixedDeposit($l, \App\Support\CommissionPolicy::CHANNEL_SITE),
             'site_deposit_percentage' => (float) ($po['site_deposit_percentage'] ?? 10),
             'site_online_enabled'     => (bool) ($po['site_online_enabled'] ?? false),
             'site_cash_enabled'       => (bool) ($po['site_cash_enabled'] ?? false),
@@ -1206,6 +1208,7 @@ class ListingDashboardService
                     'percentage' => $pct,
                 ],
                 'site_deposit_enabled'    => (bool) ($pay['site_deposit_enabled'] ?? false),
+                'site_deposit_amount'     => (float) ($pay['site_deposit_amount'] ?? 0),
                 // Stored as a RECORD of the preview the merchant was shown, never
                 // as the authority. The own-site deposit is Bookboll's commission,
                 // derived at booking time by CommissionPolicy — accepting this

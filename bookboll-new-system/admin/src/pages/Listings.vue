@@ -1080,7 +1080,7 @@ const ownSiteFees = computed(() => {
 })
 const payExample = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
-  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount),
+  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount),
     marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : (loc?.booking_fees?.marketplace?.source || 'country'),
     websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : (loc?.booking_fees?.website?.source || 'country') }
 })
@@ -1144,6 +1144,7 @@ function defaultPay({ forNewListing = false } = {}) {
     // The online deposit is Bookboll's commission, with or without payouts.
     // Its rate is resolved from the applicable commission and merchant plan.
     site_deposit_enabled: forNewListing,
+    site_deposit_amount: 0,
     site_deposit_percentage: 10,
     site_online_enabled: false,
     site_cash_enabled: false,
@@ -1735,7 +1736,7 @@ const mktPaySummary = computed(() => {
 })
 const sitePaySummary = computed(() => {
   const s = []
-  if (pay.value.site_deposit_enabled) s.push(`${payExample.value.sitePct}% deposit + on arrival · deposit is Bookboll’s fee`)
+  if (pay.value.site_deposit_enabled) s.push(`${payExample.value.siteFixedDeposit ? `${payCur.value} ${payExample.value.siteFixedDeposit} fixed deposit per slot` : `${payExample.value.sitePct}% deposit`} + on arrival · deposit is Bookboll’s fee`)
   if (pay.value.site_online_enabled) s.push('Everything online')
   return s
 })
@@ -2067,7 +2068,7 @@ async function save() {
     payment: {
       cash_on_arrival: !!pay.value.cash_on_arrival,
       deposit_enabled: !!pay.value.deposit_enabled,
-      ...(isSuperAdmin.value ? { deposit_amount: Number(pay.value.deposit_amount) || 0 } : {}),
+      ...(isSuperAdmin.value ? { deposit_amount: Number(pay.value.deposit_amount) || 0, site_deposit_amount: Number(pay.value.site_deposit_amount) || 0 } : {}),
       deposit_percentage: depPct,
       online_payment_enabled: !!pay.value.online_payment_enabled,
       site_deposit_enabled: !!pay.value.site_deposit_enabled,
@@ -3284,6 +3285,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @channel="payChannel = $event" @placement="updatePaymentPlacement" @method="updatePaymentMethod"
           @commission="form.commission_rate = $event; markDirty()"
           @website-commission="form.website_commission_rate = $event; markDirty()" @fixed-deposit="pay.deposit_amount = $event; markDirty()"
+          @site-fixed-deposit="pay.site_deposit_amount = $event; markDirty()"
           @connect="connectListingPayouts" @retry="checkProviderOnline(form.location_id)"
           @choose-venue="selectListingStep('details')" />
 

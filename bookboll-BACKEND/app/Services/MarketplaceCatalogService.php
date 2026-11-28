@@ -964,13 +964,11 @@ class MarketplaceCatalogService
             'deposit_percentage'      => $this->marketplaceDepositPct($listing, $po, $deposit),
             'online_payment_enabled'  => (bool) ($listing->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
-            // LIVE, like the marketplace figure above. On the merchant's own site
-            // the deposit IS Bookboll's commission — standard rate, halved for a
-            // paid Premium merchant — so it must be the number checkout will
-            // actually bill. The stored value is a record of the preview the
-            // merchant last saw, never the authority, or a merchant could set
-            // their own fee by editing the payload.
-            'site_deposit_percentage' => CommissionPolicy::effectiveRatePct($listing, CommissionPolicy::CHANNEL_SITE),
+            // Independent, superadmin-controlled fixed deposit for this channel.
+            // Otherwise use the live shared website rate on every plan.
+            'site_deposit_amount'     => CommissionPolicy::fixedDeposit($listing, CommissionPolicy::CHANNEL_SITE),
+            'site_deposit_percentage' => CommissionPolicy::fixedDeposit($listing, CommissionPolicy::CHANNEL_SITE) > 0
+                ? 0 : CommissionPolicy::effectiveRatePct($listing, CommissionPolicy::CHANNEL_SITE),
             'site_online_enabled'     => (bool) ($po['site_online_enabled'] ?? false),
             // Retired. Full payment on arrival is no longer an own-site method,
             // so a legacy cash-only listing reports no usable method and the

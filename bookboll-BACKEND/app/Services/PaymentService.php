@@ -1739,67 +1739,10 @@ class PaymentService
         }
     }
 
-    /**
-     * What to take online now for a deposit booking.
-     *
-     * The deposit means different things on the two surfaces, and getting them
-     * crossed charges the customer something other than the figure they were shown:
-     *
-     *   marketplace — the deposit IS Bookboll's platform fee, so it must track the
-     *                 LIVE commission (listing override → country rate → default).
-     *                 It used to read payment_options.deposit.percentage, which the
-     *                 dashboard only writes when a listing is saved. Raising a
-     *                 country's rate therefore changed nothing for listings already
-     *                 live: Pakistan went to 50% while its listings kept collecting
-     *                 the 15% snapshotted months earlier. The Countries page promises
-     *                 the opposite in as many words — "facility bookings use this
-     *                 rate live".
-     *
-     *   site        — the provider's own white-label site. Bookboll takes nothing
-     *                 here, and the deposit is purely the provider's own no-show
-     *                 protection (site_deposit_percentage). The storefront has always
-     *                 QUOTED that number; this method is what finally charges it.
-     *                 Until now the surface never reached the server, so an own-site
-     *                 booking quoted the provider's 10% and billed the marketplace
-     *                 percentage instead.
-     *
-     * A fixed deposit amount is surface-agnostic and still wins: it is charged per
-     * booking, matching paymentSplit() in the storefront's booking.js.
-     */
+    /** Channel-specific fixed deposit, otherwise the current percentage fee. */
     protected function depositToCharge(Listing $listing, float $totalPrice, int $totalBookings, string $surface): float
     {
-        $po      = is_array($listing->payment_options) ? $listing->payment_options : [];
-        $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
-
-        $isSite = $surface === CommissionPolicy::CHANNEL_SITE;
-
-        // A fixed deposit is the provider's own no-show protection and still
-        // wins on the MARKETPLACE. It must not win on the merchant's own site:
-        // there the deposit is Bookboll's commission, so letting a stored amount
-        // stand would let a merchant set their own fee.
-        $amount = (float) ($deposit['amount'] ?? $po['deposit_amount'] ?? 0);
-        if ($amount > 0 && ! $isSite) {
-            return $amount * max(1, $totalBookings);
-        }
-
-        // Derived here, never read from the listing's stored site percentage —
-        // that value is the preview the merchant was shown, and readmeAlamgir is
-        // explicit that client-supplied commission percentages are not authority.
-        $pct = $isSite
-            ? CommissionPolicy::effectiveRatePct($listing, CommissionPolicy::CHANNEL_SITE)
-            : app(BookingWalletService::class)->courtCommissionPct($listing);
-
-        if ($pct <= 0) {
-            return 0.0;
-        }
-
-        // Rounded in minor units, so a fractional rate lands on the real money.
-        // This used to floor() in major units, which charged 7 on a 7.50 fee —
-        // the merchant saw one number and the processor took another.
-        $currency = CommissionPolicy::currencyFor($listing);
-        $feeMinor = Money::percentOf(Money::toMinor($totalPrice, $currency), $pct);
-
-        return Money::toMajor($feeMinor, $currency);
+        return \App\Support\BookingPromotion::fee($listing, $totalPrice, $surface, 'deposit_remaining_on_arrival', $totalBookings);
     }
 
     public function createCheckoutSession(array $validated, $user)

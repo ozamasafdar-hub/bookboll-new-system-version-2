@@ -144,13 +144,13 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
             $this->listing->forceFill(['commission_rate'=>$level==='listing-zero'?0:19.25,'website_commission_rate'=>$level==='listing-zero'?0:7.5])->save();
             $rate=$level==='listing-zero'?0:($surface==='site'?7.5:19.25);
         }
-        if ($level==='fixed') $this->listing->update(['payment_options'=>array_replace_recursive($this->listing->payment_options,['deposit'=>['amount'=>25],'deposit_amount'=>99])]);
+        if ($level==='fixed') $this->listing->update(['payment_options'=>array_replace_recursive($this->listing->payment_options,['deposit'=>['amount'=>25],'deposit_amount'=>99,'site_deposit_amount'=>40])]);
     }
-    $fixed=$level==='fixed' && $surface==='marketplace' && $method==='deposit_remaining_on_arrival';
+    $fixed=$level==='fixed' && $method==='deposit_remaining_on_arrival';
     $catalog=(new ReflectionMethod(\App\Services\MarketplaceCatalogService::class,'paymentOptions'))->invoke(app(\App\Services\MarketplaceCatalogService::class), $this->listing->fresh());
-    expect((float)$catalog[$surface==='site'?'site_deposit_percentage':'deposit_percentage'])->toBe($level==='fixed' && $surface==='marketplace'?0.0:(float)$rate);
-    if ($level==='fixed') expect((float)$catalog['deposit_amount'])->toBe(25.0);
-    $fee = ($fixed ? 25 : $rate) * 2; // Two QAR 100 slots, not one fee counted twice.
+    expect((float)$catalog[$surface==='site'?'site_deposit_percentage':'deposit_percentage'])->toBe($level==='fixed'?0.0:(float)$rate);
+    if ($level==='fixed') expect((float)$catalog['deposit_amount'])->toBe(25.0)->and((float)$catalog['site_deposit_amount'])->toBe(40.0);
+    $fee = ($fixed ? ($surface==='site'?40:25) : $rate) * 2; // One fixed amount per slot, selected by channel.
     $share = 200 - $fee;
     $deposit = $method === 'deposit_remaining_on_arrival';
     if (!$deposit && $operator === 'provider') BusinessPaymentConnection::create([
@@ -199,6 +199,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     $this->business->subscriptions()->update(['status'=>'canceled']);
     $this->business->forceFill(['marketplace_commission_rate'=>41,'website_commission_rate'=>32])->save();
     $this->listing->forceFill(['commission_rate'=>43,'website_commission_rate'=>34])->save();
+    if ($level==='fixed') $this->listing->update(['payment_options'=>array_replace_recursive($this->listing->payment_options,['deposit'=>['amount'=>88],'site_deposit_amount'=>77])]);
     if ($deposit && $rate == 0) {
         expect($this->stripeTransport->calls)->toBe([]);
         $response->assertJsonPath('data.remaining_on_arrival', true);

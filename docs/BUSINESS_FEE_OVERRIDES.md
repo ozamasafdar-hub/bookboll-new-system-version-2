@@ -3,7 +3,10 @@
 Two independent booking rates: marketplace and own website (shared by Free and Premium).
 Resolve each as listing → business → city → country → global. Null inherits; zero is a valid override.
 Existing fixed marketplace deposits stay explicit listing overrides for deposit bookings only.
-Full-online marketplace payments use the percentage; website payments use the website percentage.
+The website tab has its own independent `payment_options.site_deposit_amount` override,
+shared by Free and Premium. Zero uses the resolved percentage. Each fixed deposit applies
+per booked slot and is capped at that slot's price; full-online payments keep the percentage.
+Only superadmin can change either fixed amount. Ordinary provider edits preserve them.
 Every booking freezes the rate, source, fee type and monetary split. Historical receipts are never repriced.
 
 ## Interface plan
@@ -21,7 +24,7 @@ Left aligned settings use two labelled rows rather than pricing cards:
                                     Cancel   Save fees
 
 The listing editor keeps its channel switch and money examples. A fixed deposit has its
-own labelled amount and per-booking explanation, distinct from the full-online percentage.
+own labelled amount and per-slot explanation on each channel, distinct from the full-online percentage.
 An optional Premium expiry date is adjacent to the complimentary plan choice; the summary
 states the last included date and automatic return to Free. Empty means no expiry.
 
@@ -52,3 +55,9 @@ provider permission denials, dated complimentary Premium and unchanged historica
 totals. Temporary changes were limited to QA business 25 / venue 24 / listing 68; original
 settings were restored. Browser verification also caught a missing API import that prevented
 the payout readiness check from opening external-business listing editors; this is repaired.
+
+Website fixed deposits: 192 MySQL checkout, reporting, promotion, permission and listing
+regressions pass (32,230 assertions), including different fixed amounts on the two channels,
+both plans/operators, and saved splits after later edits. Customer checkout and conversion
+checks pass; both storefront and dashboard production builds pass. No new migration is needed
+for the website amount: it uses the existing MySQL JSON payment-options column.

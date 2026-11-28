@@ -87,9 +87,12 @@ class CommissionPolicy
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 
-    public static function fixedDeposit(?Listing $listing): float
+    public static function fixedDeposit(?Listing $listing, string $channel = self::CHANNEL_MARKETPLACE): float
     {
         $options = $listing?->payment_options ?? [];
+        if ($channel === self::CHANNEL_SITE) {
+            return max(0, (float) ($options['site_deposit_amount'] ?? 0));
+        }
         return max(0, (float) ($options['deposit']['amount'] ?? $options['deposit_amount'] ?? 0));
     }
 
@@ -146,9 +149,10 @@ class CommissionPolicy
         $effective = self::effectiveRatePct($listing, $channel, $business);
 
         $split = Money::split(max(0, $totalMinor), $effective);
-        $fixed = $channel !== self::CHANNEL_SITE && $method === 'deposit' && self::fixedDeposit($listing) > 0;
+        $fixedAmount = self::fixedDeposit($listing, $channel);
+        $fixed = $method === 'deposit' && $fixedAmount > 0;
         if ($fixed) {
-            $split['fee'] = min(max(0, $totalMinor), Money::toMinor(self::fixedDeposit($listing), $currency));
+            $split['fee'] = min(max(0, $totalMinor), Money::toMinor($fixedAmount, $currency));
             $split['remainder'] = max(0, $totalMinor) - $split['fee'];
         }
 

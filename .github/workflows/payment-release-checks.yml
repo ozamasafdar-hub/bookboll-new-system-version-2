@@ -49,7 +49,7 @@ jobs:
       - name: Storefront tracking and category analytics regressions
         run: node --test tests/tracking.test.js tests/trackingEnvironment.test.js tests/bookingConversionFlow.test.js tests/portalTracking.test.js tests/categoryPopularity.test.js tests/appDownloadCard.test.js
         working-directory: bookboll-new-system/web
-      - run: node --test tests/customerBookingPresentation.test.js tests/personalBookings.test.js tests/chatMentions.test.js
+      - run: node --test tests/customerBookingPresentation.test.js tests/personalBookings.test.js tests/chatMentions.test.js tests/paymentChoice.test.js
         working-directory: bookboll-new-system/web
       - run: composer install --no-interaction --prefer-dist --no-scripts
         working-directory: bookboll-BACKEND

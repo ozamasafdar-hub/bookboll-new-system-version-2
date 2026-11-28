@@ -49,3 +49,12 @@ test('remaining checkout is one payment with paid and pending parts', async () =
   assert.match(html,/Partly collected/)
   assert.doesNotMatch(html,/aria-label="Review refund/)
 })
+
+test('fixed fee labels identify the website or marketplace without presenting a percentage', async () => {
+ for (const channel of ['site','marketplace']) {
+  const html=await render({payment:{id:1,payment_id:'QA-FIXED',currency:'QAR',amount:35,status:'paid',channel,
+   category:'provider_booking_fee',recipient_label:'Bookboll',fee_type:'fixed_deposit',fee_rate:10}})
+  assert.match(html,new RegExp(`Fixed ${channel==='site'?'website':'marketplace'} deposit`))
+  assert.doesNotMatch(html,/10%/)
+ }
+})

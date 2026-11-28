@@ -150,7 +150,8 @@ const adapterSource = readFileSync(new URL('../src/customer/apiBooking.js', impo
 // specifiers against — so every remaining ../lib/ import has to become absolute.
 // Rewritten by pattern rather than by name: listing them one by one meant the
 // next helper the adapter imported broke this file instead of its own.
-).replace(/'\.\.\/lib\/([A-Za-z0-9_.-]+\.js)'/g, (_, file) => JSON.stringify(new URL(`../src/lib/${file}`, import.meta.url).href))
+).replace("import { trackBookingConversion } from '../lib/bookingConversions.js'", 'const trackBookingConversion = async () => false;')
+ .replace(/'\.\.\/lib\/([A-Za-z0-9_.-]+\.js)'/g, (_, file) => JSON.stringify(new URL(`../src/lib/${file}`, import.meta.url).href))
 const adapter = await import('data:text/javascript;base64,' + Buffer.from(adapterSource).toString('base64'))
 const request = { listing: { id: 'fixture' }, location: { id: 1 }, selectionByDate: { '2026-10-13': [{ start_time: '10:00', end_time: '11:00' }] } }
 
@@ -231,6 +232,30 @@ test('own-site full-online needs payouts and two methods require an explicit cho
   await vue.nextTick()
   await connected.state.confirm()
   assert.equal(connected.calls[0].payment.method,'online')
+})
+
+test('own-site checkout uses its fixed deposit per slot without borrowing the marketplace amount', async t => {
+ const po={site_online_enabled:true,site_deposit_enabled:true,site_deposit_percentage:0,site_deposit_amount:35,deposit_amount:100}
+ for (const providerHasPayout of [false,true]) {
+  const {state,calls}=checkout(t,po,{site:true,providerHasPayout})
+  state.selectedByDate.value={'2026-10-13':[
+   {start_time:'10:00',end_time:'11:00',price:125},
+   {start_time:'11:00',end_time:'12:00',price:125},
+  ]}
+  await vue.nextTick()
+  state.payMethod.value='deposit'
+  await vue.nextTick()
+  assert.equal(state.plan.value.depositAmount,35)
+  assert.equal(state.paySplit.value.online,70)
+  assert.equal(state.paySplit.value.arrival,state.payableTotal.value-70)
+  await state.confirm()
+  assert.equal(calls[0].surface,'site'); assert.equal(calls[0].payment.method,'deposit')
+  if(providerHasPayout){
+   state.payMethod.value='online'; await vue.nextTick()
+   assert.equal(state.paySplit.value.online,state.payableTotal.value)
+   assert.equal(state.paySplit.value.arrival,0)
+  }
+ }
 })
 
 test('cash-only, missing and unusable own-site settings cannot book or acquire holds', async t => {

@@ -14,9 +14,8 @@ final class BookingPromotion
     public static function fee(Listing $listing, float $gross, string $surface, string $method, int $count = 1): float
     {
         $currency = CommissionPolicy::currencyFor($listing);
-        $po = $listing->payment_options ?? [];
-        $fixed = (float) ($po['deposit']['amount'] ?? $po['deposit_amount'] ?? 0);
-        if ($method === 'deposit_remaining_on_arrival' && $surface !== 'site' && $fixed > 0) {
+        $fixed = CommissionPolicy::fixedDeposit($listing, $surface);
+        if ($method === 'deposit_remaining_on_arrival' && $fixed > 0) {
             return round(min($gross, $fixed * max(1, $count)), 2);
         }
         return Money::toMajor(Money::percentOf(Money::toMinor($gross, $currency), CommissionPolicy::effectiveRatePct($listing, $surface)), $currency);
@@ -33,9 +32,7 @@ final class BookingPromotion
 
     private static function hasFixedDeposit(Listing $listing, string $surface, string $method): bool
     {
-        $options = $listing->payment_options ?? [];
-        return $method === 'deposit_remaining_on_arrival' && $surface !== 'site'
-            && (float) ($options['deposit']['amount'] ?? $options['deposit_amount'] ?? 0) > 0;
+        return $method === 'deposit_remaining_on_arrival' && CommissionPolicy::fixedDeposit($listing, $surface) > 0;
     }
 
     /** Price each slot first so rounding and fixed deposits cannot overspend a fee. */

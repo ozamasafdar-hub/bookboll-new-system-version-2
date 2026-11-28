@@ -50,25 +50,28 @@ it('refuses comeback codes on a provider website',function(){
     expect(BookingPromotion::discount($p,$this->listing,100,'site','online_payment'))->toBe(0.0);
 });
 
-it('keeps the fixed deposit for a provider promo',function(){
-    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>25]]]);
-    $b=fundedBooking('provider','deposit_remaining_on_arrival');
+it('keeps the fixed deposit for a provider promo',function($surface){
+    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>25],'site_deposit_amount'=>25,'site_deposit_enabled'=>true]]);
+    $b=fundedBooking('provider','deposit_remaining_on_arrival',$surface);
     expect((float)$b->total_price)->toBe(90.0)->and((int)$b->commission_fee_minor)->toBe(2500)
         ->and((float)$b->payments()->where('type','deposit')->value('amount'))->toBe(25.0)
         ->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe(65.0);
-});
-it('caps a Bookboll promo at the fixed deposit and never reduces the provider remainder',function(){
-    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>5]]]);
-    $b=fundedBooking('bookboll','deposit_remaining_on_arrival');
+})->with(['marketplace','site']);
+
+it('caps a Bookboll promo at the fixed deposit and never reduces the provider remainder',function($surface){
+    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>5],'site_deposit_amount'=>5,'site_deposit_enabled'=>true]]);
+    $b=fundedBooking('bookboll','deposit_remaining_on_arrival',$surface);
     expect((float)$b->total_price)->toBe(95.0)->and(PaymentFinancialContext::forNewBooking($b)['net_fee_minor'])->toBe(0)
         ->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe(95.0);
-});
-it('preserves each fixed deposit even when one slot is cheaper than the requested discount',function(){
-    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>20]]]);
+})->with(['marketplace','site']);
+
+it('preserves each fixed deposit even when one slot is cheaper than the requested discount',function($surface){
+    $this->listing->update(['payment_options'=>['deposit'=>['amount'=>20],'site_deposit_amount'=>20,'site_deposit_enabled'=>true]]);
     $p=new Promocode(['recipient'=>'provider','discount_type'=>'percentage','discount_value'=>95]);
-    $q=BookingPromotion::breakdown($p,$this->listing,[10,100],'marketplace','deposit_remaining_on_arrival');
+    $q=BookingPromotion::breakdown($p,$this->listing,[10,100],$surface,'deposit_remaining_on_arrival');
     expect($q['parts'])->toBe([0,80])->and($q['fee_parts'])->toBe([10.0,20.0])->and($q['discount'])->toBe(80.0);
-});
+})->with(['marketplace','site']);
+
 it('caps combined platform discounts at the sum of rounded slot fees',function(){
     $p=new Promocode(['recipient'=>'bookboll','discount_type'=>'percentage','discount_value'=>100]);
     $q=BookingPromotion::breakdown($p,$this->listing,[0.03,0.03,0.03],'marketplace','online_payment');

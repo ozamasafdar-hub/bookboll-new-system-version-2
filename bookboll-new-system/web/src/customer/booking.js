@@ -94,7 +94,7 @@ export function effectivePaymentOptions(po, { surface = 'marketplace', providerH
     online_payment_enabled: !!po?.site_online_enabled && !!providerHasPayout,
     cash_on_arrival: false,
     deposit_percentage: Number(po?.site_deposit_percentage) || 0,
-    deposit_amount: 0,
+    deposit_amount: Number(po?.site_deposit_amount) || 0,
   }
 }
 

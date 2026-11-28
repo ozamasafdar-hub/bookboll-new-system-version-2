@@ -14,6 +14,7 @@ class ListingFeeControl
         Validator::make($data, ['commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             "$paymentKey.deposit_amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2',
+            "$paymentKey.site_deposit_amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2',
             "$paymentKey.deposit.amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2'])->validate();
         $superadmin = AccountAdministration::isSuperAdmin($request->user() ?? auth()->user());
         foreach (['commission_rate', 'website_commission_rate'] as $key) {
@@ -32,6 +33,10 @@ class ListingFeeControl
             abort_unless($superadmin || (float) $fixed === $old, 403, 'Only superadmins can change a fixed marketplace deposit.');
             $payment['deposit_amount'] = (float) $fixed;
             if ($paymentKey === 'payment_options') $payment['deposit']['amount'] = (float) $fixed;
+            $oldSite = CommissionPolicy::fixedDeposit($listing, CommissionPolicy::CHANNEL_SITE);
+            $siteFixed = $payment['site_deposit_amount'] ?? $oldSite;
+            abort_unless($superadmin || (float) $siteFixed === $oldSite, 403, 'Only superadmins can change a fixed website deposit.');
+            $payment['site_deposit_amount'] = (float) $siteFixed;
             $data[$paymentKey] = $payment;
         }
         return $data;
