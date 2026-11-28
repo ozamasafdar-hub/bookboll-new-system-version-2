@@ -32,3 +32,12 @@ New paid listing checkout and renewal resume requests return 410. Signed histori
 Required CI: `ProviderMembershipSuiteTest`, `ProviderMemberTest`, `MembershipListingTest`, `GeographySettingsTest`, `PaymentReleaseGateTest`; frontend `memberSuite.test.js`, `marketSettings.test.js`, `businessPhone.test.js` and production builds. Cover month ends, leap years, plan snapshots, next-month balances, pause/cancel/resume, legacy receipts, idempotency, overpayment, scoped/viewer access, roster eligibility, class cancellation and free publication on both surfaces. All integration tests use disposable MySQL `bookboll_test`.
 
 Do not claim this suite provides automatic member charging, automatic messaging, refunds, payroll, biometric check-in or reserved court capacity. Those are separate features.
+
+## Verified on Railway — 28 November 2026
+
+- Deployed code `dbfc536` successfully to the admin/API, marketplace and business services. GitHub Payment release checks completed successfully.
+- Local MySQL: 83 tests, 482 assertions across the five required backend suites; 27 focused frontend checks; admin, business and marketplace production builds passed.
+- Railway private fixtures in the existing QA Lifecycle businesses: provider-created program 2 and superadmin-created program 3. Both accrued two monthly periods at QAR 100. The first was recorded as received, leaving QAR 100 due for the next period. Duplicate receipt retries did not add money; a subsequent plan price change to QAR 150 did not alter existing members' QAR 100 terms.
+- Class rosters, present/absent/excused/cancelled attendance, class cancellation/restoration, due filtering and cross-business 404 responses passed. A provider viewer received 403 when attempting attendance changes. Retired checkout remains blocked by the Railway workspace gate (409); production's retired endpoint is covered by the 410 regression test.
+- Browser checks: created a private QA member using the country-code selector and monthly plan, recorded QAR 150 received offline, verified the period showed paid and zero remaining with the next renewal date, created a class schedule and marked attendance in its roster.
+- QA membership listings remain drafts and are hidden from both public surfaces. No membership Stripe charges or outbound messages were sent. Membership collections are provider records, excluded from Bookboll booking revenue.
