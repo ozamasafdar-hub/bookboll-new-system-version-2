@@ -85,7 +85,7 @@ function methodClick(kind, e) {
 
         <details v-if="canManageFees" class="lp-admin"><summary>{{ isSite ? 'Website fee override' : 'Marketplace fee overrides' }}</summary>
           <label>Percentage fee<input type="number" min="0" max="100" step="0.01" :value="isSite ? form.website_commission_rate : form.commission_rate" placeholder="Leave blank to inherit" @input="emit(isSite ? 'website-commission' : 'commission', $event.target.value)" /></label>
-          <p class="lp-muted">Leave blank to inherit the business rate, then city, country or global default. Enter 0 for no fee.</p>
+          <p class="lp-muted">Leave blank to inherit the venue rate, then business, city, country or global default. Enter 0 for no fee.</p>
           <label>Fixed deposit per booked slot ({{ currency }})<input type="number" min="0" max="99999999.99" step="0.01" :value="isSite ? payment.site_deposit_amount : payment.deposit_amount" @input="emit(isSite ? 'site-fixed-deposit' : 'fixed-deposit', $event.target.value)" /></label><p class="lp-muted">0 uses the percentage above. This fixed amount applies only to {{ isSite ? 'your website' : 'marketplace' }} deposit bookings and cannot exceed the slot price. Full online payments keep the percentage fee.</p>
         </details>
         <fieldset class="lp-methods" :disabled="statusUncertain">
@@ -95,7 +95,7 @@ function methodClick(kind, e) {
             <label class="lp-method-choice"><input type="checkbox" :checked="depositOn" :class="{ 'input-invalid': methodError }" @change="emit('method', depositKey, $event.target.checked)" /><span><strong>Deposit + on arrival</strong><small>Bookboll keeps the online deposit fee. You collect the remaining balance on arrival.</small></span></label>
             <div v-if="depositOn" class="lp-method-details">
               <p v-if="fixedDeposit" class="lp-explanation">The fixed deposit is {{ currency }} {{ fixedDeposit }} per booked slot, capped at the booking price. Bookboll keeps this deposit; collect the balance shown below on arrival. No payout connection is needed for this method.</p>
-              <p v-else-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The resolved rate includes any business or listing override. No payout connection is needed for this method.</p>
+              <p v-else-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The resolved rate includes any business, venue or listing override. No payout connection is needed for this method.</p>
               <p v-else class="lp-explanation">The {{ example.feePct }}% deposit is included in the booking price. It is Bookboll’s fee, not money owed to your business. Collect only the remaining {{ +(100 - example.feePct).toFixed(2) }}% when the customer arrives.</p>
               <PaymentExample :currency="currency" :total="example.total" :rows="depositRows" />
             </div>
