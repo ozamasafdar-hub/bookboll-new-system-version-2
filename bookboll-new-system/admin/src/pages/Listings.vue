@@ -3,6 +3,7 @@ import { isBookbollVenue } from '../lib/finance.js'
 import ExportDialog from '../components/ExportDialog.vue'
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { loadReferenceData } from '../lib/referenceData.js'
+import { apiFetch } from '../lib/api.js'
 import { uploadImage } from '../lib/imageUpload.js'
 import {
   fetchPaymentAccount, createPaymentAccount, updatePaymentAccount, deletePaymentAccount,

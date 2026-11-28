@@ -46,3 +46,9 @@ settlement and analytics run normally. Frontend checks and the dashboard product
 The 11v11 Al Waab listing was inspected read-only on Railway: QAR 350 base price,
 QAR 100 fixed deposit, inherited marketplace percentage. The mismatch was the editor's
 percentage-only example and its reset-to-zero save payload. Both are corrected.
+
+Railway QA verified business overrides, zero listing overrides, preserved fixed deposits,
+provider permission denials, dated complimentary Premium and unchanged historical payment
+totals. Temporary changes were limited to QA business 25 / venue 24 / listing 68; original
+settings were restored. Browser verification also caught a missing API import that prevented
+the payout readiness check from opening external-business listing editors; this is repaired.
