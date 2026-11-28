@@ -36,7 +36,7 @@ function entry(item) { try { const d=JSON.parse(item.details); return `${d.befor
           <label><input v-model="plan" type="radio" value="free" :disabled="state.billing_conflict" @change="acknowledged=false" /><span><strong>Free</strong><small>Free features and website fee. Premium website features become unavailable; saved content stays.</small></span></label>
           <label v-if="state.override"><input v-model="plan" type="radio" value="billing" @change="acknowledged=false" /><span><strong>Return to normal billing</strong><small>Remove the manual setting. Without an active subscription the business becomes Free and can purchase Premium itself.</small></span></label>
         </fieldset>
-        <p class="management-note">Marketplace membership listing subscriptions stay separate on every plan.</p>
+        <p class="management-note">Membership listings and member management are free on every plan.</p>
         <label class="management-field">Reason for the change<textarea v-model="reason" rows="2" minlength="5" maxlength="500" required placeholder="For example: complimentary access agreed with the business" /></label>
         <label class="management-confirm"><input v-model="acknowledged" type="checkbox" /><span>Apply this plan to the business and all its team members. No payment will be taken.</span></label>
         <details class="management-history"><summary>Recent plan changes</summary><p v-if="!state.history?.length">No recorded plan changes yet.</p><article v-for="item in state.history" :key="item.id"><strong>{{ entry(item) }}</strong><small>{{ item.actor_email }} · {{ new Date(item.timestamp).toLocaleString() }}</small></article></details>

@@ -140,9 +140,7 @@ class ProgramSaveService
         $candidate = $existing ? clone $existing : new ClassProgram();
         $candidate->fill(['venue_id' => $venue?->id, 'mapped_owner_user_id' => $ownerId, 'owner_user_id' => $ownerId]);
         $candidate->setRelation('venue', $venue);
-        if (!empty($data['show_on_provider_site']) && !\App\Support\MembershipListingPolicy::websiteEntitled($candidate)) {
-            return sendError('Premium is required to show membership listings on this business’s website.', ['feature' => 'membership_website'], 403);
-        }
+
         $data['contact_phone'] = trim($data['contact_phone'] ?? $venue?->phone ?? '');
         if (!$isDraft) {
             abort_unless($venue, 422, 'Choose a venue before publishing.');

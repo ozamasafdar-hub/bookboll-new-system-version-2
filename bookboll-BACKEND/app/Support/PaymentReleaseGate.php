@@ -16,7 +16,7 @@ class PaymentReleaseGate
         'reversal_rehearsal'=>'Recovery and replay tested',
         'financial_regression'=>'All payment rules tested',
         'writer_acceptance'=>'Booking and payment entry points tested',
-        'membership_listing_billing'=>'Listing billing and visibility lifecycle tested in Stripe test mode',
+        'membership_management'=>'Free membership visibility, recurring offline fees and class access verified',
         'legacy_membership_retirement'=>'Legacy customer membership renewals ended and verified',
         'promotion_funding'=>'Provider, platform and fixed-deposit promo allocations verified',
         'provider_connect_settlement'=>'External-provider full-online split verified in Stripe test mode',
@@ -82,7 +82,8 @@ class PaymentReleaseGate
                 && Schema::hasTable('payment_allocations') && Schema::hasTable('payment_release_identity')
                 && Schema::hasColumn('bookings','checkout_reference') && Schema::hasTable('checkout_payment_collections') && Schema::hasTable('payment_review_decisions')
                 && Schema::hasTable('payment_bulk_actions') && Schema::hasTable('payment_bulk_action_items') && Schema::hasTable('business_payment_connections')
-                && Schema::hasTable('business_connect_states') && Schema::hasColumn('stripe_sessions','settlement');
+                && Schema::hasTable('business_connect_states') && Schema::hasColumn('stripe_sessions','settlement')
+                && Schema::hasTable('provider_member_charges') && Schema::hasTable('provider_member_classes');
             $add('schema', 'Required database migrations installed', $schemaReady, $schemaReady ? 'Required payment tables and migrations are installed.' : 'Apply the missing schema migrations before release.');
             if ($schemaReady) $identity = $this->identity();
             $workspace = $this->workspace();
@@ -121,11 +122,13 @@ class PaymentReleaseGate
                         && ($artifact['allocations_conserve'] ?? false) === true
                         && ($artifact['unexpected_changes'] ?? null) === 0;
                 }
-                if ($passed && ($scope === 'refunds' || in_array($id, ['membership_listing_billing','provider_connect_settlement'], true))) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
+                if ($passed && ($scope === 'refunds' || $id === 'provider_connect_settlement')) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
                 $add($id, $label, $passed, $passed ? 'Verified evidence matches this release.' : 'Missing, failed, changed or mismatched release evidence.', $scope);
             }
             $legacyCount = DB::table('class_subscriptions')->whereNotNull('stripe_subscription_id')->whereNotIn('status', ['cancelled','canceled','expired','ended'])->count();
             $add('legacy_membership_renewals', 'Legacy academy customer billing has ended', $legacyCount === 0, 'Verify that no legacy customer Stripe subscriptions can renew. Dummy subscriber records are not imported into the manual register.');
+            $listingRenewals=DB::table('membership_listing_subscriptions')->whereNotNull('stripe_subscription_id')->whereNotIn('status',['canceled','incomplete_expired'])->count();
+            $add('legacy_listing_renewals','Paid membership listing renewals have ended',$listingRenewals===0,'Membership listings are free. Verify any old Stripe listing subscriptions are cancelled before live use; a local status change alone is not proof.');
             $stripeReady = preg_match('/^(sk|rk)_live_/', trim((string) config('services.stripe.secret'))) === 1
                 && str_starts_with(trim((string) config('services.stripe.webhook_secret')), 'whsec_');
             $add('stripe_configuration', 'Stripe and webhook signing configured', $stripeReady, 'Stripe credentials and the signed webhook endpoint are required. No credentials are shown here.', 'refunds');

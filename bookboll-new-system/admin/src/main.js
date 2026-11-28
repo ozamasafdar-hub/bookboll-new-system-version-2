@@ -29,6 +29,7 @@ import AuditLogs from './pages/AuditLogs.vue'
 import Settings from './pages/Settings.vue'
 import PaymentSetup from './pages/PaymentSetup.vue'
 import Subscriptions from './pages/ProviderMembers.vue'
+import MembershipCalendar from './pages/MembershipCalendar.vue'
 import Moderation from './pages/Moderation.vue'
 import Brand from './pages/Brand.vue'
 import Banners from './pages/Banners.vue'
@@ -65,6 +66,7 @@ const router = createRouter({
     admin('/calendar', Calendar),
     admin('/listings', Listings),
     admin('/memberships', ClassesSubscriptions),
+    admin('/membership-calendar', MembershipCalendar),
     admin('/customers', Customers),
     admin('/payments', Payments),
     admin('/promocodes', Promocodes),

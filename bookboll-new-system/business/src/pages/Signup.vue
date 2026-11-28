@@ -526,7 +526,7 @@ async function goDashboard() {
               </div>
             </div>
             <div class="ob-site-address"><Globe :size="18" /><div><strong>Your reserved web address</strong><span>{{ liveHost }}</span><small>Connect your own domain later in My Website.</small></div></div>
-            <p class="ob-preview-note"><Sparkles :size="16" /> Your booking listings appear here when published. Membership listings on your own website require Premium.</p>
+            <p class="ob-preview-note"><Sparkles :size="16" /> Your booking listings appear here when published. Membership listings are included free on your website.</p>
           </div>
         </div>
 

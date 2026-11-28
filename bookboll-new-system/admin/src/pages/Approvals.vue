@@ -794,7 +794,6 @@ const PREVIEW_PROGRAM_FIELDS = [
   { key: 'contact_phone', label: 'Contact phone' },
   { key: 'schedule_description', label: 'Schedule information' },
   { key: 'listing_details', label: 'Membership information', fmt: membershipInformation },
-  { key: 'listing_monthly_price', label: 'Marketplace listing fee (USD/month)' },
   { key: 'currency', label: 'Currency' },
   { key: 'billing_interval', label: 'Billing Interval' },
   { key: 'session_duration_minutes', label: 'Session Duration (min)' },

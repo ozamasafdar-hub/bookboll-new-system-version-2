@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
-use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment};
+use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
+use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,11 +15,11 @@ class ProviderMemberController extends Controller {
         DB::table('provider_member_activity')->insert(['member_id'=>$m->id,'actor_id'=>$r->user()->id,'action'=>$action,'details'=>json_encode($details),'created_at'=>now()]);
     }
     private function map(ProviderMember $m): array {
-        $paid = (float)($m->received ?? $m->payments()->whereNull('voided_at')->sum('amount'));
-        return array_merge($m->toArray(), ['effective_status'=>$m->effectiveStatus(),'received'=>$paid,'balance'=>round((float)$m->agreed_fee-$paid,2),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
+        $ledger=app(ProviderMemberLedger::class); $m=$ledger->sync($m); $money=$ledger->summary($m);
+        return array_merge($m->toArray(), $money, ['effective_status'=>$m->effectiveStatus(),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
     }
     public function index(Request $r) {
-        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired','page'=>'nullable|integer|min:1']);
+        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
         $q=$this->members($r)->with('program.venue')->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],'amount')->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
@@ -31,9 +32,18 @@ class ProviderMemberController extends Controller {
                 else $q->where('starts_on','<=',$today)->where(fn($w)=>$w->whereNull('ends_on')->orWhere('ends_on','>=',$today));
             }
         }
+        // Materialize due periods before filtering so collections include every matching member.
+        if (!empty($d['payment_status'])) {
+            $ledger=app(ProviderMemberLedger::class);
+            (clone $q)->reorder()->chunkById(100,fn($members)=>$members->each(fn($m)=>$ledger->sync($m)));
+            $open=fn($w)=>$w->whereRaw('provider_member_charges.amount > COALESCE((SELECT SUM(p.amount) FROM provider_member_payments p WHERE p.charge_id=provider_member_charges.id AND p.voided_at IS NULL),0)');
+            if ($d['payment_status']==='paid') $q->whereDoesntHave('charges',$open);
+            else $q->whereHas('charges',function($w)use($open,$d){$open($w);if($d['payment_status']==='overdue')$w->where('due_on','<',now()->toDateString());});
+        }
         $page=$q->latest('id')->paginate(30);
         return sendSuccess('Member register loaded',['members'=>$page->getCollection()->map(fn($m)=>$this->map($m)), 'total'=>$page->total(),'page'=>$page->currentPage(),'last_page'=>$page->lastPage(),
-            'programs'=>$this->programs($r)->with('venue')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR'])]);
+            'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)]),
+            'plans'=>ProviderMemberPlan::whereIn('program_id',$this->programs($r)->select('id'))->orderBy('name')->get()]);
     }
     public function show(Request $r, int $id) {
         $m=$this->member($r,$id); $m->load('program.venue');
@@ -43,6 +53,19 @@ class ProviderMemberController extends Controller {
     private function validated(Request $r): array {
         $d=$r->validate(['program_id'=>'required|integer','name'=>'required|string|max:150','phone'=>'nullable|string|max:40','email'=>'nullable|email|max:190','guardian_name'=>'nullable|string|max:150','emergency_phone'=>'nullable|string|max:40','starts_on'=>'required|date_format:Y-m-d','ends_on'=>'nullable|date_format:Y-m-d|after_or_equal:starts_on','notes'=>'nullable|string|max:3000','agreed_fee'=>'required|numeric|min:0|max:1000000','currency'=>'required|regex:/^[A-Z]{3}$/']);
         $this->programs($r)->findOrFail($d['program_id']);
+        $terms=$r->validate(['plan_id'=>'nullable|integer','billing_interval'=>'sometimes|in:once,weekly,monthly,yearly']);
+        $d=array_merge($d,$terms);
+        foreach (['phone','emergency_phone'] as $field) if (!empty($d[$field])) {
+            $d[$field]=\App\Support\BusinessPhone::normalize($d[$field]);
+            abort_unless(preg_match('/^\+[1-9][0-9]{7,14}$/',$d[$field]),422,'Use an international phone number with its country calling code.');
+        }
+        if (!empty($d['plan_id'])) {
+            $plan=ProviderMemberPlan::where('program_id',$d['program_id'])->findOrFail($d['plan_id']);
+            if (!$r->route('id')) {
+                abort_unless($plan->active,422,'Choose an active plan.');
+                $d=array_merge($d,['agreed_fee'=>$plan->amount,'currency'=>$plan->currency,'billing_interval'=>$plan->interval,'plan_name'=>$plan->name]);
+            }
+        }
         return $d;
     }
     public function store(Request $r) {
@@ -55,13 +78,22 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
+            if ($m->billing_initialized) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
+                abort_if(array_key_exists($key,$d) && $d[$key]!=$m->$key,422,'Billing terms are already recorded. Add a new membership for a new plan or price; existing periods keep their amounts.');
+            }
             $before=$m->only(array_keys($d)); $m->update($d); $this->audit($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
             return sendSuccess('Member updated',['member'=>$this->map($m)]);
         });
     }
     public function state(Request $r, int $id) {
         $d=$r->validate(['status'=>'required|in:active,paused,cancelled','reason'=>'required|string|max:500']);
-        return DB::transaction(function() use($r,$id,$d){$m=$this->members($r)->lockForUpdate()->findOrFail($id);$old=$m->status;$m->update(['status'=>$d['status']]);$this->audit($r,$m,'Status changed',['from'=>$old,'to'=>$d['status'],'reason'=>$d['reason']]);return sendSuccess('Membership status updated');});
+        return DB::transaction(function() use($r,$id,$d){
+            $m=$this->members($r)->lockForUpdate()->findOrFail($id);$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
+            if ($old!=='active' && $d['status']==='active' && $m->billing_interval!=='once' && $m->next_due_on && $m->next_due_on<$ledger->today($m)) {
+                $m->next_due_on=$ledger->today($m); $m->billing_anchor=$m->next_due_on;
+            }
+            $m->status=$d['status'];$m->save();$this->audit($r,$m,'Status changed',['from'=>$old,'to'=>$d['status'],'reason'=>$d['reason']]);return sendSuccess('Membership status updated');
+        });
     }
     public function attendance(Request $r, int $id) {
         $d=$r->validate(['attended_on'=>'required|date_format:Y-m-d|before_or_equal:today','session'=>'required|string|max:100','status'=>'required|in:present,absent,excused','note'=>'nullable|string|max:500']);
@@ -74,13 +106,20 @@ class ProviderMemberController extends Controller {
         });
     }
     public function payment(Request $r, int $id) {
-        $d=$r->validate(['request_id'=>'required|uuid','amount'=>'required|numeric|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
+        $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
+            $m=app(ProviderMemberLedger::class)->sync($m);
             $existing=ProviderMemberPayment::where('request_id',$d['request_id'])->first();
             abort_if($existing && $existing->member_id!==$m->id,409,'This payment reference has already been used.');
-            abort_if($existing && ((float)$existing->amount!==(float)$d['amount'] || $existing->method!==$d['method'] || $existing->paid_on!==$d['paid_on']),409,'This receipt was already saved with different details. Refresh the member before recording another payment.');
-            if (!$existing) { $m->payments()->create($d+['recorded_by'=>$r->user()->id]);$this->audit($r,$m,'Offline payment recorded',$d); }
+            abort_if($existing && ((float)$existing->amount!==(float)$d['amount'] || $existing->method!==$d['method'] || $existing->paid_on!==$d['paid_on'] || (!empty($d['charge_id']) && $existing->charge_id!=$d['charge_id'])),409,'This receipt was already saved with different details. Refresh the member before recording another payment.');
+            if (!$existing) {
+                $charge=!empty($d['charge_id'])?$m->charges()->findOrFail($d['charge_id']):($m->billing_interval==='once'?$m->charges()->first():null);
+                abort_unless($charge,422,'Select the fee period this payment covers.');
+                $remaining=round((float)$charge->amount-(float)$charge->payments()->whereNull('voided_at')->sum('amount'),2);
+                abort_if(round((float)$d['amount'],2)>$remaining,422,'The amount exceeds this period’s outstanding fee.');
+                $d['charge_id']=$charge->id; $m->payments()->create($d+['recorded_by'=>$r->user()->id]);$this->audit($r,$m,'Offline payment recorded',$d);
+            }
             return sendSuccess('Offline payment recorded. No money was charged.');
         });
     }

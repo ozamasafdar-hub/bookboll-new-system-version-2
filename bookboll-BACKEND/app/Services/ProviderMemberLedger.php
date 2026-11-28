@@ -1,0 +1,56 @@
+<?php
+namespace App\Services;
+use App\Models\ProviderMember;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+/** Offline amounts owed to the provider. Never creates a platform receipt or Stripe request. */
+class ProviderMemberLedger {
+    public function today(ProviderMember $m): string {
+        return now($m->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+    }
+    public function next(string $start, string $anchor, string $interval): ?string {
+        $date=CarbonImmutable::parse($start); $base=CarbonImmutable::parse($anchor);
+        return match($interval) {
+            'weekly'=>$date->addWeek()->toDateString(),
+            'monthly'=>$date->startOfMonth()->addMonth()->day(min($base->day,$date->startOfMonth()->addMonth()->daysInMonth))->toDateString(),
+            'yearly'=>$date->addYear()->month($base->month)->day(min($base->day,$date->addYear()->month($base->month)->daysInMonth))->toDateString(),
+            default=>null,
+        };
+    }
+    public function sync(ProviderMember $member): ProviderMember {
+        return DB::transaction(function() use($member) {
+            $m=ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+            if (!$m->billing_initialized) {
+                $m->billing_anchor=$m->starts_on; $m->next_due_on=$m->starts_on;
+                // Existing one-off records and receipts keep their exact agreed value.
+                if ($m->billing_interval==='once') {
+                    $charge=$m->charges()->firstOrCreate(['period_start'=>$m->starts_on],['period_end'=>$m->ends_on,'due_on'=>$m->starts_on,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);
+                    $m->payments()->whereNull('charge_id')->update(['charge_id'=>$charge->id]); $m->next_due_on=null;
+                }
+                $m->billing_initialized=true;
+            }
+            $today=$this->today($m);
+            if ($m->status==='active') {
+                while ($m->next_due_on && $m->next_due_on<=$today && (!$m->ends_on || $m->next_due_on<=$m->ends_on)) {
+                    $next=$this->next($m->next_due_on,$m->billing_anchor,$m->billing_interval);
+                    $end=$next ? CarbonImmutable::parse($next)->subDay()->toDateString() : $m->ends_on;
+                    if ($m->ends_on && $end) $end=min($end,$m->ends_on);
+                    $m->charges()->firstOrCreate(['period_start'=>$m->next_due_on],['period_end'=>$end,'due_on'=>$m->next_due_on,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);
+                    $m->next_due_on=$next;
+                }
+            }
+            $m->save(); return $m;
+        });
+    }
+    public function summary(ProviderMember $m): array {
+        $today=$this->today($m);
+        $charges=$m->charges()->withSum(['payments as received'=>fn($q)=>$q->whereNull('voided_at')],'amount')->orderBy('period_start')->get()->map(function($c) use($today) {
+            $balance=round((float)$c->amount-(float)$c->received,2);
+            return array_merge($c->toArray(),['received'=>(float)$c->received,'balance'=>$balance,'status'=>$balance<=0?'paid':($c->due_on<$today?'overdue':($c->due_on===$today?'due':'upcoming'))]);
+        });
+        $next=$m->status==='active' && $m->next_due_on && (!$m->ends_on || $m->next_due_on<=$m->ends_on) ? $m->next_due_on : null;
+        return ['charges'=>$charges,'total_due'=>round($charges->sum('amount'),2),'received'=>round($charges->sum('received'),2),'balance'=>round($charges->sum('balance'),2),
+            'overdue'=>round($charges->where('status','overdue')->sum('balance'),2),'next_due_on'=>$next];
+    }
+}

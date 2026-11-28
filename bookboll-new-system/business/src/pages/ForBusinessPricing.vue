@@ -26,8 +26,8 @@ const CORE_ROWS = computed(() => [
   { label: 'Free branded booking website (yourclub.bookboll.com)' },
   { label: 'Bookboll marketplace listing' },
   { label: 'Court, venue & activity bookings' },
-  { label: 'Membership listings on your own website', free: 'Premium required', premium: 'Included' },
-  { label: 'Marketplace membership listing', free: 'USD 20/month per listing*', premium: 'USD 20/month per listing*' },
+  { label: 'Membership listings on your website & marketplace' },
+  { label: 'Member plans, fees & class attendance' },
   { label: 'Deposits & optional Stripe payouts' },
   { label: 'Calendar & staff accounts' },
 ])
@@ -42,7 +42,7 @@ const PRICING_FAQS = [
   { q: 'What does Premium cost?',
     a: `US$${PREMIUM_YEARLY_TOTAL} per year, billed annually. There is no monthly plan or free trial.` },
   { q: 'Can I switch or cancel later?',
-    a: 'Yes. You can upgrade to annual Premium or cancel its next renewal at any time. You keep Premium until the end of the paid year, then return to Free from your dashboard — your booking website and stored data remain. Own-website membership listings become hidden when Premium ends.' },
+    a: 'Yes. You can upgrade to annual Premium or cancel its next renewal at any time. You keep Premium until the end of the paid year, then return to Free from your dashboard — your booking website and stored data remain. Membership listings and member management stay available on Free.' },
 ]
 
 // SoftwareApplication LD with BOTH plan tiers — lets search engines show the
@@ -57,16 +57,16 @@ const PRICING_LD = {
   description: 'Booking software and a free branded website for sports venues, gyms and academies — free forever plan, annual Premium growth toolkit.',
   offers: [
     { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'USD',
-      description: 'No monthly subscription fee. Booking website, venue marketplace listings and booking payments. Membership marketplace exposure is a separate monthly fee. Standard booking commissions apply on both website and marketplace.' },
+      description: 'No monthly subscription fee. Booking website, venue marketplace listings and booking payments. Membership listings and member management are included. Standard booking commissions apply on both website and marketplace.' },
     { '@type': 'Offer', name: 'Premium (annual)', price: String(PREMIUM_YEARLY_TOTAL), priceCurrency: 'USD',
-      description: 'US$588 billed annually, no free trial. Premium adds membership listings and marketing tools. Booking rates stay the same on both plans.' },
+      description: 'US$588 billed annually, no free trial. Premium adds marketing and website tools. Booking rates stay the same on both plans.' },
   ],
   publisher: { '@type': 'Organization', name: 'Bookboll', url: 'https://bookboll.com/' },
 }
 
 useSeo({
   exactTitle: 'Pricing — Free & Premium Plans | Bookboll for Business',
-  description: `Bookboll for Business: no monthly subscription on Free. Annual Premium at US$${PREMIUM_YEARLY_TOTAL}/year adds own-website membership listings and marketing tools. Booking commissions apply on both plans.`,
+  description: `Bookboll for Business: no monthly subscription on Free. Annual Premium at US$${PREMIUM_YEARLY_TOTAL}/year adds marketing and website tools. Booking commissions apply on both plans.`,
   path: '/pricing',
   jsonLd: [PRICING_LD, faqLd(PRICING_FAQS)],
 })
@@ -131,7 +131,7 @@ const open = ref(-1)
       <div v-if="feeRates" class="fbp-fee-example"><div><strong>A website booking priced at 100</strong><p>Before discounts and payment processing fees, at the global rates above.</p></div><div><span>Your business keeps · any plan</span><b>{{ shareLabel('site') }}</b></div><div><span>Bookboll’s fee</span><b>{{ rateLabel('site') }}</b></div></div>
       <div class="fbp-note">
         <Info :size="14" />
-        <span>Subscription prices are in USD. Premium is ${{ PREMIUM_YEARLY_TOTAL }} once a year with no free trial. Booking commissions apply separately. *Marketplace membership listings default to USD 20 per listing each month on both plans; country/city rates may differ. Customers enrol and pay the academy directly. Your team can manage members, attendance and offline receipts in the dashboard without a payment gateway. Optional extras: a custom domain (one-time fee). <router-link to="/terms" class="fbp-link">Provider terms apply</router-link>.</span>
+        <span>Premium is ${{ PREMIUM_YEARLY_TOTAL }} USD per year. Booking fees are the same on both plans. Membership listings and member management are included free. A custom domain is an optional one-time purchase. <router-link to="/terms" class="fbp-link">Provider terms apply</router-link>.</span>
       </div>
     </section>
 

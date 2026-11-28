@@ -62,7 +62,7 @@ const ALL_CARDS = [
   { to: '/calendar', icon: Calendar, title: 'Calendar', desc: 'See every booking across your venues at a glance.' },
   { to: '/bookings', icon: BookOpen, title: 'Bookings', desc: 'Review, edit and manage incoming reservations.' },
   { to: '/customers', icon: Users, title: 'Customers', desc: 'Your customer CRM — profiles, history and loyalty.' },
-  { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Showcase your academy and manage marketplace listing subscriptions.' },
+  { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Showcase your academy for free on the marketplace and your website.' },
   { to: '/payment-setup', icon: Wallet, title: 'Payment setup', desc: 'Optional Stripe connection for full online booking payments.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
   { to: '/payments', icon: LayoutDashboard, title: 'Payments', desc: 'Collect and reconcile payments.' },

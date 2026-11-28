@@ -24,7 +24,7 @@ import WhatsappIcon from '../components/WhatsappIcon.vue'
 export const NAV_GROUPS = [
   { key: 'home', label: 'Home', icon: Home, to: '/admin' },
   { key: 'analytics', label: 'Analytics', icon: LayoutDashboard, to: '/dashboard' },
-  { key: 'calendar', label: 'Calendar', icon: Calendar, to: '/calendar' },
+  { key: 'calendar', label: 'Calendars', icon: Calendar, blurb: 'Bookings and membership classes, in separate calendars.', items: [{ path: '/calendar', label: 'Venue bookings', icon: Calendar, desc: 'Court and facility reservations' }, { path: '/membership-calendar', label: 'Membership classes', icon: GraduationCap, desc: 'Class rosters, attendance and fees due' }] },
   { key: 'bookings', label: 'Bookings', icon: BookOpen, to: '/bookings' },
   { key: 'listings', label: 'Listings', icon: Building2,
     blurb: 'What you sell — bookable courts and spaces, membership programs, plus special days and closures.',
@@ -34,8 +34,8 @@ export const NAV_GROUPS = [
       'Special days override the weekly schedule for one date.',
     ],
     items: [
-    { path: '/listings', label: 'All listings', icon: Building2, desc: 'Locations, courts, spaces & schedules' },
-    { path: '/memberships', label: 'Memberships', icon: GraduationCap, desc: 'Academy contact listings & listing payments' },
+    { path: '/listings', label: 'Venue booking listings', icon: Building2, desc: 'Locations, courts, spaces & schedules' },
+    { path: '/memberships', label: 'Memberships', icon: GraduationCap, desc: 'Free academy and membership listings' },
     { path: '/special-days', label: 'Special days & closures', icon: CalendarDays, desc: 'Holiday hours, closures & special pricing' },
   ]},
   { key: 'customers', label: 'Customers', icon: Users,
@@ -45,7 +45,7 @@ export const NAV_GROUPS = [
     ],
     items: [
     { path: '/customers', label: 'All customers', icon: Users, desc: 'Profiles, history & contact details' },
-    { path: '/subscriptions', label: 'Membership subscribers', icon: UsersRound, desc: 'Offline enrolments, attendance & member records' },
+    { path: '/subscriptions', label: 'Membership management', icon: UsersRound, desc: 'Offline enrolments, attendance & member records' },
   ]},
   { key: 'money', label: 'Payments', icon: Wallet,
     blurb: 'Booking payments and your connected payout account.',

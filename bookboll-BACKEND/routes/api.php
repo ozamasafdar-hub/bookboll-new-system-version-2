@@ -454,10 +454,19 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
         Route::get('membership-listings', [\App\Http\Controllers\MembershipListingController::class, 'index'])->middleware('capability:view_listings,manage_listings');
         Route::middleware('capability:view_subscriptions,manage_subscriptions')->group(function () {
+            Route::get('membership-suite', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'index']);
+            Route::get('membership-calendar', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'calendar']);
+            Route::get('membership-classes/{id}/{date}', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'roster']);
             Route::get('provider-members', [\App\Http\Controllers\ProviderMemberController::class, 'index']);
             Route::get('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'show']);
         });
         Route::middleware('capability:manage_subscriptions')->group(function () {
+            Route::post('membership-plans', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'savePlan']);
+            Route::put('membership-plans/{id}', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'savePlan']);
+            Route::post('membership-classes', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'saveClass']);
+            Route::put('membership-classes/{id}', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'saveClass']);
+            Route::post('membership-classes/{id}/{date}/state', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'cancelClass']);
+            Route::post('membership-classes/{id}/{date}/attendance', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'attendance']);
             Route::post('provider-members', [\App\Http\Controllers\ProviderMemberController::class, 'store']);
             Route::put('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'update']);
             Route::post('provider-members/{id}/state', [\App\Http\Controllers\ProviderMemberController::class, 'state']);

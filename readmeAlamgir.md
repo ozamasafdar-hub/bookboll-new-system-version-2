@@ -1,3 +1,9 @@
+## Free membership listings and management suite — 28 November 2026
+
+Membership listings are now free on the marketplace and business websites, on Free and Premium. Remove the old paid-listing/Premium-membership assumptions when copying this environment. [Current membership contract and checks](docs/memberships/FREE_MEMBERSHIP_SUITE.md) supersede earlier membership notes. Apply MySQL migration `2026_11_28_000002_add_membership_management_suite`.
+
+Providers manage plans, recurring fee periods, offline collections, cancellations and class attendance. Recurring fees become due automatically until pause, cancellation or end date; existing fees remain due. Plan edits never reprice existing members. All membership money stays outside Bookboll's booking/payment analytics. The separate class calendar and period-based receipts have tenant/viewer checks in required CI. The release gate now requires free-membership evidence and checks that old paid listing renewals have ended.
+
 ## Completed Railway Stripe and Meta tests — 28 November 2026
 
 The requested Railway bookings now have verified Stripe sandbox settlement **and** processed checkout/Purchase events in test pixel **1174577295029069**: booking **20831** paid a **9 QAR deposit** on a 45-QAR booking, leaving 36 QAR pending; bookings **20829 + 20830** paid **180 QAR** in one two-slot checkout. Meta received 9 QAR and 180 QAR respectively for both InitiateCheckout and Purchase. Receipt refreshes did not duplicate Purchase. See [exact payment/event IDs and limits](docs/BOOKING_CONVERSIONS.md#completed-railway-browser-payments--28-november-2026). These are Railway results, separate from the earlier local tests below.

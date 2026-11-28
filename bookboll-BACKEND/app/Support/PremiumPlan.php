@@ -35,7 +35,6 @@ class PremiumPlan
 
     /** Canonical feature list (order = upsell display order), mirroring premium.js. */
     public const FEATURES = [
-        ['key' => 'membership_website', 'label' => 'Own-website membership listings', 'desc' => 'Show academy contact listings on your own website. Marketplace exposure is billed separately.'],
         ['key' => 'blog',        'label' => 'Website blog',        'desc' => 'Publish posts on your own site — great for Google.'],
         ['key' => 'marketing',   'label' => 'Marketing emails',    'desc' => 'Email campaigns to your opted-in customers.'],
         ['key' => 'exports',     'label' => 'Data exports',        'desc' => 'Download bookings, customers, payments & more as CSV.'],

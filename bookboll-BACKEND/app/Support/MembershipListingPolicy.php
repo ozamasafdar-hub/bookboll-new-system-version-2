@@ -19,17 +19,15 @@ class MembershipListingPolicy
     public static function phoneReady(ClassProgram $p): bool { return preg_match('/^\+?[0-9 ()-]{7,40}$/', self::phone($p)) === 1 && strlen(preg_replace('/\D/', '', self::phone($p))) >= 7; }
     public static function monthlyPrice(ClassProgram $p): float
     {
-        return app(MarketSettings::class)->rate('membership_listing_monthly', $p->venue?->country_id, $p->venue?->city_id);
+        return 0.0;
     }
     public static function websiteEntitled(ClassProgram $p): bool
     {
-        $business = self::business($p);
-        return PremiumPlan::businessEntitled($business) && \App\Models\BusinessSubscription::where('business_id', $business->id)
-            ->where('plan', 'premium')->where('status', 'active')->where('amount', '>', 0)->where('current_period_end', '>', now())->exists();
+        return true;
     }
     public static function marketplaceEntitled(ClassProgram $p): bool
     {
-        return $p->listingSubscriptions->contains(fn ($s) => $s->paid_until?->isFuture() && in_array($s->status, ['active', 'past_due', 'canceled'], true));
+        return true;
     }
     public static function visible(ClassProgram $p, ?string $brandOwner = null): bool
     {

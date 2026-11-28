@@ -146,10 +146,10 @@ const SECTIONS = [
         <section id="memberships">
           <h2>7. Membership contact listings</h2>
           <ul><li>Membership listings advertise a gym, academy or programme and show the provider’s contact phone. Customers arrange enrolment, academy payments and attendance directly with the provider.</li>
-          <li>Marketplace placement requires a separate monthly subscription for each listing, on every plan. The default is USD 20 per listing per month; country or city pricing may differ. The exact rate is shown before payment.</li>
-          <li>Membership listings on a provider’s own website require an active paid Premium plan. Premium does not include marketplace listing subscriptions.</li>
-          <li>Marketplace access starts after approval and confirmed payment and lasts through the paid period. Failed renewal hides the listing when that period ends. Stopping renewal retains access through the paid period. Hiding a listing alone does not stop renewal.</li>
-          <li>Bookboll does not provide academy customer subscription billing, a membership wallet or membership check-in. Existing customer arrangements remain with the academy.</li></ul>
+          <li>Membership listings are free on the Bookboll marketplace and on the provider’s website on both Free and Premium plans.</li>
+          <li>Providers may use the free dashboard tools for member plans, fee periods, offline receipts, cancellations and class attendance.</li>
+          <li>Marketplace visibility requires approval and a complete, active listing. Providers control where the listing appears.</li>
+          <li>Bookboll does not collect or automatically charge membership fees. Fee and attendance records are maintained by the provider; enrolment, services, payments, refunds and member arrangements remain the provider’s responsibility.</li></ul>
         </section>
 
         <section id="premium">

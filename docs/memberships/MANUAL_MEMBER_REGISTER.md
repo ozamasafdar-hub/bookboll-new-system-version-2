@@ -1,3 +1,5 @@
+> Current behavior is documented in [Free membership suite](FREE_MEMBERSHIP_SUITE.md). This earlier register specification is retained for context.
+
 # Provider-managed memberships — 13 November 2026
 
 This supersedes the earlier removal of all member management. Customers still discover listings and contact the provider to enrol offline. Providers can now manage those enrolments in the dashboard. Bookboll does not collect academy fees, auto-renew a customer's membership, refund a customer or operate their attendance.

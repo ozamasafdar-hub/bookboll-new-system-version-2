@@ -37,7 +37,7 @@ const c = computed(() => COPY[props.category] || COPY[''])
       <ul class="recruit-perks">
         <li><Check :size="15" /> Reach {{ c.audience }} searching in {{ where }}</li>
         <li><Check :size="15" /> {{ category === 'membership' ? 'Customers contact you directly' : 'Take venue bookings online' }}</li>
-        <li><Check :size="15" /> {{ category === 'membership' ? 'USD 20/month per listing by default; local rates may apply' : 'Free website; academy marketplace listings billed separately' }}</li>
+        <li><Check :size="15" /> {{ category === 'membership' ? 'Free membership listings and member management' : 'Free website and membership listings' }}</li>
       </ul>
     </div>
     <div class="recruit-cta">

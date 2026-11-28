@@ -20,20 +20,19 @@ function listingSub($test, array $extra=[]): MembershipListingSubscription {
 function listingInvoice(string $status='paid'): object {
  return \Stripe\StripeObject::constructFrom(['id'=>'in_listing_qa','status'=>$status,'currency'=>'usd','amount_due'=>2000,'amount_paid'=>$status==='paid'?2000:0,'payment_intent'=>'pi_listing_qa','created'=>now()->timestamp,'status_transitions'=>['paid_at'=>now()->timestamp],'lines'=>['data'=>[['period'=>['start'=>now()->timestamp,'end'=>now()->addMonth()->timestamp]]]],'hosted_invoice_url'=>'https://invoice.stripe.com/test']);
 }
-it('requires a paid listing period independently of premium and expires without a scheduler',function(){
- expect(Policy::visible($this->program->fresh()))->toBeFalse();
- $s=listingSub($this,['paid_until'=>now()->addDay()]);
+it('publishes approved free listings without a subscription or gateway',function(){
  expect(Policy::visible($this->program->fresh()))->toBeTrue();
- $s->update(['status'=>'past_due']); expect(Policy::visible($this->program->fresh()))->toBeTrue();
- $s->update(['paid_until'=>now()->subSecond()]); expect(Policy::visible($this->program->fresh()))->toBeFalse();
+ $s=listingSub($this,['paid_until'=>now()->subDay(),'status'=>'past_due']);
+ expect(Policy::visible($this->program->fresh()))->toBeTrue();
+ $this->program->update(['approval_status'=>'pending']);expect(Policy::visible($this->program->fresh()))->toBeFalse();
 });
-it('requires an active paid premium plan for the provider website even for platform edits',function(){
- expect(Policy::visible($this->program->fresh(),(string)$this->owner->id))->toBeFalse();
- $this->business->update(['plan'=>'premium']);
- $plan=BusinessSubscription::create(['business_id'=>$this->business->id,'plan'=>'premium','billing'=>'yearly','status'=>'active','amount'=>588,'currency'=>'USD','current_period_end'=>now()->addYear()]);
- expect(Policy::visible($this->program->fresh(),(string)$this->owner->id))->toBeTrue()->and(Policy::visible($this->program->fresh()))->toBeFalse();
- $plan->update(['current_period_end'=>now()->subDay()]); expect(Policy::visible($this->program->fresh(),(string)$this->owner->id))->toBeFalse();
+
+it('keeps website listings visible on free premium and expired premium without paid entitlements',function(){
+ foreach(['free','premium'] as $plan){$this->business->update(['plan'=>$plan]);expect(Policy::visible($this->program->fresh(),(string)$this->owner->id))->toBeTrue();}
+ $this->program->update(['show_on_provider_site'=>false]);expect(Policy::visible($this->program->fresh(),(string)$this->owner->id))->toBeFalse();
+ expect(Policy::visible($this->program->fresh(),'999999'))->toBeFalse();
 });
+
 it('scopes the directory and edits to the existing business',function(){
  $other=User::factory()->create(); $other->assignRole('provider_admin');
  Business::create(['owner_id'=>$other->id,'name'=>'Other','username'=>'other-academy']);
@@ -43,11 +42,11 @@ it('scopes the directory and edits to the existing business',function(){
  $this->postJson('/api/admin/subscriptions/programs',['name'=>'Tampered','location_id'=>$this->venue->id,'contact_phone'=>'+97455551234'])->assertForbidden();
  $this->deleteJson('/api/admin/subscriptions/programs/'.$this->program->id)->assertNotFound();
 });
-it('creates contact listings without customers wallets or reserved sessions and rejects free website publishing',function(){
+it('creates free contact listings on both surfaces without customers wallets or reserved sessions',function(){
  $data=['name'=>'New academy','location_id'=>$this->venue->id,'contact_phone'=>'+97455550000','schedule_description'=>'Tuesday evenings','show_on_provider_site'=>false,'status'=>'active'];
  $this->postJson('/api/admin/subscriptions/programs',$data)->assertOk()->assertJsonPath('data.program.contact_phone','+97455550000');
  $this->assertDatabaseCount('class_subscriptions',0); $this->assertDatabaseCount('class_sessions',0); $this->assertDatabaseCount('membership_listing_subscriptions',0);
- $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['show_on_provider_site'=>true]))->assertForbidden();
+ $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['show_on_provider_site'=>true]))->assertOk();
  $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['contact_phone'=>'-------']))->assertStatus(422);
 });
 it('retires customer enrolment subscriber operations and checkin APIs',function(){
@@ -56,19 +55,19 @@ it('retires customer enrolment subscriber operations and checkin APIs',function(
  $this->getJson('/api/admin/subscriptions/dashboard/1')->assertStatus(410);
  $this->getJson('/api/admin/checkin/lookup')->assertStatus(410);
 });
-it('keeps unpaid listings out of public direct links and grants only confirmed paid access',function(){
- $this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertNotFound();
- $sub=listingSub($this); app(MembershipListingService::class)->recordInvoice($sub,listingInvoice());
+it('serves approved free public listings and keeps drafts hidden',function(){
  $this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertOk()->assertJsonPath('data.program.contact_phone','+97455551234');
+ $this->program->update(['is_draft'=>true]);$this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertNotFound();
 });
-it('records invoices once ignores late failures and removes access after a full refund',function(){
+
+it('retains historical invoice idempotency without paywalling free listings',function(){
  $sub=listingSub($this); $service=app(MembershipListingService::class);
  $service->recordInvoice($sub,listingInvoice()); $service->recordInvoice($sub,listingInvoice()); $service->recordInvoice($sub,listingInvoice('open'));
  expect(MembershipListingInvoice::count())->toBe(1)->and(MembershipListingInvoice::first()->amount_paid)->toBe('20.00')->and(Policy::visible($this->program->fresh()))->toBeTrue();
  $event=\Stripe\Event::constructFrom(['id'=>'evt_refund','type'=>'charge.refunded','data'=>['object'=>['invoice'=>'in_listing_qa','payment_intent'=>'pi_listing_qa','amount_refunded'=>2000]]]);
  expect($service->webhook($event))->toBeTrue();
  $service->recordInvoice($sub,listingInvoice());
- expect(MembershipListingInvoice::first()->amount_refunded)->toBe('20.00')->and(Policy::visible($this->program->fresh()))->toBeFalse();
+ expect(MembershipListingInvoice::first()->amount_refunded)->toBe('20.00')->and(Policy::visible($this->program->fresh()))->toBeTrue();
 });
 it('ignores stale subscription events and preserves the paid period after cancellation',function(){
  $s=listingSub($this,['paid_until'=>now()->addDay()]);$service=app(MembershipListingService::class);
@@ -81,36 +80,23 @@ it('preserves historical records when archiving and refuses moves while subscrib
  $s->update(['status'=>'canceled']); $this->deleteJson('/api/admin/subscriptions/programs/'.$this->program->id)->assertOk();
  $this->assertDatabaseHas('class_programs',['id'=>$this->program->id,'status'=>'inactive']); $this->assertDatabaseCount('membership_listing_subscriptions',1);
 });
-it('has a twenty dollar default and uses inherited local listing rates without changing old subscription prices',function(){
- expect(Policy::monthlyPrice($this->program))->toBe(20.0);
- $sub=listingSub($this);
- MarketSetting::updateOrCreate(['scope'=>'global','scope_id'=>0],['values'=>['membership_listing_monthly'=>35]]);app(MarketSettings::class)->clear();
- expect(Policy::monthlyPrice($this->program))->toBe(35.0)->and($sub->fresh()->amount)->toBe('20.00');
-});
-it('never creates a charge in the railway preview',function(){
- $this->withoutMiddleware(\App\Http\Middleware\PaymentsPreviewAccess::class);
- config(['preview.enabled'=>true]);
- $this->postJson('/api/admin/membership-listings/'.$this->program->id.'/checkout',[])->assertStatus(409);
- $this->assertDatabaseCount('membership_listing_subscriptions',0);
+it('ignores retired listing fees without rewriting old invoices',function(){
+ $sub=listingSub($this);MarketSetting::updateOrCreate(['scope'=>'global','scope_id'=>0],['values'=>['membership_listing_monthly'=>35]]);app(MarketSettings::class)->clear();
+ expect(Policy::monthlyPrice($this->program))->toBe(0.0)->and($sub->fresh()->amount)->toBe('20.00');
 });
 
-it('quotes listing price on the server and reuses an open Stripe checkout without granting visibility',function(){
- config(['services.stripe.secret'=>'sk_test_listing_mock','app.admin_url'=>'https://admin.example.test','preview.enabled'=>false]);
- $fake=new class implements \Stripe\HttpClient\ClientInterface {
-   public array $calls=[];
-   public function request($method,$url,$headers,$params,$hasFile,$apiMode='v1') {
-     $this->calls[]=compact('method','url','headers','params');
-     return [json_encode(['id'=>'cs_listing_qa','object'=>'checkout.session','status'=>'open','url'=>'https://checkout.stripe.com/test','mode'=>'subscription']),200,[]];
-   }
- };
- \Stripe\ApiRequestor::setHttpClient($fake);
- try {
-   $this->postJson('/api/admin/membership-listings/'.$this->program->id.'/checkout',['amount'=>1])->assertOk()->assertJsonPath('data.url','https://checkout.stripe.com/test');
-   $this->postJson('/api/admin/membership-listings/'.$this->program->id.'/checkout',[])->assertOk();
-   expect(MembershipListingSubscription::count())->toBe(1)->and($fake->calls[0]['params']['line_items'][0]['price_data']['unit_amount'])->toBe(2000)
-    ->and($fake->calls[0]['params']['mode'])->toBe('subscription')->and($fake->calls[1]['method'])->toBe('get')->and(Policy::visible($this->program->fresh()))->toBeFalse();
- } finally { \Stripe\ApiRequestor::setHttpClient(new \Stripe\HttpClient\CurlClient()); }
+it('rejects listing checkout and resume in both preview and production configurations',function(){
+ $this->postJson('/api/admin/membership-listings/'.$this->program->id.'/checkout',[])->assertStatus(410);
+ $this->postJson('/api/admin/membership-listings/'.$this->program->id.'/billing',['action'=>'resume'])->assertStatus(410);
+ config(['preview.enabled'=>true]);$request=\Illuminate\Http\Request::create('/','POST');$request->setUserResolver(fn()=>$this->admin);
+ expect(app(MembershipListingService::class)->checkout($request,$this->program->id)->status())->toBe(410);
+ $this->assertDatabaseCount('membership_listing_subscriptions',0);$this->assertDatabaseCount('payments',0);
 });
+
+it('does not expose paid listing billing actions in the listing response',function(){
+ $this->getJson('/api/admin/membership-listings')->assertOk()->assertJsonPath('data.billing_enabled',false)->assertJsonPath('data.programs.0.listing_monthly_price',0)->assertJsonPath('data.programs.0.website_entitled',true);
+});
+
 it('routes signed listing invoice metadata before legacy customer subscription handling',function(){
  $sub=listingSub($this,['status'=>'incomplete']);
  $invoice=listingInvoice()->toArray(); $invoice['subscription']='sub_listing_qa';$invoice['metadata']=[];$invoice['parent']=['subscription_details'=>['metadata'=>['source'=>'membership_listing','listing_subscription_id'=>(string)$sub->id]]];
@@ -119,20 +105,9 @@ it('routes signed listing invoice metadata before legacy customer subscription h
  expect(MembershipListingInvoice::count())->toBe(1)->and($sub->fresh()->status)->toBe('active')->and(Policy::visible($this->program->fresh()))->toBeTrue();
  $this->assertDatabaseCount('payments',0);$this->assertDatabaseCount('class_subscriptions',0);
 });
-it('inherits listing prices through country city and reset independently from booking percentages',function(){
- $country=\Nnjeim\World\Models\Country::create(['name'=>'Listing country','iso2'=>'LQ','iso3'=>'LQA','phone_code'=>'0','region'=>'Asia','subregion'=>'Asia','status'=>1]);
- $state=\Nnjeim\World\Models\State::create(['name'=>'Listing state','country_id'=>$country->id,'country_code'=>'LQA']);
- $city=\Nnjeim\World\Models\City::create(['name'=>'Listing city','country_id'=>$country->id,'country_code'=>'LQA','state_id'=>$state->id,'status'=>1]);
- $this->venue->update(['country_id'=>$country->id,'city_id'=>$city->id]);
- foreach ([['country',$country->id,15],['city',$city->id,12]] as [$scope,$id,$price]) {
-   $values=array_fill_keys(array_keys(MarketSettings::DEFAULTS),null);$values['membership_listing_monthly']=$price;
-   $this->putJson("/api/admin/geography/settings/$scope/$id",['values'=>$values])->assertOk();
-   expect(Policy::monthlyPrice($this->program->fresh()))->toBe((float)$price);
- }
- $values=array_fill_keys(array_keys(MarketSettings::DEFAULTS),null);
- $this->putJson('/api/admin/geography/settings/city/'.$city->id,['values'=>$values])->assertOk();
- expect(Policy::monthlyPrice($this->program->fresh()))->toBe(15.0);
- $values['membership_listing_monthly']=0;$this->putJson('/api/admin/geography/settings/city/'.$city->id,['values'=>$values])->assertStatus(422);
+it('removes listing fee settings while retaining booking fee defaults',function(){
+ expect(MarketSettings::DEFAULTS)->not->toHaveKey('membership_listing_monthly');
+ expect(app(MarketSettings::class)->rate('facility'))->toBe(15.0);
 });
 
 it('retires membership wallet mutations even when only its ID is supplied', function () {

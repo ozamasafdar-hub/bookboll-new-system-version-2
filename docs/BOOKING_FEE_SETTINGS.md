@@ -7,7 +7,7 @@ This supersedes the earlier Free/Premium website fee model and the half-marketpl
 | Bookboll marketplace | 15% | `facility` | All |
 | Provider’s own website | 10% | `site` | All — no upgrade required |
 
-Each channel resolves independently: city → country → global. Null/absent inherits; explicit zero is valid. Free, paid Premium, complimentary Premium, trial, past-due and expired plans receive the same website rate. Premium adds product features only. Annual plans and marketplace membership listing subscriptions remain separate charges.
+Each channel resolves independently: city → country → global. Null/absent inherits; explicit zero is valid. Free, paid Premium, complimentary Premium, trial, past-due and expired plans receive the same website rate. Premium adds product features only. Annual Premium is separate from venue booking fees. Membership listings and member management are free on both plans; there is no membership listing fee setting.
 
 ## Rollout and safeguards
 

@@ -1,4 +1,4 @@
-> Updated 13 November: [Provider-managed offline members](MANUAL_MEMBER_REGISTER.md) supersedes the retirement of all operational tools below. The new private register does not import legacy dummy records and requires no gateway. Marketplace/own-site advertising entitlements below remain in force.
+> Superseded 28 November: [Free membership suite](FREE_MEMBERSHIP_SUITE.md) is the current contract. Listings are free on both surfaces and every plan. The paid placement rules below are historical and must not be reintroduced.
 
 # Membership contact listings — 12 November 2026
 

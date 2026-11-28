@@ -19,8 +19,8 @@ class MembershipListingService
         $programs = Policy::scope(ClassProgram::with(['venue', 'listingSubscriptions.invoices']), $request->user())->orderByDesc('id')->get();
         $rows = $programs->map(fn ($p) => $this->map($p));
         return sendSuccess('Membership listings loaded', ['programs' => $rows, 'subscriptions' => [], 'sessions' => [], 'providers' => [],
-            'billing_enabled' => !config('preview.enabled') && (bool) config('services.stripe.secret'),
-            'billing_disabled_reason' => config('preview.enabled') ? 'Subscriptions are not available in this test workspace. No payment will be taken.' : 'Listing billing has not been enabled yet. Contact Bookboll for help.',
+            'billing_enabled' => false,
+            'billing_disabled_reason' => 'Membership listings are free on the marketplace and your business website.',
             'model' => 'contact_listing', 'currency' => 'USD',
         ]);
     }
@@ -54,43 +54,15 @@ class MembershipListingService
     }
     public function checkout(Request $request, int $id)
     {
-        $program = $this->program($request, $id);
-        abort_unless($program->venue_id && Policy::phoneReady($program) && !$program->is_draft && $program->status === 'active', 422, 'Save a complete listing with a venue and contact phone first.');
-        abort_unless(($program->approval_status ?: 'approved') === 'approved' && !in_array($program->eligibility_status, ['paused', 'ineligible']), 422, 'This listing needs platform approval before subscribing.');
-        $this->guardMoney();
-        return \Illuminate\Support\Facades\Cache::lock('membership-listing-checkout:'.$program->id, 120)->block(10, function () use ($request, $program) {
+        $this->program($request, $id);
+        return sendError('Membership listings are free. No subscription or payment is required.', ['membership_model'=>'free_contact_listing'], 410);
 
-            $sub = MembershipListingSubscription::where('program_id', $program->id)->whereNotIn('status', ['canceled', 'incomplete_expired'])->latest('id')->first();
-            if ($sub && $sub->status !== 'incomplete') abort(409, 'This listing already has a subscription. Manage its renewal or payment instead.');
-            if ($sub?->stripe_checkout_session_id) {
-                $session = $this->stripe()->checkout->sessions->retrieve($sub->stripe_checkout_session_id);
-                if ($session->status === 'open') return sendSuccess('Checkout ready', ['url' => $session->url]);
-                if ($session->status === 'complete') abort(409, 'Payment is being confirmed. Refresh listing billing shortly.');
-                $sub->update(['status' => 'incomplete_expired']);
-                $sub = null;
-            }
-            $sub ??= MembershipListingSubscription::create(['program_id' => $program->id, 'business_id' => Policy::business($program)?->id,
-                'payer_id' => $request->user()->id, 'amount' => Policy::monthlyPrice($program), 'currency' => 'USD', 'status' => 'incomplete']);
-            $meta = ['source' => Policy::SOURCE, 'listing_subscription_id' => (string) $sub->id, 'program_id' => (string) $program->id];
-            $base = rtrim((string) config('app.admin_url', env('ADMIN_URL')), '/');
-            abort_unless(preg_match('#^https?://#', $base), 503, 'Admin return URL is not configured.');
-            $session = $this->stripe()->checkout->sessions->create([
-                'mode' => 'subscription', 'client_reference_id' => (string) $sub->id,
-                'customer_email' => $request->user()->email,
-                'success_url' => $base.'/memberships?billing=success', 'cancel_url' => $base.'/memberships?billing=cancelled',
-                'metadata' => $meta, 'subscription_data' => ['metadata' => $meta],
-                'line_items' => [['quantity' => 1, 'price_data' => ['currency' => 'usd', 'unit_amount' => (int) round($sub->amount * 100),
-                    'recurring' => ['interval' => 'month'], 'product_data' => ['name' => 'Bookboll marketplace listing: '.$program->name]]]],
-            ], ['idempotency_key' => 'membership-listing-checkout-'.$sub->id]);
-            $sub->update(['stripe_checkout_session_id' => $session->id]);
-            $program->update(['show_on_marketplace' => true]);
-            return sendSuccess('Checkout ready', ['url' => $session->url]);
-        });
     }
     public function billingAction(Request $request, int $id)
     {
         $program = $this->program($request, $id);
         $data = $request->validate(['action' => 'required|in:cancel,resume,portal']);
+        abort_if($data['action']==='resume',410,'Membership listings are free. Paid renewals cannot be resumed.');
         $this->guardMoney();
         $sub = MembershipListingSubscription::where('program_id', $program->id)->whereNotNull('stripe_subscription_id')->latest('id')->firstOrFail();
         if ($data['action'] === 'portal') {

@@ -134,7 +134,7 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
         <p class="ug-sub">Keep the core tools on Free, or subscribe to Premium for a year.</p>
 
         <BookingFeeComparison v-model="feeVenue" :data="feeData" :loading="feeLoading" :error="feeError" @retry="loadFees" />
-        <p class="ug-fee-note">Marketplace membership listings have a separate monthly fee per listing on every plan. Default USD 20/month; country and city rates may differ.</p>
+        <p class="ug-fee-note">Membership listings, member plans and attendance are included free on both plans.</p>
         <div class="ug-plans">
           <!-- Free -->
           <div class="ug-plan">

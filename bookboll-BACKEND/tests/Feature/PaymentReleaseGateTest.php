@@ -224,8 +224,8 @@ it('blocks financial scheduled commands until release verification', function ()
 });
 
 
-it('rejects listing-billing evidence without a Stripe test-mode rehearsal', function () {
-    signReleaseFixture(['membership_listing_billing' => ['stripe_mode' => 'live']]);
+it('requires the current free membership management check rather than retired listing billing', function () {
+    signReleaseFixture(['membership_management' => ['passed' => false]]);
     $checks = collect((new CompletedRunnerFixtureGate)->status()['checks'])->keyBy('id');
-    expect($checks['membership_listing_billing']['passed'])->toBeFalse();
+    expect($checks->has('membership_management'))->toBeTrue()->and($checks->has('membership_listing_billing'))->toBeFalse()->and($checks['membership_management']['passed'])->toBeFalse();
 });
