@@ -1,6 +1,7 @@
 <script setup>
 import VenueCommercial from './VenueCommercial.vue'
 import VenueTransfer from './VenueTransfer.vue'
+import BusinessFeeManagement from './BusinessFeeManagement.vue'
 import { isBookbollVenue } from '../lib/finance.js'
 import PhotoOrderEditor from './PhotoOrderEditor.vue'
 /**
@@ -48,7 +49,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   editing: { type: Object, default: null },
 })
-const emit = defineEmits(['close', 'saved'])
+const emit = defineEmits(['close', 'saved', 'fees-updated'])
 
 const { isSuperAdmin, isCountryAdmin, isProviderScoped, currentOwnerUserId, currentCountryId, allBusinessOwners } = useCurrentUser()
 const toast = useToast()
@@ -85,6 +86,7 @@ const tab = ref('details')
 const commercialDirty = ref(false)
 const commercialBusy = ref(false)
 const transferOpen = ref(false)
+const feeSettingsOpen = ref(false)
 const originalOwnership = ref({ owner_user_id:null, business_id:null })
 const originalBookboll = computed(() => isBookbollVenue(originalOwnership.value))
 function transferred(venue) { transferOpen.value=false; toast.success('Venue transferred'); emit('saved',venue) }
@@ -335,6 +337,7 @@ watch(() => props.open, async (v) => {
   tab.value = 'details'
   commercialDirty.value=false
   transferOpen.value=false
+  feeSettingsOpen.value=false
   originalOwnership.value={owner_user_id:null,business_id:null}
   await loadRefData()
   if (props.editing) {
@@ -783,6 +786,7 @@ async function applyScheduleToSelected() {
 <template>
   <teleport to="body">
   <VenueTransfer v-if="open && transferOpen" :venue-id="editingId" :venue-name="form.name" :current-owner="ownerLabel" @close="transferOpen=false" @transferred="transferred"/>
+  <BusinessFeeManagement v-if="open && feeSettingsOpen && isSuperAdmin" :venue="{ id: editingId, name: form.name }" @close="feeSettingsOpen=false" @saved="emit('fees-updated')" />
   <div v-if="open" class="bb-drawer-backdrop" style="z-index:3200" @click.self="close">
     <div ref="dialogEl" class="bb-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="venue-editor-title" @keydown="editorKeydown" @keydown.esc.stop="close" @input="markDirty" @change="markDirty">
       <div class="bb-drawer-header">
@@ -813,6 +817,7 @@ async function applyScheduleToSelected() {
             <div v-if="!form.owner_user_id && !form.business_id" class="form-hint">Bookboll collects venue income. The operating agreement determines rent or the landlord’s share.</div>
             <div v-else class="form-hint">Bookboll earns the agreed platform fees. The provider’s share is recorded separately.</div>
             <button v-if="editingExisting && originalBookboll" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px" @click="beginTransfer">Move to an external business</button>
+            <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;margin-left:8px" @click="feeSettingsOpen=true"><DollarSign :size="14"/> Booking fees</button>
           </div>
           <div v-else class="assigned-chip" style="margin-bottom:16px;">
             <Building2 :size="13" />Business: <strong>{{ providerName(form.owner_user_id) || 'Your business' }}</strong>

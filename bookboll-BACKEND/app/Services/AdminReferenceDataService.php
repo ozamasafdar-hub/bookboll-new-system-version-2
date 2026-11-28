@@ -40,6 +40,7 @@ class AdminReferenceDataService
             // so that field sat permanently blank in the review modal.
             'address', 'phone', 'currency_override', 'timezone_override', 'sort_order',
             'approval_status', 'eligibility_status',
+            'marketplace_commission_rate', 'website_commission_rate',
         ])->orderBy('sort_order')->orderBy('name');
 
         if ($venueIds !== null) {

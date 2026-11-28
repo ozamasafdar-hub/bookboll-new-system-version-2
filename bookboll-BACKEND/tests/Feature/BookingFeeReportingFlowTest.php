@@ -136,11 +136,15 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     if ($level !== 'global') MarketSetting::updateOrCreate(['scope'=>'country','scope_id'=>$this->country->id],['values'=>['facility'=>18.5,'site'=>8.25]]);
     if (in_array($level, ['city','zero'])) MarketSetting::updateOrCreate(['scope'=>'city','scope_id'=>$this->city->id],['values'=>$level==='zero'?['facility'=>0,'site'=>0]:['facility'=>12.75,'site'=>6.5]]);
     app(MarketSettings::class)->clear();
-    $rate = ['global'=>['marketplace'=>15,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][in_array($level,['business','listing','fixed','listing-zero'])?'country':$level][$surface];
-    if (in_array($level, ['business','listing','fixed','listing-zero'])) {
+    $rate = ['global'=>['marketplace'=>15,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][in_array($level,['business','venue','venue-zero','listing','fixed','listing-zero'])?'country':$level][$surface];
+    if (in_array($level, ['business','venue','venue-zero','listing','fixed','listing-zero'])) {
         $this->business->forceFill(['marketplace_commission_rate'=>23,'website_commission_rate'=>9.5])->save();
         $rate=$operator==='provider'?($surface==='site'?9.5:23):($surface==='site'?8.25:18.5);
-        if ($level!=='business') {
+        if (in_array($level,['venue','venue-zero','listing','fixed','listing-zero'])) {
+            $this->venue->forceFill(['marketplace_commission_rate'=>$level==='venue-zero'?0:16.5,'website_commission_rate'=>$level==='venue-zero'?0:6.25])->save();
+            $rate=$level==='venue-zero'?0:($surface==='site'?6.25:16.5);
+        }
+        if (in_array($level,['listing','fixed','listing-zero'])) {
             $this->listing->forceFill(['commission_rate'=>$level==='listing-zero'?0:19.25,'website_commission_rate'=>$level==='listing-zero'?0:7.5])->save();
             $rate=$level==='listing-zero'?0:($surface==='site'?7.5:19.25);
         }
@@ -198,6 +202,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     $this->business->update(['plan'=>$plan==='free'?'premium':'free']);
     $this->business->subscriptions()->update(['status'=>'canceled']);
     $this->business->forceFill(['marketplace_commission_rate'=>41,'website_commission_rate'=>32])->save();
+    $this->venue->forceFill(['marketplace_commission_rate'=>43,'website_commission_rate'=>34])->save();
     $this->listing->forceFill(['commission_rate'=>43,'website_commission_rate'=>34])->save();
     if ($level==='fixed') $this->listing->update(['payment_options'=>array_replace_recursive($this->listing->payment_options,['deposit'=>['amount'=>88],'site_deposit_amount'=>77])]);
     if ($deposit && $rate == 0) {
@@ -286,7 +291,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         if (!$owned) feeFlowReport($this->owner, $expected, $entries);
         expect((float)Payment::where('status','paid')->sum('amount'))->toBe(200.0);
     }
-})->with(['free','premium'])->with(['marketplace','site'])->with(['global','country','city','zero','business','listing','fixed','listing-zero'])
+})->with(['free','premium'])->with(['marketplace','site'])->with(['global','country','city','zero','business','venue','venue-zero','listing','fixed','listing-zero'])
   ->with(['deposit_remaining_on_arrival','online_payment'])->with(['provider','bookboll']);
 
 it('keeps sequential different-listing checkouts distinct even when payment returns arrive out of order', function ($plan, $surface, $method) {

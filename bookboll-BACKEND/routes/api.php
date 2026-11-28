@@ -518,7 +518,11 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('users/{id}/security', [\App\Http\Controllers\Admin\AccountManagementController::class, 'security'])->middleware('throttle:10,1');
             Route::get('businesses/{id}/plan-management', [\App\Http\Controllers\Admin\AccountManagementController::class, 'plan']);
             Route::get('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'show']);
+            Route::post('businesses/{id}/booking-fees/preview', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'preview']);
             Route::put('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'update']);
+            Route::get('venues/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'venueShow']);
+            Route::post('venues/{id}/booking-fees/preview', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'venuePreview']);
+            Route::put('venues/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'venueUpdate']);
             Route::put('businesses/{id}/plan-management', [\App\Http\Controllers\Admin\AccountManagementController::class, 'updatePlan']);
             Route::apiResource('users', UserController::class);
             Route::get('businesses', [BusinessController::class, 'adminIndex'])->name('businesses.index');

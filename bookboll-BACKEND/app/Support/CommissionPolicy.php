@@ -32,9 +32,8 @@ class CommissionPolicy
     public const CHANNEL_SITE        = 'site';
 
     /**
-     * The listing's standard rate: its own override, else the country's rate
-     * for facilities, else the platform default. Resolved live, so changing a
-     * country's rate takes effect without re-saving every listing.
+     * Resolve listing, venue, business, city, country, then global defaults.
+     * Resolved live for new bookings, without re-saving inheriting children.
      */
     public static function standardRatePct(?Listing $listing): float
     {
@@ -73,8 +72,11 @@ class CommissionPolicy
         if ($listing?->$field !== null && $listing?->$field !== '') {
             return ['rate' => (float) $listing->$field, 'source' => 'listing'];
         }
-        $business ??= self::businessFor($listing);
         $field = $site ? 'website_commission_rate' : 'marketplace_commission_rate';
+        if ($listing?->venue?->$field !== null && $listing?->venue?->$field !== '') {
+            return ['rate' => (float) $listing->venue->$field, 'source' => 'venue'];
+        }
+        $business ??= self::businessFor($listing);
         if ($business?->$field !== null && $business?->$field !== '') {
             return ['rate' => (float) $business->$field, 'source' => 'business'];
         }

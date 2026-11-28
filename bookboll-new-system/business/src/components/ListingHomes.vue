@@ -1,7 +1,9 @@
 <script setup>
-import { ArrowDown, ArrowRight, CalendarCheck, Globe, Search, UsersRound } from 'lucide-vue-next'
+import { ArrowDown, ArrowRight, Globe, UsersRound } from 'lucide-vue-next'
 import { authUser } from '../lib/auth.js'
 import { adminDashboardUrl } from '../lib/crossApp.js'
+import BrandMark from './BrandMark.vue'
+import SharedCalendarPreview from './SharedCalendarPreview.vue'
 
 const props = defineProps({ rates: Object, loading: Boolean, error: String })
 const emit = defineEmits(['retry'])
@@ -30,7 +32,7 @@ const homes = [
 
           <figure class="home-preview" :aria-labelledby="'destination-'+home.key">
             <figcaption class="preview-header">
-              <component :is="home.key==='marketplace' ? Search : Globe" :size="20"/>
+              <span v-if="home.key==='marketplace'" class="marketplace-logo"><BrandMark /></span><Globe v-else :size="20"/>
               <div><h4 :id="'destination-'+home.key">{{ home.title }}</h4><span>{{ home.address }}</span></div>
               <span v-if="home.key==='website'" class="club-logo" aria-hidden="true">HC</span>
             </figcaption>
@@ -67,9 +69,9 @@ const homes = [
 
       <div class="booking-connector" aria-hidden="true"><span></span><ArrowDown :size="22"/></div>
       <div class="shared-dashboard">
-        <CalendarCheck :size="31"/>
         <div><h3>One dashboard. One shared calendar.</h3><p>Bookings and payment records from both, together.</p></div>
       </div>
+      <SharedCalendarPreview />
       <div class="homes-footer">
         <p>Global default fees · country and city rates may differ.<br>Marketplace approval and listing-specific fees may apply. <router-link to="/booking-fees">Check your local rates</router-link></p>
         <a v-if="authUser" :href="adminDashboardUrl()" class="homes-cta">Open your dashboard <ArrowRight :size="16"/></a>
@@ -112,9 +114,8 @@ const homes = [
 .booking-connector{position:relative;height:38px;color:#52876d}
 .booking-connector>span{position:absolute;left:25%;right:25%;height:17px;border:2px solid #9bc1ad;border-top:0;border-radius:0 0 8px 8px}
 .booking-connector>svg{position:absolute;left:calc(50% - 11px);top:16px}
-.shared-dashboard{display:flex;align-items:center;justify-content:center;gap:17px;padding:18px 26px;background:#073f36;color:white;border-radius:10px}
-.shared-dashboard>svg{flex-shrink:0;color:#d8ed8c}.shared-dashboard h3{font-size:23px;line-height:1.3;color:white;margin:0;letter-spacing:-.3px}
-.shared-dashboard p{font-size:13px;line-height:1.5;color:#c9dfd4;margin:6px 0 0}
+.marketplace-logo{display:grid;place-items:center;width:32px;height:32px;flex-shrink:0;background:#2563eb;color:#fff;border-radius:8px}
+.shared-dashboard{text-align:center;padding:12px 0 0}.shared-dashboard h3{font-size:23px;line-height:1.3;color:#143e33;margin:0;letter-spacing:-.3px}.shared-dashboard p{font-size:13px;line-height:1.5;color:#526e60;margin:6px 0 0}
 .homes-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-top:22px}
 .homes-footer>p{font-size:11px;line-height:1.8;color:#526e60;margin:0}.homes-footer>p a{color:#075e54;text-underline-offset:3px}
 .homes-cta{display:inline-flex;align-items:center;justify-content:center;gap:10px;color:#075e54;font-size:13px;font-weight:700;text-decoration:underline;text-underline-offset:4px}
@@ -123,7 +124,7 @@ const homes = [
   .listing-homes{padding:34px 0}.homes-inner{padding:0 20px}.homes-heading{margin-bottom:23px}.homes-heading h2{font-size:29px;letter-spacing:-.6px}.homes-heading p{font-size:14px}
   .homes-grid{gap:14px}.home-audience{flex-direction:column;gap:9px;min-height:92px;justify-content:flex-start}.audience-icon{width:35px;height:35px}.audience-icon svg{width:21px}
   .home-audience>div{text-align:center}.home-audience h3{font-size:18px;line-height:1.25;letter-spacing:-.2px;max-width:160px;min-height:45px}.home-audience p{display:none}.journey-arrow{margin:7px auto}
-  .preview-header{padding:13px 9px;min-height:79px;display:block}.preview-header>svg,.club-logo{display:none}.preview-header h4{font-size:15px;min-height:39px}.preview-header>div>span{font-size:9px;overflow-wrap:anywhere}
+  .preview-header{padding:13px 9px;min-height:124px;display:flex;flex-direction:column;align-items:flex-start;gap:5px}.preview-header>svg{display:block;width:32px;height:32px;padding:5px}.club-logo{display:none}.preview-header h4{font-size:14px;min-height:37px}.preview-header>div>span{font-size:9px;overflow-wrap:anywhere}
   .preview-content{padding:8px}.nearby-venues,.club-welcome,.club-footer{display:none}.preview-listing{grid-template-columns:1fr;margin:0;border-width:1px}.court-picture{height:76px}.listing-caption{padding:10px 8px;gap:4px}.listing-caption>strong{font-size:16px}.listing-caption>span{font-size:10px}.listing-caption .booking-label{display:none}
   .home-description{font-size:11px;line-height:1.6;margin-top:10px}.booking-connector{height:32px}.booking-connector>span{height:12px}.booking-connector>svg{top:10px}
   .shared-dashboard{padding:19px 16px;gap:12px;align-items:flex-start}.shared-dashboard>svg{width:25px}.shared-dashboard h3{font-size:19px;line-height:1.3}.shared-dashboard p{font-size:12px}

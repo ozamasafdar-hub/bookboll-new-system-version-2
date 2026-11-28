@@ -28,7 +28,9 @@ it('saves independent business overrides including zero, audits and rejects stal
     $url = '/api/admin/businesses/'.$this->business->id.'/booking-fees';
     $this->actingAs($this->superadmin);
     $initial = $this->getJson($url)->assertOk()->json('data');
-    $payload = ['marketplace'=>0,'website'=>7.25,'revision'=>$initial['revision'],'reason'=>'Agreed custom business fees'];
+    $payload = ['marketplace'=>0,'website'=>7.25,'revision'=>$initial['revision'],'reason'=>'Agreed custom business fees','channels'=>['marketplace','website'],'scope'=>'default','venue_ids'=>[],'listing_ids'=>[]];
+    $payload['review_token']=$this->postJson($url.'/preview',$payload)->assertOk()->json('data.review_token');
+    $payload['confirmed']=true;
     $this->putJson($url,$payload)->assertOk();
     expect(CommissionPolicy::effectiveRatePct($this->listing,'marketplace'))->toBe(0.0)
         ->and(CommissionPolicy::effectiveRatePct($this->listing,'site'))->toBe(7.25);
@@ -36,7 +38,9 @@ it('saves independent business overrides including zero, audits and rejects stal
     $this->putJson($url,$payload)->assertConflict();
     $revision=$this->getJson($url)->json('data.revision');
     foreach ([-1,101,1.234] as $bad) $this->putJson($url,array_merge($payload,['website'=>$bad,'revision'=>$revision]))->assertUnprocessable();
-    $this->putJson($url,array_merge($payload,['marketplace'=>null,'website'=>null,'revision'=>$revision]))->assertOk();
+    $clear=array_merge($payload,['marketplace'=>null,'website'=>null,'revision'=>$revision]);
+    $clear['review_token']=$this->postJson($url.'/preview',$clear)->assertOk()->json('data.review_token');
+    $this->putJson($url,$clear)->assertOk();
     expect($this->business->fresh()->website_commission_rate)->toBeNull();
 });
 
@@ -103,3 +107,112 @@ it('saves independent website fixed deposits and restores percentage fees when c
     $this->putJson($url,['payment'=>['site_deposit_amount'=>0]])->assertOk();
     expect(CommissionPolicy::quote($this->listing->fresh(),'site',35000,'QAR','deposit')['fee_minor'])->toBe(3500);
 })->with([false,true]);
+
+function feeScopePayload($test, string $url, array $extra = []): array
+{
+    return array_merge(['marketplace'=>11,'website'=>6,'channels'=>['marketplace','website'],'scope'=>'default','venue_ids'=>[],'listing_ids'=>[],
+        'revision'=>$test->getJson($url)->assertOk()->json('data.revision'),'reason'=>'QA reviewed fee agreement'], $extra);
+}
+function feeScopeCommit($test, string $url, array $payload): array
+{
+    $preview=$test->postJson($url.'/preview',$payload)->assertOk()->json('data');
+    $test->putJson($url,$payload+['confirmed'=>true,'review_token'=>$preview['review_token']])->assertOk();
+    return $preview;
+}
+function feeScopeSecondVenue($test): array
+{
+    $venue=$test->venue->replicate();
+    $venue->name='Second fee venue';
+    $venue->save();
+    $venue->forceFill(['business_id'=>$test->business->id,'owner_user_id'=>$test->owner->id,'currency_override'=>'QAR'])->save();
+    $listings=[];
+    foreach (['first','second'] as $name) {
+        $listing=$test->listing->replicate();
+        $listing->forceFill(['venue_id'=>$venue->id,'name'=>$name,'commission_rate'=>22,'website_commission_rate'=>8])->save();
+        $listings[$name]=$listing;
+    }
+    return [$venue,$listings['first'],$listings['second']];
+}
+
+it('reviews venue rates before applying and preserves child overrides and fixed deposits', function ($owned) {
+    if ($owned) $this->venue->forceFill(['business_id'=>null,'owner_user_id'=>null,'operator_type'=>'bookboll'])->save();
+    $this->business->forceFill(['marketplace_commission_rate'=>18,'website_commission_rate'=>9])->save();
+    $this->listing->forceFill(['commission_rate'=>13])->save();
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/venues/'.$this->venue->id.'/booking-fees';
+    $payload=feeScopePayload($this,$url);
+    $preview=$this->postJson($url.'/preview',$payload)->assertOk()->json('data');
+    expect($this->venue->fresh()->website_commission_rate)->toBeNull();
+    $row=collect($preview['rows'])->firstWhere('type','listing');
+    expect($row['before']['marketplace']['rate'])->toEqual(13)->and($row['after']['marketplace']['rate'])->toEqual(13)
+        ->and($row['after']['website'])->toBe(['rate'=>6,'source'=>'venue'])->and($row['fixed']['marketplace'])->toEqual(100);
+    $this->putJson($url,$payload)->assertUnprocessable();
+    $this->putJson($url,$payload+['confirmed'=>true,'review_token'=>$preview['review_token']])->assertOk();
+    $listing=$this->listing->fresh();
+    expect(CommissionPolicy::resolve($listing,'site'))->toBe(['rate'=>6.0,'source'=>'venue']);
+    expect(CommissionPolicy::quote($listing,'marketplace',35000,'QAR','deposit')['fee_minor'])->toBe(10000);
+    expect(AuditLog::where('action','venue.fees_changed')->count())->toBe(1);
+    $this->getJson('/api/admin/reference-data')->assertOk()->assertJsonFragment(['website'=>['rate'=>6,'source'=>'venue']]);
+})->with([false,true]);
+
+it('applies all children only for selected fee channels and preserves every fixed amount', function () {
+    [$second,$a,$b]=feeScopeSecondVenue($this);
+    $this->venue->forceFill(['marketplace_commission_rate'=>19,'website_commission_rate'=>7])->save();
+    $this->listing->forceFill(['commission_rate'=>14,'website_commission_rate'=>4])->save();
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/businesses/'.$this->business->id.'/booking-fees';
+    $preview=feeScopeCommit($this,$url,feeScopePayload($this,$url,['scope'=>'all','channels'=>['marketplace'],'marketplace'=>0]));
+    expect($preview['listing_count'])->toBe(3);
+    foreach ([$this->listing,$a,$b] as $listing) expect($listing->fresh()->commission_rate)->toBeNull()->and(CommissionPolicy::resolve($listing->fresh(),'marketplace'))->toBe(['rate'=>0.0,'source'=>'business']);
+    expect((float)$this->venue->fresh()->website_commission_rate)->toBe(7.0)->and((float)$this->listing->fresh()->website_commission_rate)->toBe(4.0)
+        ->and(CommissionPolicy::fixedDeposit($this->listing->fresh()))->toBe(100.0);
+});
+
+it('selected venues and listings leave the business default and unselected siblings untouched', function () {
+    [$second,$a,$b]=feeScopeSecondVenue($this);
+    $this->business->forceFill(['marketplace_commission_rate'=>18,'website_commission_rate'=>9])->save();
+    $this->listing->forceFill(['commission_rate'=>24,'website_commission_rate'=>7])->save();
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/businesses/'.$this->business->id.'/booking-fees';
+    $preview=feeScopeCommit($this,$url,feeScopePayload($this,$url,['scope'=>'selected','venue_ids'=>[$this->venue->id],'listing_ids'=>[$a->id]]));
+    expect($preview['listing_count'])->toBe(2)->and($preview['unchanged_listings'])->toBe(1)
+        ->and((float)$this->business->fresh()->marketplace_commission_rate)->toBe(18.0)
+        ->and($second->fresh()->website_commission_rate)->toBeNull()
+        ->and($this->listing->fresh()->commission_rate)->toBeNull()
+        ->and(CommissionPolicy::resolve($this->listing->fresh(),'site'))->toBe(['rate'=>6.0,'source'=>'venue'])
+        ->and(CommissionPolicy::resolve($a->fresh(),'marketplace'))->toBe(['rate'=>11.0,'source'=>'listing'])
+        ->and((float)$b->fresh()->commission_rate)->toBe(22.0);
+    $venueUrl='/api/admin/venues/'.$second->id.'/booking-fees';
+    feeScopeCommit($this,$venueUrl,feeScopePayload($this,$venueUrl,['scope'=>'selected','listing_ids'=>[$a->id],'marketplace'=>null,'website'=>null]));
+    expect(CommissionPolicy::resolve($a->fresh(),'site'))->toBe(['rate'=>9.0,'source'=>'business'])->and((float)$b->fresh()->website_commission_rate)->toBe(8.0);
+});
+
+it('rejects changed selections, stale child settings and foreign items without partial writes', function () {
+    [$second,$a,$b]=feeScopeSecondVenue($this);
+    $foreign=$second->replicate();
+    $foreign->forceFill(['name'=>'Foreign fee venue','business_id'=>null,'owner_user_id'=>null])->save();
+    $foreignListing=$a->replicate();
+    $foreignListing->forceFill(['venue_id'=>$foreign->id,'name'=>'Foreign listing'])->save();
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/businesses/'.$this->business->id.'/booking-fees';
+    foreach ([['scope'=>'selected'],['scope'=>'selected','venue_ids'=>[$foreign->id]],['scope'=>'selected','listing_ids'=>[$foreignListing->id]],['scope'=>'all','listing_ids'=>[$a->id]]] as $invalid) {
+        $this->postJson($url.'/preview',feeScopePayload($this,$url,$invalid))->assertUnprocessable();
+    }
+    $payload=feeScopePayload($this,$url,['scope'=>'selected','listing_ids'=>[$a->id]]);
+    $token=$this->postJson($url.'/preview',$payload)->assertOk()->json('data.review_token');
+    $this->putJson($url,array_merge($payload,['website'=>1,'confirmed'=>true,'review_token'=>$token]))->assertConflict();
+    $this->putJson($url,array_merge($payload,['listing_ids'=>[$b->id],'confirmed'=>true,'review_token'=>$token]))->assertConflict();
+    $b->forceFill(['website_commission_rate'=>3])->save();
+    $this->putJson($url,$payload+['confirmed'=>true,'review_token'=>$token])->assertConflict();
+    expect((float)$a->fresh()->website_commission_rate)->toBe(8.0)->and($this->business->fresh()->website_commission_rate)->toBeNull();
+});
+
+it('rejects provider and platform staff access to venue fee review and writes', function ($role) {
+    $actor=$role==='provider_admin'?$this->owner:User::factory()->create(['status'=>'active']);
+    if ($role!=='provider_admin') $actor->assignRole($role);
+    $this->actingAs($actor);
+    $url='/api/admin/venues/'.$this->venue->id.'/booking-fees';
+    $this->getJson($url)->assertForbidden();
+    $this->postJson($url.'/preview',[])->assertForbidden();
+    $this->putJson($url,[])->assertForbidden();
+})->with(['admin','country_admin','platform_staff','provider_admin']);

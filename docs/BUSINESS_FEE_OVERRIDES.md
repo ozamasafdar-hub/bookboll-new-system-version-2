@@ -1,7 +1,8 @@
 # Business fees and complimentary plan expiry
 
 Two independent booking rates: marketplace and own website (shared by Free and Premium).
-Resolve each as listing → business → city → country → global. Null inherits; zero is a valid override.
+Resolve each as listing → venue → business → city → country → global. Null inherits; zero is a valid override.
+Business and venue edits use the reviewed scope workflow in [VENUE_FEE_REVIEW.md](VENUE_FEE_REVIEW.md).
 Existing fixed marketplace deposits stay explicit listing overrides for deposit bookings only.
 The website tab has its own independent `payment_options.site_deposit_amount` override,
 shared by Free and Premium. Zero uses the resolved percentage. Each fixed deposit applies

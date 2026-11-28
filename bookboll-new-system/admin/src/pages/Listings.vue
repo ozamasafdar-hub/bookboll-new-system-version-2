@@ -40,11 +40,16 @@ import StorefrontOrderSettings from '../components/StorefrontOrderSettings.vue'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
 import ListingPayments from '../components/ListingPayments.vue'
+import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { paymentExample } from '../lib/listingPayments.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 const router = useRouter()
+const feeVenue = ref(null)
+async function refreshVenueFees() {
+  await loadList()
+}
 
 const COMMON_TIMEZONES = [
   'Africa/Cairo','Africa/Lagos','Africa/Nairobi','America/Chicago','America/Los_Angeles',
@@ -2715,6 +2720,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <span class="count">{{ listingsByLocation(loc.id).length }} listings</span>
             </div>
             <div class="loc-actions">
+              <button v-if="isSuperAdmin" class="btn btn-secondary btn-sm" :aria-label="'Booking fees for ' + loc.name" @click="feeVenue=loc"><DollarSign :size="14"/> Fees</button>
               <AddMenu v-if="locAddItems.length" label="Add" size="sm" :items="locAddItems" @select="key => onLocAdd(key, loc.id)" />
               <template v-if="userRole === 'admin'">
                 <button v-if="loc.eligibility_status !== 'paused'" class="btn-icon" title="Pause eligibility" @click="openPause('locations', loc)">
@@ -3498,9 +3504,10 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <!-- Nested editor dialogs must sit outside the inert dashboard background. -->
     <Teleport to="body">
     <div :style="adminBrandVars">
+    <BusinessFeeManagement v-if="feeVenue && isSuperAdmin" :venue="feeVenue" @close="feeVenue=null" @saved="refreshVenueFees" />
     <!-- LOCATION MODAL -->
     <!-- Shared location form (new / edit) -->
-    <LocationModal :open="locModal" :editing="locEditing" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" />
+    <LocationModal :open="locModal" :editing="locEditing" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
 
     <!-- MARKETPLACE-OFF CONFIRM (icon-led) -->
     <div v-if="mktConfirm" class="modal-backdrop" style="z-index:3600" @click.self="keepOnMarketplace">

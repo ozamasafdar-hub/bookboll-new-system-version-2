@@ -71,6 +71,8 @@ class Venue extends Model
     ];
 
     protected $casts = [
+        'marketplace_commission_rate' => 'decimal:2',
+        'website_commission_rate' => 'decimal:2',
         'photos'             => 'array',
         'previous_snapshot'  => 'array',
         'latitude'           => 'decimal:7',
