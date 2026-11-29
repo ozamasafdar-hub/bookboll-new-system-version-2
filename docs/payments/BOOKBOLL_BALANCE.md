@@ -39,4 +39,12 @@ Additional scenarios cover invalid amounts; unpaid/cancelled payments; pending, 
 
 Fixed during this audit: pending refunds no longer reduce displayed net earnings before success; unpaid/cancelled attempts are excluded; refunded records missing evidence remain in review; the complete transfer debit must fit both the local and current Wise balance; reviewed recipient details are rechecked; Wise status reads must match the transfer; invalid quote metadata and malformed responses fail explicitly; timeouts retain the reservation. Mode/tab controls disable while loading.
 
-Created a separate Wise sandbox account with Wise-generated fictitious personal/business profiles and test credits. The sandbox business has AUD 1,000,000 test credit and a fake AUD external-bank recipient named `Bookboll QA AUD — sandbox only`. No real Wise profile, bank account or funds were changed. Sandbox API credential creation and Railway secret storage require the user's action-time approval before the remaining external API checks; these must not be reported as completed transfers until verified.
+Created a separate Wise sandbox account with Wise-generated fictitious personal/business profiles and test credits. No real Wise profile, bank account or funds were changed. The user subsequently supplied a new sandbox account and approved creating its API token and storing it in Railway preview server secrets.
+
+## New Wise sandbox connection — 30 November 2026
+
+The active test business is `Suzanne Industries 9072`, profile `31770322`, AUD balance `433895`, with AUD 1,000,000 test credit. Fake external recipient `704650951` is labelled `Bookboll QA AUD sandbox only`, ending `5678`. Railway's four `WISE_SANDBOX_*` server variables refer only to this new sandbox. No token is stored in source or returned to the frontend.
+
+The protected, preview-only `GET /api/admin/bookboll-balance/sandbox-recipients` reads masked external AUD recipients for the configured profile. It resolves Wise's API account ID, which differs from the browser's contact ID, without exposing email, full bank details or credentials. Railway verified this recipient and initialized isolated treasury account #3. Opening the sandbox remains idempotent.
+
+The first external quote exposed the general workspace outbound POST guard blocking Wise sandbox as well as real services. Its exception now permits only authenticated HTTPS requests to the exact Wise sandbox host and the configured profile's quote/funding paths, plus transfer creation. Production Wise, other hosts, wrong tokens, other profiles and unrelated writes remain blocked. Actual external transfer results follow below; local HTTP fixtures are not proof of an external transfer.

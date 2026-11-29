@@ -33,6 +33,18 @@ function treasuryTransfer(int $amount=10000): BookbollTreasuryTransfer {
 }
 function submitTreasury($t) { $s=app(BookbollTreasury::class); return $s->submit($t,$s->fingerprint($t)); }
 
+it('allows only the configured Wise sandbox write paths through the workspace outbound guard', function () {
+    config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1]);
+    $check=fn($url,$method='POST',$auth='Bearer sandbox-secret')=>\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request($method,$url,['Authorization'=>$auth]));
+    foreach (['transfers','profiles/1/quotes','profiles/1/transfers/765/payments'] as $path) expect($check('https://api.wise-sandbox.com/2026Q4/'.$path))->toBeTrue();
+    foreach (['https://api.wise.com/2026Q4/transfers','http://api.wise-sandbox.com/2026Q4/transfers','https://api.wise-sandbox.com.evil.test/2026Q4/transfers',
+        'https://api.wise-sandbox.com:444/2026Q4/transfers','https://api.wise-sandbox.com/2026Q4/profiles/2/quotes',
+        'https://api.wise-sandbox.com/2026Q4/accounts','https://api.wise-sandbox.com/2026Q4/transfers?redirect=anything'] as $url) expect($check($url))->toBeFalse();
+    expect($check('https://api.wise-sandbox.com/2026Q4/transfers','DELETE'))->toBeFalse()
+        ->and($check('https://api.wise-sandbox.com/2026Q4/transfers','POST','Bearer different'))->toBeFalse();
+    config(['bookboll_balance.sandbox_token'=>null]);expect($check('https://api.wise-sandbox.com/2026Q4/transfers'))->toBeFalse();
+});
+
 it('discovers only masked external AUD sandbox recipients before configuration is complete', function () {
     config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1,'bookboll_balance.sandbox_recipient_id'=>null]);
     $bank=['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Business'],'details'=>['accountNumber'=>'12345678'],'email'=>'private@example.test'];
