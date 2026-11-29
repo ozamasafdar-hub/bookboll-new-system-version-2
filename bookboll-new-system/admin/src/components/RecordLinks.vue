@@ -5,6 +5,7 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import { apiFetch } from '../lib/api.js'
 const props=defineProps({bookingId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,hideBooking:Boolean,hideWallet:Boolean})
+const emit=defineEmits(['navigate'])
 const {can}=useCurrentUser(), wallet=ref(null)
 const mayBook=computed(()=>[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALENDAR].some(can))
 const mayPay=computed(()=>can(CAP.ACCEPT_PAYMENTS))
@@ -18,8 +19,8 @@ watch(()=>[props.bookingId,mayWallet.value],async()=>{
 const paymentTo=computed(()=>({path:'/payments',query:props.paymentId?{payment:String(props.paymentId)}:{booking:String(props.bookingId),ref:props.bookingRef||undefined}}))
 </script>
 <template><nav class="record-links" aria-label="Related records">
- <router-link v-if="!hideBooking&&current!=='booking'&&bookingId&&mayBook" :to="{path:'/bookings',query:{booking:String(bookingId)}}">View booking <ArrowUpRight :size="13"/></router-link>
- <router-link v-if="current!=='payment'&&mayPay&&(paymentId||bookingRef)" :to="paymentTo">{{paymentId?'View payment':'View payments'}} <ArrowUpRight :size="13"/></router-link>
- <router-link v-if="!hideWallet&&current!=='wallet'&&wallet" :to="{path:'/payment-setup',query:{business:String(wallet.business_id),wallet:String(wallet.id),booking:String(bookingId)}}">View wallet activity <ArrowUpRight :size="13"/></router-link>
+ <router-link @click="emit('navigate')" v-if="!hideBooking&&current!=='booking'&&bookingId&&mayBook" :to="{path:'/bookings',query:{booking:String(bookingId)}}">View booking <ArrowUpRight :size="13"/></router-link>
+ <router-link @click="emit('navigate')" v-if="current!=='payment'&&mayPay&&(paymentId||bookingRef)" :to="paymentTo">{{paymentId?'View payment':'View payments'}} <ArrowUpRight :size="13"/></router-link>
+ <router-link @click="emit('navigate')" v-if="!hideWallet&&current!=='wallet'&&wallet" :to="{path:'/payment-setup',query:{business:String(wallet.business_id),wallet:String(wallet.id),booking:String(bookingId)}}">View wallet activity <ArrowUpRight :size="13"/></router-link>
 </nav></template>
 <style scoped>.record-links{display:flex;gap:10px 18px;flex-wrap:wrap;margin:14px 0 0}.record-links:empty{display:none}.record-links a{display:inline-flex;gap:5px;align-items:center;color:var(--primary);text-decoration:none;font-size:12px;font-weight:600;min-height:30px}.record-links a:hover{text-decoration:underline}.record-links a:focus-visible{outline:2px solid var(--primary);outline-offset:3px}</style>

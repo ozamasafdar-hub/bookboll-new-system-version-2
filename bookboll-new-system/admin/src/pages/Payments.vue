@@ -144,9 +144,10 @@ async function exportRows() {
   finally { exporting.value = false }
 }
 function applyRecordRoute() {
+ bookingId.value=null;collectId.value=null;selected.value=null
  filters.booking_id=/^\d+$/.test(String(route.query.booking||''))?String(route.query.booking):''
  if (route.query.search) filters.search=String(route.query.search)
- if (/^\d+$/.test(String(route.query.payment||''))) openDetails({id:String(route.query.payment)})
+ if (/^\d+$/.test(String(route.query.payment||''))) openDetails({id:String(route.query.payment),original:true})
 }
 watch(()=>[route.query.payment,route.query.search,route.query.booking],applyRecordRoute)
 onMounted(()=>{applyRecordRoute();load()})
@@ -174,6 +175,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     <p v-if="ready && reviewCount && !loading && !error" class="pay-notice">{{ reviewCount.toLocaleString() }} matching payment records have unresolved recipient allocations. These amounts are excluded from sales and earnings totals until reviewed. <button class="pay-link" @click="filters.scope = 'review'">Review records</button></p>
     <p v-if="ready && feeSplitCount && !loading && !error" class="pay-notice"><b>{{ feeSplitCount.toLocaleString() }} Bookboll records have a missing historical fee split.</b> Ownership is confirmed; paid amounts already count once in Bookboll received. The old records do not say how much was platform fee versus venue revenue. {{ feeSplitStatusText }}. Cancelled amounts do not count as received or pending. <button class="pay-link" @click="filters.scope = 'fee_split'">View missing splits</button></p>
 
+    <details class="pay-summary-disclosure"><summary>Payment totals &amp; breakdowns <ChevronRight :size="16"/></summary>
     <section class="pay-summary" :class="{ 'pay-summary-platform':platform }" aria-label="Payment totals" :aria-busy="loading">
       <article v-for="[key,title,description] in cards" :key="key" class="pay-stat"><h2>{{ title }}</h2><strong v-for="amount in amounts(key)" :key="amount">{{ amount }}</strong><p>{{ description }}</p></article>
     </section>
@@ -188,8 +190,10 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       </details>
     </div>
 
+    </details>
+
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading">Payment records</h2><p>{{ ready ? 'Open a payment to see its fee breakdown, bookings and wallet activity.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} entries · {{ allocationTotal.toLocaleString() }} allocations</span></div>
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading">Payment records</h2><p>{{ ready ? 'Open a payment to see its fee breakdown, bookings and wallet activity.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} payments</span></div>
       <div class="pay-tools"><div class="pay-search"><Search :size="17" /><input v-model="filters.search" type="search" maxlength="150" aria-label="Search payments" placeholder="Search payment, booking, customer or venue…" /></div><button class="btn" :aria-expanded="advanced" aria-controls="payment-filters" @click="advanced = !advanced"><SlidersHorizontal :size="16" /> Filters</button><button class="pay-link" @click="reset">Reset</button></div>
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
       <div v-if="advanced" id="payment-filters" class="pay-advanced">

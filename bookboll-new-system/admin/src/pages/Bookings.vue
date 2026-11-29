@@ -241,9 +241,9 @@ function onBookingUpdated(fresh) {
 }
 // On close, reload only if something changed — an active status filter may
 // no longer match the booking, and the server knows that better than we do.
-function closeView() {
+function closeView(options = {}) {
   viewingId.value = null
-  if(route.query.booking){const q={...route.query};delete q.booking;router.replace({query:q})}
+  if(route.query.booking&&!options.navigating){const q={...route.query};delete q.booking;router.replace({query:q})}
   if (detailDirty) { detailDirty = false; load() }
 }
 

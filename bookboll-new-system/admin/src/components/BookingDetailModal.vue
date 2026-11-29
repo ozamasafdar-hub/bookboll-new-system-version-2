@@ -415,7 +415,7 @@ function summarizeAmounts(items) {
 watch(() => props.bookingId, async (id) => {
   const request = ++bookingRequest
   loadError.value = ''
-  if (!id) { booking.value = null; return }
+  if (!id) { booking.value = null; loading.value = false; clearInterval(payQrTimer); return }
   loading.value = true
   try {
     booking.value = null
@@ -974,7 +974,7 @@ function sendConfirmationEmail() {
         </div>
 
         <div v-else-if="booking" class="bdm-body">
-          <RecordLinks :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
+          <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
           <section class="bdm-section">
@@ -1088,7 +1088,7 @@ function sendConfirmationEmail() {
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>
                 </button>
               </div>
-              <RecordLinks :booking-id="booking.id" :payment-id="pmt.id" current="booking" :hide-wallet="true"/>
+              <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :payment-id="pmt.id" current="booking" :hide-wallet="true"/>
             </div>
           </section>
 
