@@ -38,6 +38,7 @@ class Payment extends Model
     protected $casts = [
         'financial_context' => 'array',
         'processor_adjustment' => 'array',
+        'processing_cost' => 'array',
         'amount'  => 'decimal:2',
         'paid_at' => 'datetime',
         'date'    => 'date',

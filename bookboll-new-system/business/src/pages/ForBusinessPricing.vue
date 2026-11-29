@@ -128,7 +128,7 @@ const open = ref(-1)
         <Info :size="14" />
         <span><b>How the commission works:</b> the percentage is included in the booking price. The same website rate applies to deposits and full online payments. Marketplace listing-specific commissions or fixed deposits may differ. Staff-added bookings have no platform fee.</span>
       </div>
-      <div v-if="feeRates" class="fbp-fee-example"><div><strong>A website booking priced at 100</strong><p>Before discounts and payment processing fees, at the global rates above.</p></div><div><span>Your business keeps · any plan</span><b>{{ shareLabel('site') }}</b></div><div><span>Bookboll’s fee</span><b>{{ rateLabel('site') }}</b></div></div>
+      <div v-if="feeRates" class="fbp-fee-example"><div><strong>A website booking priced at 100</strong><p>Before discounts and actual Stripe costs on full online payments. Bookboll covers processing costs on deposit + on-arrival bookings.</p></div><div><span>Your business keeps · any plan</span><b>{{ shareLabel('site') }}</b></div><div><span>Bookboll’s fee</span><b>{{ rateLabel('site') }}</b></div></div>
       <div class="fbp-note">
         <Info :size="14" />
         <span>Premium is ${{ PREMIUM_YEARLY_TOTAL }} USD per year. Booking fees are the same on both plans. Membership listings and member management are included free. A custom domain is an optional one-time purchase. <router-link to="/terms" class="fbp-link">Provider terms apply</router-link>.</span>

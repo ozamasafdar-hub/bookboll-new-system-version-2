@@ -5,6 +5,7 @@ require __DIR__.'/../app/Support/OwnedVenueAllocation.php';
 require __DIR__.'/../app/Support/ProviderOnlineAllocation.php';
 require __DIR__.'/../app/Support/ProcessorReversalRows.php';
 require __DIR__.'/../app/Support/PaymentReportRules.php';
+require __DIR__.'/../app/Support/ProcessingCostReport.php';
 require __DIR__.'/../app/Support/PaymentReviewRules.php';
 require __DIR__.'/../app/Support/PaymentBulkRules.php';
 require __DIR__.'/../app/Support/PaymentReportTotals.php';

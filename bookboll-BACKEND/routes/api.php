@@ -726,6 +726,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('payments/dashboard', [PaymentController::class, 'dashboard'])->name('payments.dashboard');
             Route::get('payments/release-checks', [\App\Http\Controllers\Admin\PaymentReleaseController::class, 'show']);
             Route::get('payments/{id}/details', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'show'])->whereNumber('id');
+            Route::get('payments/{id}/processing-cost', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'processingCost'])->whereNumber('id');
             Route::get('payments/bulk-selection', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'selection'])->middleware('throttle:30,1');
             Route::post('payments/bulk-preview', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'preview'])->middleware('throttle:180,1');
             Route::post('payments/bulk-action', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'save'])->middleware('throttle:180,1');

@@ -131,6 +131,9 @@ final class PaymentRefundService
                 if($p->type==='deposit') return Money::toMinor($p->amount,$p->currency);
                 return (int)(\App\Models\BusinessWalletEntry::where('event_key','receipt:'.$p->id)->first()?->metadata['fee_minor']??0);
             }),$plan['currency']),
+            'processing_fee_policy'=>$plan['payments']->contains(fn($p)=>StripeProcessingFees::eligible($p)),
+            'provider_processing_fee'=>Money::toMajor($plan['payments']->sum(fn($p)=>($p->processing_cost['payer']??'')==='provider'?(int)($p->processing_cost['amount_minor']??0):0),$plan['currency']),
+            'processing_fee_pending'=>$plan['payments']->contains(fn($p)=>StripeProcessingFees::eligible($p)&&StripeProcessingFees::payer($p)==='provider'&&($p->processing_cost['status']??'')!=='confirmed'),
             'reverses_provider_transfer'=>!empty($charge['transfer_data']['destination']),
             'refunds_application_fee'=>!empty($charge['application_fee'])];
     }

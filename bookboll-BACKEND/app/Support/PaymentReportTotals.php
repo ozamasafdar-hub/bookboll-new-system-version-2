@@ -31,6 +31,16 @@ final class PaymentReportTotals
             'owned_unallocated', 'owned_unallocated_pending',
         ], 0);
         $s = &$this->currencies[$currency];
+        if (!empty($row['processing_cost'])) {
+            $cost=$row['processing_cost'];
+            $s += array_fill_keys(['processing_fees','provider_processing_fees','bookboll_processing_fees','processing_costs_pending'],0);
+            if ($cost['status']==='confirmed') {
+                $fee=(int)$cost['amount_minor'];
+                $s['processing_fees'] += $fee;
+                $s[$cost['payer']==='provider'?'provider_processing_fees':'bookboll_processing_fees'] += $fee;
+                if ($cost['payer']==='provider') { $s['provider_received'] -= $fee; $s['provider_received_online'] -= $fee; }
+            } else $s['processing_costs_pending']++;
+        }
         $category = $row['category'];
         $status = $row['status'];
         // Gross recorded sales include every recipient, including manual bookings
@@ -85,7 +95,11 @@ final class PaymentReportTotals
         ksort($this->currencies);
         $out = [];
         foreach ($this->currencies as $currency => $amounts) {
-            $out[] = ['currency' => $currency] + array_map(fn ($minor) => Money::toMajor($minor, $currency), $amounts);
+            $pending=$amounts['processing_costs_pending']??null;
+            if (array_key_exists('processing_fees',$amounts)) $amounts['bookboll_net_received']=$amounts['bookboll_received']-$amounts['bookboll_processing_fees'];
+            $summary=['currency' => $currency] + array_map(fn ($minor) => Money::toMajor($minor, $currency), $amounts);
+            if ($pending!==null) $summary['processing_costs_pending']=$pending;
+            $out[]=$summary;
         }
         return $out;
     }

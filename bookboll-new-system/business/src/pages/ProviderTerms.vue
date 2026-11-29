@@ -94,7 +94,7 @@ const SECTIONS = [
           <h2>5. Fees, payments &amp; deposits</h2>
           <p class="pt-callout">The global booking fee is <b>10% on the Bookboll marketplace and your own website</b>, on Free and Premium. Country, city, business, venue and listing overrides, including fixed deposits, may apply. Your dashboard and booking checkout show the applicable amounts.</p>
           <ul>
-            <li><b>Full online payment is available by default.</b> Customers pay Bookboll through Stripe. The gross payment and Bookboll fee are recorded in your business wallet, leaving your share.</li>
+            <li><b>Full online payment is available by default.</b> Customers pay Bookboll through Stripe. The gross payment, Bookboll fee and actual Stripe processing cost are recorded separately in your business wallet, leaving your net share.</li>
             <li><b>Deposit + on arrival</b> is enabled by default and can be turned off. Bookboll keeps the online deposit as its fee; you collect the remaining balance. The deposit is part of the booking price, not an extra charge.</li>
             <li><b>Customer cash-on-arrival exceptions</b> require superadmin approval for the marketplace, your website or both. These customer bookings carry no platform fee.</li>
             <li><b>Staff-created offline bookings cost 3% by default.</b> An agreed superadmin override or exemption may apply. Before creating each booking, your staff must accept the displayed fee. It is deducted from your online business wallet once, even when the customer pays cash or no payment is recorded. The fee is not recalculated after editing the price and is not reversed after cancellation. A negative balance is recovered from future earnings.</li>
@@ -112,7 +112,7 @@ const SECTIONS = [
             <li>Bookboll transfers funds manually to the bank account saved with the payout request. The dashboard shows pending and completed transfers, notes and any receipt. A completed payout reduces your wallet balance.</li>
             <li><b>Only active business owners can change bank details.</b> Keep them accurate and able to receive the wallet currency. Changing details does not redirect existing payout requests; contact Bookboll to cancel and replace a pending request if necessary.</li>
             <li>Negative balances are permitted and recovered from future earnings. Payouts cannot proceed while charges or refunds leave the reserved funds insufficient.</li>
-            <li>Providers are not separately charged payment-processing, dispute, bank-transfer or foreign-exchange costs through this wallet. Reversed booking proceeds are separate from those costs.</li>
+            <li>For new full online payments, the provider pays the actual Stripe processing cost in addition to the agreed Bookboll fee. Non-returned Stripe processing costs remain charged to the provider wallet after either a provider-initiated or Bookboll-initiated refund. Bookboll covers processing costs on deposit + remaining-on-arrival payments, including refunded deposits. Stripe cost details and a statement are available in the dashboard. Separate dispute fees are not charged to the provider. Earlier bookings keep their recorded terms.</li>
             <li>This wallet policy applies to <b>new bookings after rollout</b>. Earlier bookings, recorded fees and paid transactions retain their previous arrangements; the new wallet starts at zero.</li>
           </ul>
         </section>

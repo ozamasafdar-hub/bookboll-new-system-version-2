@@ -107,8 +107,38 @@ class BusinessWalletLedger
                 if ($p->processor_adjustment) {
                     $this->processorPayment($w, $p, $p->processor_adjustment);
                 }
+                $this->processingFee($w, $p);
             }
         });
+    }
+
+    /** Actual processing costs remain after refunds; only their maturity moves to now. */
+    public function processingFee(BusinessWallet $w, Payment $p): void
+    {
+        $cost = $p->processing_cost;
+        if (($cost['status'] ?? '') !== 'confirmed' || ($cost['payer'] ?? '') !== 'provider') return;
+        $credit = $w->entries()->where('event_key', 'receipt:'.$p->id)->first();
+        if (!$credit) return;
+        $refund = $p->payment_refund_id ? PaymentRefund::find($p->payment_refund_id) : null;
+        $reversed = ($refund && !in_array($refund->status, ['failed','canceled'], true)) || (int)($p->processor_adjustment['loss_minor'] ?? 0) > 0;
+        foreach (['held', 'immediate'] as $timing) {
+            $rows = $w->entries()->where('metadata->processing_payment', $p->id)->where('metadata->timing', $timing);
+            $target = ($timing === 'immediate') === (bool)$reversed ? -(int)$cost['amount_minor'] : 0;
+            $delta = $target - (int)(clone $rows)->sum('amount_minor');
+            if (!$delta) continue;
+            $this->entry($w, 'processing:'.$p->id.':'.$timing.':'.((clone $rows)->count()+1), 'processing_fee', $delta,
+                $timing === 'held' ? $credit->available_at : now(), ['payment_id'=>$p->id, 'booking_id'=>$p->booking_id,
+                    'channel'=>$p->financial_context['channel'] ?? null, 'description'=>($delta<0?'Stripe processing fee':'Processing fee timing / adjustment').' · '.$p->booking->booking_id,
+                    'metadata'=>['processing_payment'=>$p->id, 'timing'=>$timing, 'balance_transaction_id'=>$cost['balance_transaction_id'], 'charge_id'=>$p->charge_id]]);
+        }
+    }
+
+    public function pendingProcessingCosts(BusinessWallet $w): int
+    {
+        return Payment::where('financial_context->business_id', $w->business_id)->where('currency', $w->currency)
+            ->where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)
+            ->where('financial_context->wallet_version', 1)->where('method', 'online')->whereNotNull('charge_id')
+            ->whereIn('type', ['full','remaining'])->where(fn ($q) => $q->whereNull('processing_cost')->orWhere('processing_cost->status', '!=', 'confirmed'))->count();
     }
 
     /** Called with the wallet lock held, including when a delayed receipt settles after a reversal. */
@@ -135,6 +165,7 @@ class BusinessWalletLedger
         if ($p->processor_adjustment !== $adjustment) {
             $p->forceFill(['processor_adjustment' => $adjustment])->saveQuietly();
         }
+        $this->processingFee($w, $p);
     }
 
     /** Refunds reserve balance while Stripe is pending; failure appends a release. */
@@ -157,6 +188,7 @@ class BusinessWalletLedger
                             }
                         }
 
+                        $this->processingFee($w, $p);
                         continue;
                     }
                     $amount = Money::toMinor($p->amount, $p->currency);
@@ -173,6 +205,7 @@ class BusinessWalletLedger
                             $this->chargeRecord($p->booking, $retained, 'retained_refund_fee', $fee);
                         }
                     }
+                    $this->processingFee($w, $p);
                 }
             });
         }
@@ -187,7 +220,7 @@ class BusinessWalletLedger
         $end = CarbonImmutable::now($w->timezone)->endOfMonth()->setTimezone(config('app.timezone'));
         $forecast = (int) $w->entries()->where('available_at', '<=', $end)->sum('amount_minor') - $reserved;
 
-        return ['balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
+        return ['processing_costs_pending' => $this->pendingProcessingCosts($w), 'balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
     }
 
     public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout
@@ -203,7 +236,7 @@ class BusinessWalletLedger
             }
             // Later debits/refunds must reduce an overdue monthly payout too.
             $amount = min($this->balances($w, $cutoff)['available_minor'], $this->balances($w)['available_minor']);
-            if ($amount <= 0) {
+            if ($amount <= 0 || $this->pendingProcessingCosts($w) > 0) {
                 return null;
             }
 
@@ -217,6 +250,7 @@ class BusinessWalletLedger
             $w = BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
             $p = BusinessWalletPayout::whereKey($p->id)->lockForUpdate()->firstOrFail();
             abort_unless($p->status === 'pending', 409, 'This payout has already been processed.');
+            abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe processing costs are still pending. Wait for confirmation before transferring.');
             abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
             $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->cycle, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);

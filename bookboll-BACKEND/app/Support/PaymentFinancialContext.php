@@ -61,6 +61,9 @@ final class PaymentFinancialContext
             'venue_id' => $booking->venue_id,
             'recorded_at' => now()->toIso8601String(),
         ];
+        if (\App\Services\BusinessWalletLedger::enabled() && config('business_wallet.processing_fees', true)) {
+            $context['processing_fee_policy'] = \App\Services\StripeProcessingFees::POLICY;
+        }
         if (\App\Services\BusinessWalletLedger::enabled() && $operator === 'provider' && $context['business_id']
             && $booking->origin !== 'class_program') {
             $context['wallet_version'] = 1;

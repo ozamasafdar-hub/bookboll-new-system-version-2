@@ -73,7 +73,7 @@ const homes = [
       </div>
       <SharedCalendarPreview />
       <div class="homes-footer">
-        <p>Global default fees · country and city rates may differ.<br>Marketplace approval and listing-specific fees may apply. <router-link to="/booking-fees">Check your local rates</router-link></p>
+        <p>Global default fees · country and city rates may differ.<br>Full online payments: actual Stripe processing costs are additional. Bookboll covers processing on deposit + on-arrival bookings. Marketplace approval and agreed fee overrides may apply. <router-link to="/booking-fees">Check your local rates</router-link></p>
         <a v-if="authUser" :href="adminDashboardUrl()" class="homes-cta">Open your dashboard <ArrowRight :size="16"/></a>
         <router-link v-else to="/signup" class="homes-cta">Create your free business account <ArrowRight :size="16"/></router-link>
       </div>

@@ -73,7 +73,7 @@ class BusinessWalletController extends Controller
     {
         $w = $this->wallet($r, $id);
         $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1']);
-        $q = $w->entries()->with(['booking:id,booking_id', 'payment:id,payment_id'])->orderByDesc('id');
+        $q = $w->entries()->with(['booking:id,booking_id', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
         if (! empty($d['from'])) {
             $q->where('created_at', '>=', CarbonImmutable::parse($d['from'], $w->timezone)->startOfDay()->setTimezone(config('app.timezone')));
         }
@@ -119,7 +119,7 @@ class BusinessWalletController extends Controller
         $w = $this->wallet($r, $p->wallet_id);
         abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
 
-        return sendSuccess('Review payout', ['payout' => $p->toArray(), 'bank' => $p->bank_snapshot, 'can_pay' => $p->status === 'pending' && $ledger->balances($w)['available_minor'] >= 0,
+        return sendSuccess('Review payout', ['payout' => $p->toArray(), 'bank' => $p->bank_snapshot, 'can_pay' => $p->status === 'pending' && $ledger->balances($w)['available_minor'] >= 0 && $ledger->pendingProcessingCosts($w) === 0,
             'fingerprint' => hash('sha256', json_encode([$p->id, $p->amount_minor, $p->bank_snapshot, $p->status]))]);
     }
 

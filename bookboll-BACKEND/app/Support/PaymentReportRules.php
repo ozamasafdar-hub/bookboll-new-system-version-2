@@ -162,7 +162,7 @@ final class PaymentReportRules
         }, $payments);
         $rows = array_merge(...array_map(fn ($row) => ProviderOnlineAllocation::expand($row), $rows));
         $rows = array_merge(...array_map(fn ($row) => ProcessorReversalRows::expand($row), $rows));
-        return PaymentBulkRules::apply(PaymentReviewRules::apply(array_merge(...array_map(fn ($row) => OwnedVenueAllocation::expand($row), $rows)), $payments, $booking), $payments);
+        return ProcessingCostReport::apply(PaymentBulkRules::apply(PaymentReviewRules::apply(array_merge(...array_map(fn ($row) => OwnedVenueAllocation::expand($row), $rows)), $payments, $booking), $payments), $payments);
     }
 
     public static function status(string $status): string

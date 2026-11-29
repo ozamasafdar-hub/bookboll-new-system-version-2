@@ -8,6 +8,33 @@ use Illuminate\Http\Request;
 
 class PaymentDetailController extends Controller
 {
+    public function processingCost(Request $request, int $id, PaymentDetailService $details, \App\Services\PaymentReportService $report)
+    {
+        $p = $details->find($request->user(), $id);
+        $cost = $p->processing_cost;
+        abort_unless($cost, 404, 'Stripe has not confirmed processing-cost details yet.');
+        $all = \App\Models\Payment::where('charge_id', $p->charge_id)->where('method','online')->whereIn('type',['full','remaining','deposit','commission'])->pluck('id');
+        $complete = $report->authorizedQuery($request->user())->whereIn('id', $all)->count() === $all->count();
+        if (!$complete) foreach (['charge_amount_minor','settlement_amount_minor','stripe_fee_minor','stripe_net_minor','fee_details'] as $key) unset($cost[$key]);
+        $data = ['payment_id'=>$p->payment_id, 'currency'=>$p->currency, 'minor_factor'=>\App\Support\Money::factor($p->currency),
+            'settlement_minor_factor'=>\App\Support\Money::factor($cost['settlement_currency']??$p->currency), 'cost'=>$cost,
+            'statement'=>'Bookboll statement generated from Stripe Balance Transaction API records. This is not a Stripe-issued tax invoice.',
+            'allocation'=>'Shared charges allocate processing costs proportionally to the amount collected for each booking, with rounding conserved across the charge. Cross-currency equivalents use the actual settlement ratio.'];
+        if (!$request->boolean('download')) return sendSuccess('Stripe processing cost evidence', $data);
+        return response()->streamDownload(function () use ($data) {
+            $f=fopen('php://output','w');
+            fputcsv($f,['Bookboll processing-cost statement', $data['statement']]);
+            fputcsv($f,['Payment reference',$data['payment_id']]);
+            fputcsv($f,['Allocation method',$data['allocation']]);
+            foreach ($data['cost'] as $k=>$v) {
+                $value=is_array($v)?json_encode($v):strval($v);
+                if (preg_match('/^[=+@\-\t\r]/',$value)) $value="'".$value;
+                fputcsv($f,[$k,$value]);
+            }
+            fclose($f);
+        },'bookboll-processing-cost-'.$p->id.'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
+    }
+
     public function show(Request $request, int $id, PaymentDetailService $details)
     {
         $request->validate(['row_id'=>'nullable|string|max:100']);

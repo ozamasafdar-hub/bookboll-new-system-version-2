@@ -31,6 +31,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses(RefreshDatabase::class);
 beforeEach(function () {
+    config(['business_wallet.processing_fees'=>false]);
     config(['business_wallet.enabled' => true, 'preview.workspace' => false, 'preview.enabled' => false]);
     foreach (['provider_admin', 'super_admin', 'manager', 'customer'] as $role) {
         Role::findOrCreate($role, 'web');

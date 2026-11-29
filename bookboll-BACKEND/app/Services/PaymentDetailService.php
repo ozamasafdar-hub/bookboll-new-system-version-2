@@ -110,6 +110,8 @@ final class PaymentDetailService
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
+            'processing_cost'=>$source->processing_cost,
+            'processing_cost_payment_id'=>$source->id,
             'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,

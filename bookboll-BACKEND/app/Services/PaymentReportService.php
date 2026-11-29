@@ -220,7 +220,7 @@ final class PaymentReportService
 
     public function raw(Payment $p): array
     {
-        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'processor_adjustment'=>$p->processor_adjustment, 'currency' => $p->currency ?: '',
+        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'processor_adjustment'=>$p->processor_adjustment, 'processing_cost'=>$p->processing_cost, 'currency' => $p->currency ?: '',
             'owned_allocations'=>$p->relationLoaded('ownedAllocations') ? $p->ownedAllocations->toArray() : []]);
     }
 
@@ -236,6 +236,7 @@ final class PaymentReportService
         // every expanded row can exhaust memory when serializing full history.
         // The classifier and refund preflight still use complete source facts.
         $row = array_intersect_key($row, array_flip([
+            'processing_cost',
             'id','payment_id','source_payment_id','amount','currency','method','status','type',
             'charge_id','payment_intent_id','operator','channel','business_id','category',
             'recipient_kind','recipient_label','fee_rate','fee_type','fee_source','row_kind','source_receipt_ids',

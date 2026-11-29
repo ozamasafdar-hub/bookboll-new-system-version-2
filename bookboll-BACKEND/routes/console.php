@@ -72,3 +72,12 @@ Schedule::call(function () {
     \App\Models\BusinessSupportSession::whereNull('ended_at')->where('expires_at', '<=', now())
         ->eachById(fn ($session) => $session->finish('expired'));
 })->everyMinute()->name('business-support-expiry')->withoutOverlapping();
+
+Artisan::command('payments:sync-processing-costs {--limit=50}', function () {
+    $ids = \App\Models\Payment::where('financial_context->processing_fee_policy', \App\Services\StripeProcessingFees::POLICY)
+        ->where('method','online')->whereNotNull('charge_id')->whereIn('type',['full','remaining','deposit','commission'])
+        ->where(fn($q)=>$q->whereNull('processing_cost')->orWhere('processing_cost->status','!=','confirmed'))
+        ->orderBy('id')->limit(min(200,max(1,(int)$this->option('limit'))))->pluck('charge_id')->unique();
+    foreach($ids as $id) { try { app(\App\Services\StripeProcessingFees::class)->sync($id); } catch(\Throwable $e) { report($e); $this->warn('Processing cost pending for '.$id); } }
+})->purpose('Reconcile actual Stripe costs for new-policy bookings only');
+Schedule::command('payments:sync-processing-costs')->everyMinute()->withoutOverlapping();

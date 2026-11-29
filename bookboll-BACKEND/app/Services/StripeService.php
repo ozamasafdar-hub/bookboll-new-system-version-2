@@ -169,6 +169,10 @@ class StripeService
         if (app(ProviderStripeService::class)->webhook($event)) return;
         if (app(MembershipListingService::class)->webhook($event)) return;
         $type = $event->type;
+        if (in_array($type, ['charge.succeeded', 'charge.updated', 'charge.refunded'], true) && !($event->account ?? null)) {
+            app(StripeProcessingFees::class)->sync($event->data->object->id);
+            if ($type !== 'charge.refunded') return;
+        }
 
         if (in_array($type, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed'], true)) {
             app(PaymentRefundService::class)->webhook($event);
