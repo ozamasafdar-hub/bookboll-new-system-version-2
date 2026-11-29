@@ -1,27 +1,5 @@
 <script setup>
-/**
- * ProviderTerms.vue — Terms & Conditions for business providers (public, bare layout).
- *
- * Linked from the /for-business landing ("T&Cs apply"), the landing footer, and the
- * /signup wizard ("By creating an account you agree…"). Sections 5–7 describe the requested payment policy.
- * Backend rollout requirements are in readmeAlamgir.md. Existing integrations (see booking.js paymentPlan/createCustomerBookingsMulti +
- * walletSetup gating): marketplace bookings are always at least partly online and
- * Bookboll's fee is collected as the deposit or as commission on full-online payments
- * (15% default, per-country/agreement overrides); own-website bookings also carry commission, halved during paid Premium.
- * Bookboll retains deposits as its fee regardless of payout connection; membership programs require a Membership-wallet payout method
- * before going live; Bookboll may PAUSE approved payout methods (payout_paused →
- * isWalletReady gates). Also covered: Premium subscription + custom-domain add-on
- * (lib/premium.js), hosted community events on provider courts (host reservations are
- * normal bookings; seat fees + prize pots are host↔player, never Bookboll's or the
- * venue's obligation), white-label merchant-of-record, provider-connected channels
- * (own SMTP / WhatsApp Business / tracking pixels), and one-trial-per-customer
- * enforcement (offerGuard).
- *
- * HOUSE RULE: never promise refunds anywhere — provider cancellation remedies are the
- * provider's own responsibility under their published policy, not Bookboll's.
- *
- * Fixed teal theme (matches the landing — NOT the super-admin marketplace brand).
- */
+/** Provider terms: the booking wallet applies only to new bookings after rollout. */
 import { useSeo } from '../lib/seo.js'
 import BusinessHeader from '../components/BusinessHeader.vue'
 import { ScrollText } from 'lucide-vue-next'
@@ -114,32 +92,28 @@ const SECTIONS = [
 
         <section id="fees">
           <h2>5. Fees, payments &amp; deposits</h2>
-          <p class="pt-callout">Bookboll charges commission on <b>marketplace and own-website bookings</b>. Own-website venue bookings use the configured <b>website rate on every plan</b> for the venue’s market. Your listing’s payment settings show the applicable rate; marketplace rates stay the same across plans.</p>
+          <p class="pt-callout">The global booking fee is <b>10% on the Bookboll marketplace and your own website</b>, on Free and Premium. Country, city, business, venue and listing overrides, including fixed deposits, may apply. Your dashboard and booking checkout show the applicable amounts.</p>
           <ul>
-            <li><b>Marketplace bookings are always paid at least partly online.</b> There is no pay-everything-on-arrival option on the marketplace. The customer either pays:
-              <ul>
-                <li>an <b>online deposit</b> — which Bookboll retains as its platform fee, with the balance paid to you on arrival; or</li>
-                <li>the <b>full amount online</b> — from which Bookboll deducts its commission and credits your share to your wallet.</li>
-              </ul>
-            </li>
-            <li><b>Marketplace booking commissions follow your applicable rate.</b> Rates can vary by country, city, listing type or individual agreement — the rate that applies to you is always shown in your dashboard before you list.</li>
-            <li><b>Deposits are part of the customer's price.</b> An online deposit always counts toward the customer's total — it is never an extra charge on top of the price you set.</li>
-            <li><b>Your own website offers two payment methods:</b> deposit + on arrival, or full payment online. Full payment online requires a connected payout method. Full payment on arrival is not offered on your own website.</li>
-            <li><b>Payout connections do not waive commission.</b> On both channels, Bookboll retains the online deposit fee and you collect the remaining balance on arrival. With full online payment, Bookboll deducts its commission and credits your share to your <b>Bookings wallet</b>. The own-website discount applies during your active paid subscription; standard commissions apply when you return to Free.</li>
-            <li><b>Deposits are non-refundable to the customer.</b> Customer-facing terms and checkout state this clearly: a customer who cancels or does not show forfeits the online deposit. You must not promise deposit refunds that contradict this.</li>
-            <li>Promotional codes you create are funded from your share; promotional codes Bookboll creates are funded from Bookboll's fee.</li>
-            <li><b>Custom domain</b> connection carries a one-time setup fee, shown before you confirm it.</li>
-            <li>You are responsible for any taxes applicable to your sales.</li>
+            <li><b>Full online payment is available by default.</b> Customers pay Bookboll through Stripe. The gross payment and Bookboll fee are recorded in your business wallet, leaving your share.</li>
+            <li><b>Deposit + on arrival</b> is enabled by default and can be turned off. Bookboll keeps the online deposit as its fee; you collect the remaining balance. The deposit is part of the booking price, not an extra charge.</li>
+            <li><b>Customer cash-on-arrival exceptions</b> require superadmin approval for the marketplace, your website or both. These customer bookings carry no platform fee.</li>
+            <li><b>Staff-created offline bookings cost 3% by default.</b> An agreed superadmin override or exemption may apply. Before creating each booking, your staff must accept the displayed fee. It is deducted from your online business wallet once, even when the customer pays cash or no payment is recorded. The fee is not recalculated after editing the price and is not reversed after cancellation. A negative balance is recovered from future earnings.</li>
+            <li><b>Block availability without a booking fee.</b> Use venue schedules, listing schedules or special days and closures instead of creating a booking to block hours.</li>
+            <li>Provider promo codes reduce the booking price before percentage fees are calculated; configured fixed fees remain fixed. Bookboll promo codes are funded from Bookboll’s available share.</li>
+            <li>Custom domains may carry a separate setup fee, shown before confirmation. You remain responsible for taxes on your sales.</li>
           </ul>
         </section>
 
         <section id="wallets">
-          <h2>6. Wallets, payouts &amp; payout reviews</h2>
+          <h2>6. Business wallets &amp; monthly payouts</h2>
           <ul>
-            <li>Venue booking payout methods are managed through the Bookings wallet. Membership contact listings do not use a payout wallet.</li>
-            <li>Your share of online payments is credited to the relevant wallet. Withdrawals are paid to the payout method on file and may be subject to verification review by Bookboll before settlement.</li>
-            <li><b>Payout methods are subject to verification, and Bookboll may pause an approved payout method</b> pending review (for example for fraud, chargeback or compliance checks). While a method is paused, features that require a ready wallet — such as full-online venue payments — may be unavailable until the review completes.</li>
-            <li>Keep your payout details accurate. Bookboll may hold or reverse credits in cases of suspected fraud, chargebacks, or breach of these terms.</li>
+            <li>Your business has one shared wallet per currency. Online earnings are held for <b>14 days from payment</b>. Pending refunds and chargebacks may reduce the balance.</li>
+            <li><b>Automatic month-end payout requests are enabled by default.</b> Only funds that have completed the hold by month-end are included. Funds still on hold carry forward. A request reserves its amount until paid or cancelled.</li>
+            <li>Bookboll transfers funds manually to the bank account saved with the payout request. The dashboard shows pending and completed transfers, notes and any receipt. A completed payout reduces your wallet balance.</li>
+            <li><b>Only active business owners can change bank details.</b> Keep them accurate and able to receive the wallet currency. Changing details does not redirect existing payout requests; contact Bookboll to cancel and replace a pending request if necessary.</li>
+            <li>Negative balances are permitted and recovered from future earnings. Payouts cannot proceed while charges or refunds leave the reserved funds insufficient.</li>
+            <li>Providers are not separately charged payment-processing, dispute, bank-transfer or foreign-exchange costs through this wallet. Reversed booking proceeds are separate from those costs.</li>
+            <li>This wallet policy applies to <b>new bookings after rollout</b>. Earlier bookings, recorded fees and paid transactions retain their previous arrangements; the new wallet starts at zero.</li>
           </ul>
         </section>
 
@@ -194,11 +168,12 @@ const SECTIONS = [
         <section id="cancellations">
           <h2>12. Cancellations, no-shows &amp; refunds</h2>
           <ul>
-            <li>Platform-wide booking policies (such as cancellation windows, hold times and no-show handling) are published in the dashboard and apply to marketplace bookings.</li>
-            <li><b>You set your own cancellation and refund policy toward customers</b> — publish it clearly and honour it consistently. It may not contradict the platform rule that online deposits are non-refundable.</li>
-            <li><b>Customer cancellations and no-shows:</b> the customer's online deposit is not refunded — it is retained per the fee rules in section 5. Any balance that was payable on arrival is simply not collected.</li>
-            <li>You must honour every confirmed booking and subscription. <b>If you cancel on a customer</b>, making it right — rebooking, credit or returning amounts you hold — is your responsibility under your published policy and applicable law. Bookboll does not fund, guarantee or process refunds on your behalf, and is not obliged to return its platform fee.</li>
-            <li>Repeated provider-side cancellations can lead to removal from the marketplace (section 13).</li>
+            <li>Publish and honour your customer cancellation policy. Cancelling a booking does not itself send a Stripe refund.</li>
+            <li><b>Online payments and deposits can be refunded by authorised Bookboll platform admins or superadmins.</b> They review the original charge and identify whether the refund was requested by the provider or initiated by Bookboll.</li>
+            <li><b>Provider-requested refunds:</b> the customer’s online payment is refunded and Bookboll retains its fee, charged to the provider wallet. For a refunded deposit, that retained fee is also charged to the wallet.</li>
+            <li><b>Bookboll-initiated refunds:</b> Bookboll reverses its fee. The provider’s associated online earnings are reversed. Wallet reservations are restored if Stripe confirms a refund failed or was cancelled.</li>
+            <li><b>Offline booking fees remain charged</b> after cancellation or a price change. They are assessed for creating the staff booking and are not part of a customer refund.</li>
+            <li>Amounts paid directly to the provider, including cash collected on arrival and membership fees, must be handled directly by the provider.</li>
           </ul>
         </section>
 

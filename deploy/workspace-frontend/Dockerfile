@@ -6,6 +6,7 @@ WORKDIR /build
 COPY bookboll-new-system/${APP_DIR}/package*.json ./
 RUN npm ci
 COPY bookboll-new-system/${APP_DIR}/ ./
+COPY bookboll-new-system/shared/ /shared/
 ENV VITE_API_URL=/api VITE_BOOKBOLL_WORKSPACE=true
 ENV VITE_PREVIEW_HOSTS=bookboll-marketplace-preview.up.railway.app
 ENV VITE_WEB_URL=https://bookboll-marketplace-preview.up.railway.app VITE_BUSINESS_URL=https://bookboll-business-preview.up.railway.app VITE_ADMIN_URL=https://bookboll-admin-preview.up.railway.app

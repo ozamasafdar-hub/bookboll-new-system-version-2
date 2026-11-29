@@ -440,7 +440,7 @@ class ListingDashboardService
         if (!\App\Support\AccountAdministration::isSuperAdmin($request->user() ?? auth()->user())) {
             // A provider may copy their listing, but cannot extend a negotiated
             // listing exception to new listings or another venue themselves.
-            unset($payload['commission_rate'], $payload['website_commission_rate']);
+            unset($payload['commission_rate'], $payload['website_commission_rate'], $payload['offline_commission_rate']);
             $payload['payment']['deposit_amount'] = 0;
             $payload['payment']['site_deposit_amount'] = 0;
         }
@@ -1126,6 +1126,8 @@ class ListingDashboardService
             'max_bookings_per_slot'   => (int) ($l->max_bookings_per_slot ?? 1),
             'commission_rate'         => $l->commission_rate !== null ? (float) $l->commission_rate : null,
             'website_commission_rate' => $l->website_commission_rate !== null ? (float) $l->website_commission_rate : null,
+            'offline_commission_rate' => $l->offline_commission_rate !== null ? (float)$l->offline_commission_rate : null,
+            'offline_fee_rate' => BusinessWalletLedger::offlineRate($l)['rate'],
             'photo_url'               => $l->photo_url ?? ($photos[0] ?? ''),
             'photos'                  => $photos,
             'approval_status'         => $l->approval_status ?? Listing::APPROVAL_APPROVED,
@@ -1192,22 +1194,23 @@ class ListingDashboardService
     protected function mapPaymentIn(array $pay): array
     {
         $pct = (float) ($pay['deposit_percentage'] ?? 20);
-        $enabled = (bool) ($pay['deposit_enabled'] ?? false);
+        $enabled = (bool) ($pay['deposit_enabled'] ?? true);
+        $wallet=BusinessWalletLedger::enabled();
 
         return [
-            'online_payment'  => (bool) ($pay['online_payment_enabled'] ?? false),
+            'online_payment'  => $wallet || (bool) ($pay['online_payment_enabled'] ?? false),
             'payment_options' => [
                 'cash_on_arrival'         => (bool) ($pay['cash_on_arrival'] ?? false),
                 'deposit_enabled'         => $enabled,
                 'deposit_amount'          => (float) ($pay['deposit_amount'] ?? 0),
                 'deposit_percentage'      => $pct,
-                'online_payment_enabled'  => (bool) ($pay['online_payment_enabled'] ?? false),
+                'online_payment_enabled'  => $wallet || (bool) ($pay['online_payment_enabled'] ?? false),
                 'deposit'                 => [
                     'enabled'    => $enabled,
                     'amount'     => (float) ($pay['deposit_amount'] ?? 0),
                     'percentage' => $pct,
                 ],
-                'site_deposit_enabled'    => (bool) ($pay['site_deposit_enabled'] ?? false),
+                'site_deposit_enabled'    => $wallet ? $enabled : (bool) ($pay['site_deposit_enabled'] ?? false),
                 'site_deposit_amount'     => (float) ($pay['site_deposit_amount'] ?? 0),
                 // Stored as a RECORD of the preview the merchant was shown, never
                 // as the authority. The own-site deposit is Bookboll's commission,
@@ -1216,11 +1219,11 @@ class ListingDashboardService
                 // editing the payload. readmeAlamgir: "Ignore client-supplied
                 // commission percentages as authority."
                 'site_deposit_percentage' => (float) ($pay['site_deposit_percentage'] ?? 0),
-                'site_online_enabled'     => (bool) ($pay['site_online_enabled'] ?? false),
+                'site_online_enabled'     => $wallet || (bool) ($pay['site_online_enabled'] ?? false),
                 // Retired. Full payment on arrival is no longer an own-site
                 // method, so the flag is never stored true again — a legacy row
                 // keeps its value but is ignored everywhere that matters.
-                'site_cash_enabled'       => false,
+                'site_cash_enabled'       => (bool) ($pay['site_cash_enabled'] ?? false),
             ],
         ];
     }
@@ -1283,6 +1286,7 @@ class ListingDashboardService
                 : []),
             'commission_rate'       => array_key_exists('commission_rate', $v) ? $v['commission_rate'] : null,
             'website_commission_rate' => $v['website_commission_rate'] ?? null,
+            'offline_commission_rate' => $v['offline_commission_rate'] ?? null,
             'photo_url'             => $photoUrl ?: '',
             'photos'                => $photos,
             'approval_status'       => $v['approval_status'] ?? null,
@@ -1315,7 +1319,7 @@ class ListingDashboardService
         // do not wipe previous_snapshot / submitted_* / etc.
         foreach ([
             'previous_snapshot', 'pending_content', 'submitted_at', 'submitted_by_name',
-            'admin_note', 'approval_status', 'eligibility_status', 'commission_rate', 'website_commission_rate',
+            'admin_note', 'approval_status', 'eligibility_status', 'commission_rate', 'website_commission_rate', 'offline_commission_rate',
             'booking_hold_minutes', 'sport_category',
             'show_on_admin', 'show_on_customer',
         ] as $optionalKey) {
@@ -1327,7 +1331,7 @@ class ListingDashboardService
         return array_filter(
             $attrs,
             fn ($val, $key) => $val !== null || in_array($key, [
-                'commission_rate', 'website_commission_rate', 'pending_content', 'previous_snapshot', 'admin_note',
+                'commission_rate', 'website_commission_rate', 'offline_commission_rate', 'pending_content', 'previous_snapshot', 'admin_note',
                 'submitted_at', 'submitted_by_name', 'approval_status', 'eligibility_status',
             ], true),
             ARRAY_FILTER_USE_BOTH
@@ -1440,6 +1444,7 @@ class ListingDashboardService
             'show_slot_capacity'      => 'sometimes|boolean',
             'commission_rate'         => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
+            'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'photo_url'               => 'nullable|string|max:1024',
             'photos'                  => 'nullable|array',
             'approval_status'         => 'nullable|in:pending,approved,rejected',

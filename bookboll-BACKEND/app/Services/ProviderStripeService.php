@@ -29,6 +29,7 @@ class ProviderStripeService
         $venue = $this->completeVenue($venue);
         if ($this->ownVenue($venue)) return true;
         $b = $this->businessForVenue($venue);
+        if ($b && BusinessWalletLedger::enabled()) return true;
         $a = $b ? BusinessPaymentConnection::where('business_id',$b->id)->first() : null;
         return $a && $a->livemode === $this->live() && $a->ready();
     }
@@ -137,6 +138,12 @@ class ProviderStripeService
         abort_unless($external->count()===$bookings->count(),422,'Pay bookings from different businesses separately.');
         $businessIds=$external->map(fn($b)=>$b->financial_context['business_id']??$this->businessForVenue($b->venue)?->id)->unique();
         abort_unless($businessIds->count()===1 && $businessIds->first(),422,'Pay each business separately.');
+        $walletBookings = $bookings->filter(fn($b) => BusinessWalletLedger::uses($b));
+        if ($walletBookings->isNotEmpty()) {
+            abort_unless($walletBookings->count() === $bookings->count(),422,'Pay older bookings separately from new wallet bookings.');
+            abort_unless($bookings->pluck('currency')->unique()->count() === 1,422,'Pay each currency separately.');
+            return []; // Bookboll collects the charge; the provider share goes to the business wallet.
+        }
         $a=BusinessPaymentConnection::where('business_id',$businessIds->first())->first();
         abort_unless($a && $a->livemode===$this->live() && $a->status !== 'disconnected',422,'This business must connect Stripe before accepting full online payments.');
         $this->recordStatus($a,$this->gateway->account($a->stripe_account_id));

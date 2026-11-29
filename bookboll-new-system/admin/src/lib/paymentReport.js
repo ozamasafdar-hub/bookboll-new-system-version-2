@@ -4,9 +4,9 @@ export const paymentCategories = [
   ['provider_arrival', 'Provider · arrival payment'], ['provider_manual', 'Provider · manual booking'], ['cancelled_uncollected', 'Cancelled · no money received'], ['unclassified', 'Needs review'],
 ].map(([value, label]) => ({ value, label }))
 export const channelOptions = [['marketplace', 'Bookboll marketplace'], ['site', 'Business website'], ['admin', 'Added by staff'], ['unknown', 'Not recorded']].map(([value, label]) => ({ value, label }))
-export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer']].map(([value, label]) => ({ value, label }))
+export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer'], ['wallet', 'Business wallet']].map(([value, label]) => ({ value, label }))
 // Wallet clearing/payout states are separate from the payment ledger.
-export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }))
+export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['disputed', 'Disputed / refund pending'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }))
 export function listingsForVenues(listings, venueIds = []) {
   const selected = new Set(venueIds.map(String))
   return listings.filter(listing => !selected.size || selected.has(String(listing.venue_id)))

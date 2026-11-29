@@ -2,6 +2,7 @@
 import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
 import { ref, computed, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   fetchBookingLookups, fetchBookingOccupancy, createDashboardBooking, registerCustomer, firstError,
 } from '../lib/bookings.js'
@@ -21,7 +22,7 @@ import { useJurisdiction } from '../lib/jurisdiction.js'
 import { localCalendarDate } from '../lib/calendarDate.js'
 import { CAP } from '../lib/permissions.js'
 
-const { role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, can } = useCurrentUser()
+const { isProviderScoped, role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, can } = useCurrentUser()
 const isBookbollSide = computed(() => isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
 
 const props = defineProps({
@@ -98,6 +99,10 @@ const selectedSlot  = ref(null)
 const players       = ref(1)
 const saving        = ref(false)
 const saveError     = ref('')
+const offlineAccepted=ref(false),scheduleChoice=ref(false)
+const router=useRouter()
+const offlineRate=computed(()=>Number(selectedListing.value?.offline_fee_rate??3))
+function schedule(kind){scheduleChoice.value=false;clearDirty();emit('close');router.push(kind==='special'?{path:'/special-days',query:{new:'1',location_id:venueId.value,listing_id:listingId.value}}:{path:'/listings',query:{schedule:kind,id:kind==='venue'?venueId.value:listingId.value}})}
 
 // ── Add new customer inline ───────────────────────────────────────────────────
 const showAddCustomer  = ref(false)
@@ -142,7 +147,7 @@ const isPerPerson = computed(() => {
 const maxPlayers = computed(() => selectedListing.value?.capacity || 99)
 
 watch(venueId,     () => { listingId.value = ''; selectedSlot.value = null; addonQty.value = {}; recurringDates.value = []; recurringAvail.value = {} })
-watch(listingId,   () => { selectedSlot.value = null; addonQty.value = {}; recurringDates.value = []; recurringAvail.value = {}; loadListingAddons() })
+watch(listingId,   () => { offlineAccepted.value = false; selectedSlot.value = null; addonQty.value = {}; recurringDates.value = []; recurringAvail.value = {}; loadListingAddons() })
 watch(bookingDate, () => { selectedSlot.value = null; recurringDates.value = []; recurringAvail.value = {} })
 // The recurring-date verdicts (booked? inside that date's special/weekly
 // window?) are computed against the CURRENT slot — a different slot needs a
@@ -451,6 +456,7 @@ async function save() {
     }
   }
   if (!paymentMethod.value) { saveError.value = 'Please select a payment method.'; return }
+  if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value){saveError.value='Accept the offline booking fee before continuing.';return}
 
   saving.value = true
   const location  = locations.value.find(l => l.id === venueId.value)
@@ -473,6 +479,7 @@ async function save() {
       total:          grandTotal.value,
       discount:       discountAmount.value,
       payment_method: paymentMethod.value,
+      offline_fee_accepted: offlineAccepted.value,
       notes:          notes.value.trim() || '',
       promocode_id:   promoApplied.value?.id || null,
       addons:         selectedAddons.value.map(a => ({
@@ -522,6 +529,7 @@ async function requestClose() {
 }
 
 function resetForm() {
+  offlineAccepted.value=false; scheduleChoice.value=false
   clearDirty()
   venueId.value = ''; listingId.value = ''; customerId.value = ''
   bookingDate.value = localCalendarDate()
@@ -845,13 +853,14 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
               <ChevronDown :size="15" class="nbm-select-arrow" />
             </div>
             <p v-if="paymentMethod" class="nbm-hint" role="status">
-              <template v-if="paymentMethod === 'payment_skipped'">Reserves the slot only. No payment record or revenue is created.</template>
+              <template v-if="paymentMethod === 'payment_skipped'">No customer payment is recorded. The offline booking fee still applies to this staff booking.</template>
               <template v-else-if="paymentMethod === 'cash'">Creates an unpaid balance to collect at the venue.</template>
               <template v-else>Records money already collected. It does not charge a card or send a payment request.</template>
-              <template v-if="paymentMethod !== 'payment_skipped'"> For bookings added here, the venue operator keeps the full payment: the external business, or Bookboll for its own venues. No platform fee is added.</template>
+              <template v-if="isBookbollSide"> Bookboll-entered bookings keep their recorded allocation.</template>
             </p>
           </div>
 
+          <section v-if="isProviderScoped && !inBusinessSupport" class="nbm-field"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my business wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Special days & closures</button></div></section>
           <!-- Promo code -->
           <div class="nbm-field">
             <div class="nbm-toggle-row nbm-toggle-row-sm" @click="showPromo = !showPromo">

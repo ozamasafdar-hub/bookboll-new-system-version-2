@@ -582,6 +582,15 @@ async function handleAddQuery(a) {
 }
 onMounted(() => handleAddQuery(route.query.add))
 watch(() => route.query.add, (a) => { if (a) handleAddQuery(a) })
+async function openScheduleQuery(){
+ const kind=route.query.schedule,id=String(route.query.id||'');if(!kind||!id)return;
+ await loadList();
+ if(kind==='venue'){const venue=locations.value.find(v=>String(v.id)===id);if(venue){openEditLoc(venue);locInitialStep.value='schedule'}}
+ if(kind==='listing'){const listing=listings.value.find(l=>String(l.id)===id);if(listing){await openEditListing(listing);listingStep.value='availability';openSection.value='availability'}}
+ router.replace({query:{...route.query,schedule:undefined,id:undefined}})
+}
+onMounted(openScheduleQuery)
+watch(()=>route.query.schedule,()=>{if(route.query.schedule)openScheduleQuery()})
 
 // Venue cards come back already filtered and paged: `match_listings` makes the
 // server drop venues whose listings all filtered out, so the count in the pager
@@ -600,6 +609,7 @@ function toggle(id) {
 /* location modal — now the shared <LocationModal> component (components/LocationModal.vue).
    This page only opens/closes it and refreshes the list when it saves. */
 const locModal = ref(false)
+const locInitialStep = ref('details')
 const locEditing = ref(null)
 const countries = ref([])   // still used by currencyForLocation() below
 
@@ -607,11 +617,13 @@ const countries = ref([])   // still used by currencyForLocation() below
 // dropdown ("＋ Create a new location…") — the saved location gets auto-assigned.
 const locFromListingForm = ref(false)
 function openNewLoc() {
+  locInitialStep.value='details'
   locFromListingForm.value = false
   locEditing.value = null
   locModal.value = true
 }
 function openEditLoc(l) {
+  locInitialStep.value='details'
   locFromListingForm.value = false
   locEditing.value = l
   locModal.value = true
@@ -819,7 +831,7 @@ const locationIsBookbollOwned = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   return isBookbollVenue(loc)
 })
-const onlineAllowed = computed(() => locationIsBookbollOwned.value || ownerWalletActive.value)
+const onlineAllowed = computed(() => true)
 // The country (name + id) of the location chosen in the listing form — used to name
 // the country in the "set up a wallet" prompt and deep-link to it in My Wallet.
 const formCountryId = computed(() => countryIdOfLocation(form.value.location_id))
@@ -1049,7 +1061,7 @@ function defaultForm() {
     // while hidden from customers, or the reverse. Both off = inactive.
     show_on_admin: true, show_on_customer: true,
     loyalty_points: 0, booking_color: '#10b981', listing_type: 'per_space',
-    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null,
+    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null, offline_commission_rate: null,
     extension_pricing: 'none', extension_value: 0, extension_max_slots: 1,
   }
 }
@@ -1069,7 +1081,7 @@ const effectiveCommissionRate = computed(() => {
   const countryId = countryIdOfLocation(form.value.location_id)
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
-  return loc?.booking_fees?.marketplace?.rate ?? city?.commission_rates?.facility ?? commissionRates.value[countryId]?.facility ?? 15
+  return loc?.booking_fees?.marketplace?.rate ?? city?.commission_rates?.facility ?? commissionRates.value[countryId]?.facility ?? 10
 })
 
 /* ── Live money example for Booking & payments ───────────────
@@ -1144,14 +1156,14 @@ function defaultPay({ forNewListing = false } = {}) {
     deposit_enabled: true,
     deposit_amount: 0,
     deposit_percentage: 20,
-    online_payment_enabled: !isProvider,   // Bookboll admin gets online available by default
+    online_payment_enabled: true,   // Bookboll admin gets online available by default
     // Provider's OWN-website payment options (independent of the marketplace ones above).
     // The online deposit is Bookboll's commission, with or without payouts.
     // Its rate is resolved from the applicable commission and merchant plan.
-    site_deposit_enabled: forNewListing,
+    site_deposit_enabled: true,
     site_deposit_amount: 0,
     site_deposit_percentage: 10,
-    site_online_enabled: false,
+    site_online_enabled: true,
     site_cash_enabled: false,
   }
 }
@@ -1344,35 +1356,9 @@ function defaultPayAcctForm() {
 }
 
 async function checkProviderOnline(locationId) {
-  const checkSequence = ++payoutCheckSequence
-  payoutStatus.value = locationId ? 'loading' : 'idle'
-  providerHasOnline.value = false
-  providerAccount.value = null
-  ownerWalletActive.value = false
-  if (!locationId) return
-  const loc = locations.value.find(l => cid(l.id) === cid(locationId))
-  if (!loc) { payoutStatus.value = 'error'; return }
-  if (isBookbollVenue(loc)) { payoutStatus.value = 'loaded'; return } // Bookboll-owned
-  const result = await apiFetch('/admin/payment-connections')
-  if (checkSequence !== payoutCheckSequence) return
-  if (!result.success) { payoutStatus.value = 'error'; return }
-  const business = (result.data?.businesses || []).find(b => loc.business_id
-    ? String(b.id) === String(loc.business_id)
-    : String(b.owner_user_id) === String(loc.owner_user_id))
-  ownerWalletActive.value = business?.ready === true
-  payoutStatus.value = 'loaded'
-  // Enforce the gate in the form: a provider venue without an active wallet
-  // can't have full online payment on. Keep at least one method enabled.
-  if (!ownerWalletActive.value && pay.value?.online_payment_enabled) {
-    pay.value.online_payment_enabled = false
-    if (!pay.value.deposit_enabled && !pay.value.cash_on_arrival) pay.value.deposit_enabled = true
-  }
-  // (legacy) keep the connected payout account in view if one exists.
-  const acct = await fetchPaymentAccount(loc.owner_user_id)
-  if (acct && checkSequence === payoutCheckSequence) {
-    providerAccount.value = acct
-    providerHasOnline.value = true
-  }
+  payoutStatus.value=locationId?'loaded':'idle'; ownerWalletActive.value=true;
+  pay.value.online_payment_enabled=true; pay.value.site_online_enabled=true;
+  pay.value.site_deposit_enabled=pay.value.deposit_enabled;
 }
 
 function openPayAcctConnect() {
@@ -1581,54 +1567,12 @@ function currencyForLocation(locationId) {
 
 /* section completeness */
 const basicComplete = computed(() => !!form.value.name && !!form.value.location_id && !!form.value.category && !!form.value.sport_category && !!form.value.description)
-// Provider needs ≥1 of deposit / full-online on, and an active wallet if full-online is on.
-const payError = computed(() => {
-  if (!locationIsBookbollOwned.value && (form.value.show_on_marketplace || form.value.show_on_provider_site)) {
-    if (payoutStatus.value === 'error') return 'We could not check your payout connection. Retry before saving payment settings.'
-    if (payoutStatus.value !== 'loaded') return 'Wait for the payout check to finish before continuing.'
-  }
-  // Marketplace payment options (only validated when listed on the marketplace).
-  if (form.value.show_on_marketplace !== false) {
-    if (userRole.value === 'provider') {
-      if (!pay.value.deposit_enabled && !pay.value.online_payment_enabled) return 'Keep at least one Bookboll marketplace payment option on.'
-      if (pay.value.online_payment_enabled && !onlineAllowed.value) return 'Connect and verify the business Stripe account in Payment setup to accept full online payments. Deposit + on arrival works without it.'
-    } else {
-      if (!pay.value.cash_on_arrival && !pay.value.deposit_enabled && !pay.value.online_payment_enabled) return 'Enable at least one marketplace payment method.'
-      if (pay.value.online_payment_enabled && !onlineAllowed.value) return 'This provider must set up a payout method before full online payments can be enabled.'
-    }
-  }
-  // Own-website payment options (provider listings on their own site).
-  if (siteNoMethod.value) return 'Enable at least one payment method for your own website.'
-  if (form.value.show_on_provider_site && pay.value.site_online_enabled && !onlineAllowed.value) return 'Connect payouts to receive full online payments on your website, or turn that method off.'
-  return ''
-})
-const payComplete = computed(() => !payError.value)
-// Let owners change methods freely; validate at least one on Continue/Save.
-// Full online payments still require connected payouts.
-function onProviderOnlineToggle() {
-  if (pay.value.online_payment_enabled && !onlineAllowed.value) {
-    pay.value.online_payment_enabled = false
-    payoutModalSource.value = 'marketplace'
-    payoutModal.value = true   // guide them to set up the Bookings wallet
-    return
-  }
-}
-// Same gate for the own-website "full online" toggle.
-function onSiteOnlineToggle() {
-  if (pay.value.site_online_enabled && !onlineAllowed.value) {
-    pay.value.site_online_enabled = false
-    payoutModalSource.value = 'site'
-    payoutModal.value = true
-  }
-}
-// Bookboll admin: can't enable full online for a provider without an active wallet
-// (Bookboll-owned venues are exempt).
-function onAdminOnlineToggle() {
-  if (pay.value.online_payment_enabled && !onlineAllowed.value) {
-    pay.value.online_payment_enabled = false
-    toast.error('This provider must set up a payout method before full online payments can be enabled.')
-  }
-}
+// Full online payments are always available through the business wallet.
+const payError = computed(() => '')
+const payComplete = computed(() => true)
+function onProviderOnlineToggle(){pay.value.online_payment_enabled=true}
+function onSiteOnlineToggle(){pay.value.site_online_enabled=true}
+function onAdminOnlineToggle(){pay.value.online_payment_enabled=true}
 const scheduleComplete = computed(() => hours.value.some(h => h.is_open))
 const pricingComplete = computed(() => Number(form.value.base_price) > 0)
 const timeslotComplete = computed(() => Number(form.value.slot_duration) > 0
@@ -1679,8 +1623,10 @@ async function confirmMarketplaceOff() {
 }
 
 function updatePaymentMethod(key, value) {
-  if (!['deposit_enabled', 'online_payment_enabled', 'cash_on_arrival', 'site_deposit_enabled', 'site_online_enabled'].includes(key)) return
+  if (!['deposit_enabled', 'online_payment_enabled', 'cash_on_arrival', 'site_deposit_enabled', 'site_online_enabled', 'site_cash_enabled'].includes(key)) return
   pay.value[key] = value
+  if (['deposit_enabled','site_deposit_enabled'].includes(key)) { pay.value.deposit_enabled=value; pay.value.site_deposit_enabled=value }
+  pay.value.online_payment_enabled=true; pay.value.site_online_enabled=true
   markDirty()
   if (key === 'online_payment_enabled') userRole.value === 'provider' ? onProviderOnlineToggle() : onAdminOnlineToggle()
   if (key === 'site_online_enabled') onSiteOnlineToggle()
@@ -2003,6 +1949,7 @@ async function save() {
     show_slot_capacity: form.value.show_slot_capacity !== false,
     ...(isSuperAdmin.value ? {
       commission_rate: form.value.commission_rate != null && form.value.commission_rate !== '' ? Number(form.value.commission_rate) : null,
+      offline_commission_rate: form.value.offline_commission_rate,
       website_commission_rate: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? Number(form.value.website_commission_rate) : null,
     } : {}),
   }
@@ -2081,7 +2028,7 @@ async function save() {
       // time, including plan changes, instead of trusting this client value.
       site_deposit_percentage: payExample.value.sitePct,
       site_online_enabled: !!pay.value.site_online_enabled && onlineAllowed.value,
-      site_cash_enabled: false,
+      site_cash_enabled: !!pay.value.site_cash_enabled,
     },
     addons: connectedAddons.value
       .filter(a => a.addon_id)
@@ -3507,7 +3454,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <BusinessFeeManagement v-if="feeVenue && isSuperAdmin" :venue="feeVenue" @close="feeVenue=null" @saved="refreshVenueFees" />
     <!-- LOCATION MODAL -->
     <!-- Shared location form (new / edit) -->
-    <LocationModal :open="locModal" :editing="locEditing" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
+    <LocationModal :open="locModal" :editing="locEditing" :initial-step="locInitialStep" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
 
     <!-- MARKETPLACE-OFF CONFIRM (icon-led) -->
     <div v-if="mktConfirm" class="modal-backdrop" style="z-index:3600" @click.self="keepOnMarketplace">

@@ -41,7 +41,7 @@ final class PaymentFinancialContext
         if (!in_array($operator, ['bookboll', 'provider'], true)) {
             $operator = $venue ? ($venue->owner_user_id ? 'provider' : 'bookboll') : 'unknown';
         }
-        return [
+        $context = [
             'version' => 1, 'operator' => $operator,
             'business_id' => $business?->id ?? $venue?->business_id,
             'business_name' => $business?->name,
@@ -61,5 +61,26 @@ final class PaymentFinancialContext
             'venue_id' => $booking->venue_id,
             'recorded_at' => now()->toIso8601String(),
         ];
+        if (\App\Services\BusinessWalletLedger::enabled() && $operator === 'provider' && $context['business_id']
+            && $booking->origin !== 'class_program') {
+            $context['wallet_version'] = 1;
+            $context['wallet_started_at'] = now()->toIso8601String();
+            if ($context['channel'] === 'admin' && AccessScope::isProviderScoped(auth()->user()) && !BusinessSupport::session()) {
+                $rate = \App\Services\BusinessWalletLedger::offlineRate($booking->listing);
+                // Validate every creation path, including recurring bookings and imports.
+                if ($rate['rate'] > 0 && !request()->boolean('offline_fee_accepted')) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['offline_fee_accepted' =>
+                        'Accept the offline booking fee before adding this booking. The fee is not reversed after cancellation or price changes. Use the schedule editor to block hours without a booking fee.']);
+                }
+                $currency = $booking->currency ?: Booking::currencyForVenue($booking->venue_id);
+                $context['offline_fee_assessed'] = true;
+                $context['offline_fee_rate'] = $rate['rate'];
+                $context['offline_fee_source'] = $rate['source'];
+                $context['offline_fee_minor'] = Money::split(Money::toMinor($booking->total_price, $currency), $rate['rate'])['fee'];
+                $context['offline_fee_accepted_at'] = now()->toIso8601String();
+                $context['offline_fee_accepted_by'] = auth()->id();
+            }
+        }
+        return $context;
     }
 }

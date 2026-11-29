@@ -28,7 +28,8 @@ final class PaymentReportService
             $historicalOwner = !$platform && $businessId && $actor->hasRole('provider_admin');
             $query->where(function ($q) use ($venueIds, $programIds, $historicalOwner, $businessId) {
                 $q->whereHas('booking', fn ($b) => $b->whereIn('venue_id', $venueIds))
-                    ->orWhereHas('subscription', fn ($s) => $s->whereIn('program_id', $programIds));
+                    ->orWhereHas('subscription', fn ($s) => $s->whereIn('program_id', $programIds))
+                    ->orWhere(fn($w)=>$w->where('source_type','wallet_fee')->whereIn('financial_context->venue_id',$venueIds));
                 if ($historicalOwner) $q->orWhere('financial_context->business_id', $businessId);
             });
         }
@@ -219,7 +220,7 @@ final class PaymentReportService
 
     public function raw(Payment $p): array
     {
-        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'currency' => $p->currency ?: '',
+        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'processor_adjustment'=>$p->processor_adjustment, 'currency' => $p->currency ?: '',
             'owned_allocations'=>$p->relationLoaded('ownedAllocations') ? $p->ownedAllocations->toArray() : []]);
     }
 
@@ -242,18 +243,19 @@ final class PaymentReportService
         ]));
         if ($details) $row['notes'] = $payment->notes;
         return array_merge($row, [
-            'booking_id' => $payment->booking_id ? (string) $payment->booking_id : null,
+            'wallet_charge' => !empty($context['wallet_charge']),
+            'booking_id' => $payment->booking_id ? (string) $payment->booking_id : (isset($context['wallet_booking_id']) ? (string)$context['wallet_booking_id'] : null),
             'subscription_id' => $payment->subscription_id ? (string) $payment->subscription_id : null,
             'checkout_reference' => $b?->checkout_reference,
             'customer_id' => $customer?->id,
-            'booking_ref' => $b?->booking_id ?: ($payment->booking_id ? '#'.$payment->booking_id : ''),
+            'booking_ref' => $b?->booking_id ?: ($context['booking_ref'] ?? ($payment->booking_id ? '#'.$payment->booking_id : '')),
             'created_by_name' => $b?->creation_context['actor_name'] ?? null,
             'created_by_kind' => $b?->creation_context['actor_kind'] ?? 'unknown',
             'creation_basis' => $b?->creation_context['basis'] ?? null,
             'customer_name' => $sub?->customer_name ?: ($customer?->name ?: '—'), 'customer_email' => $sub?->customer_email ?: ($customer?->email ?: ''),
-            'venue_id' => $venue ? (string) $venue->id : null,
-            'listing_id' => $b?->listing_id ? (string) $b->listing_id : null,
-            'venue_name' => $venue?->name ?: '—', 'listing_name' => $b?->listing?->name ?: ($sub?->program?->name ?: ''),
+            'venue_id' => $venue ? (string) $venue->id : (isset($context['venue_id']) ? (string)$context['venue_id'] : null),
+            'listing_id' => $b?->listing_id ? (string) $b->listing_id : (isset($context['listing_id']) ? (string)$context['listing_id'] : null),
+            'venue_name' => $venue?->name ?: ($context['venue_name'] ?? '—'), 'listing_name' => $b?->listing?->name ?: ($sub?->program?->name ?: ($context['listing_name'] ?? '')),
             'business_name' => $context['business_name'] ?? null,
             'country_id' => $context['country_id'] ?? $b?->venue?->country_id,
             'city_id' => $context['city_id'] ?? $b?->venue?->city_id,

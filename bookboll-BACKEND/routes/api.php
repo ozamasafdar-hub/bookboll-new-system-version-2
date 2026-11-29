@@ -556,6 +556,17 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
         Route::get('payment-connections', [ProviderStripeController::class, 'index'])->middleware('capability:view_wallet,manage_payouts,manage_listings');
+        Route::middleware('capability:view_wallet,manage_payouts,approve_payouts,platform_admin')->group(function () {
+            $controller=\App\Http\Controllers\Admin\BusinessWalletController::class;
+            Route::get('business-wallets',[$controller,'index']);
+            Route::post('business-wallets',[$controller,'open']);
+            Route::get('business-wallets/{id}/entries',[$controller,'entries']);
+            Route::put('business-wallets/{id}/bank',[$controller,'bank']);
+            Route::get('business-payouts/{id}',[$controller,'payout']);
+            Route::post('business-payouts/{id}/paid',[$controller,'paid']);
+            Route::post('business-payouts/{id}/cancel',[$controller,'cancel']);
+            Route::get('business-payouts/{id}/receipt',[$controller,'receipt']);
+        });
         Route::post('payment-connections/{id}/connect', [ProviderStripeController::class, 'connect'])->middleware('capability:manage_payouts');
         Route::post('payment-connections/{id}/refresh', [ProviderStripeController::class, 'refresh'])->middleware('capability:manage_payouts');
         Route::middleware('capability:platform_admin,manage_platform_website')->group(function () {

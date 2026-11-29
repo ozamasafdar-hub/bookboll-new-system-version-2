@@ -1402,7 +1402,7 @@ class CustomerGameService
      * Runs inside the fulfilment transaction and must be idempotent — Stripe will
      * happily deliver the same webhook twice.
      */
-    public function settleHostCheckout(string $gameUuid, string $chargeId, string $paymentIntentId): void
+    public function settleHostCheckout(string $gameUuid, string $chargeId, string $paymentIntentId, ?\Carbon\CarbonInterface $paidAt = null): void
     {
         $game = HostedGame::withUnpublished()
             ->where('uuid', $gameUuid)
@@ -1434,14 +1434,14 @@ class CustomerGameService
                 );
             }
 
-            $this->settleHostBooking($booking, $chargeId, $paymentIntentId);
+            $this->settleHostBooking($booking, $chargeId, $paymentIntentId, $paidAt);
         }
 
         // An own-spot event has no booking, so its fee row is not covered by the loop
         // above — settle it by the key it was written under.
         Payment::where('payment_id', $this->ownSpotFeeKey($game))
             ->where('status', PaymentStatus::PENDING)
-            ->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
+            ->update(['status' => PaymentStatus::PAID, 'paid_at' => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now()]);
 
         $charge = is_array($game->charge) ? $game->charge : [];
         $host   = User::where('uuid', $game->host_customer_id)->first();
@@ -1540,7 +1540,7 @@ class CustomerGameService
      * customer booking is settled: flip its pending rows, set the booking's
      * payment state from what was actually collected, and credit the provider.
      */
-    protected function settleHostBooking(Booking $booking, string $chargeId, string $paymentIntentId): void
+    protected function settleHostBooking(Booking $booking, string $chargeId, string $paymentIntentId, ?\Carbon\CarbonInterface $paidAt = null): void
     {
         // The seats service fee is Bookboll's own money — it settles, but it is
         // not part of what the venue is owed, so it is handled apart from the
@@ -1553,7 +1553,7 @@ class CustomerGameService
                 'method'            => 'online',
                 'charge_id'         => $chargeId,
                 'payment_intent_id' => $paymentIntentId,
-                'paid_at'           => now(),
+                'paid_at'           => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now(),
                 'date'              => now()->toDateString(),
             ]);
 
@@ -1578,7 +1578,7 @@ class CustomerGameService
                 'method'            => 'online',
                 'charge_id'         => $chargeId,
                 'payment_intent_id' => $paymentIntentId,
-                'paid_at'           => now(),
+                'paid_at'           => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now(),
                 'date'              => now()->toDateString(),
             ]);
         }
@@ -1620,6 +1620,7 @@ class CustomerGameService
      */
     protected function creditProviderWallet(Booking $booking, float $courtPrice, float $reward = 0, array $receiptIds = []): void
     {
+        if (BusinessWalletLedger::uses($booking)) { app(BusinessWalletLedger::class)->online($booking,$receiptIds); return; }
         try {
             $venue       = $booking->venue_id ? Venue::find($booking->venue_id) : null;
             if (($booking->financial_context['operator'] ?? $venue?->operator_type) === 'bookboll') return;

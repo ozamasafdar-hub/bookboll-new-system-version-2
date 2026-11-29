@@ -112,6 +112,8 @@ final class PaymentReportRules
                 $category = 'event_fee'; $recipientKind = 'bookboll';
             } elseif ($ownership === 'bookboll') {
                 $category = $online ? 'owned_online' : 'owned_onsite'; $recipientKind = 'bookboll';
+            } elseif (!empty($context['wallet_charge'])) {
+                $category = 'provider_booking_fee'; $recipientKind = 'bookboll';
             } elseif ($ownership === 'provider' && $channel === 'admin') {
                 // Both parts of a reconciled receipt belong to the business;
                 // creation channel, not payment method, determines this rule.
@@ -150,7 +152,7 @@ final class PaymentReportRules
                 'operator' => $ownership, 'channel' => $channel,
                 'fee_type' => $context['fee_type'] ?? $booking['commission_fee_type'] ?? null,
                 'fee_source' => $context['fee_source'] ?? $booking['commission_rate_source'] ?? null,
-                'fee_rate' => $event ? ($context['event_fee_rate'] ?? null) : ($channel === 'admin' ? 0 :
+                'fee_rate' => $event ? ($context['event_fee_rate'] ?? null) : ($channel === 'admin' ? ($context['wallet_charge'] ?? false ? ($context['fee_rate'] ?? 0) : 0) :
                     (($context['reconciliation_kind'] ?? '') === 'deposit_to_fee' ? null : ($context['fee_rate'] ?? ($booking['commission_effective_pct'] ?? null)))),
                 'row_kind' => isset($receiptIds[$id]) ? 'receipt' : 'allocation',
                 'source_receipt_ids' => $childReceipts[$id] ?? [],
@@ -159,6 +161,7 @@ final class PaymentReportRules
             ]);
         }, $payments);
         $rows = array_merge(...array_map(fn ($row) => ProviderOnlineAllocation::expand($row), $rows));
+        $rows = array_merge(...array_map(fn ($row) => ProcessorReversalRows::expand($row), $rows));
         return PaymentBulkRules::apply(PaymentReviewRules::apply(array_merge(...array_map(fn ($row) => OwnedVenueAllocation::expand($row), $rows)), $payments, $booking), $payments);
     }
 

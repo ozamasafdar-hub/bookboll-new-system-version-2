@@ -2181,22 +2181,19 @@ class BookingService
      */
     protected function ownSiteMethodError(Listing $listing, array $formData): ?array
     {
-        if (($formData['surface'] ?? 'marketplace') !== CommissionPolicy::CHANNEL_SITE) {
-            return null;
-        }
-
+        $site = ($formData['surface'] ?? 'marketplace') === CommissionPolicy::CHANNEL_SITE;
         $method = (string) ($formData['payment_method'] ?? '');
         $po     = is_array($listing->payment_options) ? $listing->payment_options : [];
 
-        $depositEnabled = (bool) ($po['site_deposit_enabled'] ?? false);
-        $onlineEnabled  = (bool) ($po['site_online_enabled'] ?? false);
+        $depositEnabled = (bool) ($po[$site ? 'site_deposit_enabled' : 'deposit_enabled'] ?? false);
+        $onlineEnabled  = (bool) ($po[$site ? 'site_online_enabled' : 'online_payment_enabled'] ?? $listing->online_payment);
 
         if (! $depositEnabled && ! $onlineEnabled) {
             return ['payment_method' => ['Online booking is not available for this listing yet.']];
         }
 
         // Cash is gone from this channel, whatever the stored flags say.
-        if (in_array($method, ['cash_on_arrival', 'paid_cash', 'cash'], true)) {
+        if (in_array($method, ['cash_on_arrival', 'paid_cash', 'cash'], true) && !($po[$site ? 'site_cash_enabled' : 'cash_on_arrival'] ?? false)) {
             return ['payment_method' => ['Payment on arrival is not available for online bookings.']];
         }
 
@@ -5151,6 +5148,7 @@ class BookingService
         } catch (Exception $e) {
             DB::rollBack();
             Log::error('Dashboard booking create failed: ' . $e->getMessage(), ['Exception' => $e]);
+            if ($e instanceof \Illuminate\Validation\ValidationException) throw $e;
 
             return sendError('Failed to create booking: ' . $e->getMessage());
         }
@@ -5659,6 +5657,7 @@ class BookingService
             'status'         => $l->status,
             'location_id'    => $l->venue_id ? (string) $l->venue_id : null,
             'base_price'     => (float) ($l->base_price ?? 0),
+            'offline_fee_rate' => \App\Services\BusinessWalletLedger::offlineRate($l)['rate'],
             'capacity'       => (int) ($l->capacity ?? 99),
             'slot_duration'  => $mins,
             'buffer_time'    => 0,

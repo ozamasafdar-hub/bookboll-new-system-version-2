@@ -20,7 +20,7 @@ final class PaymentRefundService
     private function authorize($actor): void
     {
         abort_unless(PaymentRefundAccess::allows($actor), 403, 'Only Bookboll platform admins and superadmins can refund online payments.');
-        abort_if(config('preview.enabled'), 409, 'Stripe refunds are disabled in this Railway workspace. No money will be moved.');
+        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.');
         app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
     }
 
@@ -125,30 +125,38 @@ final class PaymentRefundService
             'amount'=>Money::toMajor($charge['amount'], $plan['currency']), 'amount_minor'=>$charge['amount'],
             'payments'=>$plan['payments']->map(fn ($p) => ['id'=>$p->id, 'payment_id'=>$p->payment_id, 'booking_ref'=>$p->booking?->booking_id,
                 'amount'=>$p->amount, 'type'=>$p->type])->all(),
+            'wallet_fee_policy'=>$plan['payments']->contains(fn($p)=>$p->booking && BusinessWalletLedger::uses($p->booking)),
+            'retained_wallet_fee'=>Money::toMajor($plan['payments']->sum(function($p){
+                if(!$p->booking || !BusinessWalletLedger::uses($p->booking)) return 0;
+                if($p->type==='deposit') return Money::toMinor($p->amount,$p->currency);
+                return (int)(\App\Models\BusinessWalletEntry::where('event_key','receipt:'.$p->id)->first()?->metadata['fee_minor']??0);
+            }),$plan['currency']),
             'reverses_provider_transfer'=>!empty($charge['transfer_data']['destination']),
             'refunds_application_fee'=>!empty($charge['application_fee'])];
     }
 
-    public function refund($actor, int $id, string $fingerprint, string $reason): array
+    public function refund($actor, int $id, string $fingerprint, string $reason, string $requestedFor = 'bookboll'): array
     {
         $this->authorize($actor);
+        abort_unless(in_array($requestedFor,['bookboll','provider'],true),422,'Choose who requested the refund.');
         $source = $this->details->find($actor, $id);
         $plan = $this->plan($actor, $source);
         $charge = $plan['charge'];
-        return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($actor, $source, $plan, $charge, $fingerprint, $reason) {
+        return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($actor, $source, $plan, $charge, $fingerprint, $reason, $requestedFor) {
             if ($existing = PaymentRefund::where('charge_id', $charge['id'])->first()) {
                 return $this->details->refundSummary($existing);
             }
             abort_unless(hash_equals($plan['fingerprint'], $fingerprint), 409, 'This payment changed. Review the refund amount again.');
             abort_if(($charge['amount_refunded'] ?? 0) > 0 || !empty($charge['refunds']['data']), 409, 'Stripe already has a refund for this payment. Refresh its status.');
             abort_if($plan['payments']->contains(fn ($p) => $p->status !== 'paid'), 409, 'A connected payment is no longer paid.');
-            $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason) {
+            $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason, $requestedFor) {
                 $locked = Payment::whereIn('id', $plan['payments']->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
                 $refund = PaymentRefund::create(['charge_id'=>$charge['id'], 'stripe_account_id'=>$plan['account'], 'idempotency_key'=>(string)Str::uuid(),
                     'requested_by'=>$actor->id, 'source_payment_id'=>$source->id, 'amount_minor'=>$charge['amount'], 'currency'=>$plan['currency'],
-                    'reason'=>$reason, 'payment_ids'=>$locked->modelKeys(), 'before'=>$locked->map->getAttributes()->all(), 'status'=>'submitting']);
+                    'reason'=>$reason, 'requested_for'=>$requestedFor, 'payment_ids'=>$locked->modelKeys(), 'before'=>$locked->map->getAttributes()->all(), 'status'=>'submitting']);
                 DB::table('payments')->whereIn('id', $locked->modelKeys())->update(['payment_refund_id'=>$refund->id]);
+                app(BusinessWalletLedger::class)->refund($refund,'pending');
                 return $refund;
             });
             try {
@@ -187,12 +195,13 @@ final class PaymentRefundService
         DB::transaction(function () use ($refund, $result, $charge) {
             $locked = PaymentRefund::lockForUpdate()->findOrFail($refund->id);
             // A late pending event cannot undo a successful refund.
-            if ($locked->status === 'succeeded' && $result['status'] !== 'succeeded') return;
+            if (in_array($locked->status,['succeeded','failed','canceled'],true) && $result['status'] !== $locked->status) return;
             $status = $result['status'] ?? 'pending';
             $url = StripeDocumentLink::sanitize($charge['receipt_url'] ?? null);
             $locked->update(['stripe_refund_id'=>$result['id'], 'status'=>$status, 'processor'=>array_intersect_key($result, array_flip([
                 'id','status','amount','currency','charge','created','failure_reason','pending_reason','receipt_number','transfer_reversal','source_transfer_reversal'])),
                 'receipt_url'=>$status === 'succeeded' ? $url : null, 'synced_at'=>now()]);
+            app(BusinessWalletLedger::class)->refund($locked,$status);
             if ($status !== 'succeeded') return;
             foreach (Payment::whereIn('id', $locked->payment_ids)->lockForUpdate()->get() as $payment) {
                 Payment::withoutTimestamps(fn () => $payment->forceFill(['status'=>'refunded',

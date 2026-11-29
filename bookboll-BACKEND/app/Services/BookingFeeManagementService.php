@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 /** Reviewed, channel-specific changes. Selected-only never changes the parent default. */
 class BookingFeeManagementService
 {
-    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate'];
+    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate', 'offline' => 'offline_commission_rate'];
 
     private function authorize(Request $request): void
     {
@@ -42,13 +42,13 @@ class BookingFeeManagementService
             $probe = (new Listing())->setRelation('venue', $venue);
             $business = CommissionPolicy::businessFor($probe);
             return ['id' => $venue->id, 'name' => $venue->name, 'overrides' => $this->rates($venue),
-                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null],
+                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'offline' => null],
                 'geography' => ['marketplace' => ['rate' => (float) $geography['effective']['facility'], 'source' => $geography['sources']['facility']],
-                    'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']]],
+                    'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']], 'offline'=>['rate'=>3.0,'source'=>'global']],
                 'listings' => $listings->where('venue_id', $venue->id)->map(fn ($listing) => [
                     'id' => $listing->id, 'name' => $listing->name,
                     'overrides' => ['marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
-                        'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate],
+                        'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate, 'offline'=>$listing->offline_commission_rate === null ? null : (float)$listing->offline_commission_rate],
                     'fixed' => ['marketplace' => CommissionPolicy::fixedDeposit($listing), 'website' => CommissionPolicy::fixedDeposit($listing, 'site')],
                     'currency' => CommissionPolicy::currencyFor($listing),
                 ])->values()->all(),
@@ -69,9 +69,10 @@ class BookingFeeManagementService
     private function validate(Request $request, bool $saving): array
     {
         $rules = [
-            'channels' => 'required|array|min:1|max:2', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
+            'channels' => 'required|array|min:1|max:3', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
             'marketplace' => 'present|nullable|numeric|between:0,100|decimal:0,2',
             'website' => 'present|nullable|numeric|between:0,100|decimal:0,2',
+            'offline' => 'nullable|numeric|between:0,100|decimal:0,2',
             'scope' => ['required', Rule::in(['default', 'all', 'selected'])],
             'venue_ids' => 'present|array', 'venue_ids.*' => 'integer|distinct|min:1',
             'listing_ids' => 'present|array', 'listing_ids.*' => 'integer|distinct|min:1',
@@ -79,7 +80,7 @@ class BookingFeeManagementService
         ];
         if ($saving) $rules += ['confirmed' => 'required|accepted', 'review_token' => 'required|string'];
         $data = $request->validate($rules);
-        foreach (array_keys(self::FIELDS) as $key) $data[$key] = $data[$key] === null ? null : (float) $data[$key];
+        foreach (array_keys(self::FIELDS) as $key) $data[$key] = ($data[$key] ?? null) === null ? null : (float) $data[$key];
         foreach (['venue_ids', 'listing_ids'] as $key) { $data[$key] = array_map('intval', $data[$key]); sort($data[$key]); }
         sort($data['channels']);
         return $data;

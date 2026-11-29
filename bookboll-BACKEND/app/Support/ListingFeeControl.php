@@ -13,11 +13,12 @@ class ListingFeeControl
     {
         Validator::make($data, ['commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
+            'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             "$paymentKey.deposit_amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2',
             "$paymentKey.site_deposit_amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2',
             "$paymentKey.deposit.amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,2'])->validate();
         $superadmin = AccountAdministration::isSuperAdmin($request->user() ?? auth()->user());
-        foreach (['commission_rate', 'website_commission_rate'] as $key) {
+        foreach (['commission_rate', 'website_commission_rate', 'offline_commission_rate'] as $key) {
             if (!$superadmin && array_key_exists($key, $data)) {
                 $old = $listing?->$key;
                 $value = $data[$key];
@@ -27,6 +28,11 @@ class ListingFeeControl
         }
         if (array_key_exists($paymentKey, $data)) {
             $payment = $data[$paymentKey] ?? [];
+            foreach(['cash_on_arrival','site_cash_enabled'] as $flag) {
+                $oldFlag=(bool)($listing?->payment_options[$flag] ?? false);
+                abort_unless($superadmin || !array_key_exists($flag,$payment) || (bool)$payment[$flag] === $oldFlag,403,'Only superadmins can enable fee-exempt customer cash bookings.');
+                if (!array_key_exists($flag,$payment)) $payment[$flag]=$oldFlag;
+            }
             $old = CommissionPolicy::fixedDeposit($listing);
             // Canonical precedence matches checkout, including imported legacy rows.
             $fixed = $payment['deposit']['amount'] ?? $payment['deposit_amount'] ?? $old;

@@ -36,13 +36,14 @@ final class PaymentReportTotals
         // Gross recorded sales include every recipient, including manual bookings
         // and unpaid balances. Only reconciled allocations reach this point;
         // their parent receipt must never be added a second time.
-        if (in_array($status, ['paid', 'pending'], true)) $s['total_sales'] += $amount;
+        $walletCharge = !empty($row['wallet_charge']) || !empty($row['financial_context']['wallet_charge']);
+        if (!$walletCharge && in_array($status, ['paid', 'pending'], true)) $s['total_sales'] += $amount;
         // All external-business sales, including staff-created bookings. Includes
         // the fee and provider share once each; collected revenue is separate.
-        if ($row['operator'] === 'provider' && in_array($status, ['paid', 'pending'], true)) $s['provider_total_sales'] += $amount;
+        if (!$walletCharge && $row['operator'] === 'provider' && in_array($status, ['paid', 'pending'], true)) $s['provider_total_sales'] += $amount;
         $providerSale = $row['operator'] === 'provider' && in_array($row['channel'], ['marketplace', 'site'], true)
             && in_array($category, ['provider_booking_fee', 'provider_online', 'provider_arrival'], true);
-        if ($providerSale && in_array($status, ['paid', 'pending'], true)) $s['provider_sales'] += $amount;
+        if (!$walletCharge && $providerSale && in_array($status, ['paid', 'pending'], true)) $s['provider_sales'] += $amount;
         if ($status === 'refunded') { $s['refunded'] += $amount; return; }
         if ($status === 'pending') {
             if (in_array($category, ['owned_online', 'owned_onsite', 'owned_platform_fee', 'owned_unallocated'], true)) {
@@ -53,6 +54,7 @@ final class PaymentReportTotals
             return;
         }
         if ($status !== 'paid') return;
+        if ($walletCharge) { $s['provider_received'] -= $amount; $s['provider_received_other'] -= $amount; }
         if ($row['recipient_kind'] === 'bookboll') $s['bookboll_received'] += $amount;
         if ($row['recipient_kind'] === 'provider') {
             $s['provider_received'] += $amount;

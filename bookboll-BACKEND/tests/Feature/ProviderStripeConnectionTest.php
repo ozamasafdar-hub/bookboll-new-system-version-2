@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 uses(RefreshDatabase::class);
 beforeEach(function () {
+    // Historical bookings retain the Stripe Connect contract.
+    config(['business_wallet.enabled'=>false]);
     config(['preview.workspace'=>false,'services.stripe.secret'=>'sk_test_qa','services.stripe.connect_client_id'=>'ca_qa']);
     foreach(['provider_admin','super_admin','facility_admin'] as $r) Role::findOrCreate($r,'web');
 });

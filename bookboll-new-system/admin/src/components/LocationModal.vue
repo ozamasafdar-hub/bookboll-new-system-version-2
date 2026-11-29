@@ -47,6 +47,7 @@ import { uploadImage } from '../lib/imageUpload.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  initialStep: {type:String,default:'details'},
   editing: { type: Object, default: null },
 })
 const emit = defineEmits(['close', 'saved', 'fees-updated'])
@@ -334,7 +335,7 @@ watch(() => props.open, async (v) => {
   lastResolvedLink = ''
   pinPlace.value = null
   imgError.value = ''
-  tab.value = 'details'
+  tab.value = props.initialStep==='schedule'?'schedule':'details'
   commercialDirty.value=false
   transferOpen.value=false
   feeSettingsOpen.value=false

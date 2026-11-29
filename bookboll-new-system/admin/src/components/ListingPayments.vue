@@ -17,7 +17,7 @@ const visible = computed(() => isSite.value ? props.form.show_on_provider_site :
 const noMethod = computed(() => isSite.value
   ? !props.payment.site_deposit_enabled && !props.payment.site_online_enabled
   : !props.payment.deposit_enabled && !props.payment.online_payment_enabled && !props.payment.cash_on_arrival)
-const statusUncertain = computed(() => !props.bookbollOwned && ['idle', 'loading', 'error'].includes(props.payoutStatus))
+const statusUncertain = computed(() => false)
 const money = (label, detail, amount) => ({ label, detail, amount })
 const depositRows = computed(() => isSite.value ? [
   money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.siteDep),
@@ -27,19 +27,19 @@ const depositRows = computed(() => isSite.value ? [
   money('Customer pays on arrival', props.bookbollOwned ? 'Collected by Bookboll' : 'You collect and keep this amount', props.example.marketplaceArrival),
 ])
 const onlineRows = computed(() => isSite.value ? [
-  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your connected Stripe account', props.example.siteShare),
+  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your business wallet · held for 14 days', props.example.siteShare),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.siteFee),
 ] : props.bookbollOwned ? [money('Own venue revenue', 'After the internal platform fee', props.example.share), money('Bookboll platform fee', 'Included in the booking price', props.example.fee)] : [
-  money('Your share', 'To your connected Stripe account', props.example.share),
+  money('Your share', 'To your business wallet · held for 14 days', props.example.share),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.fee),
 ])
-const depositKey = computed(() => isSite.value ? 'site_deposit_enabled' : 'deposit_enabled')
+const depositKey = computed(() => 'deposit_enabled')
 const onlineKey = computed(() => isSite.value ? 'site_online_enabled' : 'online_payment_enabled')
 const cashKey = computed(() => isSite.value ? 'site_cash_enabled' : 'cash_on_arrival')
 const depositOn = computed(() => props.payment[depositKey.value])
-const onlineOn = computed(() => props.payment[onlineKey.value])
+const onlineOn = computed(() => true)
 const cashOn = computed(() => props.payment[cashKey.value])
-const canChooseCash = computed(() => !isSite.value && props.role !== 'provider')
+const canChooseCash = computed(() => props.canManageFees)
 const methodError = computed(() => props.showErrors && noMethod.value)
 
 // A disabled checkbox fires no click, so the reason it is disabled never reaches
@@ -88,11 +88,11 @@ function methodClick(kind, e) {
           <p class="lp-muted">Leave blank to inherit the venue rate, then business, city, country or global default. Enter 0 for no fee.</p>
           <label>Fixed deposit per booked slot ({{ currency }})<input type="number" min="0" max="99999999.99" step="0.01" :value="isSite ? payment.site_deposit_amount : payment.deposit_amount" @input="emit(isSite ? 'site-fixed-deposit' : 'fixed-deposit', $event.target.value)" /></label><p class="lp-muted">0 uses the percentage above. This fixed amount applies only to {{ isSite ? 'your website' : 'marketplace' }} deposit bookings and cannot exceed the slot price. Full online payments keep the percentage fee.</p>
         </details>
-        <fieldset class="lp-methods" :disabled="statusUncertain">
+        <details v-if="canManageFees" class="lp-admin"><summary>Staff-created offline booking fee</summary><label>Percentage override<input v-model.number="form.offline_commission_rate" type="number" min="0" max="100" step="0.01" placeholder="Inherit"/></label><p class="lp-muted">Default 3%. Leave blank to inherit venue or business terms. Enter 0 for an exemption. Charged once, even if later cancelled.</p></details><fieldset class="lp-methods" :disabled="statusUncertain">
           <legend>How can customers pay?</legend>
-          <p class="lp-muted">Enable one or more methods. Customers choose at checkout.</p>
+          <p class="lp-muted">These payment methods apply to both marketplace and own-website bookings.</p>
           <article class="lp-method" :class="{ selected: depositOn, invalid: methodError }">
-            <label class="lp-method-choice"><input type="checkbox" :checked="depositOn" :class="{ 'input-invalid': methodError }" @change="emit('method', depositKey, $event.target.checked)" /><span><strong>Deposit + on arrival</strong><small>Bookboll keeps the online deposit fee. You collect the remaining balance on arrival.</small></span></label>
+            <label class="lp-method-choice"><input type="checkbox" :checked="depositOn" :class="{ 'input-invalid': methodError }" @change="emit('method', depositKey, $event.target.checked)" /><span><strong>Deposit + on arrival <span class="lp-tag">Recommended — customers love this</span></strong><small>Bookboll keeps the online deposit fee. You collect the remaining balance on arrival.</small></span></label>
             <div v-if="depositOn" class="lp-method-details">
               <p v-if="fixedDeposit" class="lp-explanation">The fixed deposit is {{ currency }} {{ fixedDeposit }} per booked slot, capped at the booking price. Bookboll keeps this deposit; collect the balance shown below on arrival. No payout connection is needed for this method.</p>
               <p v-else-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The resolved rate includes any business, venue or listing override. No payout connection is needed for this method.</p>
@@ -101,18 +101,10 @@ function methodClick(kind, e) {
             </div>
           </article>
 
-          <article class="lp-method" :class="{ selected: onlineOn, invalid: methodError, blocked: !onlineAllowed }" @click="methodClick('online', $event)">
-            <label class="lp-method-choice" :title="onlineAllowed ? null : onlineBlockedReason"><input type="checkbox" :checked="onlineOn" :disabled="!onlineAllowed" @change="emit('method', onlineKey, $event.target.checked)" /><span><strong>Full payment online</strong><small>{{ onlineAllowed ? 'Customer pays the whole booking price now. Nothing to collect on arrival.' : 'Connect a payout method to receive your online payments.' }}</small></span><span v-if="!onlineAllowed" class="lp-tag">Needs payouts</span></label>
-            <!-- Payout state belongs to this method: it is the only one that needs it. -->
-            <div v-if="!bookbollOwned && !statusUncertain" class="lp-status lp-method-payout">
-              <Wallet :size="18" /><span><strong>{{ onlineAllowed ? 'Payouts connected' : 'No active payout method' }}</strong><small>{{ onlineAllowed ? 'Your booking share goes to your connected Stripe account.' : 'Deposit + on arrival works without one. Full online payment needs connected payouts.' }}</small></span>
-              <button v-if="!onlineAllowed && role === 'provider'" type="button" @click="emit('connect', channel)">Connect payouts <ArrowRight :size="14" /></button>
-            </div>
-            <div v-if="onlineOn && onlineAllowed" class="lp-method-details"><PaymentExample :currency="currency" :total="example.total" :rows="onlineRows" /></div>
-          </article>
+          <article class="lp-method selected"><div class="lp-method-choice"><Check :size="18"/><span><strong>Full payment online</strong><small>{{bookbollOwned?'Always available. Bookboll collects the payment; the report separates venue revenue and platform fees.':'Always available. Your share goes to your business wallet, held for 14 days from payment and requested for bank transfer at month-end.'}}</small></span><span class="lp-tag">Always on</span></div><div class="lp-method-details"><PaymentExample :currency="currency" :total="example.total" :rows="onlineRows" /></div></article>
 
-          <article v-if="!isSite && (canChooseCash || cashOn)" class="lp-method" :class="{ selected: cashOn, invalid: methodError, blocked: !canChooseCash }" @click="methodClick('cash', $event)">
-            <label class="lp-method-choice" :title="canChooseCash ? null : cashBlockedReason"><input type="checkbox" :checked="cashOn" :disabled="!canChooseCash" @change="emit('method', cashKey, $event.target.checked)" /><span><strong>Full payment on arrival</strong><small>{{ canChooseCash ? 'No online payment. You collect the whole amount in person.' : 'Enabled by Bookboll for this listing.' }}</small></span></label>
+          <article v-if="canChooseCash" class="lp-method" :class="{ selected: cashOn, invalid: methodError, blocked: !canChooseCash }" @click="methodClick('cash', $event)">
+            <label class="lp-method-choice" :title="canChooseCash ? null : cashBlockedReason"><input type="checkbox" :checked="cashOn" :disabled="!canChooseCash" @change="emit('method', cashKey, $event.target.checked)" /><span><strong>Full payment on arrival</strong><small>{{ canChooseCash ? 'Fee-exempt customer checkout on this channel only. Staff-created bookings still carry their offline fee.' : 'Enabled by Bookboll for this listing.' }}</small></span></label>
             <div v-if="cashOn" class="lp-method-details"><p class="lp-explanation">No money is collected if the customer does not show up.</p><PaymentExample :currency="currency" :total="example.total" :rows="[money('You collect on arrival', 'The full booking price', example.total)]" /></div>
           </article>
           <p v-if="methodError" class="lp-error-text" role="alert">Enable at least one payment method for this channel.</p>

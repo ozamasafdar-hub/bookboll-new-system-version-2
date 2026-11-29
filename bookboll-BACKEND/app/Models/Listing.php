@@ -12,6 +12,16 @@ class Listing extends Model
 {
     use LogsModelActivity, HasFactory, TracksCreator;
 
+    public function getPaymentOptionsAttribute($value): array
+    {
+        $options=is_array($value)?$value:(json_decode($value ?: '[]',true) ?: []);
+        return \App\Support\ListingPaymentMethods::options($options);
+    }
+    public function getOnlinePaymentAttribute($value): bool
+    {
+        return \App\Services\BusinessWalletLedger::enabled() || (bool)$value;
+    }
+
     protected $fillable = [
         'created_by',
         'name',
@@ -61,6 +71,7 @@ class Listing extends Model
         'extension_max_slots',
         'commission_rate',
         'website_commission_rate',
+        'offline_commission_rate',
         'submitted_at',
         'submitted_by_name',
     ];

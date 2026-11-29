@@ -163,6 +163,10 @@ class CommissionPolicy
         // now and the merchant is credited its share.
         $dueNow = $method === 'deposit' ? $split['fee'] : max(0, $totalMinor);
         $arrival = max(0, $totalMinor) - $dueNow;
+        if (in_array($method,['cash','cash_on_arrival','on_arrival'],true)) {
+            $effective=0; $split=['fee'=>0,'remainder'=>max(0,$totalMinor)];
+            $dueNow=0; $arrival=max(0,$totalMinor);
+        }
 
         return [
             'channel'               => $channel,

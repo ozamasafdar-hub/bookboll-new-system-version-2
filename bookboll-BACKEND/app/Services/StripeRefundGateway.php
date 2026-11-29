@@ -8,7 +8,7 @@ class StripeRefundGateway
 {
     private function client(): StripeClient
     {
-        abort_if(config('preview.enabled'), 409, 'Stripe refunds are disabled in this Railway workspace. No money will be moved.');
+        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.');
         app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
         $secret = trim((string) config('services.stripe.secret'));
         abort_if($secret === '', 409, 'Stripe is not connected to this environment.');
@@ -36,5 +36,10 @@ class StripeRefundGateway
         if (!empty($charge['application_fee'])) $params['refund_application_fee'] = true;
         return $this->client()->refunds->create($params,
             array_filter(['idempotency_key'=>$key, 'stripe_account'=>$account]))->toArray();
+    }
+
+    public function dispute(string $id): array
+    {
+        return $this->client()->disputes->retrieve($id)->toArray();
     }
 }

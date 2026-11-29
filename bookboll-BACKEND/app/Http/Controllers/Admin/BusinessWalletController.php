@@ -1,0 +1,171 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletPayout;
+use App\Services\BusinessWalletLedger;
+use App\Support\AccessScope;
+use App\Support\AccountAdministration;
+use App\Support\BusinessBankDetails;
+use App\Support\BusinessOwnership;
+use App\Support\BusinessSupport;
+use App\Support\Money;
+use App\Support\PaymentRefundAccess;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Nnjeim\World\Models\Country;
+
+class BusinessWalletController extends Controller
+{
+    private function business(Request $r, int $id): Business
+    {
+        $b = Business::findOrFail($id);
+        abort_unless(PaymentRefundAccess::allows($r->user()) || (AccessScope::isProviderScoped($r->user()) && AccessScope::businessId($r->user()) === $b->id), 403);
+
+        return $b;
+    }
+
+    private function wallet(Request $r, int $id): BusinessWallet
+    {
+        $w = BusinessWallet::findOrFail($id);
+        $this->business($r, $w->business_id);
+
+        return $w;
+    }
+
+    public function index(Request $r, BusinessWalletLedger $ledger)
+    {
+        $admin = PaymentRefundAccess::allows($r->user());
+        abort_unless($admin || AccessScope::isProviderScoped($r->user()), 403);
+        $businesses = Business::query()->when(! $admin, fn ($q) => $q->whereKey(AccessScope::businessId($r->user()) ?: 0))->with('country.currency')->orderBy('name')->get();
+        $wallets = BusinessWallet::whereIn('business_id', $businesses->modelKeys())->orderBy('currency')->get();
+
+        return sendSuccess('Business wallets', [
+            'can_manage_payouts' => $admin && ! BusinessSupport::session(),
+            'businesses' => $businesses->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'currency' => $b->country?->currency?->code ?: 'QAR',
+                'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
+            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
+            'pending_payouts' => $admin ? BusinessWalletPayout::whereIn('wallet_id', $wallets->modelKeys())->where('status', 'pending')->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
+                $w = $wallets->find($p->wallet_id);
+
+                return ['id' => $p->id, 'wallet_id' => $w->id, 'business_id' => $w->business_id, 'business_name' => $businesses->find($w->business_id)?->name, 'currency' => $w->currency, 'minor_factor' => Money::factor($w->currency), 'amount_minor' => $p->amount_minor, 'cycle' => $p->cycle];
+            }) : [],
+            'countries' => Country::orderBy('name')->get(['iso2', 'name'])->map(fn ($c) => ['code' => $c->iso2, 'name' => $c->name, 'mode' => BusinessBankDetails::mode($c->iso2)]),
+        ]);
+    }
+
+    public function open(Request $r, BusinessWalletLedger $ledger)
+    {
+        $d = $r->validate(['business_id' => 'required|integer', 'currency' => 'required|string|size:3']);
+        $b = $this->business($r, $d['business_id']);
+        abort_unless(BusinessOwnership::owns($r->user(), $b) || PaymentRefundAccess::allows($r->user()), 403);
+        abort_if(BusinessSupport::session(), 403);
+
+        return sendSuccess('Wallet opened', ['wallet' => $ledger->wallet($b->id, strtoupper($d['currency']))]);
+    }
+
+    public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
+    {
+        $w = $this->wallet($r, $id);
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1']);
+        $q = $w->entries()->with(['booking:id,booking_id', 'payment:id,payment_id'])->orderByDesc('id');
+        if (! empty($d['from'])) {
+            $q->where('created_at', '>=', CarbonImmutable::parse($d['from'], $w->timezone)->startOfDay()->setTimezone(config('app.timezone')));
+        }
+        if (! empty($d['to'])) {
+            $q->where('created_at', '<=', CarbonImmutable::parse($d['to'], $w->timezone)->endOfDay()->setTimezone(config('app.timezone')));
+        }
+        foreach (['type', 'channel'] as $field) {
+            if (! empty($d[$field])) {
+                $q->where($field, $d[$field]);
+            }
+        }
+        if (! empty($d['state'])) {
+            $q->where('available_at', $d['state'] === 'held' ? '>' : '<=', now());
+        }
+        $payouts = $w->payouts()->latest('id')->limit(100)->get()->map(fn ($p) => $p->toArray() + [
+            'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
+            'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) $p->receipt_path]);
+
+        return sendSuccess('Wallet ledger', ['entries' => $q->paginate(50), 'payouts' => $payouts, 'balances' => $ledger->balances($w)]);
+    }
+
+    public function bank(Request $r, int $id)
+    {
+        $w = $this->wallet($r, $id);
+        $b = $this->business($r, $w->business_id);
+        abort_unless(! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b), 403, 'Only an active business owner may change bank details.');
+        $r->validate(['bank' => 'required|array', 'confirmed' => 'accepted', 'auto_payout' => 'required|boolean']);
+        $bank = BusinessBankDetails::validate($r->input('bank'));
+        DB::transaction(function () use ($w, $r, $bank) {
+            $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+            $before = ['last4' => $w->bank_last4, 'country' => $w->bank_country, 'auto_payout' => $w->auto_payout];
+            $w->update(['bank_details' => $bank, 'bank_country' => $bank['country'], 'bank_last4' => substr($bank['iban'] ?? $bank['account'], -4),
+                'bank_updated_by' => $r->user()->id, 'bank_updated_at' => now(), 'auto_payout' => $r->boolean('auto_payout')]);
+            AccountAdministration::audit($r, 'business.wallet_bank_changed', 'business', $w->business_id, ['wallet_id' => $w->id, 'before' => $before, 'after' => ['last4' => $w->bank_last4, 'country' => $w->bank_country, 'auto_payout' => $w->auto_payout]]);
+        });
+
+        return sendSuccess('Bank details saved. Existing payout requests keep their reviewed bank details.');
+    }
+
+    public function payout(Request $r, int $id, BusinessWalletLedger $ledger)
+    {
+        $p = BusinessWalletPayout::findOrFail($id);
+        $w = $this->wallet($r, $p->wallet_id);
+        abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
+
+        return sendSuccess('Review payout', ['payout' => $p->toArray(), 'bank' => $p->bank_snapshot, 'can_pay' => $p->status === 'pending' && $ledger->balances($w)['available_minor'] >= 0,
+            'fingerprint' => hash('sha256', json_encode([$p->id, $p->amount_minor, $p->bank_snapshot, $p->status]))]);
+    }
+
+    public function paid(Request $r, int $id, BusinessWalletLedger $ledger)
+    {
+        $p = BusinessWalletPayout::findOrFail($id);
+        $this->wallet($r, $p->wallet_id);
+        abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
+        $d = $r->validate(['fingerprint' => 'required|string|size:64', 'confirmed' => 'accepted', 'notes' => 'nullable|string|max:2000', 'receipt' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120']);
+        abort_unless(hash_equals(hash('sha256', json_encode([$p->id, $p->amount_minor, $p->bank_snapshot, $p->status])), $d['fingerprint']), 409, 'This payout changed. Review it again.');
+        $path = $r->hasFile('receipt') ? $r->file('receipt')->store('business-payout-receipts', 'local') : null;
+        abort_if($r->hasFile('receipt') && ! $path, 500, 'The receipt could not be stored. The payout was not marked paid.');
+        try {
+            $paid = $ledger->markPaid($p, $r->user()->id, $d['notes'] ?? '', $path);
+        } catch (\Throwable $e) {
+            if ($path) {
+                Storage::disk('local')->delete($path);
+            }throw $e;
+        }
+
+        return sendSuccess('Payout marked paid', ['payout' => $paid]);
+    }
+
+    public function cancel(Request $r, int $id)
+    {
+        $p = BusinessWalletPayout::findOrFail($id);
+        $this->wallet($r, $p->wallet_id);
+        abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
+        $d = $r->validate(['notes' => 'required|string|min:5|max:2000']);
+        DB::transaction(function () use ($p, $d, $r) {
+            BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
+            $p = BusinessWalletPayout::whereKey($p->id)->lockForUpdate()->firstOrFail();
+            abort_unless($p->status === 'pending', 409, 'Only pending requests can be cancelled.');
+            $p->update(['status' => 'cancelled', 'notes' => $d['notes']]);
+            AccountAdministration::audit($r, 'business.payout_cancelled', 'business', $p->wallet->business_id, ['payout_id' => $p->id, 'reason' => $d['notes']]);
+        });
+
+        return sendSuccess('Request cancelled. Its reserved balance is released.');
+    }
+
+    public function receipt(Request $r,int $id)
+    {
+        $p = BusinessWalletPayout::findOrFail($id);
+        $this->wallet($r,$p->wallet_id);
+        abort_unless($p->receipt_path && Storage::disk('local')->exists($p->receipt_path),404);
+
+        return Storage::disk('local')->download($p->receipt_path);
+    }
+}

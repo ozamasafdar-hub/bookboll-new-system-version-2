@@ -1,0 +1,240 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Booking;
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletEntry;
+use App\Models\BusinessWalletPayout;
+use App\Models\Payment;
+use App\Models\PaymentRefund;
+use App\Models\Venue;
+use App\Support\CommissionPolicy;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/** Append-only, integer minor-unit ledger. Old bookings never enter this ledger. */
+class BusinessWalletLedger
+{
+    public static function enabled(): bool
+    {
+        if (! config('business_wallet.enabled')) {
+            return false;
+        }
+        if (! app()->bound('business_wallet.schema_ready')) {
+            app()->instance('business_wallet.schema_ready', Schema::hasTable('business_wallets'));
+        }
+
+        return app('business_wallet.schema_ready');
+    }
+
+    public static function uses(Booking $b): bool
+    {
+        return ($b->financial_context['wallet_version'] ?? 0) === 1 && ($b->financial_context['operator'] ?? null) === 'provider' && ! empty($b->financial_context['business_id']);
+    }
+
+    public static function offlineRate($listing): array
+    {
+        foreach (['listing' => $listing, 'venue' => $listing?->venue, 'business' => CommissionPolicy::businessFor($listing)] as $source => $model) {
+            if ($model?->offline_commission_rate !== null) {
+                return ['rate' => (float) $model->offline_commission_rate, 'source' => $source];
+            }
+        }
+
+        return ['rate' => 3.0, 'source' => 'global'];
+    }
+
+    public function wallet(int $businessId, string $currency): BusinessWallet
+    {
+        abort_unless(preg_match('/^[A-Z]{3}$/D', $currency), 422, 'A valid booking currency is required.');
+        $b = Business::findOrFail($businessId);
+        $zone = Venue::where('business_id', $businessId)->whereNotNull('timezone_override')->value('timezone_override');
+        if (! $zone || ! in_array($zone, timezone_identifiers_list(), true)) {
+            $zones = $b->country?->iso2 ? \DateTimeZone::listIdentifiers(\DateTimeZone::PER_COUNTRY, strtoupper($b->country->iso2)) : [];
+            $zone = $zones[0] ?? 'Asia/Qatar';
+        }
+
+        return BusinessWallet::firstOrCreate(['business_id' => $businessId, 'currency' => $currency], ['timezone' => $zone]);
+    }
+
+    private function entry(BusinessWallet $w, string $key, string $type, int $amount, $available, array $extra = []): BusinessWalletEntry
+    {
+        $available = CarbonImmutable::parse($available)->setTimezone(config('app.timezone'));
+
+        return BusinessWalletEntry::firstOrCreate(['event_key' => $key], $extra + ['wallet_id' => $w->id, 'type' => $type, 'amount_minor' => $amount, 'available_at' => $available, 'description' => $type]);
+    }
+
+    public function offline(Booking $b): void
+    {
+        if (! self::uses($b) || ! ($b->financial_context['offline_fee_assessed'] ?? false)) {
+            return;
+        }
+        $w = $this->wallet($b->financial_context['business_id'], strtoupper($b->currency));
+        DB::transaction(function () use ($w, $b) {
+            BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+            $fee = (int) $b->financial_context['offline_fee_minor'];
+            $entry = $this->entry($w, 'offline:'.$b->id, 'offline_fee', -$fee, now(), ['booking_id' => $b->id, 'channel' => 'admin', 'description' => 'Offline booking fee · '.$b->booking_id, 'metadata' => ['rate' => $b->financial_context['offline_fee_rate'], 'terms_version' => 'offline-fee-v1', 'accepted_by' => $b->created_by]]);
+            if ($entry->wasRecentlyCreated && $fee > 0) {
+                $this->chargeRecord($b, $entry, 'offline_fee', $fee);
+            }
+        });
+    }
+
+    public function online(Booking $b, array $receiptIds, bool $feeAlreadyPaid = false): void
+    {
+        if (! self::uses($b)) {
+            return;
+        }
+        $w = $this->wallet($b->financial_context['business_id'], strtoupper($b->currency));
+        DB::transaction(function () use ($w, $b, $receiptIds, $feeAlreadyPaid) {
+            BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+            $receipts = Payment::whereIn('id', $receiptIds)->where('booking_id', $b->id)->where('status', 'paid')->where('method', 'online')->orderBy('id')->get();
+            $fee = ($feeAlreadyPaid || ($b->financial_context['channel'] ?? null) === 'admin') ? 0 : max(0, (int) ($b->financial_context['net_fee_minor'] ?? $b->commission_fee_minor ?? 0) + (int) $w->entries()->where('booking_id', $b->id)->where('type', 'platform_fee')->sum('amount_minor'));
+            foreach ($receipts as $i => $p) {
+                if ($w->entries()->where('event_key', 'receipt:'.$p->id)->exists()) {
+                    continue;
+                }
+                $amount = Money::toMinor($p->amount, $p->currency);
+                $part = min($fee, $amount);
+                $fee -= $part;
+                $at = ($p->paid_at ?? $p->updated_at)->copy()->addHours(336);
+                $extra = ['booking_id' => $b->id, 'payment_id' => $p->id, 'channel' => $b->financial_context['channel'] ?? 'marketplace', 'metadata' => ['charge_id' => $p->charge_id, 'fee_minor' => $part, 'hold_days' => 14]];
+                $this->entry($w, 'receipt:'.$p->id, 'online_payment', $amount, $at, $extra + ['description' => 'Online payment · '.$b->booking_id]);
+                $this->entry($w, 'fee:'.$p->id, 'platform_fee', -$part, $at, $extra + ['description' => 'Bookboll fee · '.$b->booking_id]);
+                if ($p->processor_adjustment) {
+                    $this->processorPayment($w, $p, $p->processor_adjustment);
+                }
+            }
+        });
+    }
+
+    /** Called with the wallet lock held, including when a delayed receipt settles after a reversal. */
+    public function processorPayment(BusinessWallet $w, Payment $p, array $adjustment): void
+    {
+        $amount = Money::toMinor($p->amount, $p->currency);
+        $part = (int) $adjustment['loss_minor'];
+        $credit = $w->entries()->where('event_key', 'receipt:'.$p->id)->first();
+        $fee = $credit ? (int) ($credit->metadata['fee_minor'] ?? 0) : (in_array($p->type, ['deposit', 'commission'], true) ? $amount : (int) ($p->financial_context['net_fee_minor'] ?? 0));
+        $feeLoss = min($fee, (int) round($part * $fee / max(1, $amount)));
+        $adjustment['fee_loss_minor'] = $feeLoss;
+        $adjustment['provider_loss_minor'] = $part - $feeLoss;
+        $key = 'processor:'.$p->id;
+        $entries = $w->entries()->where('metadata->processor_key', $key);
+        $prior = (int) (clone $entries)->sum('amount_minor');
+        $target = $credit ? -($part - $feeLoss) : 0;
+        $delta = $target - $prior;
+        if ($delta !== 0) {
+            $this->entry($w, $key.':'.((clone $entries)->count() + 1), $delta < 0 ? 'processor_reversal' : 'processor_recovery', $delta, $credit?->available_at ?? now(), [
+                'booking_id' => $p->booking_id, 'payment_id' => $p->id, 'channel' => $p->booking->financial_context['channel'],
+                'description' => ($delta < 0 ? 'Stripe refund / disputed earnings' : 'Stripe reversal resolved · earnings restored').' · '.$p->booking->booking_id,
+                'metadata' => ['processor_key' => $key, 'charge_id' => $p->charge_id, 'dispute_id' => $adjustment['dispute_id'] ?? null, 'state' => $adjustment['state']]]);
+        }
+        if ($p->processor_adjustment !== $adjustment) {
+            $p->forceFill(['processor_adjustment' => $adjustment])->saveQuietly();
+        }
+    }
+
+    /** Refunds reserve balance while Stripe is pending; failure appends a release. */
+    public function refund(PaymentRefund $refund, string $state): void
+    {
+        $payments = Payment::whereIn('id', $refund->payment_ids)->with('booking')->get()->filter(fn ($p) => $p->booking && self::uses($p->booking) && $p->method === 'online' && in_array($p->type, ['full', 'remaining', 'deposit'], true));
+        foreach ($payments->groupBy(fn ($p) => $p->booking->financial_context['business_id']) as $group) {
+            $w = $this->wallet($group->first()->booking->financial_context['business_id'], $refund->currency);
+            DB::transaction(function () use ($w, $group, $refund, $state) {
+                BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+                foreach ($group as $p) {
+                    $key = 'refund:'.$refund->id.':'.$p->id;
+                    $original = $w->entries()->where('event_key', 'receipt:'.$p->id)->first();
+                    $failed = in_array($state, ['failed', 'canceled'], true);
+                    $held = $w->entries()->where('event_key', $key)->first();
+                    if ($failed) {
+                        if ($held) {
+                            foreach ($w->entries()->whereIn('event_key', [$key, $key.':fee', $key.':retained'])->get() as $entry) {
+                                $this->entry($w, $entry->event_key.':release', 'refund_failed', -$entry->amount_minor, $entry->available_at, ['booking_id' => $p->booking_id, 'payment_id' => $p->id, 'description' => 'Refund failed · balance restored']);
+                            }
+                        }
+
+                        continue;
+                    }
+                    $amount = Money::toMinor($p->amount, $p->currency);
+                    $fee = $original ? (int) ($original->metadata['fee_minor'] ?? 0) : ($p->type === 'deposit' ? $amount : 0);
+                    $base = ['booking_id' => $p->booking_id, 'payment_id' => $p->id, 'channel' => $p->booking->financial_context['channel'] ?? null, 'metadata' => ['refund_id' => $refund->id, 'requested_for' => $refund->requested_for]];
+                    // Unwind the original held earning first, keeping held totals non-negative.
+                    $this->entry($w, $key, 'refund', $original ? -$amount : 0, $original?->available_at ?? now(), $base + ['description' => 'Refund · '.$p->booking->booking_id]);
+                    if ($original) {
+                        $this->entry($w, $key.':fee', 'fee_reversal', $fee, $original->available_at, $base + ['description' => 'Original fee allocation reversed']);
+                    }
+                    if ($refund->requested_for === 'provider') {
+                        $retained = $this->entry($w, $key.':retained', 'retained_fee', -$fee, now(), $base + ['description' => 'Provider-requested refund · Bookboll fee retained']);
+                        if ($state === 'succeeded' && $fee > 0 && empty($retained->metadata['charge_record_id'])) {
+                            $this->chargeRecord($p->booking, $retained, 'retained_refund_fee', $fee);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    public function balances(BusinessWallet $w, $cutoff = null): array
+    {
+        $cutoff = CarbonImmutable::parse($cutoff ?? now())->setTimezone(config('app.timezone'));
+        $eligible = (int) $w->entries()->where('available_at', '<=', $cutoff)->sum('amount_minor');
+        $hold = (int) $w->entries()->where('available_at', '>', $cutoff)->sum('amount_minor');
+        $reserved = (int) $w->payouts()->where('status', 'pending')->sum('amount_minor');
+        $end = CarbonImmutable::now($w->timezone)->endOfMonth()->setTimezone(config('app.timezone'));
+        $forecast = (int) $w->entries()->where('available_at', '<=', $end)->sum('amount_minor') - $reserved;
+
+        return ['balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
+    }
+
+    public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout
+    {
+        $clock = $clock ?? CarbonImmutable::now();
+        $cutoff = $clock->setTimezone($w->timezone)->startOfMonth()->subMicrosecond()->utc();
+        $cycle = $cutoff->setTimezone($w->timezone)->format('Y-m');
+
+        return DB::transaction(function () use ($w, $cutoff, $cycle) {
+            $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+            if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->where('status', '!=', 'cancelled')->exists()) {
+                return null;
+            }
+            // Later debits/refunds must reduce an overdue monthly payout too.
+            $amount = min($this->balances($w, $cutoff)['available_minor'], $this->balances($w)['available_minor']);
+            if ($amount <= 0) {
+                return null;
+            }
+
+            return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details]);
+        });
+    }
+
+    public function markPaid(BusinessWalletPayout $p, int $actor, string $notes, ?string $receipt): BusinessWalletPayout
+    {
+        return DB::transaction(function () use ($p, $actor, $notes, $receipt) {
+            $w = BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
+            $p = BusinessWalletPayout::whereKey($p->id)->lockForUpdate()->firstOrFail();
+            abort_unless($p->status === 'pending', 409, 'This payout has already been processed.');
+            abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
+            $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->cycle, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
+            $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);
+
+            return $p->fresh();
+        });
+    }
+
+    private function chargeRecord(Booking $b, BusinessWalletEntry $entry, string $type, int $fee): void
+    {
+        // A business charge is not a customer receipt; no booking FK or booking-status events.
+        $owner = Business::find($b->financial_context['business_id'])?->owner_id;
+        $p = Payment::withoutEvents(fn () => Payment::create(['user_id' => $owner ?: ($b->created_by ?: $b->user_id), 'created_by' => auth()->id(), 'type' => $type, 'source_type' => 'wallet_fee', 'date' => now()->toDateString(), 'paid_at' => now(),
+            'amount' => Money::toMajor($fee, $b->currency), 'currency' => $b->currency, 'recipient' => '@bookboll', 'method' => 'wallet', 'status' => 'paid',
+            'payment_id' => 'WALLET-'.$entry->id, 'notes' => $entry->description, 'financial_context' => array_merge($b->financial_context,[
+                'wallet_charge' => true, 'wallet_entry_id' => $entry->id, 'wallet_booking_id' => $b->id, 'booking_ref' => $b->booking_id,
+                'venue_name' => $b->venue?->name, 'listing_id' => $b->listing_id, 'listing_name' => $b->listing?->name,
+                'fee_rate' => $type === 'offline_fee' ? $b->financial_context['offline_fee_rate'] : ($b->financial_context['fee_rate'] ?? null)])]));
+        $entry->update(['metadata' => array_merge($entry->metadata ?? [],['charge_record_id' => $p->id])]);
+    }
+}

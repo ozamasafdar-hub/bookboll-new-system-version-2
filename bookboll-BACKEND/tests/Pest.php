@@ -187,3 +187,9 @@ function availableCount(\App\Models\Listing $listing, string $date, string $star
 {
     return slotAt($listing, $date, $start, $agent)['available_count'] ?? 0;
 }
+
+/** Valid, fictitious receiving account for signup tests. Never contacts a bank. */
+function qaBusinessBank(): array {
+    \Nnjeim\World\Models\Country::firstOrCreate(['iso2'=>'US'],['name'=>'United States','iso3'=>'USA','phone_code'=>'1','region'=>'Americas','subregion'=>'Northern America','status'=>1]);
+    return ['country'=>'US','bank_name'=>'QA bank','holder'=>'QA business','account'=>'123456789','routing'=>'021000021'];
+}

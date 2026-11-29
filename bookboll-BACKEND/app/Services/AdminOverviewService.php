@@ -80,8 +80,7 @@ class AdminOverviewService
 
         // A paused payout method does not count — the earning gates treat a paused
         // wallet as inactive (walletSetup.js isWalletReady).
-        $connection = \App\Models\BusinessPaymentConnection::where('business_id', AccessScope::businessId($user) ?: 0)->first();
-        $walletReady = $connection && $connection->ready() && $connection->livemode === app(ProviderStripeService::class)->live();
+        $walletReady = BusinessWalletLedger::enabled() && \App\Models\BusinessWallet::where('business_id',AccessScope::businessId($user) ?: 0)->whereNotNull('bank_details')->exists();
 
         $business = Business::forOwnerId($ownerId);
 

@@ -18,7 +18,7 @@ function phoneBusiness(?User $owner=null): Business {
     return Business::create(['name'=>'QA Phone','username'=>'qa-phone-'.uniqid(),'owner_id'=>$owner?->id,'status'=>'active']);
 }
 function phonePayload(): array {
-    return ['business_name'=>'QA Contact','username'=>'qa-contact-'.uniqid(),'business_types'=>['sports_facility'],'phone'=>'00974 (5550) 0001','idempotency_key'=>uniqid('phone-')];
+    return ['bank'=>qaBusinessBank(),'business_name'=>'QA Contact','username'=>'qa-contact-'.uniqid(),'business_types'=>['sports_facility'],'phone'=>'00974 (5550) 0001','idempotency_key'=>uniqid('phone-')];
 }
 
 it('saves a signup business number separately from the existing customer phone',function () {

@@ -974,7 +974,7 @@ class MarketplaceCatalogService
             // so a legacy cash-only listing reports no usable method and the
             // storefront says online booking is unavailable rather than quietly
             // taking a cash booking the policy no longer allows.
-            'site_cash_enabled'       => false,
+            'site_cash_enabled'       => (bool)($po['site_cash_enabled'] ?? false),
         ];
     }
 

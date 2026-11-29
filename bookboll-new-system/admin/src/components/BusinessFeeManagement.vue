@@ -6,12 +6,12 @@ import { pushToast } from '../lib/toast.js'
 const props = defineProps({ business: Object, venue: Object })
 const emit = defineEmits(['close', 'saved'])
 const state = ref(null), error = ref(''), busy = ref(false), reason = ref(''), review = ref(null), confirmed = ref(false)
-const rates = ref({ marketplace: null, website: null }), enabled = ref([]), scope = ref('default')
+const rates = ref({ marketplace: null, website: null, offline: null }), enabled = ref([]), scope = ref('default')
 const venueIds = ref([]), listingIds = ref([]), search = ref(''), reviewedPayload = ref(null)
 const isVenue = computed(() => !!props.venue)
 const targetName = computed(() => props.venue?.name || props.business?.business_name || props.business?.full_name)
 const endpoint = computed(() => isVenue.value ? `/admin/venues/${props.venue.id}/booking-fees` : `/admin/businesses/${props.business.business_id}/booking-fees`)
-const channels = [{ key: 'marketplace', label: 'Bookboll marketplace' }, { key: 'website', label: 'Own website', detail: 'Same rate for Free and Premium' }]
+const channels = [{ key: 'marketplace', label: 'Bookboll marketplace' }, { key: 'website', label: 'Own website', detail: 'Same rate for Free and Premium' }, { key: 'offline', label: 'Staff-created offline bookings', detail: 'Default 3%. Set 0 for an exemption. Charged once; no reversal after cancellation.' }]
 const activeChannels = computed(() => channels.filter(c => enabled.value.includes(c.key)))
 const visibleVenues = computed(() => (state.value?.venues || []).map(v => ({ ...v, listings: v.name.toLowerCase().includes(search.value.toLowerCase()) ? v.listings : v.listings.filter(l => l.name.toLowerCase().includes(search.value.toLowerCase())) })).filter(v => v.listings.length || v.name.toLowerCase().includes(search.value.toLowerCase())))
 const canReview = computed(() => !!(state.value && enabled.value.length && reason.value.trim().length >= 5 && (scope.value !== 'selected' || venueIds.value.length || listingIds.value.length)))
@@ -28,7 +28,7 @@ onMounted(load)
 function close() { if (!busy.value) emit('close') }
 function setMode(key, custom) {
   const v = state.value.venues[0]
-  rates.value[key] = custom ? (v?.overrides?.[key] ?? v?.business_rates?.[key] ?? v?.geography?.[key]?.rate ?? (key === 'marketplace' ? 15 : 10)) : null
+  rates.value[key] = custom ? (v?.overrides?.[key] ?? v?.business_rates?.[key] ?? v?.geography?.[key]?.rate ?? (key === 'offline' ? 3 : 10)) : null
 }
 function venueSelected(id) { return venueIds.value.includes(id) }
 function fixedText(listing) { return channels.filter(c => listing.fixed?.[c.key] > 0).map(c => `${c.label}: ${listing.currency} ${listing.fixed[c.key]} fixed deposit`).join(' · ') }

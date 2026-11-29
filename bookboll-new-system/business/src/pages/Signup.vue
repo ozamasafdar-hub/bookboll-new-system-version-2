@@ -16,6 +16,7 @@
  * (brand name = business name, subdomain = username, teal theme).
  */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import BusinessBankFields from '../../../shared/BusinessBankFields.vue'
 import { registerBusiness, checkUsername as apiCheckUsername, loadCountries, updateBusinessBrand, firstApiError, getApiToken, clearApiToken, sendEmailOtp, verifyEmailOtp } from '../lib/businessAuth.js'
 import { uploadImage } from '../lib/imageUpload.js'
 import { brandPreviewUrl, brandHost, DEFAULT_PRIMARY, DEFAULT_ACCENT } from '../lib/brand.js'
@@ -40,6 +41,7 @@ const step = ref(1)   // 1 = business · 2 = website · 3 = done
 const fullName     = ref('')
 const businessName = ref('')
 const businessPhone = ref('')
+const bank = ref({country:'',bank_name:'',holder:'',iban:'',account:'',routing:'',swift:''})
 const phoneCountryIso = computed(() => countries.value.find(c => String(c.id) === String(countryId.value))?.iso_code || countries.value.find(c => String(c.id) === String(countryId.value))?.iso2 || '')
 const email        = ref('')
 const password     = ref('')
@@ -218,10 +220,14 @@ async function createAccount() {
   if (!emailVerified.value)       { err1.value = 'Verify your email address before creating your account.'; return }
   if (password.value.length < 8)  { err1.value = 'Password must be at least 8 characters.'; return }
 
+  const bankFields = formElement.value?.querySelector('.bank-fields')
+  const invalidBankField = [...(bankFields?.querySelectorAll('input,select') || [])].find(el => !el.checkValidity())
+  if (invalidBankField) { err1.value = 'Complete your bank details for monthly payouts.'; invalidBankField.reportValidity(); invalidBankField.focus(); return }
   creating.value = true
   const res = await registerBusiness({
     name: fullName.value.trim(),
     business_name: businessName.value.trim(),
+    bank: bank.value,
     phone: normalizeBusinessPhone(businessPhone.value),
     username: username.value.trim(),
     business_types: [...businessTypes.value],
@@ -424,6 +430,7 @@ async function goDashboard() {
 
           <p v-if="accountPanel === 2" class="auth-terms">By creating your account you agree to the <router-link to="/terms" class="auth-link">Provider Terms &amp; Conditions</router-link>.</p>
 
+          <section v-if="accountPanel !== 1" style="margin:24px 0"><h3>Bank account for monthly payouts</h3><p class="auth-hint">Your online booking earnings are held for 14 days, then included in monthly payout requests. Only business owners can change this account.</p><BusinessBankFields :form="bank" :countries="countries"/></section>
           <button type="submit" class="auth-btn" :disabled="creating">
             <Loader v-if="creating" :size="16" class="auth-spin" />
             {{ creating ? 'Creating account…' : accountPanel === 1 ? 'Continue to your account' : 'Create account' }}

@@ -107,7 +107,7 @@ class BusinessService
     {
         $search = $request->query('search');
 
-        $countries = Country::select('id', 'name', 'iso2')
+        $countries = Country::with('currency')->select('id', 'name', 'iso2')
             ->when($search, function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('name', 'like', "%{$search}%")
@@ -120,6 +120,8 @@ class BusinessService
                 'id'   => $country->id,
                 'name' => $country->name,
                 'iso2' => $country->iso2,
+                'mode' => \App\Support\BusinessBankDetails::mode($country->iso2),
+                'currency' => $country->currency?->code,
             ])
             ->values();
 
@@ -148,6 +150,8 @@ class BusinessService
             // EmailVerificationService::verifyOtp() before this endpoint is called.
             'email_verification_token' => 'required|string|max:128',
         ], \App\Support\BusinessPhone::messages());
+        $bank = \App\Services\BusinessWalletLedger::enabled() ? \App\Support\BusinessBankDetails::validate($request->input('bank',[])) : null;
+
 
         $username = self::normalizeUsername($data['username']);
 
@@ -258,6 +262,10 @@ class BusinessService
             BusinessMembership::create(['business_id' => $business->id, 'user_id' => $user->id,
                 'role' => BusinessMembership::ROLE_OWNER, 'scope' => 'all', 'status' => BusinessMembership::STATUS_ACTIVE,
                 'version' => 1, 'created_by' => $user->id]);
+            if ($bank) {
+                $currency=Country::with('currency')->find($business->country_id)?->currency?->code ?: 'QAR';
+                app(BusinessWalletLedger::class)->wallet($business->id,$currency)->update(['bank_details'=>$bank,'bank_country'=>$bank['country'],'bank_last4'=>substr($bank['iban']??$bank['account'],-4),'bank_updated_by'=>$user->id,'bank_updated_at'=>now()]);
+            }
             if ($existing) \App\Support\AccountAdministration::revokeSessions($user);
 
             DB::commit();

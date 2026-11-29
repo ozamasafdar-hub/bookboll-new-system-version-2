@@ -111,9 +111,9 @@ final class PaymentDetailService
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
             'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
-                && $source->status === 'paid' && !$refund && ($source->charge_id || $source->payment_intent_id),
+                && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
-            'refund_disabled_reason'=>config('preview.enabled') ? 'Stripe refunds are disabled in this Railway workspace. No money will be moved.' : null,
+            'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.' : null,
             'refund'=> $refund ? $this->refundSummary($refund) : null];
     }
 
@@ -121,6 +121,6 @@ final class PaymentDetailService
     {
         return ['id'=>$r->stripe_refund_id, 'status'=>$r->status, 'amount'=>\App\Support\Money::toMajor($r->amount_minor, $r->currency),
             'currency'=>$r->currency, 'requested_at'=>$r->created_at?->toIso8601String(), 'updated_at'=>$r->synced_at?->toIso8601String(),
-            'receipt_url'=>StripeDocumentLink::sanitize($r->receipt_url), 'reason'=>$r->reason];
+            'receipt_url'=>StripeDocumentLink::sanitize($r->receipt_url), 'reason'=>$r->reason,'requested_for'=>$r->requested_for];
     }
 }

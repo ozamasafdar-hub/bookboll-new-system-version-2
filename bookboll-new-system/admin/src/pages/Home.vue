@@ -63,7 +63,7 @@ const ALL_CARDS = [
   { to: '/bookings', icon: BookOpen, title: 'Bookings', desc: 'Review, edit and manage incoming reservations.' },
   { to: '/customers', icon: Users, title: 'Customers', desc: 'Your customer CRM — profiles, history and loyalty.' },
   { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Showcase your academy for free on the marketplace and your website.' },
-  { to: '/payment-setup', icon: Wallet, title: 'Payment setup', desc: 'Optional Stripe connection for full online booking payments.' },
+  { to: '/payment-setup', icon: Wallet, title: 'Business wallet', desc: 'Online earnings, bank details and monthly payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
   { to: '/payments', icon: LayoutDashboard, title: 'Payments', desc: 'Collect and reconcile payments.' },
   { to: '/special-days', icon: CalendarDays, title: 'Special Days', desc: 'Set holidays and one-off hours or closures.' },
@@ -111,8 +111,8 @@ const checklist = computed(() => [
     sub: siteLive.value ? 'Your site is live.' : 'Logo & colours — your web address is already reserved.',
     done: siteLive.value },
   { key: 'wallet', to: '/payment-setup', icon: Wallet,
-    label: 'Connect a payout method',
-    sub: walletReady.value ? 'Stripe connected for full online bookings.' : 'Optional — connect Stripe for full online venue payments.',
+    label: 'Add your payout bank account',
+    sub: walletReady.value ? 'Bank details saved for monthly payouts.' : 'Add bank details to receive your online earnings.',
     done: walletReady.value },
 ])
 const doneCount = computed(() => checklist.value.filter(s => s.done).length)

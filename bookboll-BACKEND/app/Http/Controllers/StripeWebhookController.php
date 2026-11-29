@@ -15,7 +15,7 @@ class StripeWebhookController extends Controller
 
     public function handle(Request $request)
     {
-        Log::info('Stripe payment webhook received', ['request' => $request->all()]);
+        Log::info('Stripe payment webhook received');
         $payload = $request->getContent();
         $sigHeader = $request->header('Stripe-Signature');
 
@@ -34,6 +34,8 @@ class StripeWebhookController extends Controller
 
             return response()->json(['error' => 'Webhook configuration error'], 500);
         }
+
+        if (config('preview.workspace') && $event->livemode) return response()->json(['error'=>'Live events are not accepted by the sandbox'],400);
 
         try {
             $this->stripeService->handleWebhookEvent($event);

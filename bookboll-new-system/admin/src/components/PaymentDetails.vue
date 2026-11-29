@@ -12,6 +12,7 @@ const props = defineProps({ payment:{type:Object,required:true}, startRefund:Boo
 const emit = defineEmits(['close','booking','changed'])
 const active = ref(props.payment), data = ref(null), loading = ref(false), error = ref('')
 const refundOpen = ref(false), refundPreview = ref(null), refundBusy = ref(false), refundError = ref(''), reason = ref('requested_by_customer')
+const requestedFor = ref('')
 const history = ref([])
 const reviewBusy = ref(false)
 const collection = ref(null), collectionBusy = ref(false), collectionError = ref(''), collectionMethod = ref('cash')
@@ -47,7 +48,7 @@ async function inspect(row) { history.value.push(active.value); await load(row) 
 async function back() { await load(history.value.pop()) }
 async function openRefund() {
   if (!mayRefund.value) return
-  refundOpen.value = true; refundError.value = ''; refundPreview.value = null
+  refundOpen.value = true; refundError.value = ''; refundPreview.value = null; requestedFor.value = ''
   if (data.value.refund_disabled_reason) return
   refundBusy.value = true
   try {
@@ -58,10 +59,10 @@ async function openRefund() {
   finally { refundBusy.value = false }
 }
 async function confirmRefund() {
-  if (!mayRefund.value || !refundPreview.value || refundBusy.value) return
+  if (!mayRefund.value || !refundPreview.value || refundBusy.value || !requestedFor.value) return
   refundBusy.value = true; refundError.value = ''
   try {
-    const response = await requestPaymentRefund(sourceId.value, {fingerprint:refundPreview.value.fingerprint, reason:reason.value})
+    const response = await requestPaymentRefund(sourceId.value, {fingerprint:refundPreview.value.fingerprint, reason:reason.value,requested_for:requestedFor.value})
     if (!response.success) throw new Error(response.message)
     await load(); emit('changed')
   } catch(e) { refundError.value = e.message; refundPreview.value = null }
@@ -126,10 +127,10 @@ onBeforeUnmount(() => { request++ })
           <template v-if="refundPreview"><strong class="pay-refund-amount">{{ money(refundPreview.amount,refundPreview.currency) }}</strong><p>This refunds the full online payment, including its platform fee and venue share. On-site balances stay unchanged. The booking is not canceled.</p>
             <details class="pay-refund-records"><summary>{{ refundPreview.payments.length }} connected payment records</summary><ul><li v-for="p in refundPreview.payments" :key="p.id">{{ p.payment_id || '#' + p.id }} <span>{{ p.booking_ref }}</span></li></ul></details>
             <p v-if="refundPreview.reverses_provider_transfer">The connected provider transfer will also be reversed.</p>
-            <label>Reason<select v-model="reason" :disabled="refundBusy || reviewBusy"><option value="requested_by_customer">Requested by customer</option><option value="duplicate">Duplicate payment</option><option value="fraudulent">Fraudulent payment</option></select></label>
+            <label>Refund initiated by<select v-model="requestedFor" :disabled="refundBusy" required><option disabled value="">Choose who initiated the refund</option><option value="bookboll">Bookboll</option><option value="provider">Provider</option></select></label><p v-if="requestedFor && refundPreview.wallet_fee_policy">{{requestedFor==='provider'?'The customer gets the full online amount back. The provider funds the refund and Bookboll keeps its fee, even if the wallet becomes negative.':'The customer gets the full online amount back. The provider earnings and Bookboll fee are reversed.'}}</p><p v-if="requestedFor==='provider' && refundPreview.wallet_fee_policy">Fee charged to the provider wallet: <strong>{{money(refundPreview.retained_wallet_fee,refundPreview.currency)}}</strong>.</p><p v-if="!refundPreview.wallet_fee_policy">This is a historical payment. Its original settlement and refund rules apply.</p><label>Reason<select v-model="reason" :disabled="refundBusy || reviewBusy"><option value="requested_by_customer">Requested by customer</option><option value="duplicate">Duplicate payment</option><option value="fraudulent">Fraudulent payment</option></select></label>
           </template>
           <p v-if="refundError" class="pay-notice pay-error" role="alert">{{ refundError }}</p>
-          <div class="pay-actions"><button class="btn" :disabled="refundBusy || reviewBusy" @click="refundOpen = false">{{ data.refund_disabled_reason ? 'Close' : 'Cancel' }}</button><button v-if="refundPreview" class="btn pay-refund-submit" :disabled="refundBusy || reviewBusy" @click="confirmRefund">{{ refundBusy ? 'Requesting refund…' : `Refund ${money(refundPreview.amount,refundPreview.currency)}` }}</button><button v-else-if="refundError" class="btn" :disabled="refundBusy || reviewBusy" @click="openRefund">Review again</button></div>
+          <div class="pay-actions"><button class="btn" :disabled="refundBusy || reviewBusy" @click="refundOpen = false">{{ data.refund_disabled_reason ? 'Close' : 'Cancel' }}</button><button v-if="refundPreview" class="btn pay-refund-submit" :disabled="refundBusy || reviewBusy || !requestedFor" @click="confirmRefund">{{ refundBusy ? 'Requesting refund…' : `Refund ${money(refundPreview.amount,refundPreview.currency)}` }}</button><button v-else-if="refundError" class="btn" :disabled="refundBusy || reviewBusy" @click="openRefund">Review again</button></div>
         </section>
         <p v-else-if="refundError" class="pay-notice pay-error" role="alert">{{ refundError }}</p>
 

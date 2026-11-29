@@ -13,6 +13,7 @@ final class BookingPromotion
 
     public static function fee(Listing $listing, float $gross, string $surface, string $method, int $count = 1): float
     {
+        if (in_array($method,['cash','cash_on_arrival'],true)) return 0;
         $currency = CommissionPolicy::currencyFor($listing);
         $fixed = CommissionPolicy::fixedDeposit($listing, $surface);
         if ($method === 'deposit_remaining_on_arrival' && $fixed > 0) {

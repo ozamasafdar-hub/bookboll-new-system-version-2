@@ -65,7 +65,7 @@ function refundPreviewForTest(): string {
     return test()->getJson('/api/admin/payments/'.test()->payment->id.'/refund-preview')->assertOk()->json('data.fingerprint');
 }
 function submitRefundForTest(string $fingerprint) {
-    return test()->postJson('/api/admin/payments/'.test()->payment->id.'/refund', ['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer']);
+    return test()->postJson('/api/admin/payments/'.test()->payment->id.'/refund', ['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll']);
 }
 
 it('loads related allocations independently of table filters and preserves original amount', function () {
@@ -102,7 +102,7 @@ it('rejects provider accounts and non-admin platform staff even with payment per
     foreach (['provider_admin','facility_admin','staff','platform_staff','country_admin'] as $role) {
         $actor = User::factory()->create(['status'=>User::ACTIVE]); $actor->assignRole($role);
         $this->actingAs($actor)->getJson('/api/admin/payments/'.$this->payment->id.'/refund-preview')->assertForbidden();
-        $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>str_repeat('a',64),'reason'=>'duplicate'])->assertForbidden();
+        $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>str_repeat('a',64),'reason'=>'duplicate','requested_for'=>'bookboll'])->assertForbidden();
         $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund-refresh')->assertForbidden();
     }
     expect($this->gateway->calls)->toBe(0);
@@ -261,7 +261,7 @@ it('blocks legacy provider wallet credits that cannot be tied to an exact receip
         'uuid'=>(string)\Illuminate\Support\Str::uuid(),'owner_user_id'=>$this->customer->id,'type'=>'booking_online','direction'=>'credit',
         'source_id'=>(string)$this->booking->id,'amount'=>100,'provider_share'=>80,'platform_fee'=>20,'currency'=>'QAR','status'=>'completed']));
     $this->getJson('/api/admin/payments/'.$this->payment->id.'/refund-preview')->assertStatus(409);
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>str_repeat('a',64),'reason'=>'duplicate'])->assertStatus(409);
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>str_repeat('a',64),'reason'=>'duplicate','requested_for'=>'bookboll'])->assertStatus(409);
     expect($this->gateway->calls)->toBe(0)->and(PaymentRefund::count())->toBe(0);
 });
 

@@ -47,6 +47,7 @@ class PaymentReleaseGate
     public function assertReady(string $scope = 'writes'): void
     {
         if ($this->isolatedTest()) return;
+        if ($scope === 'refunds' && WorkspaceStripeSandbox::enabled() && $this->workspace()) return;
         // Preview saves do not need production evidence. Validate the actual
         // isolated database every time; a flag alone cannot unlock live writes.
         if ($scope === 'writes' && $this->workspace()) return;

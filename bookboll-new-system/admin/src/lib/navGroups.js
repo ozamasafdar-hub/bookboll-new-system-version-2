@@ -48,14 +48,14 @@ export const NAV_GROUPS = [
     { path: '/subscriptions', label: 'Membership management', icon: UsersRound, desc: 'Offline enrolments, attendance & member records' },
   ]},
   { key: 'money', label: 'Payments', icon: Wallet,
-    blurb: 'Booking payments and your connected payout account.',
+    blurb: 'Booking payments, business earnings and bank payouts.',
     tips: [
-      'Connect Stripe only if you want full online venue booking payments. Membership subscribers are managed offline without a gateway.',
-      'Deposit + payment on arrival works without a Stripe account.',
+      'Full online payments go to your business wallet. Earnings become available 14 days after payment.',
+      'Add bank details for automatic month-end payout requests. Membership payments remain offline.',
     ],
     items: [
     { path: '/payments', label: 'Payments', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
-    { path: '/payment-setup', label: 'Payment setup', icon: Banknote, desc: 'Connect your business Stripe account' },
+    { path: '/payment-setup', label: 'Business wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
   ]},
   { key: 'website', label: 'My Website', icon: Globe2,
     blurb: 'Create, edit and publish your own booking website with your own branding — customers book you directly, no coding needed.',

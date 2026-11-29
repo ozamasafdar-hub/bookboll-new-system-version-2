@@ -216,3 +216,11 @@ it('rejects provider and platform staff access to venue fee review and writes', 
     $this->postJson($url.'/preview',[])->assertForbidden();
     $this->putJson($url,[])->assertForbidden();
 })->with(['admin','country_admin','platform_staff','provider_admin']);
+
+it('applies offline fee overrides to all or selected children only after review',function($level,$scope){
+ [$venue,$a,$b]=feeScopeSecondVenue($this);$a->forceFill(['offline_commission_rate'=>4])->save();$b->forceFill(['offline_commission_rate'=>5])->save();
+ $this->actingAs($this->superadmin);$url=$level==='business'?'/api/admin/businesses/'.$this->business->id.'/booking-fees':'/api/admin/venues/'.$venue->id.'/booking-fees';
+ $body=feeScopePayload($this,$url,['channels'=>['offline'],'offline'=>2,'scope'=>$scope,'listing_ids'=>$scope==='selected'?[$a->id]:[]]);
+ feeScopeCommit($this,$url,$body);expect(\App\Services\BusinessWalletLedger::offlineRate($a->fresh())['rate'])->toBe(2.0)->and(\App\Services\BusinessWalletLedger::offlineRate($b->fresh())['rate'])->toBe($scope==='all'?2.0:5.0);
+ expect((float)$a->fresh()->commission_rate)->toBe(22.0)->and((float)$a->fresh()->website_commission_rate)->toBe(8.0);
+})->with([['business','all'],['business','selected'],['venue','all'],['venue','selected']]);

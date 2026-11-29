@@ -11,6 +11,7 @@ class BookingObserver
 {
     public function created(Booking $booking): void
     {
+        app(\App\Services\BusinessWalletLedger::class)->offline($booking);
         $booking->loadMissing(['listing:id,name', 'venue:id,name', 'user:id,name']);
 
         AdminAlerts::toVenueOwner(

@@ -172,6 +172,11 @@ class StripeService
 
         if (in_array($type, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed'], true)) {
             app(PaymentRefundService::class)->webhook($event);
+            app(BusinessWalletProcessor::class)->webhook($event);
+            return;
+        }
+        if (str_starts_with($type,'charge.dispute.')) {
+            app(BusinessWalletProcessor::class)->webhook($event);
             return;
         }
 
@@ -438,6 +443,7 @@ class StripeService
             ];
         }
 
+        $paidAt = is_object($intent->latest_charge) && ($intent->latest_charge->created ?? null) ? \Carbon\Carbon::createFromTimestampUTC($intent->latest_charge->created) : now();
         $receiptUrl = $this->receiptUrlForCharge($intent->latest_charge, $chargeId);
 
         $userId = $session->metadata['user_id'] ?? null;
@@ -481,7 +487,7 @@ class StripeService
                 $chargeId,
                 $paymentIntentId,
                 $hostedGameUuid,
-                $intent
+                $intent, $paidAt
             ) {
                 $settled   = [];
                 $unsettled = [];
@@ -542,7 +548,7 @@ class StripeService
                     app(CustomerGameService::class)->settleHostCheckout(
                         (string) ($hostedGameUuid ?? ''),
                         $chargeId,
-                        $paymentIntentId
+                        $paymentIntentId, $paidAt
                     );
                 } else {
                     [$settled, $unsettled] = $this->settleBookingsForCharge(
@@ -550,7 +556,7 @@ class StripeService
                         (int) $userId,
                         $paymentType,
                         $chargeId,
-                        $paymentIntentId
+                        $paymentIntentId, $paidAt
                     );
                 }
 
@@ -884,7 +890,7 @@ class StripeService
         int $userId,
         string $paymentType,
         string $chargeId,
-        string $paymentIntentId
+        string $paymentIntentId, ?\Carbon\CarbonInterface $paidAt = null
     ): array {
         $settled   = [];
         $unsettled = [];
@@ -911,7 +917,7 @@ class StripeService
                 $userId,
                 $paymentType,
                 $chargeId,
-                $paymentIntentId
+                $paymentIntentId, $paidAt
             );
 
             $settled[] = (int) $bookingId;
@@ -927,7 +933,7 @@ class StripeService
         int $userId,
         string $paymentType,
         string $chargeId,
-        string $paymentIntentId
+        string $paymentIntentId, ?\Carbon\CarbonInterface $paidAt = null
     ): void {
         $booking = Booking::whereKey($bookingId)->lockForUpdate()->first();
         if (! $booking) {
@@ -959,7 +965,8 @@ class StripeService
                     'payment_intent_id' => $paymentIntentId,
                     'status'            => PaymentStatus::PAID,
                     'method'            => PaymentMethod::ONLINE,
-                    'date'              => now()->format('Y-m-d'),
+                    'date'              => ($paidAt ?? now())->format('Y-m-d'),
+                    'paid_at'           => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now(),
                 ]);
 
                 $booking->update([
@@ -1010,7 +1017,8 @@ class StripeService
                 'payment_intent_id' => $paymentIntentId,
                 'status'            => PaymentStatus::PAID,
                 'method'            => PaymentMethod::ONLINE,
-                'date'              => now()->format('Y-m-d'),
+                'date'              => ($paidAt ?? now())->format('Y-m-d'),
+                    'paid_at'           => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now(),
             ]);
 
             $booking->history()->create([
@@ -1092,6 +1100,10 @@ class StripeService
         // Destination charges already deliver this share to the provider's
         // Stripe balance. Never create a second withdrawable wallet credit.
         if (!empty($booking->financial_context['connect_destination'])) return;
+        if (BusinessWalletLedger::uses($booking)) {
+            app(BusinessWalletLedger::class)->online($booking, $receiptIds, $depositAlreadyPaid);
+            return;
+        }
         try {
             $venue = $booking->venue;
             if (($booking->financial_context['operator'] ?? $venue?->operator_type) === 'bookboll') return;

@@ -1,0 +1,373 @@
+<?php
+
+use App\Models\Booking;
+use App\Models\Business;
+use App\Models\BusinessMembership;
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletEntry;
+use App\Models\Listing;
+use App\Models\Payment;
+use App\Models\PaymentRefund;
+use App\Models\User;
+use App\Models\Venue;
+use App\Models\WalletTransaction;
+use App\Services\BusinessWalletLedger;
+use App\Services\BusinessWalletProcessor;
+use App\Services\CustomerGameService;
+use App\Services\ProviderStripeService;
+use App\Services\StripeRefundGateway;
+use App\Services\StripeService;
+use App\Support\PaymentReportRules;
+use App\Support\PaymentReportTotals;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Nnjeim\World\Models\Country;
+use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+uses(RefreshDatabase::class);
+beforeEach(function () {
+    config(['business_wallet.enabled' => true, 'preview.workspace' => false, 'preview.enabled' => false]);
+    foreach (['provider_admin', 'super_admin', 'manager', 'customer'] as $role) {
+        Role::findOrCreate($role, 'web');
+    }
+    $this->owner = User::factory()->create(['status' => 'active']);
+    $this->owner->assignRole('provider_admin');
+    $this->business = Business::create(['name' => 'QA wallet', 'username' => 'qa-'.uniqid(), 'owner_id' => $this->owner->id, 'status' => 'active']);
+    $this->venue = Venue::forceCreate(['name' => 'QA venue', 'status' => 'active', 'business_id' => $this->business->id, 'owner_user_id' => $this->owner->id, 'operator_type' => 'provider', 'currency_override' => 'QAR']);
+    $this->listing = Listing::create(['name' => 'QA listing', 'venue_id' => $this->venue->id, 'status' => 'active', 'base_price' => 100, 'capacity' => 10, 'slot_duration' => 60, 'payment_options' => []]);
+    $this->ledger = app(BusinessWalletLedger::class);
+});
+function walletBooking($t, array $attributes = [])
+{
+    return Booking::create($attributes + ['user_id' => $t->owner->id, 'venue_id' => $t->venue->id, 'listing_id' => $t->listing->id,
+        'date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'subtotal' => 100, 'total_price' => 100, 'currency' => 'QAR', 'status' => 'pending',
+        'origin' => 'bookboll_web', 'commission_channel' => 'marketplace', 'commission_effective_pct' => 10, 'commission_fee_minor' => 1000, 'commission_currency' => 'QAR', 'payment_method' => 'online_payment']);
+}
+function walletReceipt($b, $amount = 100, $type = 'full')
+{
+    return Payment::create(['booking_id' => $b->id, 'user_id' => $b->user_id, 'amount' => $amount, 'currency' => 'QAR', 'type' => $type, 'method' => 'online', 'status' => 'paid', 'paid_at' => now(), 'date' => now(), 'charge_id' => 'ch_qa_'.$b->id, 'payment_id' => 'QA-'.$b->id.'-'.$type]);
+}
+function walletRefund($b, $p, $requested = 'bookboll')
+{
+    return PaymentRefund::create(['source_payment_id' => $p->id, 'requested_by' => $b->user_id, 'charge_id' => $p->charge_id, 'idempotency_key' => uniqid(), 'amount_minor' => (int) round($p->amount * 100), 'currency' => 'QAR', 'status' => 'pending', 'requested_for' => $requested, 'reason' => 'requested_by_customer', 'payment_ids' => [$p->id], 'before' => []]);
+}
+it('credits each receipt once and matures at exactly fourteen days', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-10 09:30:00', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::firstOrFail();
+    expect($w->entries()->count())->toBe(2)->and($this->ledger->balances($w)['on_hold_minor'])->toBe(9000)->and($this->ledger->balances($w)['available_minor'])->toBe(0);
+    $this->travelTo(CarbonImmutable::parse('2026-11-24 09:29:59', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(0);
+    $this->travelTo(CarbonImmutable::parse('2026-11-24 09:30:00', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(9000);
+    expect(app(ProviderStripeService::class)->checkoutData([$b->id], 'full', 100))->toBe([]);
+});
+it('leaves legacy receipts outside the new wallet', function () {
+    config(['business_wallet.enabled' => false]);
+    $b = walletBooking($this);
+    config(['business_wallet.enabled' => true]);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    expect(BusinessWallet::count())->toBe(0);
+});
+it('keeps offline fees after cancellations and price edits and allows negative balances', function () {
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    $b = walletBooking($this, ['origin' => 'manual_admin']);
+    $w = BusinessWallet::firstOrFail();
+    expect($this->ledger->balances($w)['available_minor'])->toBe(-300);
+    $b->update(['total_price' => 20, 'status' => 'cancelled']);
+    $this->ledger->offline($b->fresh());
+    expect($this->ledger->balances($w)['available_minor'])->toBe(-300)->and(Payment::where('source_type', 'wallet_fee')->count())->toBe(1);
+    $charge = Payment::where('source_type', 'wallet_fee')->first();
+    $rows = PaymentReportRules::rows([$charge->toArray()]);
+    $totals = new PaymentReportTotals;
+    $totals->add($rows[0]);
+    expect($totals->result()[0]['platform_fees'])->toBe(3.0)->and($totals->result()[0]['total_sales'])->toBe(0.0);
+});
+it('requires acceptance and honors explicit offline fee exemptions', function () {
+    $this->actingAs($this->owner);
+    expect(fn () => walletBooking($this, ['origin' => 'manual_admin']))->toThrow(ValidationException::class);
+    $this->business->forceFill(['offline_commission_rate' => 0])->save();
+    $b = walletBooking($this, ['origin' => 'manual_admin']);
+    expect($b->financial_context['offline_fee_minor'])->toBe(0);
+});
+it('does not assess an offline fee on customer cash or Bookboll staff bookings', function () {
+    $this->actingAs($this->owner);
+    $b = walletBooking($this, ['payment_method' => 'cash_on_arrival']);
+    expect($b->financial_context)->not->toHaveKey('offline_fee_assessed');
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin);
+    walletBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWallet::count())->toBe(0);
+});
+it('reverses refunds with the right fee treatment', function ($by, $expected) {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $refund = walletRefund($b, $p, $by);
+    $this->ledger->refund($refund, 'pending');
+    $this->ledger->refund($refund, 'succeeded');
+    $this->ledger->refund($refund, 'succeeded');
+    $w = BusinessWallet::firstOrFail();
+    expect($this->ledger->balances($w)['balance_minor'])->toBe($expected)->and($this->ledger->balances($w)['on_hold_minor'])->toBe(0);
+})->with([['bookboll', 0], ['provider', -1000]]);
+it('restores a failed refund once and refunds deposits without an earning credit', function () {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $refund = walletRefund($b, $p, 'provider');
+    $this->ledger->refund($refund, 'pending');
+    $this->ledger->refund($refund, 'failed');
+    $this->ledger->refund($refund, 'failed');
+    $w = BusinessWallet::firstOrFail();
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(9000);
+    $b2 = walletBooking($this);
+    $deposit = walletReceipt($b2, 10, 'deposit');
+    $this->ledger->refund(walletRefund($b2, $deposit, 'provider'), 'succeeded');
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(8000);
+});
+it('requests only matured month-end funds and preserves the bank snapshot', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-10 12:00:00', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'QA', 'bank_name' => 'QA bank', 'holder' => 'QA', 'iban' => 'QA58DOHB00001234567890ABCDEFG']]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-25 12:00:00', 'UTC'));
+    $b2 = walletBooking($this);
+    $p2 = walletReceipt($b2);
+    $this->ledger->online($b2, [$p2->id]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 01:00:00', 'UTC'));
+    $request = $this->ledger->requestMonthEnd($w);
+    expect($request->amount_minor)->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull()->and($this->ledger->balances($w)['on_hold_minor'])->toBe(9000);
+    $w->update(['bank_details' => ['country' => 'US', 'account' => 'new-account']]);
+    expect($request->fresh()->bank_snapshot['country'])->toBe('QA');
+    $this->ledger->markPaid($request, $this->owner->id, 'QA transfer reference', null);
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(9000)->and($this->ledger->balances($w)['awaiting_payout_minor'])->toBe(0);
+    expect(fn () => $this->ledger->markPaid($request, $this->owner->id, 'duplicate', null))->toThrow(HttpException::class);
+});
+it('prevents a payout after a refund reduces reserved funds', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-10', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'QA', 'account' => '123456']]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01', 'UTC'));
+    $payout = $this->ledger->requestMonthEnd($w);
+    $this->ledger->refund(walletRefund($b, $p), 'pending');
+    expect(fn () => $this->ledger->markPaid($payout, $this->owner->id, 'invalid', null))->toThrow(HttpException::class);
+});
+it('isolates currencies and denies other businesses and platform bank edits', function () {
+    $w = $this->ledger->wallet($this->business->id, 'QAR');
+    $usd = $this->ledger->wallet($this->business->id, 'USD');
+    expect($w->id)->not->toBe($usd->id);
+    $other = User::factory()->create(['status' => 'active']);
+    $other->assignRole('provider_admin');
+    $this->actingAs($other)->getJson('/api/admin/business-wallets/'.$w->id.'/entries')->assertForbidden();
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin)->putJson('/api/admin/business-wallets/'.$w->id.'/bank', [])->assertForbidden();
+});
+
+it('reports wallet fees without inflating customer sales in payments and analytics', function () {
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    $b = walletBooking($this, ['origin' => 'manual_admin']);
+    $report = $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data');
+    $analytics = $this->getJson('/api/admin/payments/analytics')->assertOk()->json('data');
+    expect($report['summary'])->toBe($analytics['summary']);
+    $q = collect($report['summary'])->firstWhere('currency', 'QAR');
+    expect($q['total_sales'])->toEqual(0)->and($q['platform_fees'])->toEqual(3)->and($q['provider_received'])->toEqual(-3);
+    $row = $report['payments']['data'][0];
+    expect($row['wallet_charge'])->toBeTrue()->and($row['venue_id'])->toBe((string) $this->venue->id)->and($row['booking_ref'])->toBe($b->booking_id);
+});
+
+it('validates staff booking acceptance at the API and assesses the fee once', function () {
+    $this->actingAs($this->owner)->withHeaders(['from' => 'admin-web']);
+    $body = ['listing_id' => $this->listing->id, 'location_id' => $this->venue->id, 'customer_id' => $this->owner->id, 'booking_date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'players' => 1, 'total' => 100, 'payment_method' => 'payment_skipped'];
+    $this->postJson('/api/admin/bookings/dashboard', $body)->assertUnprocessable()->assertJsonValidationErrors('offline_fee_accepted');
+    expect(Booking::count())->toBe(0);
+    $this->postJson('/api/admin/bookings/dashboard', $body + ['offline_fee_accepted' => true])->assertCreated();
+    expect(BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toEqual(-300);
+});
+
+it('stores encrypted bank details for owners only and logs only masked details', function () {
+    Country::create(['name' => 'United States', 'iso2' => 'US', 'iso3' => 'USA', 'phone_code' => '1', 'region' => 'Americas', 'subregion' => 'Northern America', 'status' => 1]);
+    $w = $this->ledger->wallet($this->business->id, 'QAR');
+    $bank = ['country' => 'US', 'bank_name' => 'QA bank', 'holder' => 'QA Business', 'account' => '123456789', 'routing' => '021000021'];
+    $this->actingAs($this->owner)->putJson('/api/admin/business-wallets/'.$w->id.'/bank', ['bank' => $bank, 'confirmed' => true, 'auto_payout' => true])->assertOk();
+    expect($w->fresh()->bank_details['account'])->toBe('123456789')->and(DB::table('business_wallets')->value('bank_details'))->not->toContain('123456789');
+    $payload = $this->getJson('/api/admin/business-wallets')->assertOk()->getContent();
+    expect($payload)->not->toContain('123456789')->not->toContain('021000021');
+    $co = User::factory()->create(['status' => 'active']);
+    $co->assignRole('provider_admin');
+    BusinessMembership::create(['business_id' => $this->business->id, 'user_id' => $co->id, 'role' => 'owner', 'scope' => 'all', 'status' => 'active']);
+    $this->actingAs($co)->putJson('/api/admin/business-wallets/'.$w->id.'/bank', ['bank' => $bank, 'confirmed' => true, 'auto_payout' => false])->assertOk();
+    $bad = $bank;
+    $bad['routing'] = '000000000';
+    $this->putJson('/api/admin/business-wallets/'.$w->id.'/bank', ['bank' => $bad, 'confirmed' => true, 'auto_payout' => true])->assertUnprocessable();
+    expect($w->fresh()->auto_payout)->toBeFalse();
+});
+
+it('reconciles partial external refunds and chargeback recoveries without duplicate losses or processor costs', function () {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::first();
+    $processor = app(BusinessWalletProcessor::class);
+    $charge = ['id' => $p->charge_id, 'amount' => 10000, 'currency' => 'qar', 'amount_refunded' => 2000];
+    $processor->reconcile($charge);
+    $processor->reconcile($charge);
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(7200);
+    $dispute = ['id' => 'dp_qa', 'amount' => 3000, 'status' => 'under_review'];
+    $processor->reconcile($charge, $dispute);
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(4500);
+    $dispute['status'] = 'won';
+    $processor->reconcile($charge, $dispute);
+    $processor->reconcile($charge, $dispute);
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(7200);
+    $this->actingAs($this->owner);
+    $report = $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data');
+    $q = collect($report['summary'])->firstWhere('currency', 'QAR');
+    expect($q['total_sales'])->toEqual(80)->and($q['platform_fees'])->toEqual(8)->and($q['provider_received'])->toEqual(72)->and($q['refunded'])->toEqual(20);
+    expect($p->fresh()->amount)->toEqual(100);
+});
+
+it('applies a processor reversal that arrived before the delayed payment credit', function () {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $processor = app(BusinessWalletProcessor::class);
+    $processor->reconcile(['id' => $p->charge_id, 'amount' => 10000, 'currency' => 'qar', 'amount_refunded' => 5000]);
+    $this->ledger->online($b, [$p->id]);
+    expect($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(4500);
+});
+
+class WalletRefundGatewayFixture extends StripeRefundGateway
+{
+    public array $chargeData = [];
+
+    public int $calls = 0;
+
+    public function charge(?string $chargeId, ?string $intentId, ?string $account = null): array
+    {
+        return $this->chargeData;
+    }
+
+    public function create(array $charge, string $reason, string $key, ?string $account): array
+    {
+        $this->calls++;
+
+        return ['id' => 're_wallet_'.$this->calls, 'charge' => $charge['id'], 'amount' => $charge['amount'], 'currency' => $charge['currency'], 'status' => 'succeeded', 'metadata' => ['bookboll_refund_key' => $key], 'created' => time()];
+    }
+}
+it('executes reviewed refunds through the API with the requested wallet fee policy', function ($type, $by) {
+    $b = walletBooking($this);
+    $p = walletReceipt($b, $type === 'deposit' ? 10 : 100, $type);
+    if ($type === 'full') {
+        $this->ledger->online($b, [$p->id]);
+    }
+    $gateway = new WalletRefundGatewayFixture;
+    $gateway->chargeData = ['id' => $p->charge_id, 'paid' => true, 'captured' => true, 'disputed' => false, 'currency' => 'qar', 'amount' => $type === 'deposit' ? 1000 : 10000, 'amount_refunded' => 0, 'refunds' => ['data' => []]];
+    app()->instance(StripeRefundGateway::class, $gateway);
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin);
+    $url = '/api/admin/payments/'.$p->id;
+    $preview = $this->getJson($url.'/refund-preview')->assertOk()->json('data');
+    expect($preview['wallet_fee_policy'])->toBeTrue()->and($preview['retained_wallet_fee'])->toEqual(10);
+    $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk()->assertJsonPath('data.requested_for', $by)->assertJsonPath('data.status', 'succeeded');
+    expect($this->ledger->balances(BusinessWallet::firstOrFail())['balance_minor'])->toBe($by === 'provider' ? -1000 : 0)->and($gateway->calls)->toBe(1);
+    $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk();
+    expect($gateway->calls)->toBe(1);
+    $q = collect($this->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency', 'QAR');
+    expect($q['platform_fees'])->toEqual($by === 'provider' ? 10 : 0)->and($q['provider_received'])->toEqual($by === 'provider' ? -10 : 0);
+})->with([['full', 'provider'], ['full', 'bookboll'], ['deposit', 'provider'], ['deposit', 'bookboll']]);
+
+it('protects payout review, private receipts and duplicate submissions', function () {
+    Storage::fake('local');
+    $this->travelTo(CarbonImmutable::parse('2026-11-10', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'US', 'account' => '123456789', 'holder' => 'QA owner']]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 03:00', 'UTC'));
+    $payout = $this->ledger->requestMonthEnd($w);
+    $url = '/api/admin/business-payouts/'.$payout->id;
+    $this->actingAs($this->owner)->getJson($url)->assertForbidden();
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin);
+    $review = $this->getJson($url)->assertOk()->json('data');
+    $w->update(['bank_details' => ['country' => 'US', 'account' => '999999999']]);
+    expect($review['bank']['account'])->toBe('123456789');
+    $this->postJson($url.'/paid', ['fingerprint' => str_repeat('0', 64), 'confirmed' => true])->assertConflict();
+    $this->post($url.'/paid', ['fingerprint' => $review['fingerprint'], 'confirmed' => '1', 'notes' => 'QA manual transfer confirmed', 'receipt' => UploadedFile::fake()->create('transfer.pdf', 10, 'application/pdf')], ['Accept' => 'application/json'])->assertOk();
+    $this->actingAs($this->owner)->get($url.'/receipt')->assertOk();
+    expect($this->ledger->balances($w)['available_minor'])->toBe(0);
+    $other = User::factory()->create(['status' => 'active']);
+    $other->assignRole('provider_admin');
+    $this->actingAs($other)->get($url.'/receipt')->assertForbidden();
+    $this->actingAs($admin)->postJson($url.'/paid', ['fingerprint' => $review['fingerprint'], 'confirmed' => true])->assertConflict();
+});
+
+it('uses Stripe payment time for the hold even if fulfilment is delayed', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-20 12:00:00', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $p->update(['status' => 'pending', 'paid_at' => null]);
+    $service = app(StripeService::class);
+    $method = new ReflectionMethod($service, 'settleBookingsForCharge');
+    $paid = CarbonImmutable::parse('2026-11-10 09:00:00', 'UTC');
+    $method->invoke($service, [$b->id], $this->owner->id, 'full', $p->charge_id, 'pi_qa_delayed', $paid);
+    $credit = BusinessWalletEntry::where('type', 'online_payment')->firstOrFail();
+    expect($credit->available_at->utc()->format('Y-m-d H:i:s'))->toBe('2026-11-24 09:00:00');
+});
+it('verifies signed Stripe reversal webhooks and reconciles current processor state on replay', function () {
+    config(['services.stripe.webhook_secret' => 'whsec_local_wallet_only']);
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $gateway = new WalletRefundGatewayFixture;
+    $gateway->chargeData = ['id' => $p->charge_id, 'amount' => 10000, 'currency' => 'qar', 'amount_refunded' => 2000, 'refunds' => ['data' => []]];
+    app()->instance(StripeRefundGateway::class, $gateway);
+    $body = json_encode(['id' => 'evt_wallet_partial', 'object' => 'event', 'type' => 'charge.refunded', 'livemode' => false, 'data' => ['object' => ['id' => $p->charge_id, 'object' => 'charge', 'amount_refunded' => 1000]]]);
+    $time = time();
+    $signature = 't='.$time.',v1='.hash_hmac('sha256', $time.'.'.$body, 'whsec_local_wallet_only');
+    $this->call('POST', '/stripe/bookboll-webhook', [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_STRIPE_SIGNATURE' => 't='.$time.',v1=invalid'], $body)->assertStatus(400);
+    for ($i = 0; $i < 2; $i++) {
+        $this->call('POST', '/stripe/bookboll-webhook', [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_STRIPE_SIGNATURE' => $signature], $body)->assertOk();
+    }
+    expect($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(7200)->and(BusinessWalletEntry::where('type', 'processor_reversal')->count())->toBe(1);
+});
+it('credits hosted court payments to the shared business wallet', function () {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $p->update(['status' => 'pending']);
+    $service = app(CustomerGameService::class);
+    $method = new ReflectionMethod($service, 'settleHostBooking');
+    $method->invoke($service, $b, $p->charge_id, 'pi_qa_host');
+    expect($this->ledger->balances(BusinessWallet::firstOrFail())['balance_minor'])->toBe(9000)->and(WalletTransaction::count())->toBe(0);
+});
+
+it('excludes funds that mature after the local month-end cutoff',function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-17 01:00:00','Asia/Qatar'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b,[$p->id]);
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'QA', 'account' => 'QA only']]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 02:00:00','Asia/Qatar'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull();
+});

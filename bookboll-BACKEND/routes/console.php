@@ -33,6 +33,15 @@ Schedule::command('games:discard-unpaid --apply')->everyMinute()->withoutOverlap
 // and no withdrawal can ever be requested against the money.
 Schedule::command('wallet:release-holds --apply')->dailyAt('02:00');
 
+Artisan::command('business-wallets:month-end', function () {
+    if (!\App\Services\BusinessWalletLedger::enabled()) return;
+    $ledger=app(\App\Services\BusinessWalletLedger::class);
+    \App\Models\BusinessWallet::where('auto_payout',true)->whereNotNull('bank_details')->chunkById(200,function($wallets)use($ledger){
+        foreach($wallets as $wallet) $ledger->requestMonthEnd($wallet);
+    });
+})->purpose('Create month-end requests from matured business earnings; never transfers money');
+Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
+
 Schedule::command('backup:run --only-db')->daily()->at('01:30');
 
 // Stripe's hosted invoice/receipt link for payments it collected. Membership

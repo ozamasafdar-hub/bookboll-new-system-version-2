@@ -136,7 +136,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     if ($level !== 'global') MarketSetting::updateOrCreate(['scope'=>'country','scope_id'=>$this->country->id],['values'=>['facility'=>18.5,'site'=>8.25]]);
     if (in_array($level, ['city','zero'])) MarketSetting::updateOrCreate(['scope'=>'city','scope_id'=>$this->city->id],['values'=>$level==='zero'?['facility'=>0,'site'=>0]:['facility'=>12.75,'site'=>6.5]]);
     app(MarketSettings::class)->clear();
-    $rate = ['global'=>['marketplace'=>15,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][in_array($level,['business','venue','venue-zero','listing','fixed','listing-zero'])?'country':$level][$surface];
+    $rate = ['global'=>['marketplace'=>10,'site'=>10],'country'=>['marketplace'=>18.5,'site'=>8.25],'city'=>['marketplace'=>12.75,'site'=>6.5],'zero'=>['marketplace'=>0,'site'=>0]][in_array($level,['business','venue','venue-zero','listing','fixed','listing-zero'])?'country':$level][$surface];
     if (in_array($level, ['business','venue','venue-zero','listing','fixed','listing-zero'])) {
         $this->business->forceFill(['marketplace_commission_rate'=>23,'website_commission_rate'=>9.5])->save();
         $rate=$operator==='provider'?($surface==='site'?9.5:23):($surface==='site'?8.25:18.5);
@@ -218,8 +218,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
             ->and($conversion['num_items'])->toBe(2)
             ->and($conversion['content_ids'])->toBe([(string)$this->listing->id]);
         if (!$deposit && $operator === 'provider') {
-            expect($checkout['payment_intent_data']['application_fee_amount'])->toBe((int)round($fee*100))
-                ->and($checkout['payment_intent_data']['transfer_data']['destination'])->toBe('acct_fee_flow');
+            expect($checkout)->not->toHaveKey('payment_intent_data');
         } else expect($checkout)->not->toHaveKey('payment_intent_data');
         $result = app(StripeService::class)->fulfillPaidCheckoutSession('cs_test_fee_flow', $this->stripeTransport->paidSession());
         expect($result['processed'])->toBeTrue($result['error'] ?? '')
@@ -245,7 +244,11 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         $this->actingAs($this->customer);
         foreach (Payment::where('status','paid')->get() as $p) expect($p->charge_id)->toBe('ch_fee_flow');
     }
-    expect(ProviderWallet::count())->toBe(0); // Direct split must not also credit a wallet.
+    expect(ProviderWallet::count())->toBe(0); // New bookings never credit the legacy wallet.
+    if (!$deposit && $operator === 'provider') {
+        $w=\App\Models\BusinessWallet::where('business_id',$this->business->id)->sole();
+        expect(app(\App\Services\BusinessWalletLedger::class)->balances($w)['on_hold_minor'])->toBe((int)round($share*100));
+    }
     foreach ($bookings as $b) {
         expect($b->fresh()->status)->toBe('confirmed')
             ->and($b->fresh()->payment_status)->toBe($deposit?'deposit_paid':'fully_paid')
