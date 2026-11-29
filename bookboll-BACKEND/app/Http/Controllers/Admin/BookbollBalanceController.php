@@ -38,6 +38,13 @@ class BookbollBalanceController extends Controller
         ]);
     }
 
+    public function sandboxRecipients(Request $r, WiseTreasuryGateway $wise)
+    {
+        $this->authorizeActor($r);
+        $d=$r->validate(['seek'=>'nullable|integer|min:1']);
+        return sendSuccess('Sandbox recipient setup', $wise->sandboxRecipients(isset($d['seek']) ? (int)$d['seek'] : null));
+    }
+
     public function earnings(Request $r, BookbollEarnings $service)
     {
         $this->authorizeActor($r); $d = $this->filters($r);

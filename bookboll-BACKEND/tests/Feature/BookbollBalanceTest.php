@@ -33,11 +33,29 @@ function treasuryTransfer(int $amount=10000): BookbollTreasuryTransfer {
 }
 function submitTreasury($t) { $s=app(BookbollTreasury::class); return $s->submit($t,$s->fingerprint($t)); }
 
+it('discovers only masked external AUD sandbox recipients before configuration is complete', function () {
+    config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1,'bookboll_balance.sandbox_recipient_id'=>null]);
+    $bank=['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Business'],'details'=>['accountNumber'=>'12345678'],'email'=>'private@example.test'];
+    Http::fake(['https://api.wise-sandbox.com/2026Q4/accounts?*'=>Http::response(['content'=>[$bank,array_replace($bank,['profileId'=>2]),array_replace($bank,['isInternal'=>true])],'seekPositionForNext'=>4])]);
+    $response=$this->getJson('/api/admin/bookboll-balance/sandbox-recipients?seek=2')->assertOk()
+        ->assertJsonCount(1,'data.recipients')->assertJsonPath('data.recipients.0.last4','5678')->assertJsonPath('data.next',4);
+    foreach (['sandbox-secret','12345678','private@example.test'] as $secret) expect($response->getContent())->not->toContain($secret);
+    Http::assertSent(fn($r)=>$r->method()==='GET' && str_contains($r->url(),'profileId=1') && str_contains($r->url(),'seekPosition=2'));
+    expect(BookbollTreasuryTransfer::count())->toBe(0);
+});
+
+it('disables sandbox recipient discovery outside preview and rejects invalid pagination', function () {
+    $this->getJson('/api/admin/bookboll-balance/sandbox-recipients?seek=-1')->assertUnprocessable();
+    config(['preview.workspace'=>false]);
+    $this->getJson('/api/admin/bookboll-balance/sandbox-recipients')->assertStatus(423);
+    Http::assertNothingSent();
+});
+
 it('restricts all company balance operations to superadmins regardless of permission overrides', function ($role) {
     $u=User::factory()->create(['status'=>'active']); $u->assignRole($role);
     $t=treasuryTransfer();
     $this->actingAs($u);
-    foreach (['','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
+    foreach (['','/sandbox-recipients','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
     foreach (['/simulation','/sandbox','/quotes','/send-live','/transfers/'.$t->id.'/submit','/transfers/'.$t->id.'/simulate','/transfers/'.$t->id.'/refresh'] as $path) $this->postJson('/api/admin/bookboll-balance'.$path,[])->assertForbidden();
 })->with(['provider_admin','platform_staff','customer']);
 

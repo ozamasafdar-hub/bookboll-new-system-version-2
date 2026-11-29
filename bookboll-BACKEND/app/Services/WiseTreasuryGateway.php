@@ -17,9 +17,9 @@ class WiseTreasuryGateway
             && (int) config('bookboll_balance.sandbox_balance_id') > 0 && (int) config('bookboll_balance.sandbox_recipient_id') > 0;
     }
 
-    private function request(string $method, string $path, array $body = [], bool $pdf = false)
+    private function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false)
     {
-        abort_unless($this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
+        abort_unless($setup ? (config('preview.workspace') && config('bookboll_balance.sandbox_token') && (int)config('bookboll_balance.sandbox_profile_id') > 0) : $this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
         try {
             $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
                 ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
@@ -31,6 +31,22 @@ class WiseTreasuryGateway
         if ($pdf) return $r->body();
         abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
         return $r->json();
+    }
+
+    /** Read-only setup evidence; never expose the token, full bank number or contact details. */
+    public function sandboxRecipients(?int $seek = null): array
+    {
+        abort_unless(config('preview.workspace'), 423, 'Sandbox setup is available only in the preview workspace.');
+        $query = ['profileId'=>(int)config('bookboll_balance.sandbox_profile_id'),'currency'=>'AUD','size'=>20];
+        if ($seek !== null) $query['seekPosition'] = $seek;
+        $r = $this->request('GET','accounts?'.http_build_query($query),setup:true);
+        abort_unless(is_array($r['content'] ?? null),502,'Wise did not return a recipient list.');
+        return ['profile_id'=>$query['profileId'], 'recipients'=>collect($r['content'])->filter(fn($a)=>
+            ($a['profileId'] ?? null) === $query['profileId'] && ($a['currency'] ?? '') === 'AUD'
+            && ($a['active'] ?? false) && !($a['isInternal'] ?? true))->map(fn($a)=>[
+                'id'=>$a['id'],'holder'=>data_get($a,'name.fullName'), 'currency'=>'AUD',
+                'last4'=>substr((string)data_get($a,'details.accountNumber',''),-4),
+            ])->values()->all(), 'next'=>$r['seekPositionForNext'] ?? null];
     }
 
     public function quote(int $targetMinor): array
