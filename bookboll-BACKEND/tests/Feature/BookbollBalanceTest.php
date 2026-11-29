@@ -196,7 +196,7 @@ function treasuryWiseFixtures(bool $failedFunding=false, bool $badQuote=false, a
     Http::fake($overrides + [
         '*/profiles/1/balances/2'=>Http::response(['id'=>2,'currency'=>'AUD','amount'=>['currency'=>'AUD','value'=>1000]]),
         '*/accounts/3'=>Http::response(['id'=>3,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Company'],'details'=>['accountNumber'=>'12345678'],'hash'=>'hash1']),
-        '*/profiles/1/quotes'=>Http::response(['id'=>'quote-1','sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,'payOut'=>'BANK_TRANSFER','expirationTime'=>now()->addMinutes(30)->toIso8601String(),'paymentOptions'=>$badQuote ? [] : [['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,'sourceAmount'=>101.5,'targetAmount'=>100,'price'=>['total'=>['value'=>['amount'=>1.5,'currency'=>'AUD']]]]]]),
+        '*/profiles/1/quotes'=>Http::response(['id'=>'quote-1','sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,'payOut'=>'BANK_TRANSFER','expirationTime'=>now()->addMinutes(30)->utc()->toIso8601String(),'paymentOptions'=>$badQuote ? [] : [['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,'sourceAmount'=>101.5,'targetAmount'=>100,'price'=>['total'=>['value'=>['amount'=>1.5,'currency'=>'AUD']]]]]]),
         '*/transfers'=>Http::response(['id'=>765,'targetAccount'=>3]),
         '*/profiles/1/transfers/765/payments'=>Http::response(['status'=>'COMPLETED'],$failedFunding ? 503 : 200),
         '*/transfers/765'=>Http::response(['id'=>765,'status'=>'outgoing_payment_sent']),
@@ -210,6 +210,8 @@ it('uses only Wise sandbox quotes, stored bank snapshots, idempotent funding and
     expect($a->bank['last4'])->toBe('5678')->and($a->entries()->count())->toBe(1);
     $t=$this->treasury->quote($a,10000,$this->actor->id,'QA sandbox');
     expect($t->fee_minor)->toBe(150)->and($t->debit_minor)->toBe(10150);
+    $t=$t->fresh();
+    expect($t->expires_at->isFuture())->toBeTrue()->and((int)round(now()->diffInMinutes($t->expires_at)))->toBe(30);
     $t=submitTreasury($t);submitTreasury($t);
     $t=$this->treasury->refresh($t);
     expect($t->status)->toBe('sent')->and(app(WiseTreasuryGateway::class)->receipt($t))->toStartWith('%PDF-');

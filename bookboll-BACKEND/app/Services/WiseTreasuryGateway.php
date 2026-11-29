@@ -27,7 +27,9 @@ class WiseTreasuryGateway
         } catch (ConnectionException $e) {
             abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
         }
-        abort_unless($r->successful(), 502, 'Wise sandbox could not complete this request. No real funds can be sent. Refresh the transfer before retrying.');
+        abort_unless($r->successful(), 502, in_array($r->status(),[401,403],true)
+            ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
+            : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.');
         if ($pdf) return $r->body();
         abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
         return $r->json();
@@ -71,7 +73,7 @@ class WiseTreasuryGateway
         catch (\Throwable $e) { abort(409,'Wise returned an invalid quote expiry. Request a new quote.'); }
         abort_unless($expires->isFuture(),409,'The Wise quote expired. Request a new quote.');
         return ['quote_id'=>$q['id'], 'debit_minor'=>$debit, 'fee_minor'=>$fee, 'target_minor'=>$target,
-            'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$q['expirationTime'], 'quote'=>$q];
+            'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$expires->setTimezone(config('app.timezone'))->toIso8601String(), 'quote'=>$q];
     }
 
     public function connection(): array

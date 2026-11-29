@@ -34,7 +34,7 @@ class BookbollBalanceController extends Controller
             'balances'=>$service->balances($a) + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
                 'pending_evidence_count'=>$rows->where('state','Awaiting Stripe evidence')->count(), 'review_count'=>$rows->where('state','Refund / adjustment review')->count(),
                 'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::count() : 0],
-            'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : 'not_connected',
+            'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
         ]);
     }
 
