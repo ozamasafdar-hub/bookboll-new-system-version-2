@@ -555,6 +555,24 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // Reading settings stays open — the brand/theme loader needs it on every
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
+        Route::prefix('bookboll-balance')->group(function () {
+            $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
+            Route::get('/',[$c,'index']);
+            Route::get('earnings',[$c,'earnings']);
+            Route::get('earnings/{id}',[$c,'earning']);
+            Route::get('earnings/{id}/link',[$c,'earningLink']);
+            Route::get('activity',[$c,'activity']);
+            Route::get('transfers',[$c,'transfers']);
+            Route::post('simulation',[$c,'simulate']);
+            Route::post('sandbox',[$c,'sandbox']);
+            Route::post('quotes',[$c,'quote']);
+            Route::post('send-live',[$c,'sendLive']);
+            Route::get('transfers/{id}',[$c,'show']);
+            Route::post('transfers/{id}/submit',[$c,'submit']);
+            Route::post('transfers/{id}/simulate',[$c,'simulateStatus']);
+            Route::post('transfers/{id}/refresh',[$c,'refresh']);
+            Route::get('transfers/{id}/receipt',[$c,'receipt']);
+        });
         Route::get('payment-connections', [ProviderStripeController::class, 'index'])->middleware('capability:view_wallet,manage_payouts,manage_listings');
         Route::middleware('capability:view_wallet,manage_payouts,approve_payouts,platform_admin')->group(function () {
             $controller=\App\Http\Controllers\Admin\BusinessWalletController::class;

@@ -1,0 +1,107 @@
+<?php
+namespace App\Services;
+
+use App\Models\BookbollTreasuryTransfer;
+use Illuminate\Support\Facades\Http;
+
+/** Sandbox only. No configuration or request parameter can select the production host. */
+class WiseTreasuryGateway
+{
+    private const BASE = 'https://api.wise-sandbox.com/2026Q4/';
+
+    public function configured(): bool
+    {
+        return (bool) config('bookboll_balance.sandbox_token') && (int) config('bookboll_balance.sandbox_profile_id') > 0
+            && (int) config('bookboll_balance.sandbox_balance_id') > 0 && (int) config('bookboll_balance.sandbox_recipient_id') > 0;
+    }
+
+    private function request(string $method, string $path, array $body = [], bool $pdf = false)
+    {
+        abort_unless($this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
+        $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
+            ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
+            ->send($method, self::BASE.$path, $body ? ['json'=>$body] : []);
+        abort_unless($r->successful(), 502, 'Wise sandbox could not complete this request. No real funds can be sent. Refresh the transfer before retrying.');
+        return $pdf ? $r->body() : $r->json();
+    }
+
+    public function quote(int $targetMinor): array
+    {
+        $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
+            'sourceCurrency'=>'AUD', 'targetCurrency'=>'AUD', 'targetAmount'=>$targetMinor/100,
+            'targetAccount'=>(int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE', 'payOut'=>'BANK_TRANSFER',
+        ]);
+        $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
+            && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
+        abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === 'AUD', 409, 'No supported AUD balance-funded quote is available.');
+        $price = data_get($option, 'price.total.value');
+        abort_unless(is_array($price) && isset($price['amount']) && ($price['currency'] ?? '') === 'AUD', 409, 'Wise did not return a complete fee breakdown.');
+        $fee = (int) round($price['amount']*100);
+        $debit = (int) round($option['sourceAmount']*100);
+        $target = (int) round($option['targetAmount']*100);
+        abort_unless($fee >= 0 && $target === $targetMinor && $debit === $target + $fee, 409, 'The Wise quote amounts do not reconcile.');
+        return ['quote_id'=>$q['id'], 'debit_minor'=>$debit, 'fee_minor'=>$fee, 'target_minor'=>$target,
+            'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$q['expirationTime'], 'quote'=>$q];
+    }
+
+    public function connection(): array
+    {
+        $profile = (int)config('bookboll_balance.sandbox_profile_id');
+        $balanceId = (int)config('bookboll_balance.sandbox_balance_id');
+        $recipientId = (int)config('bookboll_balance.sandbox_recipient_id');
+        $balance = $this->request('GET',"profiles/$profile/balances/$balanceId");
+        $recipient = $this->request('GET',"accounts/$recipientId");
+        abort_unless(($balance['id'] ?? null) === $balanceId && ($balance['currency'] ?? '') === 'AUD'
+            && data_get($balance,'amount.currency') === 'AUD' && is_numeric(data_get($balance,'amount.value'))
+            && ($recipient['id'] ?? null) === $recipientId && ($recipient['profileId'] ?? null) === $profile
+            && ($recipient['currency'] ?? '') === 'AUD' && ($recipient['active'] ?? false) && !($recipient['isInternal'] ?? true),409,'The sandbox requires an AUD balance and active external AUD bank recipient.');
+        $number = (string)data_get($recipient,'details.accountNumber','');
+        return ['available_minor'=>max(0,(int)round(data_get($balance,'amount.value')*100)), 'bank'=>[
+            'profile_id'=>$profile,'balance_id'=>$balanceId,'recipient_id'=>$recipientId,
+            'holder'=>data_get($recipient,'name.fullName','Configured company recipient'),
+            'bank_name'=>data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>'AUD',
+            'country'=>$recipient['country'] ?? 'AU','last4'=>$number ? substr($number,-4) : 'Not supplied',
+            'recipient_hash'=>$recipient['hash'] ?? null,
+        ]];
+    }
+
+    public function guardSnapshot(array $bank): void
+    {
+        abort_unless(($bank['profile_id'] ?? null) === (int)config('bookboll_balance.sandbox_profile_id')
+            && ($bank['balance_id'] ?? null) === (int)config('bookboll_balance.sandbox_balance_id')
+            && ($bank['recipient_id'] ?? null) === (int)config('bookboll_balance.sandbox_recipient_id'),409,'The sandbox configuration changed. This transfer remains tied to its original account.');
+    }
+
+    public function create(BookbollTreasuryTransfer $t): string
+    {
+        abort_unless($t->account->mode === 'wise_sandbox', 423, 'Real transfers are disabled.');
+        $this->guardSnapshot($t->bank_snapshot);
+        $r = $this->request('POST', 'transfers', ['targetAccount'=>(int)$t->bank_snapshot['recipient_id'], 'quoteUuid'=>$t->quote_id,
+            'customerTransactionId'=>$t->request_key, 'details'=>['reference'=>'Bookboll test '.$t->id]]);
+        abort_unless(isset($r['id']) && (int) ($r['targetAccount'] ?? 0) === (int) $t->bank_snapshot['recipient_id'], 409, 'Wise returned an unexpected recipient.');
+        return (string)$r['id'];
+    }
+
+    public function fund(BookbollTreasuryTransfer $t): void
+    {
+        abort_unless($t->account->mode === 'wise_sandbox', 423, 'Real transfers are disabled.');
+        $this->guardSnapshot($t->bank_snapshot);
+        $r = $this->request('POST', 'profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/transfers/'.$t->external_id.'/payments',
+            ['type'=>'BALANCE', 'balanceId'=>(int)config('bookboll_balance.sandbox_balance_id')]);
+        abort_unless(in_array($r['status'] ?? '', ['COMPLETED','CREATED'], true), 409, 'Wise has not confirmed funding. Keep this transfer reserved and refresh its status.');
+    }
+
+    public function status(BookbollTreasuryTransfer $t): array
+    {
+        abort_unless($t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id), 423);
+        return $this->request('GET', 'transfers/'.$t->external_id);
+    }
+
+    public function receipt(BookbollTreasuryTransfer $t): string
+    {
+        abort_unless($t->account->mode === 'wise_sandbox' && $t->status === 'sent' && ctype_digit((string)$t->external_id), 409);
+        $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', [], true);
+        abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');
+        return $pdf;
+    }
+}

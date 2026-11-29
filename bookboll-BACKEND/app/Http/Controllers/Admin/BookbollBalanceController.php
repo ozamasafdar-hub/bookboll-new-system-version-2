@@ -1,0 +1,168 @@
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\{BookbollTreasuryAccount, BookbollTreasuryTransfer, BusinessWalletDebt};
+use App\Services\{BookbollEarnings, BookbollTreasury, WiseTreasuryGateway};
+use App\Support\{AccountAdministration, BusinessSupport};
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class BookbollBalanceController extends Controller
+{
+    private function authorizeActor(Request $r): void
+    {
+        abort_unless(AccountAdministration::isSuperAdmin($r->user()) && !BusinessSupport::session(),403,'Only a superadmin can access Bookboll’s company balance.');
+    }
+
+    private function filters(Request $r): array
+    {
+        return $r->validate(['mode'=>'nullable|in:recorded,simulation,wise_sandbox','search'=>'nullable|string|max:100',
+            'from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d'.($r->filled('from')?'|after_or_equal:from':''),
+            'page'=>'nullable|integer|min:1','channel'=>'nullable|in:marketplace,site,admin','status'=>'nullable|string|max:40']);
+    }
+
+    public function index(Request $r, BookbollTreasury $service, BookbollEarnings $earnings)
+    {
+        $this->authorizeActor($r); $this->filters($r);
+        $a = $service->account($r->input('mode','recorded'));
+        $rows = $a->mode === 'recorded' ? $earnings->rows() : collect();
+        return sendSuccess('Bookboll balance', [
+            'account'=>$a, 'bank'=>$a->bank, 'real_transfers_enabled'=>false,
+            'can_simulate'=>(bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
+            'balances'=>$service->balances($a) + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
+                'pending_evidence_count'=>$rows->where('state','Awaiting Stripe evidence')->count(), 'review_count'=>$rows->where('state','Refund / adjustment review')->count(),
+                'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::count() : 0],
+            'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : 'not_connected',
+        ]);
+    }
+
+    public function earnings(Request $r, BookbollEarnings $service)
+    {
+        $this->authorizeActor($r); $d = $this->filters($r);
+        $rows = $service->rows()->filter(function ($x) use ($d) {
+            $date = $x['created_at']->toDateString();
+            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',[$x['payment_ref'],$x['booking_ref'],$x['listing_name'],$x['venue_name']])),mb_strtolower($d['search'])))
+                && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
+                && (empty($d['channel']) || $x['channel'] === $d['channel']);
+        })->values();
+        $page = (int)($d['page'] ?? 1);
+        return sendSuccess('Bookboll earnings', ['entries'=>new LengthAwarePaginator($rows->forPage($page,25)->values(),$rows->count(),25,$page)]);
+    }
+
+    public function activity(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r); $d = $this->filters($r); $a = $service->account($d['mode'] ?? 'recorded');
+        $q = $a->entries()->select('bookboll_treasury_entries.*')->selectRaw('(SELECT COALESCE(SUM(e.amount_minor),0) FROM bookboll_treasury_entries e WHERE e.account_id = bookboll_treasury_entries.account_id AND e.id <= bookboll_treasury_entries.id) as balance_after_minor');
+        if (!empty($d['search'])) $q->where('description','like','%'.addcslashes($d['search'],'%_\\').'%');
+        if (!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
+        if (!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);
+        return sendSuccess('Company cash activity',['entries'=>$q->latest('id')->paginate(25)]);
+    }
+
+    public function earning(Request $r, int $id, BookbollEarnings $service)
+    {
+        $this->authorizeActor($r);
+        $payment = $service->query()->find($id);
+        abort_unless($payment, 404, 'This payment has no settlement record in Bookboll balance. Its original record is still available in Payments.');
+        return sendSuccess('Bookboll earnings detail', ['entry'=>$service->row($payment)]);
+    }
+
+    public function earningLink(Request $r, int $id, BookbollEarnings $service)
+    {
+        $this->authorizeActor($r);
+        return sendSuccess('Earnings link', ['available'=>$service->query()->whereKey($id)->exists()]);
+    }
+
+    public function transfers(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r); $d=$this->filters($r); $a=$service->account($d['mode'] ?? 'recorded');
+        $q=$a->transfers();
+        if(!empty($d['status'])) $q->where('status',$d['status']);
+        if(!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
+        if(!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);
+        if(!empty($d['search'])) $q->where(fn($q)=>$q->where('id',$d['search'])->orWhere('external_id',$d['search'])->orWhere('notes','like','%'.addcslashes($d['search'],'%_\\').'%'));
+        return sendSuccess('Company bank transfers',['entries'=>$q->latest('id')->paginate(25)]);
+    }
+
+    public function simulate(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r); $a=$service->startSimulation();
+        AccountAdministration::audit($r,'treasury.simulation_opened','treasury',$a->id,[]);
+        return sendSuccess('Isolated simulation ready',['account'=>$a]);
+    }
+
+    public function quote(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        $d=$r->validate(['mode'=>'required|in:recorded,simulation,wise_sandbox','amount_minor'=>'required|integer|min:100|max:100000000','notes'=>'nullable|string|max:500']);
+        $t=$service->quote($service->account($d['mode']),(int)$d['amount_minor'],$r->user()->id,$d['notes'] ?? null);
+        AccountAdministration::audit($r,'treasury.quoted','treasury_transfer',$t->id,['mode'=>$d['mode'],'debit_minor'=>$t->debit_minor]);
+        return sendSuccess('Review transfer',$this->transferData($t,$service));
+    }
+
+    public function sandbox(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        $a=$service->startSandbox();
+        AccountAdministration::audit($r,'treasury.sandbox_opened','treasury',$a->id,[]);
+        return sendSuccess('Wise sandbox ready',['account'=>$a]);
+    }
+
+    private function transfer(Request $r, int $id): BookbollTreasuryTransfer
+    {
+        $this->authorizeActor($r);
+        return BookbollTreasuryTransfer::findOrFail($id);
+    }
+
+    private function transferData(BookbollTreasuryTransfer $t, BookbollTreasury $service): array
+    {
+        return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
+            'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
+            'has_receipt'=>$t->status === 'sent', 'real_transfers_enabled'=>false];
+    }
+
+    public function show(Request $r, int $id, BookbollTreasury $service)
+    {
+        return sendSuccess('Bank transfer',$this->transferData($this->transfer($r,$id),$service));
+    }
+
+    public function submit(Request $r, int $id, BookbollTreasury $service)
+    {
+        $t=$this->transfer($r,$id); $d=$r->validate(['confirmed'=>'accepted','fingerprint'=>'required|string|size:64']);
+        $t=$service->submit($t,$d['fingerprint']);
+        AccountAdministration::audit($r,'treasury.test_transfer_submitted','treasury_transfer',$t->id,['mode'=>$t->account->mode]);
+        return sendSuccess('Test transfer reserved',$this->transferData($t,$service));
+    }
+
+    public function simulateStatus(Request $r, int $id, BookbollTreasury $service)
+    {
+        $t=$this->transfer($r,$id); $service->testOnly(); abort_unless($t->account->mode === 'simulation',403);
+        $d=$r->validate(['status'=>'required|in:sent,failed,bounced_back,refunded,cancelled','returned_minor'=>'nullable|integer|min:0']);
+        $t=$service->transition($t,$d['status'],$d['returned_minor'] ?? null);
+        AccountAdministration::audit($r,'treasury.simulated_status','treasury_transfer',$t->id,['status'=>$t->status,'returned_minor'=>$t->returned_minor]);
+        return sendSuccess('Simulated outcome saved',$this->transferData($t,$service));
+    }
+
+    public function refresh(Request $r, int $id, BookbollTreasury $service)
+    {
+        $t=$service->refresh($this->transfer($r,$id));
+        return sendSuccess('Wise sandbox status',$this->transferData($t,$service));
+    }
+
+    public function receipt(Request $r, int $id, WiseTreasuryGateway $gateway)
+    {
+        $t=$this->transfer($r,$id); abort_unless($t->status === 'sent',409,'A receipt is available after the transfer is sent.');
+        if($t->account->mode === 'simulation') {
+            return Pdf::loadView('pdfs.bookboll-transfer',['transfer'=>$t,'bank'=>$t->bank_snapshot])->download('SIMULATION-transfer-'.$t->id.'.pdf');
+        }
+        return response($gateway->receipt($t))->header('Content-Type','application/pdf')->header('Content-Disposition','attachment; filename="wise-sandbox-transfer-'.$t->id.'.pdf"')->header('Cache-Control','private, no-store');
+    }
+
+    public function sendLive(Request $r)
+    {
+        $this->authorizeActor($r);
+        abort(423,'Real Wise transfers are disabled in this release. No funds were sent.');
+    }
+}

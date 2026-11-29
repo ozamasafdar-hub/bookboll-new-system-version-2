@@ -28,6 +28,7 @@ import Approvals from './pages/Approvals.vue'
 import AuditLogs from './pages/AuditLogs.vue'
 import Settings from './pages/Settings.vue'
 import PaymentSetup from './pages/BusinessWallet.vue'
+import BookbollBalance from './pages/BookbollBalance.vue'
 import Subscriptions from './pages/ProviderMembers.vue'
 import MembershipCalendar from './pages/MembershipCalendar.vue'
 import Moderation from './pages/Moderation.vue'
@@ -88,6 +89,7 @@ const router = createRouter({
     admin('/audit-logs', AuditLogs),
     admin('/settings', Settings),
     admin('/payment-setup', PaymentSetup),
+    admin('/bookboll-balance', BookbollBalance),
     { path: '/wallet', redirect: '/payment-setup' },
     { path: '/wallet/:purpose', redirect: '/payment-setup' },
     admin('/subscriptions', Subscriptions),

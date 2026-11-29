@@ -1,0 +1,60 @@
+<?php
+namespace App\Services;
+
+use App\Models\Payment;
+use App\Support\Money;
+
+/** Read-only earnings projection. Stripe evidence is not evidence of cash received in Wise. */
+class BookbollEarnings
+{
+    public function rows(): \Illuminate\Support\Collection
+    {
+        return $this->query()->orderByDesc('id')->get()->map(fn ($p) => $this->row($p));
+    }
+
+    public function query(): \Illuminate\Database\Eloquent\Builder
+    {
+        return Payment::where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)
+            ->where('method', 'online')->whereNotNull('charge_id')
+            ->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])
+            ->with(['booking:id,booking_id,listing_id,venue_id', 'booking.listing:id,name', 'booking.venue:id,name', 'paymentRefund']);
+    }
+
+    public function row(Payment $p): array
+    {
+        $cost = $p->processing_cost ?? [];
+        $confirmed = ($cost['status'] ?? '') === 'confirmed' && ($cost['settlement_currency'] ?? '') === 'AUD'
+            && isset($cost['settlement_payment_minor'], $cost['settlement_bookboll_fee_minor'], $cost['settlement_fee_minor']);
+        $owned = ($p->financial_context['operator'] ?? '') === 'bookboll';
+        $gross = $confirmed ? (int) $cost['settlement_payment_minor'] : null;
+        $commission = $confirmed ? (int) $cost['settlement_bookboll_fee_minor'] : null;
+        $processing = $confirmed ? (int) $cost['settlement_fee_minor'] : null;
+        $expense = $confirmed ? (($cost['payer'] ?? '') === 'bookboll' ? $processing : 0) : null;
+        $earnings = $confirmed ? ($owned ? $gross : $commission) - $expense : null;
+        $state = $confirmed ? 'Awaiting Wise reconciliation' : 'Awaiting Stripe evidence';
+        $refund = $p->paymentRefund;
+        $adjustment = 0;
+        if (($refund && !in_array($refund->status, ['failed', 'canceled'], true)) || !empty($p->processor_adjustment)) {
+            // A retained fee can be a provider debt, not received cash. Never make it withdrawable.
+            $state = 'Refund / adjustment review';
+            if ($confirmed && $refund && $refund->requested_for === 'bookboll') {
+                $adjustment = -($owned ? $gross : $commission);
+                $earnings += $adjustment;
+            }
+        }
+        return [
+            'id'=>$p->id, 'payment_id'=>$p->id, 'payment_ref'=>$p->payment_id, 'booking_id'=>$p->booking_id,
+            'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->booking?->listing?->name,
+            'venue_name'=>$p->booking?->venue?->name, 'created_at'=>$p->paid_at ?? $p->created_at,
+            'description'=>$owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission'),
+            'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
+            'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
+            'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,
+            'provider_share_minor'=>$confirmed && !$owned ? $gross - $commission - ($expense === 0 ? $processing : 0) : 0,
+            'original_currency'=>$p->currency, 'original_minor'=>Money::toMinor($p->amount, $p->currency),
+            'original_factor'=>Money::factor($p->currency), 'exchange_rate'=>$cost['exchange_rate'] ?? null,
+            'stripe_transaction'=>$cost['balance_transaction_id'] ?? null, 'charge_id'=>$p->charge_id,
+            'state'=>$state, 'fee_payer'=>$cost['payer'] ?? null, 'type'=>$p->type,
+        ];
+    }
+}

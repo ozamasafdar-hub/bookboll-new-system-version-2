@@ -1,0 +1,171 @@
+<?php
+namespace App\Services;
+
+use App\Models\{BookbollTreasuryAccount, BookbollTreasuryEntry, BookbollTreasuryTransfer};
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class BookbollTreasury
+{
+    public function __construct(private WiseTreasuryGateway $wise) {}
+
+    public function account(string $mode): BookbollTreasuryAccount
+    {
+        abort_unless(in_array($mode, ['recorded', 'simulation', 'wise_sandbox'], true), 422);
+        if ($mode !== 'recorded') $this->testOnly();
+        return BookbollTreasuryAccount::firstOrCreate(['mode'=>$mode], ['currency'=>'AUD']);
+    }
+
+    public function testOnly(): void
+    {
+        abort_unless(config('preview.workspace') || app()->environment('testing'), 403, 'Transfer testing is only available in the isolated preview workspace.');
+    }
+
+    public function startSimulation(): BookbollTreasuryAccount
+    {
+        $this->testOnly();
+        $a = $this->account('simulation');
+        return DB::transaction(function () use ($a) {
+            $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
+            if (!$a->bank) $a->update(['bank'=>['holder'=>'Bookboll QA company', 'bank_name'=>'Simulated destination bank', 'country'=>'AU', 'currency'=>'AUD', 'last4'=>'0000'], 'synced_at'=>now()]);
+            $a->entries()->firstOrCreate(['event_key'=>'simulation-opening'], ['type'=>'opening', 'amount_minor'=>100000, 'description'=>'Simulated opening balance — no real money']);
+            return $a;
+        });
+    }
+
+    public function balances(BookbollTreasuryAccount $a): array
+    {
+        $cash = (int)$a->entries()->sum('amount_minor');
+        $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])
+            ->whereNotIn('id', BookbollTreasuryEntry::where('account_id',$a->id)->where('type','bank_transfer')->select('transfer_id'))->sum('debit_minor');
+        // Real earnings never become cash simply because a Stripe charge exists.
+        $available = $a->mode === 'recorded' ? 0 : max(0, $cash - $reserved - $a->reserve_minor);
+        return ['cash_minor'=>$cash, 'available_minor'=>$available, 'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
+            'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum('target_minor'),
+            'transfer_fees_minor'=>-(int)$a->entries()->where('type','transfer_fee')->sum('amount_minor')];
+    }
+
+    public function startSandbox(): BookbollTreasuryAccount
+    {
+        $this->testOnly();
+        $snapshot = $this->wise->connection();
+        $a = $this->account('wise_sandbox');
+        return DB::transaction(function () use ($a, $snapshot) {
+            $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
+            abort_if($a->bank && $a->bank !== $snapshot['bank'], 409, 'The configured sandbox account changed. Existing transfers retain their original destination.');
+            $a->update(['bank'=>$snapshot['bank'],'synced_at'=>now()]);
+            $a->entries()->firstOrCreate(['event_key'=>'wise-sandbox-opening'], ['type'=>'opening','amount_minor'=>$snapshot['available_minor'],
+                'description'=>'Wise sandbox opening balance — test funds only', 'metadata'=>['balance_id'=>$snapshot['bank']['balance_id']]]);
+            return $a;
+        });
+    }
+
+    public function quote(BookbollTreasuryAccount $a, int $amount, int $actor, ?string $notes): BookbollTreasuryTransfer
+    {
+        $this->testOnly();
+        abort_if($a->mode === 'recorded', 423, 'Real transfers are disabled.');
+        abort_unless($a->bank, 409, 'Add a test destination before reviewing a transfer.');
+        if ($a->mode === 'wise_sandbox') {
+            $this->wise->guardSnapshot($a->bank);
+            abort_unless($amount <= $this->wise->connection()['available_minor'],422,'The Wise sandbox balance is too low.');
+        }
+        $key = (string)Str::uuid();
+        $quote = $a->mode === 'simulation'
+            ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
+                'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
+            : $this->wise->quote($amount);
+        abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
+        return $a->transfers()->create($quote + ['request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
+            'history'=>[['status'=>'quoted','at'=>now()->toIso8601String()]]]);
+    }
+
+    public function fingerprint(BookbollTreasuryTransfer $t): string
+    {
+        return hash('sha256', json_encode([$t->id,$t->request_key,$t->debit_minor,$t->fee_minor,$t->target_minor,$t->bank_snapshot,$t->quote_id,$t->expires_at->toIso8601String()]));
+    }
+
+    public function submit(BookbollTreasuryTransfer $t, string $fingerprint): BookbollTreasuryTransfer
+    {
+        $this->testOnly();
+        abort_if($t->account->mode === 'recorded', 423, 'Real transfers are disabled.');
+        abort_unless(hash_equals($this->fingerprint($t),$fingerprint), 409, 'The reviewed transfer changed. Request a fresh quote.');
+        $t = DB::transaction(function () use ($t) {
+            $a = BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
+            $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+            if ($t->status !== 'quoted') return $t;
+            abort_if($t->expires_at->isPast(), 409, 'This quote expired. Review a new quote.');
+            abort_unless($t->bank_snapshot === $a->bank, 409, 'The destination changed. Review a new quote.');
+            abort_unless($this->balances($a)['available_minor'] >= $t->debit_minor, 409, 'The available balance changed. Review a smaller transfer.');
+            $this->setState($t,'processing');
+            return $t;
+        });
+        // Simulation never contacts Wise. Sandbox creation uses the persisted request UUID.
+        // A timeout stays reserved; never retry using a new id or release unconfirmed funds.
+        if ($t->account->mode === 'wise_sandbox' && $t->status === 'processing') {
+            DB::transaction(function () use ($t) {
+                $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                if ($t->status !== 'processing') return;
+                if (!$t->external_id) $t->update(['external_id'=>$this->wise->create($t)]);
+            });
+            // Persist the funding attempt before calling Wise. An ambiguous timeout must
+            // be reconciled by status; a repeated confirmation cannot fund it twice.
+            $attempt = DB::transaction(function () use ($t) {
+                $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                if ($t->quote['funding_attempted_at'] ?? null) return false;
+                $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
+                return true;
+            });
+            if ($attempt) $this->wise->fund($t->fresh());
+        }
+        return $t->fresh();
+    }
+
+    public function transition(BookbollTreasuryTransfer $t, string $status, ?int $returnedMinor = null): BookbollTreasuryTransfer
+    {
+        return DB::transaction(function () use ($t,$status,$returnedMinor) {
+            BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
+            $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+            if ($t->status === $status) return $t;
+            $allowed = ['quoted'=>['cancelled'], 'processing'=>['sent','failed','bounced_back','needs_review'], 'sent'=>['bounced_back','needs_review'],
+                'bounced_back'=>['refunded','sent','needs_review'], 'needs_review'=>['sent','refunded']];
+            abort_unless(in_array($status, $allowed[$t->status] ?? [], true),409,'This transfer cannot move to that status.');
+            if ($status === 'sent') {
+                $this->entry($t,'principal','bank_transfer',-($t->debit_minor-$t->fee_minor),'Transfer to company bank');
+                $this->entry($t,'fee','transfer_fee',-$t->fee_minor,'Bank transfer fee');
+                $t->sent_at ??= now();
+            }
+            if ($status === 'refunded') {
+                abort_unless($returnedMinor !== null && $returnedMinor >= 0 && $returnedMinor <= $t->debit_minor,422,'Confirm the amount actually returned.');
+                // If the cash debit was not yet recorded, record it before crediting the actual return.
+                $this->entry($t,'principal','bank_transfer',-($t->debit_minor-$t->fee_minor),'Returned bank transfer');
+                $this->entry($t,'fee','transfer_fee',-$t->fee_minor,'Bank transfer fee');
+                $this->entry($t,'return','transfer_return',$returnedMinor,'Bank transfer returned');
+                $t->returned_minor = $returnedMinor;
+            }
+            $this->setState($t,$status);
+            return $t;
+        });
+    }
+
+    private function entry(BookbollTreasuryTransfer $t, string $key, string $type, int $amount, string $description): void
+    {
+        BookbollTreasuryEntry::firstOrCreate(['event_key'=>'transfer:'.$t->id.':'.$key], ['account_id'=>$t->account_id,'transfer_id'=>$t->id,
+            'type'=>$type,'amount_minor'=>$amount,'description'=>$description,'metadata'=>['external_id'=>$t->external_id,'mode'=>$t->account->mode]]);
+    }
+
+    private function setState(BookbollTreasuryTransfer $t, string $state): void
+    {
+        $t->status = $state;
+        $t->history = [...($t->history ?? []), ['status'=>$state,'at'=>now()->toIso8601String()]];
+        $t->save();
+    }
+
+    public function refresh(BookbollTreasuryTransfer $t): BookbollTreasuryTransfer
+    {
+        abort_unless($t->account->mode === 'wise_sandbox',409,'Simulation statuses are changed using the test controls.');
+        $r = $this->wise->status($t);
+        $state = ['outgoing_payment_sent'=>'sent','bounced_back'=>'bounced_back','funds_refunded'=>'needs_review','cancelled'=>'needs_review'][$r['status'] ?? ''] ?? null;
+        // A returned transfer needs actual statement evidence, never a guessed full return.
+        return $state ? $this->transition($t,$state) : $t;
+    }
+}

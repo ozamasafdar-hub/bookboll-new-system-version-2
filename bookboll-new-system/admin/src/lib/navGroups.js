@@ -56,6 +56,7 @@ export const NAV_GROUPS = [
     items: [
     { path: '/payments', label: 'Payments', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
     { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
+    { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings, transfer fees and receipts' },
   ]},
   { key: 'website', label: 'My Website', icon: Globe2,
     blurb: 'Create, edit and publish your own booking website with your own branding — customers book you directly, no coding needed.',
