@@ -182,6 +182,45 @@ it('isolates currencies and denies other businesses and platform bank edits', fu
     $this->actingAs($admin)->putJson('/api/admin/business-wallets/'.$w->id.'/bank', [])->assertForbidden();
 });
 
+it('searches the full wallet with booking context and combined filters', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-29 10:00:00', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::firstOrFail();
+    for ($i = 0; $i < 55; $i++) {
+        $this->ledger->entry($w, 'display-search:'.$i, 'offline_fee', -1, now(), ['description' => 'Unrelated fee '.$i, 'channel' => 'admin']);
+    }
+    $base = '/api/admin/business-wallets/'.$w->id.'/entries';
+    $this->actingAs($this->owner)->getJson($base)->assertOk()->assertJsonPath('data.entries.total', 57)->assertJsonPath('data.entries.last_page', 2);
+    $result = $this->getJson($base.'?'.http_build_query(['search' => $b->booking_id, 'channel' => 'marketplace', 'type' => 'online_payment', 'state' => 'held', 'from' => '2026-11-29', 'to' => '2026-11-29']))->assertOk()->assertJsonPath('data.entries.total', 1)->json('data.entries.data.0');
+    expect($result['booking']['id'])->toBe($b->id)->and($result['booking']['listing']['name'])->toBe('QA listing')
+        ->and($result['booking']['venue']['name'])->toBe('QA venue')->and($result['can_view_booking'])->toBeTrue()
+        ->and($result['booking'])->not->toHaveKey('financial_context');
+    $this->getJson($base.'?booking_id='.$b->id)->assertOk()->assertJsonPath('data.entries.total', 2);
+    $this->getJson($base.'?search=QA%20listing')->assertOk()->assertJsonPath('data.entries.total', 2);
+    $this->getJson($base.'?search=%25')->assertOk()->assertJsonPath('data.entries.total', 0);
+    $this->getJson($base.'?booking_id=999999')->assertOk()->assertJsonPath('data.entries.total', 0);
+    $this->getJson($base.'?from=2026-12-01&to=2026-11-01')->assertUnprocessable();
+    $this->getJson($base.'?search='.str_repeat('a', 101))->assertUnprocessable();
+});
+
+it('keeps wallet search scoped and disables booking links after a venue moves away', function () {
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::firstOrFail();
+    $foreign = Business::create(['name' => 'Other business', 'username' => 'other-'.uniqid(), 'status' => 'active']);
+    $otherWallet = $this->ledger->wallet($foreign->id, 'QAR');
+    $this->ledger->entry($otherWallet, 'foreign-search', 'offline_fee', -100, now(), ['description' => 'Private search match']);
+    $base = '/api/admin/business-wallets/'.$w->id.'/entries';
+    $this->actingAs($this->owner)->getJson($base.'?search=Private')->assertOk()->assertJsonPath('data.entries.total', 0);
+    $this->getJson('/api/admin/business-wallets/'.$otherWallet->id.'/entries?booking_id='.$b->id)->assertForbidden();
+    $this->venue->forceFill(['business_id' => $foreign->id, 'owner_user_id' => null])->saveQuietly();
+    $this->getJson($base)->assertOk()->assertJsonPath('data.entries.data.0.can_view_booking', false);
+    $this->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertForbidden();
+});
+
 it('reports wallet fees without inflating customer sales in payments and analytics', function () {
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);

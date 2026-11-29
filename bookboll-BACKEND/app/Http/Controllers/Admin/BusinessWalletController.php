@@ -77,8 +77,21 @@ class BusinessWalletController extends Controller
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
     {
         $w = $this->wallet($r, $id);
-        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1']);
-        $q = $w->entries()->with(['booking:id,booking_id', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1']);
+        $q = $w->entries()->with(['booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context', 'booking.listing:id,name', 'booking.venue:id,name', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
+        if (! empty($d['booking_id'])) {
+            $q->where('booking_id', $d['booking_id']);
+        }
+        if ($search = trim($d['search'] ?? '')) {
+            $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
+            $q->where(function ($q) use ($like) {
+                $q->where('description', 'like', $like)
+                    ->orWhereHas('booking', fn ($b) => $b->where('booking_id', 'like', $like))
+                    ->orWhereHas('payment', fn ($p) => $p->where('payment_id', 'like', $like))
+                    ->orWhereHas('booking.listing', fn ($l) => $l->where('name', 'like', $like))
+                    ->orWhereHas('booking.venue', fn ($v) => $v->where('name', 'like', $like));
+            });
+        }
         if (! empty($d['from'])) {
             $q->where('created_at', '>=', CarbonImmutable::parse($d['from'], $w->timezone)->startOfDay()->setTimezone(config('app.timezone')));
         }
@@ -98,7 +111,18 @@ class BusinessWalletController extends Controller
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) $p->receipt_path]);
 
         $entries = $q->paginate(50);
-        $entries->getCollection()->each(fn ($e) => $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $w->currency)));
+        $venues = AccessScope::allowedVenueIds($r->user());
+        $listings = AccessScope::pinnedListingIds($r->user());
+        $platform = AccessScope::isPlatform($r->user());
+        $entries->getCollection()->each(function ($e) use ($w, $venues, $listings, $platform) {
+            $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $w->currency));
+            $b = $e->booking;
+            $e->setAttribute('can_view_booking', $b && ($venues === null || in_array((int) $b->venue_id, $venues, true))
+                && (! $listings || in_array((int) $b->listing_id, $listings, true))
+                && ($platform || empty($b->financial_context) || (($b->financial_context['operator'] ?? '') === 'provider' && (int) ($b->financial_context['business_id'] ?? 0) === (int) $w->business_id)));
+            // The wallet needs a booking summary, not the internal financial snapshot.
+            $b?->makeHidden('financial_context');
+        });
         return sendSuccess('Wallet ledger', ['entries' => $entries, 'payouts' => $payouts, 'balances' => $ledger->balances($w)]);
     }
 
