@@ -13,6 +13,8 @@ class Business extends Model
 {
     use LogsModelActivity;
 
+    protected $hidden = ['wallet_bank_profile'];
+
     public const STATUS_ACTIVE    = 'active';
     public const STATUS_PENDING   = 'pending';
     public const STATUS_SUSPENDED = 'suspended';
@@ -78,6 +80,7 @@ class Business extends Model
     protected function casts(): array
     {
         return [
+            'wallet_bank_profile' => 'encrypted:array',
             'business_types'          => 'array',
             'brand_enabled'           => 'boolean',
             'notification_templates'  => 'array',

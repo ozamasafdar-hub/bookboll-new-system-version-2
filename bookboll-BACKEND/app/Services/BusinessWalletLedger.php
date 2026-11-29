@@ -33,7 +33,7 @@ class BusinessWalletLedger
 
     public static function uses(Booking $b): bool
     {
-        return ($b->financial_context['wallet_version'] ?? 0) === 1 && ($b->financial_context['operator'] ?? null) === 'provider' && ! empty($b->financial_context['business_id']);
+        return in_array($b->financial_context['wallet_version'] ?? 0, [1, 2], true) && ($b->financial_context['operator'] ?? null) === 'provider' && ! empty($b->financial_context['business_id']);
     }
 
     public static function offlineRate($listing): array
@@ -57,10 +57,17 @@ class BusinessWalletLedger
             $zone = $zones[0] ?? 'Asia/Qatar';
         }
 
-        return BusinessWallet::firstOrCreate(['business_id' => $businessId, 'currency' => $currency], ['timezone' => $zone]);
+        $profile = $b->wallet_bank_profile;
+        $defaults = ['timezone' => $zone];
+        if ($profile) {
+            $bank = $profile['bank'];
+            $defaults += ['bank_details'=>$bank, 'bank_country'=>$bank['country'], 'bank_last4'=>substr($bank['iban'] ?? $bank['account'], -4),
+                'bank_updated_by'=>$profile['updated_by'], 'bank_updated_at'=>$profile['updated_at'], 'auto_payout'=>$profile['auto_payout']];
+        }
+        return BusinessWallet::firstOrCreate(['business_id' => $businessId, 'currency' => $currency], $defaults);
     }
 
-    private function entry(BusinessWallet $w, string $key, string $type, int $amount, $available, array $extra = []): BusinessWalletEntry
+    public function entry(BusinessWallet $w, string $key, string $type, int $amount, $available, array $extra = []): BusinessWalletEntry
     {
         $available = CarbonImmutable::parse($available)->setTimezone(config('app.timezone'));
 
@@ -70,6 +77,10 @@ class BusinessWalletLedger
     public function offline(Booking $b): void
     {
         if (! self::uses($b) || ! ($b->financial_context['offline_fee_assessed'] ?? false)) {
+            return;
+        }
+        if (SettlementWalletLedger::uses($b)) {
+            app(SettlementWalletLedger::class)->offline($b);
             return;
         }
         $w = $this->wallet($b->financial_context['business_id'], strtoupper($b->currency));
@@ -86,6 +97,12 @@ class BusinessWalletLedger
     public function online(Booking $b, array $receiptIds, bool $feeAlreadyPaid = false): void
     {
         if (! self::uses($b)) {
+            return;
+        }
+        if (SettlementWalletLedger::uses($b)) {
+            foreach (Payment::whereIn('id', $receiptIds)->where('booking_id', $b->id)->get() as $p) {
+                app(SettlementWalletLedger::class)->sync($p);
+            }
             return;
         }
         $w = $this->wallet($b->financial_context['business_id'], strtoupper($b->currency));
@@ -135,10 +152,11 @@ class BusinessWalletLedger
 
     public function pendingProcessingCosts(BusinessWallet $w): int
     {
-        return Payment::where('financial_context->business_id', $w->business_id)->where('currency', $w->currency)
+        $legacy = Payment::where('financial_context->business_id', $w->business_id)->where('currency', $w->currency)
             ->where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)
             ->where('financial_context->wallet_version', 1)->where('method', 'online')->whereNotNull('charge_id')
             ->whereIn('type', ['full','remaining'])->where(fn ($q) => $q->whereNull('processing_cost')->orWhere('processing_cost->status', '!=', 'confirmed'))->count();
+        return $legacy + app(SettlementWalletLedger::class)->pending($w->business_id);
     }
 
     /** Called with the wallet lock held, including when a delayed receipt settles after a reversal. */
@@ -172,6 +190,10 @@ class BusinessWalletLedger
     public function refund(PaymentRefund $refund, string $state): void
     {
         $payments = Payment::whereIn('id', $refund->payment_ids)->with('booking')->get()->filter(fn ($p) => $p->booking && self::uses($p->booking) && $p->method === 'online' && in_array($p->type, ['full', 'remaining', 'deposit'], true));
+        foreach ($payments->filter(fn ($p) => SettlementWalletLedger::uses($p->booking)) as $p) {
+            app(SettlementWalletLedger::class)->sync($p, $refund, $state);
+        }
+        $payments = $payments->reject(fn ($p) => SettlementWalletLedger::uses($p->booking));
         foreach ($payments->groupBy(fn ($p) => $p->booking->financial_context['business_id']) as $group) {
             $w = $this->wallet($group->first()->booking->financial_context['business_id'], $refund->currency);
             DB::transaction(function () use ($w, $group, $refund, $state) {
@@ -230,6 +252,7 @@ class BusinessWalletLedger
         $cycle = $cutoff->setTimezone($w->timezone)->format('Y-m');
 
         return DB::transaction(function () use ($w, $cutoff, $cycle) {
+            Business::whereKey($w->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
             if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->where('status', '!=', 'cancelled')->exists()) {
                 return null;
@@ -247,10 +270,11 @@ class BusinessWalletLedger
     public function markPaid(BusinessWalletPayout $p, int $actor, string $notes, ?string $receipt): BusinessWalletPayout
     {
         return DB::transaction(function () use ($p, $actor, $notes, $receipt) {
+            Business::whereKey(BusinessWallet::findOrFail($p->wallet_id)->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
             $p = BusinessWalletPayout::whereKey($p->id)->lockForUpdate()->firstOrFail();
             abort_unless($p->status === 'pending', 409, 'This payout has already been processed.');
-            abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe processing costs are still pending. Wait for confirmation before transferring.');
+            abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe settlement or fee conversion is still pending. Wait for confirmation before transferring.');
             abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
             $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->cycle, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);

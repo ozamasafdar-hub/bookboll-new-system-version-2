@@ -66,7 +66,7 @@ final class PaymentFinancialContext
         }
         if (\App\Services\BusinessWalletLedger::enabled() && $operator === 'provider' && $context['business_id']
             && $booking->origin !== 'class_program') {
-            $context['wallet_version'] = 1;
+            $context['wallet_version'] = config('business_wallet.settlement_currency', true) ? 2 : 1;
             $context['wallet_started_at'] = now()->toIso8601String();
             if ($context['channel'] === 'admin' && AccessScope::isProviderScoped(auth()->user()) && !BusinessSupport::session()) {
                 $rate = \App\Services\BusinessWalletLedger::offlineRate($booking->listing);

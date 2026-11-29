@@ -107,7 +107,8 @@ const SECTIONS = [
         <section id="wallets">
           <h2>6. Business wallets &amp; monthly payouts</h2>
           <ul>
-            <li>Your business has one shared wallet per currency. Online earnings are held for <b>14 days from payment</b>. Pending refunds and chargebacks may reduce the balance.</li>
+            <li>Your business has one shared wallet per Stripe settlement currency. New credits use Stripe’s actual settled amount and processing cost, with the original booking currency shown for reference. Online earnings are held for <b>14 days from payment</b>. Pending refunds and chargebacks may reduce the balance.</li>
+            <li>Offline booking fees remain due in their original currency until your business’s next Stripe payment in that currency provides an actual settlement rate. Each fee is converted and deducted once at that rate. Payouts wait while conversion is pending. Cancellations do not remove or reprice the fee.</li>
             <li><b>Automatic month-end payout requests are enabled by default.</b> Only funds that have completed the hold by month-end are included. Funds still on hold carry forward. A request reserves its amount until paid or cancelled.</li>
             <li>Bookboll transfers funds manually to the bank account saved with the payout request. The dashboard shows pending and completed transfers, notes and any receipt. A completed payout reduces your wallet balance.</li>
             <li><b>Only active business owners can change bank details.</b> Keep them accurate and able to receive the wallet currency. Changing details does not redirect existing payout requests; contact Bookboll to cancel and replace a pending request if necessary.</li>

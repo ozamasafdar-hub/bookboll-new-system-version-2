@@ -21,6 +21,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 beforeEach(function () {
+    config(['business_wallet.settlement_currency'=>false]);
     config(['business_wallet.processing_fees' => true]);
     config(['business_wallet.enabled' => true, 'preview.workspace' => false, 'preview.enabled' => false]);
     foreach (['provider_admin', 'super_admin', 'manager', 'customer'] as $role) {

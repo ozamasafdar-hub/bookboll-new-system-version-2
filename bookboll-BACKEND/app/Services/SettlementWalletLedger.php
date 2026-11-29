@@ -1,0 +1,187 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Booking;
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletDebt;
+use App\Models\BusinessWalletEntry;
+use App\Models\Payment;
+use App\Models\PaymentRefund;
+use App\Support\Money;
+use Illuminate\Support\Facades\DB;
+
+/** Version 2 wallets contain Stripe settlement minor units, never booking-currency estimates. */
+class SettlementWalletLedger
+{
+    public function __construct(private BusinessWalletLedger $ledger) {}
+
+    public static function uses(Booking $b): bool
+    {
+        return ($b->financial_context['wallet_version'] ?? 0) === 2 && BusinessWalletLedger::uses($b);
+    }
+
+    public static function bookingFee(Payment $p): int
+    {
+        $amount = Money::toMinor($p->amount, $p->currency);
+        if (in_array($p->type, ['deposit', 'commission'], true)) {
+            return $amount;
+        }
+        if ($p->type === 'remaining' || ($p->financial_context['channel'] ?? '') === 'admin') {
+            return 0;
+        }
+
+        return min($amount, max(0, (int) ($p->financial_context['net_fee_minor'] ?? $p->booking?->commission_fee_minor ?? 0)));
+    }
+
+    public function offline(Booking $b): void
+    {
+        $fee = (int) ($b->financial_context['offline_fee_minor'] ?? 0);
+        if ($fee <= 0) {
+            return;
+        }
+        DB::transaction(function () use ($b, $fee) {
+            Business::whereKey($b->financial_context['business_id'])->lockForUpdate()->firstOrFail();
+            $d = BusinessWalletDebt::firstOrCreate(['event_key' => 'offline:'.$b->id], [
+                'business_id' => $b->financial_context['business_id'], 'booking_id' => $b->id,
+                'type' => 'offline_fee', 'currency' => $b->currency, 'amount_minor' => $fee]);
+            if ($d->wasRecentlyCreated) {
+                $p = $this->chargeRecord($b, 'DEBT-'.$d->id, 'offline_fee', $fee, ['wallet_debt_id' => $d->id, 'conversion_pending' => true]);
+                $d->update(['charge_record_id' => $p->id]);
+            }
+        });
+    }
+
+    /** No credit until Stripe supplies a confirmed balance transaction. Safe before/after fulfilment. */
+    public function sync(Payment $p, ?PaymentRefund $refund = null, ?string $refundState = null): void
+    {
+        if (! $p->booking || ! self::uses($p->booking) || ! StripeProcessingFees::eligible($p)) {
+            return;
+        }
+        $c = $p->processing_cost;
+        if (($c['status'] ?? '') !== 'confirmed' || ! isset($c['settlement_payment_minor'], $c['settlement_bookboll_fee_minor'])) {
+            return;
+        }
+        $businessId = $p->financial_context['business_id'];
+        DB::transaction(function () use ($p, $c, $businessId, $refund, $refundState) {
+            Business::whereKey($businessId)->lockForUpdate()->firstOrFail();
+            $full = in_array($p->type, ['full', 'remaining'], true);
+            $refund ??= $p->payment_refund_id ? PaymentRefund::find($p->payment_refund_id) : null;
+            $state = $refundState ?? $refund?->status;
+            // A successful deposit never credits provider earnings. It can still
+            // supply the next actual FX rate for previously assessed offline fees.
+            $debts = BusinessWalletDebt::where('business_id', $businessId)->whereNull('wallet_entry_id')
+                ->where('currency', $p->currency)->where(function ($q) use ($c, $p) {
+                    $q->where('created_at', '<', $c['payment_recorded_at'])->orWhere(fn ($q) => $q->where('created_at', $c['payment_recorded_at'])->where('charge_record_id', '<', $p->id));
+                })->orderBy('id')->lockForUpdate()->get();
+            if (! $full && ! ($refund && $refund->requested_for === 'provider') && $debts->isEmpty()) {
+                return;
+            }
+            $w = $this->ledger->wallet($businessId, $c['settlement_currency']);
+            BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
+            $gross = (int) $c['settlement_payment_minor'];
+            $fee = (int) $c['settlement_bookboll_fee_minor'];
+            $at = ($p->paid_at ?? $p->created_at)->copy()->addHours(336);
+            $meta = ['settlement_version' => 2, 'charge_id' => $p->charge_id, 'balance_transaction_id' => $c['balance_transaction_id'],
+                'original_currency' => $p->currency, 'original_amount_minor' => Money::toMinor($p->amount, $p->currency),
+                'original_fee_minor' => self::bookingFee($p), 'fee_minor' => $fee, 'processing_minor' => (int) $c['settlement_fee_minor'],
+                'exchange_rate' => $c['exchange_rate'], 'hold_days' => 14];
+            $extra = ['booking_id' => $p->booking_id, 'payment_id' => $p->id, 'channel' => $p->financial_context['channel'], 'metadata' => $meta];
+            if ($full) {
+                $this->ledger->entry($w, 'receipt:'.$p->id, 'online_payment', $gross, $at, $extra + ['description' => 'Online payment · '.$p->booking->booking_id]);
+                $this->ledger->entry($w, 'fee:'.$p->id, 'platform_fee', -$fee, $at, $extra + ['description' => 'Bookboll fee · '.$p->booking->booking_id]);
+                $this->processing($w, $p, $at, $extra, $refund, $state);
+            }
+            if ($refund) {
+                $this->refund($w, $p, $refund, $state, $full, $gross, $fee, $at, $extra);
+            } elseif ($full && $p->processor_adjustment) {
+                $this->processor($w, $p, $gross, $fee, $at, $extra);
+            }
+            foreach ($debts as $debt) {
+                // The conversion is fixed once to this actual settlement. It is
+                // never repriced on cancellation, payment changes or future FX.
+                $rate = $c['exchange_rate'] ?? ($c['settlement_amount_minor'] / $c['charge_amount_minor']);
+                $converted = (int) round($debt->amount_minor * $rate);
+                $conversion = ['settlement_version' => 2, 'source_payment_id' => $p->id, 'charge_id' => $p->charge_id, 'balance_transaction_id' => $c['balance_transaction_id'],
+                    'original_currency' => $debt->currency, 'original_amount_minor' => $debt->amount_minor,
+                    'currency' => $w->currency, 'amount_minor' => $converted, 'exchange_rate' => $rate,
+                    'charge_amount_minor' => $c['charge_amount_minor'], 'settlement_amount_minor' => $c['settlement_amount_minor']];
+                $entry = $this->ledger->entry($w, 'debt:'.$debt->id, 'offline_fee', -$converted, now(), [
+                    'booking_id' => $debt->booking_id, 'channel' => 'admin', 'description' => 'Offline booking fee · '.$debt->booking->booking_id, 'metadata' => $conversion]);
+                $debt->update(['wallet_entry_id' => $entry->id, 'conversion' => $conversion, 'converted_at' => now()]);
+                if ($debt->charge_record_id) {
+                    $record = Payment::find($debt->charge_record_id);
+                    $record?->forceFill(['notes'=>'Offline booking fee · converted using Stripe settlement '.$c['balance_transaction_id'],
+                        'financial_context' => array_merge($record->financial_context, ['conversion_pending' => false, 'wallet_conversion' => $conversion])])->saveQuietly();
+                }
+            }
+        });
+    }
+
+    private function processing(BusinessWallet $w, Payment $p, $at, array $extra, ?PaymentRefund $refund, ?string $state): void
+    {
+        $reversed = ($refund && ! in_array($state, ['failed', 'canceled'], true)) || (int) ($p->processor_adjustment['loss_minor'] ?? 0) > 0;
+        foreach (['held', 'immediate'] as $timing) {
+            $target = ($timing === 'immediate') === (bool) $reversed ? -(int) $p->processing_cost['settlement_fee_minor'] : 0;
+            $this->delta($w, 'settlement-cost:'.$p->id.':'.$timing, 'processing_fee', $target, $timing === 'held' ? $at : now(),
+                array_replace($extra, ['description' => 'Stripe processing cost · '.$p->booking->booking_id]));
+        }
+    }
+
+    private function refund(BusinessWallet $w, Payment $p, PaymentRefund $refund, string $state, bool $full, int $gross, int $fee, $at, array $extra): void
+    {
+        $active = ! in_array($state, ['failed', 'canceled'], true);
+        $key = 'settlement-refund:'.$refund->id.':'.$p->id;
+        // Customer refunds stay in booking currency. Reverse the original
+        // provider allocation in its original settlement currency.
+        $this->delta($w, $key.':gross', 'refund', $active && $full ? -$gross : 0, $at, array_replace($extra, ['description' => 'Refund · '.$p->booking->booking_id]));
+        $this->delta($w, $key.':fee', 'fee_reversal', $active && $full ? $fee : 0, $at, array_replace($extra, ['description' => 'Original Bookboll fee reversed']));
+        $retained = $this->delta($w, $key.':retained', 'retained_fee', $active && $refund->requested_for === 'provider' ? -$fee : 0, now(),
+            array_replace($extra, ['description' => 'Provider-requested refund · Bookboll fee retained']));
+        if ($state === 'succeeded' && $refund->requested_for === 'provider' && $retained && empty($retained->metadata['charge_record_id'])) {
+            $record = $this->chargeRecord($p->booking, 'REFUND-'.$refund->id.'-'.$p->id, 'retained_refund_fee', self::bookingFee($p), ['wallet_entry_id' => $retained->id]);
+            $retained->update(['metadata' => array_merge($retained->metadata, ['charge_record_id' => $record->id])]);
+        }
+    }
+
+    private function processor(BusinessWallet $w, Payment $p, int $gross, int $fee, $at, array $extra): void
+    {
+        $loss = (int) ($p->processor_adjustment['provider_loss_minor'] ?? 0);
+        $originalNet = max(1, Money::toMinor($p->amount, $p->currency) - self::bookingFee($p));
+        $amount = (int) round(($gross - $fee) * min($loss, $originalNet) / $originalNet);
+        $this->delta($w, 'settlement-processor:'.$p->id, 'processor_reversal', -$amount, $at, array_replace($extra, ['description' => 'Stripe reversal · '.$p->booking->booking_id]));
+    }
+
+    private function delta(BusinessWallet $w, string $key, string $type, int $target, $at, array $extra): ?BusinessWalletEntry
+    {
+        $rows = $w->entries()->where('metadata->settlement_key', $key);
+        $amount = $target - (int) (clone $rows)->sum('amount_minor');
+        if (! $amount) {
+            return (clone $rows)->latest('id')->first();
+        }
+        $extra['metadata'] = array_merge($extra['metadata'] ?? [], ['settlement_key' => $key]);
+
+        return $this->ledger->entry($w, $key.':'.((clone $rows)->count() + 1), $type, $amount, $at, $extra);
+    }
+
+    public function pending(int $businessId): int
+    {
+        return Payment::where('financial_context->business_id', $businessId)->where('financial_context->wallet_version', 2)
+            ->where('method', 'online')->whereNotNull('charge_id')->where(fn ($q) => $q->whereIn('type', ['full', 'remaining'])->orWhereIn('payment_refund_id', PaymentRefund::where('requested_for', 'provider')->whereNotIn('status', ['failed', 'canceled'])->select('id')))
+            ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))->count()
+            + BusinessWalletDebt::where('business_id', $businessId)->whereNull('wallet_entry_id')->count();
+    }
+
+    private function chargeRecord(Booking $b, string $reference, string $type, int $fee, array $extra): Payment
+    {
+        return Payment::withoutEvents(fn () => Payment::firstOrCreate(['payment_id' => 'WALLET-'.$reference], [
+            'user_id' => Business::find($b->financial_context['business_id'])?->owner_id ?: ($b->created_by ?: $b->user_id),
+            'created_by' => auth()->id(), 'type' => $type, 'source_type' => 'wallet_fee', 'date' => now()->toDateString(), 'paid_at' => now(),
+            'amount' => Money::toMajor($fee, $b->currency), 'currency' => $b->currency, 'recipient' => '@bookboll', 'method' => 'wallet', 'status' => 'paid',
+            'notes' => $type === 'offline_fee' ? 'Offline booking fee · waiting for the next actual Stripe conversion rate' : 'Provider-requested refund · Bookboll fee retained',
+            'financial_context' => array_merge($b->financial_context, $extra, ['wallet_charge' => true, 'wallet_booking_id' => $b->id, 'booking_ref' => $b->booking_id,
+                'venue_name' => $b->venue?->name, 'listing_id' => $b->listing_id, 'listing_name' => $b->listing?->name,
+                'fee_rate' => $type === 'offline_fee' ? $b->financial_context['offline_fee_rate'] : ($b->financial_context['fee_rate'] ?? null)])]));
+    }
+}

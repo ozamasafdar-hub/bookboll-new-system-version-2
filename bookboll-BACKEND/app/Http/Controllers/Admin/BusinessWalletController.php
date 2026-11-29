@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessWallet;
+use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletPayout;
 use App\Services\BusinessWalletLedger;
 use App\Support\AccessScope;
@@ -48,8 +49,11 @@ class BusinessWalletController extends Controller
         return sendSuccess('Business wallets', [
             'can_manage_payouts' => $admin && ! BusinessSupport::session(),
             'businesses' => $businesses->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'currency' => $b->country?->currency?->code ?: 'QAR',
+                'bank_last4' => substr($b->wallet_bank_profile['bank']['iban'] ?? $b->wallet_bank_profile['bank']['account'] ?? '', -4),
+                'bank_country' => $b->wallet_bank_profile['bank']['country'] ?? null, 'auto_payout' => $b->wallet_bank_profile['auto_payout'] ?? true,
                 'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
-            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
+            'pending_debts' => BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')->with('booking:id,booking_id')->get()->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_ref'=>$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
+            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
             'pending_payouts' => $admin ? BusinessWalletPayout::whereIn('wallet_id', $wallets->modelKeys())->where('status', 'pending')->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
                 $w = $wallets->find($p->wallet_id);
 
@@ -61,6 +65,7 @@ class BusinessWalletController extends Controller
 
     public function open(Request $r, BusinessWalletLedger $ledger)
     {
+        abort_if(config('business_wallet.settlement_currency', true), 409, 'Wallet currency is set automatically by the actual Stripe settlement. You can add bank details before your first payment.');
         $d = $r->validate(['business_id' => 'required|integer', 'currency' => 'required|string|size:3']);
         $b = $this->business($r, $d['business_id']);
         abort_unless(BusinessOwnership::owns($r->user(), $b) || PaymentRefundAccess::allows($r->user()), 403);
@@ -92,7 +97,23 @@ class BusinessWalletController extends Controller
             'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) $p->receipt_path]);
 
-        return sendSuccess('Wallet ledger', ['entries' => $q->paginate(50), 'payouts' => $payouts, 'balances' => $ledger->balances($w)]);
+        $entries = $q->paginate(50);
+        $entries->getCollection()->each(fn ($e) => $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $w->currency)));
+        return sendSuccess('Wallet ledger', ['entries' => $entries, 'payouts' => $payouts, 'balances' => $ledger->balances($w)]);
+    }
+
+    public function businessBank(Request $r, int $id)
+    {
+        $b = $this->business($r, $id);
+        abort_unless(!BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b), 403, 'Only an active business owner may change bank details.');
+        $r->validate(['bank'=>'required|array', 'confirmed'=>'accepted', 'auto_payout'=>'required|boolean']);
+        $bank = BusinessBankDetails::validate($r->input('bank'));
+        DB::transaction(function () use ($r, $b, $bank) {
+            $b = Business::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $b->forceFill(['wallet_bank_profile'=>['bank'=>$bank, 'auto_payout'=>$r->boolean('auto_payout'), 'updated_by'=>$r->user()->id, 'updated_at'=>now()->toIso8601String()]])->save();
+            AccountAdministration::audit($r, 'business.wallet_bank_changed', 'business', $b->id, ['future_wallets'=>true, 'last4'=>substr($bank['iban'] ?? $bank['account'], -4), 'country'=>$bank['country']]);
+        });
+        return sendSuccess('Bank details saved for future settlement wallets. Existing payout requests are unchanged.');
     }
 
     public function bank(Request $r, int $id)
@@ -102,7 +123,9 @@ class BusinessWalletController extends Controller
         abort_unless(! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b), 403, 'Only an active business owner may change bank details.');
         $r->validate(['bank' => 'required|array', 'confirmed' => 'accepted', 'auto_payout' => 'required|boolean']);
         $bank = BusinessBankDetails::validate($r->input('bank'));
-        DB::transaction(function () use ($w, $r, $bank) {
+        DB::transaction(function () use ($w, $b, $r, $bank) {
+            $b = Business::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $b->forceFill(['wallet_bank_profile'=>['bank'=>$bank, 'auto_payout'=>$r->boolean('auto_payout'), 'updated_by'=>$r->user()->id, 'updated_at'=>now()->toIso8601String()]])->save();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
             $before = ['last4' => $w->bank_last4, 'country' => $w->bank_country, 'auto_payout' => $w->auto_payout];
             $w->update(['bank_details' => $bank, 'bank_country' => $bank['country'], 'bank_last4' => substr($bank['iban'] ?? $bank['account'], -4),

@@ -1,0 +1,263 @@
+<?php
+
+use App\Models\Booking;
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletDebt;
+use App\Models\Listing;
+use App\Models\Payment;
+use App\Models\PaymentRefund;
+use App\Models\User;
+use App\Models\Venue;
+use App\Services\BusinessWalletLedger;
+use App\Services\BusinessWalletProcessor;
+use App\Services\SettlementWalletLedger;
+use App\Services\StripeProcessingFees;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Nnjeim\World\Models\Country;
+use Spatie\Permission\Models\Role;
+
+uses(RefreshDatabase::class);
+beforeEach(function () {
+    config(['business_wallet.settlement_currency' => true, 'business_wallet.processing_fees' => true, 'business_wallet.enabled' => true, 'preview.enabled' => false, 'preview.workspace' => false]);
+    foreach (['provider_admin', 'super_admin', 'manager', 'customer'] as $role) {
+        Role::findOrCreate($role, 'web');
+    }
+    $this->owner = User::factory()->create(['status' => 'active']);
+    $this->owner->assignRole('provider_admin');
+    $this->business = Business::create(['name' => 'QA settlement', 'username' => 'qa-'.uniqid(), 'owner_id' => $this->owner->id, 'status' => 'active']);
+    $this->venue = Venue::forceCreate(['name' => 'QA venue', 'status' => 'active', 'business_id' => $this->business->id, 'owner_user_id' => $this->owner->id, 'operator_type' => 'provider', 'currency_override' => 'QAR']);
+    $this->listing = Listing::create(['name' => 'QA listing', 'venue_id' => $this->venue->id, 'status' => 'active', 'base_price' => 100, 'capacity' => 10, 'slot_duration' => 60, 'payment_options' => []]);
+    $this->ledger = app(BusinessWalletLedger::class);
+    $this->fees = app(StripeProcessingFees::class);
+    $this->travelTo(CarbonImmutable::parse('2026-11-10 09:30:00', 'UTC'));
+});
+function settlementBooking($t, array $attributes = [])
+{
+    return Booking::create($attributes + ['user_id' => $t->owner->id, 'venue_id' => $t->venue->id, 'listing_id' => $t->listing->id, 'date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'subtotal' => 100, 'total_price' => 100, 'currency' => 'QAR', 'status' => 'pending', 'origin' => 'bookboll_web', 'commission_channel' => 'marketplace', 'commission_effective_pct' => 10, 'commission_fee_minor' => 1000, 'commission_currency' => 'QAR', 'payment_method' => 'online_payment']);
+}
+function settlementReceipt($b, $amount = 100, $type = 'full')
+{
+    return Payment::create(['booking_id' => $b->id, 'user_id' => $b->user_id, 'amount' => $amount, 'currency' => $b->currency, 'type' => $type, 'method' => 'online', 'status' => 'paid', 'paid_at' => now(), 'date' => now(), 'charge_id' => 'ch_settlement_'.$b->id, 'payment_id' => 'QA-'.$b->id.'-'.$type]);
+}
+function settlementCharge($payments, $gross = 4125, $fee = 257, $currency = 'AUD')
+{
+    $payments = collect($payments);
+    $p = $payments->first();
+    $total = $payments->sum(fn ($r) => Money::toMinor($r->amount, $r->currency));
+
+    return ['id' => $p->charge_id, 'currency' => strtolower($p->currency), 'amount' => $total, 'paid' => true, 'captured' => true, 'balance_transaction' => ['id' => 'txn_settlement_'.$p->id, 'currency' => strtolower($currency), 'amount' => $gross, 'fee' => $fee, 'net' => $gross - $fee, 'exchange_rate' => $currency === $p->currency ? null : $gross / $total, 'fee_details' => [['amount' => $fee, 'currency' => strtolower($currency), 'type' => 'stripe_fee', 'description' => 'Stripe processing fees']]]];
+}
+function settlementRefund($b, $p, $by = 'bookboll')
+{
+    $r = PaymentRefund::create(['source_payment_id' => $p->id, 'requested_by' => $b->user_id, 'charge_id' => $p->charge_id, 'idempotency_key' => uniqid(), 'amount_minor' => Money::toMinor($p->amount, $p->currency), 'currency' => $p->currency, 'status' => 'pending', 'requested_for' => $by, 'reason' => 'requested_by_customer', 'payment_ids' => [$p->id], 'before' => []]);
+    $p->forceFill(['payment_refund_id' => $r->id])->saveQuietly();
+
+    return $r;
+}
+it('waits for Stripe then reconciles actual AUD gross, fee, cost and fourteen-day hold', function () {
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b);
+    expect($b->financial_context['wallet_version'])->toBe(2);
+    $this->ledger->online($b, [$p->id]);
+    $pending = settlementCharge([$p]);
+    $pending['balance_transaction'] = null;
+    $this->fees->record($pending);
+    expect(BusinessWallet::count())->toBe(0)->and(app(SettlementWalletLedger::class)->pending($this->business->id))->toBe(1);
+    $charge = settlementCharge([$p]);
+    $this->fees->record($charge);
+    $this->fees->record($charge);
+    $this->fees->record($pending);
+    $w = BusinessWallet::firstOrFail();
+    expect($w->currency)->toBe('AUD')->and($w->entries()->count())->toBe(3)
+        ->and((int) $w->entries()->where('type', 'online_payment')->sum('amount_minor'))->toBe(4125)
+        ->and((int) $w->entries()->where('type', 'platform_fee')->sum('amount_minor'))->toBe(-413)
+        ->and((int) $w->entries()->where('type', 'processing_fee')->sum('amount_minor'))->toBe(-257)
+        ->and($this->ledger->balances($w)['on_hold_minor'])->toBe(3455);
+    $this->travelTo(CarbonImmutable::parse('2026-11-24 09:29:59', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(0);
+    $this->travelTo(CarbonImmutable::parse('2026-11-24 09:30:00', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(3455);
+    $this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries')->assertOk()->assertJsonPath('data.entries.data.0.original_minor_factor', 100);
+    $report = $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data.summary');
+    $analytics = $this->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary');
+    expect($report)->toBe($analytics)->and(collect($report)->firstWhere('currency', 'QAR')['provider_received'])->toEqual(83.77);
+});
+it('conserves cents across two-slot full payments on both surfaces', function ($origin) {
+    $a = settlementBooking($this, ['origin' => $origin]);
+    $b = settlementBooking($this, ['origin' => $origin]);
+    $p = settlementReceipt($a);
+    $q = settlementReceipt($b);
+    $q->update(['charge_id' => $p->charge_id]);
+    $this->fees->record(settlementCharge([$p, $q], 8251, 484));
+    $w = BusinessWallet::first();
+    expect((int) $w->entries()->where('type', 'online_payment')->sum('amount_minor'))->toBe(8251)
+        ->and((int) $w->entries()->where('type', 'platform_fee')->sum('amount_minor'))->toBe(-825)
+        ->and((int) $w->entries()->where('type', 'processing_fee')->sum('amount_minor'))->toBe(-484)
+        ->and($this->ledger->balances($w)['balance_minor'])->toBe(6942);
+})->with(['bookboll_web', 'provider_site']);
+it('handles zero-decimal booking and settlement currencies', function ($bookingCurrency, $settlementCurrency, $amount, $gross, $fee, $expected) {
+    $b = settlementBooking($this, ['currency' => $bookingCurrency, 'commission_currency' => $bookingCurrency, 'commission_fee_minor' => Money::toMinor($amount / 10, $bookingCurrency), 'total_price' => $amount]);
+    $p = settlementReceipt($b, $amount);
+    $this->fees->record(settlementCharge([$p], $gross, $fee, $settlementCurrency));
+    expect(BusinessWallet::first()->currency)->toBe($settlementCurrency)->and($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe($expected);
+})->with([['JPY', 'AUD', 1000, 640, 30, 546], ['QAR', 'JPY', 100, 4000, 200, 3400]]);
+it('converts offline debts only once using the next actual matching Stripe exchange rate', function () {
+    $old = settlementReceipt(settlementBooking($this));
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    $b = settlementBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWallet::count())->toBe(0)->and(BusinessWalletDebt::first()->amount_minor)->toBe(300);
+    $this->fees->record(settlementCharge([$old]));
+    expect(BusinessWalletDebt::first()->wallet_entry_id)->toBeNull();
+    $new = settlementReceipt(settlementBooking($this));
+    $charge = settlementCharge([$new]);
+    $charge['balance_transaction']['exchange_rate'] = 0.41334;
+    $this->fees->record($charge);
+    $this->fees->record($charge);
+    $d = BusinessWalletDebt::first();
+    $w = BusinessWallet::first();
+    expect((int) $w->entries()->where('type', 'offline_fee')->sum('amount_minor'))->toBe(-124)->and($d->conversion['source_payment_id'])->toBe($new->id)
+        ->and($d->conversion['exchange_rate'])->toEqual(0.41334);
+    $b->update(['status' => 'cancelled', 'total_price' => 20]);
+    $this->ledger->offline($b->fresh());
+    $later = settlementReceipt(settlementBooking($this));
+    $this->fees->record(settlementCharge([$later], 5000, 100));
+    expect($w->entries()->where('type', 'offline_fee')->count())->toBe(1)->and(BusinessWalletDebt::count())->toBe(1)
+        ->and(Payment::find($d->charge_record_id)->financial_context['conversion_pending'])->toBeFalse();
+});
+it('cannot use another business or another original currency to settle a debt', function () {
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    settlementBooking($this, ['origin' => 'manual_admin']);
+    $otherCurrency = settlementReceipt(settlementBooking($this, ['currency' => 'USD', 'commission_currency' => 'USD']));
+    $this->fees->record(settlementCharge([$otherCurrency]));
+    $other = Business::create(['name' => 'Other', 'username' => 'other', 'status' => 'active']);
+    $this->venue->forceFill(['business_id' => $other->id])->save();
+    $otherBusiness = settlementReceipt(settlementBooking($this));
+    $this->fees->record(settlementCharge([$otherBusiness]));
+    expect(BusinessWalletDebt::first()->wallet_entry_id)->toBeNull();
+    $this->getJson('/api/admin/business-wallets')->assertOk()->assertJsonCount(1, 'data.pending_debts');
+});
+it('uses a deposit rate for offline conversion without charging its processing fee to the provider', function () {
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    settlementBooking($this, ['origin' => 'manual_admin']);
+    $p = settlementReceipt(settlementBooking($this, ['payment_method' => 'deposit_remaining_on_arrival']), 10, 'deposit');
+    $this->fees->record(settlementCharge([$p], 413, 52));
+    $w = BusinessWallet::first();
+    expect($w->currency)->toBe('AUD')->and($w->entries()->count())->toBe(1)->and($this->ledger->balances($w)['balance_minor'])->toBe(-124);
+});
+it('leaves normal deposits outside the provider wallet', function () {
+    $p = settlementReceipt(settlementBooking($this, ['payment_method' => 'deposit_remaining_on_arrival']), 10, 'deposit');
+    $this->fees->record(settlementCharge([$p], 413, 52));
+    expect(BusinessWallet::count())->toBe(0)->and($p->fresh()->processing_cost['payer'])->toBe('bookboll');
+});
+it('allocates each multi-slot deposit entirely to Bookboll without exceeding that slot settlement', function () {
+    $p = settlementReceipt(settlementBooking($this), 10, 'deposit');
+    $q = settlementReceipt(settlementBooking($this), 10, 'deposit');
+    $q->update(['charge_id' => $p->charge_id]);
+    $this->fees->record(settlementCharge([$p, $q], 825, 72));
+    foreach ([$p, $q] as $receipt) {
+        $c = $receipt->fresh()->processing_cost;
+        expect($c['settlement_bookboll_fee_minor'])->toBe($c['settlement_payment_minor']);
+    }
+    expect(BusinessWallet::count())->toBe(0);
+});
+it('keeps actual AUD processing costs after refunds, keeps only provider-requested Bookboll fees and releases failed refunds', function ($by, $net) {
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b);
+    $this->fees->record(settlementCharge([$p]));
+    $r = settlementRefund($b, $p, $by);
+    $this->ledger->refund($r, 'pending');
+    $this->ledger->refund($r, 'pending');
+    $w = BusinessWallet::first();
+    expect($this->ledger->balances($w)['on_hold_minor'])->toBe(0)->and($this->ledger->balances($w)['available_minor'])->toBe($net);
+    $r->update(['status' => 'failed']);
+    $this->ledger->refund($r, 'failed');
+    expect($this->ledger->balances($w)['on_hold_minor'])->toBe(3455)->and($this->ledger->balances($w)['available_minor'])->toBe(0);
+})->with([['provider', -670], ['bookboll', -257]]);
+it('applies late settlement after a successful refund and records a retained fee once', function () {
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b);
+    $r = settlementRefund($b, $p, 'provider');
+    $r->update(['status' => 'succeeded']);
+    $this->ledger->refund($r, 'succeeded');
+    expect(BusinessWallet::count())->toBe(0);
+    $this->fees->record(settlementCharge([$p]));
+    $this->fees->record(settlementCharge([$p]));
+    expect($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(-670)
+        ->and(Payment::where('type', 'retained_refund_fee')->count())->toBe(1);
+});
+it('charges a provider-refunded deposit only the original AUD Bookboll allocation', function () {
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b, 10, 'deposit');
+    $r = settlementRefund($b, $p, 'provider');
+    $r->update(['status' => 'succeeded']);
+    expect(app(SettlementWalletLedger::class)->pending($this->business->id))->toBe(1);
+    $this->fees->record(settlementCharge([$p], 413, 52));
+    expect($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(-413)
+        ->and(BusinessWallet::first()->entries()->where('type', 'processing_fee')->count())->toBe(0);
+});
+it('reconciles external reversals and recoveries without duplicate debits', function () {
+    $p = settlementReceipt(settlementBooking($this));
+    $charge = settlementCharge([$p]);
+    $this->fees->record($charge);
+    $charge['amount_refunded'] = 10000;
+    app(BusinessWalletProcessor::class)->reconcile($charge);
+    app(BusinessWalletProcessor::class)->reconcile($charge);
+    $w = BusinessWallet::first();
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(-257)->and($this->ledger->balances($w)['on_hold_minor'])->toBe(0);
+    $charge['amount_refunded'] = 0;
+    app(BusinessWalletProcessor::class)->reconcile($charge);
+    expect($this->ledger->balances($w)['balance_minor'])->toBe(3455);
+});
+it('blocks monthly payout until pending offline fees are converted, then snapshots the receiving bank', function () {
+    $p = settlementReceipt(settlementBooking($this));
+    $this->fees->record(settlementCharge([$p]));
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'AU', 'account' => '12345678']]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-30', 'UTC'));
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    settlementBooking($this, ['origin' => 'manual_admin']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01', 'UTC'));
+    expect($this->ledger->requestMonthEnd($w))->toBeNull();
+    $next = settlementReceipt(settlementBooking($this), 10, 'deposit');
+    $this->fees->record(settlementCharge([$next], 413, 52));
+    $payout = $this->ledger->requestMonthEnd($w);
+    expect($payout->amount_minor)->toBe(3331)->and($payout->bank_snapshot['account'])->toBe('12345678');
+    $w->update(['bank_details' => ['country' => 'AU', 'account' => '87654321']]);
+    expect($payout->fresh()->bank_snapshot['account'])->toBe('12345678');
+});
+it('saves an encrypted owner-only bank profile before Stripe determines wallet currency', function () {
+    Country::create(['name' => 'Australia', 'iso2' => 'AU', 'iso3' => 'AUS', 'phone_code' => '61', 'region' => 'Oceania', 'subregion' => 'Australia and New Zealand', 'status' => 1]);
+    $bank = ['country' => 'AU', 'bank_name' => 'QA Bank', 'holder' => 'QA Business', 'account' => '123456789', 'routing' => '062000'];
+    $url = '/api/admin/business-wallet-banks/'.$this->business->id;
+    $body = ['bank' => $bank, 'confirmed' => true, 'auto_payout' => true];
+    $this->actingAs($this->owner)->putJson($url, $body)->assertOk();
+    expect(BusinessWallet::count())->toBe(0)->and(DB::table('businesses')->where('id', $this->business->id)->value('wallet_bank_profile'))->not->toContain('123456789');
+    $this->getJson('/api/admin/business-wallets')->assertOk()->assertDontSee('123456789');
+    $p = settlementReceipt(settlementBooking($this));
+    $this->fees->record(settlementCharge([$p]));
+    expect(BusinessWallet::first()->currency)->toBe('AUD')->and(BusinessWallet::first()->bank_details['account'])->toBe('123456789');
+    $admin = User::factory()->create(['status' => 'active']);
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin)->putJson($url, $body)->assertForbidden();
+    $other = User::factory()->create(['status' => 'active']);
+    $other->assignRole('provider_admin');
+    $this->actingAs($other)->putJson($url, $body)->assertForbidden();
+    $this->getJson('/api/admin/business-wallets')->assertOk()->assertJsonCount(0, 'data.pending_debts');
+});
+it('does not convert previously recorded wallet credits when the policy changes', function () {
+    config(['business_wallet.settlement_currency' => false]);
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b);
+    config(['business_wallet.settlement_currency' => true]);
+    $this->ledger->online($b,[$p->id]);
+    $this->fees->record(settlementCharge([$p]));
+    expect(BusinessWallet::first()->currency)->toBe('QAR')->and($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(8377);
+});

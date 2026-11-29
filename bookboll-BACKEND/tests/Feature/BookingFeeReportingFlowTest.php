@@ -246,6 +246,12 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     }
     expect(ProviderWallet::count())->toBe(0); // New bookings never credit the legacy wallet.
     if (!$deposit && $operator === 'provider') {
+        // Settlement-currency wallets wait for the asynchronous Stripe balance
+        // transaction. This matrix isolates commission overrides (zero processor
+        // cost); cross-currency actual costs have their own settlement suite.
+        expect(\App\Models\BusinessWallet::where('business_id',$this->business->id)->count())->toBe(0);
+        app(\App\Services\StripeProcessingFees::class)->record(['id'=>'ch_fee_flow','currency'=>'qar','amount'=>20000,'paid'=>true,'captured'=>true,
+            'balance_transaction'=>['id'=>'txn_fee_flow','currency'=>'qar','amount'=>20000,'fee'=>0,'net'=>20000,'exchange_rate'=>null,'fee_details'=>[]]]);
         $w=\App\Models\BusinessWallet::where('business_id',$this->business->id)->sole();
         expect(app(\App\Services\BusinessWalletLedger::class)->balances($w)['on_hold_minor'])->toBe((int)round($share*100));
     }

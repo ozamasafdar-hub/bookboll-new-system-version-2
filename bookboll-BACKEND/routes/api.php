@@ -559,6 +559,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::middleware('capability:view_wallet,manage_payouts,approve_payouts,platform_admin')->group(function () {
             $controller=\App\Http\Controllers\Admin\BusinessWalletController::class;
             Route::get('business-wallets',[$controller,'index']);
+            Route::put('business-wallet-banks/{id}',[$controller,'businessBank']);
             Route::post('business-wallets',[$controller,'open']);
             Route::get('business-wallets/{id}/entries',[$controller,'entries']);
             Route::put('business-wallets/{id}/bank',[$controller,'bank']);

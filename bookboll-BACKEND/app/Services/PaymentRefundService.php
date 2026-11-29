@@ -128,6 +128,7 @@ final class PaymentRefundService
             'wallet_fee_policy'=>$plan['payments']->contains(fn($p)=>$p->booking && BusinessWalletLedger::uses($p->booking)),
             'retained_wallet_fee'=>Money::toMajor($plan['payments']->sum(function($p){
                 if(!$p->booking || !BusinessWalletLedger::uses($p->booking)) return 0;
+                if(SettlementWalletLedger::uses($p->booking)) return SettlementWalletLedger::bookingFee($p);
                 if($p->type==='deposit') return Money::toMinor($p->amount,$p->currency);
                 return (int)(\App\Models\BusinessWalletEntry::where('event_key','receipt:'.$p->id)->first()?->metadata['fee_minor']??0);
             }),$plan['currency']),

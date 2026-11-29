@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Business;
 use App\Models\BusinessWallet;
 use App\Models\Payment;
 use App\Support\Money;
@@ -59,6 +60,33 @@ class StripeProcessingFees
         // cumulative allocation conserves every minor unit across multi-slot receipts.
         $feeTotal = $confirmed ? (int) round((int) $bt['fee'] * $total / (int) $bt['amount']) : 0;
         $cursor = 0;
+        $settlementFees = [];
+        if ($confirmed) {
+            $grossParts = [];
+            $fractions = [];
+            foreach ($payments as $p) {
+                $amount = Money::toMinor($p->amount, $currency);
+                $grossParts[$p->id] = intdiv(($cursor + $amount) * (int) $bt['amount'], $total) - intdiv($cursor * (int) $bt['amount'], $total);
+                $exact = SettlementWalletLedger::bookingFee($p) * (int) $bt['amount'] / $total;
+                $settlementFees[$p->id] = min($grossParts[$p->id], (int) floor($exact));
+                $fractions[$p->id] = $exact - floor($exact);
+                $cursor += $amount;
+            }
+            $target = (int) round($payments->sum(fn ($p) => SettlementWalletLedger::bookingFee($p)) * (int) $bt['amount'] / $total);
+            arsort($fractions, SORT_NUMERIC);
+            for ($remaining = $target - array_sum($settlementFees); $remaining > 0;) {
+                $advanced = false;
+                foreach ($fractions as $id => $fraction) {
+                    if ($remaining > 0 && $settlementFees[$id] < $grossParts[$id]) {
+                        $settlementFees[$id]++;
+                        $remaining--;
+                        $advanced = true;
+                    }
+                }
+                abort_unless($advanced, 409, 'Stripe fee allocation exceeds the settled payment.');
+            }
+        }
+        $cursor = 0;
         foreach ($payments as $p) {
             $amount = Money::toMinor($p->amount, $currency);
             $next = $cursor + $amount;
@@ -72,12 +100,32 @@ class StripeProcessingFees
                     'stripe_net_minor' => (int) $bt['net'], 'exchange_rate' => $bt['exchange_rate'] ?? null,
                     'fee_details' => array_map(fn ($f) => array_intersect_key($f, array_flip(['amount', 'currency', 'description', 'type'])), $bt['fee_details'] ?? []),
                     'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String()];
+                $cost += ['settlement_payment_minor' => intdiv($next * (int) $bt['amount'], $total) - intdiv($cursor * (int) $bt['amount'], $total),
+                    'settlement_bookboll_fee_minor' => $settlementFees[$p->id],
+                    'payment_recorded_at' => ($p->paid_at ?? $p->created_at)->format('Y-m-d H:i:s')];
             }
             $cursor = $next;
             if (! self::eligible($p)) {
                 continue;
             }
             DB::transaction(function () use ($p, $cost) {
+                if ($p->booking && SettlementWalletLedger::uses($p->booking)) {
+                    // Serialize settlement and pending-debt conversion per business.
+                    Business::whereKey($p->financial_context['business_id'])->lockForUpdate()->firstOrFail();
+                    $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
+                    if (($p->processing_cost['status'] ?? '') === 'confirmed' && $cost['status'] !== 'confirmed') {
+                        return;
+                    }
+                    $before = $p->processing_cost ?? [];
+                    $compare = $cost;
+                    unset($before['verified_at'], $compare['verified_at']);
+                    if ($before !== $compare) {
+                        $p->forceFill(['processing_cost' => $cost])->saveQuietly();
+                    }
+                    app(SettlementWalletLedger::class)->sync($p);
+
+                    return;
+                }
                 $w = self::payer($p) === 'provider' ? $this->ledger->wallet($p->financial_context['business_id'], $p->currency) : null;
                 if ($w) {
                     BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();

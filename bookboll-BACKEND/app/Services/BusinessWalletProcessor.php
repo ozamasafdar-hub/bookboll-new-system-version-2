@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Business;
 use App\Models\BusinessWallet;
 use App\Models\Payment;
 use App\Models\PaymentRefund;
@@ -22,12 +23,12 @@ class BusinessWalletProcessor
         }
         $object = $event->data->object;
         $chargeId = str_starts_with($event->type, 'charge.dispute.') ? $object->charge : ($event->type === 'charge.refunded' ? $object->id : $object->charge);
-        if (! $chargeId || ! Payment::where('charge_id', $chargeId)->where('financial_context->wallet_version', 1)->exists()) {
+        if (! $chargeId || ! Payment::where('charge_id', $chargeId)->whereIn('financial_context->wallet_version', [1, 2])->exists()) {
             return;
         }
         Cache::lock('stripe-refund:'.$chargeId, 60)->block(10, function () use ($chargeId, $event, $object) {
             $charge = $this->gateway->charge($chargeId, null);
-            $saved = Payment::where('charge_id', $chargeId)->where('financial_context->wallet_version', 1)->first()?->processor_adjustment;
+            $saved = Payment::where('charge_id', $chargeId)->whereIn('financial_context->wallet_version', [1, 2])->first()?->processor_adjustment;
             $disputeId = str_starts_with($event->type, 'charge.dispute.') ? $object->id : ($saved['dispute_id'] ?? null);
             $dispute = $disputeId ? $this->gateway->dispute($disputeId) : null;
             $this->reconcile($charge, $dispute);
@@ -59,6 +60,18 @@ class BusinessWalletProcessor
             $part = intdiv(min($total, $cursor + $amount) * $loss, $total) - intdiv(min($total, $cursor) * $loss, $total);
             $cursor += $amount;
             DB::transaction(function () use ($p, $part, $dispute, $state) {
+                if (SettlementWalletLedger::uses($p->booking)) {
+                    Business::whereKey($p->financial_context['business_id'])->lockForUpdate()->firstOrFail();
+                    $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
+                    $feeLoss = min(SettlementWalletLedger::bookingFee($p), (int) round($part * SettlementWalletLedger::bookingFee($p) / max(1, Money::toMinor($p->amount, $p->currency))));
+                    $adjustment = ['loss_minor' => $part, 'fee_loss_minor' => $feeLoss, 'provider_loss_minor' => $part - $feeLoss, 'state' => $state, 'dispute_id' => $dispute['id'] ?? null];
+                    if ($p->processor_adjustment !== $adjustment) {
+                        $p->forceFill(['processor_adjustment' => $adjustment])->saveQuietly();
+                    }
+                    app(SettlementWalletLedger::class)->sync($p);
+
+                    return;
+                }
                 $w = $this->ledger->wallet($p->booking->financial_context['business_id'], $p->currency);
                 BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
                 $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();

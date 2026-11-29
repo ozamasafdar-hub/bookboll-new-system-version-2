@@ -263,8 +263,11 @@ class BusinessService
                 'role' => BusinessMembership::ROLE_OWNER, 'scope' => 'all', 'status' => BusinessMembership::STATUS_ACTIVE,
                 'version' => 1, 'created_by' => $user->id]);
             if ($bank) {
+                $business->forceFill(['wallet_bank_profile'=>['bank'=>$bank, 'auto_payout'=>true, 'updated_by'=>$user->id, 'updated_at'=>now()->toIso8601String()]])->save();
+                if (!config('business_wallet.settlement_currency', true)) {
                 $currency=Country::with('currency')->find($business->country_id)?->currency?->code ?: 'QAR';
                 app(BusinessWalletLedger::class)->wallet($business->id,$currency)->update(['bank_details'=>$bank,'bank_country'=>$bank['country'],'bank_last4'=>substr($bank['iban']??$bank['account'],-4),'bank_updated_by'=>$user->id,'bank_updated_at'=>now()]);
+                }
             }
             if ($existing) \App\Support\AccountAdministration::revokeSessions($user);
 
