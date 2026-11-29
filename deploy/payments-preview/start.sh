@@ -34,14 +34,16 @@ chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable
 # unrelated production maintenance schedules against the imported data copy.
-(
+# Use the same user as PHP-FPM so scheduled jobs cannot create root-owned
+# cache/lock directories that prevent dashboard requests from writing later.
+su -s /bin/sh www-data -c '
     while :; do
-        php artisan send-booking-reminders || echo 'Comeback preview check failed; inspect application logs'
-        php artisan chat:send-alerts || echo 'Chat preview check failed; inspect application logs'
-        php artisan payments:sync-processing-costs || echo 'Stripe cost reconciliation failed; inspect application logs'
-        php artisan business-wallets:month-end || echo 'Monthly wallet request check failed; inspect application logs'
+        php artisan send-booking-reminders || echo "Comeback preview check failed; inspect application logs"
+        php artisan chat:send-alerts || echo "Chat preview check failed; inspect application logs"
+        php artisan payments:sync-processing-costs || echo "Stripe cost reconciliation failed; inspect application logs"
+        php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"
         sleep 60
     done
-) &
+' &
 php-fpm -D
 exec nginx -g 'daemon off;'
