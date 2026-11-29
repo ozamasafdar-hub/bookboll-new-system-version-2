@@ -17,3 +17,16 @@ References: https://docs.wise.com/api-reference/quote/quotecreate ; https://docs
 Sandbox connection reads the configured balance and recipient from Wise, validates AUD and the external bank, and records a single opening test balance. Changing configured account IDs never redirects an existing transfer. Funding attempts are persisted before the HTTP request; uncertain responses keep the funds reserved and require status reconciliation. Repeated confirmation never submits another funding request.
 
 Local validation: dedicated balance feature tests plus SettlementWalletTest and StripeProcessingFeesTest; frontend access/search/payment regression tests; production admin build. Railway verification and deployment results are recorded below after the browser checks.
+
+## Railway verification — 30 November 2026
+
+Deployed to the preview admin service on `codex/payments-railway-preview`. No Wise credentials or live settings were changed. Railway has no Wise sandbox credentials; its transfer checks use isolated simulation. The Wise adapter is covered by controlled HTTP fixtures, not a claim of a completed external Wise transfer.
+
+- AUD 1,000 isolated opening balance remained idempotent. Transfer #2 sent AUD 100 plus a separately recorded AUD 2 test fee, leaving AUD 898; its downloaded PDF had a valid `%PDF-1.7` header and a `SIMULATION` filename. Receipt content and watermark also pass the backend test.
+- Transfer #3 reserved AUD 52, then failed. Its reservation was released and the balance stayed AUD 898.
+- Transfer #4 sent AUD 75 with an AUD 2 test fee, then returned. Cash was restored only after recording the actual AUD 75 return; the balance became AUD 896, retaining both incurred test fees. No provider wallet or real bank was affected.
+- Full-payment booking `BKN_2026_11_00470` shows actual AUD 41.26 gross, AUD 4.12 Bookboll commission, AUD 2.42 provider-paid Stripe cost and AUD 34.72 provider online share before refunds. Its refund keeps it in reconciliation review, not available cash. Deposit booking `BKN_2026_11_00474` correctly has a Bookboll-paid AUD 0.38 processing cost and AUD -0.38 net after the platform refund adjustment.
+- Earnings → payment #24067 → the correct booking allocation → Bookboll earnings → booking #20855 all open the corresponding details. Browser console had no errors during these link checks.
+- Recorded funds remain non-transferable. Only superadmin can access this page or its endpoints; provider, ordinary platform staff and support-session access are covered by rejection tests.
+
+Browser checks found and fixed a missing initial quote status, a details-close/navigation race, stale rows during mode changes and a small-screen table-label overflow. Frontend access/search/payment checks pass (18 tests); the production admin build passes. Backend balance, wallet and Stripe-cost regression checks pass, including quote expiry, repeat submission, competing reservations, bank changes, uncertain Wise responses and refund treatment.
