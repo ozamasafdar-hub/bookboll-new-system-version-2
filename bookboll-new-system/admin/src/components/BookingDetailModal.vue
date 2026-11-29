@@ -10,6 +10,7 @@ import CustomerHistoryModal from './CustomerHistoryModal.vue'
 import { openCustomer } from '../lib/customerModal.js'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
+import { bookingInstallmentStatus } from '../lib/bookingActivity.js'
 import { dayWindows, slotsForWindows, slotInWindows } from '../lib/specialDays.js'
 import { notifyBookingChanged, notifyPaymentReceipt } from '../customer/notificationDispatch.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -524,6 +525,7 @@ const timeline = computed(() => {
     // Customer-facing installments only — commission/earning ledger splits are internal.
     if (/_commission$|_earning$/.test(p.payment_type || '')) continue
     const label = PMT_LABELS[p.payment_type] || 'Payment'
+    const paymentState = bookingInstallmentStatus(b, p)
     if (p.status === 'paid') {
       ev.push({
         key: 'pmt' + p.id, ts: p.paid_at || p.created_at, tone: 'paid',
@@ -533,7 +535,7 @@ const timeline = computed(() => {
     } else {
       ev.push({
         key: 'pmt' + p.id, ts: p.created_at, tone: 'muted',
-        text: p.status === 'refunded' ? `${label} of ${fmtAmt(p)} refunded` : ['cancelled','failed'].includes(p.status) ? `${label} of ${fmtAmt(p)} — ${p.status}` : `${label} of ${fmtAmt(p)} recorded — awaiting payment`,
+        text: paymentState === 'refunded' ? `${label} of ${fmtAmt(p)} refunded` : ['cancelled','failed'].includes(paymentState) ? `${label} of ${fmtAmt(p)} — ${paymentState}` : `${label} of ${fmtAmt(p)} recorded — awaiting payment`,
         sub: '',
       })
     }
@@ -1069,12 +1071,15 @@ function sendConfirmationEmail() {
             <div v-for="pmt in visiblePayments" :key="pmt.id" class="bdm-pmt-card">
               <div class="bdm-pmt-top">
                 <div class="bdm-pmt-type">{{ paymentTypeLabel(pmt.payment_type) }}</div>
-                <span class="bdm-status-chip" :class="statusClass(pmt.status)">{{ pmt.status }}</span>
+                <span class="bdm-status-chip" :class="statusClass(bookingInstallmentStatus(booking,pmt))">{{ bookingInstallmentStatus(booking,pmt) }}</span>
               </div>
               <div class="bdm-pmt-meta">
                 {{ methodLabel(pmt.method) }}
               </div>
-              <div v-if="pmt.status === 'pending'" class="bdm-pmt-ref">
+              <div v-if="!activeBooking && ['pending','unpaid'].includes(pmt.status)" class="bdm-pmt-ref">
+                No payment due. This booking was cancelled; the original amount is kept for reference.
+              </div>
+              <div v-else-if="pmt.status === 'pending'" class="bdm-pmt-ref">
                 Payment pending for booking {{ bookingRef }}
               </div>
               <div class="bdm-pmt-row">

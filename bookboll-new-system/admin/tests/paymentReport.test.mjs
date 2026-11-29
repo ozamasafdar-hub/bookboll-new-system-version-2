@@ -41,5 +41,5 @@ test('venue changes scope listing choices and remove only incompatible selection
     {location_id:'1',listing_id:'11,12',business_id:'bookboll,9'})
 })
 test('payment status filters do not offer wallet clearing or payout states', () => {
-  assert.deepEqual(statusOptions.map(x=>x.value), ['paid','pending','refunded','cancelled'])
+  assert.deepEqual(statusOptions.map(x=>x.value), ['paid','pending','refunded','disputed','cancelled'])
 })

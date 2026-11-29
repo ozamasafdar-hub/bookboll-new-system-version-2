@@ -12,4 +12,9 @@ export function bookingPaymentLabel(booking) {
   // A recorded ledger summary is authoritative. Stored state is shown only when no ledger exists.
   return booking.recorded_payment_summary?.status || statusLabel(booking.payment_status)
 }
+export function bookingInstallmentStatus(booking, payment) {
+  // Cancellation stops collection without rewriting the original payment record.
+  return booking?.booking_status === 'cancelled' && ['pending', 'unpaid'].includes(payment.status)
+    ? 'cancelled' : payment.status
+}
 export function activityCount(value) { return value == null ? '—' : Number(value).toLocaleString() }

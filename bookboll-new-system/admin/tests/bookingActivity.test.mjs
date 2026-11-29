@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dateError, bookingPaymentLabel, periodDates } from '../src/lib/bookingActivity.js'
+import { dateError, bookingPaymentLabel, bookingInstallmentStatus, periodDates } from '../src/lib/bookingActivity.js'
 
 const source=readFileSync(new URL('../src/lib/bookings.js',import.meta.url),'utf8')
 function exporter(api) {
@@ -33,4 +33,15 @@ test('recorded receipt state wins over legacy state and reversed dates are rejec
   assert.equal(dateError('2026-11-02','2026-11-01'),'End date must be on or after start date.')
   assert.equal(dateError('2026-11-01','2026-11-01'),'')
   assert.deepEqual(periodDates('last_month',new Date(2026,10,11)),['2026-10-01','2026-10-31'])
+})
+
+test('cancelled bookings never show unpaid installments as collectable and preserve receipt outcomes',()=>{
+  const booking={booking_status:'cancelled'}
+  for(const status of ['pending','unpaid']) {
+    const payment={status,amount:90}
+    assert.equal(bookingInstallmentStatus(booking,payment),'cancelled')
+    assert.equal(payment.status,status)
+    assert.equal(bookingInstallmentStatus({booking_status:'confirmed'},payment),status)
+  }
+  for(const status of ['paid','refunded','failed']) assert.equal(bookingInstallmentStatus(booking,{status}),status)
 })
