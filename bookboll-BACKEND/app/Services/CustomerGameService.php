@@ -740,7 +740,12 @@ class CustomerGameService
         return [
             'methods'            => $methods,
             'deposit_amount'     => (float) ($deposit['amount'] ?? 0),
-            'deposit_percentage' => (float) ($deposit['percentage'] ?? 0),
+            // No stored percentage means "follow the country rate", exactly as a
+            // court booking resolves it — not the hardcoded 20 this used to fall
+            // back to once the listing stopped freezing a number of its own.
+            'deposit_percentage' => ($deposit['percentage'] ?? null) !== null && (float) $deposit['percentage'] > 0
+                ? (float) $deposit['percentage']
+                : (float) app(BookingWalletService::class)->courtCommissionPct($listing),
         ];
     }
 

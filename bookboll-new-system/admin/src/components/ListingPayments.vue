@@ -10,7 +10,7 @@ const props = defineProps({
   payoutStatus: String,
   showErrors: Boolean, paidPlan: Boolean,
 })
-const emit = defineEmits(['channel', 'placement', 'method', 'commission', 'upgrade', 'connect', 'retry', 'choose-venue'])
+const emit = defineEmits(['channel', 'placement', 'method', 'commission', 'deposit-amount', 'upgrade', 'connect', 'retry', 'choose-venue'])
 const isSite = computed(() => props.channel === 'site')
 const visible = computed(() => isSite.value ? props.form.show_on_provider_site : props.form.show_on_marketplace)
 const noMethod = computed(() => isSite.value
@@ -94,6 +94,19 @@ function methodClick(kind, e) {
               <p v-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The rate follows your plan at the time of booking. No payout connection is needed for this method.</p>
               <p v-else class="lp-explanation">The {{ example.feePct }}% deposit is included in the booking price. It is Bookboll’s fee, not money owed to your business. Collect only the remaining {{ +(100 - example.feePct).toFixed(2) }}% when the customer arrives.</p>
               <PaymentExample :currency="currency" :total="example.total" :rows="depositRows" />
+
+              <!-- Staff-only, and never on the merchant's own site: there the
+                   deposit IS Bookboll's commission, so a merchant-set amount
+                   would let them choose their own fee (the server refuses it). -->
+              <label v-if="role !== 'provider' && !isSite" class="lp-deposit-override">
+                <span>Fixed deposit amount <small>Optional · {{ currency }}</small></span>
+                <input
+                  type="number" min="0" step="0.5" inputmode="decimal"
+                  :value="payment.deposit_amount ?? ''"
+                  :placeholder="`Follow the country rate — ${example.feePct}% = ${currency} ${example.fee}`"
+                  @input="emit('deposit-amount', $event.target.value)" />
+                <small class="lp-muted">Leave blank to follow the country's deposit percentage — it then keeps tracking that rate whenever it changes. Enter an amount to charge exactly that per booking, and the country rate will no longer apply to this listing. The customer pays the rest on arrival.</small>
+              </label>
             </div>
           </article>
 
@@ -141,6 +154,11 @@ function methodClick(kind, e) {
 .lp-status button { color: var(--primary-ink); background: var(--primary-soft); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; font-size: 12px; padding: 10px 12px; border-radius: 8px; min-height: 42px; }
 .lp-fee-rule { color: var(--text-secondary); background: var(--bg); font-size: 13px; line-height: 1.7; padding: 14px; border-radius: 8px; margin: 14px 0 22px; }
 .lp-fee-rule strong { color: var(--text); }
+.lp-deposit-override { display: grid; gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--border); }
+.lp-deposit-override > span { font-weight: 650; font-size: 13px; }
+.lp-deposit-override > span small { font-weight: 500; color: var(--text-muted, #64748b); }
+.lp-deposit-override input { max-width: 320px; padding: 10px 12px; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; }
+.lp-deposit-override .lp-muted { max-width: 70ch; line-height: 1.6; }
 .lp-commission { margin: 18px 0 24px; padding: 18px; border: 1px solid var(--warning-border); border-inline-start: 4px solid var(--warning-ink); background: var(--warning-bg); border-radius: 10px; }
 .lp-commission strong { color: var(--warning-ink); font-size: 16px; }
 .lp-commission p { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.7; max-width: 70ch; }

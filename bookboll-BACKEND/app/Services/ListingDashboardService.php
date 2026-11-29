@@ -1157,11 +1157,17 @@ class ListingDashboardService
         $po = is_array($l->payment_options) ? $l->payment_options : [];
         $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
 
+        // Blank, zero and missing all mean the same thing: no override. The
+        // editor shows an empty box with the live country rate as placeholder.
+        $override = static fn ($value) => ($value === null || $value === '' || (float) $value <= 0)
+            ? null
+            : (float) $value;
+
         return [
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
-            'deposit_amount'          => (float) ($po['deposit_amount'] ?? ($deposit['amount'] ?? 0)),
-            'deposit_percentage'      => (float) ($po['deposit_percentage'] ?? ($deposit['percentage'] ?? 20)),
+            'deposit_amount'          => $override($po['deposit_amount'] ?? ($deposit['amount'] ?? null)),
+            'deposit_percentage'      => $override($po['deposit_percentage'] ?? ($deposit['percentage'] ?? null)),
             'online_payment_enabled'  => (bool) ($l->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
             'site_deposit_percentage' => (float) ($po['site_deposit_percentage'] ?? 10),
@@ -1172,7 +1178,17 @@ class ListingDashboardService
 
     protected function mapPaymentIn(array $pay): array
     {
-        $pct = (float) ($pay['deposit_percentage'] ?? 20);
+        // A blank deposit field is NOT an override. Coercing it to a number
+        // froze today's resolved rate into the listing, so a later change to the
+        // country's percentage silently never reached it — the admin had set
+        // nothing, yet the listing behaved as though they had. Null means
+        // "follow the country rate", resolved live at booking time.
+        $asOverride = static fn ($value) => ($value === null || $value === '' || (float) $value <= 0)
+            ? null
+            : (float) $value;
+
+        $pct     = $asOverride($pay['deposit_percentage'] ?? null);
+        $amount  = $asOverride($pay['deposit_amount'] ?? null);
         $enabled = (bool) ($pay['deposit_enabled'] ?? false);
 
         return [
@@ -1180,12 +1196,12 @@ class ListingDashboardService
             'payment_options' => [
                 'cash_on_arrival'         => (bool) ($pay['cash_on_arrival'] ?? false),
                 'deposit_enabled'         => $enabled,
-                'deposit_amount'          => (float) ($pay['deposit_amount'] ?? 0),
+                'deposit_amount'          => $amount,
                 'deposit_percentage'      => $pct,
                 'online_payment_enabled'  => (bool) ($pay['online_payment_enabled'] ?? false),
                 'deposit'                 => [
                     'enabled'    => $enabled,
-                    'amount'     => (float) ($pay['deposit_amount'] ?? 0),
+                    'amount'     => $amount,
                     'percentage' => $pct,
                 ],
                 'site_deposit_enabled'    => (bool) ($pay['site_deposit_enabled'] ?? false),
