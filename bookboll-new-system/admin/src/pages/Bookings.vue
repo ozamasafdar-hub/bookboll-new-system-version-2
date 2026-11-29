@@ -479,7 +479,7 @@ async function exportCSV(useFilters) {
     { label: 'Total',          key: 'total' },
     { label: 'Currency',       fn: b => currencyOf(b) },
     { label: 'Booking Status', key: 'booking_status' },
-    { label: 'Payment Status', key: 'payment_status' },
+    { label: 'Payment Status', fn: bookingPaymentLabel },
     { label: 'Payment Method', key: 'payment_method' },
     { label: 'Type',           fn: b => kindLabel(b) },
     { label: 'Booked via',     fn: b => activityChannelLabel(b.report_channel) },
@@ -640,7 +640,7 @@ async function exportCSV(useFilters) {
               <td class="bs-booking"><button class="bk-ref" @click="viewingId=b.id">{{bookingRefLabel(b)}}</button><div class="bk-customer-name">{{customerName(b)}}</div><small class="cell-sub">{{activityChannelLabel(b.report_channel)}}</small><small v-if="b.record_purpose==='provider_slot_block'" class="cell-sub">Schedule block</small></td>
               <td class="bs-date"><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
               <td class="bs-listing"><div class="bk-listing">{{listingName(b)}}</div><small class="cell-sub">{{locationName(b)}}</small></td>
-              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{statusLabel(b.payment_status)}}</small></td>
+              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{bookingPaymentLabel(b)}}</small></td>
               <td class="bs-status"><span class="badge" :class="statusBadge(b.booking_status)">{{b.booking_status==='confirmed'?'Confirmed':statusLabel(b.booking_status)}}</span></td>
               <td class="bs-details"><button class="bk-view-details" :aria-label="'View details for '+bookingRefLabel(b)" @click="viewingId=b.id">View details</button><details v-if="can(CAP.MANAGE_BOOKINGS)&&b.booking_status!=='cancelled'" class="bs-more"><summary>More <ChevronDown :size="12"/></summary><div><button @click="openEdit($event,b)">Edit booking</button><button @click="promptCancel($event,b)">Cancel booking</button></div></details></td>
             </tr>

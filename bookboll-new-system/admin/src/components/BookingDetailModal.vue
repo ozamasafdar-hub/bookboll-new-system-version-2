@@ -658,8 +658,7 @@ const paidSoFar = computed(() =>
   booking.value?.recorded_payment_summary ? booking.value.recorded_payment_summary.paid : payments.value.filter(p => p.status === 'paid').reduce((s, p) => s + Number(p.amount || 0), 0))
 
 // ── Pay by QR: the customer scans and pays the balance online ─────────────────
-// Available only when online money has somewhere to go: a Bookboll-run venue
-// (no owner), or a provider whose BOOKINGS wallet has an active Stripe rail.
+// Availability follows the current online-payment configuration for this booking.
 const qrPayAvailable = computed(() => {
   if (!(totalPending.value > 0) || !location.value || !can(CAP.ACCEPT_PAYMENTS)) return false
   return onlinePaymentReady.value
@@ -824,8 +823,10 @@ function fmtMoney(n) {
 /** total / amount paid / balance still pending for this booking */
 function invoiceTotals() {
   const total   = Number(booking.value?.total || 0)
-  const pending = totalPending.value
-  return { total, pending, paid: Math.max(0, total - pending) }
+  const pending = activeBooking.value ? totalPending.value : 0
+  const paid = paidSoFar.value
+  const status = booking.value?.recorded_payment_summary?.status || (activeBooking.value ? booking.value?.payment_status : 'Cancelled') || 'Needs review'
+  return { total, pending, paid, status }
 }
 
 /**
@@ -836,7 +837,7 @@ function invoiceTotals() {
 function generateInvoice() {
   if (!booking.value) return
   const b = booking.value
-  const { total, pending, paid } = invoiceTotals()
+  const { total, pending, paid, status } = invoiceTotals()
   const cust = customer.value || {}
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
   const rowsHtml = []
@@ -905,9 +906,9 @@ function generateInvoice() {
   </table>
   <div class="totals">
     <div class="row"><span>Total</span><span>${esc(fmtMoney(total))}</span></div>
-    <div class="row paid"><span>Paid</span><span>${esc(fmtMoney(paid))}</span></div>
+    <div class="row paid"><span>Paid</span><span>${paid == null ? 'Needs review' : esc(fmtMoney(paid))}</span></div>
     ${pending > 0 ? `<div class="row bal"><span>Balance due</span><span>${esc(fmtMoney(pending))}</span></div>` : ''}
-    <div class="row grand"><span>${pending > 0 ? 'Amount due' : 'Status'}</span><span>${pending > 0 ? esc(fmtMoney(pending)) : '<span class="status pill-paid">PAID</span>'}</span></div>
+    <div class="row grand"><span>${pending > 0 ? 'Amount due' : 'Status'}</span><span>${pending > 0 ? esc(fmtMoney(pending)) : `<span class="status">${esc(status)}</span>`}</span></div>
   </div>
   <div class="foot">Thank you for booking with Bookboll · ${esc(bookingRef.value)}</div>
 </div>
@@ -928,13 +929,13 @@ function generateInvoice() {
 function sendConfirmationEmail() {
   if (!customer.value?.email || !booking.value) return
   const b = booking.value
-  const { total, pending } = invoiceTotals()
+  const { total, pending, status } = invoiceTotals()
   const venue   = listing.value?.name ? `${listing.value.name} (${location.value?.name || ''})` : (location.value?.name || 'your booking')
   const dateStr = fmtDate(b.booking_date)
   const timeStr = `${fmtTime(b.start_time)}–${fmtTime(b.end_time)}`
   const payLine = pending > 0
     ? `Total: ${fmtMoney(total)} — Balance due on arrival: ${fmtMoney(pending)}.`
-    : `Total: ${fmtMoney(total)} (paid).`
+    : `Total: ${fmtMoney(total)} — Payment status: ${status}.`
   const subject = `Booking confirmed — ${bookingRef.value}`
   const body = [
     `Hi ${customer.value.full_name || 'there'},`,
