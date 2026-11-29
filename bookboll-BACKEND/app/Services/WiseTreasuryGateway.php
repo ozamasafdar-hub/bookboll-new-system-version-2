@@ -2,6 +2,8 @@
 namespace App\Services;
 
 use App\Models\BookbollTreasuryTransfer;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 /** Sandbox only. No configuration or request parameter can select the production host. */
@@ -18,11 +20,17 @@ class WiseTreasuryGateway
     private function request(string $method, string $path, array $body = [], bool $pdf = false)
     {
         abort_unless($this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
-        $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
-            ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
-            ->send($method, self::BASE.$path, $body ? ['json'=>$body] : []);
+        try {
+            $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
+                ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
+                ->send($method, self::BASE.$path, $body ? ['json'=>$body] : []);
+        } catch (ConnectionException $e) {
+            abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
+        }
         abort_unless($r->successful(), 502, 'Wise sandbox could not complete this request. No real funds can be sent. Refresh the transfer before retrying.');
-        return $pdf ? $r->body() : $r->json();
+        if ($pdf) return $r->body();
+        abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
+        return $r->json();
     }
 
     public function quote(int $targetMinor): array
@@ -35,11 +43,17 @@ class WiseTreasuryGateway
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
         abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === 'AUD', 409, 'No supported AUD balance-funded quote is available.');
         $price = data_get($option, 'price.total.value');
-        abort_unless(is_array($price) && isset($price['amount']) && ($price['currency'] ?? '') === 'AUD', 409, 'Wise did not return a complete fee breakdown.');
+        abort_unless(is_array($price) && is_numeric($price['amount'] ?? null) && ($price['currency'] ?? '') === 'AUD'
+            && is_numeric($option['sourceAmount'] ?? null) && is_numeric($option['targetAmount'] ?? null), 409, 'Wise did not return a complete fee breakdown.');
         $fee = (int) round($price['amount']*100);
         $debit = (int) round($option['sourceAmount']*100);
         $target = (int) round($option['targetAmount']*100);
         abort_unless($fee >= 0 && $target === $targetMinor && $debit === $target + $fee, 409, 'The Wise quote amounts do not reconcile.');
+        abort_unless(is_string($q['id'] ?? null) && $q['id'] !== '' && is_numeric($q['rate'] ?? null) && (float)$q['rate'] === 1.0
+            && is_string($q['expirationTime'] ?? null),409,'Wise did not return a complete AUD transfer quote.');
+        try { $expires = CarbonImmutable::parse($q['expirationTime']); }
+        catch (\Throwable $e) { abort(409,'Wise returned an invalid quote expiry. Request a new quote.'); }
+        abort_unless($expires->isFuture(),409,'The Wise quote expired. Request a new quote.');
         return ['quote_id'=>$q['id'], 'debit_minor'=>$debit, 'fee_minor'=>$fee, 'target_minor'=>$target,
             'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$q['expirationTime'], 'quote'=>$q];
     }
@@ -94,12 +108,17 @@ class WiseTreasuryGateway
     public function status(BookbollTreasuryTransfer $t): array
     {
         abort_unless($t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id), 423);
-        return $this->request('GET', 'transfers/'.$t->external_id);
+        $this->guardSnapshot($t->bank_snapshot);
+        $r = $this->request('GET', 'transfers/'.$t->external_id);
+        abort_unless((string)($r['id'] ?? '') === (string)$t->external_id
+            && (!isset($r['targetAccount']) || (int)$r['targetAccount'] === (int)$t->bank_snapshot['recipient_id']),409,'Wise returned a different transfer. The balance has not been changed.');
+        return $r;
     }
 
     public function receipt(BookbollTreasuryTransfer $t): string
     {
         abort_unless($t->account->mode === 'wise_sandbox' && $t->status === 'sent' && ctype_digit((string)$t->external_id), 409);
+        $this->guardSnapshot($t->bank_snapshot);
         $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', [], true);
         abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');
         return $pdf;

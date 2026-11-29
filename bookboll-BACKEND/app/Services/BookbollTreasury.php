@@ -67,13 +67,16 @@ class BookbollTreasury
         abort_unless($a->bank, 409, 'Add a test destination before reviewing a transfer.');
         if ($a->mode === 'wise_sandbox') {
             $this->wise->guardSnapshot($a->bank);
-            abort_unless($amount <= $this->wise->connection()['available_minor'],422,'The Wise sandbox balance is too low.');
+            $connection = $this->wise->connection();
+            abort_unless($a->bank === $connection['bank'],409,'The Wise destination changed. Reconnect and review the destination before transferring.');
+            abort_unless($amount <= $connection['available_minor'],422,'The Wise sandbox balance is too low.');
         }
         $key = (string)Str::uuid();
         $quote = $a->mode === 'simulation'
             ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
             : $this->wise->quote($amount);
+        if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
             'history'=>[['status'=>'quoted','at'=>now()->toIso8601String()]]]);
@@ -89,6 +92,12 @@ class BookbollTreasury
         $this->testOnly();
         abort_if($t->account->mode === 'recorded', 423, 'Real transfers are disabled.');
         abort_unless(hash_equals($this->fingerprint($t),$fingerprint), 409, 'The reviewed transfer changed. Request a fresh quote.');
+        if ($t->status === 'quoted' && $t->account->mode === 'wise_sandbox') {
+            $this->wise->guardSnapshot($t->bank_snapshot);
+            $connection = $this->wise->connection();
+            abort_unless($t->bank_snapshot === $connection['bank'],409,'The Wise destination changed after this review. No transfer was submitted.');
+            abort_unless($connection['available_minor'] >= $t->debit_minor,409,'The Wise balance changed. Review a smaller transfer.');
+        }
         $t = DB::transaction(function () use ($t) {
             $a = BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
             $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();

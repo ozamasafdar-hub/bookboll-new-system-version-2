@@ -30,3 +30,13 @@ Deployed to the preview admin service on `codex/payments-railway-preview`. No Wi
 - Recorded funds remain non-transferable. Only superadmin can access this page or its endpoints; provider, ordinary platform staff and support-session access are covered by rejection tests.
 
 Browser checks found and fixed a missing initial quote status, a details-close/navigation race, stale rows during mode changes and a small-screen table-label overflow. Frontend access/search/payment checks pass (18 tests); the production admin build passes. Backend balance, wallet and Stripe-cost regression checks pass, including quote expiry, repeat submission, competing reservations, bank changes, uncertain Wise responses and refund treatment.
+
+## Expanded scenario audit — 30 November 2026
+
+The initial combined run passed 111 tests / 1,150 assertions across Bookboll balance, settlement wallet, Stripe processing costs, payment/refund details, Stripe refunds and payment reporting. The expanded balance suite then passed 63 tests / 293 assertions, with 18 frontend access/search/payment checks also passing.
+
+Additional scenarios cover invalid amounts; unpaid/cancelled payments; pending, failed and completed refund evidence; unsubmitted cancellation; bounced transfers before a cash debit; full, partial and zero returned amounts; Wise timeouts; changed recipient details behind the same ID; changed available Wise cash; contradictory/incomplete/expired quotes; inactive/internal/wrong-profile recipients; mismatched transfer status responses; malformed or redirected PDF receipts; and API response secrecy. Duplicate confirmations and status refreshes do not duplicate ledger entries or funding.
+
+Fixed during this audit: pending refunds no longer reduce displayed net earnings before success; unpaid/cancelled attempts are excluded; refunded records missing evidence remain in review; the complete transfer debit must fit both the local and current Wise balance; reviewed recipient details are rechecked; Wise status reads must match the transfer; invalid quote metadata and malformed responses fail explicitly; timeouts retain the reservation. Mode/tab controls disable while loading.
+
+Created a separate Wise sandbox account with Wise-generated fictitious personal/business profiles and test credits. The sandbox business has AUD 1,000,000 test credit and a fake AUD external-bank recipient named `Bookboll QA AUD — sandbox only`. No real Wise profile, bank account or funds were changed. Sandbox API credential creation and Railway secret storage require the user's action-time approval before the remaining external API checks; these must not be reported as completed transfers until verified.

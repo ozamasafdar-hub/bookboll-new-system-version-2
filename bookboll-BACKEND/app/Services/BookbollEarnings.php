@@ -16,6 +16,7 @@ class BookbollEarnings
     {
         return Payment::where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)
             ->where('method', 'online')->whereNotNull('charge_id')
+            ->whereIn('status', ['paid', 'refunded'])
             ->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])
             ->with(['booking:id,booking_id,listing_id,venue_id', 'booking.listing:id,name', 'booking.venue:id,name', 'paymentRefund']);
     }
@@ -34,10 +35,10 @@ class BookbollEarnings
         $state = $confirmed ? 'Awaiting Wise reconciliation' : 'Awaiting Stripe evidence';
         $refund = $p->paymentRefund;
         $adjustment = 0;
-        if (($refund && !in_array($refund->status, ['failed', 'canceled'], true)) || !empty($p->processor_adjustment)) {
+        if (($refund && !in_array($refund->status, ['failed', 'canceled', 'cancelled'], true)) || !empty($p->processor_adjustment) || $p->status === 'refunded') {
             // A retained fee can be a provider debt, not received cash. Never make it withdrawable.
             $state = 'Refund / adjustment review';
-            if ($confirmed && $refund && $refund->requested_for === 'bookboll') {
+            if ($confirmed && $refund && $refund->status === 'succeeded' && $refund->requested_for === 'bookboll') {
                 $adjustment = -($owned ? $gross : $commission);
                 $earnings += $adjustment;
             }

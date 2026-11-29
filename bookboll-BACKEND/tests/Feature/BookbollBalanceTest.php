@@ -161,9 +161,9 @@ it('keeps refund liabilities and retained provider debts out of reconciliable ca
     $this->getJson('/api/admin/bookboll-balance')->assertOk()->assertJsonPath('data.balances.awaiting_minor',0)->assertJsonPath('data.balances.review_count',1);
 })->with([['bookboll',0],['provider',413]]);
 
-function treasuryWiseFixtures(bool $failedFunding=false, bool $badQuote=false): void {
+function treasuryWiseFixtures(bool $failedFunding=false, bool $badQuote=false, array $overrides=[]): void {
     config(['bookboll_balance.sandbox_token'=>'QA-not-a-real-token','bookboll_balance.sandbox_profile_id'=>1,'bookboll_balance.sandbox_balance_id'=>2,'bookboll_balance.sandbox_recipient_id'=>3]);
-    Http::fake([
+    Http::fake($overrides + [
         '*/profiles/1/balances/2'=>Http::response(['id'=>2,'currency'=>'AUD','amount'=>['currency'=>'AUD','value'=>1000]]),
         '*/accounts/3'=>Http::response(['id'=>3,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Company'],'details'=>['accountNumber'=>'12345678'],'hash'=>'hash1']),
         '*/profiles/1/quotes'=>Http::response(['id'=>'quote-1','sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,'payOut'=>'BANK_TRANSFER','expirationTime'=>now()->addMinutes(30)->toIso8601String(),'paymentOptions'=>$badQuote ? [] : [['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,'sourceAmount'=>101.5,'targetAmount'=>100,'price'=>['total'=>['value'=>['amount'=>1.5,'currency'=>'AUD']]]]]]),
@@ -211,4 +211,128 @@ it('disables test funding outside preview and the test runtime', function () {
         catch (HttpException $e) { expect($e->getStatusCode())->toBe(403); }
     }
     Http::assertNothingSent();
+});
+
+it('rejects invalid amounts before creating a transfer or contacting Wise', function ($amount) {
+    $this->postJson('/api/admin/bookboll-balance/simulation')->assertOk();
+    $this->postJson('/api/admin/bookboll-balance/quotes',['mode'=>'simulation','amount_minor'=>$amount])->assertUnprocessable();
+    expect(BookbollTreasuryTransfer::count())->toBe(0);Http::assertNothingSent();
+})->with([0,-100,99,100.5,100000001,'NaN']);
+
+it('does not advertise unpaid or cancelled payment attempts as company earnings', function ($state) {
+    $p=treasuryPayment([],[],['status'=>$state]);
+    $this->getJson('/api/admin/bookboll-balance/earnings')->assertOk()->assertJsonCount(0,'data.entries.data');
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$p->id.'/link')->assertOk()->assertJsonPath('data.available',false);
+})->with(['pending','cancelled']);
+
+it('reserves pending refunds for review without treating them as completed reversals', function ($status,$expectedState) {
+    $p=treasuryPayment();
+    $r=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,'idempotency_key'=>uniqid(),
+        'amount_minor'=>10000,'currency'=>'QAR','status'=>$status,'requested_for'=>'bookboll','reason'=>'requested_by_customer','payment_ids'=>[$p->id],'before'=>[]]);
+    $p->forceFill(['payment_refund_id'=>$r->id])->saveQuietly();
+    $row=app(BookbollEarnings::class)->row($p->fresh());
+    expect($row['amount_minor'])->toBe(413)->and($row['adjustment_minor'])->toBe(0)->and($row['state'])->toBe($expectedState);
+})->with([['pending','Refund / adjustment review'],['failed','Awaiting Wise reconciliation'],['canceled','Awaiting Wise reconciliation']]);
+
+it('does not make a refunded payment with missing refund evidence reconcilable', function () {
+    treasuryPayment([],[],['status'=>'refunded']);
+    $this->getJson('/api/admin/bookboll-balance')->assertOk()->assertJsonPath('data.balances.awaiting_minor',0)->assertJsonPath('data.balances.review_count',1);
+});
+
+it('can cancel an unsubmitted quote without moving any funds', function () {
+    $t=treasuryTransfer();
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$t->id.'/simulate',['status'=>'cancelled'])->assertOk()->assertJsonPath('data.transfer.status','cancelled');
+    submitTreasury($t->fresh());
+    expect($this->treasury->balances($t->account)['available_minor'])->toBe(100000)->and(BookbollTreasuryEntry::count())->toBe(1);
+});
+
+it('holds bounced funds until the actual return is known and handles partial or zero returns', function ($returned,$expected) {
+    $t=submitTreasury(treasuryTransfer());
+    $t=$this->treasury->transition($t,'bounced_back');
+    expect($this->treasury->balances($t->account)['reserved_minor'])->toBe(10200);
+    $this->treasury->transition($t,'refunded',$returned);
+    expect($this->treasury->balances($t->account)['cash_minor'])->toBe($expected)
+        ->and($this->treasury->balances($t->account)['reserved_minor'])->toBe(0);
+})->with([[10200,100000],[10000,99800],[5000,94800],[0,89800]]);
+
+it('blocks a changed external Wise recipient even if its numeric id is unchanged', function () {
+    $changed=false;
+    treasuryWiseFixtures(overrides:['*/accounts/3'=>function()use(&$changed){return Http::response(['id'=>3,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Company'],'details'=>['accountNumber'=>$changed?'87654321':'12345678'],'hash'=>$changed?'hash2':'hash1']);}]);
+    $a=$this->treasury->startSandbox();$t=$this->treasury->quote($a,10000,$this->actor->id,null);$changed=true;
+    expect(fn()=>$this->treasury->quote($a,10000,$this->actor->id,null))->toThrow(HttpException::class)
+        ->and(fn()=>submitTreasury($t))->toThrow(HttpException::class);
+    expect($this->treasury->balances($a)['reserved_minor'])->toBe(0);
+    Http::assertNotSent(fn($r)=>str_ends_with($r->url(),'/transfers')||str_ends_with($r->url(),'/payments'));
+});
+
+it('checks Wise cash including its fee at quote and confirmation', function () {
+    $cash=1000;
+    treasuryWiseFixtures(overrides:['*/profiles/1/balances/2'=>function()use(&$cash){return Http::response(['id'=>2,'currency'=>'AUD','amount'=>['currency'=>'AUD','value'=>$cash]]);}]);
+    $a=$this->treasury->startSandbox();$t=$this->treasury->quote($a,10000,$this->actor->id,null);$cash=100;
+    expect(fn()=>$this->treasury->quote($a,10000,$this->actor->id,null))->toThrow(HttpException::class)
+        ->and(fn()=>submitTreasury($t))->toThrow(HttpException::class);
+    expect($this->treasury->balances($a)['reserved_minor'])->toBe(0);
+});
+
+it('keeps funds reserved when Wise times out during funding and does not fund twice', function () {
+    treasuryWiseFixtures(overrides:['*/profiles/1/transfers/765/payments'=>Http::failedConnection()]);
+    $a=$this->treasury->startSandbox();$t=$this->treasury->quote($a,10000,$this->actor->id,null);
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$t->id.'/submit',['confirmed'=>true,'fingerprint'=>$this->treasury->fingerprint($t)])->assertStatus(502);
+    submitTreasury($t->fresh());
+    expect($this->treasury->balances($a)['reserved_minor'])->toBe(10150)->and($t->fresh()->external_id)->toBe('765');
+    $this->treasury->refresh($t->fresh());
+    expect($this->treasury->balances($a)['available_minor'])->toBe(89850);
+});
+
+it('rejects a Wise status response for another transfer without moving funds', function () {
+    treasuryWiseFixtures(overrides:['*/transfers/765'=>Http::response(['id'=>999,'status'=>'outgoing_payment_sent'])]);
+    $a=$this->treasury->startSandbox();$t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
+    expect(fn()=>$this->treasury->refresh($t))->toThrow(HttpException::class);
+    expect($this->treasury->balances($a)['reserved_minor'])->toBe(10150)->and($a->entries()->count())->toBe(1);
+});
+
+it('does not infer returned cash from Wise cancellation or refund status', function ($state) {
+    treasuryWiseFixtures(overrides:['*/transfers/765'=>Http::response(['id'=>765,'status'=>$state])]);
+    $a=$this->treasury->startSandbox();$t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
+    $t=$this->treasury->refresh($t);$this->treasury->refresh($t);
+    expect($t->status)->toBe('needs_review')->and($this->treasury->balances($a)['reserved_minor'])->toBe(10150)->and($a->entries()->count())->toBe(1);
+})->with(['cancelled','funds_refunded']);
+
+it('never accepts HTML as a Wise receipt or follows a redirect for its token', function ($kind) {
+    $response=$kind==='html'?Http::response('<html>Not a PDF</html>',200):Http::response('',302,['Location'=>'https://wise.com']);
+    treasuryWiseFixtures(overrides:['*/transfers/765/receipt.pdf'=>$response]);
+    $a=$this->treasury->startSandbox();$t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));$t=$this->treasury->refresh($t);
+    $this->get('/api/admin/bookboll-balance/transfers/'.$t->id.'/receipt')->assertStatus(502);
+    expect($this->treasury->balances($a)['available_minor'])->toBe(89850);
+    Http::assertNotSent(fn($r)=>!str_starts_with($r->url(),'https://api.wise-sandbox.com/'));
+})->with(['html','redirect']);
+
+it('rejects incomplete or contradictory Wise quotes without reserving funds', function ($change) {
+    $quote=['id'=>'quote-check','sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,'payOut'=>'BANK_TRANSFER','expirationTime'=>now()->addMinutes(30)->toIso8601String(),
+        'paymentOptions'=>[['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,'sourceAmount'=>101.5,'targetAmount'=>100,'price'=>['total'=>['value'=>['amount'=>1.5,'currency'=>'AUD']]]]]];
+    $quote=array_replace_recursive($quote,$change);
+    treasuryWiseFixtures(overrides:['*/profiles/1/quotes'=>Http::response($quote)]);
+    $a=$this->treasury->startSandbox();
+    expect(fn()=>$this->treasury->quote($a,10000,$this->actor->id,null))->toThrow(HttpException::class);
+    expect(BookbollTreasuryTransfer::count())->toBe(0)->and($this->treasury->balances($a)['available_minor'])->toBe(100000);
+})->with([
+    [['targetCurrency'=>'USD']], [['rate'=>0.95]], [['id'=>'']], [['expirationTime'=>'invalid-date']], [['expirationTime'=>'2000-01-01T00:00:00Z']],
+    [['paymentOptions'=>[['sourceAmount'=>null]]]], [['paymentOptions'=>[['targetAmount'=>99]]]], [['paymentOptions'=>[['sourceAmount'=>102]]]],
+    [['paymentOptions'=>[['price'=>['total'=>['value'=>['amount'=>-1]]]]]]], [['paymentOptions'=>[['price'=>['total'=>['value'=>['currency'=>'USD']]]]]]],
+]);
+
+it('refuses a mismatched, inactive or internal Wise recipient', function ($change) {
+    $recipient=array_replace_recursive(['id'=>3,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Company'],'details'=>['accountNumber'=>'12345678'],'hash'=>'hash1'],$change);
+    treasuryWiseFixtures(overrides:['*/accounts/3'=>Http::response($recipient)]);
+    $this->postJson('/api/admin/bookboll-balance/sandbox')->assertConflict();
+    expect(BookbollTreasuryEntry::count())->toBe(0);
+})->with([[['id'=>4]],[['profileId'=>7]],[['currency'=>'USD']],[['active'=>false]],[['isInternal'=>true]]]);
+
+it('never returns sandbox secrets or full account numbers in API responses', function () {
+    treasuryWiseFixtures();$a=$this->treasury->startSandbox();
+    $t=$this->treasury->quote($a,10000,$this->actor->id,null);
+    foreach (['?mode=wise_sandbox','/transfers/'.$t->id,'/transfers?mode=wise_sandbox'] as $path) {
+        $body=$this->getJson('/api/admin/bookboll-balance'.$path)->assertOk()->getContent();
+        expect($body)->not->toContain('QA-not-a-real-token')->not->toContain('12345678')->not->toContain('bank_snapshot')->not->toContain('paymentOptions');
+    }
 });
