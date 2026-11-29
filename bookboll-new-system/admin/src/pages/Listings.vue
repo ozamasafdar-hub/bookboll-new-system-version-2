@@ -1567,7 +1567,7 @@ function currencyForLocation(locationId) {
 
 /* section completeness */
 const basicComplete = computed(() => !!form.value.name && !!form.value.location_id && !!form.value.category && !!form.value.sport_category && !!form.value.description)
-// Full online payments are always available through the business wallet.
+// Full online payments are always available through the online wallet.
 const payError = computed(() => '')
 const payComplete = computed(() => true)
 function onProviderOnlineToggle(){pay.value.online_payment_enabled=true}

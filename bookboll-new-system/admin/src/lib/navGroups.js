@@ -50,12 +50,12 @@ export const NAV_GROUPS = [
   { key: 'money', label: 'Payments', icon: Wallet,
     blurb: 'Booking payments, business earnings and bank payouts.',
     tips: [
-      'Full online payments go to your business wallet. Earnings become available 14 days after payment.',
+      'Full online payments go to your online wallet. Earnings become available 14 days after payment.',
       'Add bank details for automatic month-end payout requests. Membership payments remain offline.',
     ],
     items: [
     { path: '/payments', label: 'Payments', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
-    { path: '/payment-setup', label: 'Business wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
+    { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
   ]},
   { key: 'website', label: 'My Website', icon: Globe2,
     blurb: 'Create, edit and publish your own booking website with your own branding — customers book you directly, no coding needed.',

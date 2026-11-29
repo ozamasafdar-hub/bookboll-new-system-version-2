@@ -27,10 +27,10 @@ const depositRows = computed(() => isSite.value ? [
   money('Customer pays on arrival', props.bookbollOwned ? 'Collected by Bookboll' : 'You collect and keep this amount', props.example.marketplaceArrival),
 ])
 const onlineRows = computed(() => isSite.value ? [
-  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your business wallet · held for 14 days', props.example.siteShare),
+  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your online wallet · held for 14 days', props.example.siteShare),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.siteFee),
 ] : props.bookbollOwned ? [money('Own venue revenue', 'After the internal platform fee', props.example.share), money('Bookboll platform fee', 'Included in the booking price', props.example.fee)] : [
-  money('Your share', 'To your business wallet · held for 14 days', props.example.share),
+  money('Your share', 'To your online wallet · held for 14 days', props.example.share),
   money('Bookboll platform fee', 'Deducted from the online payment', props.example.fee),
 ])
 const depositKey = computed(() => 'deposit_enabled')
