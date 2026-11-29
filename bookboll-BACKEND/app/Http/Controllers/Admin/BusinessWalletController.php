@@ -8,6 +8,7 @@ use App\Models\BusinessWallet;
 use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletPayout;
 use App\Services\BusinessWalletLedger;
+use App\Services\BusinessWalletStatement;
 use App\Support\AccessScope;
 use App\Support\AccountAdministration;
 use App\Support\BusinessBankDetails;
@@ -74,10 +75,19 @@ class BusinessWalletController extends Controller
         return sendSuccess('Wallet opened', ['wallet' => $ledger->wallet($b->id, strtoupper($d['currency']))]);
     }
 
+    public function forBooking(Request $r, int $id)
+    {
+        $admin = PaymentRefundAccess::allows($r->user());
+        abort_unless($admin || AccessScope::isProviderScoped($r->user()),403);
+        $wallet = BusinessWallet::when(!$admin,fn($q)=>$q->where('business_id',AccessScope::businessId($r->user())?:0))
+            ->whereHas('entries',fn($q)=>$q->where('booking_id',$id))->latest('id')->first();
+        return sendSuccess('Booking wallet',['wallet'=>$wallet?['id'=>$wallet->id,'business_id'=>$wallet->business_id,'currency'=>$wallet->currency]:null]);
+    }
+
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
     {
         $w = $this->wallet($r, $id);
-        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1']);
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
         $q = $w->entries()->with(['booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context', 'booking.listing:id,name', 'booking.venue:id,name', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
         if (! empty($d['booking_id'])) {
             $q->where('booking_id', $d['booking_id']);
@@ -92,6 +102,9 @@ class BusinessWalletController extends Controller
                     ->orWhereHas('booking.venue', fn ($v) => $v->where('name', 'like', $like));
             });
         }
+        if ($r->boolean('statement')) {
+            $entries = app(BusinessWalletStatement::class)->paginate($w,$d,$q);
+        } else {
         if (! empty($d['from'])) {
             $q->where('created_at', '>=', CarbonImmutable::parse($d['from'], $w->timezone)->startOfDay()->setTimezone(config('app.timezone')));
         }
@@ -106,11 +119,12 @@ class BusinessWalletController extends Controller
         if (! empty($d['state'])) {
             $q->where('available_at', $d['state'] === 'held' ? '>' : '<=', now());
         }
+        $entries = $q->paginate(50);
+        }
         $payouts = $w->payouts()->latest('id')->limit(100)->get()->map(fn ($p) => $p->toArray() + [
             'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) $p->receipt_path]);
 
-        $entries = $q->paginate(50);
         $venues = AccessScope::allowedVenueIds($r->user());
         $listings = AccessScope::pinnedListingIds($r->user());
         $platform = AccessScope::isPlatform($r->user());

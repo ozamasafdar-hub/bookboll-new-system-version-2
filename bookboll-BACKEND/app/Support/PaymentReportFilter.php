@@ -6,7 +6,7 @@ final class PaymentReportFilter
 {
     public static function matches(array $row, array $filters): bool
     {
-        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','currency'=>'currency','source'=>'source','location_id'=>'venue_id','listing_id'=>'listing_id','business_id'=>'business_id'] as $filter => $key) {
+        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','currency'=>'currency','source'=>'source','location_id'=>'venue_id','listing_id'=>'listing_id','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
             $values = $filters[$filter] ?? null;
             if ($values === null || $values === '' || $values === []) continue;
             $values = is_array($values) ? array_map('strval', $values) : explode(',', (string) $values);

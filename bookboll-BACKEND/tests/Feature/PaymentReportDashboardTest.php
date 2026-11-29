@@ -621,3 +621,21 @@ it('preserves a fractional own-site fee and separates pending and refunded inter
     expect((float)$refunded->json('data.summary.0.refunded'))->toBe(200.0);
     expect($p->ownedAllocations()->count())->toBe(2);
 });
+
+it('links exact booking payments without collecting cancelled bookings or exposing another business', function () {
+    config(['preview.enabled'=>false]);
+    $booking=reportFixtureBooking($this->externalVenue,$this->provider);
+    $payment=reportFixturePayment($booking,'remaining',90,'cash','pending');
+    $other=reportFixtureBooking($this->ownVenue,$this->platform);
+    reportFixturePayment($other,'remaining',90,'cash','pending');
+    $this->actingAs($this->platform);
+    $url='/api/admin/payments/dashboard?report_version=2&booking_id='.$booking->id;
+    $this->getJson($url)->assertOk()->assertJsonPath('data.payments.total',1)
+        ->assertJsonPath('data.payments.data.0.booking_id',(string)$booking->id)
+        ->assertJsonPath('data.payments.data.0.can_collect',true);
+    $booking->update(['status'=>'cancelled']);
+    $this->getJson($url.'&refresh=1')->assertOk()->assertJsonPath('data.payments.data.0.can_collect',false);
+    $this->getJson('/api/admin/payments/'.$payment->id.'/details')->assertOk()->assertJsonPath('data.payment.can_collect',false);
+    $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2&booking_id='.$other->id)
+        ->assertOk()->assertJsonPath('data.payments.total',0);
+});

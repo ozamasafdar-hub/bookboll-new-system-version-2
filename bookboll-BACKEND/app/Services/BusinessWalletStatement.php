@@ -1,0 +1,93 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\BusinessWallet;
+use App\Models\BusinessWalletEntry;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+/** Read-only statement projection. The underlying accounting ledger stays append-only. */
+class BusinessWalletStatement
+{
+    public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries)
+    {
+        // A payment and its deductions are one wallet credit. Processing hold
+        // transfers net to zero and must never look like extra payments/refunds.
+        $key = "CASE
+            WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',payment_id)
+            WHEN event_key LIKE 'settlement-refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),':',SUBSTRING_INDEX(event_key,':',-1))
+            WHEN event_key LIKE 'refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),IF(event_key LIKE '%:release',':release',':original'))
+            ELSE CONCAT('entry:',id) END";
+        $base = DB::table('business_wallet_entries')->where('wallet_id', $wallet->id)->select('*')->selectRaw("$key AS statement_key");
+        $groups = DB::query()->fromSub(clone $base, 'ledger')->selectRaw("statement_key, MIN(id) AS first_id,
+            COALESCE(MAX(CASE WHEN type = 'online_payment' THEN id END), MAX(CASE WHEN type IN ('refund','refund_failed') THEN id END), MIN(id)) AS entry_id,
+            MIN(created_at) AS recorded_at, MAX(payment_id) AS payment_id, SUM(amount_minor) AS net_minor,
+            SUM(CASE WHEN type='online_payment' THEN amount_minor ELSE 0 END) AS gross_minor,
+            SUM(CASE WHEN type='platform_fee' THEN amount_minor ELSE 0 END) AS platform_minor,
+            SUM(CASE WHEN type='processing_fee' THEN amount_minor ELSE 0 END) AS processing_minor,
+            SUM(CASE WHEN type='refund' THEN amount_minor ELSE 0 END) AS refunded_minor,
+            SUM(CASE WHEN type='fee_reversal' THEN amount_minor ELSE 0 END) AS returned_fee_minor,
+            SUM(CASE WHEN type='retained_fee' THEN amount_minor ELSE 0 END) AS retained_fee_minor,
+            CASE WHEN MAX(type='online_payment')=1 THEN 'payment'
+                WHEN MAX(type='refund_failed')=1 OR (MAX(type='refund')=1 AND SUM(amount_minor)>0) THEN 'refund_reversed'
+                WHEN MAX(type='refund')=1 THEN 'refund'
+                WHEN MAX(type='retained_fee')=1 THEN 'cancellation_fee'
+                WHEN MAX(type='offline_fee')=1 THEN 'offline_fee'
+                WHEN MAX(type='payout')=1 THEN 'payout'
+                WHEN MAX(type IN ('processor_reversal','processor_recovery'))=1 THEN 'adjustment'
+                ELSE 'adjustment' END AS kind")->groupBy('statement_key');
+        $running = DB::query()->fromSub($groups, 'grouped')->select('*')
+            ->selectRaw('SUM(net_minor) OVER (ORDER BY first_id ROWS UNBOUNDED PRECEDING) AS balance_after_minor');
+        $query = DB::query()->fromSub($running, 'statement');
+        if (!empty($filters['search']) || !empty($filters['booking_id']) || !empty($filters['channel'])) {
+            $matches = (clone $matchingEntries)->reorder()->select('business_wallet_entries.id');
+            if (!empty($filters['channel'])) $matches->where('channel', $filters['channel']);
+            $keys = DB::query()->fromSub(clone $base, 'matching')->whereIn('id', $matches->toBase())->select('statement_key');
+            $query->whereIn('statement_key', $keys);
+        }
+        foreach (['from'=>'>=', 'to'=>'<='] as $field=>$operator) {
+            if (!empty($filters[$field])) {
+                $date = CarbonImmutable::parse($filters[$field], $wallet->timezone);
+                $query->where('recorded_at', $operator, ($field==='from'?$date->startOfDay():$date->endOfDay())->setTimezone(config('app.timezone')));
+            }
+        }
+        if (!empty($filters['type'])) $query->where('kind', $filters['type']);
+        if (!empty($filters['state'])) {
+            $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->where('available_at','>',now())->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
+            $query->where(function ($q) use ($filters, $heldPayments) {
+                if ($filters['state']==='held') $q->where('kind','payment')->whereIn('payment_id',$heldPayments);
+                else $q->where('kind','!=','payment')->orWhereNotIn('payment_id',$heldPayments);
+            });
+        }
+        $page = $query->orderByDesc('first_id')->paginate(25);
+        $rows = BusinessWalletEntry::where('wallet_id',$wallet->id)->whereIn('id',$page->getCollection()->pluck('entry_id'))->with([
+            'booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context',
+            'booking.listing:id,name','booking.venue:id,name',
+            'payment:id,payment_id,type,status,processing_cost,financial_context,amount,currency,processor_adjustment,payment_refund_id',
+        ])->get()->keyBy('id');
+        $paymentIds = $page->getCollection()->pluck('payment_id')->filter()->unique();
+        $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->where('available_at','>',now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
+        $refunds = DB::table('payment_refunds')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds) {
+            $entry = $rows[$group->entry_id];
+            $refund = $refunds->get($entry->payment?->payment_refund_id);
+            $activeRefund = $refund && !in_array($refund->status,['failed','canceled'],true);
+            $status = 'Completed';
+            if ($group->kind==='payment') {
+                $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
+                    : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ((int)($held[$group->payment_id]??0)>0?'On hold':'Available'));
+            } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {
+                $status = $group->net_minor>0?'Reversed':($refund && $refund->status==='pending'?'Pending':'Completed');
+            }
+            $entry->setAttribute('amount_minor',(int)$group->net_minor);
+            $entry->setAttribute('statement_id',$group->statement_key);
+            $entry->setAttribute('kind',$group->kind);
+            $entry->setAttribute('statement_status',$status);
+            $entry->setAttribute('created_at',$group->recorded_at);
+            foreach (['gross_minor','platform_minor','processing_minor','refunded_minor','returned_fee_minor','retained_fee_minor','balance_after_minor'] as $field) $entry->setAttribute($field,(int)$group->$field);
+            return $entry;
+        }));
+        return $page;
+    }
+}

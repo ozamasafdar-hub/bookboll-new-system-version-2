@@ -58,6 +58,65 @@ function settlementRefund($b, $p, $by = 'bookboll')
 
     return $r;
 }
+
+it('shows one net payment and one net refund with an accurate statement balance', function ($by, $refundAmount, $final) {
+    $b = settlementBooking($this);
+    $p = settlementReceipt($b);
+    $this->fees->record(settlementCharge([$p]));
+    $w = BusinessWallet::firstOrFail();
+    $url = '/api/admin/business-wallets/'.$w->id.'/entries?statement=1';
+    $this->actingAs($this->owner)->getJson($url)->assertOk()
+        ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.amount_minor',3455)
+        ->assertJsonPath('data.entries.data.0.balance_after_minor',3455)
+        ->assertJsonPath('data.entries.data.0.statement_status','On hold');
+    $this->travel(1)->hours();
+    $r = settlementRefund($b,$p,$by);
+    $r->update(['status'=>'succeeded']);
+    $this->ledger->refund($r,'succeeded');
+    $before = $w->entries()->get()->toArray();
+    $result = $this->getJson($url)->assertOk()->json('data');
+    expect($result['entries']['total'])->toBe(2)
+        ->and($result['entries']['data'][0]['kind'])->toBe('refund')
+        ->and($result['entries']['data'][0]['amount_minor'])->toBe($refundAmount)
+        ->and($result['entries']['data'][0]['balance_after_minor'])->toBe($final)
+        ->and($result['entries']['data'][1]['amount_minor'])->toBe(3455)
+        ->and($result['entries']['data'][1]['statement_status'])->toBe('Refunded')
+        ->and($result['balances']['balance_minor'])->toBe($final)
+        ->and($w->entries()->get()->toArray())->toBe($before);
+    $this->getJson($url.'&state=held')->assertOk()->assertJsonPath('data.entries.total',0);
+    $filtered = $this->getJson($url.'&type=refund&search='.$b->booking_id)->assertOk()->json('data.entries');
+    expect($filtered['total'])->toBe(1)->and($filtered['data'][0]['balance_after_minor'])->toBe($final);
+    $admin = User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $this->actingAs($admin)->getJson($url)->assertOk()->assertJsonPath('data.entries.data.0.amount_minor',$refundAmount);
+})->with([['bookboll',-3712,-257],['provider',-4125,-670]]);
+
+it('preserves all net statement movements when a refund fails and funds are restored', function () {
+    $b=settlementBooking($this);$p=settlementReceipt($b);$this->fees->record(settlementCharge([$p]));
+    $w=BusinessWallet::firstOrFail();$r=settlementRefund($b,$p,'provider');$this->ledger->refund($r,'pending');
+    $r->update(['status'=>'failed']);$this->ledger->refund($r,'failed');
+    $rows=$this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->json('data.entries.data');
+    expect($rows)->toHaveCount(3)->and(array_sum(array_column($rows,'amount_minor')))->toBe(3455)
+        ->and($rows[0]['kind'])->toBe('refund_reversed')->and($rows[0]['amount_minor'])->toBe(4125)
+        ->and($rows[0]['balance_after_minor'])->toBe(3455);
+});
+
+it('paginates complete payment groups and keeps balance independent of statement filters', function () {
+    $w=$this->ledger->wallet($this->business->id,'AUD');
+    for($i=0;$i<28;$i++) {
+        $b=settlementBooking($this);$p=settlementReceipt($b);
+        $this->ledger->entry($w,'receipt:'.$p->id,'online_payment',10000,now(),['payment_id'=>$p->id,'booking_id'=>$b->id,'channel'=>'site']);
+        $this->ledger->entry($w,'fee:'.$p->id,'platform_fee',-1000,now(),['payment_id'=>$p->id,'booking_id'=>$b->id,'channel'=>'site']);
+        $this->ledger->entry($w,'processing:'.$p->id,'processing_fee',-200,now(),['payment_id'=>$p->id,'booking_id'=>$b->id,'channel'=>'site']);
+    }
+    $url='/api/admin/business-wallets/'.$w->id.'/entries?statement=1';
+    $this->actingAs($this->owner)->getJson($url)->assertOk()->assertJsonPath('data.entries.total',28)->assertJsonCount(25,'data.entries.data')->assertJsonPath('data.entries.data.0.balance_after_minor',246400);
+    $page=$this->getJson($url.'&page=2')->assertOk()->json('data.entries.data');
+    expect($page)->toHaveCount(3)->and($page[2]['amount_minor'])->toBe(8800)->and($page[2]['balance_after_minor'])->toBe(8800);
+    $this->getJson($url.'&channel=site&search='.$b->booking_id)->assertOk()->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.balance_after_minor',246400);
+    $other=Business::create(['name'=>'Another business','username'=>'other-statement','status'=>'active']);
+    $foreign=$this->ledger->wallet($other->id,'AUD');
+    $this->getJson('/api/admin/business-wallets/'.$foreign->id.'/entries?statement=1')->assertForbidden();
+});
 it('waits for Stripe then reconciles actual AUD gross, fee, cost and fourteen-day hold', function () {
     $b = settlementBooking($this);
     $p = settlementReceipt($b);
@@ -260,4 +319,18 @@ it('does not convert previously recorded wallet credits when the policy changes'
     $this->ledger->online($b,[$p->id]);
     $this->fees->record(settlementCharge([$p]));
     expect(BusinessWallet::first()->currency)->toBe('QAR')->and($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe(8377);
+});
+
+it('links a booking only to a wallet the account can view', function () {
+    $booking=settlementBooking($this);$payment=settlementReceipt($booking);
+    $this->fees->record(settlementCharge([$payment]));$wallet=BusinessWallet::firstOrFail();
+    $url='/api/admin/business-wallets/for-booking/'.$booking->id;
+    $this->actingAs($this->owner)->getJson($url)->assertOk()->assertJsonPath('data.wallet.id',$wallet->id);
+    $otherOwner=User::factory()->create(['status'=>'active']);$otherOwner->assignRole('provider_admin');
+    Business::create(['name'=>'Unrelated business','username'=>'unrelated-links','owner_id'=>$otherOwner->id,'status'=>'active']);
+    $this->actingAs($otherOwner)->getJson($url)->assertOk()->assertJsonPath('data.wallet',null);
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $this->actingAs($admin)->getJson($url)->assertOk()->assertJsonPath('data.wallet.business_id',$this->business->id);
+    $noWallet=settlementBooking($this);
+    $this->getJson('/api/admin/business-wallets/for-booking/'.$noWallet->id)->assertOk()->assertJsonPath('data.wallet',null);
 });

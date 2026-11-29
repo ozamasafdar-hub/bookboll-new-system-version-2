@@ -5297,7 +5297,8 @@ class BookingService
 
             $booking = $this->bookingModel::whereKey($id)->lockForUpdate()->firstOrFail();
             $payment = $booking->payments()->whereKey($paymentId)->lockForUpdate()->firstOrFail();
-            if (!in_array($payment->status, [PaymentStatus::PENDING, PaymentStatus::UNPAID], true)) {
+            if (!in_array($payment->status, [PaymentStatus::PENDING, PaymentStatus::UNPAID], true)
+                || $booking->status === 'cancelled' || $payment->method === PaymentMethod::ONLINE) {
                 DB::rollBack();
                 return sendError('This payment changed. Refresh the booking before collecting it.', [], 409);
             }

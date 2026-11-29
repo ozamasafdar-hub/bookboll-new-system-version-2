@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+const route=useRoute(),router=useRouter()
 import { Search, Download, SlidersHorizontal, RefreshCw, ArrowUpDown, ChevronRight } from 'lucide-vue-next'
 import { fetchPaymentsDashboard, fetchPaymentBulkSelection } from '../lib/payments.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -48,8 +50,9 @@ async function selectAllFiltered() {
 }
 function bulkSaved(data) { bulkAction.value=''; clearSelection(); pushToast(data.partial ? 'Stopped. Refreshing payments to show any saved batches.' : `Payment changes saved · ${data.audit_ids.length} audit ${data.audit_ids.length === 1 ? 'record' : 'records'}` ,data.partial ? 'info' : 'success'); load(true) }
 const refundRequested = ref(false)
+function closeDetails(){selected.value=null;if(route.query.payment){const q={...route.query};delete q.payment;router.replace({query:q})}}
 function openDetails(p, refund = false) { refundRequested.value = refund; selected.value = p }
-const defaults = () => ({ search:'', currency:[], status:[], method:[], category:[], channel:[], source:[], location_id:[], listing_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], category:[], channel:[], source:[], location_id:[], listing_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 const filters = reactive(defaults())
 const period = ref('all'), advanced = ref(false), page = ref(1), perPage = ref(25), total = ref(0), sort = ref('date'), sortDir = ref('desc')
 const allocationTotal = ref(0)
@@ -101,7 +104,8 @@ async function load(refresh = false) {
 }
 watch(filters, () => { clearSelection(); ++requestId; clearTimeout(timer); page.value = 1; loading.value = true; timer = setTimeout(load, 250) }, { deep:true, flush:'sync' })
 function setPeriod() { if (period.value !== 'custom') [filters.from_date, filters.to_date] = periodDates(period.value) }
-function reset() { period.value = 'all'; Object.assign(filters, defaults()) }
+function reset() {
+ if(route.query.booking||route.query.search){const q={...route.query};delete q.booking;delete q.ref;delete q.search;router.replace({query:q})} period.value = 'all'; Object.assign(filters, defaults()) }
 function goTo(next) { page.value = next; load() }
 function changeSort(key) { sortDir.value = sort.value === key && sortDir.value === 'desc' ? 'asc' : 'desc'; sort.value = key; page.value = 1; load() }
 function amounts(key) {
@@ -139,7 +143,13 @@ async function exportRows() {
   } catch (e) { pushToast(e.message, 'error') }
   finally { exporting.value = false }
 }
-onMounted(load)
+function applyRecordRoute() {
+ filters.booking_id=/^\d+$/.test(String(route.query.booking||''))?String(route.query.booking):''
+ if (route.query.search) filters.search=String(route.query.search)
+ if (/^\d+$/.test(String(route.query.payment||''))) openDetails({id:String(route.query.payment)})
+}
+watch(()=>[route.query.payment,route.query.search,route.query.booking],applyRecordRoute)
+onMounted(()=>{applyRecordRoute();load()})
 onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 </script>
 
@@ -174,13 +184,14 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       </details>
       <details class="pay-panel pay-context pay-collapsible"><summary class="pay-panel-heading"><h2>{{ platform ? 'External businesses' : 'How payments are split' }}</h2><ChevronRight :size="16" /></summary>
         <template v-if="platform"><ExternalBusinessTotals :amounts="amounts" /><hr /><h3>Own bookings awaiting payment</h3><dl><div><dt>Platform fee to collect</dt><dd><span v-for="amount in amounts('owned_platform_pending')" :key="amount">{{ amount }}</span></dd></div><div><dt>Venue share to collect</dt><dd><span v-for="amount in amounts('owned_venue_pending')" :key="amount">{{ amount }}</span></dd></div><div><dt>Pending · split needs review</dt><dd><span v-for="amount in amounts('owned_unallocated_pending')" :key="amount">{{ amount }}</span></dd></div></dl></template>
-        <template v-else><h2>Your money, clearly separated</h2><h3>Deposit + arrival</h3><p>The online deposit is Bookboll’s fee. Collect the remaining balance from your customer at the venue.</p><hr /><h3>Full online payment</h3><p>Your share and Bookboll’s fee are separate records. Your online share is payment income; bank payout timing is shown in your connected payment account.</p><hr /><h3>Bookings added by your staff</h3><p>Recorded payments belong to your business. Skip payment creates no payment record and contributes no earnings here.</p></template>
+        <template v-else><h2>Your money, clearly separated</h2><h3>Deposit + arrival</h3><p>The online deposit is Bookboll’s fee. Collect the remaining balance from your customer at the venue.</p><hr /><h3>Full online payment</h3><p>Your business wallet shows your net earnings after Bookboll and Stripe fees, the 14-day hold and bank payouts.</p><hr /><h3>Bookings added by your staff</h3><p>Offline booking fees follow your saved fee agreement and are charged to your business wallet. Cancellation does not reverse these fees.</p></template>
       </details>
     </div>
 
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading">Payment records</h2><p>{{ ready ? 'One checkout payment for the deposit and one for the remaining balance. Expand either to see each booking’s share.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} entries · {{ allocationTotal.toLocaleString() }} allocations</span></div>
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading">Payment records</h2><p>{{ ready ? 'Open a payment to see its fee breakdown, bookings and wallet activity.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} entries · {{ allocationTotal.toLocaleString() }} allocations</span></div>
       <div class="pay-tools"><div class="pay-search"><Search :size="17" /><input v-model="filters.search" type="search" maxlength="150" aria-label="Search payments" placeholder="Search payment, booking, customer or venue…" /></div><button class="btn" :aria-expanded="advanced" aria-controls="payment-filters" @click="advanced = !advanced"><SlidersHorizontal :size="16" /> Filters</button><button class="pay-link" @click="reset">Reset</button></div>
+      <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
       <div v-if="advanced" id="payment-filters" class="pay-advanced">
         <div class="pay-filter"><span>Status</span><MultiSelect v-model="filters.status" :options="statusOptions" placeholder="All statuses" /></div><div class="pay-filter"><span>Payment method</span><MultiSelect v-model="filters.method" :options="methodOptions" placeholder="All methods" /></div>
         <template v-if="ready">
@@ -195,15 +206,15 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       </div>
       <div v-if="ready" class="pay-scopes" role="group" aria-label="Filter recipient"><button :class="{active:filters.scope === 'all'}" :aria-pressed="filters.scope === 'all'" @click="filters.scope = 'all'">All records</button><button :class="{active:filters.scope === (platform ? 'bookboll' : 'provider')}" :aria-pressed="filters.scope === (platform ? 'bookboll' : 'provider')" @click="filters.scope = platform ? 'bookboll' : 'provider'">{{ platform ? 'Bookboll’s share' : 'Your share' }}</button><button v-if="platform" :class="{active:filters.scope === 'fee_split'}" :aria-pressed="filters.scope === 'fee_split'" @click="filters.scope = 'fee_split'">Historical fee splits</button><button :class="{active:filters.scope === 'review'}" :aria-pressed="filters.scope === 'review'" @click="filters.scope = 'review'">Needs review</button></div>
       <div v-if="canBulk" class="pay-bulk-bar"><div><b>{{ allFiltered ? 'All filtered transactions selected · ' + selection.size.toLocaleString() + ' allocations' : selection.size ? selection.size.toLocaleString() + ' allocations selected' : 'Select payments to make changes' }}</b><small>Superadmin only · selection stays across pages and clears when filters change.</small><button v-if="total && !allFiltered" class="pay-link pay-select-all" :disabled="loading || selectingAll || !!error || !!invalid" @click="selectAllFiltered">{{ selectingAll ? 'Selecting all matches…' : `Select all ${total.toLocaleString()} filtered transactions` }}</button></div><div class="pay-actions"><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='mark_paid'">Mark pending as paid</button><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='reassign'">Change allocation / recipient</button><button v-if="selection.size" class="pay-link" @click="clearSelection">Clear selection</button></div></div>
-      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment / date <ArrowUpDown :size="13" /></button></th><th>Customer / venue</th><th>Booking channel</th><th>Allocation / recipient</th><th>Method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">Amount <ArrowUpDown :size="13" /></button></th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="canBulk ? 9 : 8" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
+      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer / booking</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">Amount <ArrowUpDown :size="13" /></button></th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
           <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
         </tbody></table></div>
       <footer class="pay-pagination"><label>Rows<select v-model.number="perPage" @change="goTo(1)"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><div><button class="btn" :disabled="loading || page <= 1" @click="goTo(page-1)">Previous</button><span>Page {{ page }} of {{ lastPage }}</span><button class="btn" :disabled="loading || page >= lastPage" @click="goTo(page+1)">Next</button></div></footer>
     </section>
 
     <PaymentBulkDialog v-if="bulkAction && canBulk" :rows="[...selection.values()]" :action="bulkAction" @close="bulkAction=''" @saved="bulkSaved" />
-    <PaymentDetails v-if="selected" :key="selected.id" :payment="selected" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="selected = null" @booking="viewBooking" @changed="load(true)" />
-    <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" @close="bookingId = null; collectId = null; load()" />
+    <PaymentDetails v-if="selected" :key="selected.id" :payment="selected" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
+    <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" @close="bookingId = null; collectId = null; load()" @view-booking="bookingId=String($event);collectId=null" @updated="load" />
   </div>
 </template>

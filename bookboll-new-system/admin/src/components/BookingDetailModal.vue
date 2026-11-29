@@ -1,7 +1,8 @@
 <script setup>
 import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import RecordLinks from './RecordLinks.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
 import { X, MapPin, Calendar, Clock, User, Mail, Phone, Star, CreditCard, FileText, PhoneCall, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
 import WhatsappIcon from './WhatsappIcon.vue'
@@ -60,6 +61,10 @@ const location   = ref(null)
 const payments   = ref([])
 const auditLogs  = ref([])
 const loading    = ref(false)
+const loadError = ref('')
+let bookingRequest = 0
+const activeBooking = computed(() => booking.value && booking.value.booking_status !== 'cancelled')
+onBeforeUnmount(() => { bookingRequest++; clearInterval(payQrTimer) })
 
 // Other PENDING payments (scoped) surfaced for context. Each item:
 // { id, amount, currency, payment_type, booking_id, ref, venue, listingName, booking_date }
@@ -408,6 +413,8 @@ function summarizeAmounts(items) {
 }
 
 watch(() => props.bookingId, async (id) => {
+  const request = ++bookingRequest
+  loadError.value = ''
   if (!id) { booking.value = null; return }
   loading.value = true
   try {
@@ -430,6 +437,8 @@ watch(() => props.bookingId, async (id) => {
     editing.value = false
 
     const res = await fetchBookingCrm(id)
+    if (request !== bookingRequest) return
+    if (!res.success) throw new Error(firstError(res, 'Could not load this booking.'))
     const d = res.success ? (res.data || {}) : {}
     booking.value = d.booking || null
     payments.value = d.payments || []
@@ -446,6 +455,7 @@ watch(() => props.bookingId, async (id) => {
       try { await loadOtherPending(d.booking, d.other_pending || []) } catch { /* optional context */ }
     }
 
+    if (request !== bookingRequest) return
     // If opened from the edit shortcut, jump straight into edit mode
     if (props.startInEdit && booking.value) {
       openEdit()
@@ -457,8 +467,10 @@ watch(() => props.bookingId, async (id) => {
       const row = payments.value.find(p => String(p.id) === want && (p.status === 'pending' || p.status === 'unpaid'))
       if (row) openCollect(row)
     }
+  } catch (e) {
+    if (request === bookingRequest) loadError.value = e.message
   } finally {
-    loading.value = false
+    if (request === bookingRequest) loading.value = false
   }
 }, { immediate: true })
 
@@ -493,7 +505,7 @@ function createdSourceText(b) {
   if (ch === 'marketplace') return o === 'bookboll_app' ? 'on the Bookboll app' : o === 'customer_game' ? 'from a hosted event' : 'on the Bookboll marketplace'
   return 'through an unrecorded channel'
 }
-const PMT_LABELS = { booking: 'Full payment', deposit: 'Deposit', balance: 'Balance', remaining: 'Balance' }
+const PMT_LABELS = { booking: 'Full payment', full: 'Full payment', deposit: 'Deposit', balance: 'Balance', remaining: 'Balance' }
 const METHOD_LABELS = { cash: 'cash', card: 'card', cheque: 'cheque', wire_transfer: 'wire transfer', online: 'online' }
 function fmtAmt(p) { return `${p.currency || currency.value} ${Number(p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
 const timeline = computed(() => {
@@ -503,7 +515,7 @@ const timeline = computed(() => {
   ev.push({
     key: 'created', ts: b.created_at, tone: 'create',
     text: `Booking created · ${bookingCreatorLabel(b)}`,
-    sub: `Booked ${createdSourceText(b)}${bookingChannel(b) === 'manual' ? ' · No platform fee' : ''}`,
+    sub: `Booked ${createdSourceText(b)}`,
   })
   if (b.creation_context?.history_description) {
     ev[0].recorded = b.creation_context.history_description
@@ -521,7 +533,7 @@ const timeline = computed(() => {
     } else {
       ev.push({
         key: 'pmt' + p.id, ts: p.created_at, tone: 'muted',
-        text: `${label} of ${fmtAmt(p)} recorded — awaiting payment`,
+        text: p.status === 'refunded' ? `${label} of ${fmtAmt(p)} refunded` : ['cancelled','failed'].includes(p.status) ? `${label} of ${fmtAmt(p)} — ${p.status}` : `${label} of ${fmtAmt(p)} recorded — awaiting payment`,
         sub: '',
       })
     }
@@ -546,14 +558,15 @@ const duration = computed(() => {
   if (!booking.value?.start_time || !booking.value?.end_time) return '—'
   const [sh, sm] = booking.value.start_time.split(':').map(Number)
   const [eh, em] = booking.value.end_time.split(':').map(Number)
-  const mins = (eh * 60 + em) - (sh * 60 + sm)
+  let mins = (eh * 60 + em) - (sh * 60 + sm)
+  if (mins < 0) mins += 1440
   if (mins <= 0) return '—'
   const h = Math.floor(mins / 60)
   const m = mins % 60
   return h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h} hour${h > 1 ? 's' : ''}`) : `${m} min`
 })
 
-const currency = computed(() => location.value?.currency_override || '')
+const currency = computed(() => booking.value?.currency || booking.value?.recorded_payment_summary?.currency || location.value?.currency_override || '')
 
 const bookingRef = computed(() => makeRef(booking.value))
 
@@ -568,7 +581,7 @@ function statusClass(s) {
 }
 
 function methodLabel(m) {
-  return { online: 'Online', cash: 'Pay on Arrival', card: 'Card', cheque: 'Cheque', wire_transfer: 'Wire Transfer', wire: 'Wire Transfer', payment_skipped: 'Payment Skipped' }[m] || m || '—'
+  return { online: 'Online', online_payment: 'Full payment online', deposit_remaining_on_arrival: 'Deposit + on arrival', cash_on_arrival: 'Pay on arrival', cash: 'Pay on Arrival', card: 'Card', cheque: 'Cheque', wire_transfer: 'Wire Transfer', wire: 'Wire Transfer', payment_skipped: 'Payment Skipped' }[m] || m || '—'
 }
 
 function paymentTypeLabel(t) {
@@ -660,6 +673,7 @@ const collectRowPaid = computed(() =>
   !!collectFor.value && payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid')
 
 async function openCollect(pmt) {
+  if (!activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
   collectFor.value = pmt
   markMethod.value = ''
   linkCopied.value = false
@@ -712,6 +726,7 @@ function collectAmountFor(pmt) {
 
 // ── Mark as paid ──────────────────────────────────────────────────────────────
 async function markPaid(pmtId) {
+  if (!activeBooking.value || !can(CAP.ACCEPT_PAYMENTS)) return
   markSaving.value = true
 
   const pmtRow = payments.value.find(p => String(p.id) === String(pmtId))
@@ -862,6 +877,7 @@ function generateInvoice() {
   @media print { body { padding: 0; } .noprint { display:none; } }
   .noprint { text-align:center; margin-bottom: 24px; }
   .btn { background:#0f766e; color:#fff; border:none; padding:10px 22px; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
+
 </style></head><body>
 <div class="wrap">
   <div class="noprint"><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
@@ -958,6 +974,7 @@ function sendConfirmationEmail() {
         </div>
 
         <div v-else-if="booking" class="bdm-body">
+          <RecordLinks :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
           <section class="bdm-section">
@@ -1014,7 +1031,7 @@ function sendConfirmationEmail() {
                 <div class="bdm-info-value">{{ customer.phone || '—' }}</div>
               </div>
               <div class="bdm-info-item">
-                <div class="bdm-info-label"><Star :size="13" />Loyalty Points Earned</div>
+                <div class="bdm-info-label"><Star :size="13" />Current loyalty balance</div>
                 <div class="bdm-info-value">{{ customer.loyalty_points ?? 0 }} points</div>
               </div>
             </div>
@@ -1027,8 +1044,8 @@ function sendConfirmationEmail() {
           </section>
 
           <!-- ── Activity History ───────────────────────────────── -->
-          <section class="bdm-section">
-            <div class="bdm-section-header"><FileText :size="15" />Activity History</div>
+          <details class="bdm-section bdm-disclosure">
+            <summary class="bdm-section-header"><FileText :size="15" />Activity history <ChevronDown :size="14"/></summary>
             <div class="bdm-activity-list">
               <div v-for="e in timeline" :key="e.key" class="bdm-activity-item">
                 <div class="bdm-activity-dot" :class="'tone-' + e.tone"></div>
@@ -1040,7 +1057,7 @@ function sendConfirmationEmail() {
                 </div>
               </div>
             </div>
-          </section>
+          </details>
 
           <!-- ── Booking Payments ───────────────────────────────── -->
           <section class="bdm-section">
@@ -1054,7 +1071,7 @@ function sendConfirmationEmail() {
                 <span class="bdm-status-chip" :class="statusClass(pmt.status)">{{ pmt.status }}</span>
               </div>
               <div class="bdm-pmt-meta">
-                Method: {{ methodLabel(pmt.method) }} &nbsp;|&nbsp; Status: {{ pmt.status }}
+                {{ methodLabel(pmt.method) }}
               </div>
               <div v-if="pmt.status === 'pending'" class="bdm-pmt-ref">
                 Payment pending for booking {{ bookingRef }}
@@ -1065,18 +1082,19 @@ function sendConfirmationEmail() {
               </div>
 
               <!-- ONE collect button → the Accept Payment sheet (methods + link + QR) -->
-              <div v-if="pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
+              <div v-if="activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
                 <button class="bdm-btn-mark" @click="openCollect(pmt)">
                   Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>
                 </button>
               </div>
+              <RecordLinks :booking-id="booking.id" :payment-id="pmt.id" current="booking" :hide-wallet="true"/>
             </div>
           </section>
 
           <!-- ── Other pending payments (scoped to the viewer's business) ─── -->
-          <section v-if="otherPendingSameCustomer.length || otherPendingBusiness.length" class="bdm-section">
-            <div class="bdm-section-header"><AlertCircle :size="15" />Other Pending Payments</div>
+          <details v-if="otherPendingSameCustomer.length || otherPendingBusiness.length" class="bdm-section bdm-disclosure">
+            <summary class="bdm-section-header"><AlertCircle :size="15" />Other pending payments <ChevronDown :size="14"/></summary>
 
             <!-- This customer's other unpaid bookings -->
             <div v-if="otherPendingSameCustomer.length" class="bdm-pending-group">
@@ -1120,7 +1138,7 @@ function sendConfirmationEmail() {
             </div>
 
             <div class="bdm-pending-note">Only unpaid (pending) payments are shown. Click any row to open that booking and investigate.</div>
-          </section>
+          </details>
 
           <!-- ── Payment Summary ────────────────────────────────── -->
           <section v-if="booking.origin !== 'class_program' && booking.payment_method !== 'payment_skipped'" class="bdm-section">
@@ -1149,7 +1167,7 @@ function sendConfirmationEmail() {
                 <span>Paid so far</span>
                 <span>{{ paidSoFar == null ? 'Needs review' : currency + ' ' + paidSoFar.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
               </div>
-              <div v-if="totalPending > 0" class="bdm-summary-row due-row">
+              <div v-if="activeBooking && totalPending > 0" class="bdm-summary-row due-row">
                 <span>Balance due</span>
                 <span>{{ currency }} {{ amountAfterDiscount.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
               </div>
@@ -1164,7 +1182,7 @@ function sendConfirmationEmail() {
                  double-discounting and read as a bug. Applying a code changes the
                  money collected, so the input is part of ACCEPT_PAYMENTS — read-only
                  roles (Viewer) see an already-applied code but never the apply box. -->
-            <div v-if="existingPromo || promoApplied || can(CAP.ACCEPT_PAYMENTS)" class="bdm-promo-block">
+            <div v-if="existingPromo || (activeBooking && totalPending > 0 && can(CAP.ACCEPT_PAYMENTS))" class="bdm-promo-block">
               <div class="bdm-promo-header"><Tag :size="14" />{{ existingPromo ? 'Promocode' : 'Apply Promocode' }}</div>
               <div v-if="existingPromo" class="bdm-promo-applied">
                 <Check :size="14" />
@@ -1216,14 +1234,14 @@ function sendConfirmationEmail() {
               <button class="bdm-action-btn" @click="generateInvoice">
                 <Receipt :size="15" />Generate Invoice
               </button>
-              <button v-if="customer?.email" class="bdm-action-btn" @click="sendConfirmationEmail">
+              <button v-if="customer?.email && activeBooking" class="bdm-action-btn" @click="sendConfirmationEmail">
                 <Send :size="15" />Send Confirmation Email
               </button>
             </div>
           </section>
 
         </div>
-        <div v-else-if="!loading" class="bdm-loading">Booking not found.</div>
+        <div v-else-if="!loading" class="bdm-loading" role="alert">{{ loadError || 'Booking not found.' }}</div>
 
         <!-- ── Edit Booking overlay ──────────────────────────────── -->
         <div v-if="editing" class="bdm-edit-overlay">
@@ -1965,4 +1983,5 @@ function sendConfirmationEmail() {
 .bdm-edit-spin { animation: bdmSpin 1s linear infinite; }
 @keyframes bdmSpin { to { transform: rotate(360deg); } }
 
+.bdm-related{padding:0 24px 16px;margin-top:0}.bdm-section-header{text-transform:none;letter-spacing:0;font-size:14px}.bdm-disclosure>summary{cursor:pointer;list-style:none;margin-bottom:0}.bdm-disclosure[open]>summary{margin-bottom:16px}.bdm-disclosure>summary::-webkit-details-marker{display:none}.bdm-disclosure>summary>svg:last-child{margin-left:auto}.bdm-disclosure[open]>summary>svg:last-child{transform:rotate(180deg)}.bdm-panel{width:min(660px,100vw)}
 </style>

@@ -48,7 +48,7 @@ final class PaymentReportService
             'to_date' => 'nullable|date_format:Y-m-d'.($request->filled('from_date') ? '|after_or_equal:from_date' : ''),
             'amount_min' => 'nullable|numeric|min:0', 'amount_max' => 'nullable|numeric|min:0'.($request->filled('amount_min') ? '|gte:amount_min' : ''),
             'page' => 'nullable|integer|min:1', 'records_per_page' => 'nullable|integer|min:1|max:250',
-            'search' => 'nullable|string|max:150',
+            'search' => 'nullable|string|max:150', 'booking_id'=>'nullable|integer|min:1',
             'sort' => 'nullable|in:date,amount,status,method', 'sort_dir' => 'nullable|in:asc,desc',
             'scope' => 'nullable|in:all,bookboll,provider,review,fee_split',
             'group_by' => 'nullable|in:stripe,allocation',
@@ -267,7 +267,7 @@ final class PaymentReportService
             'refund_status' => $payment->paymentRefund?->status,
             'stripe_refund_receipt_url' => StripeDocumentLink::sanitize($payment->paymentRefund?->receipt_url),
             'can_collect' => (!config('preview.enabled') || config('preview.workspace')) && $row['status'] === 'pending' && $row['category'] !== 'unclassified'
-                && $payment->booking_id && $payment->method !== 'online',
+                && $payment->booking_id && $b?->status !== 'cancelled' && $payment->method !== 'online',
         ]);
     }
 

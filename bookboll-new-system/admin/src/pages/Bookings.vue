@@ -181,7 +181,8 @@ function toggleSort(col) {
 
 // ── Modals ────────────────────────────────────────────────────────────────────
 const showNewBooking = ref(false)
-const viewingId      = ref(null)
+const viewingId      = ref(/^\d+$/.test(String(route.query.booking||''))?String(route.query.booking):null)
+watch(()=>route.query.booking,id=>{if(/^\d+$/.test(String(id||'')))viewingId.value=String(id)})
 const editingId      = ref(null)
 
 // ── Export modal ──────────────────────────────────────────────────────────────
@@ -242,6 +243,7 @@ function onBookingUpdated(fresh) {
 // no longer match the booking, and the server knows that better than we do.
 function closeView() {
   viewingId.value = null
+  if(route.query.booking){const q={...route.query};delete q.booking;router.replace({query:q})}
   if (detailDirty) { detailDirty = false; load() }
 }
 
@@ -618,68 +620,29 @@ async function exportCSV(useFilters) {
     <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><BookingActivityCharts v-else-if="activity && !invalidDates && !loadError" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
-      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Membership schedule blocks are in Calendar.</p></div><router-link to="/dashboard">Activity analytics</router-link></div>
+      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p></div><router-link to="/dashboard">Activity analytics</router-link></div>
 
       <!-- ── Table ──────────────────────────────────────────────────────────── -->
       <div class="table-wrap">
         <table class="bk-table">
-          <colgroup><col style="width:17%" /><col style="width:23%" /><col style="width:15%" /><col style="width:17%" /><col style="width:15%" /><col style="width:13%" /></colgroup>
-          <thead>
-            <tr>
-              <th><button class="bk-sort" @click="toggleSort('created_at')" :aria-label="`Sort by date booked, ${sortCol==='created_at' ? sortDir : 'not sorted'}`">Booking / date booked <ChevronsUpDown :size="12" /></button></th>
-              <th><button class="bk-sort" @click="toggleSort('customer')">Customer <ChevronsUpDown :size="12" /></button><button class="bk-sort secondary" @click="toggleSort('listing')">Court / listing <ChevronsUpDown :size="12" /></button></th>
-              <th><button class="bk-sort" @click="toggleSort('booking_date')">Reservation <ChevronsUpDown :size="12" /></button></th>
-              <th>Channel / created by</th>
-              <th><button class="bk-sort" @click="toggleSort('total')">Booking value <ChevronsUpDown :size="12" /></button><button class="bk-sort secondary" @click="toggleSort('payment_status')">Payment state <ChevronsUpDown :size="12" /></button></th>
-              <th><button class="bk-sort" @click="toggleSort('booking_status')">Status <ChevronsUpDown :size="12" /></button></th>
-            </tr>
-          </thead>
+
+          <thead><tr>
+            <th><button class="bk-sort" @click="toggleSort('created_at')">Booking <ChevronsUpDown :size="12"/></button></th>
+            <th><button class="bk-sort" @click="toggleSort('booking_date')">Reservation <ChevronsUpDown :size="12"/></button></th>
+            <th>Venue / listing</th>
+            <th><button class="bk-sort" @click="toggleSort('total')">Amount <ChevronsUpDown :size="12"/></button></th>
+            <th>Status</th><th><span class="sr-only">Details</span></th>
+          </tr></thead>
           <tbody>
-            <tr v-if="loading"><td colspan="6" class="empty"><Loader :size="18" class="spin" /> Loading bookings…</td></tr>
-            <tr v-else-if="!paginated.length"><td colspan="6" style="padding:0">
-              <EmptyState :icon="BookOpen"
-                :title="isFiltering ? 'No matching bookings' : 'No bookings yet'"
-                :message="isFiltering ? 'No bookings match your search or filters. Try adjusting them.' : 'Bookings will appear here once they are created.'"
-                :action-label="can(CAP.MANAGE_BOOKINGS) ? 'New Booking' : ''" @action="showNewBooking = true" />
-            </td></tr>
-            <tr v-for="b in (loading ? [] : paginated)" :key="b.id" class="row-clickable" @click="viewingId=b.id">
-              <td><button class="bk-ref" @click.stop="viewingId=b.id">{{ bookingRefLabel(b) }}</button><small class="cell-sub">{{ fmtDateTime(b.created_at) }}</small><small v-if="b.record_purpose === 'provider_slot_block'" class="cell-sub bk-block">Slot block · no sale</small><small v-else-if="b.origin === 'customer_game'" class="cell-sub">Event reservation</small></td>
-              <td>
-                <span v-if="b.origin === 'class_program'" class="program-block-label">{{ b.notes || 'Program Block' }}</span>
-                <button v-else-if="b.customer_id" class="bk-cust-link" @click.stop="openCustomer(b.customer_id)" title="View customer">{{ customerName(b) }}</button>
-                <span v-else>{{ customerName(b) }}</span>
-                <div class="bk-listing">{{ listingName(b) }}</div>
-                <div class="cell-sub">{{ locationName(b) }}</div>
-              </td>
-              <td>
-                <div class="bk-reservation-date">{{ b.booking_date }}</div>
-                <div class="cell-sub">{{ fmtRange12(b.start_time, b.end_time) }}</div>
-              </td>
-              <td>
-                <span class="bk-channel">{{ activityChannelLabel(b.report_channel) }}</span>
-                <small class="cell-sub">Created by {{ bookingCreatorLabel(b) }}</small>
-                <small v-if="b.report_channel === 'admin'" class="cell-sub">No platform fee</small>
-              </td>
-              <td>
-                <div class="bk-amount">{{ b.record_purpose === 'provider_slot_block' ? '—' : money(b.total,currencyOf(b)) }}</div>
-                <span class="badge" :class="statusBadge(b.payment_status)">{{ statusLabel(b.payment_status) }}</span>
-                <small v-if="b.recorded_payment_summary?.paid != null && b.record_purpose !== 'provider_slot_block'" class="cell-sub">{{ money(b.recorded_payment_summary.paid,b.recorded_payment_summary.currency) }} received</small>
-                <small v-else-if="b.recorded_payment_summary?.status === 'Needs review'" class="cell-sub">Receipt allocation needs review</small>
-              </td>
-              <td>
-                <span class="badge" :class="statusBadge(b.booking_status)">{{ b.booking_status === 'confirmed' ? 'Confirmed' : statusLabel(b.booking_status) }}</span>
-                <div class="row-actions">
-                  <button class="btn-icon" title="View"  @click.stop="viewingId=b.id"><Eye :size="15" /></button>
-                  <button v-if="can(CAP.MANAGE_BOOKINGS)" class="btn-icon" title="Edit"  @click.stop="openEdit($event, b)"><Pencil :size="15" /></button>
-                  <button
-                    v-if="can(CAP.MANAGE_BOOKINGS)"
-                    class="btn-icon danger"
-                    title="Cancel booking"
-                    :disabled="b.booking_status === 'cancelled'"
-                    @click.stop="promptCancel($event, b)"
-                  ><X :size="15" /></button>
-                </div>
-              </td>
+            <tr v-if="loading"><td colspan="6" class="empty"><Loader :size="18" class="spin"/> Loading bookings…</td></tr>
+            <tr v-else-if="!paginated.length"><td colspan="6"><EmptyState :icon="BookOpen" :title="isFiltering?'No matching bookings':'No bookings yet'" :message="isFiltering?'Try another search or clear the filters.':'Bookings will appear here once created.'"/></td></tr>
+            <tr v-for="b in (loading?[]:paginated)" :key="b.id" class="bk-statement-row">
+              <td class="bs-booking"><button class="bk-ref" @click="viewingId=b.id">{{bookingRefLabel(b)}}</button><div class="bk-customer-name">{{customerName(b)}}</div><small class="cell-sub">{{activityChannelLabel(b.report_channel)}}</small><small v-if="b.record_purpose==='provider_slot_block'" class="cell-sub">Schedule block</small></td>
+              <td class="bs-date"><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
+              <td class="bs-listing"><div class="bk-listing">{{listingName(b)}}</div><small class="cell-sub">{{locationName(b)}}</small></td>
+              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{statusLabel(b.payment_status)}}</small></td>
+              <td class="bs-status"><span class="badge" :class="statusBadge(b.booking_status)">{{b.booking_status==='confirmed'?'Confirmed':statusLabel(b.booking_status)}}</span></td>
+              <td class="bs-details"><button class="bk-view-details" :aria-label="'View details for '+bookingRefLabel(b)" @click="viewingId=b.id">View details</button><details v-if="can(CAP.MANAGE_BOOKINGS)&&b.booking_status!=='cancelled'" class="bs-more"><summary>More <ChevronDown :size="12"/></summary><div><button @click="openEdit($event,b)">Edit booking</button><button @click="promptCancel($event,b)">Cancel booking</button></div></details></td>
             </tr>
           </tbody>
         </table>
@@ -976,4 +939,8 @@ async function exportCSV(useFilters) {
   }
   .export-option-btn { min-height: 44px; }
 }
+
+.bk-table{table-layout:auto;min-width:780px}.bk-table th,.bk-table td{padding:16px 18px}.bk-table .bk-listing{margin-top:0;max-width:250px}.bk-customer-name{font-size:13px;margin-top:8px;font-weight:550}.bk-view-details,.bk-edit-link{border:0;background:none;color:var(--primary);font-size:12px;cursor:pointer;padding:5px 0;white-space:nowrap}.bk-view-details{font-weight:600}.bk-edit-link{display:block;color:var(--text-muted);margin-top:6px}.bk-table .bk-ref{text-decoration:none;font-size:12px}.bk-statement-row:hover{background:var(--bg)}.bk-records .table-wrap table{min-width:780px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:700px){.bk-records .table-wrap table{display:block;min-width:0}.bk-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bk-table tbody{display:block}.bk-table tr.bk-statement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'booking amount' 'listing status' 'date details';gap:14px;padding:18px 14px;border-bottom:1px solid var(--border)}.bk-table .bk-statement-row td{padding:0;border:0;min-width:0}.bs-booking{grid-area:booking}.bs-amount{grid-area:amount;text-align:right}.bs-listing{grid-area:listing}.bs-status{grid-area:status;text-align:right}.bs-date{grid-area:date}.bs-details{grid-area:details;text-align:right}.bk-table .bs-details .bk-edit-link{margin-left:auto}.bk-table .bk-listing{font-size:11px}}
+.bs-more{font-size:11px;margin-top:8px}.bs-more summary{display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--text-muted);list-style:none}.bs-more summary::-webkit-details-marker{display:none}.bs-more>div{display:flex;flex-direction:column;gap:7px;margin-top:10px}.bs-more button{border:0;padding:0;background:none;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.bs-more button:last-child{color:var(--danger-ink)}
 </style>
