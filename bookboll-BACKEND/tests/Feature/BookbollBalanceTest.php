@@ -88,6 +88,14 @@ it('reserves the full debit once and rechecks funds for competing confirmations'
         ->and($this->treasury->balances($a->account)['reserved_minor'])->toBe(0);
 });
 
+it('returns a newly quoted transfer with its review state and requires confirmation before reserving', function () {
+    $this->postJson('/api/admin/bookboll-balance/simulation')->assertOk();
+    $data=$this->postJson('/api/admin/bookboll-balance/quotes',['mode'=>'simulation','amount_minor'=>10000])->assertOk()
+        ->assertJsonPath('data.transfer.status','quoted')->assertJsonPath('data.transfer.debit_minor',10200)->json('data');
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$data['transfer']['id'].'/submit',['fingerprint'=>$data['fingerprint'],'confirmed'=>false])->assertUnprocessable();
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$data['transfer']['id'].'/submit',['fingerprint'=>$data['fingerprint'],'confirmed'=>true])->assertOk()->assertJsonPath('data.transfer.status','processing');
+});
+
 it('releases a failed transfer without losing fees or creating a false cash debit', function () {
     $t=submitTreasury(treasuryTransfer());
     $this->treasury->transition($t,'failed');

@@ -75,7 +75,7 @@ class BookbollTreasury
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
             : $this->wise->quote($amount);
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
-        return $a->transfers()->create($quote + ['request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
+        return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
             'history'=>[['status'=>'quoted','at'=>now()->toIso8601String()]]]);
     }
 
