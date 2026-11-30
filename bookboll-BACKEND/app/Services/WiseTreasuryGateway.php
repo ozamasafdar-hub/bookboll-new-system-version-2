@@ -17,7 +17,7 @@ class WiseTreasuryGateway
             && (int) config('bookboll_balance.sandbox_balance_id') > 0 && (int) config('bookboll_balance.sandbox_recipient_id') > 0;
     }
 
-    private function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false)
+    private function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false, bool $empty = false)
     {
         abort_unless($setup ? (config('preview.workspace') && config('bookboll_balance.sandbox_token') && (int)config('bookboll_balance.sandbox_profile_id') > 0) : $this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
         try {
@@ -31,6 +31,7 @@ class WiseTreasuryGateway
             ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
             : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.');
         if ($pdf) return $r->body();
+        if ($empty && trim($r->body()) === '') return [];
         abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
         return $r->json();
     }
@@ -140,5 +141,36 @@ class WiseTreasuryGateway
         $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', [], true);
         abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');
         return $pdf;
+    }
+
+    public function sandboxEvidence(BookbollTreasuryTransfer $t): array
+    {
+        abort_unless(config('preview.workspace'),423,'Sandbox diagnostics are disabled outside preview.');
+        $r=$this->status($t);
+        $payments=$this->request('GET','transfers/'.$t->external_id.'/payments');
+        abort_unless(array_is_list($payments),502,'Wise returned unreadable funding evidence.');
+        return ['status'=>$r['status'] ?? null,'has_active_issues'=>(bool)($r['hasActiveIssues'] ?? false),
+            'source_currency'=>$r['sourceCurrency'] ?? null,'source_amount'=>$r['sourceValue'] ?? null,
+            'target_currency'=>$r['targetCurrency'] ?? null,'target_amount'=>$r['targetValue'] ?? null,
+            'wise_cash_minor'=>$this->connection()['available_minor'],
+            'payments'=>array_map(fn($p)=>['id'=>$p['id'] ?? null,'method'=>$p['method'] ?? null,
+                'amount'=>$p['amount'] ?? null,'currency'=>$p['currency'] ?? null],$payments)];
+    }
+
+    /** Wise's documented external sandbox simulator, never a real verification or payout. */
+    public function sandboxTest(BookbollTreasuryTransfer $t, string $action): array
+    {
+        abort_unless(config('preview.workspace'),423,'Wise sandbox tests are disabled outside preview.');
+        $before=$this->sandboxEvidence($t);
+        if ($action === 'verify_profile') {
+            $this->request('POST','simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications',empty:true);
+        } else {
+            abort_unless(in_array($action,['processing','funds_converted','outgoing_payment_sent','bounced_back','funds_refunded'],true),422,'Unsupported sandbox state.');
+            abort_unless(count($before['payments']) === 1 && ($before['payments'][0]['method'] ?? '') === 'BALANCE'
+                && ($before['payments'][0]['currency'] ?? '') === 'AUD' && is_numeric($before['payments'][0]['amount'] ?? null)
+                && (int)round($before['payments'][0]['amount']*100) === $t->debit_minor,409,'Fund this sandbox transfer first; its completed funding must match the reviewed AUD debit.');
+            $this->request('GET','simulation/transfers/'.$t->external_id.'/'.$action,empty:true);
+        }
+        return ['requested'=>$action,'before'=>$before,'message'=>'Wise sandbox processes test transitions asynchronously. Wait at least five seconds, then refresh.'];
     }
 }

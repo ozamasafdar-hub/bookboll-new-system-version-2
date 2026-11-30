@@ -158,6 +158,20 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Wise sandbox status',$this->transferData($t,$service));
     }
 
+    public function wiseEvidence(Request $r, int $id, WiseTreasuryGateway $wise)
+    {
+        return sendSuccess('Wise sandbox evidence',$wise->sandboxEvidence($this->transfer($r,$id)));
+    }
+
+    public function wiseTest(Request $r, int $id, WiseTreasuryGateway $wise)
+    {
+        $t=$this->transfer($r,$id);
+        $d=$r->validate(['confirmed'=>'accepted','action'=>'required|in:verify_profile,processing,funds_converted,outgoing_payment_sent,bounced_back,funds_refunded']);
+        $result=$wise->sandboxTest($t,$d['action']);
+        AccountAdministration::audit($r,'treasury.wise_sandbox_test','treasury_transfer',$t->id,['action'=>$d['action'],'external_id'=>$t->external_id]);
+        return sendSuccess('Wise sandbox test requested',$result);
+    }
+
     public function receipt(Request $r, int $id, WiseTreasuryGateway $gateway)
     {
         $t=$this->transfer($r,$id); abort_unless($t->status === 'sent',409,'A receipt is available after the transfer is sent.');

@@ -36,10 +36,11 @@ function submitTreasury($t) { $s=app(BookbollTreasury::class); return $s->submit
 it('allows only the configured Wise sandbox write paths through the workspace outbound guard', function () {
     config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1]);
     $check=fn($url,$method='POST',$auth='Bearer sandbox-secret')=>\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request($method,$url,['Authorization'=>$auth]));
-    foreach (['transfers','profiles/1/quotes','profiles/1/transfers/765/payments'] as $path) expect($check('https://api.wise-sandbox.com/2026Q4/'.$path))->toBeTrue();
+    foreach (['transfers','profiles/1/quotes','profiles/1/transfers/765/payments','simulation/profiles/1/verifications'] as $path) expect($check('https://api.wise-sandbox.com/2026Q4/'.$path))->toBeTrue();
     foreach (['https://api.wise.com/2026Q4/transfers','http://api.wise-sandbox.com/2026Q4/transfers','https://api.wise-sandbox.com.evil.test/2026Q4/transfers',
         'https://api.wise-sandbox.com:444/2026Q4/transfers','https://api.wise-sandbox.com/2026Q4/profiles/2/quotes',
-        'https://api.wise-sandbox.com/2026Q4/accounts','https://api.wise-sandbox.com/2026Q4/transfers?redirect=anything'] as $url) expect($check($url))->toBeFalse();
+        'https://api.wise-sandbox.com/2026Q4/accounts','https://api.wise-sandbox.com/2026Q4/simulation/profiles/2/verifications',
+        'https://api.wise-sandbox.com/2026Q4/transfers?redirect=anything'] as $url) expect($check($url))->toBeFalse();
     expect($check('https://api.wise-sandbox.com/2026Q4/transfers','DELETE'))->toBeFalse()
         ->and($check('https://api.wise-sandbox.com/2026Q4/transfers','POST','Bearer different'))->toBeFalse();
     config(['bookboll_balance.sandbox_token'=>null]);expect($check('https://api.wise-sandbox.com/2026Q4/transfers'))->toBeFalse();
@@ -67,8 +68,8 @@ it('restricts all company balance operations to superadmins regardless of permis
     $u=User::factory()->create(['status'=>'active']); $u->assignRole($role);
     $t=treasuryTransfer();
     $this->actingAs($u);
-    foreach (['','/sandbox-recipients','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
-    foreach (['/simulation','/sandbox','/quotes','/send-live','/transfers/'.$t->id.'/submit','/transfers/'.$t->id.'/simulate','/transfers/'.$t->id.'/refresh'] as $path) $this->postJson('/api/admin/bookboll-balance'.$path,[])->assertForbidden();
+    foreach (['','/sandbox-recipients','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt','/transfers/'.$t->id.'/wise-evidence'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
+    foreach (['/simulation','/sandbox','/quotes','/send-live','/transfers/'.$t->id.'/submit','/transfers/'.$t->id.'/simulate','/transfers/'.$t->id.'/refresh','/transfers/'.$t->id.'/wise-test'] as $path) $this->postJson('/api/admin/bookboll-balance'.$path,[])->assertForbidden();
 })->with(['provider_admin','platform_staff','customer']);
 
 it('blocks support sessions even when the actor is a superadmin', function () {
@@ -367,4 +368,59 @@ it('never returns sandbox secrets or full account numbers in API responses', fun
         $body=$this->getJson('/api/admin/bookboll-balance'.$path)->assertOk()->getContent();
         expect($body)->not->toContain('QA-not-a-real-token')->not->toContain('12345678')->not->toContain('bank_snapshot')->not->toContain('paymentOptions');
     }
+});
+
+function treasurySandboxTestTransfer(array $payments = [], array $overrides = []): BookbollTreasuryTransfer {
+    treasuryWiseFixtures(overrides:$overrides + [
+        '*/transfers/765'=>Http::response(['id'=>765,'targetAccount'=>3,'status'=>'processing','hasActiveIssues'=>true,'sourceCurrency'=>'AUD','sourceValue'=>100,'targetCurrency'=>'AUD','targetValue'=>100]),
+        'https://api.wise-sandbox.com/2026Q4/transfers/765/payments'=>Http::response($payments),
+        '*/simulation/profiles/1/verifications'=>Http::response('',200),
+        '*/simulation/transfers/765/*'=>Http::response('',200),
+    ]);
+    $s=app(BookbollTreasury::class);
+    return submitTreasury($s->quote($s->startSandbox(),10000,test()->actor->id,'External sandbox QA'));
+}
+
+it('uses confirmed Wise funding for sandbox tests without directly changing ledger state', function () {
+    $t=treasurySandboxTestTransfer([['id'=>99,'method'=>'BALANCE','currency'=>'AUD','amount'=>101.5,'private'=>'not exposed']]);
+    $root='/api/admin/bookboll-balance/transfers/'.$t->id;
+    $r=$this->getJson($root.'/wise-evidence')->assertOk()->assertJsonPath('data.payments.0.amount',101.5)->assertJsonPath('data.has_active_issues',true);
+    expect($r->getContent())->not->toContain('not exposed');
+    $this->postJson($root.'/wise-test',['confirmed'=>true,'action'=>'verify_profile'])->assertOk();
+    $this->postJson($root.'/wise-test',['confirmed'=>true,'action'=>'outgoing_payment_sent'])->assertOk()->assertJsonPath('data.requested','outgoing_payment_sent');
+    expect($t->fresh()->status)->toBe('processing')->and($this->treasury->balances($t->account)['reserved_minor'])->toBe(10150)
+        ->and(BookbollTreasuryEntry::count())->toBe(1);
+    Http::assertSent(fn($r)=>$r->url()==='https://api.wise-sandbox.com/2026Q4/simulation/profiles/1/verifications' && $r->method()==='POST');
+    Http::assertSent(fn($r)=>$r->url()==='https://api.wise-sandbox.com/2026Q4/simulation/transfers/765/outgoing_payment_sent' && $r->method()==='GET');
+});
+
+it('refuses sandbox advancement without an exact completed AUD balance payment', function ($payments) {
+    $t=treasurySandboxTestTransfer($payments);
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$t->id.'/wise-test',['confirmed'=>true,'action'=>'processing'])->assertConflict();
+    Http::assertNotSent(fn($r)=>str_contains($r->url(),'/simulation/'));
+    expect($t->fresh()->status)->toBe('processing')->and(BookbollTreasuryEntry::count())->toBe(1);
+})->with([
+    'unfunded'=>[[]], 'wrong amount'=>[[['method'=>'BALANCE','currency'=>'AUD','amount'=>100]]],
+    'wrong currency'=>[[['method'=>'BALANCE','currency'=>'USD','amount'=>101.5]]],
+    'bank transfer'=>[[['method'=>'BANK_TRANSFER','currency'=>'AUD','amount'=>101.5]]],
+    'multiple payments'=>[[['method'=>'BALANCE','currency'=>'AUD','amount'=>101.5],['method'=>'BALANCE','currency'=>'AUD','amount'=>101.5]]],
+]);
+
+it('disables external sandbox diagnostics outside preview and requires a specific confirmed test action', function () {
+    $t=treasurySandboxTestTransfer(); $root='/api/admin/bookboll-balance/transfers/'.$t->id;
+    $this->postJson($root.'/wise-test',['confirmed'=>false,'action'=>'processing'])->assertUnprocessable();
+    $this->postJson($root.'/wise-test',['confirmed'=>true,'action'=>'other'])->assertUnprocessable();
+    config(['preview.workspace'=>false]);
+    $this->getJson($root.'/wise-evidence')->assertStatus(423);
+    $this->postJson($root.'/wise-test',['confirmed'=>true,'action'=>'verify_profile'])->assertStatus(423);
+    Http::assertNotSent(fn($r)=>str_contains($r->url(),'/simulation/'));
+});
+
+it('keeps sandbox test controls tied to the original profile and external transfer', function () {
+    $sim=treasuryTransfer();
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$sim->id.'/wise-test',['confirmed'=>true,'action'=>'verify_profile'])->assertStatus(423);
+    $t=treasurySandboxTestTransfer();
+    config(['bookboll_balance.sandbox_profile_id'=>8]);
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$t->id.'/wise-test',['confirmed'=>true,'action'=>'verify_profile'])->assertConflict();
+    Http::assertNotSent(fn($r)=>str_contains($r->url(),'/simulation/'));
 });
