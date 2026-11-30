@@ -17,7 +17,7 @@ class WiseTreasuryGateway
             && (int) config('bookboll_balance.sandbox_balance_id') > 0 && (int) config('bookboll_balance.sandbox_recipient_id') > 0;
     }
 
-    private function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false, bool $empty = false)
+    protected function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false, bool $empty = false)
     {
         abort_unless($setup ? (config('preview.workspace') && config('bookboll_balance.sandbox_token') && (int)config('bookboll_balance.sandbox_profile_id') > 0) : $this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
         try {

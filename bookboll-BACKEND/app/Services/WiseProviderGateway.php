@@ -1,0 +1,117 @@
+<?php
+namespace App\Services;
+
+use App\Models\ProviderWiseTransfer;
+use Carbon\CarbonImmutable;
+
+/** Fixed sandbox host; provider recipients never use the company recipient setting. */
+class WiseProviderGateway extends WiseTreasuryGateway
+{
+    public function configured(): bool
+    {
+        return config('preview.workspace') && config('bookboll_balance.sandbox_token')
+            && (int)config('bookboll_balance.sandbox_profile_id') > 0 && (int)config('bookboll_balance.sandbox_balance_id') > 0;
+    }
+
+    public function guard(ProviderWiseTransfer $t): void
+    {
+        abort_unless($this->configured() && $t->payout->sandbox_only, 423, 'Provider transfers are sandbox-only. Real transfers are disabled.');
+        abort_unless($t->profile_id === (int)config('bookboll_balance.sandbox_profile_id') && $t->balance_id === (int)config('bookboll_balance.sandbox_balance_id'),
+            409, 'The Wise sandbox account changed. This request stays tied to its original account.');
+    }
+
+    public function cash(): int
+    {
+        $profile = (int)config('bookboll_balance.sandbox_profile_id'); $id = (int)config('bookboll_balance.sandbox_balance_id');
+        $r = $this->request('GET', "profiles/$profile/balances/$id");
+        abort_unless(($r['id'] ?? null) === $id && ($r['currency'] ?? '') === 'AUD' && data_get($r, 'amount.currency') === 'AUD'
+            && is_numeric(data_get($r, 'amount.value')), 409, 'Wise did not return the configured AUD balance.');
+        return (int)round(data_get($r, 'amount.value') * 100);
+    }
+
+    public function recipient(ProviderWiseTransfer $t): int
+    {
+        $this->guard($t);
+        if (!$t->recipient_id) {
+            $b = $t->bank_snapshot;
+            $r = $this->request('POST', 'accounts', ['currency'=>'AUD', 'type'=>'australian', 'profile'=>$t->profile_id,
+                'accountHolderName'=>$b['holder'], 'ownedByCustomer'=>false,
+                'details'=>['legalType'=>'BUSINESS', 'abartn'=>$b['routing'], 'accountNumber'=>$b['account']]]);
+            abort_unless(is_numeric($r['id'] ?? null) && (int)$r['id'] > 0, 502, 'Wise did not confirm the sandbox recipient.');
+            $t->update(['recipient_id'=>(int)$r['id']]);
+        }
+        $this->verifyRecipient($t);
+        return $t->recipient_id;
+    }
+
+    public function verifyRecipient(ProviderWiseTransfer $t): void
+    {
+        $this->guard($t);
+        $r = $this->request('GET', 'accounts/'.$t->recipient_id); $b = $t->bank_snapshot;
+        abort_unless((int)($r['id'] ?? 0) === $t->recipient_id && (int)($r['profileId'] ?? 0) === $t->profile_id
+            && ($r['currency'] ?? '') === 'AUD' && ($r['active'] ?? false) && !($r['isInternal'] ?? true)
+            && (string)data_get($r, 'details.accountNumber') === $b['account']
+            && preg_replace('/\D/', '', (string)data_get($r, 'details.abartn')) === $b['routing']
+            && trim((string)data_get($r, 'name.fullName')) === trim($b['holder']),
+            409, 'Wise recipient details do not match the saved payout bank account. Nothing has been approved.');
+    }
+
+    public function providerQuote(ProviderWiseTransfer $t): array
+    {
+        $this->guard($t);
+        $q = $this->request('POST', 'profiles/'.$t->profile_id.'/quotes', ['sourceCurrency'=>'AUD', 'targetCurrency'=>'AUD',
+            'sourceAmount'=>$t->debit_minor/100, 'targetAccount'=>$t->recipient_id,
+            'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE', 'payOut'=>'BANK_TRANSFER']);
+        $o = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE' && ($o['payOut'] ?? '') === 'BANK_TRANSFER' && !($o['disabled'] ?? true));
+        $price = data_get($o, 'price.total.value');
+        abort_unless($o && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === 'AUD'
+            && is_numeric($price['amount'] ?? null) && ($price['currency'] ?? '') === 'AUD'
+            && is_numeric($o['sourceAmount'] ?? null) && is_numeric($o['targetAmount'] ?? null), 409, 'Wise did not return a complete AUD bank-transfer quote.');
+        $debit = (int)round($o['sourceAmount']*100); $fee = (int)round($price['amount']*100); $target = (int)round($o['targetAmount']*100);
+        abort_unless($debit === $t->debit_minor && $fee >= 0 && $target > 0 && $target+$fee === $debit
+            && (float)($q['rate'] ?? 0) === 1.0 && is_string($q['id'] ?? null) && $q['id'] !== '', 409, 'The Wise quote amounts do not reconcile.');
+        try { $expiry = CarbonImmutable::parse($q['expirationTime'] ?? 'invalid'); }
+        catch (\Throwable $e) { abort(409, 'Wise did not return a valid quote expiry.'); }
+        abort_unless($expiry->isFuture(), 409, 'The Wise quote expired. Review a new quote.');
+        return ['quote_id'=>$q['id'], 'fee_minor'=>$fee, 'target_minor'=>$target, 'expires_at'=>$expiry->setTimezone(config('app.timezone')), 'quote'=>$q];
+    }
+
+    public function createProvider(ProviderWiseTransfer $t): string
+    {
+        $this->guard($t);
+        $r = $this->request('POST', 'transfers', ['targetAccount'=>$t->recipient_id, 'quoteUuid'=>$t->quote_id,
+            'customerTransactionId'=>$t->request_key, 'details'=>['reference'=>'BB payout '.$t->payout_id]]);
+        abort_unless(ctype_digit((string)($r['id'] ?? '')) && (int)($r['targetAccount'] ?? 0) === $t->recipient_id,
+            409, 'Wise did not confirm the expected provider transfer. Refresh before retrying.');
+        return (string)$r['id'];
+    }
+
+    public function fundProvider(ProviderWiseTransfer $t): void
+    {
+        $this->guard($t);
+        $r = $this->request('POST', 'profiles/'.$t->profile_id.'/transfers/'.$t->external_id.'/payments', ['type'=>'BALANCE', 'balanceId'=>$t->balance_id]);
+        abort_unless(in_array($r['status'] ?? '', ['COMPLETED','CREATED'], true), 409, 'Wise has not confirmed funding. Open the sandbox transfer in Wise, then refresh.');
+    }
+
+    public function providerStatus(ProviderWiseTransfer $t): array
+    {
+        $this->guard($t);
+        abort_unless(ctype_digit((string)$t->external_id), 409, 'Retry the same submission to recover its Wise transfer reference.');
+        $r = $this->request('GET', 'transfers/'.$t->external_id);
+        abort_unless((string)($r['id'] ?? '') === $t->external_id && (int)($r['targetAccount'] ?? 0) === $t->recipient_id
+            && ($r['sourceCurrency'] ?? '') === 'AUD' && ($r['targetCurrency'] ?? '') === 'AUD'
+            && is_numeric($r['sourceValue'] ?? null) && is_numeric($r['targetValue'] ?? null)
+            && (int)round($r['sourceValue']*100) === $t->debit_minor && (int)round($r['targetValue']*100) === $t->target_minor,
+            409, 'Wise transfer evidence does not match the approved payout. Its wallet reservation has not been released.');
+        return $r;
+    }
+
+    public function providerReceipt(ProviderWiseTransfer $t): string
+    {
+        $this->guard($t);
+        abort_unless($t->sent_at && ctype_digit((string)$t->external_id), 409, 'The Wise receipt becomes available after the transfer is sent.');
+        $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', pdf:true);
+        abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');
+        return $pdf;
+    }
+}

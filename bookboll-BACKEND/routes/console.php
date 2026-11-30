@@ -41,6 +41,7 @@ Artisan::command('business-wallets:month-end', function () {
     });
 })->purpose('Create month-end requests from matured business earnings; never transfers money');
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
+Schedule::command('business-wallets:sync-wise')->everyFiveMinutes()->withoutOverlapping();
 
 Schedule::command('backup:run --only-db')->daily()->at('01:30');
 

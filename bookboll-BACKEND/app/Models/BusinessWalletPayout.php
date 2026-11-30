@@ -10,7 +10,9 @@ class BusinessWalletPayout extends Model
 
     protected $hidden = ['bank_snapshot', 'receipt_path'];
 
-    protected $casts = ['bank_snapshot' => 'encrypted:array', 'amount_minor' => 'integer', 'paid_at' => 'datetime'];
+    protected $casts = ['bank_snapshot' => 'encrypted:array', 'amount_minor' => 'integer', 'paid_at' => 'datetime', 'sandbox_only'=>'boolean'];
+
+    public function wiseTransfer() { return $this->hasOne(ProviderWiseTransfer::class, 'payout_id'); }
 
     public function wallet()
     {

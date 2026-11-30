@@ -38,9 +38,19 @@ class BookbollTreasury
         $cash = (int)$a->entries()->sum('amount_minor');
         $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])
             ->whereNotIn('id', BookbollTreasuryEntry::where('account_id',$a->id)->where('type','bank_transfer')->select('transfer_id'))->sum('debit_minor');
+        // Provider transfers use the same external TEST pool, but never company earnings entries.
+        $providerReserved = 0; $providerSent = 0;
+        if ($a->mode === 'wise_sandbox') {
+            $providers = \App\Models\ProviderWiseTransfer::where('profile_id', (int)config('bookboll_balance.sandbox_profile_id'))
+                ->where('balance_id', (int)config('bookboll_balance.sandbox_balance_id'))->whereNotNull('submitted_at');
+            $providerReserved = (int)(clone $providers)->whereNull('sent_at')->sum('debit_minor');
+            $providerSent = (int)(clone $providers)->whereNotNull('sent_at')->sum('debit_minor');
+            $reserved += $providerReserved;
+        }
         // Real earnings never become cash simply because a Stripe charge exists.
         $available = $a->mode === 'recorded' ? 0 : max(0, $cash - $reserved - $a->reserve_minor);
         return ['cash_minor'=>$cash, 'available_minor'=>$available, 'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
+            'provider_reserved_minor'=>$providerReserved, 'provider_sent_minor'=>$providerSent,
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum('target_minor'),
             'transfer_fees_minor'=>-(int)$a->entries()->where('type','transfer_fee')->sum('amount_minor')];
     }

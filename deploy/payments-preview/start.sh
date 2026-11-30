@@ -24,6 +24,7 @@ php artisan payments:prepare-preview
 mkdir -p storage/app/public storage/app/private
 php artisan storage:link --force
 php artisan config:cache
+php artisan preview:seed-provider-wise-qa
 php artisan bookings:reconcile-creators --apply
 php artisan payments:reconcile-owned-history --apply
 php artisan payments:reconcile-retained-deposits --apply
@@ -42,6 +43,7 @@ su -s /bin/sh www-data -c '
         php artisan chat:send-alerts || echo "Chat preview check failed; inspect application logs"
         php artisan payments:sync-processing-costs || echo "Stripe cost reconciliation failed; inspect application logs"
         php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"
+        php artisan business-wallets:sync-wise --limit=10 || echo "Provider Wise status refresh pending; inspect application logs"
         sleep 60
     done
 ' &
