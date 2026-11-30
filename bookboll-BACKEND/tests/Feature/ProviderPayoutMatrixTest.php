@@ -1,0 +1,71 @@
+<?php
+
+use App\Models\{Business, BusinessWallet, BusinessWalletPayout, User};
+use App\Services\BusinessWalletLedger;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{Artisan, DB, Storage};
+use Spatie\Permission\Models\Role;
+
+uses(RefreshDatabase::class);
+
+it('reconciles separate provider payout ledgers with full payments, deposits, refunds and cancelled offline fees', function () {
+    Storage::fake('local');
+    // RefreshDatabase has already opened the disposable test connection.
+    // The command checks the config name; no connection is purged or reopened.
+    DB::connection()->getPdo();
+    config(['database.connections.mysql.database'=>'bookboll_preview', 'preview.enabled'=>true, 'preview.workspace'=>true,
+        'preview.admin_password'=>str_repeat('qa-test-only-',3), 'business_wallet.enabled'=>true, 'business_wallet.settlement_currency'=>true, 'business_wallet.processing_fees'=>true]);
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-30 03:00:00','UTC'));
+    expect(Artisan::call('preview:seed-provider-payout-qa'))->toBe(0);
+    $report = json_decode(Storage::disk('local')->get('qa/provider-payout-20261130.json'), true);
+    expect($report['providers'])->toHaveCount(2);
+    $ledger = app(BusinessWalletLedger::class);
+    Role::findOrCreate('super_admin','web');
+    $admin = User::factory()->create(['status'=>'active']); $admin->assignRole('super_admin');
+    foreach ($report['providers'] as $i => $fixture) {
+        $amount = $i === 0 ? 2680 : 5680;
+        expect($fixture['before_request']['available_minor'])->toBe($amount)
+            ->and($fixture['before_request']['on_hold_minor'])->toBe(3400)
+            ->and($fixture['after_request']['awaiting_payout_minor'])->toBe($amount)
+            ->and($fixture['after_request']['available_minor'])->toBe(0);
+        $w = BusinessWallet::findOrFail($fixture['wallet_id']);
+        $p = BusinessWalletPayout::findOrFail($fixture['payout_id']);
+        expect($ledger->requestMonthEnd($w))->toBeNull();
+        $url = '/api/admin/business-payouts/'.$p->id;
+        $owner = User::findOrFail($fixture['owner_id']);
+        $other = User::findOrFail($report['providers'][1-$i]['owner_id']);
+        $this->actingAs($other)->getJson('/api/admin/business-wallets/'.$w->id.'/entries')->assertForbidden();
+        $this->actingAs($owner)->postJson($url.'/paid',[])->assertForbidden();
+        $review = $this->actingAs($admin)->getJson($url)->assertOk()->json('data');
+        $query = '?report_version=2&listing_id='.$fixture['listing_id'];
+        $summary = $this->getJson('/api/admin/payments/dashboard'.$query)->assertOk()->json('data.summary');
+        expect($this->getJson('/api/admin/payments/analytics'.$query)->assertOk()->json('data.summary'))->toBe($summary);
+        $totals = collect($summary)->firstWhere('currency','QAR');
+        expect((float)$totals['platform_fees'])->toBe($i === 0 ? 33.0 : 53.0)
+            ->and((float)$totals['provider_received'])->toBe($i === 0 ? 152.0 : 227.0);
+        $w->update(['bank_details'=>['country'=>'AU','account'=>'99999999','holder'=>'Changed QA bank']]);
+        expect($p->fresh()->bank_snapshot['account'])->not->toBe('99999999');
+        $this->postJson($url.'/paid',['fingerprint'=>str_repeat('0',64),'confirmed'=>true])->assertConflict();
+        $this->postJson($url.'/paid',['fingerprint'=>$review['fingerprint'],'confirmed'=>true,'notes'=>'QA simulated payout — no bank transfer'])->assertOk();
+        $this->postJson($url.'/paid',['fingerprint'=>$review['fingerprint'],'confirmed'=>true])->assertConflict();
+        $balances = $ledger->balances($w);
+        expect($balances['balance_minor'])->toBe(3400)->and($balances['on_hold_minor'])->toBe(3400)
+            ->and($balances['available_minor'])->toBe(0)->and($balances['awaiting_payout_minor'])->toBe(0)
+            ->and($w->entries()->where('type','payout')->count())->toBe(1);
+        $state = $this->actingAs($owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->json('data');
+        expect($state['balances'])->toBe($balances);
+        $running = 0;
+        foreach (array_reverse($state['entries']['data']) as $row) {
+            $running += $row['amount_minor'];
+            expect($row['balance_after_minor'])->toBe($running);
+        }
+        expect($running)->toBe(3400);
+    }
+    expect(Artisan::call('preview:seed-provider-payout-qa'))->toBe(0)
+        ->and(Business::where('username','like','qa-payout-%-20261130')->count())->toBe(2);
+});
+
+it('refuses provider payout fixtures outside the isolated workspace', function () {
+    config(['preview.enabled'=>false,'preview.workspace'=>false]);
+    expect(Artisan::call('preview:seed-provider-payout-qa'))->toBe(1)->and(Business::count())->toBe(0);
+});
