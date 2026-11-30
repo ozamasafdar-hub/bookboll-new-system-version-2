@@ -299,3 +299,45 @@ it('confirms on the balance too, and only then is it fully paid', function () {
         ->and($booking->payment_status)->toBe(BookingPaymentStatus::FULLY_PAID)
         ->and($booking->full_payment_received)->toBeTrue();
 });
+
+it('regenerates the deposit invoice from CONFIRMED state, not the stale pending one', function () {
+    // The earlier merchant bug: the invoice was rebuilt after the email had
+    // gone, so the customer got a PDF still saying unpaid. Now that a deposit
+    // also confirms, check the same ordering holds on that path — capture the
+    // booking exactly as the invoice view receives it.
+    Storage::fake('public');
+    Notification::fake();
+
+    $seen = [];
+    \Illuminate\Support\Facades\View::composer('pdfs.booking-invoice', function ($view) use (&$seen) {
+        $b = $view->getData()['booking'];
+        $seen[] = [
+            'status'         => $b->status,
+            'payment_status' => $b->payment_status,
+            'paid_rows'      => $b->payments()->where('status', PaymentStatus::PAID)->count(),
+        ];
+    });
+
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    $deposit = pendingPayment($booking, PaymentType::DEPOSIT, 25, 'PAY_DEP_INV');
+
+    $deposit->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
+
+    expect($seen)->not->toBeEmpty();
+    $last = end($seen);
+
+    // The PDF the customer receives must show the booking as it now IS.
+    expect($last['status'])->toBe(BookingStatus::CONFIRMED)
+        ->and($last['payment_status'])->toBe(BookingPaymentStatus::DEPOSIT_PAID)
+        ->and($last['paid_rows'])->toBe(1);
+
+    // Exactly one invoice per payment event — autoConfirm regenerates and
+    // reports true, so the sync must not rebuild it a second time.
+    expect(invoiceCount($booking))->toBe(2);   // one at booking, one on payment
+
+    // And the confirmation email must carry that NEW invoice, not the stale one.
+    $latest = $booking->fresh()->latestInvoice;
+    Notification::assertSentTo($booking->user, BookingConfirmedUserNotification::class,
+        fn ($n) => $n->booking->latestInvoice->id === $latest->id);
+    Storage::disk('public')->assertExists($latest->path);
+});
