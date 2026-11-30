@@ -78,7 +78,7 @@ class BusinessWalletStatement
                 $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
                     : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ((int)($held[$group->payment_id]??0)>0?'On hold':'Available'));
             } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {
-                $status = $group->net_minor>0?'Reversed':($refund && $refund->status==='pending'?'Pending':'Completed');
+                $status = $group->net_minor>0?'Reversed':($activeRefund && $refund->status!=='succeeded'?'Pending':'Completed');
             }
             $entry->setAttribute('amount_minor',(int)$group->net_minor);
             $entry->setAttribute('statement_id',$group->statement_key);

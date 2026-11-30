@@ -10,11 +10,14 @@ const {default:Entry}=await server.ssrLoadModule('/src/components/PaymentLedgerE
 const {default:Review}=await server.ssrLoadModule('/src/components/PaymentReviewPanel.vue')
 const payment={id:'42',payment_id:'QA-42',category:'unclassified',status:'cancelled',amount:549,currency:'QAR',method:'online',row_kind:'allocation',can_review:true}
 const review={options:['cancelled_uncollected','note'],history:[],evidence:{original_status:'cancelled',booking_status:'cancelled',paid_at:null,processor_reference:null}}
-test('reviewable rows expose an action, and provider rows do not',async()=>{
+test('reviewable rows open details without inline financial actions',async()=>{
   const html=await renderToString(createSSRApp(Entry,{payment,canCollect:()=>false}))
-  assert.match(html,/Review payment/)
+  assert.match(html,/Needs review/)
+  assert.match(html,/aria-label="View details for payment QA-42"/)
+  assert.doesNotMatch(html,/Preview action|Confirm action|Review payment/)
   const denied=await renderToString(createSSRApp(Entry,{payment:{...payment,can_review:false},canCollect:()=>false}))
-  assert.doesNotMatch(denied,/Review payment/)
+  assert.match(denied,/aria-label="View details for payment QA-42"/)
+  assert.doesNotMatch(denied,/Preview action|Confirm action|Review payment/)
 })
 test('review starts with evidence and no preselected financial decision',async()=>{
   const html=await renderToString(createSSRApp(Review,{payment,review}))

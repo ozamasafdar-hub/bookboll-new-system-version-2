@@ -274,6 +274,79 @@ it('reconciles external reversals and recoveries without duplicate debits', func
     app(BusinessWalletProcessor::class)->reconcile($charge);
     expect($this->ledger->balances($w)['balance_minor'])->toBe(3455);
 });
+it('reconciles a processor loss after an in-app refund failed or was cancelled', function ($state) {
+    $p = settlementReceipt(settlementBooking($this));
+    $charge = settlementCharge([$p]);
+    $this->fees->record($charge);
+    $refund = settlementRefund($p->booking, $p, 'provider');
+    $this->ledger->refund($refund, 'pending');
+    $refund->update(['status' => $state]);
+    $this->ledger->refund($refund, $state);
+    $charge['amount_refunded'] = 10000;
+    $processor = app(BusinessWalletProcessor::class);
+    $processor->reconcile($charge);
+    $processor->reconcile($charge);
+    $wallet = BusinessWallet::firstOrFail();
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(-257)
+        ->and($this->ledger->balances($wallet)['on_hold_minor'])->toBe(0);
+    $report = $this->actingAs($this->owner)->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data');
+    $qar = collect($report['summary'])->firstWhere('currency', 'QAR');
+    // Non-returned AUD 2.57 processing cost remains the provider's expense;
+    // reporting uses its original QAR 6.23 allocation, while the wallet uses AUD.
+    expect($qar['total_sales'])->toEqual(0)->and($qar['platform_fees'])->toEqual(0)
+        ->and($qar['provider_received'])->toEqual(-6.23)->and($qar['refunded'])->toEqual(100);
+    $charge['amount_refunded'] = 0;
+    $processor->reconcile($charge);
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(3455);
+})->with(['failed', 'canceled']);
+
+it('does not debit a processor loss again when an internal full refund takes over', function () {
+    $payment = settlementReceipt(settlementBooking($this));
+    $charge = settlementCharge([$payment]);
+    $this->fees->record($charge);
+    $processor = app(BusinessWalletProcessor::class);
+    $dispute = ['id' => 'dp_settlement', 'amount' => 5000, 'status' => 'under_review'];
+    $processor->reconcile($charge, $dispute);
+    $wallet = BusinessWallet::firstOrFail();
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(1599);
+    $refund = settlementRefund($payment->booking, $payment, 'bookboll');
+    $this->ledger->refund($refund, 'pending');
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(-257);
+    $refund->update(['status' => 'failed']);
+    $this->ledger->refund($refund, 'failed');
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(1599);
+    $dispute['status'] = 'lost';
+    $processor->reconcile($charge, $dispute);
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(1599);
+    $dispute['status'] = 'won';
+    $processor->reconcile($charge, $dispute);
+    $processor->reconcile($charge, $dispute);
+    expect($this->ledger->balances($wallet)['balance_minor'])->toBe(3455);
+});
+
+it('does not label an unresolved refund as completed in the wallet statement', function ($state) {
+    $p = settlementReceipt(settlementBooking($this));
+    $this->fees->record(settlementCharge([$p]));
+    $refund = settlementRefund($p->booking, $p);
+    $refund->update(['status' => $state]);
+    $this->ledger->refund($refund, $state);
+    $wallet = BusinessWallet::firstOrFail();
+    $this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries?statement=1&type=refund')
+        ->assertOk()->assertJsonPath('data.entries.data.0.statement_status', 'Pending');
+})->with(['pending', 'submitting', 'unknown', 'requires_action']);
+
+it('uses Stripe minor-unit exchange multipliers for zero-decimal offline fees', function ($bookingCurrency, $walletCurrency, $total, $gross, $rate, $expected) {
+    $this->actingAs($this->owner);
+    request()->merge(['offline_fee_accepted' => true]);
+    $attrs = ['currency' => $bookingCurrency, 'commission_currency' => $bookingCurrency,
+        'total_price' => $total, 'subtotal' => $total, 'commission_fee_minor' => Money::toMinor($total / 10, $bookingCurrency)];
+    settlementBooking($this, ['origin' => 'manual_admin'] + $attrs);
+    $payment = settlementReceipt(settlementBooking($this, $attrs), $total);
+    $charge = settlementCharge([$payment], $gross, 0, $walletCurrency);
+    $charge['balance_transaction']['exchange_rate'] = $rate;
+    $this->fees->record($charge);
+    expect(BusinessWalletDebt::firstOrFail()->conversion['amount_minor'])->toBe($expected);
+})->with([['JPY', 'AUD', 1000, 640, 0.64, 19], ['QAR', 'JPY', 100, 4000, 0.4, 120]]);
 it('blocks monthly payout until pending offline fees are converted, then snapshots the receiving bank', function () {
     $p = settlementReceipt(settlementBooking($this));
     $this->fees->record(settlementCharge([$p]));

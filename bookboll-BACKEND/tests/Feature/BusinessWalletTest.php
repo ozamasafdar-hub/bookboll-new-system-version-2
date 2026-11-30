@@ -170,6 +170,25 @@ it('prevents a payout after a refund reduces reserved funds', function () {
     $this->ledger->refund(walletRefund($b, $p), 'pending');
     expect(fn () => $this->ledger->markPaid($payout, $this->owner->id, 'invalid', null))->toThrow(HttpException::class);
 });
+it('does not pay the same month-end earnings twice when an older request is paid late', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-10-10', 'UTC'));
+    $booking = walletBooking($this);
+    $this->ledger->online($booking, [walletReceipt($booking)->id]);
+    $wallet = BusinessWallet::firstOrFail();
+    $wallet->update(['bank_details' => ['country' => 'AU', 'account' => '12345678']]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-01', 'UTC'));
+    $october = $this->ledger->requestMonthEnd($wallet);
+    expect($october->amount_minor)->toBe(9000);
+    $this->travelTo(CarbonImmutable::parse('2026-11-20', 'UTC'));
+    $newBooking = walletBooking($this);
+    $this->ledger->online($newBooking, [walletReceipt($newBooking)->id]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-05', 'UTC'));
+    $this->ledger->markPaid($october, $this->owner->id, 'Delayed October transfer', null);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(9000)
+        ->and($this->ledger->requestMonthEnd($wallet))->toBeNull();
+    $this->travelTo(CarbonImmutable::parse('2027-01-01', 'UTC'));
+    expect($this->ledger->requestMonthEnd($wallet)->amount_minor)->toBe(9000);
+});
 it('isolates currencies and denies other businesses and platform bank edits', function () {
     $w = $this->ledger->wallet($this->business->id, 'QAR');
     $usd = $this->ledger->wallet($this->business->id, 'USD');
@@ -259,6 +278,32 @@ it('stores encrypted bank details for owners only and logs only masked details',
     $bad['routing'] = '000000000';
     $this->putJson('/api/admin/business-wallets/'.$w->id.'/bank', ['bank' => $bad, 'confirmed' => true, 'auto_payout' => true])->assertUnprocessable();
     expect($w->fresh()->auto_payout)->toBeFalse();
+});
+
+it('rejects malformed bank fields without a server error or a partial bank change', function ($field) {
+    Country::create(['name' => 'Australia', 'iso2' => 'AU', 'iso3' => 'AUS', 'phone_code' => '61', 'region' => 'Oceania', 'subregion' => 'Australia and New Zealand', 'status' => 1]);
+    $wallet = $this->ledger->wallet($this->business->id, 'AUD');
+    $bank = ['country' => 'AU', 'bank_name' => 'QA Bank', 'holder' => 'QA Business', 'account' => '12345678', 'routing' => '062000'];
+    $this->actingAs($this->owner);
+    foreach (['/api/admin/business-wallets/'.$wallet->id.'/bank', '/api/admin/business-wallet-banks/'.$this->business->id] as $url) {
+        $this->putJson($url, ['bank' => array_replace($bank, [$field => ['invalid']]), 'confirmed' => true, 'auto_payout' => true])
+            ->assertUnprocessable();
+    }
+    expect($wallet->fresh()->bank_details)->toBeNull()->and($this->business->fresh()->wallet_bank_profile)->toBeNull();
+})->with(['country', 'iban', 'swift']);
+
+it('allows a business manager to read its wallet but never change bank details or pay out', function () {
+    $manager = User::factory()->create(['status' => 'active']);
+    Role::findOrCreate('facility_admin', 'web');
+    $manager->assignRole('facility_admin');
+    BusinessMembership::create(['business_id' => $this->business->id, 'user_id' => $manager->id, 'role' => 'facility_admin', 'scope' => 'all', 'status' => 'active']);
+    $wallet = $this->ledger->wallet($this->business->id, 'AUD');
+    $this->actingAs($manager)->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries')->assertOk();
+    $this->putJson('/api/admin/business-wallets/'.$wallet->id.'/bank', [])->assertForbidden();
+    $this->putJson('/api/admin/business-wallet-banks/'.$this->business->id, [])->assertForbidden();
+    $payout = $wallet->payouts()->create(['cycle' => '2026-11', 'amount_minor' => 100, 'bank_snapshot' => []]);
+    $this->postJson('/api/admin/business-payouts/'.$payout->id.'/paid', [])->assertForbidden();
+    $this->postJson('/api/admin/business-payouts/'.$payout->id.'/cancel', ['notes' => 'QA cancellation'])->assertForbidden();
 });
 
 it('reconciles partial external refunds and chargeback recoveries without duplicate losses or processor costs', function () {

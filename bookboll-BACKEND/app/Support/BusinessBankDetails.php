@@ -17,6 +17,11 @@ final class BusinessBankDetails
 
     public static function validate(array $input): array
     {
+        // Validate types before normalizing; malformed JSON must be a field
+        // error, never a TypeError that interrupts an owner's bank update.
+        Validator::make($input, [
+            'country' => 'required|string', 'iban' => 'nullable|string', 'swift' => 'nullable|string',
+        ])->validate();
         $input['country'] = strtoupper(trim($input['country'] ?? ''));
         $input['iban'] = strtoupper(preg_replace('/\s+/', '', $input['iban'] ?? ''));
         $input['swift'] = strtoupper(trim($input['swift'] ?? ''));

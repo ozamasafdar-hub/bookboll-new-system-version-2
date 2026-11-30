@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 
-const server = await createServer({ server:{ middlewareMode:true }, appType:'custom' })
+const server = await createServer({ server:{ middlewareMode:true, hmr:false }, appType:'custom' })
 after(() => server.close())
 globalThis.localStorage ??= { getItem:()=>null }
 globalThis.sessionStorage ??= { getItem:()=>null }

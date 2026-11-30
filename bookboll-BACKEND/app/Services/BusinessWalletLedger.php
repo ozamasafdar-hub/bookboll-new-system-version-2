@@ -257,8 +257,12 @@ class BusinessWalletLedger
             if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->where('status', '!=', 'cancelled')->exists()) {
                 return null;
             }
+            // Paid requests no longer reserve funds. A late payout still consumes
+            // the earlier month-end earnings; newly matured money cannot replace it.
+            $paidSinceCutoff = (int) $w->entries()->where('type', 'payout')
+                ->where('available_at', '>', $cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
             // Later debits/refunds must reduce an overdue monthly payout too.
-            $amount = min($this->balances($w, $cutoff)['available_minor'], $this->balances($w)['available_minor']);
+            $amount = min($this->balances($w, $cutoff)['available_minor'] + $paidSinceCutoff, $this->balances($w)['available_minor']);
             if ($amount <= 0 || $this->pendingProcessingCosts($w) > 0) {
                 return null;
             }

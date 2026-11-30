@@ -90,3 +90,18 @@ Local validation: 52 wallet/settlement/matrix tests passed (376 assertions), fol
 The fresh transfer remains `processing`. Its API reports `hasActiveIssues=false`, while Wise's UI says **Sending paused**. The documented `/processing` simulation returned success. `/funds_converted` returned HTTP 400 `wrong_status`, including after repeating only the configured business's profile-verification simulation and waiting between steps. No broader profile verification or real configuration was changed. The official sandbox guide does not guarantee AUD or verification-issue flows: https://docs.wise.com/guides/developer/environments .
 
 The company ledger retains AUD 110 reserved: AUD 1,000,000 recorded cash less AUD 110 funded-but-unsent equals the actual Wise sandbox balance of AUD 999,890. No bank-transfer debit or Wise receipt is fabricated. The receipt endpoint remains blocked until Wise reports a sent transfer. Real transfers remain hard-disabled.
+
+## Wallet regression audit — 30 November 2026
+
+Four additional defects were reproduced and fixed:
+
+- A failed/cancelled in-app refund no longer hides a subsequent external Stripe refund or dispute. Replays remain idempotent; a later active full refund replaces the external reservation without a second debit. Recovery restores only the relevant earnings. Non-returned processing costs remain charged to the provider.
+- Refunds in `submitting`, `unknown` or `requires_action` show Pending, rather than Completed, on the wallet statement.
+- Paying an older monthly request after a later month-end no longer makes its consumed earnings eligible again. Money that matures after that cutoff stays outside that monthly request even if the older request is paid late.
+- Malformed country/IBAN/SWIFT JSON returns a validation error instead of HTTP 500, without changing either the wallet bank details or the business bank profile.
+
+The 22-file backend run exercised 551 cases: 543 passed and eight exposed outdated checkout-test expectations. Those tests still required Stripe Connect or rejected explicitly enabled own-site cash. The corrected 17-case checkout suite passes and now covers the shared deposit choice, mandatory full online availability through a business wallet, surface-specific cash permission, and preserved legacy route guards. A subsequent wallet/settlement/checkout run passed 79 cases; its two new report assertions were corrected to include the provider's non-returned processing cost, then all three refund/dispute tests passed. Across the broad run and targeted reruns, all 556 distinct backend cases pass. The original broad run alone made over 41,000 assertions. Twenty frontend payment/report/review/receipt checks also pass.
+
+Browser checks as a QA provider and as superadmin verified wallet → booking → payment → wallet navigation, retained cancellation fee → payment → Bookboll earnings, the corresponding business/booking IDs, held balances, payout history, receipt availability, immutable payout bank snapshots, and owner-only bank editing. The superadmin session was restored after testing; Wise remained signed in and untouched. Browser error logs were empty during the checks.
+
+An additional read of the existing Wise sandbox transfer still returned `processing`, completed AUD 10 BALANCE funding, AUD 0 quoted fee and actual AUD 999,890 cash. This does not establish a completed bank transfer or downloadable Wise receipt. Production transfers remain disabled.

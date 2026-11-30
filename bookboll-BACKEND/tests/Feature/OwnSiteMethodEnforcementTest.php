@@ -3,14 +3,11 @@
 /**
  * Own-site payment methods, enforced on the SERVER.
  *
- * readmeAlamgir is explicit that the storefront's refusals are a UI guard, not
- * security: "Direct own-site cash request or legacy cash-only row -> No cash
- * booking and no automatic deposit opt-in." These call the guard the way a
- * crafted request would.
+ * Exercise both preserved legacy routes and the current online-wallet policy.
+ * These call the server guard the way a crafted checkout request would.
  */
 
 use App\Models\Listing;
-use App\Models\ProviderWallet;
 use App\Models\User;
 use App\Models\Venue;
 use App\Services\BookingService;
@@ -18,6 +15,7 @@ use App\Services\BookingWalletService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
+beforeEach(fn () => config(['business_wallet.enabled' => false]));
 
 function siteListing(array $paymentOptions, ?array $wallet = null): Listing
 {
@@ -56,13 +54,13 @@ function methodError(Listing $listing, string $method, string $surface = 'site')
     return $fn->invoke($service, $listing, ['surface' => $surface, 'payment_method' => $method]);
 }
 
-it('refuses cash on the own site even when a legacy row still allows it', function (string $method) {
-    // The legacy shape: cash_on_arrival and site_cash_enabled both still true.
+it('allows cash only on the surface explicitly enabled by superadmin', function (string $method) {
     $listing = siteListing([
-        'site_deposit_enabled' => true, 'cash_on_arrival' => true, 'site_cash_enabled' => true,
+        'site_deposit_enabled' => true, 'deposit_enabled' => true, 'cash_on_arrival' => false, 'site_cash_enabled' => true,
     ]);
 
-    expect(methodError($listing, $method))->not->toBeNull();
+    expect(methodError($listing, $method))->toBeNull()
+        ->and(methodError($listing, $method, 'marketplace'))->not->toBeNull();
 })->with(['cash_on_arrival', 'paid_cash', 'cash']);
 
 it('takes no own-site booking at all when neither method is enabled', function () {
@@ -109,10 +107,30 @@ it('refuses a paused or unfinished payout route', function (array $wallet) {
 ]);
 
 it('leaves marketplace bookings alone', function () {
-    $listing = siteListing(['cash_on_arrival' => true]);
+    $listing = siteListing(['cash_on_arrival' => true, 'deposit_enabled' => true]);
 
     // Cash on the marketplace is a different channel with its own rules.
     expect(methodError($listing, 'cash_on_arrival', 'marketplace'))->toBeNull();
+});
+
+it('offers full online payment through the business wallet without a ready Connect account', function ($connection) {
+    config(['business_wallet.enabled' => true]);
+    $listing = siteListing(['deposit_enabled' => false], $connection);
+    if ($connection === []) {
+        \App\Models\BusinessPaymentConnection::query()->delete();
+    }
+    foreach (['site', 'marketplace'] as $surface) {
+        expect(methodError($listing, 'online_payment', $surface))->toBeNull()
+            ->and(methodError($listing, 'deposit_remaining_on_arrival', $surface))->not->toBeNull()
+            ->and(methodError($listing, 'cash_on_arrival', $surface))->not->toBeNull();
+    }
+})->with(['no connection' => [[]], 'wrong mode' => [['country_id' => 167]], 'restricted' => [['payout_paused' => true]]]);
+
+it('uses the shared deposit choice for both surfaces under the wallet policy', function () {
+    config(['business_wallet.enabled' => true]);
+    $listing = siteListing(['deposit_enabled' => true, 'site_deposit_enabled' => false]);
+    expect(methodError($listing, 'deposit_remaining_on_arrival', 'site'))->toBeNull()
+        ->and(methodError($listing, 'deposit_remaining_on_arrival', 'marketplace'))->toBeNull();
 });
 
 it('does not let a payout connection change what Bookboll charges', function () {

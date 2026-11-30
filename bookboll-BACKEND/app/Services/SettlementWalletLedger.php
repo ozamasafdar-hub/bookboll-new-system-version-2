@@ -95,8 +95,12 @@ class SettlementWalletLedger
             }
             if ($refund) {
                 $this->refund($w, $p, $refund, $state, $full, $gross, $fee, $at, $extra);
-            } elseif ($full && $p->processor_adjustment) {
-                $this->processor($w, $p, $gross, $fee, $at, $extra);
+            }
+            if ($full && $p->processor_adjustment) {
+                // A failed internal refund must not hide a later external loss.
+                // Conversely, an active full refund already reserves this money.
+                $internalActive = $refund && ! in_array($state, ['failed', 'canceled'], true);
+                $this->processor($w, $p, $gross, $fee, $at, $extra, $internalActive);
             }
             foreach ($debts as $debt) {
                 // The conversion is fixed once to this actual settlement. It is
@@ -145,9 +149,9 @@ class SettlementWalletLedger
         }
     }
 
-    private function processor(BusinessWallet $w, Payment $p, int $gross, int $fee, $at, array $extra): void
+    private function processor(BusinessWallet $w, Payment $p, int $gross, int $fee, $at, array $extra, bool $internalActive = false): void
     {
-        $loss = (int) ($p->processor_adjustment['provider_loss_minor'] ?? 0);
+        $loss = $internalActive ? 0 : (int) ($p->processor_adjustment['provider_loss_minor'] ?? 0);
         $originalNet = max(1, Money::toMinor($p->amount, $p->currency) - self::bookingFee($p));
         $amount = (int) round(($gross - $fee) * min($loss, $originalNet) / $originalNet);
         $this->delta($w, 'settlement-processor:'.$p->id, 'processor_reversal', -$amount, $at, array_replace($extra, ['description' => 'Stripe reversal · '.$p->booking->booking_id]));
