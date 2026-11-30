@@ -29,12 +29,13 @@ class SeedProviderWiseQa extends Command
                 $bank = ['country'=>'AU','bank_name'=>'Sandbox test bank','holder'=>'QA Wise Provider '.strtoupper($key),
                     'routing'=>'062000','account'=>$key==='a'?'12345678':'23456789'];
                 $b = Business::create(['name'=>'QA Wise Provider '.strtoupper($key).' — SANDBOX 30 Nov', 'username'=>'qa-wise-provider-'.$key.'-20261130',
-                    'owner_id'=>$owner->id,'status'=>'active','plan'=>'free','wallet_bank_profile'=>['bank'=>$bank,'auto_payout'=>true]]);
+                    'owner_id'=>$owner->id,'status'=>'active','plan'=>'free']);
+                $b->forceFill(['wallet_bank_profile'=>['bank'=>$bank,'auto_payout'=>true,'updated_by'=>$owner->id,'updated_at'=>now()->toIso8601String()]])->save();
                 BusinessMembership::create(['business_id'=>$b->id,'user_id'=>$owner->id,'role'=>'owner','scope'=>'all','status'=>'active']);
                 $w = $ledger->wallet($b->id,'AUD');
                 $w->update(['bank_details'=>$bank,'bank_country'=>'AU','bank_last4'=>substr($bank['account'],-4),'auto_payout'=>true]);
-                $ledger->entry($w,'qa-wise-opening','opening',$amount,now()->startOfMonth()->subDays(10),['description'=>'QA sandbox opening funds — not customer payments or revenue']);
-                $ledger->entry($w,'qa-wise-held','opening',3400,now()->addDays(14),['description'=>'QA held funds — not customer payments or revenue']);
+                $ledger->entry($w,'qa-wise-opening:'.$b->id,'opening',$amount,now()->startOfMonth()->subDays(10),['description'=>'QA sandbox opening funds — not customer payments or revenue']);
+                $ledger->entry($w,'qa-wise-held:'.$b->id,'opening',3400,now()->addDays(14),['description'=>'QA held funds — not customer payments or revenue']);
                 $p = $ledger->requestMonthEnd($w);
                 if (!$p || $p->amount_minor !== $amount) throw new \RuntimeException('QA payout amount does not match.');
                 $p->update(['sandbox_only'=>true]);
