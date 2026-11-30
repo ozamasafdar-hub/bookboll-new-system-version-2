@@ -138,7 +138,7 @@ class ProviderWisePayouts
             if ($next !== $t->status) $t->history = [...($t->history ?? []), ['status'=>$next,'at'=>now()->toIso8601String()]];
             $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$next === 'needs_review'
                 ? 'Wise needs attention. Funds stay reserved or debited until the issue or actual return is reconciled. Do not send a replacement payout.'
-                : ($next === 'awaiting_funding' ? 'Open this existing transfer in Wise sandbox and complete its funding. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
+                : ($next === 'awaiting_funding' ? 'Open this existing transfer in Wise sandbox and complete its funding from the AUD balance using Your account. Other payment methods can change the quoted fee. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
             return $t->fresh();
         });
     }

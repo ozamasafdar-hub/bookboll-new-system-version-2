@@ -101,7 +101,10 @@ class WiseProviderGateway extends WiseTreasuryGateway
         abort_unless((string)($r['id'] ?? '') === $t->external_id && (int)($r['targetAccount'] ?? 0) === $t->recipient_id
             && ($r['sourceCurrency'] ?? '') === 'AUD' && ($r['targetCurrency'] ?? '') === 'AUD'
             && is_numeric($r['sourceValue'] ?? null) && is_numeric($r['targetValue'] ?? null)
-            && (int)round($r['sourceValue']*100) === $t->debit_minor && (int)round($r['targetValue']*100) === $t->target_minor,
+            && (int)round($r['sourceValue']*100) === $t->debit_minor
+            // Unfunded Wise transfers can show the bank-funding price until BALANCE is selected.
+            // Every funded/sent state must match the approved recipient amount exactly.
+            && (($r['status'] ?? '') === 'incoming_payment_waiting' || (int)round($r['targetValue']*100) === $t->target_minor),
             409, 'Wise transfer evidence does not match the approved payout. Its wallet reservation has not been released.');
         return $r;
     }

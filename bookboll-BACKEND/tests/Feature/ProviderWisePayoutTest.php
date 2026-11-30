@@ -23,7 +23,7 @@ beforeEach(function () {
     $this->bank=['country'=>'AU','holder'=>'QA Wise Provider','bank_name'=>'QA bank','account'=>'12345678','routing'=>'062000'];
     $this->payout=$this->wallet->payouts()->create(['cycle'=>now()->subMonth()->format('Y-m'), 'amount_minor'=>10000,'bank_snapshot'=>$this->bank,'sandbox_only'=>true]);
     $this->wiseState='processing'; $this->fundFails=false; $this->createFails=false; $this->recipientChanged=false; $this->cash=1000000;
-    $this->wrongEvidence=false; $this->badQuote=false; $this->fundingEvidence=[];
+    $this->wrongEvidence=false; $this->badQuote=false; $this->fundingEvidence=[]; $this->reportedTarget=98;
     Http::preventStrayRequests();
     Http::fake(function ($r) {
         $path=parse_url($r->url(),PHP_URL_PATH);
@@ -36,7 +36,7 @@ beforeEach(function () {
                 'sourceAmount'=>$r['sourceAmount'], 'targetAmount'=>$r['sourceAmount']-($this->badQuote?1:2), 'price'=>['total'=>['value'=>['amount'=>2,'currency'=>'AUD']]]]]]);
         if ($path==='/2026Q4/transfers' && $r->method()==='POST') return Http::response($this->createFails?['errors'=>[]]:['id'=>123,'targetAccount'=>3],$this->createFails?502:200);
         if ($path==='/2026Q4/profiles/1/transfers/123/payments') return Http::response($this->fundFails?['errors'=>[]]:['status'=>'COMPLETED'],$this->fundFails?403:200);
-        if ($path==='/2026Q4/transfers/123') return Http::response(['id'=>123,'targetAccount'=>$this->wrongEvidence?99:3,'sourceCurrency'=>'AUD','targetCurrency'=>'AUD','sourceValue'=>100,'targetValue'=>98,'status'=>$this->wiseState]);
+        if ($path==='/2026Q4/transfers/123') return Http::response(['id'=>123,'targetAccount'=>$this->wrongEvidence?99:3,'sourceCurrency'=>'AUD','targetCurrency'=>'AUD','sourceValue'=>100,'targetValue'=>$this->reportedTarget,'status'=>$this->wiseState]);
         if ($path==='/2026Q4/transfers/123/receipt.pdf') return Http::response('%PDF-1.7 sandbox receipt',200,['Content-Type'=>'application/pdf']);
         if ($path==='/2026Q4/transfers/123/payments') return Http::response($this->fundingEvidence);
         if ($path==='/2026Q4/simulation/transfers/123/processing') return Http::response('',200);
@@ -110,6 +110,15 @@ it('shows funding required without releasing funds and clears it only when Wise 
     $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk();
     $this->wiseState='incoming_payment_waiting'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','sent');
     expect($this->wallet->entries()->where('type','payout')->count())->toBe(1);
+});
+
+it('tracks an unfunded provisional Wise price but blocks different amounts after funding', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk();
+    $this->wiseState='incoming_payment_waiting'; $this->reportedTarget=97;
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','awaiting_funding')->assertJsonPath('data.wise.target_minor',9800);
+    $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertConflict();
+    expect($this->payout->fresh()->status)->toBe('pending')->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
+    $this->reportedTarget=98; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','sent');
 });
 
 it('recovers a create timeout with the same UUID and never replaces the submitted quote', function () {
