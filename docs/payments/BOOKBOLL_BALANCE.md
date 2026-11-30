@@ -57,10 +57,22 @@ Repeated Railway status reads and confirmation preserve the same external transf
 
 ## Funded sandbox transfer and verification hold
 
-Wise reports `processing` with `hasActiveIssues=true`; the browser says “Sending paused”. The official profile-verification simulator returned success, but did not clear this transfer's hold. The required `processing` simulation succeeded; `funds_converted` returned HTTP 400. No completion or external receipt is claimed. The sandbox self-service form asks to confirm the Wise-prefilled fictitious director; approval to submit those specific details is pending.
+Wise reports `processing` with `hasActiveIssues=true`; the browser says “Sending paused”. The official profile-verification simulator returned success, but did not clear this transfer's hold. The required `processing` simulation succeeded; `funds_converted` returned HTTP 400. No completion or external receipt is claimed. The user approved the Wise-prefilled fictitious director and completed the subsequent verification screens. Wise displayed submission success and an awaiting-verification state. The configured profile's KYC-review API returned HTTP 403, so no API review approval was attempted.
 
 Deployed `f81b26e` successfully as Railway deployment `89a787d4-6f65-4f26-9648-6f4932d8c85d`. Refresh now represents this hold as **Needs review**, retains the reservation, and exposes an exact sandbox transfer link. Confirming and refreshing repeatedly on Railway leaves the same single external transfer and does not create cash entries. All 76 balance tests / 385 assertions and the admin production build pass.
 
 Preview-only superadmin diagnostics return masked funding evidence. The external test controls require explicit confirmation, the original configured profile/recipient and an exactly matching completed AUD BALANCE payment before requesting a transfer-state simulation. They cannot directly alter Bookboll's ledger; ordinary refresh must read the result from Wise. API errors expose only constrained error codes, never upstream private messages or arguments. Production transfers remain disabled.
 
 Official sandbox references: https://docs.wise.com/api-reference/simulation ; https://docs.wise.com/api-reference/simulation/simulationverification ; https://docs.wise.com/api-reference/transfer/transferpaymentslist . Simulator completion will be recorded separately from real bank settlement.
+
+## Multiple provider payout audit — 30 November 2026
+
+The fresh company transfer is Bookboll #7 / Wise sandbox `2150059655`: AUD 10 recipient, AUD 0 balance-funded fee. Wise's browser requires password approval before funding. This is separate from provider payouts, which currently record reviewed manual bank transfers; providers are not yet paid by the Wise adapter.
+
+Two new, private QA businesses were created by an opt-in, guarded preview command: business #30 / wallet #3 / listing #71 and business #31 / wallet #4 / listing #72. All new records are labelled simulations; their charge and balance-transaction IDs start with `qa_simulated_`, and cost evidence explicitly says it is not Stripe API evidence. No real processor payment, refund, bank transfer or existing business record is changed. The dated fixture creates only new records and tests October-matured earnings alongside a fresh payment still held for 14 days. The one-time startup hook is removed after creation; the command refuses any database except the isolated preview workspace and cannot overwrite an existing fixture identity.
+
+Before payout, wallet #3 has AUD 60.80 total (AUD 26.80 reserved for payout, AUD 34.00 held), and wallet #4 has AUD 90.80 total (AUD 56.80 reserved, AUD 34.00 held). Each includes full payments, deposits, Bookboll/provider-requested refunds, retained provider cancellation fees and a cancelled offline booking whose 3% fee remains. The fee conversion is a deterministic QA AUD/QAR 0.4 fixture, not a claim of an actual exchange-rate observation.
+
+The separate existing actual Stripe sandbox bookings were re-audited with 530 assertions across provider and superadmin APIs: all booking/payment/wallet links and payment/analytics fee totals agree, and the previously verified AUD -21.03 wallet balance remains unchanged.
+
+This audit found a genuine details-page failure for standalone wallet charges: `PaymentReviewService` called Eloquent-only `modelKeys()` on a base collection. It now uses the IDs present in either collection type. Regression coverage opens offline and retained-cancellation fee details as both provider and superadmin. Additional tests verify negative balances after a late refund following payout, without changing another provider's balance.

@@ -15,7 +15,8 @@ final class PaymentReviewService
         $payment = $this->report->authorizedQuery($actor)->with(['booking','ownedAllocations'])->findOrFail($id);
         $siblings = $payment->booking_id ? Payment::where('booking_id',$payment->booking_id)->with('ownedAllocations')->get()
             : ($payment->subscription_id ? Payment::where('subscription_id',$payment->subscription_id)->with('ownedAllocations')->get() : collect([$payment]));
-        abort_unless($this->report->authorizedQuery($actor)->whereIn('id',$siblings->modelKeys())->count() === $siblings->count(),403);
+        // Standalone wallet charges use a base collection, not an Eloquent collection.
+        abort_unless($this->report->authorizedQuery($actor)->whereIn('id',$siblings->pluck('id')->all())->count() === $siblings->count(),403);
         $raw = $siblings->map(fn ($p) => $this->report->raw($p))->all();
         $booking = $payment->booking ? array_merge($payment->booking->getAttributes(),[
             'financial_context'=>$payment->booking->financial_context ?? [],'creation_context'=>$payment->booking->creation_context ?? []]) : [];

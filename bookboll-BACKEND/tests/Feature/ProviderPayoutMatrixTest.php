@@ -1,6 +1,6 @@
 <?php
 
-use App\Models\{Business, BusinessWallet, BusinessWalletPayout, User};
+use App\Models\{Business, BusinessWallet, BusinessWalletPayout, Payment, PaymentRefund, User};
 use App\Services\BusinessWalletLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{Artisan, DB, Storage};
@@ -43,6 +43,13 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         $totals = collect($summary)->firstWhere('currency','QAR');
         expect((float)$totals['platform_fees'])->toBe($i === 0 ? 33.0 : 53.0)
             ->and((float)$totals['provider_received'])->toBe($i === 0 ? 152.0 : 227.0);
+        foreach (Payment::where('financial_context->business_id',$fixture['business_id'])->where('source_type','wallet_fee')->get() as $charge) {
+            foreach ([$owner,$admin] as $actor) {
+                $detail=$this->actingAs($actor)->getJson('/api/admin/payments/'.$charge->id.'/details')->assertOk()->json('data');
+                expect((int)$detail['payment']['booking_id'])->toBe((int)$charge->financial_context['wallet_booking_id']);
+            }
+        }
+        $this->actingAs($admin);
         $w->update(['bank_details'=>['country'=>'AU','account'=>'99999999','holder'=>'Changed QA bank']]);
         expect($p->fresh()->bank_snapshot['account'])->not->toBe('99999999');
         $this->postJson($url.'/paid',['fingerprint'=>str_repeat('0',64),'confirmed'=>true])->assertConflict();
@@ -60,6 +67,18 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
             expect($row['balance_after_minor'])->toBe($running);
         }
         expect($running)->toBe(3400);
+        // A refund after the bank payout must become debt, never consume another business's money.
+        $otherWallet = BusinessWallet::findOrFail($report['providers'][1-$i]['wallet_id']);
+        $otherBalance = $ledger->balances($otherWallet);
+        $payment = Payment::findOrFail($fixture['cases'][0]['payment_id']);
+        $refund = PaymentRefund::create(['source_payment_id'=>$payment->id, 'requested_by'=>$admin->id, 'charge_id'=>$payment->charge_id,
+            'idempotency_key'=>'qa-late-'.$payment->id, 'amount_minor'=>10000, 'currency'=>'QAR', 'status'=>'succeeded',
+            'requested_for'=>$i===0?'bookboll':'provider', 'reason'=>'requested_by_customer', 'payment_ids'=>[$payment->id], 'before'=>[]]);
+        $payment->forceFill(['payment_refund_id'=>$refund->id])->saveQuietly();
+        $ledger->refund($refund,'succeeded'); $ledger->refund($refund,'succeeded');
+        expect($ledger->balances($w)['available_minor'])->toBe($i===0?-3600:-4000)
+            ->and($ledger->balances($w)['on_hold_minor'])->toBe(3400)
+            ->and($ledger->balances($otherWallet))->toBe($otherBalance);
     }
     expect(Artisan::call('preview:seed-provider-payout-qa'))->toBe(0)
         ->and(Business::where('username','like','qa-payout-%-20261130')->count())->toBe(2);

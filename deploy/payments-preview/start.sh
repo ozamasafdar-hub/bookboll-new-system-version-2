@@ -30,9 +30,6 @@ php artisan payments:reconcile-retained-deposits --apply
 php artisan workspace:sync-media
 php artisan payments:warm-report
 php artisan payments:release-check --allow-workspace
-if [ "${QA_PROVIDER_PAYOUT_MATRIX:-}" = "20261130" ]; then
-    php artisan preview:seed-provider-payout-qa
-fi
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable
