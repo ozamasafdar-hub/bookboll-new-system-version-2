@@ -67,7 +67,7 @@ Official sandbox references: https://docs.wise.com/api-reference/simulation ; ht
 
 ## Multiple provider payout audit — 30 November 2026
 
-The fresh company transfer is Bookboll #7 / Wise sandbox `2150059655`: AUD 10 recipient, AUD 0 balance-funded fee. Wise's browser requires password approval before funding. This is separate from provider payouts, which currently record reviewed manual bank transfers; providers are not yet paid by the Wise adapter.
+The fresh company transfer is Bookboll #7 / Wise sandbox `2150059655`: AUD 10 recipient, AUD 0 balance-funded fee. Wise confirmed completed BALANCE funding `6549635`, and actual sandbox cash is AUD 999,890 after the two funded transfers (AUD 100 and AUD 10). This is separate from provider payouts, which currently record reviewed manual bank transfers; providers are not yet paid by the Wise adapter.
 
 Two new, private QA businesses were created by an opt-in, guarded preview command: business #30 / wallet #3 / listing #71 and business #31 / wallet #4 / listing #72. All new records are labelled simulations; their charge and balance-transaction IDs start with `qa_simulated_`, and cost evidence explicitly says it is not Stripe API evidence. No real processor payment, refund, bank transfer or existing business record is changed. The dated fixture creates only new records and tests October-matured earnings alongside a fresh payment still held for 14 days. The one-time startup hook is removed after creation; the command refuses any database except the isolated preview workspace and cannot overwrite an existing fixture identity.
 
@@ -76,3 +76,17 @@ Before payout, wallet #3 has AUD 60.80 total (AUD 26.80 reserved for payout, AUD
 The separate existing actual Stripe sandbox bookings were re-audited with 530 assertions across provider and superadmin APIs: all booking/payment/wallet links and payment/analytics fee totals agree, and the previously verified AUD -21.03 wallet balance remains unchanged.
 
 This audit found a genuine details-page failure for standalone wallet charges: `PaymentReviewService` called Eloquent-only `modelKeys()` on a base collection. It now uses the IDs present in either collection type. Regression coverage opens offline and retained-cancellation fee details as both provider and superadmin. Additional tests verify negative balances after a late refund following payout, without changing another provider's balance.
+
+### Completed provider ledger checks
+
+The fix deployed as commit `d97aa22`, Railway deployment `14e39614-7c0f-4a0d-87a1-cebc3c6fa40f` (SUCCESS). The Railway API matrix passed **223 assertions** across 13 QA bookings, with both provider and superadmin access. Provider payout #1 recorded a **simulated** AUD 26.80 debit; payout #2 recorded a **simulated** AUD 56.80 debit. Both now have AUD 34.00 total, all held, AUD 0.00 available and AUD 0.00 awaiting payout. These are manual payout ledger tests, not bank transfers.
+
+Verified bank-detail changes do not alter approved payout snapshots, stale fingerprints and duplicate paid submissions fail, paid payouts cannot be cancelled, uploaded QA test-image receipts round-trip byte-for-byte and are inaccessible to the other provider, and paying one business leaves the other balance unchanged. Payment and analytics totals do not change when earnings are paid out. All original actual Stripe sandbox records remain unchanged.
+
+Local validation: 52 wallet/settlement/matrix tests passed (376 assertions), followed by the expanded details/review/matrix regression run: 40 tests / 377 assertions. The later run includes standalone wallet-charge details and late refunds after payout. These runs overlap and are not additive unique-test counts.
+
+### Remaining external sandbox limitation
+
+The fresh transfer remains `processing`. Its API reports `hasActiveIssues=false`, while Wise's UI says **Sending paused**. The documented `/processing` simulation returned success. `/funds_converted` returned HTTP 400 `wrong_status`, including after repeating only the configured business's profile-verification simulation and waiting between steps. No broader profile verification or real configuration was changed. The official sandbox guide does not guarantee AUD or verification-issue flows: https://docs.wise.com/guides/developer/environments .
+
+The company ledger retains AUD 110 reserved: AUD 1,000,000 recorded cash less AUD 110 funded-but-unsent equals the actual Wise sandbox balance of AUD 999,890. No bank-transfer debit or Wise receipt is fabricated. The receipt endpoint remains blocked until Wise reports a sent transfer. Real transfers remain hard-disabled.
