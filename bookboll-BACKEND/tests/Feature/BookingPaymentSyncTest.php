@@ -261,3 +261,41 @@ it('is idempotent: running the sync again changes nothing', function () {
     expect(invoiceCount($booking))->toBe($invoices)
         ->and($booking->fresh()->latestInvoice->id)->toBe($latest);
 });
+
+it('THE SCREENSHOT BUG: a paid deposit confirms the booking, and it stays deposit_paid', function () {
+    // Client report: payment shows "Deposit_paid" while the booking still reads
+    // "Pending". autoConfirmBookingIfPaid() bailed whenever totalPaid was below
+    // totalPrice, which is ALWAYS true of a deposit — so a genuinely secured
+    // slot sat at pending for ever.
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    $deposit = pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_DEP_SHOT');
+
+    $deposit->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
+
+    $booking->refresh();
+    expect($booking->status)->toBe(BookingStatus::CONFIRMED)
+        // The balance is still owed, so it must NOT be called fully paid.
+        ->and($booking->payment_status)->toBe(BookingPaymentStatus::DEPOSIT_PAID)
+        ->and($booking->full_payment_received)->toBeFalse();
+
+    expect($booking->history()->where('action', 'booking_confirmed')->value('description'))
+        ->toContain('deposit payment');
+});
+
+it('still waits when nothing has been paid at all', function () {
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_DEP_UNPAID');
+
+    expect($booking->fresh()->status)->toBe('pending');
+});
+
+it('confirms on the balance too, and only then is it fully paid', function () {
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_D2')->update(['status' => PaymentStatus::PAID]);
+    pendingPayment($booking, PaymentType::REMAINING, 135, 'PAY_R2')->update(['status' => PaymentStatus::PAID]);
+
+    $booking->refresh();
+    expect($booking->status)->toBe(BookingStatus::CONFIRMED)
+        ->and($booking->payment_status)->toBe(BookingPaymentStatus::FULLY_PAID)
+        ->and($booking->full_payment_received)->toBeTrue();
+});

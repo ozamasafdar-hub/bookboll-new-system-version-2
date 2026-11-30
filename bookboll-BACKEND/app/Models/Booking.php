@@ -171,6 +171,29 @@ class Booking extends Model
         return $this->belongsToMany(AddOn::class)->withPivot(['quantity', 'unit_price', 'subtotal']);
     }
 
+    /**
+     * Has the customer actually paid a deposit on this booking?
+     *
+     * Receipt evidence wins over the booking's own flag, which can be stale
+     * after a refund. Older imports carry the flag with no receipt rows at all,
+     * so those fall back to it — but never when money has gone back out.
+     */
+    public function hasPaidDeposit(): bool
+    {
+        // Do not attach a payments relation during serialization: endpoints that
+        // did not request receipts must not unexpectedly expose them.
+        $deposits = $this->relationLoaded('payments')
+            ? $this->payments->where('type', PaymentType::DEPOSIT)
+            : $this->payments()->where('type', PaymentType::DEPOSIT)->get();
+
+        if ($deposits->isNotEmpty()) {
+            return $deposits->contains('status', PaymentStatus::PAID);
+        }
+
+        return $this->payment_status === \BookingPaymentStatus::DEPOSIT_PAID
+            && ! $this->refunded_at && ! $this->refunded_amount;
+    }
+
     public function payments()
     {
         return $this->hasMany(Payment::class);

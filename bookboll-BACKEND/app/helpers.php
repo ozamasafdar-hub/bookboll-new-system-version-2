@@ -1188,6 +1188,13 @@ if (! function_exists('autoConfirmBookingIfPaid')) {
             $totalPaid  = (float) $booking->payments()->where('status', PaymentStatus::PAID)->sum('amount');
             $totalPrice = (float) $booking->total_price;
 
+            // A paid DEPOSIT confirms the booking on its own. The customer has
+            // paid what was asked of them up front; the balance is collected on
+            // arrival, so holding the booking at pending until the full amount
+            // lands leaves a genuinely secured slot looking unconfirmed to the
+            // provider — and to the customer.
+            $depositConfirms = $totalPaid < $totalPrice && $booking->hasPaidDeposit();
+
             // Nothing owed at all: a free booking, or one whose price was fully
             // covered by a promocode or loyalty. There is no payment left to
             // wait for, so it confirms on the same rule as a paid booking —
@@ -1195,13 +1202,13 @@ if (! function_exists('autoConfirmBookingIfPaid')) {
             $nothingToCollect = $totalPrice <= 0
                 && ! $booking->payments()->where('status', PaymentStatus::PENDING)->exists();
 
-            if (! $nothingToCollect && ($totalPrice <= 0 || $totalPaid < $totalPrice)) {
+            if (! $depositConfirms && ! $nothingToCollect && ($totalPrice <= 0 || $totalPaid < $totalPrice)) {
                 return false;
             }
 
             // A payment-skipped booking keeps that payment_status — no money
             // changed hands, so calling it "fully paid" would misreport revenue.
-            if ($booking->payment_status !== BookingPaymentStatus::FULLY_PAID
+            if (! $depositConfirms && $booking->payment_status !== BookingPaymentStatus::FULLY_PAID
                 && $booking->payment_status !== BookingPaymentStatus::PAYMENT_SKIPPED) {
                 $booking->update([
                     'payment_status'        => BookingPaymentStatus::FULLY_PAID,
@@ -1214,7 +1221,9 @@ if (! function_exists('autoConfirmBookingIfPaid')) {
             $booking->history()->create([
                 'user_id'     => $booking->user_id,
                 'action'      => 'booking_confirmed',
-                'description' => 'Booking automatically confirmed after payment completion.',
+                'description' => $depositConfirms
+                    ? 'Booking automatically confirmed after deposit payment. Remaining balance is due on arrival.'
+                    : 'Booking automatically confirmed after payment completion.',
             ]);
 
             if ($booking->loyalty_points_earned > 0) {
