@@ -29,7 +29,7 @@ beforeEach(function () {
         $path=parse_url($r->url(),PHP_URL_PATH);
         if ($path==='/2026Q4/accounts' && $r->method()==='POST') return Http::response(['id'=>3]);
         if ($path==='/2026Q4/accounts/3') return Http::response(['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,
-            'name'=>['fullName'=>'QA Wise Provider'],'details'=>['accountNumber'=>$this->recipientChanged?'87654321':'12345678','abartn'=>'062000']]);
+            'name'=>['fullName'=>'QA Wise Provider'],'details'=>['accountNumber'=>$this->recipientChanged?'87654321':'12345678','bsbCode'=>'062000']]);
         if ($path==='/2026Q4/profiles/1/balances/2') return Http::response(['id'=>2,'currency'=>'AUD','amount'=>['currency'=>'AUD','value'=>$this->cash/100]]);
         if ($path==='/2026Q4/profiles/1/quotes') return Http::response(['id'=>'quote-'.uniqid(),'sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,
             'expirationTime'=>now()->addMinutes(30)->toIso8601String(), 'paymentOptions'=>[['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,
@@ -49,7 +49,7 @@ function providerRefresh() { return test()->postJson('/api/admin/business-payout
 it('quotes the saved provider bank and shows fee within the wallet debit', function () {
     $q=providerQuote();
     expect($q['debit_minor'])->toBe(10000)->and($q['fee_minor'])->toBe(200)->and($q['target_minor'])->toBe(9800);
-    Http::assertSent(fn($r)=>str_ends_with($r->url(),'/accounts') && $r['accountHolderName']===$this->bank['holder'] && $r['profile']===1);
+    Http::assertSent(fn($r)=>str_ends_with($r->url(),'/accounts') && $r['accountHolderName']===$this->bank['holder'] && $r['profile']===1 && $r['details']['bsbCode']==='062000');
     Http::assertSent(fn($r)=>str_ends_with($r->url(),'/quotes') && $r['targetAccount']===3 && $r['sourceAmount']===100 && !isset($r['targetAmount']));
     expect(ProviderWiseTransfer::sole()->recipient_id)->not->toBe(99);
     $this->getJson('/api/admin/business-payouts/'.$this->payout->id)->assertOk()->assertJsonPath('data.can_use_wise',true);
@@ -214,5 +214,23 @@ it('does not allow support sessions to submit provider transfers', function () {
     app()->instance('request',$r);
     expect(fn()=>app(\App\Http\Controllers\Admin\BusinessWalletController::class)->wiseAction($r,$this->payout->id,'quote',$this->service))
         ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    Http::assertNothingSent();
+});
+
+it('creates distinct idempotent QA provider fixtures without external calls', function () {
+    \Illuminate\Support\Facades\Storage::fake('local');
+    // RefreshDatabase already connected to the isolated test database; only exercise the command's configuration guard.
+    config(['preview.enabled'=>true,'preview.admin_password'=>str_repeat('qa-',15),'database.connections.mysql.database'=>'bookboll_preview']);
+    $this->artisan('preview:seed-provider-wise-qa')->assertSuccessful();
+    $fixtures=Business::where('username','like','qa-wise-provider-%')->get(); expect($fixtures)->toHaveCount(2);
+    $balances=[];
+    foreach($fixtures as $b) {
+        $w=$this->ledger->wallet($b->id,'AUD'); $p=$w->payouts()->sole();
+        expect($p->sandbox_only)->toBeTrue()->and($w->entries()->count())->toBe(2)->and($b->wallet_bank_profile['bank']['holder'])->toContain('QA Wise Provider');
+        $balances[]=$p->amount_minor;
+    }
+    sort($balances); expect($balances)->toBe([6000,10000]);
+    $this->artisan('preview:seed-provider-wise-qa')->assertSuccessful();
+    expect(Business::where('username','like','qa-wise-provider-%')->count())->toBe(2);
     Http::assertNothingSent();
 });

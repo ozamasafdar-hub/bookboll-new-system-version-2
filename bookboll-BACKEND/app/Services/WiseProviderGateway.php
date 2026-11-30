@@ -36,7 +36,7 @@ class WiseProviderGateway extends WiseTreasuryGateway
             $b = $t->bank_snapshot;
             $r = $this->request('POST', 'accounts', ['currency'=>'AUD', 'type'=>'australian', 'profile'=>$t->profile_id,
                 'accountHolderName'=>$b['holder'], 'ownedByCustomer'=>false,
-                'details'=>['legalType'=>'BUSINESS', 'abartn'=>$b['routing'], 'accountNumber'=>$b['account']]]);
+                'details'=>['legalType'=>'BUSINESS', 'bsbCode'=>$b['routing'], 'accountNumber'=>$b['account']]]);
             abort_unless(is_numeric($r['id'] ?? null) && (int)$r['id'] > 0, 502, 'Wise did not confirm the sandbox recipient.');
             $t->update(['recipient_id'=>(int)$r['id']]);
         }
@@ -51,7 +51,7 @@ class WiseProviderGateway extends WiseTreasuryGateway
         abort_unless((int)($r['id'] ?? 0) === $t->recipient_id && (int)($r['profileId'] ?? 0) === $t->profile_id
             && ($r['currency'] ?? '') === 'AUD' && ($r['active'] ?? false) && !($r['isInternal'] ?? true)
             && (string)data_get($r, 'details.accountNumber') === $b['account']
-            && preg_replace('/\D/', '', (string)data_get($r, 'details.abartn')) === $b['routing']
+            && preg_replace('/\D/', '', (string)(data_get($r, 'details.bsbCode') ?? data_get($r, 'details.abartn'))) === $b['routing']
             && trim((string)data_get($r, 'name.fullName')) === trim($b['holder']),
             409, 'Wise recipient details do not match the saved payout bank account. Nothing has been approved.');
     }

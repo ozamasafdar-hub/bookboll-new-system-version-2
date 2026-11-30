@@ -27,7 +27,7 @@ class WiseTreasuryGateway
         } catch (ConnectionException $e) {
             abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
         }
-        $codes=collect($r->json('errors',[]))->pluck('code')->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z._-]{1,80}$/D',$c))->unique()->take(3)->implode(', ');
+        $codes=collect($r->json('errors',[]))->pluck('code')->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z0-9._-]{1,80}$/Di',$c))->unique()->take(3)->implode(', ');
         abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)
             ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
             : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
