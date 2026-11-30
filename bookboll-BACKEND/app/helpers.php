@@ -1195,6 +1195,13 @@ if (! function_exists('autoConfirmBookingIfPaid')) {
             $totalPrice = (float) $booking->total_price;
             $depositConfirms = $totalPaid < $totalPrice && $booking->hasPaidDeposit();
 
+            // A paid DEPOSIT confirms the booking on its own. The customer has
+            // paid what was asked of them up front; the balance is collected on
+            // arrival, so holding the booking at pending until the full amount
+            // lands leaves a genuinely secured slot looking unconfirmed to the
+            // provider — and to the customer.
+            $depositConfirms = $totalPaid < $totalPrice && $booking->hasPaidDeposit();
+
             // Nothing owed at all: a free booking, or one whose price was fully
             // covered by a promocode or loyalty. There is no payment left to
             // wait for, so it confirms on the same rule as a paid booking —

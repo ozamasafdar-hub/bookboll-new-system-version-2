@@ -261,3 +261,83 @@ it('is idempotent: running the sync again changes nothing', function () {
     expect(invoiceCount($booking))->toBe($invoices)
         ->and($booking->fresh()->latestInvoice->id)->toBe($latest);
 });
+
+it('THE SCREENSHOT BUG: a paid deposit confirms the booking, and it stays deposit_paid', function () {
+    // Client report: payment shows "Deposit_paid" while the booking still reads
+    // "Pending". autoConfirmBookingIfPaid() bailed whenever totalPaid was below
+    // totalPrice, which is ALWAYS true of a deposit — so a genuinely secured
+    // slot sat at pending for ever.
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    $deposit = pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_DEP_SHOT');
+
+    $deposit->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
+
+    $booking->refresh();
+    expect($booking->status)->toBe(BookingStatus::CONFIRMED)
+        // The balance is still owed, so it must NOT be called fully paid.
+        ->and($booking->payment_status)->toBe(BookingPaymentStatus::DEPOSIT_PAID)
+        ->and($booking->full_payment_received)->toBeFalse();
+
+    expect($booking->history()->where('action', 'booking_confirmed')->value('description'))
+        ->toContain('deposit payment');
+});
+
+it('still waits when nothing has been paid at all', function () {
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_DEP_UNPAID');
+
+    expect($booking->fresh()->status)->toBe('pending');
+});
+
+it('confirms on the balance too, and only then is it fully paid', function () {
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    pendingPayment($booking, PaymentType::DEPOSIT, 15, 'PAY_D2')->update(['status' => PaymentStatus::PAID]);
+    pendingPayment($booking, PaymentType::REMAINING, 135, 'PAY_R2')->update(['status' => PaymentStatus::PAID]);
+
+    $booking->refresh();
+    expect($booking->status)->toBe(BookingStatus::CONFIRMED)
+        ->and($booking->payment_status)->toBe(BookingPaymentStatus::FULLY_PAID)
+        ->and($booking->full_payment_received)->toBeTrue();
+});
+
+it('regenerates the deposit invoice from CONFIRMED state, not the stale pending one', function () {
+    // The earlier merchant bug: the invoice was rebuilt after the email had
+    // gone, so the customer got a PDF still saying unpaid. Now that a deposit
+    // also confirms, check the same ordering holds on that path — capture the
+    // booking exactly as the invoice view receives it.
+    Storage::fake('public');
+    Notification::fake();
+
+    $seen = [];
+    \Illuminate\Support\Facades\View::composer('pdfs.booking-invoice', function ($view) use (&$seen) {
+        $b = $view->getData()['booking'];
+        $seen[] = [
+            'status'         => $b->status,
+            'payment_status' => $b->payment_status,
+            'paid_rows'      => $b->payments()->where('status', PaymentStatus::PAID)->count(),
+        ];
+    });
+
+    $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
+    $deposit = pendingPayment($booking, PaymentType::DEPOSIT, 25, 'PAY_DEP_INV');
+
+    $deposit->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
+
+    expect($seen)->not->toBeEmpty();
+    $last = end($seen);
+
+    // The PDF the customer receives must show the booking as it now IS.
+    expect($last['status'])->toBe(BookingStatus::CONFIRMED)
+        ->and($last['payment_status'])->toBe(BookingPaymentStatus::DEPOSIT_PAID)
+        ->and($last['paid_rows'])->toBe(1);
+
+    // Exactly one invoice per payment event — autoConfirm regenerates and
+    // reports true, so the sync must not rebuild it a second time.
+    expect(invoiceCount($booking))->toBe(2);   // one at booking, one on payment
+
+    // And the confirmation email must carry that NEW invoice, not the stale one.
+    $latest = $booking->fresh()->latestInvoice;
+    Notification::assertSentTo($booking->user, BookingConfirmedUserNotification::class,
+        fn ($n) => $n->booking->latestInvoice->id === $latest->id);
+    Storage::disk('public')->assertExists($latest->path);
+});

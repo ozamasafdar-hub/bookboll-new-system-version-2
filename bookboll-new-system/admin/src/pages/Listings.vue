@@ -1073,6 +1073,14 @@ function countryIdOfLocation(locationId) {
   return city?.country_id || loc?.country_id || null
 }
 
+/* A deposit field the admin left blank is NOT an override: send null so the
+   country's rate keeps applying live. 0 and '' mean the same as blank. */
+function depositOverride(value) {
+  if (value === null || value === undefined || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 /* ── Effective commission rate for the listing being edited ─── */
 const effectiveCommissionRate = computed(() => {
   if (form.value.commission_rate != null && form.value.commission_rate !== '') {
@@ -1155,7 +1163,9 @@ function defaultPay({ forNewListing = false } = {}) {
     cash_on_arrival: false,
     deposit_enabled: true,
     deposit_amount: 0,
-    deposit_percentage: 20,
+    // null = no override: the country's rate applies, resolved live at booking
+    // time. Never seed a number here — it would be saved back and frozen.
+    deposit_percentage: null,
     online_payment_enabled: true,   // Bookboll admin gets online available by default
     // Provider's OWN-website payment options (independent of the marketplace ones above).
     // The online deposit is Bookboll's commission, with or without payouts.
@@ -2003,7 +2013,6 @@ async function save() {
     stageMode = userRole.value === 'admin' ? 'admin' : 'full'
   }
 
-  const depPct = Number(effectiveCommissionRate.value)
   const body = {
     ...opPayload,
     ...liveContent,
@@ -2021,7 +2030,11 @@ async function save() {
       cash_on_arrival: !!pay.value.cash_on_arrival,
       deposit_enabled: !!pay.value.deposit_enabled,
       ...(isSuperAdmin.value ? { deposit_amount: Number(pay.value.deposit_amount) || 0, site_deposit_amount: Number(pay.value.site_deposit_amount) || 0 } : {}),
-      deposit_percentage: depPct,
+      // Only a percentage the admin typed is sent. Blank stays blank, so a
+      // later change to the country's deposit percentage still reaches this
+      // listing. This used to post the resolved rate on every save, which
+      // silently turned "follow the country" into a hardcoded number.
+      deposit_percentage: depositOverride(pay.value.deposit_percentage),
       online_payment_enabled: !!pay.value.online_payment_enabled,
       site_deposit_enabled: !!pay.value.site_deposit_enabled,
       // Compatibility field; the backend must derive the current rate at booking
