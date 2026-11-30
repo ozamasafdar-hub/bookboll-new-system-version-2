@@ -8,7 +8,7 @@ const cancelReason = ref('')
 watch(() => props.transfer, value => { current.value = value })
 const money = value => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'AUD' }).format((value || 0) / 100)
 const expired = computed(() => !current.value?.expires_at || new Date(current.value.expires_at) <= new Date())
-const state = computed(() => props.payout.status === 'cancelled' ? 'Request cancelled' : ({ quoted: 'Ready for approval', processing: 'Processing with Wise', sent: 'Sent by Wise', needs_review: 'Needs attention in Wise' })[current.value?.status] || 'Review the transfer')
+const state = computed(() => props.payout.status === 'cancelled' ? 'Request cancelled' : ({ quoted: 'Ready for approval', awaiting_funding: 'Complete funding in Wise', processing: 'Processing with Wise', sent: 'Sent by Wise', needs_review: 'Needs attention in Wise' })[current.value?.status] || 'Review the transfer')
 async function action(name) {
   if (busy.value) return
   busy.value = true; error.value = ''

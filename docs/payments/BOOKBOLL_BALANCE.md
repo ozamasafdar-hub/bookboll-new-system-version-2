@@ -122,4 +122,17 @@ The preview worker refreshes submitted transfers automatically; this is polling,
 
 The same external sandbox AUD pool backs company and provider test transfers. Reservations are serialized against its account lock. Provider sent debits appear as explicitly labelled test-pool movements, never as Bookboll recorded earnings or additional customer payment records. Bookboll recorded earnings remain unchanged by provider payouts.
 
-Local validation: 32 provider Wise cases and the existing 144 treasury/wallet/refund cases pass (176 distinct cases; overlapping reruns are not additive). The final provider/treasury run passed 110 cases / 570 assertions. Admin production build and 21 payment UI regression checks passed. External sandbox evidence is recorded separately below; local mocked sent/receipt tests are not proof of an external bank transfer.
+Local validation: 34 provider Wise cases and the existing 144 treasury/wallet/refund cases pass (178 distinct cases; overlapping reruns are not additive). The final provider-only run passed 34 cases / 193 assertions. Admin production build and 21 payment UI regression checks passed. External sandbox evidence is recorded separately below; local mocked sent/receipt tests are not proof of an external bank transfer.
+
+### External provider sandbox evidence
+
+Railway deployment `ac52dbe2-90fc-4d94-a2ac-a0cf21b83a09` (commit `5b05bf8`) succeeded. The recipient adapter uses Wise's current `bsbCode` field, while accepting the legacy read field. Two new QA wallets have explicitly synthetic opening balances and dummy Australian bank details; their opening entries do not represent Stripe payments. The one-time seeding startup hook has been removed.
+
+| QA business / wallet / payout | Wise sandbox transfer | Wallet payout debit | Wise quoted fee | Recipient amount | Held separately |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 40 / 13 / 7 | 2150060109 | AUD 100.00 | AUD 0.00 | AUD 100.00 | AUD 34.00 |
+| 41 / 14 / 8 | 2150060110 | AUD 60.00 | AUD 0.00 | AUD 60.00 | AUD 34.00 |
+
+Both recipients, quotes and transfers were created through the actual Wise sandbox API. Funding returned HTTP 403 for both transfers; neither is marked paid. AUD 160 remains reserved across the provider wallets and the sandbox pool, and Bookboll recorded earnings are unchanged. Checks as each provider and superadmin agree on balances, deny cross-provider access and deny provider approval. No successful external bank send or Wise PDF receipt is claimed yet.
+
+Wise's personal-token funding restrictions are documented at https://docs.wise.com/guides/developer/auth-and-security/personal-api-token . The existing transfer link supports completing sandbox funding in Wise when API funding is unavailable. `incoming_payment_waiting` is shown as **Awaiting Wise funding**, not as a paid payout; status polling keeps that reservation. Once Wise reports processing, that instruction clears. The browser session expired naturally during the test; it was not logged out by the application or agent.

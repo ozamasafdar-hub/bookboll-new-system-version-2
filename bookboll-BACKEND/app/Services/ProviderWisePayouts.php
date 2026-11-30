@@ -103,7 +103,7 @@ class ProviderWisePayouts
             });
             if ($attempt) $this->wise->fundProvider($t->fresh());
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
-            $t->fresh()->update(['last_error'=>$e->getMessage()]);
+            $t->fresh()->update(['last_error'=>$e->getMessage(), 'status'=>'needs_review']);
             throw $e;
         }
         return $t->fresh();
@@ -118,9 +118,9 @@ class ProviderWisePayouts
             $p = $this->lockedPayout($t->payout_id);
             $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             $status = $r['status'] ?? '';
-            $next = $status === 'outgoing_payment_sent' ? 'sent' : (in_array($status, ['cancelled','funds_refunded','bounced_back'], true) || ($r['hasActiveIssues'] ?? false) ? 'needs_review' : 'processing');
+            $next = $status === 'outgoing_payment_sent' ? 'sent' : (in_array($status, ['cancelled','funds_refunded','bounced_back'], true) || ($r['hasActiveIssues'] ?? false) ? 'needs_review' : ($status === 'incoming_payment_waiting' ? 'awaiting_funding' : 'processing'));
             // A stale processing response cannot undo a confirmed sent transfer.
-            if ($t->sent_at && $next === 'processing') $next = $t->status;
+            if ($t->sent_at && in_array($next, ['processing','awaiting_funding'], true)) $next = $t->status;
             if ($next === 'sent' && !$t->sent_at) {
                 abort_unless($p->status === 'pending', 409, 'This request changed outside its Wise transfer. Reconcile before continuing.');
                 // Actual outgoing money must be recorded even if a later refund made this wallet negative.
@@ -137,7 +137,8 @@ class ProviderWisePayouts
             }
             if ($next !== $t->status) $t->history = [...($t->history ?? []), ['status'=>$next,'at'=>now()->toIso8601String()]];
             $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$next === 'needs_review'
-                ? 'Wise needs attention. Funds stay reserved or debited until the actual return is reconciled. Do not send a replacement payout.' : null])->save();
+                ? 'Wise needs attention. Funds stay reserved or debited until the issue or actual return is reconciled. Do not send a replacement payout.'
+                : ($next === 'awaiting_funding' ? 'Open this existing transfer in Wise sandbox and complete its funding. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
             return $t->fresh();
         });
     }

@@ -71,6 +71,7 @@ it('submits once and records one payout only after Wise reports sent', function 
 it('does not fund again or release an ambiguous funded payout', function () {
     $q=providerQuote(); $this->fundFails=true;
     providerSubmit($q)->assertStatus(502);
+    expect(ProviderWiseTransfer::sole()->status)->toBe('needs_review');
     providerSubmit($q)->assertOk();
     Http::assertSent(fn($r)=>str_ends_with($r->url(),'/payments'));
     expect(collect(Http::recorded())->filter(fn($pair)=>str_ends_with($pair[0]->url(),'/payments'))->count())->toBe(1);
@@ -78,6 +79,19 @@ it('does not fund again or release an ambiguous funded payout', function () {
     $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/cancel',['notes'=>'Cancel this test'])->assertConflict();
     $review=$this->getJson('/api/admin/business-payouts/'.$this->payout->id)->json('data');
     $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/paid',['confirmed'=>true,'fingerprint'=>$review['fingerprint']])->assertConflict();
+});
+
+it('shows funding required without releasing funds and clears it only when Wise advances', function () {
+    $q=providerQuote(); $this->fundFails=true; providerSubmit($q)->assertStatus(502);
+    $this->wiseState='incoming_payment_waiting';
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','awaiting_funding');
+    expect(ProviderWiseTransfer::sole()->last_error)->toContain('complete its funding');
+    expect($this->ledger->balances($this->wallet)['awaiting_payout_minor'])->toBe(10000);
+    $this->wiseState='processing';
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','processing')->assertJsonPath('data.wise.last_error',null);
+    $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk();
+    $this->wiseState='incoming_payment_waiting'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','sent');
+    expect($this->wallet->entries()->where('type','payout')->count())->toBe(1);
 });
 
 it('recovers a create timeout with the same UUID and never replaces the submitted quote', function () {
