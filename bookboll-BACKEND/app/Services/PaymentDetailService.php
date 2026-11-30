@@ -57,6 +57,7 @@ final class PaymentDetailService
             || $related->pluck('subscription_id')->filter()->unique()->count() > 1) {
             $related = $this->report->authorizedQuery($actor)->where(fn ($q) => $q->whereIn('id', $related->modelKeys())
                 ->orWhereIn('booking_id', $related->pluck('booking_id')->filter()->unique())
+                ->orWhereIn('financial_context->wallet_booking_id', $related->pluck('booking_id')->filter()->unique())
                 ->orWhereIn('subscription_id', $related->pluck('subscription_id')->filter()->unique()))
                 ->with(['booking.venue','booking.listing','booking.user','subscription.program.venue','user','ownedAllocations','paymentRefund'])->get();
         }

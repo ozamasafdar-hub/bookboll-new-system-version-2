@@ -509,3 +509,41 @@ it('retains provider-requested refund fees in the payment breakdown and wallet',
     $this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()
         ->assertJsonPath('data.statement_summary.net_minor',-1300)->assertJsonPath('data.balances.balance_minor',-1300);
 });
+
+it('includes every retained fee when opening either booking in a refunded shared checkout', function () {
+    $b1=settlementBooking($this);$p1=settlementReceipt($b1);
+    $b2=settlementBooking($this);$p2=settlementReceipt($b2);
+    $p2->forceFill(['charge_id'=>$p1->charge_id])->saveQuietly();
+    $this->fees->record(settlementCharge([$p1,$p2],20000,600,'QAR'));
+    $r=settlementRefund($b1,$p1,'provider');
+    $r->update(['status'=>'succeeded','amount_minor'=>20000,'payment_ids'=>[$p1->id,$p2->id]]);
+    $p2->forceFill(['payment_refund_id'=>$r->id])->saveQuietly();
+    $this->ledger->refund($r,'succeeded');
+    foreach ([$p1,$p2] as $p) $p->forceFill(['status'=>'refunded'])->saveQuietly();
+    $this->actingAs($this->owner)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.refunded_amount',200)
+        ->assertJsonPath('data.payments.data.0.fee_amount',20)->assertJsonPath('data.payments.data.0.net_amount',-26);
+    foreach ([$p1,$p2] as $p) {
+        $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
+            ->assertJsonPath('data.provider_payment.amount',200)->assertJsonPath('data.provider_payment.fee_amount',20)
+            ->assertJsonPath('data.provider_payment.net_amount',-26)->assertJsonPath('data.provider_payment.booking_count',2);
+    }
+    $w=BusinessWallet::firstOrFail();
+    $this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()
+        ->assertJsonPath('data.statement_summary.net_minor',-2600)->assertJsonPath('data.balances.balance_minor',-2600);
+});
+
+it('attaches a retained deposit refund fee to the online payment rather than its arrival collection', function () {
+    $b=settlementBooking($this,['payment_method'=>'deposit_remaining_on_arrival']);
+    $p=settlementReceipt($b,10,'deposit');$this->fees->record(settlementCharge([$p],1000,100,'QAR'));
+    Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'paid','paid_at'=>now(),'date'=>now(),'payment_id'=>'QA-refunded-deposit-arrival','financial_context'=>$b->financial_context]));
+    $r=settlementRefund($b,$p,'provider');$r->update(['status'=>'succeeded']);$this->ledger->refund($r,'succeeded');
+    $p->forceFill(['status'=>'refunded'])->saveQuietly();
+    $this->actingAs($this->owner)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&method=online')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.fee_amount',10)
+        ->assertJsonPath('data.payments.data.0.processing_amount',0)->assertJsonPath('data.payments.data.0.net_amount',-10);
+    $this->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&method=cash')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.net_amount',90);
+    $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
+        ->assertJsonPath('data.provider_payment.net_amount',-10)->assertJsonCount(1,'data.provider_payments');
+});

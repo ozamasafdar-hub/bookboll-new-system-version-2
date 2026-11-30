@@ -24,6 +24,8 @@ final class ProviderPaymentView
         foreach ($charges as $charge) {
             $candidates = array_keys(array_filter($groups, fn ($group) => collect($group)->contains(fn ($r) =>
                 !empty($charge['booking_id']) && $r['booking_id'] === $charge['booking_id']
+                && ($charge['type'] !== 'retained_refund_fee' || $r['method'] === 'online')
+                && ($charge['type'] !== 'offline_fee' || $r['method'] !== 'online')
                 && $r['currency'] === $charge['currency'] && $r['payment_date'] === $charge['payment_date'])));
             $key = count($candidates) === 1 ? $candidates[0] : $charge['currency'].'|charge:'.$charge['id'];
             $groups[$key][] = $charge;
