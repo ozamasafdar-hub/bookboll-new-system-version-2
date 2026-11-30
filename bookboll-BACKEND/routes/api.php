@@ -573,6 +573,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('transfers/{id}/simulate',[$c,'simulateStatus']);
             Route::post('transfers/{id}/refresh',[$c,'refresh']);
             Route::get('transfers/{id}/wise-evidence',[$c,'wiseEvidence']);
+            Route::get('transfers/{id}/wise-reviews',[$c,'wiseReviews']);
             Route::post('transfers/{id}/wise-test',[$c,'wiseTest'])->middleware('throttle:12,1');
             Route::get('transfers/{id}/receipt',[$c,'receipt']);
         });

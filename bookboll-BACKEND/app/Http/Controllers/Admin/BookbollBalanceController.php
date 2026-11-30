@@ -167,10 +167,15 @@ class BookbollBalanceController extends Controller
     public function wiseTest(Request $r, int $id, WiseTreasuryGateway $wise)
     {
         $t=$this->transfer($r,$id);
-        $d=$r->validate(['confirmed'=>'accepted','action'=>'required|in:verify_profile,verify_profiles,processing,funds_converted,outgoing_payment_sent,bounced_back,funds_refunded']);
-        $result=$wise->sandboxTest($t,$d['action']);
-        AccountAdministration::audit($r,'treasury.wise_sandbox_test','treasury_transfer',$t->id,['action'=>$d['action'],'external_id'=>$t->external_id]);
+        $d=$r->validate(['confirmed'=>'accepted','action'=>'required|in:verify_profile,verify_review,processing,funds_converted,outgoing_payment_sent,bounced_back,funds_refunded','review_id'=>'required_if:action,verify_review|nullable|uuid']);
+        $result=$wise->sandboxTest($t,$d['action'],$d['review_id'] ?? null);
+        AccountAdministration::audit($r,'treasury.wise_sandbox_test','treasury_transfer',$t->id,['action'=>$d['action'],'review_id'=>$d['review_id'] ?? null,'external_id'=>$t->external_id]);
         return sendSuccess('Wise sandbox test requested',$result);
+    }
+
+    public function wiseReviews(Request $r, int $id, WiseTreasuryGateway $wise)
+    {
+        return sendSuccess('Wise sandbox review status',$wise->sandboxReviews($this->transfer($r,$id)));
     }
 
     public function receipt(Request $r, int $id, WiseTreasuryGateway $gateway)

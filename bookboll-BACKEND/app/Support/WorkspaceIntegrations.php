@@ -29,7 +29,8 @@ final class WorkspaceIntegrations
             || $uri->getScheme() !== 'https' || $uri->getHost() !== 'api.wise-sandbox.com'
             || ($uri->getPort() !== null && $uri->getPort() !== 443) || $uri->getUserInfo() || $uri->getQuery()
             || !hash_equals('Bearer '.$token,$request->getHeaderLine('Authorization'))) return false;
-        return in_array($uri->getPath(), ['/2026Q4/transfers',"/2026Q4/profiles/$profile/quotes", "/2026Q4/simulation/profiles/$profile/verifications", '/2026Q4/simulation/verify-profile'],true)
-            || (bool)preg_match('#^/2026Q4/profiles/'.$profile.'/transfers/[1-9][0-9]*/payments$#D',$uri->getPath());
+        return in_array($uri->getPath(), ['/2026Q4/transfers',"/2026Q4/profiles/$profile/quotes", "/2026Q4/simulation/profiles/$profile/verifications"],true)
+            || (bool)preg_match('#^/2026Q4/profiles/'.$profile.'/transfers/[1-9][0-9]*/payments$#D',$uri->getPath())
+            || (bool)preg_match('#^/2026Q4/simulation/profiles/'.$profile.'/kyc-reviews/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/verify$#D',$uri->getPath());
     }
 }

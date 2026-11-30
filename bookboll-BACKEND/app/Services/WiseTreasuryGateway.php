@@ -158,14 +158,28 @@ class WiseTreasuryGateway
                 'amount'=>$p['amount'] ?? null,'currency'=>$p['currency'] ?? null],$payments)];
     }
 
+    public function sandboxReviews(BookbollTreasuryTransfer $t): array
+    {
+        abort_unless(config('preview.workspace'),423,'Sandbox diagnostics are disabled outside preview.');
+        $this->status($t);
+        $reviews=$this->request('GET','profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/kyc-reviews');
+        abort_unless(array_is_list($reviews),502,'Wise returned unreadable review evidence.');
+        return array_map(fn($r)=>['id'=>$r['id'] ?? null,'status'=>$r['status'] ?? null,
+            'requirements'=>collect($r['requirements'] ?? [])->flatten(1)->map(fn($q)=>['key'=>$q['key'] ?? null,'state'=>$q['state'] ?? null])->values()->all()],$reviews);
+    }
+
     /** Wise's documented external sandbox simulator, never a real verification or payout. */
-    public function sandboxTest(BookbollTreasuryTransfer $t, string $action): array
+    public function sandboxTest(BookbollTreasuryTransfer $t, string $action, ?string $reviewId = null): array
     {
         abort_unless(config('preview.workspace'),423,'Wise sandbox tests are disabled outside preview.');
         $before=$this->sandboxEvidence($t);
-        if (in_array($action,['verify_profile','verify_profiles'],true)) {
-            $path=$action === 'verify_profiles' ? 'simulation/verify-profile' : 'simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications';
-            $this->request('POST',$path,empty:true);
+        if ($action === 'verify_profile') {
+            $this->request('POST','simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications',empty:true);
+        } elseif ($action === 'verify_review') {
+            abort_unless(is_string($reviewId) && \Illuminate\Support\Str::isUuid($reviewId),422,'Choose a valid sandbox review.');
+            $review=collect($this->sandboxReviews($t))->firstWhere('id',$reviewId);
+            abort_unless($review && in_array($review['status'],['PROCESSING','PASSED_WITH_REQUIREMENTS'],true),409,'This review must belong to the configured sandbox business and have submitted information awaiting verification.');
+            $this->request('POST','simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/kyc-reviews/'.$reviewId.'/verify',['requestedAction'=>'APPROVE'],empty:true);
         } else {
             abort_unless(in_array($action,['processing','funds_converted','outgoing_payment_sent','bounced_back','funds_refunded'],true),422,'Unsupported sandbox state.');
             abort_unless(count($before['payments']) === 1 && ($before['payments'][0]['method'] ?? '') === 'BALANCE'
