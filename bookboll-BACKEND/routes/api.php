@@ -591,7 +591,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('business-payouts/{id}/cancel',[$controller,'cancel']);
             Route::get('business-payouts/{id}/receipt',[$controller,'receipt']);
             Route::get('business-payouts/{id}/wise',[$controller,'wise']);
-            Route::post('business-payouts/{id}/wise/{action}',[$controller,'wiseAction'])->whereIn('action',['quote','submit','refresh']);
+            Route::post('business-payouts/{id}/wise/{action}',[$controller,'wiseAction'])->whereIn('action',['quote','submit','refresh','evidence','sandbox-test']);
         });
         Route::post('payment-connections/{id}/connect', [ProviderStripeController::class, 'connect'])->middleware('capability:manage_payouts');
         Route::post('payment-connections/{id}/refresh', [ProviderStripeController::class, 'refresh'])->middleware('capability:manage_payouts');

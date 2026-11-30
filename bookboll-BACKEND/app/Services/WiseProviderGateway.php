@@ -114,4 +114,30 @@ class WiseProviderGateway extends WiseTreasuryGateway
         abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');
         return $pdf;
     }
+
+    /** External sandbox evidence only; never exposes the account or token. */
+    public function providerEvidence(ProviderWiseTransfer $t): array
+    {
+        $r = $this->providerStatus($t);
+        $payments = $this->request('GET', 'transfers/'.$t->external_id.'/payments');
+        abort_unless(array_is_list($payments), 502, 'Wise returned unreadable funding evidence.');
+        return ['status'=>$r['status'] ?? null, 'has_active_issues'=>(bool)($r['hasActiveIssues'] ?? false),
+            'source_amount'=>$r['sourceValue'], 'target_amount'=>$r['targetValue'], 'currency'=>'AUD',
+            'wise_cash_minor'=>$this->cash(), 'payments'=>array_map(fn($p)=>[
+                'id'=>$p['id'] ?? null, 'method'=>$p['method'] ?? null, 'amount'=>$p['amount'] ?? null, 'currency'=>$p['currency'] ?? null,
+            ], $payments)];
+    }
+
+    /** Requests Wise's documented test transition, never writes a local paid state. */
+    public function providerSimulation(ProviderWiseTransfer $t, string $state): array
+    {
+        $this->guard($t);
+        abort_unless(in_array($state, ['processing','funds_converted','outgoing_payment_sent'], true), 422, 'Unsupported sandbox transition.');
+        $before = $this->providerEvidence($t);
+        abort_unless(count($before['payments']) === 1 && ($before['payments'][0]['method'] ?? '') === 'BALANCE'
+            && ($before['payments'][0]['currency'] ?? '') === 'AUD' && is_numeric($before['payments'][0]['amount'] ?? null)
+            && (int)round($before['payments'][0]['amount']*100) === $t->debit_minor, 409, 'Fund the existing sandbox transfer first; its AUD balance payment must match the approved payout.');
+        $this->request('GET', 'simulation/transfers/'.$t->external_id.'/'.$state, empty:true);
+        return ['requested'=>$state, 'before'=>$before, 'message'=>'Wise processes sandbox transitions asynchronously. Refresh after at least five seconds. This does not confirm a real bank transfer.'];
+    }
 }

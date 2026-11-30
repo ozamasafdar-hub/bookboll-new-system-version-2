@@ -23,7 +23,7 @@ beforeEach(function () {
     $this->bank=['country'=>'AU','holder'=>'QA Wise Provider','bank_name'=>'QA bank','account'=>'12345678','routing'=>'062000'];
     $this->payout=$this->wallet->payouts()->create(['cycle'=>now()->subMonth()->format('Y-m'), 'amount_minor'=>10000,'bank_snapshot'=>$this->bank,'sandbox_only'=>true]);
     $this->wiseState='processing'; $this->fundFails=false; $this->createFails=false; $this->recipientChanged=false; $this->cash=1000000;
-    $this->wrongEvidence=false; $this->badQuote=false;
+    $this->wrongEvidence=false; $this->badQuote=false; $this->fundingEvidence=[];
     Http::preventStrayRequests();
     Http::fake(function ($r) {
         $path=parse_url($r->url(),PHP_URL_PATH);
@@ -38,6 +38,8 @@ beforeEach(function () {
         if ($path==='/2026Q4/profiles/1/transfers/123/payments') return Http::response($this->fundFails?['errors'=>[]]:['status'=>'COMPLETED'],$this->fundFails?403:200);
         if ($path==='/2026Q4/transfers/123') return Http::response(['id'=>123,'targetAccount'=>$this->wrongEvidence?99:3,'sourceCurrency'=>'AUD','targetCurrency'=>'AUD','sourceValue'=>100,'targetValue'=>98,'status'=>$this->wiseState]);
         if ($path==='/2026Q4/transfers/123/receipt.pdf') return Http::response('%PDF-1.7 sandbox receipt',200,['Content-Type'=>'application/pdf']);
+        if ($path==='/2026Q4/transfers/123/payments') return Http::response($this->fundingEvidence);
+        if ($path==='/2026Q4/simulation/transfers/123/processing') return Http::response('',200);
         throw new RuntimeException('Unexpected Wise request: '.$r->method().' '.$path);
     });
 });
@@ -45,6 +47,22 @@ beforeEach(function () {
 function providerQuote() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/quote')->assertOk()->json('data.wise'); }
 function providerSubmit($q) { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/submit',['confirmed'=>true,'fingerprint'=>$q['fingerprint']]); }
 function providerRefresh() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/refresh'); }
+
+it('allows only a funded QA transfer to request an external sandbox transition without marking it paid', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk();
+    $url='/api/admin/business-payouts/'.$this->payout->id.'/wise/sandbox-test';
+    $body=['confirmed'=>true,'state'=>'processing'];
+    $this->postJson($url,$body)->assertConflict();
+    $this->fundingEvidence=[['id'=>42,'method'=>'BALANCE','amount'=>99,'currency'=>'AUD']];
+    $this->postJson($url,$body)->assertConflict();
+    $this->fundingEvidence[0]['amount']=100;
+    $this->postJson($url,['state'=>'processing'])->assertUnprocessable();
+    $this->postJson($url,['confirmed'=>true,'state'=>'arbitrary'])->assertUnprocessable();
+    $this->postJson($url,$body)->assertOk()->assertJsonPath('data.before.payments.0.id',42);
+    expect($this->payout->fresh()->status)->toBe('pending')->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
+    $this->actingAs($this->owner); $this->postJson($url,$body)->assertForbidden();
+    $this->actingAs($this->admin); config(['preview.workspace'=>false]); $this->postJson($url,$body)->assertStatus(423);
+});
 
 it('quotes the saved provider bank and shows fee within the wallet debit', function () {
     $q=providerQuote();

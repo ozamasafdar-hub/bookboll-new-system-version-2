@@ -258,6 +258,16 @@ class BusinessWalletController extends Controller
             $d = $r->validate(['confirmed'=>'accepted', 'fingerprint'=>'required|string|size:64']);
             $t = $service->submit($p, $d['fingerprint']);
         } elseif ($action === 'refresh') $t = $service->refresh($p->wiseTransfer()->firstOrFail());
+        elseif (in_array($action, ['evidence','sandbox-test'], true)) {
+            $t = $p->wiseTransfer()->firstOrFail();
+            $gateway = app(\App\Services\WiseProviderGateway::class);
+            if ($action === 'evidence') return sendSuccess('Wise sandbox evidence', $gateway->providerEvidence($t));
+            $d = $r->validate(['confirmed'=>'accepted', 'state'=>'required|in:processing,funds_converted,outgoing_payment_sent']);
+            $result = $gateway->providerSimulation($t, $d['state']);
+            AccountAdministration::audit($r, 'business.wise_sandbox_test', 'business', $p->wallet->business_id,
+                ['payout_id'=>$p->id, 'transfer_id'=>$t->external_id, 'requested_state'=>$d['state']]);
+            return sendSuccess('Wise sandbox test requested', $result);
+        }
         else abort(404);
         AccountAdministration::audit($r, 'business.wise_sandbox_'.$action, 'business', $p->wallet->business_id,
             ['payout_id'=>$p->id, 'transfer_id'=>$t->external_id, 'status'=>$t->status]);
