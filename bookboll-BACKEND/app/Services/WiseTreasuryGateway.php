@@ -27,9 +27,10 @@ class WiseTreasuryGateway
         } catch (ConnectionException $e) {
             abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
         }
-        abort_unless($r->successful(), 502, in_array($r->status(),[401,403],true)
+        $codes=collect($r->json('errors',[]))->pluck('code')->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z._-]{1,80}$/D',$c))->unique()->take(3)->implode(', ');
+        abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)
             ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
-            : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.');
+            : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
         if ($pdf) return $r->body();
         if ($empty && trim($r->body()) === '') return [];
         abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
@@ -162,8 +163,9 @@ class WiseTreasuryGateway
     {
         abort_unless(config('preview.workspace'),423,'Wise sandbox tests are disabled outside preview.');
         $before=$this->sandboxEvidence($t);
-        if ($action === 'verify_profile') {
-            $this->request('POST','simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications',empty:true);
+        if (in_array($action,['verify_profile','verify_profiles'],true)) {
+            $path=$action === 'verify_profiles' ? 'simulation/verify-profile' : 'simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications';
+            $this->request('POST',$path,empty:true);
         } else {
             abort_unless(in_array($action,['processing','funds_converted','outgoing_payment_sent','bounced_back','funds_refunded'],true),422,'Unsupported sandbox state.');
             abort_unless(count($before['payments']) === 1 && ($before['payments'][0]['method'] ?? '') === 'BALANCE'

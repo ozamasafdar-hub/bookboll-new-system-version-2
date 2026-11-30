@@ -174,6 +174,7 @@ class BookbollTreasury
         abort_unless($t->account->mode === 'wise_sandbox',409,'Simulation statuses are changed using the test controls.');
         $r = $this->wise->status($t);
         $state = ['outgoing_payment_sent'=>'sent','bounced_back'=>'bounced_back','funds_refunded'=>'needs_review','cancelled'=>'needs_review'][$r['status'] ?? ''] ?? null;
+        if (($r['hasActiveIssues'] ?? false) && in_array($t->status,['processing','needs_review'],true)) $state='needs_review';
         // A returned transfer needs actual statement evidence, never a guessed full return.
         return $state ? $this->transition($t,$state) : $t;
     }

@@ -127,6 +127,7 @@ class BookbollBalanceController extends Controller
     {
         return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
             'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
+            'wise_url'=>$t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
             'has_receipt'=>$t->status === 'sent', 'real_transfers_enabled'=>false];
     }
 
@@ -166,7 +167,7 @@ class BookbollBalanceController extends Controller
     public function wiseTest(Request $r, int $id, WiseTreasuryGateway $wise)
     {
         $t=$this->transfer($r,$id);
-        $d=$r->validate(['confirmed'=>'accepted','action'=>'required|in:verify_profile,processing,funds_converted,outgoing_payment_sent,bounced_back,funds_refunded']);
+        $d=$r->validate(['confirmed'=>'accepted','action'=>'required|in:verify_profile,verify_profiles,processing,funds_converted,outgoing_payment_sent,bounced_back,funds_refunded']);
         $result=$wise->sandboxTest($t,$d['action']);
         AccountAdministration::audit($r,'treasury.wise_sandbox_test','treasury_transfer',$t->id,['action'=>$d['action'],'external_id'=>$t->external_id]);
         return sendSuccess('Wise sandbox test requested',$result);

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Landmark, ArrowUpRight, ArrowDownLeft, RefreshCw, LockKeyhole, FlaskConical, X, Download, Search, ChevronRight, Clock3, CircleCheck, Info } from 'lucide-vue-next'
+import { Landmark, ArrowUpRight, ArrowDownLeft, RefreshCw, LockKeyhole, FlaskConical, X, Download, Search, ChevronRight, Clock3, CircleCheck, Info, ExternalLink } from 'lucide-vue-next'
 import { apiFetch, apiBaseUrl, getAdminToken } from '../lib/api.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 import RecordLinks from '../components/RecordLinks.vue'
@@ -93,6 +93,8 @@ onUnmounted(()=>clearInterval(timer))
  <template v-if="transfer.transfer.status==='quoted'"><p class="treasury-explanation">Quote expires {{date(transfer.transfer.expires_at)}}. The reviewed destination is saved with this transfer.</p><label class="treasury-check"><input type="checkbox" v-model="confirmed"/> I have checked the destination, amount and fee. This is a test transfer.</label></template>
  <ol v-else class="treasury-history"><li v-for="(event,i) in transfer.transfer.history" :key="i"><CircleCheck :size="14"/><span>{{status(event,transferSimulation)}}</span><time>{{date(event.at)}}</time></li></ol>
  <p v-if="transfer.transfer.status==='sent'" class="treasury-explanation">“Sent” does not confirm receipt by the destination bank. {{transferSimulation?'The test receipt is not proof of payment.':'Verify receipt separately against the bank statement.'}}</p>
+ <p v-if="transfer.transfer.status==='needs_review'" role="status" class="treasury-explanation">This transfer needs attention in Wise. Funds stay reserved until the transfer or return is reconciled.</p>
+ <a v-if="transfer.wise_url" :href="transfer.wise_url" target="_blank" rel="noopener noreferrer" class="btn">Open transfer in Wise <ExternalLink :size="14"/></a>
  <div v-if="transferSimulation&&['processing','sent','bounced_back'].includes(transfer.transfer.status)" class="treasury-test-controls"><strong>Test an outcome</strong><div v-if="transfer.transfer.status==='processing'"><button class="btn" :disabled="busy" @click="simulateStatus('sent')">Simulate sent</button><button class="btn" :disabled="busy" @click="simulateStatus('failed')">Simulate failed</button></div><button v-if="transfer.transfer.status==='sent'" class="btn" :disabled="busy" @click="simulateStatus('bounced_back')">Simulate bank return</button><div v-if="transfer.transfer.status==='bounced_back'"><label>Amount returned to Wise (AUD)<input v-model="returnAmount" inputmode="decimal"/></label><button class="btn" :disabled="busy" @click="simulateStatus('refunded')">Record simulated return</button></div></div>
  <p v-if="error" role="alert" class="treasury-error">{{error}}</p></div><footer class="modal-footer"><button class="btn" :disabled="busy" @click="close">Close</button><button v-if="!transferSimulation&&transfer.transfer.external_id" class="btn" @click="refreshTransfer" :disabled="busy">Refresh Wise status</button><button v-if="transfer.has_receipt" class="btn" @click="receipt" :disabled="busy"><Download :size="15"/> {{transferSimulation?'Test receipt':'Wise receipt'}}</button><button v-if="transfer.transfer.status==='quoted'" class="btn btn-primary" :disabled="!confirmed||busy" @click="submit">Confirm test transfer</button></footer></section></div>
 </div></template>
