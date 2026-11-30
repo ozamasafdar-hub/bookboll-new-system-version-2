@@ -27,7 +27,10 @@ class WiseTreasuryGateway
         } catch (ConnectionException $e) {
             abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
         }
-        $codes=collect($r->json('errors',[]))->pluck('code')->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z0-9._-]{1,80}$/Di',$c))->unique()->take(3)->implode(', ');
+        $codes=collect($r->json('errors',[]))->pluck('code')->push($r->json('errorCode'),$r->json('error'))
+            ->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z0-9._-]{1,80}$/Di',$c))->unique()->take(3)->implode(', ');
+        $sca = $r->status() === 403 && strtoupper((string)$r->header('x-2fa-approval-result')) === 'REJECTED';
+        abort_if($sca, 502, 'Wise requires Strong Customer Authentication for this API action. The sandbox token cannot fund unattended payments until the Wise account/API authentication setup supports it. No additional transfer was created.');
         abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)
             ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
             : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
@@ -35,6 +38,25 @@ class WiseTreasuryGateway
         if ($empty && trim($r->body()) === '') return [];
         abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
         return $r->json();
+    }
+
+    /** Read-only, masked setup diagnosis; no identity documents or authentication tokens leave the server. */
+    public function sandboxAccountStatus(): array
+    {
+        abort_unless(config('preview.workspace'), 423, 'Sandbox diagnostics are available only in preview.');
+        $id = (int)config('bookboll_balance.sandbox_profile_id');
+        $p = $this->request('GET', 'profiles/'.$id, setup:true);
+        abort_unless((int)($p['id'] ?? 0) === $id, 409, 'Wise returned a different profile.');
+        $result = ['profile_id'=>$id, 'profile_type'=>$p['type'] ?? null, 'profile_state'=>$p['currentState'] ?? null,
+            'country'=>data_get($p,'address.countryIso2Code') ?? data_get($p,'details.address.country'), 'real_transfers_enabled'=>false];
+        try {
+            $reviews = $this->request('GET', 'profiles/'.$id.'/kyc-reviews', setup:true);
+            $result['reviews'] = collect($reviews)->map(fn($r)=>['id'=>$r['id'] ?? null, 'status'=>$r['status'] ?? null,
+                'requirements'=>collect($r['requirements'] ?? [])->flatten(1)->map(fn($v)=>['key'=>$v['key'] ?? null,'state'=>$v['state'] ?? null])->values()->all()])->values()->all();
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $result['review_access_error'] = $e->getMessage();
+        }
+        return $result;
     }
 
     /** Read-only setup evidence; never expose the token, full bank number or contact details. */

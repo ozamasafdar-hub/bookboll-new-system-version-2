@@ -566,6 +566,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('simulation',[$c,'simulate']);
             Route::post('sandbox',[$c,'sandbox']);
             Route::get('sandbox-recipients',[$c,'sandboxRecipients']);
+            Route::get('sandbox-account-status',[$c,'sandboxAccountStatus']);
             Route::post('quotes',[$c,'quote']);
             Route::post('send-live',[$c,'sendLive']);
             Route::get('transfers/{id}',[$c,'show']);

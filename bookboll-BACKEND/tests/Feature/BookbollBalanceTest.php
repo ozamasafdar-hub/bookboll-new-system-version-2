@@ -33,6 +33,18 @@ function treasuryTransfer(int $amount=10000): BookbollTreasuryTransfer {
 }
 function submitTreasury($t) { $s=app(BookbollTreasury::class); return $s->submit($t,$s->fingerprint($t)); }
 
+it('separates sandbox verification status from SCA access without exposing identity or approval tokens', function () {
+    config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1]);
+    Http::fake([
+        '*/profiles/1'=>Http::response(['id'=>1,'type'=>'BUSINESS','currentState'=>'VISIBLE','email'=>'private@example.test','address'=>['countryIso2Code'=>'GB','addressFirstLine'=>'Private street']]),
+        '*/profiles/1/kyc-reviews'=>Http::response([],403,['x-2fa-approval-result'=>'REJECTED','x-2fa-approval'=>'private-approval-token']),
+    ]);
+    $r=$this->getJson('/api/admin/bookboll-balance/sandbox-account-status')->assertOk()->assertJsonPath('data.country','GB')->assertJsonPath('data.real_transfers_enabled',false);
+    expect($r->json('data.review_access_error'))->toContain('Strong Customer Authentication');
+    foreach(['private@example.test','Private street','private-approval-token','sandbox-secret'] as $secret) expect($r->getContent())->not->toContain($secret);
+    config(['preview.workspace'=>false]); $this->getJson('/api/admin/bookboll-balance/sandbox-account-status')->assertStatus(423);
+});
+
 it('allows only the configured Wise sandbox write paths through the workspace outbound guard', function () {
     config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1]);
     $check=fn($url,$method='POST',$auth='Bearer sandbox-secret')=>\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request($method,$url,['Authorization'=>$auth]));

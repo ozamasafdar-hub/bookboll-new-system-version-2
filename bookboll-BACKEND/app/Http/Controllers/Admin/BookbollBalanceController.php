@@ -45,6 +45,12 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Sandbox recipient setup', $wise->sandboxRecipients(isset($d['seek']) ? (int)$d['seek'] : null));
     }
 
+    public function sandboxAccountStatus(Request $r, WiseTreasuryGateway $wise)
+    {
+        $this->authorizeActor($r);
+        return sendSuccess('Wise sandbox account status', $wise->sandboxAccountStatus());
+    }
+
     public function earnings(Request $r, BookbollEarnings $service)
     {
         $this->authorizeActor($r); $d = $this->filters($r);
