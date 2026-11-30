@@ -50,7 +50,7 @@ async function selectAllFiltered() {
 }
 function bulkSaved(data) { bulkAction.value=''; clearSelection(); pushToast(data.partial ? 'Stopped. Refreshing payments to show any saved batches.' : `Payment changes saved · ${data.audit_ids.length} audit ${data.audit_ids.length === 1 ? 'record' : 'records'}` ,data.partial ? 'info' : 'success'); load(true) }
 const refundRequested = ref(false)
-function closeDetails(){selected.value=null;if(route.query.payment){const q={...route.query};delete q.payment;router.replace({query:q})}}
+function closeDetails(options={}){selected.value=null;if(route.query.payment&&!options.navigating){const q={...route.query};delete q.payment;router.replace({query:q})}}
 function openDetails(p, refund = false) { refundRequested.value = refund; selected.value = p }
 const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], category:[], channel:[], source:[], location_id:[], listing_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 const filters = reactive(defaults())
@@ -72,7 +72,7 @@ const lastPage = computed(() => Math.max(1, Math.ceil(total.value / perPage.valu
 const currencies = computed(() => (options.value.currencies || []).map(value => ({ value, label:value })))
 const sourceOptions = [{ value:'venue', label:'Venue bookings' }, { value:'event', label:'Events' }, { value:'subscription', label:'Memberships' }]
 let timer, requestId = 0
-const query = () => ({ ...queryFilters(filters), report_version:2, sort:sort.value, sort_dir:sortDir.value })
+const query = () => ({ ...queryFilters(filters), report_version:2, presentation:'payments', sort:sort.value, sort_dir:sortDir.value })
 async function load(refresh = false) {
   if (refresh === true) clearSelection()
   clearTimeout(timer)
@@ -115,7 +115,7 @@ function amounts(key) {
 const cards = computed(() => paymentCards(platform.value))
 const breakdown = computed(() => paymentBreakdown(platform.value))
 const canCollect = p => p.can_collect && can(CAP.ACCEPT_PAYMENTS) && p.recipient_kind === (platform.value ? 'bookboll' : 'provider')
-function viewBooking(p, collect = false) { selected.value = null; collectId.value = collect ? String(p.source_payment_id || p.id) : null; bookingId.value = String(p.booking_id) }
+function viewBooking(p, collect = false) { collectId.value = collect ? String(p.source_payment_id || p.id) : null; bookingId.value = String(p.booking_id) }
 async function exportRows() {
   if (!can(CAP.EXPORT_PAYMENTS) || (!platform.value && !requirePremium('exports'))) return
   exporting.value = true
@@ -124,7 +124,7 @@ async function exportRows() {
     let expected
     for (let n = 1; ; n++) {
       const response = await fetchPaymentsDashboard({ ...snapshot, page:n, records_per_page:250 })
-      if (!response.success || response.data?.report_version !== 2) throw new Error('The updated payment report is required to export allocations.')
+      if (!response.success || response.data?.report_version !== 2) throw new Error('The updated payment report is required to export records.')
       const data = response.data.payments
       if (expected !== undefined && expected !== data.total) throw new Error('Payments changed during export. Please try again.')
       expected = data.total
@@ -138,8 +138,9 @@ async function exportRows() {
     if (!collected.length) { pushToast('No matching payments to export.', 'info'); return }
     // Spreadsheet formulas must not execute when customer-supplied names are opened in Excel.
     const safe = value => /^[=+\-@\t\r]/.test(String(value ?? '')) ? "'" + value : value
-    const columns = [['id','Allocation record'],['source_payment_id','Original payment record'],['allocation_id','Saved internal allocation'],['checkout_reference','Checkout'],['checkout_payment_reference','Checkout payment'],['payment_id','Original allocation reference'],['booking_ref','Booking'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['recipient_label','Recipient'],['category','Allocation'],['channel','Booking channel'],['created_by_name','Booking created by'],['method','Method'],['currency','Currency'],['amount','Amount'],['status','Status'],['fee_rate','Recorded percentage %'],['fee_type','Fee rule'],['fee_source','Fee source'],['review_reason','Review note']]
-    downloadCSV(collected, columns.map(([key,label]) => ({ label, fn:r => safe(r[key]) })), 'payment_allocations')
+    const allocationColumns = [['id','Allocation record'],['source_payment_id','Original payment record'],['allocation_id','Saved internal allocation'],['checkout_reference','Checkout'],['checkout_payment_reference','Checkout payment'],['payment_id','Original allocation reference'],['booking_ref','Booking'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['recipient_label','Recipient'],['category','Allocation'],['channel','Booking channel'],['created_by_name','Booking created by'],['method','Method'],['currency','Currency'],['amount','Amount'],['status','Status'],['fee_rate','Recorded percentage %'],['fee_type','Fee rule'],['fee_source','Fee source'],['review_reason','Review note']]
+    const columns = platform.value ? allocationColumns : [['payment_id','Payment reference'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['title','Payment'],['method','Method'],['currency','Currency'],['amount','Customer payment'],['fee_amount','Bookboll fee'],['processing_amount','Confirmed gateway fee'],['processing_pending','Gateway fees awaiting confirmation'],['net_amount','Your net earnings'],['pending_amount','Your amount to collect'],['status','Status']]
+    downloadCSV(collected, columns.map(([key,label]) => ({ label, fn:r => safe(r[key]) })), platform.value ? 'payment_allocations' : 'your_payments')
   } catch (e) { pushToast(e.message, 'error') }
   finally { exporting.value = false }
 }
@@ -157,7 +158,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 <template>
   <div class="page payments-page">
     <header class="page-header">
-      <div><h1>Payments</h1><p>{{ platform ? 'Bookboll earnings, venue collections and provider sales.' : 'Your collections, outstanding balances and Bookboll fees.' }}</p></div>
+      <div><h1>Payments</h1><p>{{ platform ? 'Bookboll earnings, venue collections and provider sales.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
       <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button></div>
     </header>
 
@@ -172,10 +173,10 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     <p v-if="invalid" class="pay-notice pay-error" role="alert">{{ invalid }}</p>
     <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load">Try again</button></p>
     <p v-if="ready === false && !error" class="pay-notice">Payment records are available. Earnings totals will appear after the updated payment report is deployed; the existing totals do not reliably separate fees from provider money.</p>
-    <p v-if="ready && reviewCount && !loading && !error" class="pay-notice">{{ reviewCount.toLocaleString() }} matching payment records have unresolved recipient allocations. These amounts are excluded from sales and earnings totals until reviewed. <button class="pay-link" @click="filters.scope = 'review'">Review records</button></p>
-    <p v-if="ready && feeSplitCount && !loading && !error" class="pay-notice"><b>{{ feeSplitCount.toLocaleString() }} Bookboll records have a missing historical fee split.</b> Ownership is confirmed; paid amounts already count once in Bookboll received. The old records do not say how much was platform fee versus venue revenue. {{ feeSplitStatusText }}. Cancelled amounts do not count as received or pending. <button class="pay-link" @click="filters.scope = 'fee_split'">View missing splits</button></p>
+    <p v-if="ready && reviewCount && !loading && !error" class="pay-notice">{{ reviewCount.toLocaleString() }} payment records need a financial review. They are excluded from earnings until resolved. <button class="pay-link" @click="filters.scope = 'review'">Review records</button></p>
+    <p v-if="platform && ready && feeSplitCount && !loading && !error" class="pay-notice"><b>{{ feeSplitCount.toLocaleString() }} Bookboll records have a missing historical fee split.</b> Ownership is confirmed; paid amounts already count once in Bookboll received. The old records do not say how much was platform fee versus venue revenue. {{ feeSplitStatusText }}. Cancelled amounts do not count as received or pending. <button class="pay-link" @click="filters.scope = 'fee_split'">View missing splits</button></p>
 
-    <details class="pay-summary-disclosure"><summary>Payment totals &amp; breakdowns <ChevronRight :size="16"/></summary>
+    <details class="pay-summary-disclosure" :open="!platform"><summary>{{platform?'Payment totals & breakdowns':'Your earnings for this period'}} <ChevronRight :size="16"/></summary>
     <section class="pay-summary" :class="{ 'pay-summary-platform':platform }" aria-label="Payment totals" :aria-busy="loading">
       <article v-for="[key,title,description] in cards" :key="key" class="pay-stat"><h2>{{ title }}</h2><strong v-for="amount in amounts(key)" :key="amount">{{ amount }}</strong><p>{{ description }}</p></article>
     </section>
@@ -199,7 +200,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <div v-if="advanced" id="payment-filters" class="pay-advanced">
         <div class="pay-filter"><span>Status</span><MultiSelect v-model="filters.status" :options="statusOptions" placeholder="All statuses" /></div><div class="pay-filter"><span>Payment method</span><MultiSelect v-model="filters.method" :options="methodOptions" placeholder="All methods" /></div>
         <template v-if="ready">
-          <div class="pay-filter"><span>Allocation</span><MultiSelect v-model="filters.category" :options="paymentCategories" placeholder="All allocations" /></div>
+          <div v-if="platform" class="pay-filter"><span>Allocation</span><MultiSelect v-model="filters.category" :options="paymentCategories" placeholder="All allocations" /></div>
           <div class="pay-filter"><span>Booking channel</span><MultiSelect v-model="filters.channel" :options="channelOptions" placeholder="All channels" /></div>
           <div class="pay-filter"><span>Source</span><MultiSelect v-model="filters.source" :options="sourceOptions" placeholder="All sources" /></div>
           <div v-if="platform" class="pay-filter"><span>Business</span><MultiSelect v-model="filters.business_id" :options="options.businesses" placeholder="All businesses" /></div>
@@ -208,17 +209,17 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
         </template>
         <div class="pay-amount-range"><label>Minimum amount<input v-model="filters.amount_min" type="number" min="0" step="0.01" placeholder="No minimum" /></label><label>Maximum amount<input v-model="filters.amount_max" type="number" min="0" step="0.01" placeholder="No maximum" /></label></div>
       </div>
-      <div v-if="ready" class="pay-scopes" role="group" aria-label="Filter recipient"><button :class="{active:filters.scope === 'all'}" :aria-pressed="filters.scope === 'all'" @click="filters.scope = 'all'">All records</button><button :class="{active:filters.scope === (platform ? 'bookboll' : 'provider')}" :aria-pressed="filters.scope === (platform ? 'bookboll' : 'provider')" @click="filters.scope = platform ? 'bookboll' : 'provider'">{{ platform ? 'Bookboll’s share' : 'Your share' }}</button><button v-if="platform" :class="{active:filters.scope === 'fee_split'}" :aria-pressed="filters.scope === 'fee_split'" @click="filters.scope = 'fee_split'">Historical fee splits</button><button :class="{active:filters.scope === 'review'}" :aria-pressed="filters.scope === 'review'" @click="filters.scope = 'review'">Needs review</button></div>
+      <div v-if="ready" class="pay-scopes" role="group" aria-label="Filter recipient"><button :class="{active:filters.scope === 'all'}" :aria-pressed="filters.scope === 'all'" @click="filters.scope = 'all'">All records</button><button v-if="platform" :class="{active:filters.scope === (platform ? 'bookboll' : 'provider')}" :aria-pressed="filters.scope === (platform ? 'bookboll' : 'provider')" @click="filters.scope = platform ? 'bookboll' : 'provider'">{{ platform ? 'Bookboll’s share' : 'Your share' }}</button><button v-if="platform" :class="{active:filters.scope === 'fee_split'}" :aria-pressed="filters.scope === 'fee_split'" @click="filters.scope = 'fee_split'">Historical fee splits</button><button :class="{active:filters.scope === 'review'}" :aria-pressed="filters.scope === 'review'" @click="filters.scope = 'review'">Needs review</button></div>
       <div v-if="canBulk && selection.size" class="pay-bulk-bar"><div><b>{{ allFiltered ? 'All filtered transactions selected · ' + selection.size.toLocaleString() + ' allocations' : selection.size ? selection.size.toLocaleString() + ' allocations selected' : 'Select payments to make changes' }}</b><small>Superadmin only · selection stays across pages and clears when filters change.</small><button v-if="total && !allFiltered" class="pay-link pay-select-all" :disabled="loading || selectingAll || !!error || !!invalid" @click="selectAllFiltered">{{ selectingAll ? 'Selecting all matches…' : `Select all ${total.toLocaleString()} filtered transactions` }}</button></div><div class="pay-actions"><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='mark_paid'">Mark pending as paid</button><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='reassign'">Change allocation / recipient</button><button v-if="selection.size" class="pay-link" @click="clearSelection">Clear selection</button></div></div>
-      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer / booking</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">Amount <ArrowUpDown :size="13" /></button></th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
-          <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
+      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer / booking</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">{{platform?'Amount':'Customer payment'}} <ArrowUpDown :size="13" /></button></th><th v-if="!platform" class="pay-number">Your net earnings</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="!platform || canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
+          <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :provider="!platform" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
         </tbody></table></div>
       <footer class="pay-pagination"><label>Rows<select v-model.number="perPage" @change="goTo(1)"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><div><button class="btn" :disabled="loading || page <= 1" @click="goTo(page-1)">Previous</button><span>Page {{ page }} of {{ lastPage }}</span><button class="btn" :disabled="loading || page >= lastPage" @click="goTo(page+1)">Next</button></div></footer>
     </section>
 
     <PaymentBulkDialog v-if="bulkAction && canBulk" :rows="[...selection.values()]" :action="bulkAction" @close="bulkAction=''" @saved="bulkSaved" />
-    <PaymentDetails v-if="selected" :key="selected.id" :payment="selected" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
-    <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" @close="bookingId = null; collectId = null; load()" @view-booking="bookingId=String($event);collectId=null" @updated="load" />
+    <PaymentDetails v-if="selected && !bookingId" :key="selected.id" :payment="selected" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
+    <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" :return-label="selected?'Back to payment':''" @close="options=>{bookingId=null;collectId=null;if(options?.navigating)selected=null}" @view-booking="bookingId=String($event);collectId=null" @updated="load" />
   </div>
 </template>

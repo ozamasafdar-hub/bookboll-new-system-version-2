@@ -44,6 +44,7 @@ final class PaymentDetailService
         $related = $this->report->authorizedQuery($actor)->where(function ($q) use ($selected, $connectionAnchor) {
             $q->where('id', $selected->id);
             if ($selected->booking_id) $q->orWhere('booking_id', $selected->booking_id);
+            if ($selected->booking_id) $q->orWhere('financial_context->wallet_booking_id', $selected->booking_id);
             if ($selected->subscription_id) $q->orWhere('subscription_id', $selected->subscription_id);
             if ($connectionAnchor->charge_id) $q->orWhere('charge_id', $connectionAnchor->charge_id);
             if ($connectionAnchor->payment_intent_id) $q->orWhere('payment_intent_id', $connectionAnchor->payment_intent_id);
@@ -99,7 +100,14 @@ final class PaymentDetailService
         $shared = collect($groups)->first(fn ($g) => isset($g['bookings'])
             && collect($g['bookings'])->flatMap(fn ($b) => $b['allocations'])->contains(fn ($r) => (string)$r['id'] === (string)$current['id']));
         $current = $grouper->decorate($current);
+        $providerPayments = !AccessScope::isPlatform($actor) ? \App\Support\ProviderPaymentView::entries($allocations) : [];
+        $providerPayment = collect($providerPayments)->first(fn ($entry) => collect($entry['allocations'])->contains(fn ($r) =>
+            (string)$r['id'] === (string)$current['id'] || (int)($r['source_payment_id'] ?? $r['id']) === $id
+            || in_array($id, $r['source_receipt_ids'] ?? [])));
         return ['payment'=>$current, 'checkout_payment'=>$shared,
+            'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
+            'provider_payment'=>$providerPayment,
+            'provider_payments'=>array_values(array_filter($providerPayments, fn ($entry) => $entry['id'] !== ($providerPayment['id'] ?? null))),
             'bulk_history'=>\App\Support\PaymentBulkRules::allows($actor) ? \Illuminate\Support\Facades\DB::table('payment_bulk_action_items as item')
                 ->join('payment_bulk_actions as audit','audit.id','=','item.bulk_action_id')->where('item.payment_id',$id)
                 ->orderByDesc('audit.id')->get(['audit.id','audit.actor_name','audit.action','audit.reason','audit.created_at','item.row_id','item.before','item.after'])

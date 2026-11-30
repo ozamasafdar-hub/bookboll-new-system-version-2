@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /** Read-only statement projection. The underlying accounting ledger stays append-only. */
 class BusinessWalletStatement
 {
-    public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries)
+    public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries, ?array &$summary = null)
     {
         // A payment and its deductions are one wallet credit. Processing hold
         // transfers net to zero and must never look like extra payments/refunds.
@@ -40,7 +40,7 @@ class BusinessWalletStatement
         $running = DB::query()->fromSub($groups, 'grouped')->select('*')
             ->selectRaw('SUM(net_minor) OVER (ORDER BY first_id ROWS UNBOUNDED PRECEDING) AS balance_after_minor');
         $query = DB::query()->fromSub($running, 'statement');
-        if (!empty($filters['search']) || !empty($filters['booking_id']) || !empty($filters['channel'])) {
+        if (!empty($filters['search']) || !empty($filters['booking_id']) || !empty($filters['payment_id']) || !empty($filters['channel'])) {
             $matches = (clone $matchingEntries)->reorder()->select('business_wallet_entries.id');
             if (!empty($filters['channel'])) $matches->where('channel', $filters['channel']);
             $keys = DB::query()->fromSub(clone $base, 'matching')->whereIn('id', $matches->toBase())->select('statement_key');
@@ -60,6 +60,11 @@ class BusinessWalletStatement
                 else $q->where('kind','!=','payment')->orWhereNotIn('payment_id',$heldPayments);
             });
         }
+        $totals = DB::query()->fromSub(clone $query, 'filtered')->selectRaw('COUNT(*) AS count,
+            COALESCE(SUM(CASE WHEN net_minor > 0 THEN net_minor ELSE 0 END),0) AS money_in_minor,
+            COALESCE(SUM(CASE WHEN net_minor < 0 THEN -net_minor ELSE 0 END),0) AS money_out_minor,
+            COALESCE(SUM(net_minor),0) AS net_minor')->first();
+        $summary = array_map('intval', (array)$totals);
         $page = $query->orderByDesc('first_id')->paginate(25);
         $rows = BusinessWalletEntry::where('wallet_id',$wallet->id)->whereIn('id',$page->getCollection()->pluck('entry_id'))->with([
             'booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context',

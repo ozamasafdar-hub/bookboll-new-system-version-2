@@ -7,11 +7,10 @@ export const paymentCards = platform => platform ? [
   ['owned_venue_received','Own venues · revenue','Venue share after the internal platform fee'],
   ['owned_pending','Own bookings · to collect','Unpaid platform fee + venue share'],
 ] : [
-  ['provider_received','Your business received','Your recorded earnings after wallet fees and confirmed Stripe processing costs'],
-  ['provider_received_offline','Collected directly','Cash, card at venue, cheque and bank transfer; includes staff-added bookings'],
+  ['provider_received','Your net earnings','After Bookboll fees, refunds and confirmed processing costs. Follows the selected filters.'],
+  ['provider_received_online','Earned online','Your share of online payments after confirmed processing fees. Payout availability is in your wallet.'],
+  ['provider_received_offline','Collected directly','Cash, card at the venue and bank transfers received by your business.'],
   ['provider_pending','Still to collect','Unpaid amounts belonging to your business'],
-  ['platform_fees','Bookboll fees','Recorded fees retained by Bookboll'],
-  ['provider_processing_fees','Stripe processing costs','Actual costs on full online payments; Bookboll covers deposits'],
 ]
 
 export const paymentBreakdown = platform => platform ? [
@@ -21,7 +20,7 @@ export const paymentBreakdown = platform => platform ? [
   ['event_fees','Event host fees'], ['owned_online','Own venue share · online'], ['owned_onsite','Own venue share · on site'],
   ['owned_unallocated','Bookboll receipts · historical fee split missing'],
   ['processing_fees','Total Stripe processing costs'], ['provider_processing_fees','Stripe costs covered by providers'],
-] : [['provider_received_online','Online payments · your share'], ['provider_received_offline','Direct collections · your share'], ['provider_received_other','Other / unrecorded payment method']]
+] : [['provider_received_online','Online payments · your share'], ['provider_received_offline','Direct collections · your share'], ['provider_received_other','Wallet charges & other adjustments']]
 
 export const externalBusinessMetrics = [
   ['provider_total_sales','Total external-business sales','Paid + pending value, including staff-added bookings and Bookboll fees.'],

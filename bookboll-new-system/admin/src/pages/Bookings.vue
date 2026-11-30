@@ -107,6 +107,9 @@ const fbCities = computed(() => {
 
 // ── Search & filters ──────────────────────────────────────────────────────────
 const search          = ref('')
+const customerFilter = ref(/^\d+$/.test(String(route.query.customer_id||'')) ? String(route.query.customer_id) : '')
+watch(()=>route.query.customer_id,id=>{ resetFilters({keepCustomer:true});customerFilter.value=/^\d+$/.test(String(id||''))?String(id):''; viewingId.value=null })
+function clearCustomer(){customerFilter.value='';const q={...route.query};delete q.customer_id;delete q.customer;router.replace({query:q})}
 const showFilters     = ref(false)
 const filterStatus    = ref([])
 const filterPayment   = ref([])
@@ -210,6 +213,7 @@ function queryParams() {
     page: page.value,
     per_page: perPage.value,
     search: search.value.trim(),
+    customer_id: customerFilter.value || undefined,
     status: filterStatus.value,
     payment_status: filterPayment.value,
     payment_method: filterMethod.value,
@@ -328,7 +332,8 @@ const activeFilterCount = computed(() => {
   return n
 })
 
-function resetFilters() {
+function resetFilters(options={}) {
+  if(customerFilter.value && !options.keepCustomer) clearCustomer()
   filterStatus.value = []; filterPayment.value = []; filterKind.value = []; filterChannel.value = []
   filterMethod.value = []; filterCurrency.value = []
   filterListing.value = []; filterVenue.value = []
@@ -370,7 +375,7 @@ function goPage(p) {
 // so typing does not fire a request per keystroke.
 let searchTimer = null
 watch([
-  search,filterPurpose,filterBusiness,dateBasis,
+  search,customerFilter,filterPurpose,filterBusiness,dateBasis,
   filterStatus, filterPayment, filterKind, filterChannel, filterMethod, filterCurrency,
   filterListing, filterVenue, filterCountry, filterCity,
   filterDateFrom, filterDateTo, filterCreatedFrom, filterCreatedTo,
@@ -507,6 +512,7 @@ async function exportCSV(useFilters) {
       </div>
     </div>
 
+    <p v-if="customerFilter" class="bk-customer-filter">Bookings for {{route.query.customer || 'this customer'}} <button class="btn btn-sm" @click="clearCustomer">Show all customers</button></p>
     <section class="bk-period" aria-label="Booking report filters">
       <label>Period<select v-model="period" aria-label="Booking period" @change="setPeriod"><option v-for="[value,label] in periods" :key="value" :value="value">{{ label }}</option></select></label>
       <label>Date basis<select v-model="dateBasis" aria-label="Booking date basis"><option value="booking">Reservation date</option><option value="created">Date booked</option></select></label>
@@ -943,4 +949,5 @@ async function exportCSV(useFilters) {
 .bk-table{table-layout:auto;min-width:780px}.bk-table th,.bk-table td{padding:16px 18px}.bk-table .bk-listing{margin-top:0;max-width:250px}.bk-customer-name{font-size:13px;margin-top:8px;font-weight:550}.bk-view-details,.bk-edit-link{border:0;background:none;color:var(--primary);font-size:12px;cursor:pointer;padding:5px 0;white-space:nowrap}.bk-view-details{font-weight:600}.bk-edit-link{display:block;color:var(--text-muted);margin-top:6px}.bk-table .bk-ref{text-decoration:none;font-size:12px}.bk-statement-row:hover{background:var(--bg)}.bk-records .table-wrap table{min-width:780px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 @media(max-width:700px){.bk-records .table-wrap table{display:block;min-width:0}.bk-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bk-table tbody{display:block}.bk-table tr.bk-statement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'booking amount' 'listing status' 'date details';gap:14px;padding:18px 14px;border-bottom:1px solid var(--border)}.bk-table .bk-statement-row td{padding:0;border:0;min-width:0}.bs-booking{grid-area:booking}.bs-amount{grid-area:amount;text-align:right}.bs-listing{grid-area:listing}.bs-status{grid-area:status;text-align:right}.bs-date{grid-area:date}.bs-details{grid-area:details;text-align:right}.bk-table .bs-details .bk-edit-link{margin-left:auto}.bk-table .bk-listing{font-size:11px}}
 .bs-more{font-size:11px;margin-top:8px}.bs-more summary{display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--text-muted);list-style:none}.bs-more summary::-webkit-details-marker{display:none}.bs-more>div{display:flex;flex-direction:column;gap:7px;margin-top:10px}.bs-more button{border:0;padding:0;background:none;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.bs-more button:last-child{color:var(--danger-ink)}
+.bk-customer-filter{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--primary-soft);font-size:13px}.bk-customer-filter button{border:0;background:none;color:var(--primary);cursor:pointer;text-decoration:underline}
 </style>

@@ -11,14 +11,14 @@ const mayBook=computed(()=>[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALEN
 const mayPay=computed(()=>can(CAP.ACCEPT_PAYMENTS))
 const mayWallet=computed(()=>[CAP.VIEW_WALLET,CAP.MANAGE_PAYOUTS].some(can))
 let request=0
-watch(()=>[props.bookingId,mayWallet.value],async()=>{
+watch(()=>[props.bookingId,mayWallet.value,props.current,props.hideWallet],async()=>{
  const version=++request;wallet.value=null
  if(!props.bookingId||!mayWallet.value||props.current==='wallet'||props.hideWallet)return
  try{const result=await apiFetch('/admin/business-wallets/for-booking/'+props.bookingId);if(version===request&&result.success)wallet.value=result.data.wallet}catch{}
 },{immediate:true})
 const paymentTo=computed(()=>({path:'/payments',query:props.paymentId?{payment:String(props.paymentId)}:{booking:String(props.bookingId),ref:props.bookingRef||undefined}}))
 let earningsRequest=0
-watch(()=>[props.paymentId,isSuperAdmin.value,isProviderScoped.value],async()=>{
+watch(()=>[props.paymentId,isSuperAdmin.value,isProviderScoped.value,props.current],async()=>{
  const version=++earningsRequest;earnings.value=false
  if(!props.paymentId||!isSuperAdmin.value||isProviderScoped.value||props.current==='treasury')return
  try{const r=await apiFetch('/admin/bookboll-balance/earnings/'+props.paymentId+'/link');if(version===earningsRequest&&r.success)earnings.value=r.data.available}catch{}

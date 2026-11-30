@@ -4383,7 +4383,7 @@ class BookingService
         $request->validate([
             'date_from'=>'nullable|date_format:Y-m-d', 'date_to'=>'nullable|date_format:Y-m-d'.($request->filled('date_from') ? '|after_or_equal:date_from' : ''),
             'created_from'=>'nullable|date_format:Y-m-d', 'created_to'=>'nullable|date_format:Y-m-d'.($request->filled('created_from') ? '|after_or_equal:created_from' : ''),
-            'date_basis'=>'nullable|in:booking,created', 'search'=>'nullable|string|max:200',
+            'date_basis'=>'nullable|in:booking,created', 'search'=>'nullable|string|max:200', 'customer_id'=>'nullable|integer|min:1',
         ]);
         $filters = $this->dashboardFilters($request);
         \Illuminate\Support\Facades\Validator::make($filters,[
@@ -4472,6 +4472,7 @@ class BookingService
 
         return [
             'search'         => trim((string) $request->input('search', '')),
+            'customer_id'    => $request->input('customer_id'),
             'status'         => $arr($request->input('status')),
             'payment_status' => $arr($request->input('payment_status')),
             'payment_method' => $arr($request->input('payment_method')),
@@ -4545,6 +4546,7 @@ class BookingService
 
     protected function applyDashboardFilters($query, array $f): void
     {
+        if (!empty($f['customer_id'])) $query->where('bookings.user_id', (int)$f['customer_id']);
         if ($f['search'] !== '') {
             $term = '%'.$f['search'].'%';
             $query->where(function ($q) use ($term, $f) {
@@ -4932,7 +4934,6 @@ class BookingService
             'payments'       => $payments,
             'audit_logs'     => $auditLogs,
             'existing_promo' => $existingPromo,
-            'other_pending'  => $this->mapDashboardOtherPending($booking),
             'wallets'        => $this->mapDashboardWallets($booking->listing),
             'online_payment_ready' => app(ProviderStripeService::class)->available($booking->venue),
         ]));
@@ -5421,75 +5422,6 @@ class BookingService
             })
             ->get()
             ->flatMap(fn(SpecialDay $sd) => $this->expandSpecialDayRow($sd))
-            ->values();
-    }
-
-    protected function mapDashboardOtherPending(Booking $current)
-    {
-        $currencyByVenue = [];
-
-        return Payment::query()
-            ->where('status', PaymentStatus::PENDING)
-            ->where('booking_id', '!=', $current->id)
-            ->whereHas('booking', fn($q) => $q->where('status', '!=', BookingStatus::CANCELLED))
-            ->with(['booking.venue.users', 'booking.listing'])
-            ->latest('id')
-            ->limit(80)
-            ->get()
-            // Resolved once per venue: eighty rows are usually a handful of venues,
-            // and bookingCurrency() loads the venue each time it is asked.
-            ->map(function (Payment $p) use (&$currencyByVenue) {
-                $b   = $p->booking;
-                $loc = $b?->venue;
-                $ownerId = $loc?->relationLoaded('users')
-                    ? ($loc->users->first()?->id ?? ($loc->created_by ?? null))
-                    : ($loc->created_by ?? null);
-                $date = $b?->date;
-                if ($date instanceof \Carbon\CarbonInterface) {
-                    $date = $date->format('Y-m-d');
-                }
-                $type = (string) $p->type;
-                if ($type === PaymentType::FULL) {
-                    $type = 'booking';
-                } elseif ($type === PaymentType::REMAINING) {
-                    $type = 'remaining';
-                }
-
-                /*
-                 * The currency this money is actually in: the payment's own, then
-                 * the booking's stamped one, then the venue's (override → its
-                 * country's). Sent empty when none resolves — the dashboard prints
-                 * the amount bare rather than labelling it a currency nobody
-                 * charged. This used to be hardcoded '', so every row inherited the
-                 * client's AED fallback and a Lahore booking read as dirhams.
-                 */
-                $currency = (string) ($p->currency ?: ($b?->currency ?: ''));
-                if ($currency === '' && $b && $b->venue_id) {
-                    $key = (string) $b->venue_id;
-                    if (! array_key_exists($key, $currencyByVenue)) {
-                        $currencyByVenue[$key] = $this->bookingCurrency($b);
-                    }
-                    $currency = $currencyByVenue[$key];
-                }
-
-                return [
-                    'id'            => (string) $p->id,
-                    'booking_id'    => $b ? (string) $b->id : null,
-                    // The human reference, so the row is labelled the way the
-                    // booking is everywhere else rather than by its row id.
-                    'reference'     => $b?->booking_id,
-                    'customer_id'   => $b && $b->user_id ? (string) $b->user_id : null,
-                    'amount'        => (float) $p->amount,
-                    'currency'      => $currency,
-                    'payment_type'  => $type,
-                    'booking_date'  => $date,
-                    'created_at'    => $b?->created_at?->toIso8601String() ?: $p->created_at?->toIso8601String(),
-                    'location_id'   => $b && $b->venue_id ? (string) $b->venue_id : null,
-                    'owner_user_id' => $ownerId ? (string) $ownerId : null,
-                    'venue'         => $loc?->name ?: '—',
-                    'listingName'   => $b?->listing?->name ?: '',
-                ];
-            })
             ->values();
     }
 

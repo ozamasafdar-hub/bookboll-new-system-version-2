@@ -64,3 +64,13 @@ test('fixed fee labels identify the website or marketplace without presenting a 
   assert.doesNotMatch(html,/10%/)
  }
 })
+
+
+test('provider statements show customer amount and net earnings with no separate platform allocation row', async () => {
+  const html=await render({provider:true,payment:{...group,row_kind:'provider_payment',provider_payment:true,title:'Online payment',source_payment_id:'10',amount:100,net_amount:87,fee_amount:10,processing_amount:3}})
+  assert.match(html,/100\.00/);assert.match(html,/87\.00/)
+  assert.match(html,/After fees &amp; refunds/);assert.doesNotMatch(html,/Bookboll platform/)
+  assert.equal((html.match(/<tr /g)||[]).length,1)
+  const refund=await render({provider:true,payment:{...group,row_kind:'provider_payment',provider_payment:true,net_amount:-3,status:'refunded'}})
+  assert.match(refund,/-.*3\.00/);assert.match(refund,/Refunded/)
+})

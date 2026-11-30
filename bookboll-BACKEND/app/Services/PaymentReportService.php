@@ -52,9 +52,11 @@ final class PaymentReportService
             'sort' => 'nullable|in:date,amount,status,method', 'sort_dir' => 'nullable|in:asc,desc',
             'scope' => 'nullable|in:all,bookboll,provider,review,fee_split',
             'group_by' => 'nullable|in:stripe,allocation',
+            'presentation' => 'nullable|in:payments',
         ]);
         $actor = $request->user();
         $platform = AccessScope::isPlatform($actor);
+        $providerView = !$platform && $request->input('presentation') === 'payments';
         $businessId = $platform ? null : AccessScope::businessId($actor);
         $query = $this->authorizedQuery($actor);
         $venueIds = AccessScope::allowedVenueIds($actor);
@@ -109,6 +111,8 @@ final class PaymentReportService
         $grouped = !$analyticsOnly && $request->input('group_by') === 'stripe';
         $groups = new PaymentReportGroups($rows);
         $matching = []; $selection = [];
+        $rowFilters = $request->query();
+        if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope'] as $field) unset($rowFilters[$field]);
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         foreach ($rows as &$row) {
             $row = $groups->decorate($row);
@@ -126,7 +130,8 @@ final class PaymentReportService
                 'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
             ];
             if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
-            if (!\App\Support\PaymentReportFilter::matches($row, $request->query())) continue;
+            if (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
+            if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
                 $selection[] = ['id'=>(string)$row['id'], 'booking_id'=>$row['booking_id'], 'subscription_id'=>$row['subscription_id'] ?? null];
                 continue;
@@ -141,7 +146,24 @@ final class PaymentReportService
         // Exact matching allocation IDs across every page, never hidden siblings.
         if ($selectionOnly) return sendSuccess('All filtered allocations selected', ['rows'=>$selection, 'allocation_count'=>count($selection)]);
         $entryCount = $matched;
-        if ($grouped) {
+        if ($providerView) {
+            $entries = \App\Support\ProviderPaymentView::entries($matching, $rows);
+            $entryCount = 0;
+            foreach ($entries as $entry) {
+                $filters = array_intersect_key($request->query(), array_flip(['amount_min','amount_max','status','method']));
+                if ($request->input('scope') === 'review' && !$entry['needs_review']) continue;
+                if (!\App\Support\PaymentReportFilter::matches($entry, $filters)) continue;
+                if ($request->filled('search') && !collect($entry['allocations'])->contains(fn ($r) =>
+                    \App\Support\PaymentReportFilter::matches($r, ['search'=>$request->input('search')]))) continue;
+                foreach ($entry['allocations'] as $allocation) {
+                    $totals->add($allocation);
+                    if ($analytics) $analytics->add($allocation);
+                    $matched++;
+                }
+                if (!$analyticsOnly) $pageRows->add($entry);
+                $entryCount++;
+            }
+        } elseif ($grouped) {
             $entries = $groups->entries($matching, $platform);
             $entryCount = count($entries);
             foreach ($entries as $entry) $pageRows->add($entry);
@@ -149,6 +171,7 @@ final class PaymentReportService
         $visible = $pageRows->rows();
         $documentRows = [];
         foreach ($visible as $entry) {
+            if (isset($entry['anchor'])) $documentRows[] = $entry['anchor'];
             if (!isset($entry['bookings'])) $documentRows[] = $entry;
             else foreach ($entry['bookings'] as $booking) foreach ($booking['allocations'] as $child) $documentRows[] = $child;
         }
@@ -173,6 +196,7 @@ final class PaymentReportService
         if ($platform) array_unshift($businessOptions, ['value' => 'bookboll', 'label' => 'Bookboll · own venues']);
         return sendSuccess('Payment allocations fetched', [
             'report_version' => 2, 'perspective' => $platform ? 'platform' : 'provider',
+            'presentation' => $providerView ? 'payments' : 'allocations',
             'can_bulk_edit' => \App\Support\PaymentBulkRules::allows($actor),
             'group_by' => $grouped ? 'stripe' : 'allocation',
             'payments' => ['data' => $visible, 'total' => $entryCount, 'allocation_total'=>$matched, 'current_page' => $page, 'per_page' => $perPage],

@@ -29,7 +29,7 @@ const sources = [{value:'venue',label:'Venue bookings'},{value:'subscription',la
 const filterCount = computed(() => ['status','method','channel','source','location_id','listing_id','business_id'].reduce((n,k) => n + filters[k].length,0))
 const metricOptions = computed(() => platform.value ? [
   ['bookboll_received','Bookboll received'],['platform_fees','Platform fees'],['processing_fees','Stripe processing costs'],['bookboll_processing_fees','Processing costs covered by Bookboll'],['bookboll_net_received','Bookboll after processing costs'],['owned_venue_received','Own venue revenue'],['total_sales','Total sales · GMV'],['provider_received','External businesses received'],['owned_pending','Own bookings to collect'],
-] : [['provider_received','Your business received'],['total_sales','Total sales · GMV'],['provider_pending','Still to collect'],['platform_fees','Bookboll fees'],['provider_processing_fees','Your Stripe processing costs']])
+] : [['provider_received','Your net earnings'],['total_sales','Total sales · GMV'],['provider_pending','Still to collect'],['platform_fees','Bookboll fees'],['provider_processing_fees','Your Stripe processing costs']])
 const receivedKey = computed(() => platform.value ? 'bookboll_received' : 'provider_received')
 const pendingKey = computed(() => platform.value ? 'owned_pending' : 'provider_pending')
 const trendTitle = computed(() => metricOptions.value.find(([key]) => key === trendMetric.value)?.[1] || '')
@@ -46,7 +46,7 @@ async function load(refresh = false) {
   const request = ++requestId
   if (invalid.value) { loading.value=false; return }
   loading.value=true; error.value=''
-  const result = await apiFetch('/admin/payments/analytics', {query:{...queryFilters(filters), ...(refresh === true ? {refresh:1} : {})}})
+  const result = await apiFetch('/admin/payments/analytics', {query:{...queryFilters(filters),presentation:'payments', ...(refresh === true ? {refresh:1} : {})}})
   if (request !== requestId) return
   loading.value=false
   if (!result.success || !result.data?.analytics) { error.value=result.message || 'Could not load payment analytics.'; return }
@@ -98,7 +98,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
         <div class="pay-breakdown">
           <details class="pay-panel pay-collapsible"><summary class="pay-panel-heading"><h2>{{ platform ? 'Where Bookboll’s money came from' : 'Where your money came from' }}</h2><span>Paid only <ChevronRight :size="16" /></span></summary><dl><div v-for="[key,title] in breakdown" :key="key"><dt>{{ title }}</dt><dd><span v-for="text in amounts(key)" :key="text">{{ text }}</span></dd></div></dl><p v-if="platform">Own-venue revenue is after the platform fee, before rent, landlord revenue share and other operating costs.</p></details>
           <details v-if="platform" class="pay-panel pay-collapsible"><summary class="pay-panel-heading"><h2>External businesses</h2><ChevronRight :size="16" /></summary><ExternalBusinessTotals :amounts="amounts" /></details>
-          <section v-else class="pay-panel"><h3>Sales &amp; staff bookings</h3><dl><div><dt>Total sales · paid + pending</dt><dd><span v-for="text in amounts('total_sales')" :key="text">{{ text }}</span></dd></div><div><dt>Collected from staff-added bookings<small>Included in your business received · no Bookboll fee</small></dt><dd><span v-for="text in amounts('provider_manual')" :key="text">{{ text }}</span></dd></div></dl></section>
+          <section v-else class="pay-panel"><h3>Sales &amp; staff bookings</h3><dl><div><dt>Total sales · paid + pending</dt><dd><span v-for="text in amounts('total_sales')" :key="text">{{ text }}</span></dd></div><div><dt>Collected from staff-added bookings<small>Before any staff-booking fees charged to your wallet</small></dt><dd><span v-for="text in amounts('provider_manual')" :key="text">{{ text }}</span></dd></div></dl></section>
         </div>
         <section class="pay-panel pa-table-panel"><h3>Venue performance</h3><p>{{ chartCurrency }} · Sorted by total sales. Pending external-business payments are managed by each business.</p><div class="pay-table-wrap"><table class="pay-table"><thead><tr><th>Venue</th><th>Total sales</th><th>{{ platform ? 'Bookboll received' : 'Your business received' }}</th><th>{{ platform ? 'Platform fees' : 'Bookboll fees' }}</th><th v-if="platform">Own venue revenue</th><th>{{ platform ? 'Own bookings to collect' : 'Still to collect' }}</th><th v-if="platform">External businesses received</th></tr></thead><tbody><tr v-for="row in venues" :key="row.key"><td>{{ row.label }}</td><td>{{ amount(row,'total_sales') }}</td><td>{{ amount(row,receivedKey) }}</td><td>{{ amount(row,'platform_fees') }}</td><td v-if="platform">{{ amount(row,'owned_venue_received') }}</td><td>{{ amount(row,pendingKey) }}</td><td v-if="platform">{{ amount(row,'provider_received') }}</td></tr></tbody></table></div></section>
       </template>

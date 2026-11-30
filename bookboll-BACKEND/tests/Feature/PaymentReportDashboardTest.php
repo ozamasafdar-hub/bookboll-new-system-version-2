@@ -639,3 +639,15 @@ it('links exact booking payments without collecting cancelled bookings or exposi
     $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2&booking_id='.$other->id)
         ->assertOk()->assertJsonPath('data.payments.total',0);
 });
+
+
+it('opens an exact customer booking history within the actors existing access scope', function () {
+    $one=User::factory()->create(['name'=>'Same Name']);$two=User::factory()->create(['name'=>'Same Name']);
+    $mine=reportFixtureBooking($this->externalVenue,$one);
+    reportFixtureBooking($this->externalVenue,$two);
+    reportFixtureBooking($this->ownVenue,$one);
+    $this->actingAs($this->provider)->getJson('/api/admin/bookings/dashboard?customer_id='.$one->id)->assertOk()
+        ->assertJsonPath('data.pagination.total',1)->assertJsonPath('data.bookings.0.id',(string)$mine->id);
+    $crm=$this->getJson('/api/admin/bookings/'.$mine->id.'/crm')->assertOk()->json('data');
+    expect($crm)->not->toHaveKey('other_pending');
+});
