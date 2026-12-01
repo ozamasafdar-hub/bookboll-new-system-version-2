@@ -213,6 +213,48 @@ it('shows the entire online payment Stripe fee across bookings while wallet evid
     $pdf=$this->get('/api/admin/payments/'.$a->id.'/processing-cost?scope=checkout&download=1&format=pdf')->assertOk();
     expect($pdf->getContent())->toStartWith('%PDF-');
 });
+it('omits deposit and arrival processing costs from payment details without charging the provider', function ($role) {
+    $actor=$this->owner;
+    if ($role==='super_admin') { $actor=User::factory()->create(['status'=>'active']);$actor->assignRole($role); }
+    $a=costReceipt(costBooking($this,['payment_method'=>'deposit_remaining_on_arrival']),10,'deposit');
+    $b=costReceipt(costBooking($this,['payment_method'=>'deposit_remaining_on_arrival']),10,'deposit');
+    $b->forceFill(['charge_id'=>$a->charge_id])->saveQuietly();
+    app(StripeProcessingFees::class)->record(costCharge([$a,$b],76,'AUD',825));
+    $arrival=Payment::create(['booking_id'=>$a->booking_id,'user_id'=>$this->owner->id,'amount'=>90,'currency'=>'QAR',
+        'type'=>'remaining','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL-COST']);
+    $this->actingAs($actor);
+    foreach ([$a,$b,$arrival] as $p) {
+        $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
+            ->assertJsonPath('data.processing_cost',null)->assertJsonPath('data.processing_cost_payment_id',null);
+    }
+    expect(BusinessWallet::count())->toBe(0)->and($a->fresh()->processing_cost['payer'])->toBe('bookboll')
+        ->and($a->fresh()->processing_cost['settlement_fee_minor'])->toBe(38);
+    $proof=$this->getJson('/api/admin/payments/'.$a->id.'/processing-cost?scope=checkout');
+    if ($role==='super_admin') {
+        $proof->assertOk()->assertJsonPath('data.cost.settlement_fee_minor',76)->assertJsonPath('data.cost.payer','bookboll');
+    } else {
+        $proof->assertNotFound();
+        $this->getJson('/api/admin/payments/'.$a->id.'/processing-cost?download=1&format=pdf')->assertNotFound();
+        $this->postJson('/api/admin/payments/'.$a->id.'/fee-report')->assertNotFound();
+    }
+})->with(['provider_admin','super_admin']);
+
+it('keeps full online payment fee evidence available for both perspectives and both booking entry points', function ($role) {
+    $actor=$this->owner;
+    if ($role==='super_admin') { $actor=User::factory()->create(['status'=>'active']);$actor->assignRole($role); }
+    $a=costReceipt(costBooking($this));$b=costReceipt(costBooking($this));
+    $b->forceFill(['charge_id'=>$a->charge_id])->saveQuietly();
+    app(StripeProcessingFees::class)->record(costCharge([$a,$b],484,'AUD',8255));
+    $this->actingAs($actor);
+    foreach ([$a,$b] as $p) {
+        $detail=$this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
+            ->assertJsonPath('data.processing_cost.payer','provider');
+        $source=$detail->json('data.processing_cost_payment_id');
+        $this->getJson('/api/admin/payments/'.$source.'/processing-cost?scope=checkout')->assertOk()
+            ->assertJsonPath('data.cost.settlement_fee_minor',484)->assertJsonPath('data.cost.stripe_fee_minor',484)
+            ->assertJsonPath('data.booking_count',2)->assertJsonPath('data.booking_ref',null);
+    }
+})->with(['provider_admin','super_admin']);
 function feeProofCsv(Payment $p, string $amount='4.40', string $tax='0.44', string $currency='aud'): string
 {
     return "incurred_by,incurred_by_type,fee_description,amount,tax,currency,balance_transaction_id,fee_transaction_id,incurred_at\n"

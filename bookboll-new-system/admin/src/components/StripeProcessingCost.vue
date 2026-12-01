@@ -2,14 +2,14 @@
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {Download,ExternalLink,FileText,RefreshCw,ShieldCheck} from 'lucide-vue-next'
 import {apiFetch,getAdminToken} from '../lib/api.js'
-const props=defineProps({paymentId:{type:[Number,String],required:true},scope:{type:String,default:'booking'}})
+const props=defineProps({paymentId:{type:[Number,String],required:true},scope:{type:String,default:'checkout'}})
 const data=ref(null),error=ref(''),busy=ref(''),clock=ref(Date.now())
 const tick=setInterval(()=>{clock.value=Date.now()},5000)
 let version=0
 onBeforeUnmount(()=>{version++;clearInterval(tick)})
-watch(()=>props.paymentId,async id=>{
+watch(()=>[props.paymentId,props.scope],async ([id,scope])=>{
   const v=++version;data.value=null;error.value='';busy.value=''
-  try{const r=await apiFetch(`/admin/payments/${id}/processing-cost?scope=${props.scope}`);if(!r.success)throw Error(r.message);if(v===version)data.value=r.data}
+  try{const r=await apiFetch(`/admin/payments/${id}/processing-cost?scope=${scope}`);if(!r.success)throw Error(r.message);if(v===version)data.value=r.data}
   catch(e){if(v===version)error.value=e.message}
 },{immediate:true})
 const money=(v,c,f=100)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c}).format(v/f)

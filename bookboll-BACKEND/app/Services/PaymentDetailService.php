@@ -105,6 +105,12 @@ final class PaymentDetailService
         $providerPayment = collect($providerPayments)->first(fn ($entry) => collect($entry['allocations'])->contains(fn ($r) =>
             (string)$r['id'] === (string)$current['id'] || (int)($r['source_payment_id'] ?? $r['id']) === $id
             || in_array($id, $r['source_receipt_ids'] ?? [])));
+        // Deposit processing is Bookboll's expense, not a charge against the
+        // provider's payment. Keep its evidence in Bookboll's financial records.
+        // Cash/arrival records must never inherit an associated online fee.
+        $showProcessingCost = ($current['method'] ?? null) === 'online'
+            && $source->method === 'online' && in_array($source->type, ['full', 'remaining'], true)
+            && (AccessScope::isPlatform($actor) || ($source->processing_cost['payer'] ?? null) === 'provider');
         return ['payment'=>$current, 'checkout_payment'=>$shared,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
             'provider_payment'=>$providerPayment,
@@ -119,8 +125,8 @@ final class PaymentDetailService
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
-            'processing_cost'=>$source->processing_cost,
-            'processing_cost_payment_id'=>$source->id,
+            'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
+            'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
             'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
