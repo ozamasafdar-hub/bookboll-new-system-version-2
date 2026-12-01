@@ -11,6 +11,7 @@ import PaymentReviewPanel from './PaymentReviewPanel.vue'
 import { money, paymentCategories, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
 import { safeStripeUrl, stripeInvoiceUrl, isStripeOnlinePayment } from '../lib/stripeInvoice.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
+import '../pages/payment-details.css'
 
 const props = defineProps({ payment:{type:Object,required:true}, startRefund:Boolean, canRefund:Boolean, canCollectPayment:{type:Function, default:()=>false} })
 const emit = defineEmits(['close','booking','changed'])
@@ -38,6 +39,19 @@ const mayRefund = computed(() => props.canRefund && data.value?.can_request_refu
 const refundText = computed(() => ({succeeded:'Refunded',pending:'Refund pending',requires_action:'Refund needs attention',failed:'Refund failed',canceled:'Refund canceled',submitting:'Submitting refund',unknown:'Check refund status'}[refund.value?.status] || 'Refund'))
 const receiptUrl = computed(() => safeStripeUrl(refund.value?.receipt_url) || stripeInvoiceUrl(current.value))
 const category = p => p.row_kind === 'receipt' ? 'Original payment' : labelFor(paymentCategories, p.category)
+const bookingCount = computed(() => display.value.booking_count || (current.value.booking_id ? 1 : 0))
+const paymentDate = computed(() => {
+  const value = display.value.payment_date
+  if (!value) return 'Date not recorded'
+  const date = new Date(value.length === 10 ? value + 'T12:00:00' : value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en', { day:'numeric', month:'short', year:'numeric' })
+})
+const facts = computed(() => [
+  ['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded'],
+  ['Payment method', display.value.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions, display.value.method || current.value.method)],
+  ['Venue', display.value.venue_name || current.value.venue_name || 'Not recorded'],
+  ['Booking source', display.value.channel === 'mixed' ? 'Multiple sources' : labelFor(channelOptions, display.value.channel || current.value.channel)],
+])
 async function load(row = active.value, original = false) {
   const id = ++request
   active.value = row; data.value = null; error.value = ''; loading.value = true
@@ -113,27 +127,30 @@ onBeforeUnmount(() => { request++ })
 <template>
   <Teleport to="body"><div class="pay-overlay" @click.self="close">
     <section v-dialog-focus="close" class="pay-detail pay-detail-expanded" role="dialog" aria-modal="true" aria-labelledby="payment-detail-title" :aria-busy="loading">
-      <header class="pay-detail-header"><div><button v-if="history.length" class="pay-link pay-back" :disabled="refundBusy || collectionBusy || reviewBusy" @click="back"><ArrowLeft :size="14" /> Back to payment</button><h2 id="payment-detail-title">Payment details</h2><p>{{ display.checkout_payment_reference || display.payment_id || '#' + display.id }}</p></div><button class="pay-icon" :disabled="refundBusy || collectionBusy || reviewBusy" aria-label="Close payment details" @click="close"><X :size="20" /></button></header>
+      <header class="pay-detail-header"><div><button v-if="history.length" class="pay-link pay-back" :disabled="refundBusy || collectionBusy || reviewBusy" @click="back"><ArrowLeft :size="14" /> Back to payment</button><h2 id="payment-detail-title">Payment details <span v-if="bookingCount&&!loading" class="pay-booking-count">{{bookingCount}} {{bookingCount===1?'booking':'bookings'}}</span></h2></div><button class="pay-icon" :disabled="refundBusy || collectionBusy || reviewBusy" aria-label="Close payment details" @click="close"><X :size="20" /></button></header>
       <div class="pay-detail-body">
-        <div v-if="!loading && !error" class="pay-detail-hero"><div><span>{{providerPayment?'Your net earnings':checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p>{{providerPayment?display.title:display.recipient_label}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small>{{ display.payment_date || 'Date not recorded' }}</small></div></div>
+        <section v-if="!loading && !error" class="pay-overview" aria-label="Payment overview"><div class="pay-detail-hero"><div><span>{{providerPayment?'Your net earnings':checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p v-if="providerPayment">{{display.title}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small>{{paymentDate}}</small></div></div><dl class="pay-overview-facts"><div v-for="[label,value] in facts" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
         <p v-if="current.review_reason && !providerPayment" class="pay-notice">{{ current.review_reason }}</p>
         <PaymentReviewPanel v-if="!loading && !error && data?.review" :key="current.id" :payment="current" :review="data.review" @busy="reviewBusy=$event" @saved="reviewSaved"/>
-        <p v-if="checkout" class="pay-detail-note">Checkout {{ checkout.checkout_reference }} · {{ checkout.booking_count }} {{checkout.booking_count===1?'booking':'bookings'}}. Each booking’s share is shown below.</p>
-        <div class="pay-detail-actions">
+        <div v-if="canRecord||(!refund&&(receiptUrl||isStripeOnlinePayment(current)))||(mayRefund&&!refundOpen)" class="pay-detail-actions">
           <button v-if="canRecord" class="btn primary" :disabled="collectionBusy" @click="recordPayment">Record payment received</button>
-          <a v-if="receiptUrl" class="btn" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16" /> {{ current.status === 'refunded' ? 'Stripe refund receipt' : 'Stripe receipt' }} <ArrowUpRight :size="14" /></a>
-          <span v-else-if="isStripeOnlinePayment(current)" class="pay-muted-action"><ReceiptText :size="16" /> Stripe receipt not available</span>
+          <a v-if="!refund&&receiptUrl" class="btn" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16" /> {{ current.status === 'refunded' ? 'Stripe refund receipt' : 'Stripe receipt' }} <ArrowUpRight :size="14" /></a>
+          <span v-else-if="!refund&&isStripeOnlinePayment(current)" class="pay-muted-action"><ReceiptText :size="16" /> Stripe receipt not available</span>
           <button v-if="mayRefund && !refundOpen" class="btn pay-refund-button" :disabled="reviewBusy" @click="openRefund"><RotateCcw :size="15" /> Refund online payment</button>
         </div>
 
-        <RefundAttribution :refund="refund"/>
+        <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
+          <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
+          <p v-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>
+          <RefundAttribution :refund="refund"/>
+          <div class="pay-refund-links"><a v-if="receiptUrl" class="btn" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16"/> Stripe refund receipt <ArrowUpRight :size="14"/></a><span v-else class="pay-muted-action">{{refund.status==='succeeded'?'Stripe receipt is not available for this record.':'Receipt available after Stripe confirmation.'}}</span><button v-if="canRefund&&data.can_refresh_refund" class="btn" :disabled="refundBusy||reviewBusy" @click="refreshRefund"><RefreshCw :size="14"/> Check status</button></div>
+        </section>
         <p v-if="data?.collection_restriction&&(providerPayment?.pending_amount||current.status==='pending')" class="pay-notice">{{data.collection_restriction}}</p>
         <section v-if="data?.collections?.length" class="pay-detail-section"><h3>Payment collection record</h3><p v-for="(record,index) in data.collections" :key="record.payment_id" class="pay-detail-note"><span v-if="data.collections.length>1">Booking payment {{index+1}} of {{data.collections.length}} · </span>Recorded by <strong>{{record.recorded_by}}</strong> · {{record.recorded_at?new Date(record.recorded_at).toLocaleString():'Time not recorded'}} · {{labelFor(methodOptions,record.method)}}</p></section>
         <ProviderPaymentSummary v-if="providerPayment && !loading && !error" :payment="providerPayment" @booking="row=>emit('booking',row,false)" @navigate="emit('close',{navigating:true})"/>
         <RecordLinks @navigate="emit('close',{navigating:true})" v-if="!providerPayment && !checkout && !loading && !error" :booking-id="current.booking_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-booking="current.can_view_booking === false" current="payment"/>
-<details v-if="refund" class="pay-refund-disclosure" :open="refund.status !== 'succeeded'"><summary>Refund details <span>{{refundText}}</span></summary><div class="pay-refund-state"><div><h3>{{ refundText }}</h3><strong>{{ money(refund.amount,refund.currency) }}</strong><p v-if="refund.status === 'succeeded'">Stripe confirmed the refund to the original payment method.</p><p v-else-if="refund.status === 'unknown' || refund.status === 'submitting'">We are waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="refund.status === 'pending' || refund.status === 'requires_action'">Stripe has not completed the refund yet. The payment remains received until confirmation.</p><p v-else>The payment has not been refunded. Review the refund in Stripe.</p><RefundAttribution :refund="refund" show-receipt/><small v-if="refund.id">{{ refund.id }}</small></div><button v-if="canRefund && data.can_refresh_refund" class="btn" :disabled="refundBusy || reviewBusy" @click="refreshRefund"><RefreshCw :size="14" /> Check status</button></div></details>
         <section v-if="refundOpen" class="pay-refund-confirm" aria-labelledby="refund-title">
           <h3 id="refund-title">Refund the original Stripe payment</h3>
           <p v-if="data.refund_disabled_reason" class="pay-notice">{{ data.refund_disabled_reason }}</p>
@@ -148,7 +165,7 @@ onBeforeUnmount(() => { request++ })
         </section>
         <p v-else-if="refundError" class="pay-notice pay-error" role="alert">{{ refundError }}</p>
 
-        <section v-if="checkout" class="pay-detail-section"><dl class="pay-detail-facts"><div><dt>Customer</dt><dd>{{ checkout.customer_name }}</dd></div><div><dt>Collection method</dt><dd>{{ checkout.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions,checkout.method) }}</dd></div><div><dt>Venue</dt><dd>{{ checkout.venue_name }}</dd></div><div><dt>Booking channel</dt><dd>{{ checkout.channel === 'mixed' ? 'Multiple channels' : labelFor(channelOptions,checkout.channel) }}</dd></div></dl><h3>Booking allocations</h3><CheckoutPaymentBreakdown :payment="checkout" @booking="row => !collectionBusy && !refundBusy && !reviewBusy && emit('booking',row,false)" /></section>
+        <section v-if="checkout" class="pay-detail-section pay-bookings-section"><div class="pay-section-heading"><h3>Bookings &amp; fee breakdown</h3><span>{{checkout.booking_count}} {{checkout.booking_count===1?'booking':'bookings'}}</span></div><p class="pay-section-caption">{{checkout.status==='refunded'?'Original payment split before the refund. Refund adjustments are recorded in wallet activity.':'The customer payment is split between Bookboll and the venue below.'}}</p><CheckoutPaymentBreakdown :payment="checkout" @booking="row => !collectionBusy && !refundBusy && !reviewBusy && emit('booking',row,false)" @navigate="emit('close',{navigating:true})" /></section>
         <section v-if="mayCollectCheckout" ref="collectionPanel" class="pay-detail-section">
           <h3>Record the remaining payment</h3><p class="pay-detail-note">Record money already received on site. This does not charge a card.</p>
           <button v-if="!collection" class="btn primary" :disabled="collectionBusy" @click="reviewCollection">{{ collectionBusy ? 'Checking balance…' : 'Record payment received' }}</button>
@@ -159,9 +176,8 @@ onBeforeUnmount(() => { request++ })
         <section v-if="checkout && checkoutConnections.length" class="pay-detail-section"><div class="pay-connected-heading"><h3><Link2 :size="17" /> Other payment in this checkout</h3></div><div class="pay-connections"><button v-for="p in checkoutConnections" :key="p.id" class="pay-connection" :disabled="refundBusy || collectionBusy || reviewBusy" @click="inspect(p.anchor)"><div><b>{{ p.title }}</b><small>{{ p.payment_id }}</small><small>{{ p.booking_count }} bookings · {{ p.recipient_label }}</small></div><div class="pay-connection-value"><b>{{ money(p.amount,p.currency) }}</b><span class="pay-status" :class="'pay-status-' + p.status">{{ status(p) }}</span></div><ChevronRight :size="16" /></button></div></section>
 
         <section v-if="!providerPayment && !checkout && !loading && !error" class="pay-detail-section"><h3>Booking &amp; collection</h3><dl class="pay-detail-facts">
-          <div><dt>Customer</dt><dd>{{ current.customer_name }}</dd></div><div><dt>Venue</dt><dd>{{ current.venue_name }}<small v-if="current.listing_name">{{ current.listing_name }}</small></dd></div>
-          <div><dt>Booking</dt><dd><button v-if="current.booking_id && current.can_view_booking !== false" class="pay-link" :disabled="refundBusy || reviewBusy" @click="emit('booking',current,false)">{{ current.booking_ref || '#' + current.booking_id }}</button><span v-else>{{ current.booking_ref || '—' }}</span></dd></div><div><dt>Payment method</dt><dd>{{ labelFor(methodOptions,current.method) }}</dd></div>
-          <div><dt>Booking channel</dt><dd>{{ labelFor(channelOptions,current.channel) }}</dd></div><div><dt>Booking created by</dt><dd>{{ current.created_by_name || 'Not recorded' }}<small v-if="current.created_by_kind === 'staff'">Staff-created booking</small></dd></div>
+          <div><dt>Listing</dt><dd>{{ current.listing_name || current.venue_name }}</dd></div><div><dt>Booking</dt><dd><button v-if="current.booking_id && current.can_view_booking !== false" class="pay-link" :disabled="refundBusy || reviewBusy" @click="emit('booking',current,false)">{{ current.booking_ref || '#' + current.booking_id }}</button><span v-else>{{ current.booking_ref || '—' }}</span></dd></div>
+          <div><dt>Booking created by</dt><dd>{{ current.created_by_name || 'Not recorded' }}<small v-if="current.created_by_kind === 'staff'">Staff-created booking</small></dd></div>
           <div v-if="current.fee_type === 'fixed_deposit'"><dt>Saved fee rule</dt><dd>Fixed {{ current.channel === 'site' ? 'website' : 'marketplace' }} deposit<small>Amount agreed when the booking was made</small></dd></div><div v-else-if="current.fee_rate != null"><dt>{{ current.allocation_basis === 'owner_confirmed_legacy_20pct' ? 'Historical fee policy' : 'Saved platform fee rate' }}</dt><dd>{{ current.fee_rate }}%</dd></div><div v-if="current.fee_source"><dt>Fee set by</dt><dd>{{ current.fee_source }} setting</dd></div><div v-if="current.receipt_amount != null"><dt>Original receipt amount</dt><dd>{{ money(current.receipt_amount,current.currency) }}</dd></div>
         </dl></section>
 
@@ -172,9 +188,10 @@ onBeforeUnmount(() => { request++ })
         <details v-if="data?.processing_cost" class="pay-detail-section pay-disclosure"><summary>Stripe settlement &amp; processing costs</summary><StripeProcessingCost :key="data.processing_cost_payment_id" :payment-id="data.processing_cost_payment_id"/></details>
         <details v-if="data?.bulk_history?.length" class="pay-review-history"><summary>Superadmin change history ({{ data.bulk_history.length }})</summary><ol><li v-for="entry in data.bulk_history" :key="entry.id + ':' + entry.row_id"><b>{{ entry.action === 'mark_paid' ? 'Marked paid' : 'Allocation changed' }} · audit #{{ entry.id }}</b><small>{{ entry.actor_name }} · {{ entry.created_at }}</small><p>{{ entry.reason }}</p><p>{{ category(entry.before) }} · {{ entry.before.recipient_label }} · {{ entry.before.status }} → {{ category(entry.after) }} · {{ entry.after.recipient_label }} · {{ entry.after.status }}<br/>{{ money(entry.after.amount,entry.after.currency) }}</p></li></ol></details>
         <details v-if="current.notes" class="pay-detail-note"><summary>Original payment note</summary><p>{{ current.notes }}</p></details>
+        <details v-if="!loading&&!error" class="pay-detail-section pay-disclosure pay-references"><summary>Payment references</summary><dl class="pay-detail-facts"><div><dt>Payment reference</dt><dd>{{display.checkout_payment_reference||display.payment_id||current.payment_id||'#'+sourceId}}</dd></div><div v-if="checkout?.checkout_reference"><dt>Checkout reference</dt><dd>{{checkout.checkout_reference}}</dd></div><div v-if="refund?.id"><dt>Stripe refund reference</dt><dd>{{refund.id}}</dd></div></dl></details>
         <p v-if="current.can_view_booking === false" class="pay-detail-note">This historical payment belongs to your business. The venue is now managed by another operator.</p>
       </div>
-      <footer class="pay-detail-footer"><button class="btn" :disabled="refundBusy || collectionBusy || reviewBusy" @click="close">Close</button><button v-if="!data?.collection_restriction && !mayCollectCheckout && !checkout && canCollectPayment(current) && !loading" class="btn primary" :disabled="refundBusy || reviewBusy" @click="emit('booking',current,true)">Record payment</button></footer>
+      <footer class="pay-detail-footer"><span>{{providerPayment?'Your business payment record':'Payment and booking records'}}</span><button class="btn" :disabled="refundBusy || collectionBusy || reviewBusy" @click="close">Done</button></footer>
     </section>
   </div></Teleport>
 </template>

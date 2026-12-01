@@ -74,3 +74,25 @@ test('provider statements show customer amount and net earnings with no separate
   const refund=await render({provider:true,payment:{...group,row_kind:'provider_payment',provider_payment:true,net_amount:-3,status:'refunded'}})
   assert.match(refund,/-.*3\.00/);assert.match(refund,/Refunded/)
 })
+
+test('booking breakdown keeps each allocation amount and one shared refund status',async()=>{
+ const rows=[{id:1,payment_id:'FEE-1',category:'provider_booking_fee',amount:10,currency:'QAR',status:'refunded',fee_rate:10},
+  {id:2,payment_id:'SHARE-1',category:'provider_online',amount:90,currency:'QAR',status:'refunded',recipient_label:'Example business'}]
+ const app=createSSRApp(Breakdown,{payment:{bookings:[{id:5,reference:'BKN-5',listing_name:'Football court',allocations:rows}]}})
+ app.component('RouterLink',{render(){return this.$slots.default?.()}})
+ const html=await renderToString(app)
+ assert.match(html,/Bookboll fee/);assert.match(html,/Provider share/)
+ assert.match(html,/10\.00/);assert.match(html,/90\.00/);assert.match(html,/10% agreed fee/)
+ assert.equal((html.match(/pay-status-refunded/g)||[]).length,1)
+ assert.match(html,/View booking/);assert.match(html,/BKN-5/);assert.match(html,/FEE-1/);assert.match(html,/SHARE-1/)
+})
+
+test('mixed booking allocations retain separate statuses and cannot be presented as all refunded',async()=>{
+ const rows=[{id:1,category:'provider_booking_fee',amount:10,currency:'QAR',status:'paid'},
+  {id:2,category:'provider_online',amount:90,currency:'QAR',status:'refunded'}]
+ const app=createSSRApp(Breakdown,{payment:{bookings:[{id:5,reference:'BKN-5',allocations:rows}]}})
+ app.component('RouterLink',{render(){return this.$slots.default?.()}})
+ const html=await renderToString(app)
+ assert.equal((html.match(/pay-status-paid/g)||[]).length,1)
+ assert.equal((html.match(/pay-status-refunded/g)||[]).length,1)
+})
