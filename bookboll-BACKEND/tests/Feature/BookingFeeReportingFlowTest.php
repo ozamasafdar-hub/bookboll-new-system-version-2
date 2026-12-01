@@ -193,7 +193,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         'total_sales'=>200,'platform_fees'=>0,'bookboll_received'=>0,
         'provider_pending'=>$operator==='provider'?$share:0,
         'owned_pending'=>$operator==='bookboll'?200:0,
-    ], $deposit?2:1);
+    ], $deposit?3:1);
 
     // Changing settings and plan between checkout and settlement must not
     // rewrite the amount already quoted, or any later analytics read.
@@ -274,9 +274,8 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         'marketplace_fees'=>$surface==='marketplace'?$fee:0,
         'site_fees'=>$surface==='site'?$fee:0,
     ];
-    // The saved checkout reference groups zero-deposit slots without inventing
-    // a processor charge or any received money.
-    $entries = $deposit ? 2 : 1;
+    // Online checkout stays shared; each booking's on-arrival record is separate.
+    $entries = $deposit ? 3 : 1;
     $report = feeFlowReport($this->platform, $expected, $entries);
     expect($report['review_count'])->toBe(0)->and($report['fee_split_count'])->toBe(0);
     if (!$owned) feeFlowReport($this->owner, $expected, $entries);

@@ -75,7 +75,7 @@ class SettlementWalletLedger
                 ->where('currency', $p->currency)->where(function ($q) use ($c, $p) {
                     $q->where('created_at', '<', $c['payment_recorded_at'])->orWhere(fn ($q) => $q->where('created_at', $c['payment_recorded_at'])->where('charge_record_id', '<', $p->id));
                 })->orderBy('id')->lockForUpdate()->get();
-            if (! $full && ! ($refund && $refund->requested_for === 'provider') && $debts->isEmpty()) {
+            if (! $full && ! ($refund && $refund->retainsBookbollFee()) && $debts->isEmpty()) {
                 return;
             }
             $w = $this->ledger->wallet($businessId, $c['settlement_currency']);
@@ -141,9 +141,9 @@ class SettlementWalletLedger
         // provider allocation in its original settlement currency.
         $this->delta($w, $key.':gross', 'refund', $active && $full ? -$gross : 0, $at, array_replace($extra, ['description' => 'Refund · '.$p->booking->booking_id]));
         $this->delta($w, $key.':fee', 'fee_reversal', $active && $full ? $fee : 0, $at, array_replace($extra, ['description' => 'Original Bookboll fee reversed']));
-        $retained = $this->delta($w, $key.':retained', 'retained_fee', $active && $refund->requested_for === 'provider' ? -$fee : 0, now(),
+        $retained = $this->delta($w, $key.':retained', 'retained_fee', $active && $refund->retainsBookbollFee() ? -$fee : 0, now(),
             array_replace($extra, ['description' => 'Provider-requested refund · Bookboll fee retained']));
-        if ($state === 'succeeded' && $refund->requested_for === 'provider' && $retained && empty($retained->metadata['charge_record_id'])) {
+        if ($state === 'succeeded' && $refund->retainsBookbollFee() && $retained && empty($retained->metadata['charge_record_id'])) {
             $record = $this->chargeRecord($p->booking, 'REFUND-'.$refund->id.'-'.$p->id, 'retained_refund_fee', self::bookingFee($p), ['wallet_entry_id' => $retained->id]);
             $retained->update(['metadata' => array_merge($retained->metadata, ['charge_record_id' => $record->id])]);
         }
@@ -172,7 +172,7 @@ class SettlementWalletLedger
     public function pending(int $businessId): int
     {
         return Payment::where('financial_context->business_id', $businessId)->where('financial_context->wallet_version', 2)
-            ->where('method', 'online')->whereNotNull('charge_id')->where(fn ($q) => $q->whereIn('type', ['full', 'remaining'])->orWhereIn('payment_refund_id', PaymentRefund::where('requested_for', 'provider')->whereNotIn('status', ['failed', 'canceled'])->select('id')))
+            ->where('method', 'online')->whereNotNull('charge_id')->where(fn ($q) => $q->whereIn('type', ['full', 'remaining'])->orWhereIn('payment_refund_id', PaymentRefund::where('requested_for', 'provider')->where('policy_version', '<', 2)->whereNotIn('status', ['failed', 'canceled'])->select('id')))
             ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))->count()
             + BusinessWalletDebt::where('business_id', $businessId)->whereNull('wallet_entry_id')->count();
     }

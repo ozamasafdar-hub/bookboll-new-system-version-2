@@ -200,6 +200,19 @@ function feeProofFixture($t): Payment
     app(StripeProcessingFees::class)->record($charge);
     return $p->fresh();
 }
+
+it('shows the entire online payment Stripe fee across bookings while wallet evidence remains per booking', function () {
+    $a=costReceipt(costBooking($this));$b=costReceipt(costBooking($this));
+    $b->forceFill(['charge_id'=>$a->charge_id])->saveQuietly();
+    app(StripeProcessingFees::class)->record(costCharge([$a,$b],484,'AUD',8255));
+    $this->actingAs($this->owner)->getJson('/api/admin/payments/'.$a->id.'/processing-cost?scope=checkout')->assertOk()
+        ->assertJsonPath('data.scope','checkout')->assertJsonPath('data.booking_count',2)
+        ->assertJsonPath('data.cost.settlement_fee_minor',484)->assertJsonPath('data.cost.payment_amount_minor',20000)
+        ->assertJsonPath('data.cost.stripe_fee_minor',484);
+    $this->getJson('/api/admin/payments/'.$a->id.'/processing-cost')->assertOk()->assertJsonPath('data.cost.settlement_fee_minor',242);
+    $pdf=$this->get('/api/admin/payments/'.$a->id.'/processing-cost?scope=checkout&download=1&format=pdf')->assertOk();
+    expect($pdf->getContent())->toStartWith('%PDF-');
+});
 function feeProofCsv(Payment $p, string $amount='4.40', string $tax='0.44', string $currency='aud'): string
 {
     return "incurred_by,incurred_by_type,fee_description,amount,tax,currency,balance_transaction_id,fee_transaction_id,incurred_at\n"

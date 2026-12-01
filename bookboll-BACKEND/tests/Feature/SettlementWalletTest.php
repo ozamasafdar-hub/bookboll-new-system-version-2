@@ -90,6 +90,28 @@ it('shows one net payment and one net refund with an accurate statement balance'
     $this->actingAs($admin)->getJson($url)->assertOk()->assertJsonPath('data.entries.data.0.amount_minor',$refundAmount);
 })->with([['bookboll',-3712,-257],['provider',-4125,-670]]);
 
+it('returns Bookboll fees on new provider refunds and leaves only actual Stripe costs', function ($state) {
+    $b=settlementBooking($this); $p=settlementReceipt($b);
+    $this->fees->record(settlementCharge([$p]));
+    $w=BusinessWallet::firstOrFail();
+    $r=settlementRefund($b,$p,'provider'); $r->update(['policy_version'=>2,'status'=>$state]);
+    $this->ledger->refund($r,$state); $before=$w->entries()->count();
+    $this->ledger->refund($r,$state);
+    expect((int)$w->entries()->sum('amount_minor'))->toBe($state==='failed'?3455:-257)
+        ->and($w->entries()->count())->toBe($before)
+        ->and($w->entries()->where('type','retained_fee')->exists())->toBeFalse()
+        ->and(Payment::where('type','retained_refund_fee')->exists())->toBeFalse();
+})->with(['pending','succeeded','failed']);
+
+it('does not debit a provider wallet for a new deposit refund', function () {
+    $b=settlementBooking($this,['payment_method'=>'deposit_remaining_on_arrival']); $p=settlementReceipt($b,10,'deposit');
+    $this->fees->record(settlementCharge([$p],413,50));
+    $r=settlementRefund($b,$p,'provider'); $r->update(['policy_version'=>2,'status'=>'succeeded']);
+    $this->ledger->refund($r,'succeeded');
+    expect(\App\Models\BusinessWalletEntry::count())->toBe(0)
+        ->and(Payment::where('type','retained_refund_fee')->exists())->toBeFalse();
+});
+
 it('preserves all net statement movements when a refund fails and funds are restored', function () {
     $b=settlementBooking($this);$p=settlementReceipt($b);$this->fees->record(settlementCharge([$p]));
     $w=BusinessWallet::firstOrFail();$r=settlementRefund($b,$p,'provider');$this->ledger->refund($r,'pending');

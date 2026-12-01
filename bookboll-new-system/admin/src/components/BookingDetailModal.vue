@@ -4,7 +4,7 @@ import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import RecordLinks from './RecordLinks.vue'
-import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
+import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
 import { X, MapPin, Calendar, Clock, User, Mail, Phone, Star, CreditCard, FileText, PhoneCall, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
 import WhatsappIcon from './WhatsappIcon.vue'
 import { openCustomer } from '../lib/customerModal.js'
@@ -48,6 +48,19 @@ const auditLogs  = ref([])
 const loading    = ref(false)
 const loadError = ref('')
 let bookingRequest = 0
+const cancelOpen=ref(false),cancelReason=ref(''),cancelBusy=ref(false),cancelError=ref('')
+async function cancelBooking(){
+  if(cancelBusy.value||inBusinessSupport||!cancelReason.value.trim())return
+  cancelBusy.value=true;cancelError.value=''
+  try{
+    const response=await cancelDashboardBooking({booking_id:booking.value.id,cancel_reason:cancelReason.value.trim()})
+    if(!response.success)throw Error(firstError(response,'Could not cancel the booking.'))
+    const crm=await fetchBookingCrm(booking.value.id)
+    if(!crm.success)throw Error('Booking cancelled. Reopen it to refresh the details.')
+    booking.value=crm.data.booking;payments.value=crm.data.payments||[];auditLogs.value=crm.data.audit_logs||[]
+    cancelOpen.value=false;emit('updated',booking.value);pushToast('Booking cancelled. Unpaid balances are no longer due.','success')
+  }catch(e){cancelError.value=e.message}finally{cancelBusy.value=false}
+}
 const activeBooking = computed(() => booking.value && booking.value.booking_status !== 'cancelled')
 onBeforeUnmount(() => { bookingRequest++; clearInterval(payQrTimer) })
 
@@ -339,6 +352,7 @@ const makeRef = (b) => (b ? bookingRefLabel(b) : '')
 
 watch(() => props.bookingId, async (id) => {
   const request = ++bookingRequest
+  cancelOpen.value=false;cancelReason.value='';cancelError.value=''
   loadError.value = ''
   if (!id) { booking.value = null; loading.value = false; clearInterval(payQrTimer); return }
   loading.value = true
@@ -890,6 +904,7 @@ function sendConfirmationEmail() {
             <span v-if="booking" class="bdm-ref">{{ bookingRef }}</span>
           </div>
           <div class="bdm-header-actions">
+            <button v-if="activeBooking && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
             <button v-if="booking && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit"><Pencil :size="14" />Edit</button>
             <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           </div>
@@ -902,6 +917,7 @@ function sendConfirmationEmail() {
         </div>
 
         <div v-else-if="booking" class="bdm-body">
+          <section v-if="cancelOpen" class="bdm-section bdm-cancel-confirm" aria-label="Cancel booking"><h3>Cancel this booking?</h3><p v-if="inBusinessSupport">Booking cancellation is restricted during a support session. Return to superadmin or sign in as an authorised business team member.</p><template v-else><p>This releases the time slot and voids unpaid balances. Money already collected is kept in the records. Online refunds must be processed separately by Bookboll.</p><label>Reason for cancellation<textarea v-model="cancelReason" maxlength="255" rows="2" :disabled="cancelBusy" placeholder="Tell your team why this booking is cancelled"/></label><p v-if="cancelError" role="alert">{{cancelError}}</p><div><button class="bdm-edit-btn" :disabled="cancelBusy" @click="cancelOpen=false">Keep booking</button><button class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy||!cancelReason.trim()" @click="cancelBooking">{{cancelBusy?'Cancelling…':'Confirm cancellation'}}</button></div></template></section>
           <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
@@ -1675,7 +1691,7 @@ function sendConfirmationEmail() {
 .bdm-action-btn:hover { background: var(--bg, #f1f5f9); border-color: var(--border-strong, #cbd5e1); color: var(--text, #0f172a); }
 
 /* ── Header actions ───────────────────────────────────────────────────────── */
-.bdm-header-actions { display: flex; align-items: center; gap: 8px; }
+.bdm-cancel-booking{color:var(--danger-ink,#b42318)!important}.bdm-cancel-confirm{background:var(--surface);border-bottom:1px solid var(--border)}.bdm-cancel-confirm h3{margin:0;font-size:16px}.bdm-cancel-confirm p{font-size:13px;line-height:1.6}.bdm-cancel-confirm label{display:grid;gap:8px;font-size:13px}.bdm-cancel-confirm textarea{font:inherit;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}.bdm-cancel-confirm>div{display:flex;gap:10px;margin-top:14px}.bdm-header-actions { display: flex; align-items: center; gap: 8px; }
 .bdm-edit-btn {
   display: flex; align-items: center; gap: 5px;
   padding: 6px 12px; border-radius: 8px;

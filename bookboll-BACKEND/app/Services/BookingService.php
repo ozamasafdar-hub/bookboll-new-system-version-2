@@ -5159,6 +5159,9 @@ class BookingService
     {
         $booking = $this->bookingModel::findOrFail($id);
         if (!$this->mayAccessDashboardBooking($booking)) return sendError('This booking is outside your venue access.', [], 403);
+        if ($request->input('booking_status') === 'cancelled') {
+            return $this->cancel(new Request(['booking_id'=>$id,'cancel_reason'=>$request->input('notes') ?: 'Cancelled in booking details']));
+        }
         $data = $request->validate([
             'location_id'    => 'sometimes|exists:venues,id',
             'listing_id'     => 'sometimes|exists:listings,id',
@@ -5217,7 +5220,15 @@ class BookingService
         if (($booking->promocode_id || $booking->loyalty_quote_id) && array_intersect(array_keys($payload), ['total_price','subtotal','venue_id','listing_id','date','start_time','end_time','payment_method','players','user_id'])) {
             return sendError('This booking has a saved promo or rewards allocation. Cancel and rebook to change its price or session; collected payments must use payment review or refund.', [], 422);
         }
-        $booking->update($payload);
+        $blocked = DB::transaction(function () use ($booking,$payload) {
+            $booking->refresh();
+            $locked=$this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+            if (array_diff(array_keys($payload),['notes']) && $locked->payments()->where('type','deposit')->where('method','online')
+                ->whereHas('paymentRefund',fn($q)=>$q->whereNotIn('status',['failed','canceled']))->exists()) return true;
+            $booking->update($payload);
+            return false;
+        });
+        if ($blocked) return sendError('The deposit is being refunded or has been refunded. Cancel this reservation and create a new booking to take a new payment.', [], 409);
         $booking->load(['user', 'listing', 'venue', 'payments', 'promocode']);
 
         return sendSuccess('Booking updated', [
@@ -5298,6 +5309,12 @@ class BookingService
 
             $booking = $this->bookingModel::whereKey($id)->lockForUpdate()->firstOrFail();
             $payment = $booking->payments()->whereKey($paymentId)->lockForUpdate()->firstOrFail();
+            $depositRefund = $booking->payments()->where('type','deposit')->where('method','online')
+                ->whereHas('paymentRefund', fn ($q) => $q->whereNotIn('status',['failed','canceled']))->exists();
+            if ($depositRefund) {
+                DB::rollBack();
+                return sendError('The online deposit is being refunded or has been refunded. This arrival balance cannot be collected.', [], 409);
+            }
             if (!in_array($payment->status, [PaymentStatus::PENDING, PaymentStatus::UNPAID], true)
                 || $booking->status === 'cancelled' || $payment->method === PaymentMethod::ONLINE) {
                 DB::rollBack();

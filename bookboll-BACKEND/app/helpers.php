@@ -1939,7 +1939,7 @@ if (! function_exists('minAdvanceBookingError')) {
 if (! function_exists('processBookingCancellation')) {
     /**
      * Apply cancellation side-effects: gift card, loyalty, promocode, history.
-     * Payment records and booking payment_status are left unchanged (statuses reserved for future use).
+     * Void uncollected receipts, preserving their original amount and all paid/refunded receipts.
      * Caller must run inside a DB transaction and set booking status/cancel fields.
      *
      * @return array{history_notes: string[]}
@@ -1959,6 +1959,9 @@ if (! function_exists('processBookingCancellation')) {
         $previousPaymentStatus = $previousPaymentStatus ?? $booking->payment_status;
         $cancelledByUserId     = $cancelledByUserId ?? ($isSystemCancel ? null : auth()->id());
         $historyNotes          = [];
+
+        $voided = $booking->payments()->whereIn('status', ['pending','unpaid'])->update(['status'=>'cancelled']);
+        if ($voided) $historyNotes[] = "{$voided} unpaid payment records cancelled; no further collection is due.";
 
         $giftCardAmount = (float) ($booking->gift_card_amount ?? 0);
         if ($giftCardAmount > 0 && $user) {

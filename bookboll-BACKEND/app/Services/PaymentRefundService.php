@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Models\Payment;
+use App\Models\Booking;
 use App\Models\PaymentRefund;
 use App\Models\WalletTransaction;
 use App\Support\Money;
@@ -126,12 +127,9 @@ final class PaymentRefundService
             'payments'=>$plan['payments']->map(fn ($p) => ['id'=>$p->id, 'payment_id'=>$p->payment_id, 'booking_ref'=>$p->booking?->booking_id,
                 'amount'=>$p->amount, 'type'=>$p->type])->all(),
             'wallet_fee_policy'=>$plan['payments']->contains(fn($p)=>$p->booking && BusinessWalletLedger::uses($p->booking)),
-            'retained_wallet_fee'=>Money::toMajor($plan['payments']->sum(function($p){
-                if(!$p->booking || !BusinessWalletLedger::uses($p->booking)) return 0;
-                if(SettlementWalletLedger::uses($p->booking)) return SettlementWalletLedger::bookingFee($p);
-                if($p->type==='deposit') return Money::toMinor($p->amount,$p->currency);
-                return (int)(\App\Models\BusinessWalletEntry::where('event_key','receipt:'.$p->id)->first()?->metadata['fee_minor']??0);
-            }),$plan['currency']),
+            'policy_version'=>2,
+            'retained_wallet_fee'=>0,
+            'cancels_deposit_bookings'=>$plan['payments']->where('type','deposit')->pluck('booking.booking_id')->filter()->unique()->values()->all(),
             'processing_fee_policy'=>$plan['payments']->contains(fn($p)=>StripeProcessingFees::eligible($p)),
             'provider_processing_fee'=>Money::toMajor($plan['payments']->sum(fn($p)=>($p->processing_cost['payer']??'')==='provider'?(int)($p->processing_cost['amount_minor']??0):0),$plan['currency']),
             'processing_fee_pending'=>$plan['payments']->contains(fn($p)=>StripeProcessingFees::eligible($p)&&StripeProcessingFees::payer($p)==='provider'&&($p->processing_cost['status']??'')!=='confirmed'),
@@ -154,11 +152,12 @@ final class PaymentRefundService
             abort_if(($charge['amount_refunded'] ?? 0) > 0 || !empty($charge['refunds']['data']), 409, 'Stripe already has a refund for this payment. Refresh its status.');
             abort_if($plan['payments']->contains(fn ($p) => $p->status !== 'paid'), 409, 'A connected payment is no longer paid.');
             $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason, $requestedFor) {
+                Booking::whereIn('id', $plan['payments']->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
                 $locked = Payment::whereIn('id', $plan['payments']->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
                 $refund = PaymentRefund::create(['charge_id'=>$charge['id'], 'stripe_account_id'=>$plan['account'], 'idempotency_key'=>(string)Str::uuid(),
                     'requested_by'=>$actor->id, 'source_payment_id'=>$source->id, 'amount_minor'=>$charge['amount'], 'currency'=>$plan['currency'],
-                    'reason'=>$reason, 'requested_for'=>$requestedFor, 'payment_ids'=>$locked->modelKeys(), 'before'=>$locked->map->getAttributes()->all(), 'status'=>'submitting']);
+                    'reason'=>$reason, 'requested_for'=>$requestedFor, 'policy_version'=>2, 'payment_ids'=>$locked->modelKeys(), 'before'=>$locked->map->getAttributes()->all(), 'status'=>'submitting']);
                 DB::table('payments')->whereIn('id', $locked->modelKeys())->update(['payment_refund_id'=>$refund->id]);
                 app(BusinessWalletLedger::class)->refund($refund,'pending');
                 return $refund;
@@ -197,6 +196,7 @@ final class PaymentRefundService
         abort_unless(($result['charge'] ?? null) === $refund->charge_id && (int)($result['amount'] ?? 0) === (int)$refund->amount_minor
             && strtoupper($result['currency'] ?? '') === $refund->currency, 409, 'Stripe refund does not match the requested payment.');
         DB::transaction(function () use ($refund, $result, $charge) {
+            $bookings = Booking::whereIn('id', Payment::whereIn('id',$refund->payment_ids)->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
             $locked = PaymentRefund::lockForUpdate()->findOrFail($refund->id);
             // A late pending event cannot undo a successful refund.
             if (in_array($locked->status,['succeeded','failed','canceled'],true) && $result['status'] !== $locked->status) return;
@@ -210,6 +210,18 @@ final class PaymentRefundService
             foreach (Payment::whereIn('id', $locked->payment_ids)->lockForUpdate()->get() as $payment) {
                 Payment::withoutTimestamps(fn () => $payment->forceFill(['status'=>'refunded',
                     'stripe_receipt_url'=>$url ?: $payment->stripe_receipt_url])->saveQuietly());
+            }
+            // New deposit refunds end the reservation as well as its online payment.
+            // Preserve historical requests and all money already collected on site.
+            if ((int)$locked->policy_version >= 2) {
+                $depositBookings = Payment::whereIn('id',$locked->payment_ids)->where('type','deposit')->pluck('booking_id')->all();
+                foreach ($bookings->whereIn('id',$depositBookings) as $booking) {
+                    if ($booking->status === 'cancelled') continue;
+                    $previousStatus=$booking->status; $previousPaymentStatus=$booking->payment_status;
+                    $reason='Online deposit refunded by '.($locked->requested_for === 'provider' ? 'provider request' : 'Bookboll').'. Stripe refund '.$locked->stripe_refund_id;
+                    $booking->update(['status'=>'cancelled','cancelled_at'=>now(),'cancelled_by'=>$locked->requested_by,'cancel_reason'=>$reason]);
+                    processBookingCancellation($booking,$locked->requested_by,$reason,false,$previousStatus,$previousPaymentStatus);
+                }
             }
         });
     }

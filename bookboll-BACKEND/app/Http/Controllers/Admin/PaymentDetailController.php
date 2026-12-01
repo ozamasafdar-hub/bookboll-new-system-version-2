@@ -10,9 +10,9 @@ class PaymentDetailController extends Controller
 {
     public function processingCost(Request $request, int $id, \App\Services\StripeFeeEvidence $evidence)
     {
-        $request->validate(['format'=>'nullable|in:pdf,csv']);
+        $request->validate(['format'=>'nullable|in:pdf,csv','scope'=>'nullable|in:booking,checkout']);
         $p=$evidence->payment($request->user(),$id);
-        $data=$evidence->data($request->user(),$p);
+        $data=$evidence->data($request->user(),$p,$request->input('scope')==='checkout');
         if (!$request->boolean('download')) return sendSuccess('Stripe processing cost evidence', $data);
         abort_unless(($data['cost']['status']??'')==='confirmed',409,'Wait for Stripe to confirm the processing cost.');
         if ($request->input('format')==='pdf') {

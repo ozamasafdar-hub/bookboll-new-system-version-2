@@ -221,7 +221,7 @@ class BusinessWalletLedger
                     if ($original) {
                         $this->entry($w, $key.':fee', 'fee_reversal', $fee, $original->available_at, $base + ['description' => 'Original fee allocation reversed']);
                     }
-                    if ($refund->requested_for === 'provider') {
+                    if ($refund->retainsBookbollFee()) {
                         $retained = $this->entry($w, $key.':retained', 'retained_fee', -$fee, now(), $base + ['description' => 'Provider-requested refund · Bookboll fee retained']);
                         if ($state === 'succeeded' && $fee > 0 && empty($retained->metadata['charge_record_id'])) {
                             $this->chargeRecord($p->booking, $retained, 'retained_refund_fee', $fee);

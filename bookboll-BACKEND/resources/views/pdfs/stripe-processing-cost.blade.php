@@ -11,7 +11,7 @@ $money=fn($v,$currency)=>$currency.' '.number_format(\App\Support\Money::toMajor
 <div class="muted">Payment {{ $data['payment_id'] }} @if($data['booking_ref']) | Booking {{ $data['booking_ref'] }} @endif</div>
 @if($data['sandbox'])<p class="sandbox">Sandbox transaction - no real money moved</p>@endif
 <div class="notice">{{ $data['statement'] }}</div>
-<div class="section"><h2>Cost allocated to this payment</h2>
+<div class="section"><h2>{{ ($data['scope']??'booking')==='checkout' ? 'Stripe fee for this online payment' : 'Stripe fee allocated to this booking' }}</h2>
 <div class="amount">{{ $money($c['settlement_fee_minor'],$ccy) }}</div>
 <p>{{ $c['payer']==='provider' ? 'Deducted from provider earnings. Non-returned processing costs remain after a refund.' : 'Covered by Bookboll. This processing cost is not charged to the provider wallet.' }}</p>
 <table>
@@ -21,7 +21,7 @@ $money=fn($v,$currency)=>$currency.' '.number_format(\App\Support\Money::toMajor
 <tr><td>Payment status</td><td>{{ ucfirst($data['payment_status']) }}</td></tr>
 </table></div>
 @if($data['complete_charge_access'])<div class="section"><h2>Stripe fees on the original charge</h2>
-<p class="muted">These are the original Stripe fee components for the entire charge. A shared charge can cover more than one booking.</p>
+<p class="muted">These components make up the original online payment's Stripe fee. They are not additional deductions. A shared charge can cover more than one booking.</p>
 <table>
 @if($data['breakdown_verified'])@foreach($c['fee_details'] as $fee)<tr><td>{{ $fee['description'] ?: 'Stripe fee' }}</td><td>{{ $money($fee['amount'],$ccy) }}</td></tr>@endforeach
 @else<tr><td colspan="2">Stripe has not supplied a complete itemized breakdown. The confirmed total is shown below.</td></tr>@endif

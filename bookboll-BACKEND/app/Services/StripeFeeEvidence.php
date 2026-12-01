@@ -32,10 +32,26 @@ class StripeFeeEvidence
         $c=$p->processing_cost;
         return hash('sha256',json_encode([$p->charge_id,$c['balance_transaction_id']??null,$c['settlement_currency']??null,$c['stripe_fee_minor']??null]));
     }
-    public function data($actor, Payment $p): array
+    public function data($actor, Payment $p, bool $checkout = false): array
     {
         $cost=$p->processing_cost;
         $complete=$this->completeScope($actor,$p);
+        $bookingCount=1;
+        if ($checkout && $p->charge_id) {
+            $payments=$this->payments->authorizedQuery($actor)->where('charge_id',$p->charge_id)->where('method','online')
+                ->whereIn('type',['full','remaining','deposit','commission'])->get();
+            $bookingCount=$payments->pluck('booking_id')->filter()->unique()->count();
+            $verified=$payments->every(fn ($row) => ($row->processing_cost['status']??'')==='confirmed'
+                && ($row->processing_cost['source']??'')==='Stripe Balance Transaction API'
+                && ($row->processing_cost['balance_transaction_id']??null)===($cost['balance_transaction_id']??null)
+                && ($row->processing_cost['settlement_currency']??null)===($cost['settlement_currency']??null));
+            if ($verified) {
+                foreach (['settlement_fee_minor','settlement_payment_minor','payment_amount_minor','amount_minor'] as $key)
+                    $cost[$key]=$payments->sum(fn ($row) => (int)($row->processing_cost[$key]??0));
+                $payers=$payments->map(fn ($row) => $row->processing_cost['payer']??null)->unique();
+                $cost['payer']=$payers->count()===1?$payers->first():'mixed';
+            } else $cost['status']='pending';
+        }
         if (!$complete) foreach (['charge_amount_minor','settlement_amount_minor','stripe_fee_minor','stripe_net_minor','fee_details'] as $k) unset($cost[$k]);
         $rows=collect($cost['fee_details']??[]);
         $breakdown=$rows->isNotEmpty() && $rows->every(fn($r)=>strtoupper($r['currency']??'')===($cost['settlement_currency']??'') && isset($r['amount']))
@@ -43,12 +59,13 @@ class StripeFeeEvidence
         $test=(bool)config('preview.enabled') || str_starts_with((string)config('services.stripe.secret'),'sk_test_');
         $admin=PaymentRefundAccess::allows($actor);
         $p->loadMissing('booking.listing','booking.venue');
-        return ['payment_id'=>$p->payment_id,'payment_record_id'=>$p->id,'payment_status'=>$p->status,'currency'=>$p->currency,
+        return ['payment_id'=>$checkout?($p->booking?->checkout_reference ?: $p->charge_id):$p->payment_id,'payment_record_id'=>$p->id,'payment_status'=>$p->status,'currency'=>$p->currency,
             'minor_factor'=>Money::factor($p->currency),'settlement_minor_factor'=>Money::factor($cost['settlement_currency']??$p->currency),
-            'booking_ref'=>$p->booking?->booking_id,'listing_name'=>$p->booking?->listing?->name,'venue_name'=>$p->booking?->venue?->name,
+            'scope'=>$checkout?'checkout':'booking','booking_count'=>$bookingCount,
+            'booking_ref'=>$checkout?null:$p->booking?->booking_id,'listing_name'=>$p->booking?->listing?->name,'venue_name'=>$p->booking?->venue?->name,
             'cost'=>$cost,'complete_charge_access'=>$complete,'breakdown_verified'=>$breakdown,'sandbox'=>$test,
             'statement'=>'Prepared by Bookboll from Stripe Balance Transaction API records. This is not a Stripe-issued receipt or tax invoice.',
-            'allocation'=>'The original charge can cover several bookings. Costs are allocated across those bookings; the payer is stated above. Booking-currency equivalents use the actual Stripe settlement ratio.',
+            'allocation'=>$checkout ? 'One Stripe processing fee for the online payment across its bookings. Components below are included in that fee, not extra deductions. Access is restricted to your business records.' : 'This booking’s fee is part of the original online payment’s Stripe fee, not an additional charge. Booking-currency equivalents use the actual Stripe settlement ratio.',
             'report'=>$this->state($p,$complete),
             'stripe_payment_url'=>$admin ? 'https://dashboard.stripe.com/'.($test?'test/':'').'payments/'.rawurlencode($p->charge_id) : null,
             'stripe_invoices_url'=>$admin ? 'https://dashboard.stripe.com/'.($test?'test/':'').'settings/plans-and-fees/invoice-history' : null];

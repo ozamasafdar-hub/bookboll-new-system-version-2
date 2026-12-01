@@ -39,9 +39,9 @@ final class PaymentReportGroups
                 $candidates = array_keys($bookingCheckouts[$r['booking_id']] ?? []);
                 $checkout = $r['checkout_reference'] ?? (count($candidates) === 1 ? $candidates[0] : null);
                 if (!$checkout) continue;
-                // Group only the same collector, customer and currency.
+                // Offline balances are collected per booking, even when their deposits shared a checkout.
                 $collector = ($r['operator'] ?? '').'|'.($r['business_id'] ?? '').'|'.($r['customer_id'] ?? $r['customer_email'] ?? '');
-                $key = 'remaining:'.hash('sha256',$checkout.'|'.$r['currency'].'|'.$collector); $kind = 'remaining';
+                $key = 'remaining:'.hash('sha256',$checkout.'|booking:'.$r['booking_id'].'|'.$r['currency'].'|'.$collector); $kind = 'remaining';
             } else continue;
             $this->keys[$id] = $key;
             $this->counts[$key] = ($this->counts[$key] ?? 0) + 1;
@@ -67,7 +67,7 @@ final class PaymentReportGroups
         $groups = []; $entries = [];
         foreach ($matching as $r) {
             $r = $this->decorate($r); $key = $this->key($r);
-            if ($key && $this->counts[$key] > 1) $groups[$key][] = $r;
+            if ($key && ($this->counts[$key] > 1 || $this->kinds[$key] === 'remaining')) $groups[$key][] = $r;
             else $entries[] = $r;
         }
         foreach ($groups as $key => $children) {

@@ -68,6 +68,40 @@ function submitRefundForTest(string $fingerprint) {
     return test()->postJson('/api/admin/payments/'.test()->payment->id.'/refund', ['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll']);
 }
 
+it('cancels all shared-deposit bookings only after Stripe confirms and preserves collected cash', function () {
+    $this->payment->ownedAllocations()->delete();
+    $this->payment->forceFill(['type'=>'deposit','amount'=>10])->saveQuietly();
+    $second=Booking::withoutEvents(function () { $b=$this->booking->replicate();$b->uuid=(string)\Illuminate\Support\Str::uuid();$b->booking_id='QA-DEPOSIT-SECOND';$b->save();return $b; });
+    $other=Payment::withoutEvents(function () use ($second) { $p=$this->payment->replicate();$p->booking_id=$second->id;$p->payment_id='QA-DEPOSIT-SECOND';$p->save();return $p; });
+    $arrival=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL','financial_context'=>$this->context]));
+    $paid=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$second->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'paid','payment_id'=>'QA-COLLECTED','financial_context'=>$this->context]));
+    $this->gateway->data['amount']=2000;$this->gateway->resultStatus='pending';
+    $fingerprint=refundPreviewForTest();
+    $response=$this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider'])->assertOk()
+        ->assertJsonPath('data.policy_version',2)->assertJsonPath('data.retains_bookboll_fee',false);
+    expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending');
+    $this->putJson('/api/admin/bookings/'.$this->booking->id.'/payments/'.$arrival->id.'/collect',['method'=>'cash'])->assertStatus(409);
+    $this->gateway->data['refunds']['data'][0]['status']='succeeded';
+    app(PaymentRefundService::class)->sync(PaymentRefund::first());
+    app(PaymentRefundService::class)->sync(PaymentRefund::first());
+    expect($this->booking->fresh()->status)->toBe('cancelled')->and($second->fresh()->status)->toBe('cancelled')
+        ->and($arrival->fresh()->status)->toBe('cancelled')->and($arrival->fresh()->amount)->toBe('90.00')
+        ->and($paid->fresh()->status)->toBe('paid')->and($other->fresh()->status)->toBe('refunded')
+        ->and($this->booking->history()->where('action','booking_cancelled')->count())->toBe(1)
+        ->and($this->booking->fresh()->cancelled_by)->toBe($this->admin->id);
+    $this->putJson('/api/admin/bookings/'.$this->booking->id.'/dashboard',['booking_status'=>'confirmed'])->assertStatus(409);
+    expect($this->booking->fresh()->status)->toBe('cancelled');
+});
+
+it('keeps a deposit reservation and allows arrival collection when its refund fails', function () {
+    $this->payment->ownedAllocations()->delete();$this->payment->forceFill(['type'=>'deposit','amount'=>10])->saveQuietly();
+    $arrival=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL','financial_context'=>$this->context]));
+    $this->gateway->data['amount']=1000;$this->gateway->resultStatus='failed';
+    submitRefundForTest(refundPreviewForTest())->assertOk()->assertJsonPath('data.status','failed');
+    expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending');
+    $this->putJson('/api/admin/bookings/'.$this->booking->id.'/payments/'.$arrival->id.'/collect',['method'=>'cash'])->assertOk();
+});
+
 it('loads related allocations independently of table filters and preserves original amount', function () {
     $this->payment->forceFill(['notes'=>'Original collection note', 'financial_context'=>$this->context+['audit_evidence'=>str_repeat('history ',10000)]])->saveQuietly();
     $response = $this->getJson('/api/admin/payments/'.$this->payment->id.'/details?row_id='.$this->payment->id.':platform')->assertOk();

@@ -154,10 +154,10 @@ it('filters listings across checkout allocations with stable scoped choices and 
         ->assertJsonPath('data.summary.0.provider_pending',100);
     expect($filtered->json('data.filter_options'))->toBe($all->json('data.filter_options'));
     foreach ($filtered->json('data.payments.data') as $group) {
-        expect($group['partial'])->toBeTrue()->and($group['booking_count'])->toBe(1);
+        expect($group['partial'])->toBe($group['kind']==='online')->and($group['booking_count'])->toBe(1);
     }
     $this->getJson($url.'&listing_id='.$first->id.','.$second->id)->assertOk()
-        ->assertJsonPath('data.summary.0.total_sales',225)->assertJsonPath('data.payments.total',2);
+        ->assertJsonPath('data.summary.0.total_sales',225)->assertJsonPath('data.payments.total',3);
     $this->getJson($url.'&listing_id='.$first->id.'&location_id='.$this->ownVenue->id)->assertOk()
         ->assertJsonPath('data.payments.total',0)->assertJsonPath('data.summary',[]);
     $provider=$this->actingAs($this->provider)->getJson($url)->assertOk()->assertJsonPath('data.summary.0.total_sales',225);
@@ -186,97 +186,75 @@ it('offers owned venues as a business filter without treating external fees as o
     $this->getJson($base.'&business_id=bookboll')->assertOk()->assertJsonPath('data.payments.total',0);
 });
 
-it('shows one deposit and one remaining payment per checkout before pagination', function () {
-    $payments = sharedCheckoutFixture($this->externalVenue,$this->provider);
+it('shows one online payment and separate arrival records for each booking before pagination', function () {
+    $payments=sharedCheckoutFixture($this->externalVenue,$this->provider);
     $this->actingAs($this->platform);
-    $base = '/api/admin/payments/dashboard?report_version=2&group_by=stripe&sort=amount&sort_dir=asc&records_per_page=1';
-    $first = $this->getJson($base)->assertOk()->assertJsonPath('data.payments.total',2)
+    $base='/api/admin/payments/dashboard?report_version=2&group_by=stripe&sort=amount&sort_dir=asc&records_per_page=1';
+    $first=$this->getJson($base)->assertOk()->assertJsonPath('data.payments.total',3)
         ->assertJsonPath('data.payments.allocation_total',4)->assertJsonPath('data.summary.0.bookboll_received',45);
-    $group = $first->json('data.payments.data.0');
-    expect($group['row_kind'])->toBe('online_group')->and($group['amount'])->toEqual(45)
-        ->and($group['booking_count'])->toBe(2)->and($group['partial'])->toBeFalse()
-        ->and($group['payment_id'])->toStartWith('CHK-')->and($group['payment_id'])->toContain('-ONLINE-');
+    $online=$first->json('data.payments.data.0');
+    expect($online['row_kind'])->toBe('online_group')->and($online['amount'])->toEqual(45)->and($online['booking_count'])->toBe(2);
     $second=$this->getJson($base.'&page=2')->assertOk()->json('data.payments.data.0');
-    expect($second['amount'])->toEqual(180)->and($second['row_kind'])->toBe('remaining_group')
-        ->and($second['checkout_reference'])->toBe($group['checkout_reference'])
-        ->and($second['payment_id'])->toContain('-BAL-');
-    $flat = $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=allocation')->assertOk();
+    $third=$this->getJson($base.'&page=3')->assertOk()->json('data.payments.data.0');
+    expect($second['amount'])->toEqual(80)->and($third['amount'])->toEqual(100)
+        ->and($second['booking_count'])->toBe(1)->and($third['booking_count'])->toBe(1)
+        ->and($second['payment_id'])->not->toBe($third['payment_id']);
+    $flat=$this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=allocation')->assertOk();
     expect($flat->json('data.payments.total'))->toBe(4)->and($flat->json('data.summary'))->toBe($first->json('data.summary'));
-    $this->getJson('/api/admin/payments/'.$payments[0]->id.'/details')->assertOk()
-        ->assertJsonPath('data.online_group.amount',45)->assertJsonPath('data.online_group.booking_count',2)
-        ->assertJsonPath('data.checkout_payments.0.amount',180);
+    $this->getJson('/api/admin/payments/'.$payments[0]->id.'/details')->assertOk()->assertJsonPath('data.online_group.amount',45);
     $this->getJson('/api/admin/payments/'.$second['anchor']['id'].'/details')->assertOk()
-        ->assertJsonPath('data.checkout_payment.amount',180)->assertJsonPath('data.checkout_payments.0.amount',45);
-    $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&search='.$group['checkout_reference'])
-        ->assertOk()->assertJsonPath('data.payments.total',2);
+        ->assertJsonPath('data.checkout_payment.amount',80)->assertJsonPath('data.checkout_payment.booking_count',1);
 });
 
-it('collects one checkout balance atomically with one review and an idempotent audit record', function () {
+it('collects only the selected booking with an idempotent collection audit', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
-    $balance = Payment::where('type','remaining')->first();
-    $base='/api/admin/payments/'.$balance->id;
+    $balance=Payment::where('type','remaining')->first();$base='/api/admin/payments/'.$balance->id;
     $this->actingAs($this->platform)->getJson($base.'/collection-preview')->assertForbidden();
     $this->actingAs($this->provider);
-    $review=$this->getJson($base.'/collection-preview')->assertOk()->assertJsonPath('data.amount',180)->json('data');
+    $review=$this->getJson($base.'/collection-preview')->assertOk()->assertJsonPath('data.amount',100)->assertJsonPath('data.booking_count',1)->json('data');
     $body=['fingerprint'=>$review['fingerprint'],'method'=>'cash'];
     $this->postJson($base.'/collect-checkout',$body)->assertOk()->assertJsonPath('data.already_recorded',false);
     $this->postJson($base.'/collect-checkout',$body)->assertOk()->assertJsonPath('data.already_recorded',true);
-    expect(Payment::where('type','remaining')->where('status','paid')->count())->toBe(2);
+    expect(Payment::where('type','remaining')->where('status','paid')->count())->toBe(1)
+        ->and(Payment::where('type','remaining')->where('status','pending')->count())->toBe(1);
     $this->assertDatabaseCount('checkout_payment_collections',1);
-    expect($balance->fresh()->marked_paid_by)->toBe($this->provider->id);
-    $this->getJson($base.'/details')->assertOk()->assertJsonCount(2,'data.collections')
-        ->assertJsonPath('data.collections.0.recorded_by',$this->provider->name);
-    $this->assertDatabaseHas('checkout_payment_collections',['actor_id'=>$this->provider->id]);
-    $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=cash')
-        ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',180)
-        ->assertJsonPath('data.payments.data.0.status','paid')->assertJsonPath('data.summary.0.provider_received',180);
+    $this->getJson($base.'/details')->assertOk()->assertJsonCount(1,'data.collections')->assertJsonPath('data.collections.0.recorded_by',$this->provider->name);
+    $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=cash')->assertOk()
+        ->assertJsonPath('data.payments.total',2)->assertJsonPath('data.summary.0.provider_received',100)->assertJsonPath('data.summary.0.provider_pending',80);
 });
 
-it('rolls back every slot if any receipt in a checkout collection fails', function () {
+it('rolls back the selected collection if receipt recording fails', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
-    $balance=Payment::where('type','remaining')->first();
-    $base='/api/admin/payments/'.$balance->id;
-    $this->actingAs($this->provider);
-    $review=$this->getJson($base.'/collection-preview')->assertOk()->json('data');
-    $real=app(\App\Services\BookingService::class);
-    $calls=0;
+    $balance=Payment::where('type','remaining')->first();$base='/api/admin/payments/'.$balance->id;
+    $this->actingAs($this->provider);$review=$this->getJson($base.'/collection-preview')->assertOk()->json('data');
     $mock=\Mockery::mock(\App\Services\BookingService::class);
-    $mock->shouldReceive('dashboardCollect')->twice()->andReturnUsing(function ($request,$bookingId,$paymentId) use ($real,&$calls) {
-        return ++$calls === 2 ? sendError('Collection changed',[],409) : $real->dashboardCollect($request,$bookingId,$paymentId);
-    });
+    $mock->shouldReceive('dashboardCollect')->once()->andReturn(sendError('Collection changed',[],409));
     app()->instance(\App\Services\BookingService::class,$mock);
     $this->postJson($base.'/collect-checkout',['fingerprint'=>$review['fingerprint'],'method'=>'cash'])->assertStatus(409);
     expect(Payment::where('type','remaining')->where('status','pending')->count())->toBe(2);
     $this->assertDatabaseCount('checkout_payment_collections',0);
 });
 
-it('shows a partly collected checkout and rejects stale or cancelled collection reviews', function () {
-    sharedCheckoutFixture($this->externalVenue,$this->provider);
-    $balances=Payment::where('type','remaining')->orderBy('id')->get();
-    $this->actingAs($this->provider);
-    $base='/api/admin/payments/'.$balances[1]->id;
+it('keeps other booking collections independent and rejects a cancelled booking review', function () {
+    sharedCheckoutFixture($this->externalVenue,$this->provider);$balances=Payment::where('type','remaining')->orderBy('id')->get();
+    $this->actingAs($this->provider);$base='/api/admin/payments/'.$balances[1]->id;
     $old=$this->getJson($base.'/collection-preview')->assertOk()->json('data.fingerprint');
     $balances[0]->forceFill(['status'=>'paid'])->saveQuietly();
-    $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=cash')->assertOk()
-        ->assertJsonPath('data.payments.data.0.status','partially_paid')->assertJsonPath('data.payments.data.0.paid_amount',100)
-        ->assertJsonPath('data.payments.data.0.pending_amount',80);
-    $this->postJson($base.'/collect-checkout',['fingerprint'=>$old,'method'=>'cash'])->assertStatus(409);
     $review=$this->getJson($base.'/collection-preview')->assertOk()->assertJsonPath('data.amount',80)->json('data');
+    expect($review['fingerprint'])->toBe($old);
     $balances[1]->booking->forceFill(['status'=>'cancelled'])->saveQuietly();
     $this->postJson($base.'/collect-checkout',['fingerprint'=>$review['fingerprint'],'method'=>'cash'])->assertStatus(409);
     expect($balances[1]->fresh()->status)->toBe('pending');
-    $this->assertDatabaseCount('checkout_payment_collections',0);
 });
 
-it('does not merge remaining balances collected by different operators', function () {
+it('keeps arrival balances separate across bookings and operators', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
-    $other=reportFixtureBooking($this->ownVenue,$this->provider);
-    $p=reportFixturePayment($other,'deposit',10,'online','paid');
+    $other=reportFixtureBooking($this->ownVenue,$this->provider);$p=reportFixturePayment($other,'deposit',10,'online','paid');
     $p->forceFill(['charge_id'=>'ch_shared_checkout','payment_intent_id'=>'pi_shared_checkout'])->saveQuietly();
     reportFixturePayment($other,'remaining',40,'cash','pending');
     $rows=$this->actingAs($this->platform)->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=cash')
-        ->assertOk()->assertJsonPath('data.payments.total',2)->json('data.payments.data');
-    expect(collect($rows)->pluck('amount')->sort()->values()->all())->toEqual([40,180]);
+        ->assertOk()->assertJsonPath('data.payments.total',3)->json('data.payments.data');
+    expect(collect($rows)->pluck('amount')->sort()->values()->all())->toEqual([40,80,100]);
 });
 
 it('stamps new checkout slots with one stable reference before Stripe confirmation', function () {

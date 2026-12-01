@@ -9,7 +9,7 @@ use App\Support\Money;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
-/** One reviewed collection, with the existing booking receipts retained as allocations. */
+/** One reviewed offline collection for one booking, retaining its fee/share allocations. */
 final class CheckoutPaymentCollection
 {
     public function __construct(private PaymentDetailService $details) {}
@@ -19,6 +19,7 @@ final class CheckoutPaymentCollection
         abort_unless($actor->hasCapability(Capabilities::ACCEPT_PAYMENTS),403);
         $group = $this->details->details($actor,$id,$rowId)['checkout_payment'];
         abort_unless($group && $group['kind'] === 'remaining' && !$group['partial'],422,'Select a complete remaining payment.');
+        abort_unless($group['booking_count'] === 1,422,'Collect each booking separately when the customer arrives.');
         $rows = collect($group['bookings'])->flatMap(fn ($b) => $b['allocations']);
         $pending = $rows->where('status','pending');
         abort_unless($pending->isNotEmpty(),409,'This payment has already changed or been collected.');

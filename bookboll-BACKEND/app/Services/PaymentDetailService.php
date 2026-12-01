@@ -126,7 +126,9 @@ final class PaymentDetailService
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.' : null,
             'collection_restriction'=>\App\Support\BusinessSupport::session() ? 'Payments cannot be collected in a support session. Return to superadmin or sign in as an authorised business team member to record a payment.' : null,
-            'collections'=>$related->filter(fn ($p) => $p->marked_paid_by)->map(fn ($p) => \App\Support\PaymentActionEvidence::collection($p))->values()->all(),
+            'collections'=>$related->filter(fn ($p) => $p->marked_paid_by && ($p->id === $selected->id
+                || ($selected->method === 'online' && $p->method === 'online' && $p->charge_id === $source->charge_id)))
+                ->map(fn ($p) => \App\Support\PaymentActionEvidence::collection($p))->values()->all(),
             'refund'=> $refund ? $this->refundSummary($refund) : null];
     }
 

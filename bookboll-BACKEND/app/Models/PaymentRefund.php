@@ -5,6 +5,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class PaymentRefund extends Model
 {
+    public function retainsBookbollFee(): bool
+    {
+        return $this->requested_for === 'provider' && (int)($this->policy_version ?? 1) < 2;
+    }
+
     public function requester() { return $this->belongsTo(User::class, 'requested_by'); }
 
     protected $guarded = ['id'];
