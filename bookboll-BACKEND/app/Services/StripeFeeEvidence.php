@@ -48,7 +48,7 @@ class StripeFeeEvidence
             'booking_ref'=>$p->booking?->booking_id,'listing_name'=>$p->booking?->listing?->name,'venue_name'=>$p->booking?->venue?->name,
             'cost'=>$cost,'complete_charge_access'=>$complete,'breakdown_verified'=>$breakdown,'sandbox'=>$test,
             'statement'=>'Prepared by Bookboll from Stripe Balance Transaction API records. This is not a Stripe-issued receipt or tax invoice.',
-            'allocation'=>'The original charge can cover several bookings. Only the allocated cost shown for this payment is charged to its provider. Booking-currency equivalents use the actual Stripe settlement ratio.',
+            'allocation'=>'The original charge can cover several bookings. Costs are allocated across those bookings; the payer is stated above. Booking-currency equivalents use the actual Stripe settlement ratio.',
             'report'=>$this->state($p,$complete),
             'stripe_payment_url'=>$admin ? 'https://dashboard.stripe.com/'.($test?'test/':'').'payments/'.rawurlencode($p->charge_id) : null,
             'stripe_invoices_url'=>$admin ? 'https://dashboard.stripe.com/'.($test?'test/':'').'settings/plans-and-fees/invoice-history' : null];
