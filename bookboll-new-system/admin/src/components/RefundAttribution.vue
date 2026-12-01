@@ -1,0 +1,17 @@
+<script setup>
+import { safeStripeUrl } from '../lib/stripeInvoice.js'
+defineProps({ refund:Object, showReceipt:Boolean })
+const date=v=>v?new Date(v).toLocaleString():''
+</script>
+<template>
+ <aside v-if="refund" class="refund-attribution" aria-label="Refund attribution">
+  <strong>{{['provider','bookboll'].includes(refund.requested_for)?(refund.requested_for_label+'-requested refund'):'Refund initiator not recorded'}}</strong>
+  <span>Submitted by {{refund.submitted_by||'Not recorded'}}<template v-if="refund.requested_at"> · {{date(refund.requested_at)}}</template></span>
+  <p v-if="refund.requested_for==='provider'">Provider request processed by Bookboll. See the breakdown for any retained fees.</p>
+  <a v-if="showReceipt&&safeStripeUrl(refund.receipt_url)" :href="safeStripeUrl(refund.receipt_url)" target="_blank" rel="noopener noreferrer">Open Stripe refund receipt ↗</a>
+  <span v-else-if="showReceipt">Stripe refund receipt {{refund.status==='succeeded'?'not available for this record':'awaiting confirmation'}}.</span>
+ </aside>
+</template>
+<style scoped>
+.refund-attribution{display:flex;flex-direction:column;gap:6px;margin:14px 0;padding:14px 16px;border-left:3px solid var(--primary);background:var(--bg);font-size:12px;line-height:1.6;color:var(--text-secondary)}strong{color:var(--text);font-size:13px}p{margin:0}a{color:var(--primary);font-weight:600;align-self:flex-start;padding:4px 0}
+</style>

@@ -30,6 +30,8 @@ final class ProviderPaymentView
             $key = count($candidates) === 1 ? $candidates[0] : $charge['currency'].'|charge:'.$charge['id'];
             $groups[$key][] = $charge;
         }
+        $groups = array_filter($groups, fn ($group) => collect($group)->contains(fn ($r) => $r['recipient_kind'] === 'provider' || $r['category'] === 'unclassified')
+            || collect($group)->every(fn ($r) => !empty($r['wallet_charge'])));
         $entries = array_map(fn ($children) => self::entry($children), array_values($groups));
         if ($allRows !== null) {
             $counts = [];

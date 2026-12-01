@@ -8,7 +8,7 @@ export const paymentCards = platform => platform ? [
   ['owned_pending','Own bookings · to collect','Unpaid platform fee + venue share'],
 ] : [
   ['provider_received','Your net earnings','After Bookboll fees, refunds and confirmed processing costs. Follows the selected filters.'],
-  ['provider_received_online','Earned online','Your share of online payments after confirmed processing fees. Payout availability is in your wallet.'],
+  ['provider_received_online','Online wallet earnings','Your full-online payment share after fees and refunds. Excludes deposits retained by Bookboll. See your wallet for settlement amounts and monthly payouts.'],
   ['provider_received_offline','Collected directly','Cash, card at the venue and bank transfers received by your business.'],
   ['provider_pending','Still to collect','Unpaid amounts belonging to your business'],
 ]

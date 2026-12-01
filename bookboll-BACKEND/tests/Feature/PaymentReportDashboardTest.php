@@ -223,6 +223,10 @@ it('collects one checkout balance atomically with one review and an idempotent a
     $this->postJson($base.'/collect-checkout',$body)->assertOk()->assertJsonPath('data.already_recorded',true);
     expect(Payment::where('type','remaining')->where('status','paid')->count())->toBe(2);
     $this->assertDatabaseCount('checkout_payment_collections',1);
+    expect($balance->fresh()->marked_paid_by)->toBe($this->provider->id);
+    $this->getJson($base.'/details')->assertOk()->assertJsonCount(2,'data.collections')
+        ->assertJsonPath('data.collections.0.recorded_by',$this->provider->name);
+    $this->assertDatabaseHas('checkout_payment_collections',['actor_id'=>$this->provider->id]);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=cash')
         ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',180)
         ->assertJsonPath('data.payments.data.0.status','paid')->assertJsonPath('data.summary.0.provider_received',180);

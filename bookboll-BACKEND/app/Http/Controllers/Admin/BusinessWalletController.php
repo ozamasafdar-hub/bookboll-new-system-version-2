@@ -48,14 +48,21 @@ class BusinessWalletController extends Controller
         abort_unless($admin || AccessScope::isProviderScoped($r->user()), 403);
         $businesses = Business::query()->when(! $admin, fn ($q) => $q->whereKey(AccessScope::businessId($r->user()) ?: 0))->with('country.currency')->orderBy('name')->get();
         $wallets = BusinessWallet::whereIn('business_id', $businesses->modelKeys())->orderBy('currency')->get();
+        $settling = \App\Models\Payment::whereIn('financial_context->business_id', $businesses->modelKeys())
+            ->where('financial_context->wallet_version', 2)->where('method', 'online')->whereNotNull('charge_id')
+            ->whereIn('type', ['full', 'remaining'])->whereIn('status', ['paid', 'refunded'])
+            ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))
+            ->get(['id', 'booking_id', 'amount', 'currency', 'financial_context']);
 
         return sendSuccess('Business wallets', [
             'can_manage_payouts' => $admin && ! BusinessSupport::session(),
+            'pending_settlements'=>$settling->map(fn ($p) => ['payment_id'=>$p->id, 'business_id'=>$p->financial_context['business_id'],
+                'booking_id'=>$p->booking_id, 'amount'=>$p->amount, 'currency'=>$p->currency]),
             'businesses' => $businesses->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'currency' => $b->country?->currency?->code ?: 'QAR',
                 'bank_last4' => substr($b->wallet_bank_profile['bank']['iban'] ?? $b->wallet_bank_profile['bank']['account'] ?? '', -4),
                 'bank_country' => $b->wallet_bank_profile['bank']['country'] ?? null, 'auto_payout' => $b->wallet_bank_profile['auto_payout'] ?? true,
                 'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
-            'pending_debts' => BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')->with('booking:id,booking_id')->get()->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_ref'=>$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
+            'pending_debts' => BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')->with('booking:id,booking_id')->get()->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'booking_ref'=>$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
             'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
             'pending_payouts' => $admin ? BusinessWalletPayout::whereIn('wallet_id', $wallets->modelKeys())->where('status', 'pending')->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
                 $w = $wallets->find($p->wallet_id);

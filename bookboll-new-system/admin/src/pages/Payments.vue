@@ -178,7 +178,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 
     <details class="pay-summary-disclosure" :open="!platform"><summary>{{platform?'Payment totals & breakdowns':'Your earnings for this period'}} <ChevronRight :size="16"/></summary>
     <section class="pay-summary" :class="{ 'pay-summary-platform':platform }" aria-label="Payment totals" :aria-busy="loading">
-      <article v-for="[key,title,description] in cards" :key="key" class="pay-stat"><h2>{{ title }}</h2><strong v-for="amount in amounts(key)" :key="amount">{{ amount }}</strong><p>{{ description }}</p></article>
+      <article v-for="[key,title,description] in cards" :key="key" class="pay-stat"><h2>{{ title }}</h2><strong v-for="amount in amounts(key)" :key="amount">{{ amount }}</strong><p>{{ description }}</p><router-link v-if="!platform&&key==='provider_received_online'" class="pay-link" to="/payment-setup">Open online wallet ↗</router-link></article>
     </section>
 
     <div class="pay-breakdown">

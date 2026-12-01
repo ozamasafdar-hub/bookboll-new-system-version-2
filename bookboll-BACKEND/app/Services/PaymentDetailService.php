@@ -15,7 +15,7 @@ final class PaymentDetailService
     public function find($actor, int $id): Payment
     {
         return $this->report->authorizedQuery($actor)->with(['booking.venue','booking.listing','booking.user',
-            'subscription.program.venue','user','ownedAllocations','paymentRefund'])->findOrFail($id);
+            'subscription.program.venue','user','ownedAllocations','paymentRefund.requester','markedBy'])->findOrFail($id);
     }
 
     /** Includes siblings across pagination/filters, but never outside the actor's ledger. */
@@ -50,7 +50,7 @@ final class PaymentDetailService
             if ($connectionAnchor->payment_intent_id) $q->orWhere('payment_intent_id', $connectionAnchor->payment_intent_id);
             if ($selected->booking?->checkout_reference)
                 $q->orWhereHas('booking', fn ($b) => $b->where('checkout_reference',$selected->booking->checkout_reference));
-        })->with(['booking.venue','booking.listing','booking.user','subscription.program.venue','user','ownedAllocations','paymentRefund'])->get();
+        })->with(['booking.venue','booking.listing','booking.user','subscription.program.venue','user','ownedAllocations','paymentRefund.requester','markedBy'])->get();
         // A shared charge can have fee/share children without Stripe IDs. Include
         // those bookings' authorized siblings as well as their gross receipts.
         if ($related->pluck('booking_id')->filter()->unique()->count() > 1
@@ -59,7 +59,7 @@ final class PaymentDetailService
                 ->orWhereIn('booking_id', $related->pluck('booking_id')->filter()->unique())
                 ->orWhereIn('financial_context->wallet_booking_id', $related->pluck('booking_id')->filter()->unique())
                 ->orWhereIn('subscription_id', $related->pluck('subscription_id')->filter()->unique()))
-                ->with(['booking.venue','booking.listing','booking.user','subscription.program.venue','user','ownedAllocations','paymentRefund'])->get();
+                ->with(['booking.venue','booking.listing','booking.user','subscription.program.venue','user','ownedAllocations','paymentRefund.requester','markedBy'])->get();
         }
         $rows = [];
         $venueIds = AccessScope::allowedVenueIds($actor);
@@ -125,13 +125,13 @@ final class PaymentDetailService
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.' : null,
+            'collection_restriction'=>\App\Support\BusinessSupport::session() ? 'Payments cannot be collected in a support session. Return to superadmin or sign in as an authorised business team member to record a payment.' : null,
+            'collections'=>$related->filter(fn ($p) => $p->marked_paid_by)->map(fn ($p) => \App\Support\PaymentActionEvidence::collection($p))->values()->all(),
             'refund'=> $refund ? $this->refundSummary($refund) : null];
     }
 
     public function refundSummary(PaymentRefund $r): array
     {
-        return ['id'=>$r->stripe_refund_id, 'status'=>$r->status, 'amount'=>\App\Support\Money::toMajor($r->amount_minor, $r->currency),
-            'currency'=>$r->currency, 'requested_at'=>$r->created_at?->toIso8601String(), 'updated_at'=>$r->synced_at?->toIso8601String(),
-            'receipt_url'=>StripeDocumentLink::sanitize($r->receipt_url), 'reason'=>$r->reason,'requested_for'=>$r->requested_for];
+        return \App\Support\PaymentActionEvidence::refund($r);
     }
 }

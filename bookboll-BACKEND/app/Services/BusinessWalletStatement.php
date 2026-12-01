@@ -73,15 +73,16 @@ class BusinessWalletStatement
         ])->get()->keyBy('id');
         $paymentIds = $page->getCollection()->pluck('payment_id')->filter()->unique();
         $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->where('available_at','>',now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
-        $refunds = DB::table('payment_refunds')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
+        $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
         $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds) {
             $entry = $rows[$group->entry_id];
             $refund = $refunds->get($entry->payment?->payment_refund_id);
+            $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
             $activeRefund = $refund && !in_array($refund->status,['failed','canceled'],true);
             $status = 'Completed';
             if ($group->kind==='payment') {
                 $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
-                    : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ((int)($held[$group->payment_id]??0)>0?'On hold':'Available'));
+                    : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ((int)($held[$group->payment_id]??0)>0?'On hold':'Hold cleared'));
             } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {
                 $status = $group->net_minor>0?'Reversed':($activeRefund && $refund->status!=='succeeded'?'Pending':'Completed');
             }

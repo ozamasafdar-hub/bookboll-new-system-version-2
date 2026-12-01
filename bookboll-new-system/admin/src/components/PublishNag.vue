@@ -48,12 +48,13 @@ const show = computed(() =>
   <div v-if="show" class="pn">
     <Globe2 :size="16" class="pn-ico" />
     <div class="pn-txt">
-      <b>Your website isn't published yet</b> — customers can't visit
-      <span class="pn-host" data-no-translate>{{ host }}</span> until you publish it.
+      <b>Your website is still a draft</b>
+      <span>Preview your site, then publish it when you’re ready.</span>
+      <span class="pn-host" data-no-translate>{{ host }}</span>
     </div>
-    <router-link to="/brand" class="pn-cta">Publish my site <ArrowRight :size="13" /></router-link>
+    <router-link to="/brand" class="pn-cta">Review website <ArrowRight :size="14" /></router-link>
     <button type="button" class="pn-never" @click="dismissForever">Don't show again</button>
-    <button type="button" class="pn-x" title="Dismiss for now" @click="dismissSession"><X :size="15" /></button>
+    <button type="button" class="pn-x" title="Dismiss for now" aria-label="Dismiss website reminder" @click="dismissSession"><X :size="16" /></button>
   </div>
 </template>
 
@@ -77,4 +78,7 @@ const show = computed(() =>
   .pn-txt { flex-basis: calc(100% - 56px); }
   .pn-cta { min-height: 40px; }
 }
+.pn{background:var(--surface);border-color:var(--border);border-left:3px solid var(--primary);border-radius:8px;padding:16px 20px;gap:16px;color:var(--text-secondary);align-items:center}
+.pn-ico{color:var(--primary);width:22px;height:22px}.pn-txt{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:12px;line-height:1.6}.pn-txt b{color:var(--text);font-size:14px;flex-basis:100%}.pn-host{color:var(--text-muted);font-weight:400;overflow-wrap:anywhere}.pn-cta{background:var(--primary);border-radius:7px;font-weight:600;padding:10px 14px}.pn-cta:hover{background:var(--primary);filter:brightness(.95)}.pn-never{color:var(--text-muted);font-weight:400;text-decoration:none}.pn-never:hover{text-decoration:underline}.pn-x{color:var(--text-muted);min-width:36px;min-height:36px}.pn-x:hover{background:var(--bg)}
+@media(max-width:700px){.pn{position:relative;gap:12px;padding:16px}.pn-txt{padding-right:20px}.pn-cta{margin-left:38px}.pn-x{position:absolute;right:8px;top:8px}.pn-never{white-space:normal}}
 </style>

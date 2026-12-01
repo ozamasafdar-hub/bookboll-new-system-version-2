@@ -1,4 +1,5 @@
 <script setup>
+import RefundAttribution from './RefundAttribution.vue'
 import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
@@ -450,13 +451,13 @@ const timeline = computed(() => {
       ev.push({
         key: 'pmt' + p.id, ts: p.paid_at || p.created_at, tone: 'paid',
         text: `${label} of ${fmtAmt(p)} ${p.method === 'online' ? 'paid online' : `collected in ${METHOD_LABELS[p.method] || p.method || 'person'}`}`,
-        sub: p.paid_at ? '' : 'Recorded with the booking',
+        sub: p.collection ? `Recorded by ${p.collection.recorded_by}` : p.paid_at ? '' : 'Recorded with the booking',
       })
     } else {
       ev.push({
-        key: 'pmt' + p.id, ts: p.created_at, tone: 'muted',
+        key: 'pmt' + p.id, ts: p.refund?.updated_at || p.created_at, tone: 'muted',
         text: paymentState === 'refunded' ? `${label} of ${fmtAmt(p)} refunded` : ['cancelled','failed'].includes(paymentState) ? `${label} of ${fmtAmt(p)} — ${paymentState}` : `${label} of ${fmtAmt(p)} recorded — awaiting payment`,
-        sub: '',
+        sub: p.refund ? `${p.refund.requested_for_label}-requested · Submitted by ${p.refund.submitted_by}` : paymentState==='refunded'?'Refund initiator not recorded':'',
       })
     }
   }
@@ -1077,8 +1078,11 @@ function sendConfirmationEmail() {
                 <span class="bdm-pmt-date">Date: {{ fmtDateTime(pmt.paid_at || pmt.created_at) }}</span>
               </div>
 
+              <RefundAttribution :refund="pmt.refund" show-receipt/>
+              <p v-if="pmt.collection" class="bdm-activity-sub">Collected by {{pmt.collection.recorded_by}} · {{fmtDateTime(pmt.collection.recorded_at)}}</p>
+              <p v-if="inBusinessSupport&&activeBooking&&pmt.status==='pending'&&pmt.method!=='online'" class="bdm-activity-sub">Payment collection is restricted in support sessions. Use your authorised business or superadmin account.</p>
               <!-- ONE collect button → the Accept Payment sheet (methods + link + QR) -->
-              <div v-if="activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
+              <div v-if="!inBusinessSupport && activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
                 <button class="bdm-btn-mark" @click="openCollect(pmt)">
                   Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>

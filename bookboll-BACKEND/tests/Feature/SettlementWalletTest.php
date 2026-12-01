@@ -430,16 +430,16 @@ it('presents a provider customer payment once with its fees and reconciled net e
         ->assertJsonPath('data.statement_summary.net_minor',8700);
 });
 
-it('keeps deposits separate from arrival collections and does not charge the provider deposit processing', function () {
+it('excludes Bookboll deposits from provider payments and keeps arrival collections', function () {
     $b=settlementBooking($this,['payment_method'=>'deposit_remaining_on_arrival']);
     $p=settlementReceipt($b,10,'deposit');$this->fees->record(settlementCharge([$p],1000,100,'QAR'));
     $arrival=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'pending','date'=>now(),'payment_id'=>'QA-arrival','financial_context'=>$b->financial_context]));
     $data=$this->actingAs($this->owner)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments')->assertOk()->json('data');
-    expect($data['payments']['total'])->toBe(2)->and((float)$data['summary'][0]['provider_received'])->toBe(0.0)
+    expect($data['payments']['total'])->toBe(1)->and((float)$data['summary'][0]['provider_received'])->toBe(0.0)
         ->and((float)$data['summary'][0]['provider_pending'])->toBe(90.0);
     $deposit=collect($data['payments']['data'])->firstWhere('method','online');
-    expect((float)$deposit['amount'])->toBe(10.0)->and((float)$deposit['fee_amount'])->toBe(10.0)
-        ->and((float)$deposit['processing_amount'])->toBe(0.0)->and((float)$deposit['net_amount'])->toBe(0.0);
+    expect($deposit)->toBeNull();
+    $this->getJson('/api/admin/payments/analytics?presentation=payments')->assertOk()->assertJsonPath('data.summary.0.provider_pending',90)->assertJsonPath('data.summary.0.provider_received_online',0);
     $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()->assertJsonCount(1,'data.provider_payments');
     $arrival->update(['status'=>'paid']);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&refresh=1&method=cash')->assertOk()
@@ -533,17 +533,69 @@ it('includes every retained fee when opening either booking in a refunded shared
         ->assertJsonPath('data.statement_summary.net_minor',-2600)->assertJsonPath('data.balances.balance_minor',-2600);
 });
 
-it('attaches a retained deposit refund fee to the online payment rather than its arrival collection', function () {
+it('keeps deposit refund charges in the wallet without showing Bookboll deposits in provider online earnings', function () {
     $b=settlementBooking($this,['payment_method'=>'deposit_remaining_on_arrival']);
     $p=settlementReceipt($b,10,'deposit');$this->fees->record(settlementCharge([$p],1000,100,'QAR'));
     Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'paid','paid_at'=>now(),'date'=>now(),'payment_id'=>'QA-refunded-deposit-arrival','financial_context'=>$b->financial_context]));
     $r=settlementRefund($b,$p,'provider');$r->update(['status'=>'succeeded']);$this->ledger->refund($r,'succeeded');
     $p->forceFill(['status'=>'refunded'])->saveQuietly();
     $this->actingAs($this->owner)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&method=online')->assertOk()
-        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.fee_amount',10)
-        ->assertJsonPath('data.payments.data.0.processing_amount',0)->assertJsonPath('data.payments.data.0.net_amount',-10);
+        ->assertJsonPath('data.payments.total',0);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&method=cash')->assertOk()
         ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.net_amount',90);
     $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
-        ->assertJsonPath('data.provider_payment.net_amount',-10)->assertJsonCount(1,'data.provider_payments');
+        ->assertJsonPath('data.provider_payment',null)->assertJsonCount(1,'data.provider_payments');
+    $w=BusinessWallet::firstOrFail();
+    $this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->assertJsonPath('data.balances.balance_minor',-1000);
+});
+
+
+it('shows refund initiator and staff submitter consistently in payment and wallet evidence', function ($initiator) {
+    $admin=User::factory()->create(['name'=>'QA refund operator','status'=>'active']);$admin->assignRole('super_admin');
+    $b=settlementBooking($this);$p=settlementReceipt($b);$this->fees->record(settlementCharge([$p]));
+    $r=settlementRefund($b,$p,$initiator);$r->update(['requested_by'=>$admin->id,'status'=>'succeeded','receipt_url'=>'https://pay.stripe.com/receipts/qa-refund']);
+    $this->ledger->refund($r,'succeeded');$p->forceFill(['status'=>'refunded'])->saveQuietly();
+    $w=BusinessWallet::firstOrFail();
+    foreach ([$this->owner,$admin] as $actor) {
+        $this->actingAs($actor)->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
+            ->assertJsonPath('data.refund.requested_for',$initiator)->assertJsonPath('data.refund.submitted_by','QA refund operator')
+            ->assertJsonPath('data.refund.receipt_url','https://pay.stripe.com/receipts/qa-refund');
+        $this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1&type=refund')->assertOk()
+            ->assertJsonPath('data.entries.data.0.refund.requested_for',$initiator)
+            ->assertJsonPath('data.entries.data.0.refund.submitted_by','QA refund operator');
+    }
+    $view=(new \ReflectionClass(\App\Services\BookingService::class))->newInstanceWithoutConstructor();
+    $method=new \ReflectionMethod($view,'mapDashboardPayment');
+    expect($method->invoke($view,$p->fresh())['refund']['submitted_by'])->toBe('QA refund operator');
+})->with(['provider','bookboll']);
+
+it('returns pending offline fees and settlement work before the first settled wallet exists', function () {
+    $b=settlementBooking($this,['origin'=>'manual_admin','payment_method'=>'cash_on_arrival']);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_minor'=>300,'offline_fee_rate'=>3])])->saveQuietly();
+    app(SettlementWalletLedger::class)->offline($b);
+    $online=settlementBooking($this);$p=settlementReceipt($online);
+    $charge=settlementCharge([$p]);$charge['balance_transaction']=null;$this->fees->record($charge);
+    expect(BusinessWallet::count())->toBe(0);
+    $data=$this->actingAs($this->owner)->getJson('/api/admin/business-wallets')->assertOk()->json('data');
+    expect($data['wallets'])->toBeEmpty()->and($data['pending_debts'])->toHaveCount(1)
+        ->and($data['pending_debts'][0]['booking_id'])->toBe($b->id)->and($data['pending_debts'][0]['amount_minor'])->toBe(300)
+        ->and($data['pending_settlements'])->toHaveCount(1)->and($data['pending_settlements'][0]['payment_id'])->toBe($p->id);
+    $other=User::factory()->create(['status'=>'active']);$other->assignRole('provider_admin');
+    Business::create(['name'=>'Other wallet','username'=>'other-pending-wallet','owner_id'=>$other->id,'status'=>'active']);
+    $this->actingAs($other)->getJson('/api/admin/business-wallets')->assertOk()->assertJsonCount(0,'data.pending_debts')->assertJsonCount(0,'data.pending_settlements');
+});
+
+it('separates payouts awaiting approval, transfers processing and amounts already sent', function () {
+    $w=$this->ledger->wallet($this->business->id,'AUD');
+    $this->ledger->entry($w,'qa-stage-credit','adjustment',10000,now());
+    $waiting=$w->payouts()->create(['cycle'=>'2026-08','amount_minor'=>1000,'bank_snapshot'=>[]]);
+    $processing=$w->payouts()->create(['cycle'=>'2026-09','amount_minor'=>2000,'bank_snapshot'=>[]]);
+    \App\Models\ProviderWiseTransfer::create(['payout_id'=>$processing->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'status'=>'processing','bank_snapshot'=>[],'profile_id'=>1,'balance_id'=>1,'debit_minor'=>2000,'created_by'=>$this->owner->id,'submitted_at'=>now()]);
+    $w->payouts()->create(['cycle'=>'2026-07','amount_minor'=>3000,'bank_snapshot'=>[],'status'=>'paid','paid_at'=>now()]);
+    $w->payouts()->create(['cycle'=>'2026-06','amount_minor'=>500,'bank_snapshot'=>[],'status'=>'cancelled']);
+    $this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()
+        ->assertJsonPath('data.balances.payout_review_minor',1000)->assertJsonPath('data.balances.payout_processing_minor',2000)
+        ->assertJsonPath('data.balances.payout_sent_minor',3000)->assertJsonPath('data.balances.awaiting_payout_minor',3000)
+        ->assertJsonPath('data.balances.available_minor',7000)->assertJsonPath('data.balances.month_end_minor',7000);
 });

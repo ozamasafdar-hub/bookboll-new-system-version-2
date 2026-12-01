@@ -5690,10 +5690,12 @@ class BookingService
             'stripe_invoice_url' => StripeDocumentLink::appliesTo($method, $status)
                 ? StripeDocumentLink::sanitize($p->stripe_invoice_url)
                 : null,
+            'refund' => $p->paymentRefund ? \App\Support\PaymentActionEvidence::refund($p->paymentRefund) : null,
+            'collection' => \App\Support\PaymentActionEvidence::collection($p),
             'stripe_receipt_url' => StripeDocumentLink::appliesTo($method, $status)
                 ? StripeDocumentLink::sanitize($p->stripe_receipt_url)
                 : null,
-            'paid_at'      => $status === 'paid' ? $paidAt : null,
+            'paid_at'      => $status === 'paid' ? ($p->paid_at?->toIso8601String() ?: $paidAt) : null,
             'created_at'   => $p->created_at?->toIso8601String(),
         ];
     }
