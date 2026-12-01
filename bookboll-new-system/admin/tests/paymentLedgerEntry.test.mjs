@@ -25,12 +25,13 @@ test('selection checkboxes render only with explicit superadmin selection permis
 })
 
 test('shared checkout is one combined payment with a single details action and no direct refund action', async () => {
-  const html=await render({payment:group,canRefund:true})
+  const html=await render({payment:{...group,display_reference:'PAY-024098'},canRefund:true})
   assert.match(html,/Online deposit/)
-  assert.match(html,/CHK-EXAMPLE-ONLINE/)
+  assert.match(html,/PAY-024098/)
+  assert.doesNotMatch(html,/CHK-EXAMPLE-ONLINE/)
   assert.match(html,/2 bookings/)
   assert.match(html,/45\.00/)
-  assert.equal((html.match(/aria-label="View details for payment CHK-EXAMPLE-ONLINE"/g)||[]).length,1)
+  assert.equal((html.match(/aria-label="View details for payment PAY-024098"/g)||[]).length,1)
   assert.doesNotMatch(html,/aria-label="Review refund/)
   assert.doesNotMatch(html,/Separate arrival balance/)
 })

@@ -82,3 +82,5 @@
  .pay-detail.pay-detail-expanded .pay-detail-footer{padding:12px 18px}
  .pay-detail .pay-detail-footer>span{max-width:190px;line-height:1.5}
 }
+
+.pay-short-reference{display:block;margin-top:6px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}

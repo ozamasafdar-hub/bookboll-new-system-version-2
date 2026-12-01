@@ -4,7 +4,7 @@ namespace App\Support;
 /** Checkout payments contain booking allocations; parents never add revenue. */
 final class PaymentReportGroups
 {
-    private array $keys = [], $counts = [], $references = [], $kinds = [], $paymentReferences = [];
+    private array $keys = [], $counts = [], $references = [], $kinds = [], $paymentReferences = [], $displayIds = [];
 
     public function __construct(array $rows)
     {
@@ -48,6 +48,7 @@ final class PaymentReportGroups
             $this->references[$key] = $checkout;
             $this->kinds[$key] = $kind;
             $this->paymentReferences[$key] = $checkout.'-'.($kind === 'online' ? 'ONLINE' : 'BAL').'-'.strtoupper(substr(explode(':',$key,2)[1],0,6));
+            if ($sourceId = PaymentReference::sourceId($r)) $this->displayIds[$key] = min($this->displayIds[$key] ?? $sourceId, $sourceId);
         }
     }
 
@@ -55,10 +56,14 @@ final class PaymentReportGroups
 
     public function decorate(array $r): array
     {
+        $r['source_payment_reference'] = PaymentReference::forRow($r);
         if ($key = $this->key($r)) {
             $r['checkout_reference'] = $this->references[$key];
             $r['checkout_payment_reference'] = $this->paymentReferences[$key];
+            // Preserve the full-scope alias when a filtered provider view is regrouped.
+            $r['display_reference'] ??= isset($this->displayIds[$key]) ? PaymentReference::format($this->displayIds[$key]) : null;
         }
+        $r['display_reference'] ??= $r['source_payment_reference'];
         return $r;
     }
 
@@ -86,6 +91,7 @@ final class PaymentReportGroups
             $entries[] = [
                 'id'=>$key, 'row_kind'=>$kind === 'online' ? 'online_group' : 'remaining_group', 'kind'=>$kind,
                 'payment_id'=>$first['checkout_payment_reference'],'checkout_reference'=>$first['checkout_reference'],
+                'display_reference'=>$first['display_reference'],
                 'title'=>$kind === 'online' ? ($unique('type','full') === 'deposit' ? 'Online deposit' : 'Online payment') : 'Remaining payment',
                 'method'=>$kind === 'online' ? 'online' : $unique('method','mixed'), 'currency'=>$first['currency'],
                 'amount'=>Money::toMajor($minor,$first['currency']), 'paid_amount'=>Money::toMajor($paid,$first['currency']),

@@ -5,7 +5,7 @@ const props=defineProps({payment:Object,provider:Boolean,canRefund:Boolean,canCo
 const emit=defineEmits(['details','booking','select'])
 const p=computed(()=>props.payment)
 const grouped=computed(()=>['online_group','remaining_group'].includes(p.value.row_kind))
-const reference=computed(()=>p.value.checkout_payment_reference||p.value.payment_id||'#'+p.value.id)
+const reference=computed(()=>p.value.display_reference||p.value.checkout_payment_reference||p.value.payment_id||'#'+p.value.id)
 const title=computed(()=>(grouped.value||p.value.provider_payment)?p.value.title:labelFor(paymentCategories,p.value.category))
 const status=computed(()=>p.value.status==='partially_paid'?'Partly collected':p.value.status==='partially_refunded'?'Partly refunded':p.value.status==='mixed'?'Mixed statuses':labelFor(statusOptions,p.value.status))
 function details(){emit('details',p.value.provider_payment?{id:p.value.source_payment_id,original:true}:grouped.value?p.value.anchor:p.value,false)}

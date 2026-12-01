@@ -279,6 +279,29 @@ it('labels a filtered part of a shared payment and does not add unmatched fees i
         ->assertJsonPath('data.summary.0.platform_fees',25);
 });
 
+it('keeps short payment references consistent across search filters details and independent collections', function () {
+    $payments=sharedCheckoutFixture($this->externalVenue,$this->provider);
+    $path='/api/admin/payments/dashboard?report_version=2&group_by=stripe';
+    $reference='PAY-'.str_pad((string)$payments[0]->id,6,'0',STR_PAD_LEFT);
+    $this->actingAs($this->platform);
+    $this->getJson($path.'&search='.$reference)->assertOk()->assertJsonPath('data.payments.total',1)
+        ->assertJsonPath('data.payments.data.0.display_reference',$reference)->assertJsonPath('data.payments.data.0.amount',45);
+    $this->getJson($path.'&method=online&booking_id='.$payments[1]->booking_id)->assertOk()
+        ->assertJsonPath('data.payments.data.0.display_reference',$reference)->assertJsonPath('data.payments.data.0.booking_count',1);
+    $this->getJson('/api/admin/payments/'.$payments[1]->id.'/details')->assertOk()
+        ->assertJsonPath('data.checkout_payment.display_reference',$reference);
+    $this->getJson($path.'&search='.$payments[1]->payment_id)->assertOk()->assertJsonPath('data.payments.total',1);
+    $arrivals=Payment::where('type','remaining')->orderBy('id')->get();
+    foreach ($arrivals as $arrival) {
+        $short='PAY-'.str_pad((string)$arrival->id,6,'0',STR_PAD_LEFT);
+        $this->actingAs($this->provider)->getJson($path.'&search='.$short)->assertOk()
+            ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.display_reference',$short)
+            ->assertJsonPath('data.payments.data.0.booking_count',1);
+        $this->getJson('/api/admin/payments/'.$arrival->id.'/details')->assertOk()
+            ->assertJsonPath('data.provider_payment.display_reference',$short);
+    }
+});
+
 it('keeps shared payments in the same-day order of their original receipt ids', function () {
     $older=reportFixturePayment(reportFixtureBooking($this->externalVenue,$this->provider),'deposit',12,'online','cancelled');
     sharedCheckoutFixture($this->externalVenue,$this->provider);
