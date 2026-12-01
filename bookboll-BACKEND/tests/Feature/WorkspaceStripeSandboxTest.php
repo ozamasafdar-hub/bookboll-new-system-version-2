@@ -83,3 +83,18 @@ it('still requires a workspace account and leaves unrelated integrations blocked
         expect($middleware->handle(Request::create($path,'POST'),$next)->getStatusCode())->toBe(409);
     }
 });
+
+it('allows the exact offline collection route without opening payment integrations or copied accounts', function () {
+    $middleware=new PaymentsPreviewAccess();$next=fn()=>response()->json(['reached'=>true]);
+    $request=Request::create('/api/admin/payments/123/collect-checkout','POST',['method'=>'cash']);
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(401);
+    Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'copied@example.com','workspace_access'=>false]));
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(403);
+    Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'qa@example.com','workspace_access'=>true]));
+    config(['preview.stripe_sandbox'=>false]);
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(200);
+    foreach ([['GET','/api/admin/payments/123/collect-checkout'],['POST','/api/admin/payments/123/collect-checkout/extra'],
+        ['POST','/api/admin/plan/checkout'],['POST','/api/customer/payments/create-checkout-session']] as [$method,$path]) {
+        expect($middleware->handle(Request::create($path,$method),$next)->getStatusCode())->toBe(409);
+    }
+});
