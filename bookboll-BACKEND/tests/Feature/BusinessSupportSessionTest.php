@@ -146,3 +146,13 @@ it('uses the scoped bearer even when a superadmin web cookie is also authenticat
     BusinessSupportSession::first()->finish('test_exit'); Auth::forgetGuards();
     $this->actingAs($f[0],'web')->withHeader('Authorization','Bearer '.$data['token'])->getJson('/api/me')->assertUnauthorized();
 });
+
+it('allows fee evidence generation in a support session but still uses its scoped identity',function () {
+    $f=bsFixture(); $token=bsStart($f)['token'];
+    $this->mock(\App\Services\StripeFeeEvidence::class,function($mock)use($f){
+        $mock->shouldReceive('request')->once()->withArgs(fn($actor,$id)=>$actor->id===$f[1]->id && $id===987654)
+            ->andReturn(['status'=>'waiting']);
+    });
+    bsRequest($token,'POST','/api/admin/payments/987654/fee-report')->assertOk()->assertJsonPath('data.status','waiting');
+    bsRequest($token,'POST','/api/admin/payments/987654/refund')->assertForbidden();
+});

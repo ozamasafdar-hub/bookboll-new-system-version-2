@@ -63,6 +63,8 @@ class BusinessSupportAccess
     {
         $path = $r->path(); $method = $r->method();
         if ($path === 'api/business-support/exit' && $method === 'POST') return true;
+        // Produces an evidence report from existing Stripe records; no financial changes.
+        if ($method==='POST' && preg_match('~^api/admin/payments/\d+/fee-report$~',$path)) return true;
         if (in_array($method, ['GET','HEAD'], true)) {
             // Some legacy GET endpoints confirm checkout or trigger delivery.
             if (preg_match('~(?:checkout|stripe|sweep|confirm|generate|connect|security|password|token)~i', $path)) return false;

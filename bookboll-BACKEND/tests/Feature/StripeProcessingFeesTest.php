@@ -188,3 +188,134 @@ it('uses the same actual-cost totals in the payments API and analytics', functio
     $analytics = $this->getJson('/api/admin/payments/analytics'.$q)->assertOk()->json('data.summary');
     expect($report)->toBe($analytics)->and((float) $report[0]['provider_received'])->toBe(83.51);
 });
+
+function feeProofFixture($t): Payment
+{
+    $p=costReceipt(costBooking($t));$t->ledger->online($p->booking,[$p->id]);
+    $charge=costCharge([$p],484,'AUD',8255);
+    $charge['balance_transaction']['fee_details']=[
+        ['amount'=>150,'currency'=>'aud','description'=>'Stripe currency conversion fee','type'=>'stripe_fee'],
+        ['amount'=>290,'currency'=>'aud','description'=>'Stripe processing fees','type'=>'stripe_fee'],
+        ['amount'=>44,'currency'=>'aud','description'=>'GST','type'=>'tax']];
+    app(StripeProcessingFees::class)->record($charge);
+    return $p->fresh();
+}
+function feeProofCsv(Payment $p, string $amount='4.40', string $tax='0.44', string $currency='aud'): string
+{
+    return "incurred_by,incurred_by_type,fee_description,amount,tax,currency,balance_transaction_id,fee_transaction_id,incurred_at\n"
+        ."ch_other,charge,PRIVATE OTHER BUSINESS,100,0,aud,txn_other,fee_other,2026-11-01\n"
+        .$p->charge_id.",charge,Stripe processing and conversion fees,$amount,$tax,$currency,txn_source,fee_this,2026-11-01\n";
+}
+function mockFeeProofGateway($t, Payment $p, array $run, ?string $csv=null): void
+{
+    app()->instance(\App\Services\StripeProcessingFeeGateway::class, \Mockery::mock(\App\Services\StripeProcessingFeeGateway::class,function($mock)use($p){
+        $mock->shouldReceive('charge')->once()->with($p->charge_id)->andReturn(['id'=>$p->charge_id,'created'=>100,'livemode'=>false,'balance_transaction'=>['id'=>$p->processing_cost['balance_transaction_id']]]);
+    }));
+    app()->instance(\App\Services\StripeFeeReportGateway::class, \Mockery::mock(\App\Services\StripeFeeReportGateway::class,function($mock)use($run,$csv){
+        $mock->shouldReceive('type')->once()->andReturn(['livemode'=>false,'data_available_start'=>1,'data_available_end'=>200]);
+        $mock->shouldReceive('start')->once()->with(1,200,'AUD',\Mockery::type('string'))->andReturn($run);
+        if($csv!==null)$mock->shouldReceive('contents')->once()->andReturn($csv);
+    }));
+}
+function feeProofRun(array $extra=[]): array
+{
+    return $extra+['id'=>'frr_qa','report_type'=>\App\Services\StripeFeeReportGateway::TYPE,'livemode'=>false,'status'=>'succeeded','result'=>['id'=>'file_qa','type'=>'csv','size'=>500]];
+}
+it('shows actual Stripe components and creates a clearly labelled PDF without changing the wallet',function(){
+    $p=feeProofFixture($this);$before=BusinessWallet::first()->entries()->count();
+    $this->actingAs($this->owner)->getJson('/api/admin/payments/'.$p->id.'/processing-cost')->assertOk()
+        ->assertJsonPath('data.breakdown_verified',true)->assertJsonPath('data.cost.fee_details.2.description','GST')
+        ->assertJsonPath('data.stripe_invoices_url',null)->assertJsonPath('data.report.status','not_requested');
+    $pdf=$this->get('/api/admin/payments/'.$p->id.'/processing-cost?download=1&format=pdf')->assertOk()->assertDownload('bookboll-fee-statement-'.$p->id.'.pdf');
+    expect($pdf->getContent())->toStartWith('%PDF-');
+    expect(view('pdfs.stripe-processing-cost',['data'=>app(\App\Services\StripeFeeEvidence::class)->data($this->owner,$p)])->render())
+        ->toContain('not a Stripe-issued receipt or tax invoice','AUD 1.50','AUD 2.90','AUD 0.44','AUD 4.84');
+    expect(BusinessWallet::first()->entries()->count())->toBe($before);
+});
+it('downloads only charge-matched Stripe report rows after reconciling tax and prevents duplicate report creation',function(){
+    $p=feeProofFixture($this);mockFeeProofGateway($this,$p,feeProofRun(),feeProofCsv($p));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','ready');
+    $this->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.report_id','frr_qa');
+    $csv=$this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertDownload()->streamedContent();
+    expect($csv)->toContain($p->charge_id,'4.40','0.44')->not->toContain('ch_other','PRIVATE OTHER BUSINESS');
+    expect(json_encode(\App\Models\StripeFeeReport::first()->extracted_rows))->not->toContain('ch_other');
+});
+it('refuses a report that cannot substantiate the exact processing cost',function($amount,$tax,$currency){
+    $p=feeProofFixture($this);mockFeeProofGateway($this,$p,feeProofRun(),feeProofCsv($p,$amount,$tax,$currency));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','retry');
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertNotFound();
+    expect(\App\Models\StripeFeeReport::first()->extracted_rows)->toBeNull();
+})->with([['4.40','0','aud'],['4.40','0.44','usd'],['invalid','0.44','aud']]);
+it('polls a pending Stripe report without creating another report',function(){
+    $p=feeProofFixture($this);mockFeeProofGateway($this,$p,feeProofRun(['status'=>'pending']));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','pending');
+    $this->travel(11)->seconds();
+    $this->mock(\App\Services\StripeFeeReportGateway::class,function($mock)use($p){
+        $mock->shouldReceive('report')->once()->with('frr_qa')->andReturn(feeProofRun());
+        $mock->shouldReceive('contents')->once()->andReturn(feeProofCsv($p));
+    });
+    $this->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','ready');
+});
+it('shows an honest unavailable state when Stripe does not support sandbox reports',function(){
+    $p=feeProofFixture($this);
+    $this->mock(\App\Services\StripeProcessingFeeGateway::class,fn($mock)=>$mock->shouldReceive('charge')->once()->andReturn(['created'=>100,'livemode'=>false,'balance_transaction'=>['id'=>$p->processing_cost['balance_transaction_id']]]));
+    $this->mock(\App\Services\StripeFeeReportGateway::class,fn($mock)=>$mock->shouldReceive('type')->once()->andThrow(\Stripe\Exception\InvalidRequestException::factory('Report requires live mode.')));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','unavailable');
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertNotFound();
+});
+it('waits for the report data window instead of requesting an incomplete report',function(){
+    $p=feeProofFixture($this);
+    $this->mock(\App\Services\StripeProcessingFeeGateway::class,fn($mock)=>$mock->shouldReceive('charge')->once()->andReturn(['created'=>300,'livemode'=>false,'balance_transaction'=>['id'=>$p->processing_cost['balance_transaction_id']]]));
+    $this->mock(\App\Services\StripeFeeReportGateway::class,fn($mock)=>$mock->shouldReceive('type')->once()->andReturn(['data_available_start'=>1,'data_available_end'=>200,'livemode'=>false]));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk()->assertJsonPath('data.status','waiting')->assertJsonPath('data.can_check',false);
+});
+it('does not expose fee proof or original charge totals outside the authorized scope',function(){
+    $p=feeProofFixture($this);
+    $other=User::factory()->create(['status'=>'active']);$other->assignRole('provider_admin');
+    $this->actingAs($other)->get('/api/admin/payments/'.$p->id.'/processing-cost?download=1&format=pdf')->assertNotFound();
+    $this->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertNotFound();
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertNotFound();
+    // A second business receipt on the same charge makes original totals private.
+    Payment::withoutEvents(fn()=>Payment::create(['payment_id'=>'FEE-OTHER-PRIVATE','amount'=>100,'currency'=>'QAR','type'=>'full','method'=>'online','status'=>'paid','charge_id'=>$p->charge_id,'user_id'=>$other->id,'financial_context'=>['operator'=>'provider','provider_owner_id'=>$other->id,'business_id'=>99999]]));
+    $this->actingAs($this->owner)->getJson('/api/admin/payments/'.$p->id.'/processing-cost')->assertOk()
+        ->assertJsonPath('data.report.status','restricted')->assertJsonMissingPath('data.cost.fee_details')->assertJsonMissingPath('data.cost.stripe_fee_minor');
+    $this->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertForbidden();
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertForbidden();
+});
+it('escapes spreadsheet formulas in extracted source descriptions',function(){
+    $p=feeProofFixture($this);mockFeeProofGateway($this,$p,feeProofRun(),str_replace('Stripe processing and conversion fees','=HYPERLINK(1)',feeProofCsv($p)));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk();
+    expect($this->get('/api/admin/payments/'.$p->id.'/fee-report')->streamedContent())->toContain("'=HYPERLINK(1)");
+});
+it('invalidates a previously downloaded report after the recorded cost changes',function(){
+    $p=feeProofFixture($this);mockFeeProofGateway($this,$p,feeProofRun(),feeProofCsv($p));
+    $this->actingAs($this->owner)->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertOk();
+    $p->forceFill(['processing_cost'=>array_replace($p->processing_cost,['stripe_fee_minor'=>500])])->saveQuietly();
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertNotFound();
+});
+it('gives only platform admins the account-wide Stripe invoice links',function(){
+    $p=feeProofFixture($this);$admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $this->actingAs($admin)->getJson('/api/admin/payments/'.$p->id.'/processing-cost')->assertOk()
+        ->assertJsonPath('data.stripe_invoices_url','https://dashboard.stripe.com/settings/plans-and-fees/invoice-history');
+});
+
+it('fetches report contents only from the authenticated Stripe file endpoint',function(){
+    config(['preview.enabled'=>false,'services.stripe.secret'=>'sk_test_fee_evidence_fixture']);
+    \Illuminate\Support\Facades\Http::preventStrayRequests();
+    \Illuminate\Support\Facades\Http::fake(['https://files.stripe.com/v1/files/file_qa/contents'=>\Illuminate\Support\Facades\Http::response('fixture csv')]);
+    $contents=app(\App\Services\StripeFeeReportGateway::class)->contents(['id'=>'file_qa','size'=>11,'type'=>'csv','url'=>'https://untrusted.invalid/contents']);
+    expect($contents)->toBe('fixture csv');
+    \Illuminate\Support\Facades\Http::assertSent(fn($r)=>$r->url()==='https://files.stripe.com/v1/files/file_qa/contents'
+        && $r->hasHeader('Authorization','Basic '.base64_encode('sk_test_fee_evidence_fixture:')));
+});
+
+it('rejects invalid or oversized report files before using credentials',function($file){
+    \Illuminate\Support\Facades\Http::fake();
+    try { app(\App\Services\StripeFeeReportGateway::class)->contents($file); $this->fail('Invalid file accepted'); }
+    catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { expect($e->getStatusCode())->toBe(409); }
+    \Illuminate\Support\Facades\Http::assertNothingSent();
+})->with([
+    [['id'=>'../file','size'=>10,'type'=>'csv']],
+    [['id'=>'file_qa','size'=>30*1024*1024,'type'=>'csv']],
+    [['id'=>'file_qa','size'=>10,'type'=>'pdf']],
+]);

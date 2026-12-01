@@ -223,6 +223,21 @@ it('blocks financial scheduled commands until release verification', function ()
     catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { expect($e->getStatusCode())->toBe(503); }
 });
 
+it('allows only the known read-only fee report while processor writes remain locked', function () {
+    $inner = new class implements \Stripe\HttpClient\ClientInterface {
+        public int $calls = 0;
+        public function request($method,$url,$headers,$params,$file,$mode='v1') { $this->calls++; return ['{}',200,[]]; }
+    };
+    $client = new ReleaseGuardedStripeClient($inner);
+    $params = ['report_type'=>\App\Services\StripeFeeReportGateway::TYPE];
+    $client->request('post','https://api.stripe.com/v1/reporting/report_runs',[],$params,false);
+    foreach ([['/v1/refunds',$params],['/v1/reporting/report_runs',['report_type'=>'unknown']]] as [$path,$body]) {
+        try { $client->request('post','https://api.stripe.com'.$path,[],$body,false); $this->fail('Unexpected write allowed'); }
+        catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { expect($e->getStatusCode())->toBe(503); }
+    }
+    expect($inner->calls)->toBe(1);
+});
+
 
 it('requires the current free membership management check rather than retired listing billing', function () {
     signReleaseFixture(['membership_management' => ['passed' => false]]);

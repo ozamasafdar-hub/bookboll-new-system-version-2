@@ -64,6 +64,7 @@ jobs:
           php vendor/bin/pest tests/Feature/BookingPaymentSyncTest.php
           php vendor/bin/pest tests/Feature/MultipleBusinessOwnersTest.php
           php vendor/bin/pest tests/Feature/BusinessSupportSessionTest.php
+          php vendor/bin/pest tests/Feature/StripeProcessingFeesTest.php
           php vendor/bin/pest tests/Feature/BusinessPhoneTest.php tests/Feature/ProviderSettingsTest.php
           php vendor/bin/pest tests/Feature/BusinessLifecycleTest.php tests/Feature/BusinessEmailVerificationTest.php
           php tests/payment-report-rules.php

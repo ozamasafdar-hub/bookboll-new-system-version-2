@@ -754,6 +754,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('payments/release-checks', [\App\Http\Controllers\Admin\PaymentReleaseController::class, 'show']);
             Route::get('payments/{id}/details', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'show'])->whereNumber('id');
             Route::get('payments/{id}/processing-cost', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'processingCost'])->whereNumber('id');
+            Route::post('payments/{id}/fee-report', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'feeReport'])->whereNumber('id')->middleware('throttle:6,1');
+            Route::get('payments/{id}/fee-report', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'feeReportDownload'])->whereNumber('id')->middleware('throttle:30,1');
             Route::get('payments/bulk-selection', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'selection'])->middleware('throttle:30,1');
             Route::post('payments/bulk-preview', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'preview'])->middleware('throttle:180,1');
             Route::post('payments/bulk-action', [\App\Http\Controllers\Admin\PaymentBulkController::class, 'save'])->middleware('throttle:180,1');

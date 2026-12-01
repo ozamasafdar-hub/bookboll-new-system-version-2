@@ -8,19 +8,18 @@ use Illuminate\Http\Request;
 
 class PaymentDetailController extends Controller
 {
-    public function processingCost(Request $request, int $id, PaymentDetailService $details, \App\Services\PaymentReportService $report)
+    public function processingCost(Request $request, int $id, \App\Services\StripeFeeEvidence $evidence)
     {
-        $p = $details->find($request->user(), $id);
-        $cost = $p->processing_cost;
-        abort_unless($cost, 404, 'Stripe has not confirmed processing-cost details yet.');
-        $all = \App\Models\Payment::where('charge_id', $p->charge_id)->where('method','online')->whereIn('type',['full','remaining','deposit','commission'])->pluck('id');
-        $complete = $report->authorizedQuery($request->user())->whereIn('id', $all)->count() === $all->count();
-        if (!$complete) foreach (['charge_amount_minor','settlement_amount_minor','stripe_fee_minor','stripe_net_minor','fee_details'] as $key) unset($cost[$key]);
-        $data = ['payment_id'=>$p->payment_id, 'currency'=>$p->currency, 'minor_factor'=>\App\Support\Money::factor($p->currency),
-            'settlement_minor_factor'=>\App\Support\Money::factor($cost['settlement_currency']??$p->currency), 'cost'=>$cost,
-            'statement'=>'Bookboll statement generated from Stripe Balance Transaction API records. This is not a Stripe-issued tax invoice.',
-            'allocation'=>'Shared charges allocate processing costs proportionally to the amount collected for each booking, with rounding conserved across the charge. Cross-currency equivalents use the actual settlement ratio.'];
+        $request->validate(['format'=>'nullable|in:pdf,csv']);
+        $p=$evidence->payment($request->user(),$id);
+        $data=$evidence->data($request->user(),$p);
         if (!$request->boolean('download')) return sendSuccess('Stripe processing cost evidence', $data);
+        abort_unless(($data['cost']['status']??'')==='confirmed',409,'Wait for Stripe to confirm the processing cost.');
+        if ($request->input('format')==='pdf') {
+            return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.stripe-processing-cost',['data'=>$data])
+                ->setOptions(['isRemoteEnabled'=>false,'isPhpEnabled'=>false,'isJavascriptEnabled'=>false])
+                ->setPaper('a4')->download('bookboll-fee-statement-'.$p->id.'.pdf')->header('Cache-Control','private, no-store');
+        }
         return response()->streamDownload(function () use ($data) {
             $f=fopen('php://output','w');
             fputcsv($f,['Bookboll processing-cost statement', $data['statement']]);
@@ -32,7 +31,21 @@ class PaymentDetailController extends Controller
                 fputcsv($f,[$k,$value]);
             }
             fclose($f);
-        },'bookboll-processing-cost-'.$p->id.'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
+        },'bookboll-processing-cost-'.$p->id.'.csv',['Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private, no-store']);
+    }
+
+    public function feeReport(Request $request, int $id, \App\Services\StripeFeeEvidence $evidence)
+    {
+        return sendSuccess('Stripe fee report checked',$evidence->request($request->user(),$id));
+    }
+    public function feeReportDownload(Request $request, int $id, \App\Services\StripeFeeEvidence $evidence)
+    {
+        $rows=$evidence->reportRows($request->user(),$id);
+        return response()->streamDownload(function() use($rows) {
+            $f=fopen('php://output','w');fputcsv($f,array_keys($rows[0]),',','"','');
+            foreach($rows as $row) fputcsv($f,array_map(fn($v)=>preg_match('/^[=+@\-\t\r]/',(string)$v)?"'".$v:$v,$row),',','"','');
+            fclose($f);
+        },'stripe-fee-report-extract-'.$id.'.csv',['Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private, no-store']);
     }
 
     public function show(Request $request, int $id, PaymentDetailService $details)
