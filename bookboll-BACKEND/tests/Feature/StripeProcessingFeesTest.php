@@ -299,6 +299,14 @@ it('gives only platform admins the account-wide Stripe invoice links',function()
         ->assertJsonPath('data.stripe_invoices_url','https://dashboard.stripe.com/settings/plans-and-fees/invoice-history');
 });
 
+it('never presents QA simulated processing costs as Stripe-issued evidence',function(){
+    $p=feeProofFixture($this);
+    $p->forceFill(['processing_cost'=>array_replace($p->processing_cost,['source'=>'QA simulation — NOT Stripe API evidence'])])->saveQuietly();
+    $this->actingAs($this->owner)->get('/api/admin/payments/'.$p->id.'/processing-cost?download=1&format=pdf')->assertConflict();
+    $this->postJson('/api/admin/payments/'.$p->id.'/fee-report')->assertConflict();
+    $this->get('/api/admin/payments/'.$p->id.'/fee-report')->assertConflict();
+});
+
 it('fetches report contents only from the authenticated Stripe file endpoint',function(){
     config(['preview.enabled'=>false,'services.stripe.secret'=>'sk_test_fee_evidence_fixture']);
     \Illuminate\Support\Facades\Http::preventStrayRequests();

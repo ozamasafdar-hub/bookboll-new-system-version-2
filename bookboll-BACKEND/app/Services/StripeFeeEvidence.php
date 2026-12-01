@@ -17,6 +17,8 @@ class StripeFeeEvidence
     {
         $p=$this->details->find($actor,$id);
         abort_unless($p->processing_cost,404,'Stripe has not confirmed processing-cost details yet.');
+        abort_if(($p->processing_cost['status']??'')==='confirmed' && ($p->processing_cost['source']??'')!=='Stripe Balance Transaction API',409,
+            'This record uses simulated or unverified fees. Stripe fee evidence is available only for actual Stripe payment records.');
         return $p;
     }
     public function completeScope($actor, Payment $p): bool
