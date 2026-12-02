@@ -49,8 +49,11 @@ class MembershipCollections
                 return $this->periodOrder($member, $due['id'], $customer->id, $channel, $reference);
             }
 
-            return $this->order($program, $plan?->amount ?? $program->monthly_price, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
-                ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
+            abort_if($member?->status === 'paused', 409, 'Resume your membership before paying for another period.');
+            $terms = $program->listing_details ?? [];
+            $amount = $plan?->amount ?? (($terms['promotion'] ?? '') === 'offer' ? $terms['offer_price'] : $program->monthly_price);
+            return $this->order($program, $amount, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
+                ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
         }, 3);
 
         return $this->link($order);
@@ -69,6 +72,7 @@ class MembershipCollections
 
         return $this->order($member->program, $balance, $charge->currency, $member->billing_interval, [
             'reference' => $reference ?: (string) Str::uuid(), 'member_id' => $member->id, 'charge_id' => $charge->id,
+            'terms' => $channel === 'dashboard' ? ['dashboard_origin' => \App\Support\AccessScope::isPlatform(User::findOrFail($actor)) ? 'platform_dashboard' : 'provider_dashboard'] : [],
             'plan_id' => $member->plan_id, 'actor_id' => $channel === 'dashboard' ? $actor : null, 'customer_id' => $channel === 'dashboard' ? null : $actor, 'channel' => $channel,
         ]);
     }
@@ -78,7 +82,7 @@ class MembershipCollections
         $business = Policy::business($program);
         abort_if($business?->status === Business::STATUS_SUSPENDED, 403, 'This business cannot accept payments.');
         $minor = Money::toMinor($amount, $currency);
-        abort_unless($minor > 0, 422, 'Contact the provider for membership pricing.');
+        abort_unless($minor > 0, 422, 'This membership is unavailable for online purchase.');
 
         return MembershipCollection::create($attributes + ['business_id' => $business?->id, 'program_id' => $program->id,
             'title' => $program->name, 'currency' => strtoupper($currency), 'amount_minor' => $minor, 'interval' => $interval, 'status' => 'open']);
@@ -136,8 +140,17 @@ class MembershipCollections
                 $amount = Money::toMajor($order->amount_minor, $order->currency);
                 if (! $member) {
                     $start = $paidAt->copy()->timezone(ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+                    $duration = $order->terms['duration_count'] ?? null;
+                    $end = $duration ? match ($order->terms['duration_unit'] ?? null) {
+                        'days' => Carbon::parse($start)->addDays($duration)->subDay(),
+                        'weeks' => Carbon::parse($start)->addWeeks($duration)->subDay(),
+                        'months' => Carbon::parse($start)->addMonthsNoOverflow($duration)->subDay(),
+                        default => null,
+                    } : null;
+                    $trials = MembershipCollection::where('program_id',$order->program_id)->where('customer_id',$customer->id)->where('status','trial')->pluck('member_id');
+                    ProviderMember::whereIn('id',$trials)->where('status','active')->update(['status'=>'cancelled']);
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
-                        'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
+                        'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end?->toDateString(), 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
                         'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
                     $member = $this->dues->sync($member);
                     $order->member_id = $member->id;
@@ -153,6 +166,7 @@ class MembershipCollections
                     'user_id' => $order->customer_id ?: $order->actor_id, 'charge_id' => $charge['id'], 'payment_intent_id' => $pi['id'],
                     'stripe_receipt_url' => $charge['receipt_url'] ?? null, 'financial_context' => ['business_id' => $order->business_id,
                         'operator' => $order->business_id ? 'provider' : 'bookboll', 'business_name' => $business?->name, 'member_name' => $member->name,
+                        'dashboard_origin' => $order->channel === 'dashboard' ? ($order->terms['dashboard_origin'] ?? null) : null,
                         'member_email' => $member->email, 'customer_id' => $order->customer_id,
                         'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
                         'member_id' => $member->id, 'program_id' => $order->program_id, 'wallet_version' => 2, 'channel' => $order->channel === 'provider_site' ? 'site' : $order->channel,

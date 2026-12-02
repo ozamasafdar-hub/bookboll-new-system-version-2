@@ -590,12 +590,16 @@ class CustomerProgramService
 
     protected function mapCard(ClassProgram $p, int $memberCount): array
     {
-        $offerBadge = ''; $memberCount = 0; $price = (float) $p->monthly_price;
+        $settings = $p->listing_details ?? [];
+        $promotion = $settings['promotion'] ?? 'none';
+        $offerBadge = match ($promotion) { 'trial' => ($settings['trial_days'] ?? 0).' day free trial', 'offer' => 'Membership offer', default => '' };
+        $memberCount = 0;
+        $price = (float) ($promotion === 'offer' ? $settings['offer_price'] : $p->monthly_price);
         $venue = $p->venue;
 
         return [
             'id'           => $p->uuid,
-            'contact_phone' => \App\Support\MembershipListingPolicy::phone($p),
+
             'name'         => $p->name,
             'sport'        => $p->sport_category,
             'category'     => $p->category ?: 'academy',
@@ -618,10 +622,10 @@ class CustomerProgramService
     {
         return [
             'id'                       => $p->uuid,
-            'contact_phone' => \App\Support\MembershipListingPolicy::phone($p),
+
             'schedule_description' => $p->schedule_description,
-            'listing_details' => $p->listing_details ?? [],
-            'membership_model' => 'contact_listing',
+            'listing_details' => array_diff_key($p->listing_details ?? [], array_flip(['enrolment','pricing_note','cancellation_policy','duration'])),
+            'membership_model' => 'online_enrolment',
             'name'                     => $p->name,
             'description'              => $p->description,
             'sport_category'           => $p->sport_category,

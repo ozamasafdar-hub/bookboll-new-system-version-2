@@ -99,6 +99,42 @@ it('settles each storefront payment once with a ten percent fee and the actual S
         ->and($report->get('provider_online')['processing_cost']['amount_minor'])->toBe(507);
 })->with(['marketplace', 'provider_site'])->with(['weekly', 'monthly', 'yearly', 'session', 'term', 'package', 'day']);
 
+it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {
+    $this->program->update(['listing_details'=>['promotion'=>'trial','trial_days'=>7,'pause_mode'=>'disabled']]);
+    $trial = '/api/marketplace/programs/'.$this->program->uuid.'/trial';
+    $this->actingAs($this->buyer)->postJson($trial)->assertOk();
+    $this->postJson($trial,['brand_owner'=>(string)$this->owner->id])->assertOk();
+    $member = ProviderMember::sole();
+    expect($member->ends_on)->toBe(now()->addDays(6)->toDateString())->and(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+    $path = '/api/marketplace/my-online-memberships';
+    $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.trial',true);
+    $this->postJson($path.'/'.$member->id.'/state',['action'=>'pause'])->assertUnprocessable();
+    $this->actingAs($this->owner)->postJson($path.'/'.$member->id.'/state',['action'=>'cancel'])->assertNotFound();
+    $this->actingAs($this->buyer)->postJson($path.'/'.$member->id.'/state',['action'=>'cancel'])->assertOk();
+    $this->postJson($trial)->assertStatus(409);
+    expect(ProviderMember::sole()->status)->toBe('cancelled');
+});
+
+it('charges the standard-plan offer and applies the access and cancellation terms saved at checkout', function () {
+    $this->program->update(['listing_details'=>['promotion'=>'offer','offer_price'=>80,'duration_count'=>2,'duration_unit'=>'months','cancel_mode'=>'period_end','pause_mode'=>'allowed','session_count'=>1]]);
+    membershipOpen($this);
+    $this->actingAs($this->buyer)->postJson($this->publicPath,['request_id'=>(string) Str::uuid()])->assertOk();
+    $o = MembershipCollection::sole();
+    expect($o->amount_minor)->toBe(8000);
+    $this->program->update(['listing_details'=>[]]);
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($o));
+    app(MembershipCollections::class)->refresh($o);
+    $m = ProviderMember::sole();
+    expect((float)$m->agreed_fee)->toBe(80.0)->and($m->ends_on)->toBe(now()->addMonthsNoOverflow(2)->subDay()->toDateString())
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(800);
+    $m->attendance()->create(['attended_on'=>now()->toDateString(),'session'=>'First','status'=>'present','recorded_by'=>$this->owner->id]);
+    $m->checkSessionLimit(['session'=>'First']);
+    expect(fn()=>$m->checkSessionLimit(['session'=>'Second']))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $path = '/api/marketplace/my-online-memberships/'.$m->id.'/state';
+    foreach (['pause','resume','cancel'] as $action) $this->postJson($path,['action'=>$action])->assertOk();
+    expect($m->fresh()->ends_on)->toBe($m->charges()->first()->period_end);
+});
+
 it('records four percent only once per actual offline collection and reverses a void', function () {
     $member = membershipMember($this);
     $path = '/api/admin/provider-members/'.$member->id.'/payments';

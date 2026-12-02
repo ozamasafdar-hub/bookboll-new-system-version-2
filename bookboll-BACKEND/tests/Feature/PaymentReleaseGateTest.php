@@ -52,7 +52,7 @@ function signReleaseFixture(array $overrides = []): array
         $artifact = ['schema_version'=>1,'check'=>$id,'passed'=>true,'identity'=>$identity,'plan_sha256'=>$plan,
             'evidence_sha256'=>hash('sha256',$proof),
             'passed_rule_ids'=>array_column($policy['rules'],'id'),'original_receipts_preserved'=>true,
-            'allocations_conserve'=>true,'unexpected_changes'=>0,'stripe_mode'=>'test'];
+            'allocations_conserve'=>true,'unexpected_changes'=>0,'stripe_mode'=>'test','wise_mode'=>'sandbox'];
         $json = json_encode(array_replace($artifact, $overrides[$id] ?? []));
         file_put_contents(test()->evidencePath.'/'.$id.'.json', $json);
         $artifacts[$id] = hash('sha256',$json);
@@ -121,7 +121,7 @@ it('blocks previous acceptance without required payment workflow checks', functi
     $status = (new CompletedRunnerFixtureGate)->status();
     expect($status['production_ready'])->toBeFalse()
         ->and(collect($status['checks'])->keyBy('id')['financial_regression']['passed'])->toBeFalse();
-})->with(['P20_SUPERADMIN_BULK_ACTIONS', 'P21_PAYMENT_ANALYTICS_PARITY','P22_BOOKING_ACTIVITY_PARITY','P23_MEMBERSHIP_CONTACT_LISTINGS','P24_MANUAL_PROVIDER_MEMBERS','P25_PROMOTION_FUNDING','P26_FIRST_VISIT_COMEBACK','P27_VERIFIED_PROVIDER_CONNECT','P28_INDEPENDENT_MARKET_FEES']);
+})->with(['P20_SUPERADMIN_BULK_ACTIONS', 'P21_PAYMENT_ANALYTICS_PARITY','P22_BOOKING_ACTIVITY_PARITY','P23_ONLINE_MEMBERSHIP_LISTINGS','P24_MANUAL_PROVIDER_MEMBERS','P25_PROMOTION_FUNDING','P26_FIRST_VISIT_COMEBACK','P27_PROVIDER_WALLET_SETTLEMENT','P28_INDEPENDENT_MARKET_FEES']);
 
 it('rejects a tampered signature or artifact without trusting checked boxes', function () {
     signReleaseFixture();

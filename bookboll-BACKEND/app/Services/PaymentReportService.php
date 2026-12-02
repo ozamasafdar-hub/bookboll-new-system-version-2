@@ -298,6 +298,13 @@ final class PaymentReportService
             'business_name' => $context['business_name'] ?? null,
             'country_id' => $context['country_id'] ?? $b?->venue?->country_id,
             'city_id' => $context['city_id'] ?? $b?->venue?->city_id,
+            'sales_origin' => in_array($row['channel'], ['admin','dashboard'], true)
+                ? ($context['dashboard_origin'] ?? $b?->creation_context['dashboard_origin'] ?? 'dashboard_unspecified') : $row['channel'],
+            'allocation_type' => match ($row['category']) {
+                'provider_online' => $source === 'subscription' ? 'membership_online_share' : ($source === 'event' ? 'event_online_share' : 'booking_online_share'),
+                'provider_booking_fee' => !empty($context['wallet_charge']) ? $row['type'] : ($row['type'] === 'deposit' ? 'deposit_fee' : 'online_booking_fee'),
+                default => $row['category'],
+            },
             'source' => $source,
             'program_id' => $programId ? (string) $programId : null,
             'member_id' => $payment->source_type === 'membership' ? ($context['member_id'] ?? null) : null,

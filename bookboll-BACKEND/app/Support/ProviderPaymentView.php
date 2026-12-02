@@ -94,7 +94,7 @@ final class ProviderPaymentView
             'is_adjustment'=>$adjustment, 'needs_review'=>$needsReview, 'status'=>$status,
             'payment_date'=>max(array_column($rows, 'payment_date')),
             'sort_id'=>max(array_map(fn ($r) => (int)($r['source_payment_id'] ?? $r['id']), $rows)),
-            'method'=>$unique('method', 'mixed'), 'channel'=>$unique('channel', 'mixed'),
+            'sales_origin'=>$unique('sales_origin','mixed'), 'method'=>$unique('method', 'mixed'), 'channel'=>$unique('channel', 'mixed'),
             'customer_name'=>$unique('customer_name', 'Multiple customers'),
             'venue_name'=>$unique('venue_name', 'Multiple venues'),
             'booking_count'=>count($bookings), 'bookings'=>array_values($bookings), 'anchor'=>$first,

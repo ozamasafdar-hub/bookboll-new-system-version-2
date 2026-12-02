@@ -12,7 +12,7 @@ const { default:Breakdown } = await server.ssrLoadModule('/src/components/Checko
 const { default:Entry } = await server.ssrLoadModule('/src/components/PaymentLedgerEntry.vue')
 const group = { id:'online:test',row_kind:'online_group',kind:'online',title:'Online deposit',payment_id:'CHK-EXAMPLE-ONLINE',currency:'QAR',amount:45,status:'paid',
   booking_count:2,allocation_count:2,customer_name:'Example customer',venue_name:'Example court',
-  recipient_label:'Bookboll',channel:'marketplace',anchor:{method:'online',status:'paid'},
+  recipient_label:'Bookboll',channel:'marketplace',anchor:{id:24094,method:'online',status:'paid'},
   can_request_refund:true,bookings:[] }
 const render = props => renderToString(createSSRApp(Entry,{canCollect:()=>false,...props}))
 
@@ -20,7 +20,7 @@ test('selection checkboxes render only with explicit superadmin selection permis
   const denied=await render({payment:group,selectable:false})
   assert.doesNotMatch(denied,/type="checkbox"/)
   const allowed=await render({payment:group,selectable:true,checked:true})
-  assert.match(allowed,/aria-label="Select payment CHK-EXAMPLE-ONLINE"/)
+  assert.match(allowed,/aria-label="Select payment PAY-024094"/)
   assert.match(allowed,/checked/)
 })
 
@@ -47,7 +47,8 @@ test('provider and partial views do not claim a full charge or offer a parent re
 test('remaining checkout shows its total and the outstanding amount', async () => {
   const html=await render({payment:{...group,row_kind:'remaining_group',kind:'remaining',title:'Remaining payment',payment_id:'CHK-EXAMPLE-BAL',amount:180,status:'partially_paid',paid_amount:100,pending_amount:80,can_request_refund:false},canRefund:true})
   assert.match(html,/Remaining payment/)
-  assert.match(html,/CHK-EXAMPLE-BAL/)
+  assert.match(html,/PAY-024094/)
+  assert.doesNotMatch(html,/CHK-EXAMPLE-BAL/)
   assert.match(html,/180\.00/)
   assert.match(html,/80\.00 pending/)
   assert.match(html,/Partly collected/)

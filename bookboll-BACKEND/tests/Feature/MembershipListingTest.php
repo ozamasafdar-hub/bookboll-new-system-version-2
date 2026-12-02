@@ -11,7 +11,7 @@ beforeEach(function () {
     $this->owner = User::factory()->create(); $this->owner->assignRole('provider_admin');
     $this->business = Business::create(['name'=>'QA Academy','username'=>'qa-academy','owner_id'=>$this->owner->id,'plan'=>'free']);
     $this->venue = Venue::create(['name'=>'QA Academy venue','owner_user_id'=>$this->owner->id,'business_id'=>$this->business->id,'status'=>'active','phone'=>'+97455551234','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
-    $this->program = ClassProgram::create(['name'=>'QA Football','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
+    $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
 function listingSub($test, array $extra=[]): MembershipListingSubscription {
@@ -42,21 +42,30 @@ it('scopes the directory and edits to the existing business',function(){
  $this->postJson('/api/admin/subscriptions/programs',['name'=>'Tampered','location_id'=>$this->venue->id,'contact_phone'=>'+97455551234'])->assertForbidden();
  $this->deleteJson('/api/admin/subscriptions/programs/'.$this->program->id)->assertNotFound();
 });
-it('creates free contact listings on both surfaces without customers wallets or reserved sessions',function(){
- $data=['name'=>'New academy','location_id'=>$this->venue->id,'contact_phone'=>'+97455550000','schedule_description'=>'Tuesday evenings','show_on_provider_site'=>false,'status'=>'active'];
+it('requires a sale price to publish, defaults new listings to the business site and preserves an explicit opt-out', function () {
+ $url='/api/admin/subscriptions/programs';
+ $data=['name'=>'Priced class','location_id'=>$this->venue->id,'currency'=>'QAR'];
+ $this->postJson($url,$data+['monthly_price'=>0])->assertUnprocessable();
+ $this->postJson($url,$data+['monthly_price'=>0,'is_draft'=>true])->assertOk();
+ $this->postJson($url,$data+['monthly_price'=>120])->assertOk()->assertJsonPath('data.program.show_on_provider_site',true);
+ $this->postJson($url,$data+['monthly_price'=>120,'show_on_provider_site'=>false])->assertOk()->assertJsonPath('data.program.show_on_provider_site',false);
+ $this->postJson($url,$data+['monthly_price'=>120,'listing_details'=>['promotion'=>'offer','offer_price'=>130]])->assertUnprocessable();
+});
+it('creates priced membership listings on both surfaces without customers wallets or reserved sessions',function(){
+ $data=['name'=>'New academy','monthly_price'=>100,'currency'=>'QAR','location_id'=>$this->venue->id,'contact_phone'=>'+97455550000','schedule_description'=>'Tuesday evenings','show_on_provider_site'=>false,'status'=>'active'];
  $this->postJson('/api/admin/subscriptions/programs',$data)->assertOk()->assertJsonPath('data.program.contact_phone','+97455550000');
  $this->assertDatabaseCount('class_subscriptions',0); $this->assertDatabaseCount('class_sessions',0); $this->assertDatabaseCount('membership_listing_subscriptions',0);
  $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['show_on_provider_site'=>true]))->assertOk();
  $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['contact_phone'=>'-------']))->assertStatus(422);
 });
-it('retires customer enrolment subscriber operations and checkin APIs',function(){
+it('retires legacy customer enrolment subscriber operations and checkin APIs',function(){
  $this->postJson('/api/customer/programs/'.$this->program->uuid.'/enroll',[])->assertStatus(410);
  $this->postJson('/api/admin/subscriptions/dashboard',[])->assertStatus(410);
  $this->getJson('/api/admin/subscriptions/dashboard/1')->assertStatus(410);
  $this->getJson('/api/admin/checkin/lookup')->assertStatus(410);
 });
 it('serves approved free public listings and keeps drafts hidden',function(){
- $this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertOk()->assertJsonPath('data.program.contact_phone','+97455551234');
+ $this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertOk()->assertJsonMissingPath('data.program.contact_phone');
  $this->program->update(['is_draft'=>true]);$this->getJson('/api/marketplace/programs/'.$this->program->uuid)->assertNotFound();
 });
 
@@ -124,7 +133,7 @@ it('allows an authorized manager to create a listing for a business without an o
  $this->business->update(['owner_id'=>null]); $this->venue->forceFill(['owner_user_id'=>null,'business_id'=>$this->business->id])->saveQuietly();
  \App\Models\BusinessMembership::create(['business_id'=>$this->business->id,'user_id'=>$manager->id,'role'=>'staff','scope'=>'all','status'=>'active','version'=>1]);
  $this->actingAs($manager);
- $response=$this->postJson('/api/admin/subscriptions/programs',['name'=>'Ownerless academy','location_id'=>$this->venue->id,'contact_phone'=>'+97455551234','show_on_provider_site'=>false,'status'=>'active']);
+ $response=$this->postJson('/api/admin/subscriptions/programs',['name'=>'Ownerless academy','monthly_price'=>100,'currency'=>'QAR','location_id'=>$this->venue->id,'contact_phone'=>'+97455551234','show_on_provider_site'=>false,'status'=>'active']);
  $this->assertSame(200,$response->status(),(string)$response->json('message'));
  $this->getJson('/api/admin/membership-listings')->assertOk()->assertJsonCount(2,'data.programs');
 });

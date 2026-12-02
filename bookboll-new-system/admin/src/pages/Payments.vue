@@ -12,7 +12,7 @@ import { pushToast } from '../lib/toast.js'
 import PaymentLedgerEntry from '../components/PaymentLedgerEntry.vue'
 import PaymentBulkDialog from '../components/PaymentBulkDialog.vue'
 import { entryAllocations, selectionState, updateSelection } from '../lib/paymentBulk.js'
-import { paymentCategories, channelOptions, methodOptions, statusOptions, paymentSources, paymentPurpose, paymentTitle, labelFor, money, periodDates, filterError, queryFilters, legacyPaymentRows, listingsForVenues, keepAvailableListings } from '../lib/paymentReport.js'
+import { paymentCategories, channelOptions, methodOptions, statusOptions, paymentSources, allocationTypes, salesOrigins, paymentPurpose, paymentTitle, labelFor, money, periodDates, filterError, queryFilters, legacyPaymentRows, listingsForVenues, keepAvailableListings } from '../lib/paymentReport.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import PaymentDetails from '../components/PaymentDetails.vue'
 import PaymentReleaseChecks from '../components/PaymentReleaseChecks.vue'
@@ -52,7 +52,7 @@ function bulkSaved(data) { bulkAction.value=''; clearSelection(); pushToast(data
 const refundRequested = ref(false)
 function closeDetails(options={}){selected.value=null;if(route.query.payment&&!options.navigating){const q={...route.query};delete q.payment;router.replace({query:q})}}
 function openDetails(p, refund = false) { refundRequested.value = refund; selected.value = p }
-const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], category:[], channel:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 const filters = reactive(defaults())
 const period = ref('all'), advanced = ref(false), page = ref(1), perPage = ref(25), total = ref(0), sort = ref('date'), sortDir = ref('desc')
 const allocationTotal = ref(0)
@@ -76,7 +76,7 @@ const programOptions = computed(() => listingsForVenues(options.value.programs, 
 watch(() => filters.location_id, () => {
   filters.program_id = keepAvailableListings(filters.program_id, programOptions.value)
 }, { deep:true })
-const advancedCount = computed(() => ['status','method','category','channel','location_id','listing_id','program_id','business_id','amount_min','amount_max'].filter(key => Array.isArray(filters[key]) ? filters[key].length : filters[key] !== '').length)
+const advancedCount = computed(() => ['status','method','allocation_type','sales_origin','location_id','listing_id','program_id','business_id','amount_min','amount_max'].filter(key => Array.isArray(filters[key]) ? filters[key].length : filters[key] !== '').length)
 let timer, requestId = 0
 const query = () => ({ ...queryFilters(filters), report_version:2, presentation:'payments', sort:sort.value, sort_dir:sortDir.value })
 async function load(refresh = false) {
@@ -220,8 +220,8 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <div v-if="advanced" id="payment-filters" class="pay-advanced">
         <div class="pay-filter"><span>Status</span><MultiSelect v-model="filters.status" :options="statusOptions" placeholder="All statuses" /></div><div class="pay-filter"><span>Payment method</span><MultiSelect v-model="filters.method" :options="methodOptions" placeholder="All methods" /></div>
         <template v-if="ready">
-          <div v-if="platform" class="pay-filter"><span>Allocation</span><MultiSelect v-model="filters.category" :options="paymentCategories" placeholder="All allocations" /></div>
-          <div class="pay-filter"><span>Sales channel</span><MultiSelect v-model="filters.channel" :options="channelOptions" placeholder="All channels" /></div>
+          <div v-if="platform" class="pay-filter"><span>Bookboll fee or provider share</span><MultiSelect v-model="filters.allocation_type" :options="allocationTypes" placeholder="All fee and share types" /></div>
+          <div class="pay-filter"><span>Payment origin</span><MultiSelect v-model="filters.sales_origin" :options="salesOrigins" placeholder="All payment origins" /></div>
           <div class="pay-filter"><span>Membership listing</span><MultiSelect v-model="filters.program_id" :options="programOptions" placeholder="All membership listings" /></div>
           <div v-if="platform" class="pay-filter"><span>Business</span><MultiSelect v-model="filters.business_id" :options="options.businesses" placeholder="All businesses" /></div>
           <div class="pay-filter"><span>Venue</span><MultiSelect v-model="filters.location_id" :options="options.venues" placeholder="All venues" /></div>

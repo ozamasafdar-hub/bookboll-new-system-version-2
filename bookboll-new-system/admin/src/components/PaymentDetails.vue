@@ -8,7 +8,7 @@ import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
 import CheckoutPaymentBreakdown from './CheckoutPaymentBreakdown.vue'
 import PaymentReviewPanel from './PaymentReviewPanel.vue'
-import { money, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
+import { money, shortPaymentRef, salesOrigins, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
 import { safeStripeUrl, stripeInvoiceUrl, isStripeOnlinePayment } from '../lib/stripeInvoice.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 import '../pages/payment-details.css'
@@ -53,7 +53,7 @@ const facts = computed(() => [
   ['Payment method', display.value.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions, display.value.method || current.value.method)],
   ['Venue', display.value.venue_name || current.value.venue_name || 'Not recorded'],
   ['Payment for', paymentPurpose(display.value.source ? display.value : current.value)],
-  ['Sales channel', display.value.channel === 'mixed' ? 'Multiple sources' : labelFor(channelOptions, display.value.channel || current.value.channel)],
+  ['Payment origin', display.value.sales_origin && display.value.sales_origin!=='mixed' ? labelFor(salesOrigins,display.value.sales_origin) : display.value.channel === 'mixed' ? 'Multiple sources' : labelFor(channelOptions, display.value.channel || current.value.channel)],
 ])
 async function load(row = active.value, original = false) {
   const id = ++request
@@ -177,7 +177,7 @@ onBeforeUnmount(() => { request++ })
         </section>
         <p v-if="collectionError" class="pay-notice pay-error" role="alert">{{ collectionError }}</p>
         <section v-if="providerPayment && data.provider_payments?.length" class="pay-detail-section"><h3>Other payments for these bookings</h3><div class="pay-connections"><button v-for="p in data.provider_payments" :key="p.id" class="pay-connection" :disabled="collectionBusy || refundBusy" @click="inspect({id:p.source_payment_id,original:true})"><div><b>{{p.title}}</b><small>{{p.payment_date}} · {{status(p)}}</small></div><div class="pay-connection-value"><b>{{p.net_amount==null?'Needs review':money(p.net_amount,p.currency)}}</b><small>Your net earnings</small></div><ChevronRight :size="16"/></button></div></section>
-        <section v-if="checkout && checkoutConnections.length" class="pay-detail-section"><div class="pay-connected-heading"><h3><Link2 :size="17" /> Other payment in this checkout</h3></div><div class="pay-connections"><button v-for="p in checkoutConnections" :key="p.id" class="pay-connection" :disabled="refundBusy || collectionBusy || reviewBusy" @click="inspect(p.anchor)"><div><b>{{ p.title }}</b><small>{{ p.display_reference || p.payment_id }}</small><small>{{ p.booking_count }} bookings · {{ p.recipient_label }}</small></div><div class="pay-connection-value"><b>{{ money(p.amount,p.currency) }}</b><span class="pay-status" :class="'pay-status-' + p.status">{{ status(p) }}</span></div><ChevronRight :size="16" /></button></div></section>
+        <section v-if="checkout && checkoutConnections.length" class="pay-detail-section"><div class="pay-connected-heading"><h3><Link2 :size="17" /> Other payment in this checkout</h3></div><div class="pay-connections"><button v-for="p in checkoutConnections" :key="p.id" class="pay-connection" :disabled="refundBusy || collectionBusy || reviewBusy" @click="inspect(p.anchor)"><div><b>{{ p.title }}</b><small>{{ shortPaymentRef(p) }}</small><small>{{ p.booking_count }} bookings · {{ p.recipient_label }}</small></div><div class="pay-connection-value"><b>{{ money(p.amount,p.currency) }}</b><span class="pay-status" :class="'pay-status-' + p.status">{{ status(p) }}</span></div><ChevronRight :size="16" /></button></div></section>
 
         <section v-if="!providerPayment && !checkout && !loading && !error && current.source!=='subscription'" class="pay-detail-section"><h3>Booking &amp; collection</h3><dl class="pay-detail-facts">
           <div><dt>Listing</dt><dd>{{ current.listing_name || current.venue_name }}</dd></div><div><dt>Booking</dt><dd><button v-if="current.booking_id && current.can_view_booking !== false" class="pay-link" :disabled="refundBusy || reviewBusy" @click="emit('booking',current,false)">{{ current.booking_ref || '#' + current.booking_id }}</button><span v-else>{{ current.booking_ref || '—' }}</span></dd></div>

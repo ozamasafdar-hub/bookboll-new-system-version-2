@@ -101,7 +101,7 @@ final class PaymentReportGroups
                 'status'=>$unique('status', $paid > 0 && $pending > 0 ? 'partially_paid' : 'mixed'),
                 'customer_name'=>$unique('customer_name','Multiple customers'),'venue_name'=>$unique('venue_name','Multiple venues'),
                 'channel'=>$unique('channel','mixed'),'recipient_label'=>$unique('recipient_label','Multiple recipients'),
-                'source'=>$unique('source','mixed'), 'listing_name'=>$unique('listing_name','Multiple listings'),
+                'source'=>$unique('source','mixed'), 'sales_origin'=>$unique('sales_origin','mixed'), 'listing_name'=>$unique('listing_name','Multiple listings'),
                 'booking_count'=>count($bookings),'allocation_count'=>count($children),'partial'=>$partial,'scoped'=>!$platform,
                 'bookings'=>array_values($bookings),'anchor'=>$first,
                 'can_request_refund'=>$kind === 'online' && !$partial && $platform && collect($children)->every(fn ($r)=>!empty($r['can_request_refund'])),

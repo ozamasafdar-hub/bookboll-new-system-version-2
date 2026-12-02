@@ -113,7 +113,7 @@ const router = createRouter({
     customer('/my-bookings', MyBookings),
     customer('/thank-you', ThankYou),
     customer('/payment/cancel', PaymentCancelled),
-    { path: '/my-memberships', redirect: '/programs' },
+    customer('/my-memberships', MyMemberships),
     customer('/messages', Messages),
     customer('/messages/:id', Messages),
     customer('/u/:id', PublicProfile),

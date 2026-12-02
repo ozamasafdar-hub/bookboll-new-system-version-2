@@ -559,7 +559,7 @@ async function goDashboard() {
             add your <b>location &amp; first listing</b>, connect a <b>payout method</b>, and go live.
           </p>
 
-          <ol class="ob-next-steps"><li><MapPin :size="19" /><span><strong>Add your location</strong><small>Show customers where to find you.</small></span></li><li><CalendarCheck :size="19" /><span><strong>Create a listing or membership</strong><small>Set up bookings, or add an academy contact listing.</small></span></li><li><Globe :size="19" /><span><strong>Review and publish</strong><small>Your dashboard guides you through the remaining setup.</small></span></li></ol>
+          <ol class="ob-next-steps"><li><MapPin :size="19" /><span><strong>Add your location</strong><small>Show customers where to find you.</small></span></li><li><CalendarCheck :size="19" /><span><strong>Create a listing or membership</strong><small>Set up venue bookings or sell memberships online.</small></span></li><li><Globe :size="19" /><span><strong>Review and publish</strong><small>Your dashboard guides you through the remaining setup.</small></span></li></ol>
           <div v-if="finalUrl" class="ob-done-site">
             <div class="ob-done-site-l"><Globe :size="16" /> <span>{{ finalUrl }}</span></div>
             <div class="ob-done-site-actions">

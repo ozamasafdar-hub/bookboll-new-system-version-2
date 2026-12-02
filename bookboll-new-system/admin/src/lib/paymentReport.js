@@ -4,6 +4,21 @@ export const paymentCategories = [
   ['provider_arrival', 'Provider · arrival payment'], ['provider_manual', 'Provider · manual booking'], ['cancelled_uncollected', 'Cancelled · no money received'], ['unclassified', 'Needs review'],
 ].map(([value, label]) => ({ value, label }))
 export const channelOptions = [['marketplace', 'Bookboll marketplace'], ['site', 'Business website'], ['admin', 'Staff-entered booking'], ['dashboard', 'Dashboard payment link or QR'], ['unknown', 'Not recorded']].map(([value, label]) => ({ value, label }))
+export const salesOrigins = [
+ ['marketplace','Bookboll marketplace'], ['site','Provider website'], ['platform_dashboard','Platform staff dashboard'],
+ ['provider_dashboard','Provider dashboard'], ['dashboard_unspecified','Dashboard · staff role unrecorded'], ['auto','System generated'], ['unknown','Origin unrecorded'],
+].map(([value,label])=>({value,label}))
+export const allocationTypes = [
+ ['deposit_fee','Bookboll · online booking deposit'], ['online_booking_fee','Bookboll · venue booking commission'], ['provider_membership_fee','Bookboll · membership commission'],
+ ['owned_platform_fee','Bookboll · own venue platform fee'], ['event_fee','Bookboll · event fee'], ['offline_fee','Bookboll · offline booking fee'],
+ ['retained_refund_fee','Bookboll · historical cancellation fee'], ['booking_online_share','Provider · online venue booking'], ['membership_online_share','Provider · online membership'],
+ ['event_online_share','Provider · online event'], ...paymentCategories.filter(p=>['owned_online','owned_onsite','owned_unallocated','provider_arrival','provider_manual','unclassified','cancelled_uncollected'].includes(p.value)).map(p=>[p.value,p.label]),
+].map(([value,label])=>({value,label}))
+export function shortPaymentRef(row) {
+  if (/^PAY-\d+$/.test(row.display_reference || '')) return row.display_reference
+  const id=row.anchor?.source_payment_id ?? row.anchor?.id ?? row.source_payment_id ?? row.sort_id ?? row.id
+  return /^\d+$/.test(String(id)) ? 'PAY-'+String(id).padStart(6,'0') : 'Reference unavailable'
+}
 export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer'], ['wallet', 'Online wallet']].map(([value, label]) => ({ value, label }))
 // Wallet clearing/payout states are separate from the payment ledger.
 export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['disputed', 'Disputed / refund pending'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }))

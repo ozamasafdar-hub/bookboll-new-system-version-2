@@ -32,6 +32,8 @@ class MembershipListingPolicy
     public static function visible(ClassProgram $p, ?string $brandOwner = null): bool
     {
         if ($p->status !== 'active' || $p->is_draft || !self::phoneReady($p)) return false;
+        if (self::business($p)?->status === Business::STATUS_SUSPENDED) return false;
+        if ((float) $p->monthly_price <= 0 && !\App\Models\ProviderMemberPlan::where('program_id', $p->id)->where('active', true)->where('public_sale', true)->where('amount','>',0)->exists()) return false;
         if (in_array($p->eligibility_status, ['paused', 'ineligible'], true)) return false;
         if ($brandOwner !== null) {
             if (!in_array($brandOwner, [(string) $p->owner_user_id, (string) $p->mapped_owner_user_id], true)) return false;
@@ -47,6 +49,6 @@ class MembershipListingPolicy
     }
     public static function retired()
     {
-        return sendError('Online membership enrolment and customer billing are unavailable. Providers manage offline enrolments in the member register.', ['membership_model' => 'contact_listing_manual_register'], 410);
+        return sendError('Use the membership listing to enrol online.', ['membership_model' => 'online_enrolment'], 410);
     }
 }

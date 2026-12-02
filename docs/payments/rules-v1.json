@@ -346,23 +346,23 @@
       ]
     },
     {
-      "id": "P23_MEMBERSHIP_CONTACT_LISTINGS",
-      "rule": "Academies are contact listings. Marketplace subscriptions cost USD 20/month per listing by default with global/country/city overrides, independent of Premium. Own-site visibility requires active paid Premium. Verified paid invoices grant marketplace access through the paid period. Listing fees are Bookboll B2B income and never booking GMV, provider wallet earnings or customer academy subscriptions. Providers manage offline members separately without a gateway. Do not import dummy legacy subscribers; retire any real legacy customer billing before production.",
-      "production_acceptance": "Prove tenant isolation, approved paid-period marketplace visibility, active paid Premium own-site visibility, signed invoice replay and refunds, country/city rate inheritance and retired customer online-enrolment APIs. Verify all legacy customer Stripe renewals ended independently of dummy-record cleanup; attach Stripe test-mode lifecycle evidence.",
+      "id": "P23_ONLINE_MEMBERSHIP_LISTINGS",
+      "rule": "Membership listings are free on both plans. Customers enrol online through the marketplace or provider website. Priced plans use Stripe, offers use the agreed price per period, and a free trial creates no payment or wallet entry.",
+      "production_acceptance": "Verify positive pricing, listing visibility, trial expiry, duplicate prevention, member permissions, policy snapshots and Stripe checkout on both storefronts.",
       "implementation": [
-        "bookboll-BACKEND/app/Support/MembershipListingPolicy.php",
-        "bookboll-BACKEND/app/Services/MembershipListingService.php",
-        "bookboll-BACKEND/app/Http/Middleware/RetiredMembershipOperations.php"
+        "bookboll-BACKEND/app/Services/MembershipCollections.php",
+        "bookboll-BACKEND/app/Http/Controllers/OnlineMembershipController.php",
+        "bookboll-BACKEND/app/Services/ProgramSaveService.php"
       ],
       "tests": [
-        "bookboll-BACKEND/tests/Feature/MembershipListingTest.php",
-        "bookboll-new-system/admin/tests/marketSettings.test.js"
+        "bookboll-BACKEND/tests/Feature/MembershipCollectionTest.php",
+        "bookboll-BACKEND/tests/Feature/MembershipListingTest.php"
       ]
     },
     {
       "id": "P24_MANUAL_PROVIDER_MEMBERS",
-      "rule": "Membership enrolment and academy payments happen offline. Authorised provider staff can manage a private member register, lifecycle, attendance and offline receipts without Stripe, Premium or paid marketplace placement. Manual receipts never enter platform payments, GMV or wallets. Do not import dummy legacy subscribers.",
-      "production_acceptance": "Prove business and jurisdiction isolation, read-only denial, lifecycle and date validation, unique attendance and idempotent receipts, receipt void audit, public/private data separation and zero platform financial writes.",
+      "rule": "Authorised staff can enrol members and record collections privately. Each collected offline membership payment carries a 4% system fee. Online QR and payment links carry 10% plus confirmed Stripe costs.",
+      "production_acceptance": "Test role and business scope, recurring dues, partial collections, duplicate receipts, voids, currency conversion and each wallet effect.",
       "implementation": [
         "bookboll-BACKEND/app/Http/Controllers/ProviderMemberController.php",
         "bookboll-BACKEND/database/migrations/2026_11_13_000001_create_provider_membership_register.php",
@@ -402,23 +402,22 @@
       "production_acceptance": "Verify timezone/session end, scope, consent, expiry, inherited controls, duplicate execution, approved WhatsApp template and email with test recipients; retain per-channel outcomes and review uncertain delivery before retry."
     },
     {
-      "id": "P27_VERIFIED_PROVIDER_CONNECT",
-      "rule": "Provider full-online and balance payments require an owner-authorized, mode-matched Stripe connection with current capabilities. Each checkout snapshots the sum of its frozen net platform fees, exact business recipient, amount and currency; settlement verifies these against Stripe. Deposits stay on Bookboll; previously paid deposits are not charged as fees again; staff bookings have zero fee. Destination charges never generate a second withdrawable provider-wallet credit. Legacy wallet flags are not connection evidence.",
+      "id": "P27_PROVIDER_WALLET_SETTLEMENT",
+      "rule": "Full online provider sales credit the business wallet in the actual Stripe settlement currency. Deduct the saved Bookboll fee and actual gateway fee once. Bookboll bears Stripe costs on deposit-only payments. Eligible funds clear the 14-day hold for a month-end payout.",
       "implementation": [
-        "bookboll-BACKEND/app/Services/ProviderStripeService.php",
+        "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/StripeService.php"
       ],
-      "production_acceptance": "Record Stripe test-mode OAuth, capability restrictions, two-slot fee split, remaining balance after deposit, duplicate callback/webhook, disconnect and destination refund/reversal evidence. Verify business isolation and that no duplicate wallet credit is created.",
+      "production_acceptance": "Verify linked Stripe test charges, split payments, actual balance transactions, refunds and retry handling. Reconcile month-end payout reservation, approval, Wise transfer, return and receipt in sandbox.",
       "tests": [
-        "bookboll-BACKEND/tests/Feature/ProviderStripeConnectionTest.php",
+        "bookboll-BACKEND/tests/Feature/MembershipCollectionTest.php",
         "bookboll-BACKEND/tests/Feature/StripeMultiBookingSettlementTest.php",
-        "bookboll-BACKEND/tests/Feature/StripeRefundGatewayTest.php",
-        "bookboll-BACKEND/tests/Feature/BusinessSetupAccessTest.php"
+        "bookboll-BACKEND/tests/Feature/StripeRefundGatewayTest.php"
       ]
     },
     {
       "id": "P28_INDEPENDENT_MARKET_FEES",
-      "rule": "New customer bookings use two rates: marketplace (default 15%) and own website (default 10%) on ALL plans. City overrides country overrides global; null inherits and zero is explicit. Premium changes features only, never booking fees. Retire site_free and site_premium. Preserve listing-specific marketplace pricing, fixed deposits, staff zero fees, promotion funding and saved historical snapshots.",
+      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, default 3%.",
       "production_acceptance": "Run the MySQL unified website fee migration after previous migrations. Conflicting legacy local rates must be reviewed into an explicit site value before migration; never guess. Run migration, geography, checkout, promotion and snapshot suites. Verify plan independence, country/city inheritance, provider isolation, deposit/full-online parity and idempotent rollout. Public pricing and upgrade screens expose two current rates with geographic sources.",
       "implementation": [
         "bookboll-BACKEND/app/Support/MarketSettings.php",

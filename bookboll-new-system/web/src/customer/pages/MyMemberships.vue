@@ -8,25 +8,38 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadMySubscriptions, cancelMySubscription } from '../../customer/data.js'
+import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership } from '../../customer/data.js'
 import { loadCustomerPasses, loadMemberPassBundle, passQrDataUrl } from '../../lib/entryPass.js'
 import { Dumbbell, CreditCard, CalendarClock, Gift, QrCode, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
 useSeo({ title: 'My memberships', noindex: true, path: '/my-memberships' })
 
+const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
+async function manageOnline(m, action) {
+  if (pendingAction.value) return
+  if (action==='cancel' && !window.confirm(m.trial || m.cancel_mode !== 'period_end' ? 'Cancel this membership and end access now?' : 'Cancel this membership at the end of your paid period?')) return
+  pendingAction.value=true
+  try {
+    const r=await changeOnlineMembership(m.id,action)
+    if (!r.success) throw Error(r.message)
+    await load()
+  } catch(e) {onlineError.value=e.message} finally {pendingAction.value=false}
+}
 const subs = ref([])
 const loading = ref(true)
 const passes = ref([])   // legacy fallback: [{ pass, kind: 'membership', title, status, qr }]
 const bundle = ref(null) // one-QR member card: { pass, qr, memberships: [...] }
 
 async function load() {
-  if (!isCustomer.value) { subs.value = []; passes.value = []; bundle.value = null; loading.value = false; return }
+  if (!isCustomer.value) { online.value=[]; subs.value = []; passes.value = []; bundle.value = null; loading.value = false; return }
   loading.value = true
-  const [mySubs, b] = await Promise.all([
+  const [mySubs, b, result] = await Promise.all([
     loadMySubscriptions(customer.value.id, customer.value.email),
     loadMemberPassBundle({ customerId: customer.value?.id, email: customer.value?.email }),
+    loadOnlineMemberships().catch(()=>({success:false})),
   ])
+  online.value=result.data?.memberships || []; onlineError.value=result.success?'':'Could not load online memberships. Please refresh.'
   subs.value = mySubs
   // ONE member card covering every membership. Pre-migration (member pass kind
   // not enabled yet) → fall back to the legacy one-card-per-membership view.
@@ -113,13 +126,15 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
     <template v-else>
 
 
-      <div v-if="!subs.length && !hasPass" class="personal-empty">
+      <p v-if="onlineError" role="alert">{{onlineError}}</p>
+      <section v-if="online.length" class="online-plans"><h2>Your online memberships</h2><article v-for="m in online" :key="m.id"><div><strong>{{m.title}}</strong><p>{{m.trial?'Free trial':m.plan}} · {{m.status}}<span v-if="m.ends_on"> · Ends {{fmtDate(m.ends_on)}}</span></p></div><router-link :to="{path:'/programs/'+m.program,query:m.plan_id?{plan:m.plan_id}:{}}">View plan</router-link><button v-if="m.can_pause && ['active','paused'].includes(m.status)" :disabled="pendingAction" @click="manageOnline(m,m.status==='active'?'pause':'resume')">{{m.status==='active'?'Pause':'Resume'}}</button><button v-if="['paused','active'].includes(m.status)" :disabled="pendingAction" @click="manageOnline(m,'cancel')">Cancel membership</button></article></section>
+      <div v-if="!online.length && !subs.length && !hasPass" class="personal-empty">
         <Dumbbell :size="40" />
         <h2>A regular place to play</h2><p>Find a plan that fits your routine. Once you join, your membership details and entry pass will be ready here.</p>
         <router-link to="/programs" class="personal-button primary">Explore membership plans</router-link>
       </div>
 
-      <div v-else class="mm-workspace" :class="{ 'with-pass': hasPass }">
+      <div v-if="subs.length || hasPass" class="mm-workspace" :class="{ 'with-pass': hasPass }">
         <!-- ── The PASS: what you show at the door ── -->
         <section v-if="hasPass" class="mm-pass-panel">
           <h2 class="mm-h2 mm-h2-first"><QrCode :size="16" /> Membership pass</h2>
@@ -246,6 +261,7 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
 </template>
 
 <style scoped>
+.online-plans article{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 0;border-bottom:1px solid var(--border)}.online-plans article>div{flex:1;min-width:180px}.online-plans p{margin:5px 0}.online-plans button{cursor:pointer;padding:7px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
 .mm { max-width: 640px; margin: 0 auto; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
 .mm-h1 { font-size: 26px; font-weight: 900; color: var(--text, #0f172a); margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }

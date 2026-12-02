@@ -21,7 +21,7 @@ class MembershipListingService
         return sendSuccess('Membership listings loaded', ['programs' => $rows, 'subscriptions' => [], 'sessions' => [], 'providers' => [],
             'billing_enabled' => false,
             'billing_disabled_reason' => 'Membership listings are free on the marketplace and your business website.',
-            'model' => 'contact_listing', 'currency' => 'USD',
+            'model' => 'online_enrolment', 'currency' => 'USD',
         ]);
     }
     public function map(ClassProgram $p): array

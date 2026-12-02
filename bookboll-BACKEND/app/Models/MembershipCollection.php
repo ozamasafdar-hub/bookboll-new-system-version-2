@@ -8,5 +8,5 @@ class MembershipCollection extends Model
 {
     protected $guarded = ['id'];
 
-    protected $casts = ['amount_minor' => 'integer'];
+    protected $casts = ['amount_minor' => 'integer', 'terms' => 'array'];
 }

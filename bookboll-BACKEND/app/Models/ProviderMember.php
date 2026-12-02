@@ -8,9 +8,15 @@ class ProviderMember extends Model {
     public function attendance() { return $this->hasMany(ProviderMemberAttendance::class, 'member_id'); }
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
+    public function checkSessionLimit(array $session): void {
+        $limit = MembershipCollection::where('member_id', $this->id)->whereNotNull('terms->session_count')->oldest('id')->first(['terms'])?->terms['session_count'] ?? null;
+        if (!$limit || $this->attendance()->where($session)->where('status','present')->exists()) return;
+        abort_if($this->attendance()->where('status','present')->count() >= (int) $limit, 422, 'All included sessions have been used.');
+    }
     public function effectiveStatus(): string {
         if ($this->status !== 'active') return $this->status;
-        if ($this->starts_on > now()->toDateString()) return 'upcoming';
-        return $this->ends_on && $this->ends_on < now()->toDateString() ? 'expired' : 'active';
+        $today = now($this->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+        if ($this->starts_on > $today) return 'upcoming';
+        return $this->ends_on && $this->ends_on < $today ? 'expired' : 'active';
     }
 }

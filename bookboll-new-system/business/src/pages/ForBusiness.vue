@@ -14,7 +14,7 @@
  * swap for --brand vars.
  *
  * Copy stays audited-accurate: loyalty is marketplace-only, deposits and Stripe payouts and the
- * contact-only memberships are disclosed, steps mirror the real funnel,
+ * online memberships are disclosed, steps mirror the real funnel,
  * and CTAs are auth-aware (signed-in providers see "Open my dashboard").
  */
 import { ref, computed } from 'vue'
@@ -47,19 +47,19 @@ const FAQS = [
   { q: 'Can I use my own custom domain?',
     a: 'Yes. Your free site lives at yourbrand.bookboll.com, and you can connect a custom domain like yourclub.com at any time for a one-time fee — your logo, colours and languages stay yours either way.' },
   { q: 'How do payouts work?',
-    a: 'Connect your Stripe account to offer full online payment. Bookboll takes its platform fee and Stripe sends your share to your connected account. With deposit + remaining on arrival, you collect the balance at your venue and do not need a payment gateway account. Membership customers contact and pay the academy directly.' },
+    a: 'Full online sales settle to your online wallet after fees. For deposit bookings, collect the remaining balance at your venue. Membership customers choose a plan and pay online.' },
   { q: 'How do online deposits work?',
     a: 'A deposit is part of the price, not an extra charge: the customer pays the deposit online to confirm the booking, it counts toward their total, and they pay only the remaining balance when they arrive. On both your website and the marketplace, Bookboll keeps the online deposit as its fee and you collect the remaining balance on arrival. This works with or without connected payouts. Full payment online needs connected payouts: Bookboll takes its platform fee and Stripe sends your share to your connected account. Your country or city rate and booking channel determine the fee; the same website rate applies on Free and Premium. Check your listing’s payment settings for any marketplace-specific fee or fixed deposit.' },
   { q: 'What can I list on Bookboll?',
-    a: 'Courts and pitches for hourly rental (padel, football, tennis, basketball, badminton, volleyball and more), full venues, gyms, classes and academy contact listings, activity venues like escape rooms, billiards and bowling — plus games, hangouts and tournaments hosted at your venue.' },
+    a: 'Courts and pitches for hourly rental (padel, football, tennis, basketball, badminton, volleyball and more), full venues, gyms, classes and academy memberships, activity venues like escape rooms, billiards and bowling — plus games, hangouts and tournaments hosted at your venue.' },
   { q: 'Does Bookboll support gym memberships and subscriptions?',
-    a: 'Yes. Advertise your gym or academy and show a contact phone so interested customers can speak to you directly. Membership listings are free on the Bookboll marketplace and your own website, on every plan. Manage plans, fees, classes and attendance from your dashboard. Bookboll does not enrol or bill academy customers.' },
+    a: 'Yes. Set your membership price, billing period and optional offer or trial. Membership listings are free on the Bookboll marketplace and your own website, on every plan. Manage plans, fees, classes and attendance from your dashboard. Customers join online, and their payments appear in your member register.' },
   { q: 'Does Bookboll include marketing tools?',
     a: 'Yes. You can run WhatsApp and email campaigns to customers who opted in to marketing, customise notification templates, and add your own tracking (Meta Pixel, GA4, Google Tag Manager) to your branded website. Some advanced tools — like email campaigns, promo codes and homepage banners — are part of the Premium plan ($588/year, billed annually with no free trial).' },
   { q: 'Can my team have their own accounts?',
     a: 'Yes. Invite staff with Owner, Manager or Staff roles, grant or revoke individual permissions, and scope each person to specific locations, listings or programs — so the front desk can run the calendar without touching payouts.' },
   { q: 'How long does it take to set up?',
-    a: 'Create your account, verify your email, add your venue and listings in the dashboard, choose your payment methods and share your link. Deposit + on arrival works without connected payouts. Full online booking payments need connected payouts. Membership listings show your contact phone; academy customers arrange payment directly with you.' },
+    a: 'Create your account, verify your email, add your venue and listings in the dashboard, choose your payment methods and share your link. Online payments settle through your wallet. Customers can enrol in your memberships from the marketplace or your website.' },
   { q: 'Do my customers need to download an app?',
     a: 'No. Your booking site and the Bookboll marketplace both run in the browser on any phone or computer — customers book in a few taps.' },
 ]
@@ -73,7 +73,7 @@ const APP_LD = {
   applicationCategory: 'BusinessApplication',
   operatingSystem: 'Web',
   url: `https://business.${BRAND_APEX}/`,
-  description: 'Booking software and a free branded website for sports venues, gyms and academies: hourly court rental, academy contact listings, online payments, marketing tools and marketplace exposure.',
+  description: 'Booking software and a free branded website for sports venues, gyms and academies: hourly court rental, academy memberships, online payments, marketing tools and marketplace exposure.',
   offers: {
     '@type': 'Offer',
     price: '0',
@@ -152,7 +152,7 @@ const workflow = computed(() => workflows.find(w => w.key === activeWorkflow.val
 
       <section id="your-website" class="biz-site-section biz-container">
         <div class="biz-section-head"><div><p class="biz-section-kicker"><Globe :size="18" /> Your business, online</p><h2>A website that does<br />more than look good.</h2></div><p>Give customers one link to explore your spaces, find an available time and book with you.</p></div>
-        <div class="biz-site-features"><article><Palette :size="25" /><h3>Looks like you</h3><p>Add your logo, photos and brand colours. Tell your story and show what makes your venue worth a visit.</p></article><article><Link2 :size="25" /><h3>A link of your own</h3><p>Start at <strong>yourclub.bookboll.com</strong>. Connect your own domain for a one-time fee, or embed booking on a site you already have.</p></article><article><CalendarCheck :size="25" /><h3>Open for bookings</h3><p>Customers see live availability, reserve a court or contact an academy, and choose from your enabled payment options.</p></article><article><Smartphone :size="25" /><h3>Made for every screen</h3><p>Share your link on social media or WhatsApp. Customers can book from their phone, with no app required.</p></article></div>
+        <div class="biz-site-features"><article><Palette :size="25" /><h3>Looks like you</h3><p>Add your logo, photos and brand colours. Tell your story and show what makes your venue worth a visit.</p></article><article><Link2 :size="25" /><h3>A link of your own</h3><p>Start at <strong>yourclub.bookboll.com</strong>. Connect your own domain for a one-time fee, or embed booking on a site you already have.</p></article><article><CalendarCheck :size="25" /><h3>Open for bookings</h3><p>Customers see live availability, reserve a court or join an academy online, and choose from your enabled payment options.</p></article><article><Smartphone :size="25" /><h3>Made for every screen</h3><p>Share your link on social media or WhatsApp. Customers can book from their phone, with no app required.</p></article></div>
       </section>
 
       <ListingHomes :rates="feeRates" :loading="feeLoading" :error="feeError" @retry="loadFees" />
@@ -171,7 +171,7 @@ const workflow = computed(() => workflows.find(w => w.key === activeWorkflow.val
           <article class="biz-plan-card biz-plan-premium"><div class="biz-plan-top"><span class="biz-plan-label">PREMIUM</span><span class="biz-plan-audience">For your next stage</span></div><h3>$588 <small>USD / year</small></h3><p class="biz-plan-description">More tools for growing relationships and repeat bookings.</p><ul><li><Check :size="17" />Everything in Free</li><li><Check :size="17" />Website blog, exports &amp; branding tools</li><li><Check :size="17" />Promo codes, campaigns &amp; website banners</li></ul><router-link to="/pricing" class="biz-button">Explore Premium <ArrowRight :size="17" /></router-link><small class="biz-plan-billing">Billed annually. No free trial.</small></article>
         </div>
         <div class="biz-pricing-footnote"><p>Your dashboard shows the rates for each venue. Marketplace listing-specific fees or fixed deposits may differ. A custom domain has a separate one-time fee.</p><router-link to="/booking-fees" class="biz-text-link">Country &amp; city fees <ArrowRight :size="16" /></router-link><router-link to="/pricing" class="biz-text-link">Compare all features <ArrowRight :size="16" /></router-link></div>
-        <details class="biz-payment-explainer"><summary><span><Wallet :size="19" /> How deposits and payouts work</span><ChevronDown :size="18" /></summary><p>A deposit is part of the booking price. Bookboll keeps the online deposit as its fee; you collect the remaining balance on arrival. For full online payments, connect Stripe: Bookboll takes its fee and Stripe sends your share to your connected account. Deposit + on arrival needs no payment gateway account. Membership listings are advertisements: customers contact and pay the academy directly.</p><p>Booking fees vary by country, city and booking channel. <router-link to="/booking-fees">Check your local rates</router-link> and your listing’s payment settings before choosing your payment options.</p></details>
+        <details class="biz-payment-explainer"><summary><span><Wallet :size="19" /> How deposits and payouts work</span><ChevronDown :size="18" /></summary><p>A deposit is part of the booking price. Bookboll keeps the online deposit as its fee; you collect the remaining balance on arrival. Full online payments credit your online wallet after Bookboll and payment processing fees. Eligible earnings go into your month-end payout. Customers can also join memberships online on either storefront.</p><p>Booking fees vary by country, city and booking channel. <router-link to="/booking-fees">Check your local rates</router-link> and your listing’s payment settings before choosing your payment options.</p></details>
       </div></section>
 
       <section class="biz-launch-section"><div class="biz-container biz-launch-layout">

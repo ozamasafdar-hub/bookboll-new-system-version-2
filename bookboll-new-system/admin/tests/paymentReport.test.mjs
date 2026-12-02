@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paymentTitle, memberLocation, periodDates, filterError, queryFilters, legacyPaymentRows, money, statusOptions, listingsForVenues, keepAvailableListings } from '../src/lib/paymentReport.js'
+import { shortPaymentRef, paymentTitle, memberLocation, periodDates, filterError, queryFilters, legacyPaymentRows, money, statusOptions, listingsForVenues, keepAvailableListings } from '../src/lib/paymentReport.js'
+test('shows one short receipt reference for payment and allocation rows', () => {
+  assert.equal(shortPaymentRef({display_reference:'PAY-024094',id:99}), 'PAY-024094')
+  assert.equal(shortPaymentRef({display_reference:'CHK-long-BAL-AFBBD4',anchor:{source_payment_id:24094}}), 'PAY-024094')
+  assert.equal(shortPaymentRef({id:812}), 'PAY-000812')
+})
 test('distinguishes the booking and membership behind the same provider share', () => {
   const share = { category: 'provider_online' }
   assert.equal(paymentTitle({ ...share, source: 'venue' }), 'Venue booking · Provider share')

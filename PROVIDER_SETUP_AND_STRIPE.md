@@ -18,31 +18,13 @@ Calendar layout regression checks: closed bands, hover bands and hour lines must
 
 Before releasing calendar changes, inspect all venues together and a busy single venue in the browser: verify hour lines align with booking start/end times, closed shading stays behind bookings, customer/court/time labels are readable, and an 11pm–1am booking spans two hours into the next-day grid. Check 15/30/60-minute views, horizontal/vertical scrolling and week/month switching. Helper tests alone do not verify CSS positioning.
 
-## Payment setup replaces Bookings wallet
+## Online wallet and release verification
 
-`/payment-setup` is the provider connection page and platform oversight view. Legacy wallet URLs redirect here (retired membership wallet still redirects to memberships). Payments remains the transaction/reporting page. A legacy wallet marked active is **not proof of a Stripe connection**.
+Use Payments for customer records and Online wallet for provider balances in Stripe's settlement currency. Full online bookings credit the provider after the saved Bookboll fee and Stripe's actual processing cost. For deposit and arrival bookings Bookboll receives the deposit and covers processing. External staff-created bookings use the saved offline fee.
 
-- Deposit + arrival requires no provider gateway. Bookboll keeps the deposit fee; the provider collects the balance.
-- Full online needs the business owner's verified Stripe connection. Only that owner, with `manage_payouts`, can start or refresh it. Platform users supervise status without attaching somebody else's financial account.
-- Stripe Standard OAuth uses a one-use, hashed 15-minute state bound to the actor and business. Callback rechecks actor access and Stripe mode; account IDs are unique across businesses. Account capability changes and deauthorization are handled through signed Stripe webhooks.
-- Customer checkout, admin QR/payment links and public booking pay links use `ProviderStripeService::checkoutData`. Deposits have no provider transfer. Full/remaining online uses destination charges with the frozen per-booking net fee as `application_fee_amount`, and the provider's connected account as `transfer_data.destination`. Fees already collected as deposits are subtracted. Manual staff bookings have zero platform fee.
-- One checkout can combine slots for one external business/currency; mixed recipients are rejected. Historical records lacking fee evidence cannot be charged full online until reviewed. Existing event hosting continues its deposit + arrival model for external courts.
-- The checkout stores the expected destination, fee, amount and currency in `stripe_sessions.settlement`. Fulfilment verifies them against the actual PaymentIntent and validates the booking IDs before marking records paid. The verified destination is stamped onto booking financial context. No duplicate withdrawable provider-wallet credit is created for a destination charge. Own-operated venue accounting stays on Bookboll's existing internal allocation path.
-- Refunds remain platform-admin only. Existing `StripeRefundGateway` reverses destination transfers and the application fee; provider staff cannot issue refunds.
-- Bank payout timing is controlled by Stripe. Under destination charges Stripe processing fees debit the platform balance; this implementation does not silently subtract an invented extra processing fee from the provider allocation.
+Membership sales on the marketplace, provider website and dashboard links carry 10% plus Stripe's actual fee. Staff-recorded offline membership collections incur 4% once per collection. A free trial creates a member record without a charge.
 
-## Deployment and mandatory verification
-
-MySQL migration: `2026_11_16_000001_create_business_payment_connections.php` creates business connections, one-use OAuth states and the checkout settlement JSON column. Normal Railway startup applies migrations. No PostgreSQL conversion is involved.
-
-Configure the **platform's** `STRIPE_CONNECT_CLIENT_ID`, matching `STRIPE_SECRET_KEY`/`STRIPE_PUBLIC_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_URL` and `ADMIN_URL` through the hosting secret manager. Register `{APP_URL}/api/provider-stripe/callback` in Stripe's OAuth redirect URLs. Connect events must reach the existing signed Stripe webhook, including `account.updated` and `account.application.deauthorized`. Provider secrets are never pasted into Bookboll.
-
-`STRIPE_CONNECT_ON_BEHALF_OF` defaults false. Enable it only after verifying the actual platform/provider countries and supported charge flow with Stripe; some cross-region combinations require it, others do not support it. Do not assume a QAR-priced venue proves its provider account is in a supported Stripe country. Unsupported businesses can use deposit + arrival.
-
-The Railway test workspace keeps outbound Stripe and real email locked. Automated MySQL tests mock Stripe; they **do not constitute live processor evidence**. The existing mandatory `provider_connect_settlement` release check still requires an actual **Stripe test-mode** artifact before production payments unlock. Verify OAuth, restricted accounts, two-slot destination split, provider promo/fixed deposit/platform promo, balance after paid deposit, duplicate webhooks, disconnect, and refund/reversal in Stripe test mode. Do not approve this evidence based on a UI badge or an old wallet setting.
-
-Release rule P27 and the schema gate require the connection tables and checkout settlement snapshots. Previous acceptance without P27 is rejected.
-
-CI includes `BusinessSetupAccessTest`, `ProviderStripeConnectionTest`, ownership assignment, own-site methods/review and calendar layout regressions. Run the payment-release workflow before promoting this branch.
-
-References: [Stripe Standard OAuth](https://docs.stripe.com/connect/oauth-standard-accounts), [destination charges](https://docs.stripe.com/connect/destination-charges), [refunds for destination charges](https://docs.stripe.com/connect/destination-charges#issue-refunds).
+1. Verify Stripe test-mode payments on both storefronts and a dashboard QR link. Match the charge, currency, processing fee and net wallet movement. Replay the webhook and verify balances once.
+2. Check provider-requested and platform refunds, offline fee conversion and voids, and booking and member detail links under each role.
+3. Reconcile the 14-day hold, the estimated month-end balance and the reserved payout. Verify Wise approval, processing, cancellation, return and receipt in sandbox with a bank-details snapshot.
+4. Run `php artisan payments:release-check --scope=refunds`. Attach signed release evidence for `membership_management`, `provider_wallet_settlement` and `wallet_payout_reconciliation` alongside the existing release requirements. Keep live transfers disabled during testing.

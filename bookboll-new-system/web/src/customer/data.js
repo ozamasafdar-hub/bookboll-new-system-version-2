@@ -135,6 +135,16 @@ export async function loadProgram(id) {
   return apiLoadProgram(id, brandOwnerId)
 }
 
+export function startMembershipTrial(id) {
+  return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/trial`, {method:'POST', body:{brand_owner:brandOwnerId || null}})
+}
+export function loadOnlineMemberships() {
+  return apiFetch('/marketplace/my-online-memberships', {query:brandOwnerId ? {brand_owner:brandOwnerId} : {}})
+}
+export function changeOnlineMembership(id, action) {
+  return apiFetch(`/marketplace/my-online-memberships/${id}/state`, {method:'POST', body:{action}})
+}
+
 export function purchaseMembership(id, requestId, planId) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
     method: 'POST', body: { request_id: requestId, plan_id:planId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },

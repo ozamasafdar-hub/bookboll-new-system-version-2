@@ -89,7 +89,9 @@ it('filters membership sales by purpose, program and sales channel on both dashb
             ->and($rows->first()['member_id'])->toEqual(42)
             ->and($data['filter_options']['programs'][0]['label'])->toBe('Junior academy')
             ->and((float) $data['summary'][0]['provider_received_online'])->toBe(90.0);
-        foreach (['source=venue&program_id=17', 'source=subscription&channel=site', 'program_id=88'] as $mismatch) {
+        $this->getJson($url.'&program_id=17&sales_origin=dashboard_unspecified&allocation_type=membership_online_share')
+            ->assertOk()->assertJsonPath('data.payments.total', 1);
+        foreach (['source=venue&program_id=17', 'source=subscription&channel=site', 'program_id=88', 'program_id=17&sales_origin=marketplace', 'program_id=17&allocation_type=booking_online_share'] as $mismatch) {
             $this->getJson($url.'&'.$mismatch)->assertOk()->assertJsonPath('data.payments.total', 0);
         }
         $old = $this->getJson($url.'&source=subscription&search=sub-e-qa')->assertOk()->json('data.payments.data.0');
@@ -99,6 +101,11 @@ it('filters membership sales by purpose, program and sales channel on both dashb
     }
     $this->actingAs($this->platform)->getJson($url.'&scope=provider&source=subscription&channel=dashboard')
         ->assertOk()->assertJsonPath('data.payments.total', 1)->assertJsonPath('data.payments.data.0.category', 'provider_online');
+    foreach (['platform_dashboard','provider_dashboard'] as $origin) {
+        $sale->update(['financial_context'=>array_merge($context, ['dashboard_origin'=>$origin])]);
+        $this->getJson($url.'&refresh=1&program_id=17&sales_origin='.$origin.'&allocation_type=provider_membership_fee')
+            ->assertOk()->assertJsonPath('data.payments.total', 1)->assertJsonPath('data.payments.data.0.sales_origin', $origin);
+    }
 });
 
 it('keeps payment analytics identical to the ledger including paid staff bookings and every breakdown', function () {

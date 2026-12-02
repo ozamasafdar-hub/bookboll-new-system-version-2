@@ -16,10 +16,11 @@ class PaymentReleaseGate
         'reversal_rehearsal'=>'Recovery and replay tested',
         'financial_regression'=>'All payment rules tested',
         'writer_acceptance'=>'Booking and payment entry points tested',
-        'membership_management'=>'Free membership visibility, recurring offline fees and class access verified',
+        'membership_management'=>'Membership pricing, online enrolment, trials, attendance and offline collections verified',
         'legacy_membership_retirement'=>'Legacy customer membership renewals ended and verified',
         'promotion_funding'=>'Provider, platform and fixed-deposit promo allocations verified',
-        'provider_connect_settlement'=>'External-provider full-online split verified in Stripe test mode',
+        'provider_wallet_settlement'=>'Stripe settlements, gateway fees, refunds and wallet holds verified',
+        'wallet_payout_reconciliation'=>'Month-end payout, Wise transfer, return and receipt verified',
         'comeback_delivery'=>'Comeback timing, consent and duplicate prevention verified',
     ];
     public const REFUNDS = [
@@ -76,7 +77,7 @@ class PaymentReleaseGate
         try {
             $policy = json_decode(file_get_contents(config('payment_release.policy_file')), true, 512, JSON_THROW_ON_ERROR);
             $rules = array_column($policy['rules'], 'id');
-            $add('policy', 'Approved business rules available', count($rules) >= 28 && in_array('P17_SHARED_ONLINE_PAYMENTS', $rules, true) && in_array('P18_CHECKOUT_BALANCES', $rules, true) && in_array('P19_PAYMENT_REVIEW_ACTIONS',$rules,true) && in_array('P20_SUPERADMIN_BULK_ACTIONS',$rules,true) && in_array('P21_PAYMENT_ANALYTICS_PARITY',$rules,true) && in_array('P22_BOOKING_ACTIVITY_PARITY',$rules,true) && in_array('P23_MEMBERSHIP_CONTACT_LISTINGS',$rules,true) && in_array('P24_MANUAL_PROVIDER_MEMBERS',$rules,true) && in_array('P25_PROMOTION_FUNDING',$rules,true) && in_array('P26_FIRST_VISIT_COMEBACK',$rules,true) && in_array('P27_VERIFIED_PROVIDER_CONNECT',$rules,true) && in_array('P28_INDEPENDENT_MARKET_FEES',$rules,true) && count($rules) === count(array_unique($rules)), 'The release must cover every rule, including payment analytics parity, in the versioned payment policy.');
+            $add('policy', 'Approved business rules available', count($rules) >= 28 && in_array('P17_SHARED_ONLINE_PAYMENTS', $rules, true) && in_array('P18_CHECKOUT_BALANCES', $rules, true) && in_array('P19_PAYMENT_REVIEW_ACTIONS',$rules,true) && in_array('P20_SUPERADMIN_BULK_ACTIONS',$rules,true) && in_array('P21_PAYMENT_ANALYTICS_PARITY',$rules,true) && in_array('P22_BOOKING_ACTIVITY_PARITY',$rules,true) && in_array('P23_ONLINE_MEMBERSHIP_LISTINGS',$rules,true) && in_array('P24_MANUAL_PROVIDER_MEMBERS',$rules,true) && in_array('P25_PROMOTION_FUNDING',$rules,true) && in_array('P26_FIRST_VISIT_COMEBACK',$rules,true) && in_array('P27_PROVIDER_WALLET_SETTLEMENT',$rules,true) && in_array('P28_INDEPENDENT_MARKET_FEES',$rules,true) && count($rules) === count(array_unique($rules)), 'The release must cover every rule, including payment analytics parity, in the versioned payment policy.');
             $missing = array_diff(array_map(fn ($p) => basename($p, '.php'), glob(database_path('migrations/*.php'))),
                 Schema::hasTable('migrations') ? DB::table('migrations')->pluck('migration')->all() : []);
             $schemaReady = !$missing && Schema::hasTable('payment_refunds') && Schema::hasColumn('payments', 'payment_refund_id')
@@ -84,6 +85,8 @@ class PaymentReleaseGate
                 && Schema::hasColumn('bookings','checkout_reference') && Schema::hasTable('checkout_payment_collections') && Schema::hasTable('payment_review_decisions')
                 && Schema::hasTable('payment_bulk_actions') && Schema::hasTable('payment_bulk_action_items') && Schema::hasTable('business_payment_connections')
                 && Schema::hasTable('business_connect_states') && Schema::hasColumn('stripe_sessions','settlement')
+                && Schema::hasColumn('membership_collections','terms') && Schema::hasTable('business_wallet_entries')
+                && Schema::hasTable('business_wallet_payouts') && Schema::hasTable('provider_wise_transfers')
                 && Schema::hasTable('provider_member_charges') && Schema::hasTable('provider_member_classes');
             $add('schema', 'Required database migrations installed', $schemaReady, $schemaReady ? 'Required payment tables and migrations are installed.' : 'Apply the missing schema migrations before release.');
             if ($schemaReady) $identity = $this->identity();
@@ -123,7 +126,8 @@ class PaymentReleaseGate
                         && ($artifact['allocations_conserve'] ?? false) === true
                         && ($artifact['unexpected_changes'] ?? null) === 0;
                 }
-                if ($passed && ($scope === 'refunds' || $id === 'provider_connect_settlement')) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
+                if ($passed && ($scope === 'refunds' || in_array($id,['provider_wallet_settlement','membership_management'],true))) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
+                if ($passed && $id === 'wallet_payout_reconciliation') $passed = ($artifact['wise_mode'] ?? '') === 'sandbox';
                 $add($id, $label, $passed, $passed ? 'Verified evidence matches this release.' : 'Missing, failed, changed or mismatched release evidence.', $scope);
             }
             $legacyCount = DB::table('class_subscriptions')->whereNotNull('stripe_subscription_id')->whereNotIn('status', ['cancelled','canceled','expired','ended'])->count();

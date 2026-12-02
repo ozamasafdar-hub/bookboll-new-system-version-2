@@ -62,6 +62,7 @@ final class BookingProvenance
     private static function context(Booking $b, string $channel, ?User $actor, string $basis): array
     {
         return ['version'=>1, 'channel'=>$channel, 'actor_id'=>$actor?->id, 'actor_name'=>$actor?->name,
+            'dashboard_origin'=>$channel === 'admin' && $actor && $basis === 'authenticated_admin_endpoint' ? (AccessScope::isPlatform($actor) ? 'platform_dashboard' : 'provider_dashboard') : null,
             'actor_kind'=>match($channel) { 'admin'=>'staff', 'auto'=>'system', 'unknown'=>'unknown', default=>'customer' },
             'basis'=>$basis, 'recorded_at'=>now()->toIso8601String()];
     }

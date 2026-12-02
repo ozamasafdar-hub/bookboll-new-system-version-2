@@ -109,7 +109,7 @@ const SECTIONS = [
         </ul>
       </section>
 
-      <section id="memberships"><h2>6. Academy and membership listings</h2><p>Bookboll displays academy information and a contact phone so you can contact the provider directly. You can pay for a membership period through Stripe where online enrolment is offered. Providers can also share a payment link or QR code for a fee that is due, or collect payment directly. Contact the provider about attendance and cancellations.</p></section>
+      <section id="memberships"><h2>6. Academy and membership listings</h2><p>Choose a membership plan and pay for each period online. Your listing shows the price, access period, offers and cancellation or pause options. Free trials end on the displayed date. Providers manage class attendance.</p></section>
 
       <section id="offers">
         <h2>7. Promo codes &amp; loyalty points</h2>

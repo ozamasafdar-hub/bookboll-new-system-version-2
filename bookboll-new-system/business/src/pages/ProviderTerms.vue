@@ -19,7 +19,7 @@ const SECTIONS = [
   { id: 'listings', n: 4, title: 'Listings, review & placement' },
   { id: 'fees', n: 5, title: 'Fees, payments & deposits' },
   { id: 'wallets', n: 6, title: 'Wallets, payouts & payout reviews' },
-  { id: 'memberships', n: 7, title: 'Membership contact listings' },
+  { id: 'memberships', n: 7, title: 'Membership listings and payments' },
   { id: 'premium', n: 8, title: 'Premium subscription & paid add-ons' },
   { id: 'events', n: 9, title: 'Community events hosted at your venues' },
   { id: 'website', n: 10, title: 'Your website, white-label & connected channels' },
@@ -120,7 +120,7 @@ const SECTIONS = [
 
         <section id="memberships">
           <h2>7. Membership listings and payments</h2>
-          <ul><li>Membership listings advertise a gym, academy or programme and show the provider’s contact phone. Customers can pay online on either storefront or pay the provider directly.</li>
+          <ul><li>Customers join and pay for memberships on the marketplace or the provider’s website. Staff can also register members and record offline collections in the provider dashboard.</li>
           <li>Membership listings are free on the Bookboll marketplace and on the provider’s website on both Free and Premium plans.</li>
           <li>Providers may use the free dashboard tools for member plans, fee periods, offline receipts, cancellations and class attendance.</li>
           <li>Marketplace visibility requires approval and a complete, active listing. Providers control where the listing appears.</li>
@@ -184,7 +184,7 @@ const SECTIONS = [
             <li>Operate your venue and services safely, lawfully and with the licences your activity requires.</li>
             <li>Keep schedules, prices and availability accurate so customers are never sold a slot you cannot honour.</li>
             <li>Treat customers fairly — misleading listings, discriminatory refusals or repeated no-shows on your side may lead to removal from the marketplace.</li>
-            <li><b>Verifying members &amp; refusing entry.</b> Your staff may add offline enrolments, record attendance, and manage membership dates or cancellations in the dashboard. You are responsible for verifying the member’s identity and eligibility. These records do not collect academy payments or issue automatic refunds. You may refuse entry to a person without a valid membership, and you may ban a specific customer from your venues for documented abuse, repeated no-shows, unpaid balances, pass-sharing or safety risks — but not on discriminatory grounds. A ban you apply covers your business only; platform-wide action is Bookboll's decision.</li>
+            <li><b>Verifying members &amp; refusing entry.</b> Your staff may add offline enrolments, record attendance, and manage membership dates or cancellations in the dashboard. You are responsible for verifying the member’s identity and eligibility. Record money collected in person against the member’s payment period. You may refuse entry to a person without a valid membership, and you may ban a specific customer from your venues for documented abuse, repeated no-shows, unpaid balances, pass-sharing or safety risks — but not on discriminatory grounds. A ban you apply covers your business only; platform-wide action is Bookboll's decision.</li>
             <li>Do not use the services for anything unlawful, or attempt to take marketplace-originated customers off-platform specifically to avoid the platform fee on their marketplace bookings.</li>
           </ul>
         </section>

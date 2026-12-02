@@ -34,7 +34,7 @@ use Illuminate\Support\Facades\DB;
  */
 class ProgramSaveService
 {
-    public const PLATFORM_COMMISSION = 15;
+    public const PLATFORM_COMMISSION = 10;
 
     /** Fields that require approval before customers see them. */
     protected const CONTENT_KEYS = ['name', 'description', 'photo_url', 'images', 'contact_phone', 'schedule_description', 'listing_details'];
@@ -82,6 +82,7 @@ class ProgramSaveService
         $patch = [];
 
         if (array_key_exists('status', $data) && $data['status'] !== null) {
+            abort_if($data['status'] === 'active' && (float) $program->monthly_price <= 0, 422, 'Set a membership price before activating the listing.');
             $patch['status'] = $data['status'];
         }
 
@@ -144,9 +145,17 @@ class ProgramSaveService
         $data['contact_phone'] = trim($data['contact_phone'] ?? $venue?->phone ?? '');
         if (!$isDraft) {
             abort_unless($venue, 422, 'Choose a venue before publishing.');
+            abort_unless(!empty($data['currency']) && \App\Support\Money::toMinor($data['monthly_price'] ?? 0, $data['currency']) > 0, 422, 'Enter the membership price and currency before publishing.');
             $candidate->contact_phone = $data['contact_phone'];
-            abort_unless(\App\Support\MembershipListingPolicy::phoneReady($candidate), 422, 'Enter a valid academy contact phone number.');
+            abort_unless(preg_match('/^\\+[1-9]\\d{7,14}$/', preg_replace('/[\\s().-]/', '', $data['contact_phone'])), 422, 'Enter a valid international contact number including the country code.');
         }
+        $settings = $data['listing_details'] ?? [];
+        if (($settings['promotion'] ?? '') === 'offer') {
+            abort_unless(\App\Support\Money::toMinor($settings['offer_price'] ?? 0, $data['currency'] ?? null) > 0 && \App\Support\Money::toMinor($settings['offer_price'], $data['currency'] ?? null) < \App\Support\Money::toMinor($data['monthly_price'] ?? 0, $data['currency'] ?? null), 422, 'The offer price must be above zero and below the standard price.');
+        }
+        if (($settings['promotion'] ?? '') === 'trial') abort_unless(!empty($settings['trial_days']), 422, 'Choose the free trial length.');
+        if (!empty($settings['duration_unit'])) abort_unless(!empty($settings['duration_count']), 422, 'Enter the access duration.');
+        $data['show_on_provider_site'] ??= $existing?->show_on_provider_site ?? true;
         $base = $this->buildAttributes($data, $ownerId);
 
         // A draft is never live and no money can move, so it skips review entirely.
@@ -361,14 +370,14 @@ class ProgramSaveService
             'contact_phone' => $d['contact_phone'] ?? '', 'schedule_description' => $d['schedule_description'] ?? '',
             'listing_details' => $d['listing_details'] ?? [],
             'sport_category' => $d['sport_category'] ?? '', 'coach_name' => $d['coach_name'] ?? '',
-            // Advertised academy price is informational; it never creates a charge.
-            'monthly_price' => $d['monthly_price'] ?? 0, 'currency' => $d['currency'] ?? '',
+            // The base price is used by online checkout unless a public plan is selected.
+            'monthly_price' => $d['monthly_price'] ?? 0, 'currency' => strtoupper($d['currency'] ?? ''),
             'billing_interval' => $d['billing_interval'] ?? 'monthly',
             'photo_url' => $d['photo_url'] ?? ($d['images'][0] ?? ''), 'images' => $d['images'] ?? [],
             'status' => $d['status'] ?? 'active', 'category' => $d['category'] ?? 'academy',
             'audience' => $d['audience'] ?? 'all', 'gender_policy' => $d['gender_policy'] ?? 'all',
             'show_on_marketplace' => $d['show_on_marketplace'] ?? true,
-            'show_on_provider_site' => $d['show_on_provider_site'] ?? false,
+            'show_on_provider_site' => $d['show_on_provider_site'] ?? true,
         ];
     }
 
@@ -379,10 +388,15 @@ class ProgramSaveService
             'description' => 'nullable|string|max:10000', 'contact_phone' => 'nullable|string|max:40',
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',
-            'currency' => 'nullable|string|max:10', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
-            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note',
+            'currency' => 'nullable|string|alpha:ascii|size:3', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
+            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode',
             'listing_details.type' => 'nullable|in:ongoing,course,pack,camp,drop_in',
-            'listing_details.*' => 'nullable|string|max:2000',
+            ...array_fill_keys(array_map(fn ($key) => 'listing_details.'.$key, ['inclusions','age_group','level','duration','access','requirements','cancellation_policy','enrolment','pricing_note']), 'nullable|string|max:2000'),
+            'listing_details.session_count' => 'nullable|integer|min:1|max:10000',
+            'listing_details.duration_count' => 'nullable|integer|min:1|max:3650', 'listing_details.duration_unit' => 'nullable|in:days,weeks,months',
+            'listing_details.promotion' => 'nullable|in:none,offer,trial', 'listing_details.offer_price' => 'nullable|numeric|min:0|max:1000000',
+            'listing_details.trial_days' => 'nullable|integer|min:1|max:90', 'listing_details.cancel_mode' => 'nullable|in:immediate,period_end',
+            'listing_details.pause_mode' => 'nullable|in:allowed,disabled',
             'photo_url' => 'nullable|url:http,https|max:2048', 'images' => 'nullable|array|max:12', 'images.*' => 'url:http,https|max:2048',
             'category' => 'nullable|string|max:40', 'audience' => 'nullable|string|max:40', 'gender_policy' => 'nullable|string|max:40',
             'show_on_marketplace' => 'nullable|boolean', 'show_on_provider_site' => 'nullable|boolean',

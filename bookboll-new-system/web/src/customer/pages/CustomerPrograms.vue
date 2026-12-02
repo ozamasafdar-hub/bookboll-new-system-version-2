@@ -56,11 +56,11 @@ const faqs = computed(() => {
   if (isWhiteLabel.value) return []
   const city = selectedCity.value?.name
   return [
-    { q: 'How do I join an academy or membership?', a: 'Choose a listing and call the academy using its contact number. The provider will explain availability, enrolment and payment.' },
-    { q: 'Does Bookboll collect my membership payment?', a: 'You can pay online for a priced membership or arrange payment directly with the provider.' },
-    { q: 'Can I try a class first?', a: 'Ask the academy about trial sessions, schedules and prices. Each provider sets its own offers and policies.' },
-    { q: 'Who handles changes, cancellations and attendance?', a: 'Contact the academy directly. It manages your membership, attendance and any changes or refunds.' },
-    { q: `How do I find programmes${city ? ' in ' + city : ''} near me?`, a: 'Choose your city, then filter by sport, category and audience. Check the location and call the academy for details.' },
+    { q: 'How do I join an academy or membership?', a: 'Choose a membership and pay securely online. Your plan appears in My memberships.' },
+    { q: 'Does Bookboll collect my membership payment?', a: 'Pay online at checkout for the plan and period you select.' },
+    { q: 'Can I try a class first?', a: 'Listings with a free trial show its length and let you start it online.' },
+    { q: 'Who handles changes, cancellations and attendance?', a: 'Use My memberships to cancel or pause according to your plan. The academy records attendance.' },
+    { q: `How do I find programmes${city ? ' in ' + city : ''} near me?`, a: 'Choose your city, then filter by sport, category and audience. Open a listing for its location, schedule and price.' },
   ]
 })
 
@@ -68,7 +68,7 @@ useSeo(() => {
   const city = selectedCity.value?.name
   return {
     title: city ? `Classes & memberships in ${city}` : 'Classes, academies & memberships',
-    description: `Find sports classes, academies and gym memberships${city ? ' in ' + city : ''} and contact the academy directly through Bookboll.`,
+    description: `Find sports classes, academies and gym memberships${city ? ' in ' + city : ''} and enrol online through Bookboll.`,
     path: '/programs',
     jsonLd: [faqLd(faqs.value)].filter(Boolean),
   }
@@ -95,7 +95,7 @@ const filtered = computed(() => {
     </div>
     <div v-if="loading" class="discover-loading" role="status">Finding memberships…</div>
     <template v-else><div v-if="filtered.length" class="discover-result-head"><h2>{{ filtered.length }} memberships to explore</h2><p>Choose a plan that fits your routine</p></div><div v-if="filtered.length" class="cgrid"><ProgramCard v-for="p in filtered" :key="p.id" :program="{ ...p, cityName: selectedCity?.name }" /></div>
-      <div v-else class="discover-empty"><Dumbbell :size="40" /><h2>{{ q || activeFilters ? 'No memberships match your search' : 'Memberships are on their way' }}</h2><p>{{ q || activeFilters ? 'Try another activity or clear the filters to explore all memberships.' : 'Gym, class and academy contact listings in ' + (selectedCity?.name || 'your city') + ' will appear here as businesses add them.' }}</p><button v-if="q || activeFilters" class="discover-action" @click="q='';clearFilters()">Clear search &amp; filters</button></div>
+      <div v-else class="discover-empty"><Dumbbell :size="40" /><h2>{{ q || activeFilters ? 'No memberships match your search' : 'Memberships are on their way' }}</h2><p>{{ q || activeFilters ? 'Try another activity or clear the filters to explore all memberships.' : 'Gym, class and academy memberships in ' + (selectedCity?.name || 'your city') + ' will appear here as businesses add them.' }}</p><button v-if="q || activeFilters" class="discover-action" @click="q='';clearFilters()">Clear search &amp; filters</button></div>
     </template>
     <!-- Provider recruitment — straight after the listings, BEFORE the SEO sections -->
     <RecruitBanner :city-name="selectedCity?.name" category="membership" />

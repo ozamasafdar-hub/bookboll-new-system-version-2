@@ -69,7 +69,7 @@ const intro = computed(() => {
   const n = programs.value.length
   const price = range.value ? ` from ${range.value.currency} ${range.value.from.toLocaleString()}/month` : ''
   if (!n) return `We don't have any ${subjectNoun.value} listed in ${place.value.name} just yet — check back soon.`
-  return `Browse ${n} ${subjectNoun.value} in ${place.value.name}${price} — contact providers directly for availability and enrolment. Compare listings and contact the provider.`
+  return `Browse ${n} ${subjectNoun.value} in ${place.value.name}${price} — compare plans, check the schedule and enrol online.`
 })
 
 // Keyword FAQ — apex marketplace only (white-label sites must not carry Bookboll
@@ -80,9 +80,9 @@ const faqs = computed(() => {
   const w = subjectNoun.value, c = place.value.name
   const price = range.value ? `${range.value.currency} ${range.value.from.toLocaleString()}/month` : 'competitive rates'
   return [
-    { q: `How do I join ${w} in ${c}?`, a: `Open a listing and call the academy using its contact number. The provider handles availability, enrolment and payments directly.` },
-    { q: `How much do ${w} cost in ${c}?`, a: `Advertised prices vary by academy. Confirm the final price and schedule with the provider before enrolling.` },
-    { q: `Does Bookboll manage my academy membership?`, a: `No. Bookboll helps you discover academies. Membership payments, renewals, cancellations and attendance are handled directly with the academy.` },
+    { q: `How do I join ${w} in ${c}?`, a: `Open a listing, choose a plan and enrol online.` },
+    { q: `How much do ${w} cost in ${c}?`, a: `Each listing shows its price and billing period before checkout.` },
+    { q: `Does Bookboll manage my academy membership?`, a: `Pay online and manage your plan in My memberships. Your academy manages class attendance.` },
   ]
 })
 
@@ -99,7 +99,7 @@ const crumbs = computed(() => {
 useSeo(() => {
   if (!place.value) return { path: route.path, noindex: true, title: 'Memberships' }
   const noindex = programs.value.length === 0
-  const title = mode.value === 'category' ? `${heading.value} — contact an academy` : heading.value
+  const title = mode.value === 'category' ? `${heading.value} — join online` : heading.value
   const ld = [
     { '@context': 'https://schema.org', '@type': 'CollectionPage', name: heading.value, description: intro.value },
     breadcrumbLd(crumbs.value),
