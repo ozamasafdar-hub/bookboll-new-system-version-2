@@ -931,7 +931,7 @@ async function sendWaCampaign() {
   })
   if (camp.error) {
     waSending.value = false
-    pushToast('Could not record campaign: ' + (camp.error.message || camp.error) + ' (has the marketing migration been run?)', 'error')
+    pushToast('Could not save the campaign. Please try again or contact support.', 'error')
     return
   }
   const res = await invokeWhatsapp({
@@ -1743,7 +1743,7 @@ function avatarColor(id) {
                       <span v-if="c.status === 'blocked'" class="blocked-badge"><Ban :size="9" />Blocked</span>
                     </div>
                     <!-- Booking auto-tags -->
-                    <div class="customer-type-tags" :title="typeInfoByCustomer[c.id]?.complete ? 'Customer types across the full accessible history' : 'Based on available activity. Complete customer types need backend sync.'">
+                    <div class="customer-type-tags" :title="typeInfoByCustomer[c.id]?.complete ? 'Customer types across the full accessible history' : 'Based on the customer activity currently available.'">
                       <span v-for="type in typeInfoByCustomer[c.id]?.types || []" :key="type" class="customer-type-tag" :class="'customer-type-'+type">{{ CUSTOMER_TYPES.find(item=>item.value===type)?.label }}</span>
                       <span v-if="!typeInfoByCustomer[c.id]?.types.length" class="no-tags">{{ typeInfoByCustomer[c.id]?.complete ? 'No qualifying activity' : 'Customer type unavailable' }}</span>
                     </div>

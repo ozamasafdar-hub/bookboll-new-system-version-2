@@ -24,7 +24,6 @@ import { logAudit, AUDIT } from '../lib/audit.js'
 import { providerSlug, brandPreviewUrl, marketplaceUrl, BRAND_APEX } from '../lib/brand.js'
 import { isGa4, isGtm, isMetaPix } from '../lib/tracking.js'
 import { apiFetch, apiBaseUrl } from '../lib/api.js'
-import { isTrackingTestHost } from '../lib/trackingEnvironment.js'
 import {
   LineChart, Check, Loader, ExternalLink, Info, ShieldCheck, Code2, AlertTriangle, Globe2, Store,
 } from 'lucide-vue-next'
@@ -43,8 +42,6 @@ const saving = ref(false)
 const ownerSlug = ref('')
 const catalog = ref(null), catalogError = ref(''), catalogLoading = ref(false), catalogCurrency = ref('')
 let catalogRequest = 0, settingsRequest = 0
-const testWorkspace = isTrackingTestHost(window.location.hostname, import.meta.env.VITE_TRACKING_ENV, import.meta.env.VITE_PREVIEW_HOSTS)
-const testPixel = import.meta.env.VITE_TEST_META_PIXEL || ''
 const feedUrl = computed(() => {
   if (!isPlatformMode.value && !ownerSlug.value) return ''
   const url = new URL(`${apiBaseUrl()}/marketplace/meta-catalog.csv`, window.location.origin)
@@ -166,7 +163,6 @@ async function save() {
       </div>
     </div>
 
-    <p v-if="testWorkspace" class="trk-scope plat" role="status">Test workspace: saved live pixels, Google tags and custom code are inactive here. {{ testPixel ? `Test events use pixel ${testPixel}.` : 'Connect a separate test pixel in the deployment settings to verify delivery.' }}</p>
     <!-- Scope callout — makes the data-isolation guarantee explicit -->
     <div class="trk-scope" :class="isPlatformMode ? 'plat' : 'prov'">
       <ShieldCheck :size="20" />
@@ -266,7 +262,7 @@ async function save() {
       <h2 id="events-title">Events Bookboll sends</h2>
       <dl class="trk-events"><div v-for="[event, description] in eventGuide" :key="event"><dt>{{ event }}</dt><dd>{{ description }}</dd></div></dl>
       <p class="trk-hint">Failed payments, cancelled checkout and opening a thank-you link do not create a Purchase. Refreshing a verified receipt does not send it again.</p>
-      <p class="trk-hint">The app sends explicit events and disables automatic configuration for its pixel instance. Existing Meta Event Setup Tool rules and Tag Manager triggers can still duplicate events. Review those with the pixel owner before a production rollout. This page does not change settings in Meta Events Manager.</p>
+      <p class="trk-hint">Bookboll sends booking and purchase events automatically. If you also use Meta’s Event Setup Tool or Google Tag Manager, check that the same events are not being counted twice.</p>
       <p class="trk-hint">Payment card entry happens on Stripe, so Bookboll does not guess an AddPaymentInfo event. Offline membership enquiries are never reported as paid subscriptions or trials. Browser blockers can prevent event delivery.</p>
     </section>
   </div>

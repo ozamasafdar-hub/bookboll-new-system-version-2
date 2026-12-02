@@ -4,7 +4,7 @@ export const FINANCE_VERSION = 1
 export function financeResponse(res) {
   if (!res.success || res.data?.contract_version !== FINANCE_VERSION) {
     const detail = Object.values(res.errors || {}).flat().find(v => typeof v === 'string')
-    return { ok: false, message: detail || (res.status === 403 ? 'You do not have access to this financial action.' : res.message && !res.success && res.status !== 404 ? res.message : 'The finance backend is not connected yet. No financial records have been changed.') }
+    return { ok: false, message: detail || (res.status === 403 ? 'You do not have access to this financial action.' : res.message && !res.success && res.status !== 404 ? res.message : 'This financial action is temporarily unavailable. No records were changed. Please try again later.') }
   }
   return { ok: true, data: res.data }
 }

@@ -13,7 +13,7 @@ export async function fetchCustomersDashboard(query = {}) {
     params[key] = value
   }
   const response = await apiFetch('/admin/customers/dashboard', { query: params })
-  if (response.success && !customerTypeFilterConfirmed(response.data, params)) return {success:false,message:'Customer-type filtering needs the updated backend. Clear this filter to view the directory.',data:null}
+  if (response.success && !customerTypeFilterConfirmed(response.data, params)) return {success:false,message:'Customer-type filtering is currently unavailable. Clear this filter to view the directory.',data:null}
   return response
 }
 

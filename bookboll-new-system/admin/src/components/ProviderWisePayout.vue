@@ -33,22 +33,23 @@ onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
-  <section class="wise-payout" aria-label="Wise sandbox payout">
-    <header><div><span class="sandbox-label">WISE SANDBOX · TEST FUNDS</span><h3>{{ state }}</h3></div></header>
-    <p v-if="!current">Send this payout to its saved test bank account. Review Wise’s fee before approval. Real transfers are disabled.</p>
+  <section class="wise-payout" aria-label="Bank transfer">
+    <header><h3>{{ state }}</h3></header>
+    <p v-if="payout.sandbox_only && !current?.submitted_at" class="transfer-mode">Test transfer · no money will be sent.</p>
+    <p v-if="!current">Review the saved bank account, payout amount and Wise transfer fee before approving.</p>
     <template v-else>
       <dl class="wise-amounts"><div><dt>Wallet debit</dt><dd>{{ money(current.debit_minor) }}</dd></div><div><dt>Wise transfer fee</dt><dd>{{ money(current.fee_minor) }}</dd></div><div class="recipient-amount"><dt>Provider receives</dt><dd>{{ money(current.target_minor) }}</dd></div></dl>
       <p v-if="!current.submitted_at">The transfer fee is included in the wallet debit and deducted from the provider’s payout. This AUD transfer has no currency conversion.</p>
-      <p v-else-if="!current.sent_at">The payout remains reserved. Wise may require funding or account verification in its sandbox. Do not make a separate transfer or mark this request paid manually.</p>
-      <p v-else>Wise reports that the transfer was sent. The wallet debit is recorded once and the Wise receipt is available in payout history. Sent does not confirm the bank has credited the recipient.</p>
+      <p v-else-if="!current.sent_at">The payout is reserved while Wise processes the transfer. Its status will update here automatically.</p>
+      <p v-else>Wise has sent the transfer. The receipt is available in payout history. Your bank may take additional time to credit the account.</p>
       <p v-if="current.external_id" class="transfer-ref">Wise transfer #{{ current.external_id }} <span v-if="current.synced_at">· Checked {{ new Date(current.synced_at).toLocaleString() }}</span></p>
       <p v-if="current.last_error" role="status" class="wise-attention">{{ current.last_error }}</p>
     </template>
     <p v-if="error" role="alert" class="wise-attention">{{ error }}</p>
-    <label v-if="canSend && payout.status==='pending' && current && !current.submitted_at && !expired" class="wise-confirm"><input v-model="confirmed" type="checkbox"/> I approve this sandbox payout, its saved bank account and the {{ money(current.fee_minor) }} Wise fee.</label>
+    <label v-if="canSend && payout.status==='pending' && current && !current.submitted_at && !expired" class="wise-confirm"><input v-model="confirmed" type="checkbox"/> I approve this payout to the saved bank account, including the {{ money(current.fee_minor) }} transfer fee.</label>
     <div class="wise-actions">
       <button v-if="canSend && !current?.submitted_at && payout.status==='pending'" type="button" class="btn" :disabled="busy" @click="action('quote')">{{ current ? 'Refresh quote' : 'Get Wise quote' }}</button>
-      <button v-if="canSend && payout.status==='pending' && current && !current.submitted_at" type="button" class="btn btn-primary" :disabled="busy || !confirmed || expired" @click="action('submit')">Approve sandbox payout</button>
+      <button v-if="canSend && payout.status==='pending' && current && !current.submitted_at" type="button" class="btn btn-primary" :disabled="busy || !confirmed || expired" @click="action('submit')">Approve payout</button>
       <button v-if="canSend && current?.submitted_at && !current.external_id" type="button" class="btn" :disabled="busy" @click="action('submit')">Recover same transfer</button>
       <button v-if="canSend && current?.external_id" type="button" class="btn" :disabled="busy" @click="action('refresh')">Refresh Wise status</button>
       <a v-if="canSend && current?.url" class="btn" :href="current.url" target="_blank" rel="noopener noreferrer">Open in Wise ↗</a>
@@ -59,5 +60,5 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-.wise-payout{border:1px solid var(--border);border-radius:10px;padding:20px;background:var(--surface)}.sandbox-label{font-size:10px;letter-spacing:.08em;font-weight:700;color:var(--warning-ink)}h3{margin:7px 0 14px;font-size:18px}.wise-payout p,.wise-payout small{font-size:12px;line-height:1.7;color:var(--text-secondary)}.wise-amounts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}.wise-amounts>div{padding:12px;background:var(--bg);border-radius:7px}.wise-amounts dt{font-size:11px;color:var(--text-muted)}.wise-amounts dd{font-size:19px;font-weight:650;margin:7px 0 0;font-variant-numeric:tabular-nums}.recipient-amount{border:1px solid var(--primary)}.wise-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}.wise-confirm{display:flex!important;flex-direction:row!important;gap:10px;align-items:flex-start;font-size:12px;line-height:1.6}.wise-confirm input{width:17px;flex-shrink:0;margin-top:3px}.wise-attention{background:var(--warning-bg);padding:12px;border-radius:6px;color:var(--warning-ink)!important}.transfer-ref{overflow-wrap:anywhere}@media(max-width:560px){.wise-amounts{grid-template-columns:1fr}.wise-amounts>div{display:flex;justify-content:space-between;align-items:center}.wise-amounts dd{margin:0}}
+.wise-payout{border:1px solid var(--border);border-radius:10px;padding:20px;background:var(--surface)}.transfer-mode{font-size:10px;letter-spacing:.08em;font-weight:700;color:var(--warning-ink)}h3{margin:7px 0 14px;font-size:18px}.wise-payout p,.wise-payout small{font-size:12px;line-height:1.7;color:var(--text-secondary)}.wise-amounts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}.wise-amounts>div{padding:12px;background:var(--bg);border-radius:7px}.wise-amounts dt{font-size:11px;color:var(--text-muted)}.wise-amounts dd{font-size:19px;font-weight:650;margin:7px 0 0;font-variant-numeric:tabular-nums}.recipient-amount{border:1px solid var(--primary)}.wise-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}.wise-confirm{display:flex!important;flex-direction:row!important;gap:10px;align-items:flex-start;font-size:12px;line-height:1.6}.wise-confirm input{width:17px;flex-shrink:0;margin-top:3px}.wise-attention{background:var(--warning-bg);padding:12px;border-radius:6px;color:var(--warning-ink)!important}.transfer-ref{overflow-wrap:anywhere}@media(max-width:560px){.wise-amounts{grid-template-columns:1fr}.wise-amounts>div{display:flex;justify-content:space-between;align-items:center}.wise-amounts dd{margin:0}}
 </style>

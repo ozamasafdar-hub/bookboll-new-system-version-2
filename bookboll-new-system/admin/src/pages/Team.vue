@@ -263,7 +263,7 @@ async function reviewBusiness() {
   const result=await financeRequest('/admin/businesses/capabilities')
   businessCapabilityLoading.value=false
   businessApiReady.value=!!(result.ok && result.data?.create_without_owner)
-  if(!businessApiReady.value) formError.value='Business creation without an owner requires the updated business backend. Your draft is ready; no account has been created.'
+  if(!businessApiReady.value) formError.value='Business creation is temporarily unavailable. Your draft has been kept. Please try again later.'
 }
 
 const showModal = ref(false)
@@ -403,7 +403,7 @@ async function saveAdmin() {
     return
   }
   if (newBusiness.value) {
-    if(!businessReview.value || !businessApiReady.value) { formError.value='Review the business and connect the updated business backend before creating it.'; return }
+    if(!businessReview.value || !businessApiReady.value) { formError.value='Review the business details before creating the account. If creation is unavailable, please try again later.'; return }
     saving.value=true
     const result=await financeRequest('/admin/businesses', {method:'POST',body:{business_name:adminForm.value.business_name.trim(),phone:normalizeBusinessPhone(adminForm.value.phone),username:adminForm.value.username.trim(),business_types:normalizeBusinessTypes(adminForm.value.business_types),country_id:adminForm.value.country_id || null,status:adminForm.value.status,owner_user_id:null,idempotency_key:businessRequestKey}})
     saving.value=false
@@ -1085,7 +1085,7 @@ function avatarColor(id) {
               <div class="form-group"><label class="form-label" for="team-name">{{ adminForm.role === 'provider_admin' ? 'Owner’s full name' : 'Full name' }} *</label><input id="team-name" v-model="adminForm.full_name" :aria-invalid="triedSave && !adminForm.full_name.trim()" autocomplete="name" /><small v-if="triedSave && !adminForm.full_name.trim()" class="form-error">Enter a full name.</small></div>
               <div class="form-group"><label class="form-label" for="team-email">Email *</label><input id="team-email" v-model="adminForm.email" type="email" :aria-invalid="triedSave && !!businessErrors.email" autocomplete="email" /><small v-if="triedSave && businessErrors.email" class="form-error">{{ businessErrors.email }}</small></div>
             </div>
-            <p v-if="!editing && !newBusiness" class="workspace-note">A new account gets a secure password setup email. Existing customer accounts keep their password. Workspace emails are simulated.</p><div v-if="!newBusiness" class="tm-section-title">Role &amp; access</div>
+            <p v-if="!editing && !newBusiness" class="workspace-note">New team members set their password through an invitation email. Existing accounts keep their password.</p><div v-if="!newBusiness" class="tm-section-title">Role &amp; access</div>
             <div v-if="!newBusiness" class="form-group"><label class="form-label">Role</label>
               <RoleSelect v-model="adminForm.role" :roles="inviteRoles" inline />
             </div>

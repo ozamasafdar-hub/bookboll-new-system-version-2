@@ -27,8 +27,6 @@ import { adminBrand, adminBrandVars, adminLogoSquareStyle, loadAdminBrand } from
 import { useHead } from '@unhead/vue'
 
 const route = useRoute()
-const railwayWorkspace = import.meta.env.VITE_BOOKBOLL_WORKSPACE === 'true'
-const paymentsPreview = import.meta.env.VITE_PAYMENTS_PREVIEW === 'true'
 const router = useRouter()
 const sidebarOpen = ref(false)
 const menuButton = ref(null)
@@ -207,7 +205,6 @@ const initials = computed(() => {
 
 <template>
   <BusinessSupportBanner />
-  <div v-if="paymentsPreview" class="payments-preview-banner" role="status">{{ railwayWorkspace ? 'Railway workspace · Changes are saved to the shared database copy · No live payments or outbound messages' : 'Payments preview · Database copy from 4 Nov 2026 · Read-only · No live payments' }}</div>
   <!-- Auth pages (login / callback) render bare -->
   <router-view v-if="area === 'auth'" />
 
@@ -344,7 +341,6 @@ const initials = computed(() => {
 </template>
 
 <style>
-.payments-preview-banner { padding: 9px 20px; background: var(--warning-bg, #fff4d6); color: var(--warning-ink, #684a12); border-bottom: 1px solid var(--warning-border, #e9d29a); font-size: 12px; text-align: center; line-height: 1.4; position: relative; z-index: 30; }
 #app .app .rail, #app .app .topbar { top: var(--business-support-height, 0px); }
 #app .app .rail { height: calc(100vh - var(--business-support-height, 0px)); }
 </style>

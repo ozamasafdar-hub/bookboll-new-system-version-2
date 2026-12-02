@@ -53,6 +53,6 @@ load()
     </fieldset>
     <p v-if="error" role="alert" class="form-error">{{ error }} <button v-if="!options && !loading" type="button" class="btn btn-sm btn-secondary" @click="load">Try again</button></p>
   </div>
-  <div v-else class="modal-body"><h3>Team member added</h3><p>{{ result.delivery === 'preview' ? 'This test workspace does not send invitations. The account and its access settings have been saved.' : result.delivery === 'sent' ? 'Invitation sent. They can set their password and sign in to this business.' : 'The account was created, but the email could not be delivered. Ask them to use Forgot password on the sign-in page.' }}</p></div>
+  <div v-else class="modal-body"><h3>Team member added</h3><p>{{ result.delivery === 'preview' ? 'Account and access settings saved. An invitation email has not been sent.' : result.delivery === 'sent' ? 'Invitation sent. They can set their password and sign in to this business.' : 'The account was created, but the email could not be delivered. Ask them to use Forgot password on the sign-in page.' }}</p></div>
   <footer class="modal-footer"><button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('close')">{{ result ? 'Done' : 'Cancel' }}</button><button v-if="!result" class="btn btn-primary" :disabled="busy || !role || loading">{{ busy ? 'Adding…' : 'Add team member' }}</button></footer>
 </form></div></template>

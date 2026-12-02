@@ -11,7 +11,7 @@ class StripeFeeReportGateway
     public const TYPE = 'all_fees.incurred_at.itemized.2';
     private function secret(): string
     {
-        abort_if(config('preview.enabled') && !WorkspaceStripeSandbox::enabled(), 409, 'Stripe reporting requires the isolated sandbox workspace.');
+        abort_if(config('preview.enabled') && !WorkspaceStripeSandbox::enabled(), 409, 'Stripe fee reports are currently unavailable. Please try again later.');
         $secret = trim((string) config('services.stripe.secret'));
         abort_unless($secret, 409, 'Stripe reporting is not configured.');
         return $secret;

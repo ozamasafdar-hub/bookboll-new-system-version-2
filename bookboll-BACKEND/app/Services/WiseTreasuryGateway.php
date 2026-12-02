@@ -19,24 +19,24 @@ class WiseTreasuryGateway
 
     protected function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false, bool $empty = false)
     {
-        abort_unless($setup ? (config('preview.workspace') && config('bookboll_balance.sandbox_token') && (int)config('bookboll_balance.sandbox_profile_id') > 0) : $this->configured(), 409, 'Wise sandbox is not connected. Use the isolated simulation to test the flow.');
+        abort_unless($setup ? (config('preview.workspace') && config('bookboll_balance.sandbox_token') && (int)config('bookboll_balance.sandbox_profile_id') > 0) : $this->configured(), 409, 'Wise is not connected. Bank transfers are currently unavailable.');
         try {
             $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
                 ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
                 ->send($method, self::BASE.$path, $body ? ['json'=>$body] : []);
         } catch (ConnectionException $e) {
-            abort(502, 'Wise sandbox did not confirm the request. Funds remain reserved when a transfer was submitted. Refresh its status before retrying.');
+            abort(502, 'Wise did not confirm the request. Funds remain reserved for submitted transfers. Refresh the status before retrying.');
         }
         $codes=collect($r->json('errors',[]))->pluck('code')->push($r->json('errorCode'),$r->json('error'))
             ->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z0-9._-]{1,80}$/Di',$c))->unique()->take(3)->implode(', ');
         $sca = $r->status() === 403 && strtoupper((string)$r->header('x-2fa-approval-result')) === 'REJECTED';
-        abort_if($sca, 502, 'Wise requires Strong Customer Authentication for this API action. The sandbox token cannot fund unattended payments until the Wise account/API authentication setup supports it. No additional transfer was created.');
+        abort_if($sca, 502, 'Wise requires additional authorization before it can fund this transfer automatically. Open Wise to review this transfer. No additional transfer was created.');
         abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)
-            ? 'Wise sandbox denied API access (HTTP '.$r->status().'). Check the sandbox token permissions. Submitted transfers remain reserved; refresh before retrying.'
-            : 'Wise sandbox could not complete this request (HTTP '.$r->status().'). No real funds can be sent. Refresh the transfer before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
+            ? 'Wise could not authorize the connection. Check the Wise connection settings. Submitted transfers remain reserved; refresh before retrying.'
+            : 'Wise could not complete this request. Refresh the transfer status before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
         if ($pdf) return $r->body();
         if ($empty && trim($r->body()) === '') return [];
-        abort_unless(is_array($r->json()),502,'Wise sandbox returned an unreadable response. Refresh before retrying.');
+        abort_unless(is_array($r->json()),502,'Wise could not confirm the transfer status. Refresh before retrying.');
         return $r->json();
     }
 

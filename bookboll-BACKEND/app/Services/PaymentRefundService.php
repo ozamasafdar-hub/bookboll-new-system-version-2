@@ -21,7 +21,7 @@ final class PaymentRefundService
     private function authorize($actor): void
     {
         abort_unless(PaymentRefundAccess::allows($actor), 403, 'Only Bookboll platform admins and superadmins can refund online payments.');
-        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.');
+        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Online refunds are currently unavailable. No refund has been submitted.');
         app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
     }
 

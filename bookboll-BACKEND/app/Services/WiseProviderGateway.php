@@ -15,9 +15,9 @@ class WiseProviderGateway extends WiseTreasuryGateway
 
     public function guard(ProviderWiseTransfer $t): void
     {
-        abort_unless($this->configured() && $t->payout->sandbox_only, 423, 'Provider transfers are sandbox-only. Real transfers are disabled.');
+        abort_unless($this->configured() && $t->payout->sandbox_only, 423, 'Bank transfers are not available for this payout.');
         abort_unless($t->profile_id === (int)config('bookboll_balance.sandbox_profile_id') && $t->balance_id === (int)config('bookboll_balance.sandbox_balance_id'),
-            409, 'The Wise sandbox account changed. This request stays tied to its original account.');
+            409, 'The Wise account changed. This request stays tied to its original account.');
     }
 
     public function cash(): int
@@ -37,7 +37,7 @@ class WiseProviderGateway extends WiseTreasuryGateway
             $r = $this->request('POST', 'accounts', ['currency'=>'AUD', 'type'=>'australian', 'profile'=>$t->profile_id,
                 'accountHolderName'=>$b['holder'], 'ownedByCustomer'=>false,
                 'details'=>['legalType'=>'BUSINESS', 'bsbCode'=>$b['routing'], 'accountNumber'=>$b['account']]]);
-            abort_unless(is_numeric($r['id'] ?? null) && (int)$r['id'] > 0, 502, 'Wise did not confirm the sandbox recipient.');
+            abort_unless(is_numeric($r['id'] ?? null) && (int)$r['id'] > 0, 502, 'Wise did not confirm the receiving bank account.');
             $t->update(['recipient_id'=>(int)$r['id']]);
         }
         $this->verifyRecipient($t);
@@ -90,7 +90,7 @@ class WiseProviderGateway extends WiseTreasuryGateway
     {
         $this->guard($t);
         $r = $this->request('POST', 'profiles/'.$t->profile_id.'/transfers/'.$t->external_id.'/payments', ['type'=>'BALANCE', 'balanceId'=>$t->balance_id]);
-        abort_unless(in_array($r['status'] ?? '', ['COMPLETED','CREATED'], true), 409, 'Wise has not confirmed funding. Open the sandbox transfer in Wise, then refresh.');
+        abort_unless(in_array($r['status'] ?? '', ['COMPLETED','CREATED'], true), 409, 'Wise has not confirmed funding. Open the transfer in Wise, then refresh.');
     }
 
     public function providerStatus(ProviderWiseTransfer $t): array

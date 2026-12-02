@@ -17,7 +17,7 @@ class ProviderWisePayouts
 
     private function guard(BusinessWalletPayout $p): void
     {
-        abort_unless($this->eligible($p), 423, 'Wise provider testing requires a labelled sandbox payout with an AUD wallet and Australian test bank account. Real transfers remain disabled.');
+        abort_unless($this->eligible($p), 423, 'Wise transfers are not available for this payout. No transfer was created.');
         $bank = $p->bank_snapshot;
         abort_unless(is_string($bank['holder'] ?? null) && trim($bank['holder']) !== ''
             && preg_match('/^[0-9]{6}$/D', $bank['routing'] ?? '') && preg_match('/^[0-9]{5,10}$/D', $bank['account'] ?? ''), 422, 'This payout needs a valid Australian BSB and account number.');
@@ -82,10 +82,10 @@ class ProviderWisePayouts
                 abort_unless($t->expires_at?->isFuture(), 409, 'The quote expired. Get a new Wise quote.');
                 $pending = (int)ProviderWiseTransfer::where('profile_id', $t->profile_id)->where('balance_id', $t->balance_id)->whereNotNull('submitted_at')->whereNull('sent_at')->sum('debit_minor');
                 $companyPending = (int)$pool->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])->sum('debit_minor');
-                abort_unless($cash - $pending - $companyPending >= $t->debit_minor, 409, 'The Wise sandbox pool is insufficient after other reserved transfers.');
+                abort_unless($cash - $pending - $companyPending >= $t->debit_minor, 409, 'The Wise balance is insufficient after other reserved transfers.');
                 if (!$pool->entries()->exists()) $pool->entries()->create(['event_key'=>'wise-sandbox-opening', 'type'=>'opening', 'amount_minor'=>$cash,
                     'description'=>'Wise sandbox pool opening balance — test funds only', 'metadata'=>['balance_id'=>$t->balance_id]]);
-                abort_unless(app(BookbollTreasury::class)->balances($pool)['available_minor'] >= $t->debit_minor, 409, 'Other transfers have reserved the sandbox funds.');
+                abort_unless(app(BookbollTreasury::class)->balances($pool)['available_minor'] >= $t->debit_minor, 409, 'The funds are reserved for other transfers.');
                 $t->update(['status'=>'processing', 'submitted_at'=>now(), 'history'=>[['status'=>'submitted','at'=>now()->toIso8601String()]]]);
             });
         }
@@ -138,7 +138,7 @@ class ProviderWisePayouts
             if ($next !== $t->status) $t->history = [...($t->history ?? []), ['status'=>$next,'at'=>now()->toIso8601String()]];
             $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$next === 'needs_review'
                 ? 'Wise needs attention. Funds stay reserved or debited until the issue or actual return is reconciled. Do not send a replacement payout.'
-                : ($next === 'awaiting_funding' ? 'Open this existing transfer in Wise sandbox and complete its funding from the AUD balance using Your account. Other payment methods can change the quoted fee. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
+                : ($next === 'awaiting_funding' ? 'Open this transfer in Wise to complete its funding from the AUD balance. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
             return $t->fresh();
         });
     }

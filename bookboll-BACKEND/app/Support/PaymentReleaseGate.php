@@ -54,7 +54,7 @@ class PaymentReleaseGate
         $status = $this->status();
         if ($scope === 'writes' && $status['workspace_ready']) return;
         $ready = $scope === 'refunds' ? $status['refunds_ready'] : $status['production_ready'];
-        abort_unless($ready, 503, 'Payment release checks are incomplete. A platform administrator can view the blocking checks on Payments. No payment action was performed.');
+        abort_unless($ready, 503, 'Payment actions are temporarily unavailable. Please contact Bookboll support. No payment action was performed.');
     }
 
     private function workspace(): bool

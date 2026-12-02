@@ -20,7 +20,7 @@ class StripeFeeEvidence
         abort_unless(\App\Support\AccessScope::isPlatform($actor) || ($p->processing_cost['payer']??null)==='provider',404,
             'This processing cost is paid by Bookboll, not your business.');
         abort_if(($p->processing_cost['status']??'')==='confirmed' && ($p->processing_cost['source']??'')!=='Stripe Balance Transaction API',409,
-            'This record uses simulated or unverified fees. Stripe fee evidence is available only for actual Stripe payment records.');
+            'Stripe has not verified fees for this payment. A Stripe fee statement is not available.');
         return $p;
     }
     public function completeScope($actor, Payment $p): bool
@@ -112,7 +112,7 @@ class StripeFeeEvidence
                     }
                 } else $this->accept($r,$p,$this->reports->report($r->report_id));
             } catch (\Stripe\Exception\InvalidRequestException|\Stripe\Exception\PermissionException $e) {
-                $r->fill(['status'=>'unavailable','message'=>$r->livemode===false ? 'Stripe has not made this fee report available in this sandbox. The API-based breakdown and Bookboll statement remain available.' : 'Stripe has not made the fee report available to this account. Bookboll can check access in Stripe.']);
+                $r->fill(['status'=>'unavailable','message'=>'This Stripe fee report is not available yet. You can still download the Bookboll payment fee statement.']);
             } catch (\Throwable $e) {
                 $r->fill(['status'=>'retry','message'=>'The Stripe fee report could not be verified. Try again later. No fees or wallet balances were changed.']);
             }

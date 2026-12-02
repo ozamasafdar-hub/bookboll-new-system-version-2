@@ -1122,7 +1122,7 @@ async function chooseExternalMethod(key) {
   })
   // Surface the REAL database error — "run the latest update" alone sent us in
   // circles when the failure was a constraint, not a missing column.
-  if (res?.error) { pushToast(`Couldn't connect — database said: "${res.error.message || 'unknown error'}". Send this message to support/Claude to get the exact fix.`, 'error'); return }
+  if (res?.error) { pushToast('Could not connect the payout method. Please try again or contact support.', 'error'); return }
   methodEditorOpen.value = false
   pushToast(`${WALLET_METHOD_LABELS[key]} connected. Earnings are paid out automatically at checkout.`, 'success')
   loadAll()
@@ -1183,7 +1183,7 @@ async function saveBookbollSetup() {
   }
   const res = await applyMethodToAllWallets(patch)
   setupSaving.value = false
-  if (res?.error) { payoutError.value = `Couldn't submit — database said: "${res.error.message || 'unknown error'}".`; return }
+  if (res?.error) { payoutError.value = 'Could not submit the payout request. Please try again or contact support.'; return }
   methodEditorOpen.value = false
   bookbollSetupOpen.value = false
   pushToast('Submitted for review. Bookboll will verify your details and approve your manual payout method shortly.', 'success')

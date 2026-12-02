@@ -162,7 +162,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button></div>
     </header>
 
-    <PaymentReleaseChecks v-if="canRefund" />
+    <PaymentReleaseChecks v-if="canRefund && route.query.diagnostics==='payments'" />
 
     <section class="pay-period" aria-label="Payment reporting period">
       <label>Period<select v-model="period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="custom">Custom dates</option></select></label>

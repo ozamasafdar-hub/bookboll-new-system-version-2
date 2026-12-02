@@ -81,7 +81,7 @@ async function save() {
   saving.value = false
   if (error) {
     pushToast(/could not find|does not exist|schema cache/i.test(error.message || '')
-      ? 'Run the provider_smtp migration (20260728000000) first, then save.'
+      ? 'Email sender settings are temporarily unavailable. Please contact support.'
       : (error.message || 'Could not save.'), 'error')
     return
   }

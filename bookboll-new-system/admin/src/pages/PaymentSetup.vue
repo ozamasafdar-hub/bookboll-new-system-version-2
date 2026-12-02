@@ -33,7 +33,7 @@ onMounted(load)
     <p v-if="error" class="ps-notice error" role="alert">{{ error }}</p>
     <p v-if="loading && !data" role="status">Loading payment setup…</p>
     <template v-if="data">
-      <p v-if="data.preview" class="ps-notice"><ShieldCheck :size="18" /> Test workspace: connecting real Stripe accounts and taking payments are disabled. Connection status is shown for review.</p>
+      <p v-if="data.preview" class="ps-notice"><ShieldCheck :size="18" /> Online payment setup is currently unavailable. Contact Bookboll support for help.</p>
       <p v-else-if="!data.configured" class="ps-notice">Stripe Connect configuration is still needed from Bookboll. You can continue using deposit + payment on arrival.</p>
       <p v-if="route.query.stripe === 'connected'" class="ps-notice">Your Stripe account was connected. Check its readiness below; Stripe may still require business details.</p>
       <p v-if="route.query.stripe === 'cancelled'" class="ps-notice">Connection cancelled. You can start again whenever you are ready.</p>

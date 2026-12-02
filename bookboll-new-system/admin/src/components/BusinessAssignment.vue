@@ -22,7 +22,7 @@ async function load(search=''){
   loading.value=true
   const result=await financeRequest(`/admin/businesses/${props.business.business_id}/assignment-options`,{query:search?{search}:{}})
   loading.value=false
-  if(!result.ok){notice.value=result.message.replace('finance backend','business management backend');return}
+  if(!result.ok){notice.value=result.message;return}
   options.value=result.data
   if(!roles.value.includes(form.value.role))form.value.role=roles.value[0] || 'staff'
 }

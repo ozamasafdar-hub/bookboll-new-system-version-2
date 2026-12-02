@@ -338,7 +338,7 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
                 <input class="wa-input" :type="showToken ? 'text' : 'password'" v-model.trim="cfg.access_token" placeholder="EAAa… (permanent System-User token)" spellcheck="false" autocomplete="off" />
                 <button type="button" class="wa-eye" @click="showToken = !showToken"><component :is="showToken ? EyeOff : Eye" :size="15" /></button>
               </div>
-              <em v-if="isPlatform"><ShieldCheck :size="11" style="vertical-align:-1px" /> Bookboll stores it and the send function uses it. A developer can alternatively set it as the <code>WHATSAPP_ACCESS_TOKEN</code> function secret — that stays as a fallback.</em>
+              <em v-if="isPlatform"><ShieldCheck :size="11" style="vertical-align:-1px" /> Your access token is stored securely and used to send messages.</em>
               <em v-else><ShieldCheck :size="11" style="vertical-align:-1px" /> Stored securely and only used to send your messages.</em>
             </label>
           </div>
@@ -428,7 +428,7 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
           </div>
 
           <div class="wa-sec wa-sec-gap"><MessageSquare :size="14" /> Recent sends</div>
-          <div v-if="outboundMissing" class="wa-note"><Info :size="13" /> <span>Run the <code>20260730000000_whatsapp_channel</code> migration to enable the send log.</span></div>
+          <div v-if="outboundMissing" class="wa-note"><Info :size="13" /> <span>Message history is currently unavailable. Please try again later.</span></div>
           <div v-else-if="!outbound.length" class="wa-empty">Nothing sent yet — try a test message above.</div>
           <div v-else class="table-scroll">
             <table class="wa-log">
@@ -452,9 +452,7 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
     <div v-if="isPlatform" class="wa-amber">
       <AlertTriangle :size="16" />
       <div class="wa-amber-body">
-        <b>Note:</b> keys entered on this page take effect immediately — they are read by the Bookboll
-        backend on every send. Leave the access token blank to fall back to the server's
-        <code>WHATSAPP_ACCESS_TOKEN</code> setting instead.
+        <b>Connection settings:</b> saved changes apply to new messages.
       </div>
     </div>
 
