@@ -33,6 +33,13 @@ function treasuryTransfer(int $amount=10000): BookbollTreasuryTransfer {
 }
 function submitTreasury($t) { $s=app(BookbollTreasury::class); return $s->submit($t,$s->fingerprint($t)); }
 
+it('keeps the approved quote expiry fixed when transfer notes change', function () {
+    $transfer=treasuryTransfer();
+    $expires=$transfer->fresh()->expires_at;
+    $transfer->update(['notes'=>'Additional review note']);
+    expect($transfer->fresh()->expires_at->equalTo($expires))->toBeTrue();
+});
+
 it('separates sandbox verification status from SCA access without exposing identity or approval tokens', function () {
     config(['bookboll_balance.sandbox_token'=>'sandbox-secret','bookboll_balance.sandbox_profile_id'=>1]);
     Http::fake([

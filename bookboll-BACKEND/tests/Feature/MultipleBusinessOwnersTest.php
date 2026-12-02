@@ -52,10 +52,12 @@ it('adds owners to a superadmin-created business without replacing the first own
 
 it('lets a self-signup customer owner add a co-owner and retain shared scope after an ordinary edit',function () {
     $u=moUser('customer');
+    \Nnjeim\World\Models\Country::create(['name'=>'Australia','iso2'=>'AU','iso3'=>'AUS','phone_code'=>'61','region'=>'Oceania','subregion'=>'Australia','status'=>1]);
+    $bank=['country'=>'AU','bank_name'=>'QA Bank','holder'=>'QA Signup','account'=>'12345678','routing'=>'062000'];
     $this->postJson('/api/business/email/send-otp',['email'=>$u->email])->assertOk();
     $code=null; Mail::assertSent(\App\Mail\BusinessEmailOtpEmail::class,function ($m) use(&$code){$code=$m->otp;return true;});
     $proof=$this->postJson('/api/business/email/verify-otp',['email'=>$u->email,'otp'=>$code])->assertOk()->json('data.email_verification_token');
-    $id=$this->postJson('/api/business/register',['phone'=>'+97455500001','name'=>$u->name,'business_name'=>'QA Signup','username'=>'signup-'.uniqid(),'business_types'=>['sports_facility'],'email'=>$u->email,'password'=>'QA-multi-owner-12345','password_confirmation'=>'QA-multi-owner-12345','email_verification_token'=>$proof])->assertSuccessful()->json('data.business.id');
+    $id=$this->postJson('/api/business/register',['bank'=>$bank,'phone'=>'+97455500001','name'=>$u->name,'business_name'=>'QA Signup','username'=>'signup-'.uniqid(),'business_types'=>['sports_facility'],'email'=>$u->email,'password'=>'QA-multi-owner-12345','password_confirmation'=>'QA-multi-owner-12345','email_verification_token'=>$proof])->assertSuccessful()->json('data.business.id');
     $b=Business::findOrFail($id);$co=moInvite($u->fresh(),$b,true);
     $this->actingAs($co)->putJson('/api/business/team/'.$u->id,['name'=>'Updated primary owner'])->assertOk();
     expect($u->fresh()->activeBusinessMembership->role)->toBe('owner')->and(AccessScope::managedBusiness($u->fresh())->id)->toBe($id);

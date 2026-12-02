@@ -7,6 +7,7 @@ use App\Models\Business;
 use App\Models\BusinessWallet;
 use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletPayout;
+use App\Models\User;
 use App\Services\BusinessWalletLedger;
 use App\Services\BusinessWalletStatement;
 use App\Services\ProviderWisePayouts;
@@ -164,6 +165,7 @@ class BusinessWalletController extends Controller
         $bank = BusinessBankDetails::validate($r->input('bank'));
         DB::transaction(function () use ($r, $b, $bank) {
             $b = Business::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $this->requireLockedBankOwner($r, $b);
             $b->forceFill(['wallet_bank_profile'=>['bank'=>$bank, 'auto_payout'=>$r->boolean('auto_payout'), 'updated_by'=>$r->user()->id, 'updated_at'=>now()->toIso8601String()]])->save();
             AccountAdministration::audit($r, 'business.wallet_bank_changed', 'business', $b->id, ['future_wallets'=>true, 'last4'=>substr($bank['iban'] ?? $bank['account'], -4), 'country'=>$bank['country']]);
         });
@@ -179,6 +181,7 @@ class BusinessWalletController extends Controller
         $bank = BusinessBankDetails::validate($r->input('bank'));
         DB::transaction(function () use ($w, $b, $r, $bank) {
             $b = Business::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $this->requireLockedBankOwner($r, $b);
             $b->forceFill(['wallet_bank_profile'=>['bank'=>$bank, 'auto_payout'=>$r->boolean('auto_payout'), 'updated_by'=>$r->user()->id, 'updated_at'=>now()->toIso8601String()]])->save();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
             $before = ['last4' => $w->bank_last4, 'country' => $w->bank_country, 'auto_payout' => $w->auto_payout];
@@ -188,6 +191,16 @@ class BusinessWalletController extends Controller
         });
 
         return sendSuccess('Bank details saved. Existing payout requests keep their reviewed bank details.');
+    }
+
+    /** The business lock serializes bank changes against team membership changes. */
+    private function requireLockedBankOwner(Request $r, Business $b): void
+    {
+        $actor = User::whereKey($r->user()->id)->lockForUpdate()->firstOrFail();
+        $membership = $actor->businessMemberships()->where('business_id', $b->id)->lockForUpdate()->first();
+        $owns = $membership ? $membership->manages() : ($b->owner_id === $actor->id && $actor->hasRole('provider_admin'));
+        abort_unless($actor->status === User::ACTIVE && $owns && !BusinessSupport::session(), 403,
+            'Only an active business owner may change bank details.');
     }
 
     public function payout(Request $r, int $id, BusinessWalletLedger $ledger)

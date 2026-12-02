@@ -56,6 +56,9 @@ final class BusinessBankDetails
         if ($mode === 'au' && ! preg_match('/^\d{3}-?\d{3}$/D', $data['routing'])) {
             throw ValidationException::withMessages(['bank.routing' => 'Enter a six-digit Australian BSB.']);
         }
+        if ($mode === 'au') {
+            $data['routing'] = str_replace('-', '', $data['routing']);
+        }
         // Store only the fields relevant to the selected country.
         if ($mode === 'iban') {
             unset($data['account'],$data['routing']);

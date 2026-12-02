@@ -429,7 +429,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         });
 
         // Wallets & payouts
-        Route::middleware('capability:view_wallet,manage_payouts,withdraw_funds,approve_withdrawals,approve_payouts')->group(function () {
+        Route::middleware([\App\Http\Middleware\WalletAccess::class.':platform', 'capability:view_wallet,manage_payouts,withdraw_funds,approve_withdrawals,approve_payouts'])->group(function () {
             Route::get('wallet-payouts/dashboard', [WalletPayoutController::class, 'dashboard'])->name('wallet-payouts.dashboard');
             Route::get('wallet-payouts/owners/{ownerUserId}/review', [WalletPayoutController::class, 'ownerReview'])->name('wallet-payouts.owners.review');
             Route::get('wallet-payouts/wallets', [WalletPayoutController::class, 'listWallets'])->name('wallet-payouts.wallets.index');
@@ -555,7 +555,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // Reading settings stays open — the brand/theme loader needs it on every
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
-        Route::prefix('bookboll-balance')->group(function () {
+        Route::prefix('bookboll-balance')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
             $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
             Route::get('/',[$c,'index']);
             Route::get('earnings',[$c,'earnings']);
@@ -580,7 +580,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('transfers/{id}/receipt',[$c,'receipt']);
         });
         Route::get('payment-connections', [ProviderStripeController::class, 'index'])->middleware('capability:view_wallet,manage_payouts,manage_listings');
-        Route::middleware('capability:view_wallet,manage_payouts,approve_payouts,platform_admin')->group(function () {
+        Route::middleware([\App\Http\Middleware\WalletAccess::class, 'capability:view_wallet,manage_payouts,approve_payouts,platform_admin'])->group(function () {
             $controller=\App\Http\Controllers\Admin\BusinessWalletController::class;
             Route::get('business-wallets',[$controller,'index']);
             Route::get('business-wallets/for-booking/{id}',[$controller,'forBooking']);
@@ -747,7 +747,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         });
 
         // Payments
-        Route::middleware('capability:accept_payments')->group(function () {
+        Route::middleware([\App\Http\Middleware\WalletAccess::class, 'capability:accept_payments'])->group(function () {
             Route::get('payments/analytics', \App\Http\Controllers\Admin\PaymentAnalyticsController::class);
             Route::post('payments/confirm', [PaymentController::class, 'confirmPayment'])->name('payments.confirm');
             Route::post('payments/generate-link', [PaymentController::class, 'generatePaymentLink'])->name('payments.generate-link');

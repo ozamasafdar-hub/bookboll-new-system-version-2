@@ -229,7 +229,7 @@ class PaymentController extends Controller
             return $deny;
         }
 
-        return $this->paymentService->confirmPayment($request);
+        return app(\App\Services\ManualPaymentCollection::class)->booking($request, true);
     }
 
     public function paymentSuccess($session_id)
@@ -702,7 +702,7 @@ class PaymentController extends Controller
             return $deny;
         }
 
-        return $this->paymentService->markBookingAsPaid($request);
+        return app(\App\Services\ManualPaymentCollection::class)->booking($request);
     }
 
     public function markPaymentAsReceived(Request $request, $id)
@@ -711,6 +711,6 @@ class PaymentController extends Controller
             return $deny;
         }
 
-        return $this->paymentService->markPaymentAsReceived($request, $id);
+        return app(\App\Services\ManualPaymentCollection::class)->payment($request, (int)$id);
     }
 }
