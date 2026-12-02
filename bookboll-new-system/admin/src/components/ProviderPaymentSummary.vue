@@ -28,7 +28,7 @@ const bookingRow=b=>b.allocations.find(r=>r.can_view_booking!==false)||b.allocat
   <p v-else-if="payment.is_adjustment">This charge reduces your online wallet. It is kept on its recorded date, separately from the customer’s payment.</p>
   <p v-else>Collected directly by your business. Any staff-booking fee is deducted from your online wallet.</p>
  </section>
- <section class="provider-payment-bookings" aria-label="Bookings in this payment">
+ <section v-if="payment.booking_count" class="provider-payment-bookings" aria-label="Bookings in this payment">
   <h3>{{payment.booking_count===1?'Booking':'Bookings in this payment'}}</h3>
   <article v-for="b in payment.bookings" :key="b.id">
    <div><strong>{{b.listing_name||b.venue_name}}</strong><p>{{b.venue_name}}</p><small>{{b.reference}}</small></div>

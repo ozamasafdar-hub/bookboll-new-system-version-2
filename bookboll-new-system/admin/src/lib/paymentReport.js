@@ -1,12 +1,40 @@
 export const paymentCategories = [
-  ['provider_booking_fee', 'Provider booking fee'], ['owned_platform_fee', 'Platform fee · own venue'], ['provider_membership_fee', 'Provider membership fee'], ['event_fee', 'Event host fee'],
-  ['owned_online', 'Own venue share · online'], ['owned_onsite', 'Own venue share · on site'], ['owned_unallocated', 'Bookboll receipt · fee split missing'], ['provider_online', 'Provider · online share'],
+  ['provider_booking_fee', 'Bookboll fee on venue bookings'], ['owned_platform_fee', 'Platform fee · own venue'], ['provider_membership_fee', 'Bookboll fee on memberships'], ['event_fee', 'Event host fee'],
+  ['owned_online', 'Own venue share · online'], ['owned_onsite', 'Own venue share · on site'], ['owned_unallocated', 'Bookboll receipt · fee split missing'], ['provider_online', 'Provider share of online payments'],
   ['provider_arrival', 'Provider · arrival payment'], ['provider_manual', 'Provider · manual booking'], ['cancelled_uncollected', 'Cancelled · no money received'], ['unclassified', 'Needs review'],
 ].map(([value, label]) => ({ value, label }))
-export const channelOptions = [['marketplace', 'Bookboll marketplace'], ['site', 'Business website'], ['admin', 'Added by staff'], ['unknown', 'Not recorded']].map(([value, label]) => ({ value, label }))
+export const channelOptions = [['marketplace', 'Bookboll marketplace'], ['site', 'Business website'], ['admin', 'Staff-entered booking'], ['dashboard', 'Dashboard payment link or QR'], ['unknown', 'Not recorded']].map(([value, label]) => ({ value, label }))
 export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer'], ['wallet', 'Online wallet']].map(([value, label]) => ({ value, label }))
 // Wallet clearing/payout states are separate from the payment ledger.
 export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['disputed', 'Disputed / refund pending'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }))
+export const paymentSources = [
+  { value: 'venue', label: 'Venue bookings', singular: 'Venue booking' },
+  { value: 'subscription', label: 'Memberships', singular: 'Membership' },
+  { value: 'event', label: 'Events', singular: 'Event' },
+  { value: 'unknown', label: 'Unspecified', singular: 'Unspecified' },
+]
+export function paymentPurpose(row) {
+  if (row.source === 'mixed') return 'Multiple purposes'
+  return paymentSources.find(option => option.value === row.source)?.singular || 'Unspecified'
+}
+export function paymentTitle(row) {
+  const purpose = paymentPurpose(row)
+  if (row.provider_payment) return purpose + ' · ' + row.title
+  if (['online_group', 'remaining_group'].includes(row.row_kind)) {
+    const children = row.bookings?.flatMap(booking => booking.allocations) || []
+    if (row.partial && children.length && children.every(child => child.category === children[0].category)) return paymentTitle(children[0])
+    return purpose + ' · ' + row.title
+  }
+  const allocation = {
+    provider_online: 'Provider share', provider_membership_fee: 'Bookboll fee',
+    provider_booking_fee: 'Bookboll fee', owned_platform_fee: 'Bookboll fee',
+  }[row.category] || labelFor(paymentCategories, row.category)
+  return purpose + ' · ' + allocation
+}
+export function memberLocation(row) {
+  if (row.source !== 'subscription' || !row.member_id) return null
+  return { path: '/subscriptions', query: { member: String(row.member_id), ...(row.program_id ? { program: String(row.program_id) } : {}) } }
+}
 export function listingsForVenues(listings, venueIds = []) {
   const selected = new Set(venueIds.map(String))
   return listings.filter(listing => !selected.size || selected.has(String(listing.venue_id)))

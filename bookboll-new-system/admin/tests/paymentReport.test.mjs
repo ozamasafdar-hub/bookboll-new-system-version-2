@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { periodDates, filterError, queryFilters, legacyPaymentRows, money, statusOptions, listingsForVenues, keepAvailableListings } from '../src/lib/paymentReport.js'
+import { paymentTitle, memberLocation, periodDates, filterError, queryFilters, legacyPaymentRows, money, statusOptions, listingsForVenues, keepAvailableListings } from '../src/lib/paymentReport.js'
+test('distinguishes the booking and membership behind the same provider share', () => {
+  const share = { category: 'provider_online' }
+  assert.equal(paymentTitle({ ...share, source: 'venue' }), 'Venue booking · Provider share')
+  assert.equal(paymentTitle({ ...share, source: 'subscription' }), 'Membership · Provider share')
+  assert.equal(paymentTitle({ source: 'event', row_kind: 'online_group', title: 'Online payment' }), 'Event · Online payment')
+  assert.equal(paymentTitle({ source: 'subscription', provider_payment: true, title: 'Online payment' }), 'Membership · Online payment')
+  assert.deepEqual(memberLocation({ source: 'subscription', program_id: 8, member_id: 3 }), { path: '/subscriptions', query: { member: '3', program: '8' } })
+  assert.equal(memberLocation({ source: 'subscription', subscription_id: 3 }), null)
+  assert.equal(memberLocation({ source: 'venue', member_id: 3 }), null)
+})
 test('custom dates and amount ranges reject contradictory filters', () => {
   assert.match(filterError({from_date:'2026-11-10',to_date:'2026-11-01',amount_min:'',amount_max:''}), /End date/)
   assert.match(filterError({amount_min:'20',amount_max:'10'}), /Maximum/)

@@ -65,6 +65,42 @@ function reportFixtureListing(Venue $venue, string $name): Listing {
     return Listing::create(['name'=>$name,'venue_id'=>$venue->id,'base_price'=>100,'capacity'=>4,'slot_duration'=>1,'payment_options'=>['deposit_remaining_on_arrival']]);
 }
 
+it('filters membership sales by purpose, program and sales channel on both dashboards', function () {
+    sharedCheckoutFixture($this->externalVenue, $this->provider);
+    $context = ['program_id'=>17, 'member_id'=>42, 'membership_title'=>'Junior academy', 'member_name'=>'Test member',
+        'venue_id'=>$this->externalVenue->id, 'business_id'=>$this->business->id, 'operator'=>'provider',
+        'channel'=>'dashboard', 'fee_rate'=>10, 'wallet_version'=>2, 'currency'=>'QAR'];
+    $sale = Payment::withoutEvents(fn () => Payment::create(['payment_id'=>'MEM-qa', 'source_type'=>'membership', 'type'=>'full',
+        'amount'=>100, 'currency'=>'QAR', 'method'=>'online', 'status'=>'paid', 'date'=>'2026-11-10',
+        'user_id'=>$this->provider->id, 'financial_context'=>$context]));
+    foreach (['platform'=>1000, 'venue'=>9000] as $bucket=>$minor) {
+        $sale->ownedAllocations()->create(['bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'membership_sale']);
+    }
+    $legacy = Payment::withoutEvents(fn () => Payment::create(['payment_id'=>'sub-e-qa', 'source_type'=>'subscription',
+        'type'=>'subscription_earning','amount'=>40,'currency'=>'QAR','method'=>'online','status'=>'paid','date'=>'2026-11-10',
+        'user_id'=>$this->provider->id, 'financial_context'=>['business_id'=>$this->business->id]]));
+    $url = '/api/admin/payments/dashboard?report_version=2&group_by=stripe&presentation=payments';
+    foreach ([$this->platform, $this->provider] as $actor) {
+        $this->actingAs($actor);
+        $data = $this->getJson($url.'&source=subscription&program_id=17&channel=dashboard&search=academy')->assertOk()->json('data');
+        $rows = collect($data['payments']['data']);
+        expect($rows)->toHaveCount($actor->is($this->platform) ? 2 : 1)
+            ->and($rows->pluck('source')->unique()->all())->toBe(['subscription'])
+            ->and($rows->first()['member_id'])->toEqual(42)
+            ->and($data['filter_options']['programs'][0]['label'])->toBe('Junior academy')
+            ->and((float) $data['summary'][0]['provider_received_online'])->toBe(90.0);
+        foreach (['source=venue&program_id=17', 'source=subscription&channel=site', 'program_id=88'] as $mismatch) {
+            $this->getJson($url.'&'.$mismatch)->assertOk()->assertJsonPath('data.payments.total', 0);
+        }
+        $old = $this->getJson($url.'&source=subscription&search=sub-e-qa')->assertOk()->json('data.payments.data.0');
+        expect($old['source'])->toBe('subscription')->and($old['member_id'])->toBeNull();
+        $detail = $this->getJson('/api/admin/payments/'.$sale->id.'/details')->assertOk()->json('data.payment');
+        expect($detail['program_id'])->toBe('17')->and($detail['membership_name'])->toBe('Junior academy');
+    }
+    $this->actingAs($this->platform)->getJson($url.'&scope=provider&source=subscription&channel=dashboard')
+        ->assertOk()->assertJsonPath('data.payments.total', 1)->assertJsonPath('data.payments.data.0.category', 'provider_online');
+});
+
 it('keeps payment analytics identical to the ledger including paid staff bookings and every breakdown', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
     $staff=reportFixtureBooking($this->externalVenue,$this->provider,'manual_admin');

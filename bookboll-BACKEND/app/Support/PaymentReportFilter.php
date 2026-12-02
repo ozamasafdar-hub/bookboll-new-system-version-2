@@ -6,7 +6,7 @@ final class PaymentReportFilter
 {
     public static function matches(array $row, array $filters): bool
     {
-        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','currency'=>'currency','source'=>'source','location_id'=>'venue_id','listing_id'=>'listing_id','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
+        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','currency'=>'currency','source'=>'source','location_id'=>'venue_id','listing_id'=>'listing_id','program_id'=>'program_id','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
             $values = $filters[$filter] ?? null;
             if ($values === null || $values === '' || $values === []) continue;
             $values = is_array($values) ? array_map('strval', $values) : explode(',', (string) $values);
@@ -30,7 +30,7 @@ final class PaymentReportFilter
         }
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
-            $haystack = implode(' ', array_map(fn ($key) => (string) ($row[$key] ?? ''), ['display_reference','source_payment_reference','payment_id','checkout_reference','checkout_payment_reference','booking_ref','booking_id','customer_name','customer_email','venue_name','listing_name','recipient_label','created_by_name']));
+            $haystack = implode(' ', array_map(fn ($key) => (string) ($row[$key] ?? ''), ['display_reference','source_payment_reference','payment_id','checkout_reference','checkout_payment_reference','booking_ref','booking_id','customer_name','customer_email','venue_name','listing_name','membership_name','business_name','recipient_label','created_by_name']));
             $position = function_exists('mb_stripos') ? mb_stripos($haystack, $search) : stripos($haystack, $search);
             if ($position === false) return false;
         }

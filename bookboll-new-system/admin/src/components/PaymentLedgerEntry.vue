@@ -1,19 +1,24 @@
 <script setup>
 import { computed } from 'vue'
-import { paymentCategories, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
+import { paymentTitle, memberLocation, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
+import { useCurrentUser } from '../lib/currentUser.js'
+import { CAP } from '../lib/permissions.js'
+const { can } = useCurrentUser()
 const props=defineProps({payment:Object,provider:Boolean,canRefund:Boolean,canCollect:Function,selectable:Boolean,checked:Boolean,partial:Boolean})
 const emit=defineEmits(['details','booking','select'])
 const p=computed(()=>props.payment)
 const grouped=computed(()=>['online_group','remaining_group'].includes(p.value.row_kind))
 const reference=computed(()=>p.value.display_reference||p.value.checkout_payment_reference||p.value.payment_id||'#'+p.value.id)
-const title=computed(()=>(grouped.value||p.value.provider_payment)?p.value.title:labelFor(paymentCategories,p.value.category))
+const title=computed(()=>paymentTitle(p.value))
+const booking=computed(()=>p.value.booking_count===1 && p.value.bookings?.length ? p.value.bookings[0].allocations[0] : p.value)
+const member=computed(()=>can(CAP.VIEW_SUBSCRIPTIONS) && memberLocation(p.value))
 const status=computed(()=>p.value.status==='partially_paid'?'Partly collected':p.value.status==='partially_refunded'?'Partly refunded':p.value.status==='mixed'?'Mixed statuses':labelFor(statusOptions,p.value.status))
 function details(){emit('details',p.value.provider_payment?{id:p.value.source_payment_id,original:true}:grouped.value?p.value.anchor:p.value,false)}
 </script>
 <template><tr class="pay-statement-row">
  <td v-if="selectable" class="pay-select-cell"><input type="checkbox" :checked="checked" :indeterminate="partial" :aria-label="'Select payment '+reference" @change="emit('select',$event.target.checked)"/></td>
  <td class="ps-reference"><button class="pay-link ps-title" @click="details">{{title}}</button><small>{{reference}}</small><small>{{p.payment_date||'Date not recorded'}}</small></td>
- <td class="ps-customer"><b>{{p.customer_name||'Business charge'}}</b><small>{{p.listing_name||p.venue_name}}</small><small v-if="grouped || p.provider_payment&&p.booking_count>1">{{p.booking_count}} {{p.booking_count===1?'booking':'bookings'}}</small><button v-else-if="p.booking_id&&p.can_view_booking!==false" class="pay-link ps-booking" @click="emit('booking',p,false)">{{p.booking_ref||'View booking'}}</button></td>
+ <td class="ps-customer"><b>{{p.customer_name||'Business charge'}}</b><small>{{p.membership_name||p.listing_name||p.venue_name}}</small><router-link v-if="member" class="pay-link ps-booking" :to="member">View member #{{p.member_id}}</router-link><small v-else-if="p.subscription_id">Subscription #{{p.subscription_id}}</small><button v-else-if="p.booking_count>1" class="pay-link ps-booking" @click="details">View {{p.booking_count}} bookings</button><button v-else-if="booking.booking_id&&booking.can_view_booking!==false" class="pay-link ps-booking" @click="emit('booking',booking,false)">{{booking.booking_ref||'View booking'}}</button></td>
  <td class="ps-method">{{labelFor(methodOptions,p.method)}}<small>{{p.channel==='mixed'?'Multiple channels':labelFor(channelOptions,p.channel)}}</small></td>
  <td class="pay-number ps-amount"><b>{{p.is_adjustment?'—':money(p.amount,p.currency)}}</b><small v-if="p.partial">Filtered amount</small><small v-else-if="p.scoped">Business records</small><small v-if="p.status==='partially_paid'">{{money(p.pending_amount,p.currency)}} pending</small></td>
  <td v-if="provider" class="pay-number ps-net"><b>{{p.net_amount==null?'Needs review':money(p.net_amount,p.currency)}}</b><small v-if="p.pending_amount">{{money(p.pending_amount,p.currency)}} to collect</small><small v-else-if="p.processing_pending">Processing fee pending</small><small v-else>After fees &amp; refunds</small></td>

@@ -71,7 +71,7 @@ final class PaymentReportService
         $start = ($page - 1) * $perPage;
         $pageRows = new PaymentReportPage($start, $perPage, $sort, $dir);
         $matched = 0; $totals = new PaymentReportTotals;
-        $currencies = []; $venues = []; $listings = []; $businesses = [];
+        $currencies = []; $venues = []; $listings = []; $programs = []; $businesses = [];
 
         // Process bounded batches. Keep the requested sorted window and totals;
         // allocations may inherit a receipt date older than their creation date.
@@ -128,6 +128,10 @@ final class PaymentReportService
             if ($row['venue_id']) $venues[$row['venue_id']] = ['value' => (string) $row['venue_id'], 'label' => $row['venue_name']];
             if ($row['listing_id']) $listings[$row['listing_id']] = [
                 'value' => (string) $row['listing_id'], 'label' => $row['listing_name'] ?: 'Listing #'.$row['listing_id'],
+                'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
+            ];
+            if ($row['program_id']) $programs[$row['program_id']] = [
+                'value' => $row['program_id'], 'label' => $row['membership_name'] ?: 'Membership #'.$row['program_id'],
                 'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
             ];
             if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
@@ -192,6 +196,7 @@ final class PaymentReportService
         ksort($currencies);
         uasort($venues, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
         uasort($listings, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
+        uasort($programs, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
         uasort($businesses, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
         $businessOptions = array_values($businesses);
         if ($platform) array_unshift($businessOptions, ['value' => 'bookboll', 'label' => 'Bookboll · own venues']);
@@ -204,7 +209,7 @@ final class PaymentReportService
             'summary' => $totals->result(), 'review_count' => $totals->reviewCount,
             ...($analytics ? ['analytics'=>$analytics->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
-            'filter_options' => ['currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'businesses' => $businessOptions],
+            'filter_options' => ['currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'programs' => array_values($programs), 'businesses' => $businessOptions],
         ]);
     }
 
@@ -255,6 +260,13 @@ final class PaymentReportService
         $sub = $payment->subscription;
         $venue = $b?->venue ?? $sub?->program?->venue;
         $context = array_merge($b?->financial_context ?? [], $payment->financial_context ?? []);
+        $source = match (true) {
+            in_array($payment->source_type, ['membership', 'subscription'], true), (bool) $payment->subscription_id => 'subscription',
+            $b?->origin === 'customer_game', $payment->source_type === 'hosted_game' => 'event',
+            (bool) $payment->booking_id, !empty($context['wallet_booking_id']), $payment->source_type === 'booking' => 'venue',
+            default => 'unknown',
+        };
+        $programId = $source === 'subscription' ? ($context['program_id'] ?? $sub?->program_id) : null;
         $customer = $b?->user ?? $payment->user;
         // Cache/public rows contain report fields only. Keeping every source
         // attribute, financial audit snapshot and both nested allocations on
@@ -286,8 +298,10 @@ final class PaymentReportService
             'business_name' => $context['business_name'] ?? null,
             'country_id' => $context['country_id'] ?? $b?->venue?->country_id,
             'city_id' => $context['city_id'] ?? $b?->venue?->city_id,
-            'source' => $payment->source_type === 'subscription' ? 'subscription'
-                : (($b?->origin === 'customer_game' || $payment->source_type === 'hosted_game') ? 'event' : 'venue'),
+            'source' => $source,
+            'program_id' => $programId ? (string) $programId : null,
+            'member_id' => $payment->source_type === 'membership' ? ($context['member_id'] ?? null) : null,
+            'membership_name' => $source === 'subscription' ? ($context['membership_title'] ?? $sub?->program?->name ?? $context['listing_name'] ?? null) : null,
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
             'refund_status' => $payment->paymentRefund?->status,
