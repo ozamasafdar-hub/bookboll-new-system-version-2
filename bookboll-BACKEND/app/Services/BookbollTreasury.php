@@ -43,7 +43,7 @@ class BookbollTreasury
         if ($a->mode === 'wise_sandbox') {
             $providers = \App\Models\ProviderWiseTransfer::where('profile_id', (int)config('bookboll_balance.sandbox_profile_id'))
                 ->where('balance_id', (int)config('bookboll_balance.sandbox_balance_id'))->whereNotNull('submitted_at');
-            $providerReserved = (int)(clone $providers)->whereNull('sent_at')->sum('debit_minor');
+            $providerReserved = (int)(clone $providers)->whereNull('sent_at')->whereNull('resolved_at')->sum('debit_minor');
             $providerSent = (int)(clone $providers)->whereNotNull('sent_at')->sum('debit_minor');
             $reserved += $providerReserved;
         }
@@ -100,6 +100,7 @@ class BookbollTreasury
     public function submit(BookbollTreasuryTransfer $t, string $fingerprint): BookbollTreasuryTransfer
     {
         $this->testOnly();
+        abort_if($t->quote['cancel_requested_at'] ?? null,409,'Cancellation has been requested. This transfer cannot be funded again.');
         abort_if($t->account->mode === 'recorded', 423, 'Real transfers are disabled.');
         abort_unless(hash_equals($this->fingerprint($t),$fingerprint), 409, 'The reviewed transfer changed. Request a fresh quote.');
         if ($t->status === 'quoted' && $t->account->mode === 'wise_sandbox') {
@@ -130,6 +131,7 @@ class BookbollTreasury
             // be reconciled by status; a repeated confirmation cannot fund it twice.
             $attempt = DB::transaction(function () use ($t) {
                 $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                abort_if($t->quote['cancel_requested_at'] ?? null,409,'This transfer is being cancelled and cannot be funded.');
                 if ($t->quote['funding_attempted_at'] ?? null) return false;
                 $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
                 return true;
@@ -146,7 +148,7 @@ class BookbollTreasury
             $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             if ($t->status === $status) return $t;
             $allowed = ['quoted'=>['cancelled'], 'processing'=>['sent','failed','bounced_back','needs_review'], 'sent'=>['bounced_back','needs_review'],
-                'bounced_back'=>['refunded','sent','needs_review'], 'needs_review'=>['sent','refunded']];
+                'bounced_back'=>['refunded','sent','needs_review'], 'needs_review'=>['sent','refunded','bounced_back']];
             abort_unless(in_array($status, $allowed[$t->status] ?? [], true),409,'This transfer cannot move to that status.');
             if ($status === 'sent') {
                 $this->entry($t,'principal','bank_transfer',-($t->debit_minor-$t->fee_minor),'Transfer to company bank');
@@ -183,9 +185,61 @@ class BookbollTreasury
     {
         abort_unless($t->account->mode === 'wise_sandbox',409,'Simulation statuses are changed using the test controls.');
         $r = $this->wise->status($t);
-        $state = ['outgoing_payment_sent'=>'sent','bounced_back'=>'bounced_back','funds_refunded'=>'needs_review','cancelled'=>'needs_review'][$r['status'] ?? ''] ?? null;
-        if (($r['hasActiveIssues'] ?? false) && in_array($t->status,['processing','needs_review'],true)) $state='needs_review';
-        // A returned transfer needs actual statement evidence, never a guessed full return.
-        return $state ? $this->transition($t,$state) : $t;
+        $evidence=null; $error=null; $status=$r['status'] ?? '';
+        if (in_array($status,['cancelled','funds_refunded'],true)) {
+            try { $evidence=$this->wise->companyReturnEvidence($t); }
+            catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $error=$e->getMessage(); }
+        }
+        return DB::transaction(function () use ($t,$r,$status,$evidence,$error) {
+            BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
+            $t=BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+            if (in_array($t->status,['cancelled','refunded'],true) && !in_array($status,['cancelled','funds_refunded'],true)) return $t;
+            $quote=$t->quote; $quote['wise_status']=$status; $quote['synced_at']=now()->toIso8601String(); $quote['return_error']=$error;
+            if ($evidence && $status==='cancelled' && $evidence['unfunded'] && !$t->sent_at && !$t->returned_minor) {
+                $quote['return_evidence']=$evidence; $t->quote=$quote;
+                if ($t->status!=='cancelled') $this->setState($t,'cancelled'); else $t->save();
+                return $t;
+            }
+            if ($evidence && $evidence['debit_confirmed'] && $evidence['returned_minor']>0) {
+                abort_if($evidence['returned_minor']<$t->returned_minor,409,'Wise return evidence changed. The previous credit is preserved.');
+                $this->entry($t,'principal','bank_transfer',-($t->debit_minor-$t->fee_minor),'Returned bank transfer');
+                $this->entry($t,'fee','transfer_fee',-$t->fee_minor,'Bank transfer fee');
+                $delta=$evidence['returned_minor']-$t->returned_minor;
+                if ($delta>0) $this->entry($t,'return:'.$evidence['returned_minor'],'transfer_return',$delta,'Bank transfer returned');
+                $t->returned_minor=$evidence['returned_minor']; $quote['return_evidence']=$evidence; $t->quote=$quote;
+                if ($t->status!=='refunded') $this->setState($t,'refunded'); else $t->save();
+                return $t;
+            }
+            $t->quote=$quote; $t->save();
+            if (in_array($t->status,['cancelled','refunded'],true)) return $t;
+            $state=['outgoing_payment_sent'=>'sent','bounced_back'=>'bounced_back','funds_refunded'=>'needs_review','cancelled'=>'needs_review'][$status] ?? null;
+            if (($r['hasActiveIssues'] ?? false) && in_array($t->status,['processing','needs_review'],true)) $state='needs_review';
+            return $state ? $this->transition($t,$state) : $t;
+        });
+    }
+
+    public function cancel(BookbollTreasuryTransfer $t, int $actor, string $reason): BookbollTreasuryTransfer
+    {
+        $this->testOnly();
+        abort_unless($t->account->mode==='wise_sandbox',423);
+        if ($t->status==='quoted' && !$t->external_id) {
+            return DB::transaction(function () use ($t,$actor,$reason) {
+                BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
+                $t=BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                abort_unless($t->status==='quoted' && !$t->external_id,409,'This transfer changed. Refresh before cancelling.');
+                $t->quote=array_replace($t->quote,['cancel_requested_at'=>now()->toIso8601String(),'cancel_requested_by'=>$actor,'cancel_reason'=>$reason]);
+                $this->setState($t,'cancelled'); return $t;
+            });
+        }
+        $t=$this->refresh($t);
+        abort_unless(!$t->sent_at && ($t->quote['wise_status'] ?? '')==='incoming_payment_waiting',409,'Open the transfer in Wise to ask whether it can still be stopped.');
+        DB::transaction(function () use ($t,$actor,$reason) {
+            $t=BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+            abort_if($t->sent_at || in_array($t->status,['cancelled','refunded'],true),409,'This transfer has already completed.');
+            $t->update(['quote'=>array_replace($t->quote,['cancel_requested_at'=>now()->toIso8601String(),'cancel_requested_by'=>$actor,'cancel_reason'=>$reason]),
+                'history'=>[...($t->history ?? []),['status'=>'cancellation_requested','at'=>now()->toIso8601String(),'actor_id'=>$actor,'reason'=>$reason]]]);
+        });
+        $this->wise->cancelCompany($t->fresh());
+        return $this->refresh($t->fresh());
     }
 }

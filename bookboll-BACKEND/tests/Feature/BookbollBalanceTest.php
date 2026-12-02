@@ -40,7 +40,7 @@ it('separates sandbox verification status from SCA access without exposing ident
         '*/profiles/1/kyc-reviews'=>Http::response([],403,['x-2fa-approval-result'=>'REJECTED','x-2fa-approval'=>'private-approval-token']),
     ]);
     $r=$this->getJson('/api/admin/bookboll-balance/sandbox-account-status')->assertOk()->assertJsonPath('data.country','GB')->assertJsonPath('data.real_transfers_enabled',false);
-    expect($r->json('data.review_access_error'))->toContain('Strong Customer Authentication');
+    expect($r->json('data.review_access_error'))->toContain('additional authorization');
     foreach(['private@example.test','Private street','private-approval-token','sandbox-secret'] as $secret) expect($r->getContent())->not->toContain($secret);
     config(['preview.workspace'=>false]); $this->getJson('/api/admin/bookboll-balance/sandbox-account-status')->assertStatus(423);
 });
@@ -212,10 +212,50 @@ function treasuryWiseFixtures(bool $failedFunding=false, bool $badQuote=false, a
         '*/profiles/1/quotes'=>Http::response(['id'=>'quote-1','sourceCurrency'=>'AUD','targetCurrency'=>'AUD','rate'=>1,'payOut'=>'BANK_TRANSFER','expirationTime'=>now()->addMinutes(30)->utc()->toIso8601String(),'paymentOptions'=>$badQuote ? [] : [['payIn'=>'BALANCE','payOut'=>'BANK_TRANSFER','disabled'=>false,'sourceAmount'=>101.5,'targetAmount'=>100,'price'=>['total'=>['value'=>['amount'=>1.5,'currency'=>'AUD']]]]]]),
         '*/transfers'=>Http::response(['id'=>765,'targetAccount'=>3]),
         '*/profiles/1/transfers/765/payments'=>Http::response(['status'=>'COMPLETED'],$failedFunding ? 503 : 200),
-        '*/transfers/765'=>Http::response(['id'=>765,'status'=>'outgoing_payment_sent']),
+        '*/transfers/765'=>Http::response(['id'=>765,'status'=>'outgoing_payment_sent','targetAccount'=>3,'sourceCurrency'=>'AUD','sourceValue'=>101.5,'targetCurrency'=>'AUD','targetValue'=>100]),
+        '*/profiles/1/balance-statements/2/statement.json?*'=>Http::response([],403),
         '*/transfers/765/receipt.pdf'=>Http::response('%PDF-1.7 QA',200,['Content-Type'=>'application/pdf']),
     ]);
 }
+
+it('reconciles company returns from actual Wise balance credits without double crediting', function ($returned) {
+    $movements=[['referenceNumber'=>'TRANSFER-765','type'=>'DEBIT','amount'=>['value'=>-101.5,'currency'=>'AUD']],
+        ['referenceNumber'=>'TRANSFER-765','type'=>'CREDIT','amount'=>['value'=>$returned/100,'currency'=>'AUD']]];
+    treasuryWiseFixtures(overrides:[
+        '*/transfers/765'=>Http::response(['id'=>765,'status'=>'funds_refunded','targetAccount'=>3,'sourceCurrency'=>'AUD','sourceValue'=>101.5,'targetCurrency'=>'AUD','targetValue'=>100]),
+        '*/profiles/1/balance-statements/2/statement.json?*'=>Http::response(['query'=>['currency'=>'AUD','accountId'=>2],'transactions'=>$movements]),
+        'https://api.wise-sandbox.com/2026Q4/transfers/765/payments'=>Http::response([['method'=>'BALANCE','currency'=>'AUD','amount'=>101.5]]),
+    ]);
+    $a=$this->treasury->startSandbox(); $t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
+    $t=$this->treasury->refresh($t); $this->treasury->refresh($t);
+    expect($t->status)->toBe('refunded')->and($t->returned_minor)->toBe($returned)
+        ->and($this->treasury->balances($a)['cash_minor'])->toBe(89850+$returned)
+        ->and($this->treasury->balances($a)['reserved_minor'])->toBe(0)
+        ->and($a->entries()->where('type','transfer_return')->count())->toBe(1)
+        ->and(BusinessWalletEntry::count())->toBe(0);
+})->with([10000,10150]);
+
+it('cancels an unfunded company transfer only after confirmed Wise cancellation and evidence', function () {
+    $state='incoming_payment_waiting';
+    treasuryWiseFixtures(overrides:[
+        '*/transfers/765'=>function()use(&$state){return Http::response(['id'=>765,'status'=>$state,'targetAccount'=>3,'sourceCurrency'=>'AUD','sourceValue'=>101.5,'targetCurrency'=>'AUD','targetValue'=>100]);},
+        '*/transfers/765/cancel'=>function()use(&$state){$state='cancelled';return Http::response(['id'=>765,'status'=>'cancelled']);},
+        '*/profiles/1/balance-statements/2/statement.json?*'=>Http::response(['query'=>['currency'=>'AUD','accountId'=>2],'transactions'=>[]]),
+        'https://api.wise-sandbox.com/2026Q4/transfers/765/payments'=>Http::response([]),
+    ]);
+    $a=$this->treasury->startSandbox(); $t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
+    $this->postJson('/api/admin/bookboll-balance/transfers/'.$t->id.'/cancel',['confirmed'=>true,'notes'=>'Change bank account'])->assertOk()->assertJsonPath('data.transfer.status','cancelled');
+    expect($this->treasury->balances($a)['available_minor'])->toBe(100000)->and($a->entries()->count())->toBe(1);
+    expect(fn()=>submitTreasury($t->fresh()))->toThrow(HttpException::class);
+});
+
+it('does not request cancellation for a company transfer already sent and never permits a provider to cancel', function () {
+    treasuryWiseFixtures(); $a=$this->treasury->startSandbox(); $t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
+    $url='/api/admin/bookboll-balance/transfers/'.$t->id.'/cancel'; $body=['confirmed'=>true,'notes'=>'Test cancellation'];
+    $this->postJson($url,$body)->assertConflict(); Http::assertNotSent(fn($r)=>$r->method()==='PUT');
+    $provider=User::factory()->create(['status'=>'active']);$provider->assignRole('provider_admin');$this->actingAs($provider);
+    $this->postJson($url,$body)->assertForbidden();
+});
 
 it('uses only Wise sandbox quotes, stored bank snapshots, idempotent funding and PDF evidence', function () {
     treasuryWiseFixtures();
@@ -337,7 +377,7 @@ it('rejects a Wise status response for another transfer without moving funds', f
 });
 
 it('does not infer returned cash from Wise cancellation or refund status', function ($state) {
-    treasuryWiseFixtures(overrides:['*/transfers/765'=>Http::response(['id'=>765,'status'=>$state])]);
+    treasuryWiseFixtures(overrides:['*/transfers/765'=>Http::response(['id'=>765,'status'=>$state,'targetAccount'=>3,'sourceCurrency'=>'AUD','sourceValue'=>101.5,'targetCurrency'=>'AUD','targetValue'=>100])]);
     $a=$this->treasury->startSandbox();$t=submitTreasury($this->treasury->quote($a,10000,$this->actor->id,null));
     $t=$this->treasury->refresh($t);$this->treasury->refresh($t);
     expect($t->status)->toBe('needs_review')->and($this->treasury->balances($a)['reserved_minor'])->toBe(10150)->and($a->entries()->count())->toBe(1);
@@ -384,7 +424,7 @@ it('never returns sandbox secrets or full account numbers in API responses', fun
 
 function treasurySandboxTestTransfer(array $payments = [], array $overrides = []): BookbollTreasuryTransfer {
     treasuryWiseFixtures(overrides:$overrides + [
-        '*/transfers/765'=>Http::response(['id'=>765,'targetAccount'=>3,'status'=>'processing','hasActiveIssues'=>true,'sourceCurrency'=>'AUD','sourceValue'=>100,'targetCurrency'=>'AUD','targetValue'=>100]),
+        '*/transfers/765'=>Http::response(['id'=>765,'targetAccount'=>3,'status'=>'processing','hasActiveIssues'=>true,'sourceCurrency'=>'AUD','sourceValue'=>101.5,'targetCurrency'=>'AUD','targetValue'=>100]),
         'https://api.wise-sandbox.com/2026Q4/transfers/765/payments'=>Http::response($payments),
         '*/simulation/profiles/1/verifications'=>Http::response('',200),
         '*/simulation/transfers/765/*'=>Http::response('',200),

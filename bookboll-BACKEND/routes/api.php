@@ -573,6 +573,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('transfers/{id}/submit',[$c,'submit']);
             Route::post('transfers/{id}/simulate',[$c,'simulateStatus']);
             Route::post('transfers/{id}/refresh',[$c,'refresh']);
+            Route::post('transfers/{id}/cancel',[$c,'cancel']);
             Route::get('transfers/{id}/wise-evidence',[$c,'wiseEvidence']);
             Route::get('transfers/{id}/wise-reviews',[$c,'wiseReviews']);
             Route::post('transfers/{id}/wise-test',[$c,'wiseTest'])->middleware('throttle:12,1');
@@ -590,9 +591,10 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('business-payouts/{id}',[$controller,'payout']);
             Route::post('business-payouts/{id}/paid',[$controller,'paid']);
             Route::post('business-payouts/{id}/cancel',[$controller,'cancel']);
+            Route::post('business-payouts/{id}/replacement',[$controller,'replacement']);
             Route::get('business-payouts/{id}/receipt',[$controller,'receipt']);
             Route::get('business-payouts/{id}/wise',[$controller,'wise']);
-            Route::post('business-payouts/{id}/wise/{action}',[$controller,'wiseAction'])->whereIn('action',['quote','submit','refresh','evidence','sandbox-test']);
+            Route::post('business-payouts/{id}/wise/{action}',[$controller,'wiseAction'])->whereIn('action',['quote','submit','refresh','cancel','evidence','sandbox-test']);
         });
         Route::post('payment-connections/{id}/connect', [ProviderStripeController::class, 'connect'])->middleware('capability:manage_payouts');
         Route::post('payment-connections/{id}/refresh', [ProviderStripeController::class, 'refresh'])->middleware('capability:manage_payouts');

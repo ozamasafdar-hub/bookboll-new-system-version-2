@@ -134,7 +134,11 @@ class BookbollBalanceController extends Controller
         return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
             'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
             'wise_url'=>$t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
-            'has_receipt'=>$t->status === 'sent', 'real_transfers_enabled'=>false];
+            'has_receipt'=>(bool)$t->sent_at, 'real_transfers_enabled'=>false,
+            'can_cancel'=>$t->account->mode==='wise_sandbox' && ($t->status==='quoted' || (!$t->sent_at && !in_array($t->status,['cancelled','refunded'],true) && ($t->quote['wise_status'] ?? '')==='incoming_payment_waiting')),
+            'wise_status'=>$t->quote['wise_status'] ?? null,'cancel_reason'=>$t->quote['cancel_reason'] ?? null,
+            'cancel_requested_at'=>$t->quote['cancel_requested_at'] ?? null,
+            'return_error'=>$t->quote['return_error'] ?? null,'checked_at'=>$t->quote['synced_at'] ?? null];
     }
 
     public function show(Request $r, int $id, BookbollTreasury $service)
@@ -163,6 +167,15 @@ class BookbollBalanceController extends Controller
     {
         $t=$service->refresh($this->transfer($r,$id));
         return sendSuccess('Wise sandbox status',$this->transferData($t,$service));
+    }
+
+    public function cancel(Request $r, int $id, BookbollTreasury $service)
+    {
+        $t=$this->transfer($r,$id);
+        $d=$r->validate(['confirmed'=>'accepted','notes'=>'required|string|min:5|max:2000']);
+        AccountAdministration::audit($r,'treasury.cancellation_requested','treasury_transfer',$t->id,['reason'=>$d['notes']]);
+        $t=$service->cancel($t,$r->user()->id,$d['notes']);
+        return sendSuccess('Cancellation checked against Wise records.',$this->transferData($t,$service));
     }
 
     public function wiseEvidence(Request $r, int $id, WiseTreasuryGateway $wise)

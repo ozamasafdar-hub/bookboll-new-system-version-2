@@ -202,7 +202,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
-  if (path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return role === 'super_admin'
+  if (path === '/payout-requests' || path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return role === 'super_admin'
   let cap = PAGE_CAP[path]
   // Sub-routes (e.g. /wallet/subscription) inherit their base section's cap so they can't
   // slip past the gate just because the exact path isn't mapped.

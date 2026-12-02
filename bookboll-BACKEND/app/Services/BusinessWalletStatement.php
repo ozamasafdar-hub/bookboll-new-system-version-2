@@ -35,6 +35,7 @@ class BusinessWalletStatement
                 WHEN MAX(type='retained_fee')=1 THEN 'cancellation_fee'
                 WHEN MAX(type='offline_fee')=1 THEN 'offline_fee'
                 WHEN MAX(type='payout')=1 THEN 'payout'
+                WHEN MAX(type='payout_return')=1 THEN 'payout_return'
                 WHEN MAX(type IN ('processor_reversal','processor_recovery'))=1 THEN 'adjustment'
                 ELSE 'adjustment' END AS kind")->groupBy('statement_key');
         $running = DB::query()->fromSub($groups, 'grouped')->select('*')

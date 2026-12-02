@@ -64,10 +64,13 @@ class BusinessWalletController extends Controller
                 'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
             'pending_debts' => BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')->with('booking:id,booking_id')->get()->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'booking_ref'=>$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
             'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
-            'pending_payouts' => $admin ? BusinessWalletPayout::whereIn('wallet_id', $wallets->modelKeys())->where('status', 'pending')->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
+            'pending_payouts' => $admin ? BusinessWalletPayout::with('wiseTransfer')->whereIn('wallet_id', $wallets->modelKeys())
+                ->where(fn($q)=>$q->where('status','pending')->orWhereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review','cancellation_pending'])->whereNull('resolved_at')))
+                ->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
                 $w = $wallets->find($p->wallet_id);
 
-                return ['id' => $p->id, 'wallet_id' => $w->id, 'business_id' => $w->business_id, 'business_name' => $businesses->find($w->business_id)?->name, 'currency' => $w->currency, 'minor_factor' => Money::factor($w->currency), 'amount_minor' => $p->amount_minor, 'cycle' => $p->cycle];
+                return ['id' => $p->id, 'wallet_id' => $w->id, 'business_id' => $w->business_id, 'business_name' => $businesses->find($w->business_id)?->name, 'currency' => $w->currency, 'minor_factor' => Money::factor($w->currency), 'amount_minor' => $p->amount_minor, 'cycle' => $p->cycle,
+                    'status'=>$p->status,'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer)];
             }) : [],
             'countries' => Country::orderBy('name')->get(['iso2', 'name'])->map(fn ($c) => ['code' => $c->iso2, 'name' => $c->name, 'mode' => BusinessBankDetails::mode($c->iso2)]),
         ]);
@@ -135,7 +138,8 @@ class BusinessWalletController extends Controller
         $payouts = $w->payouts()->with('wiseTransfer')->latest('id')->limit(100)->get()->map(fn ($p) => $p->makeHidden('wiseTransfer')->toArray() + [
             'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) ($p->receipt_path || $p->wiseTransfer?->sent_at),
-            'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer)]);
+            'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer),
+            'replacement_id'=>BusinessWalletPayout::where('replacement_of',$p->id)->value('id')]);
 
         $venues = AccessScope::allowedVenueIds($r->user());
         $listings = AccessScope::pinnedListingIds($r->user());
@@ -193,6 +197,10 @@ class BusinessWalletController extends Controller
         abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
 
         return sendSuccess('Review payout', ['payout' => $p->toArray(), 'bank' => $p->bank_snapshot,
+            'replacement_id'=>BusinessWalletPayout::where('replacement_of',$p->id)->value('id'),
+            'can_replace'=>$r->user()->hasRole('super_admin') && in_array($p->status,['cancelled','returned'],true)
+                && (!$p->wiseTransfer?->submitted_at || $p->wiseTransfer?->resolved_at)
+                && !BusinessWalletPayout::where('replacement_of',$p->id)->exists(),
             'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer),
             'can_use_wise'=> $r->user()->hasRole('super_admin') && app(ProviderWisePayouts::class)->eligible($p),
             'can_pay' => !$p->wiseTransfer?->submitted_at && $p->status === 'pending' && $ledger->balances($w)['available_minor'] >= 0 && $ledger->pendingProcessingCosts($w) === 0,
@@ -234,7 +242,18 @@ class BusinessWalletController extends Controller
             AccountAdministration::audit($r, 'business.payout_cancelled', 'business', $p->wallet->business_id, ['payout_id' => $p->id, 'reason' => $d['notes']]);
         });
 
-        return sendSuccess('Request cancelled. Its reserved balance is released.');
+        return sendSuccess('Request cancelled. Its reservation is released. This month will not be retried automatically.');
+    }
+
+    public function replacement(Request $r, int $id, BusinessWalletLedger $ledger)
+    {
+        abort_unless($r->user()->hasRole('super_admin') && !BusinessSupport::session(),403);
+        $r->validate(['confirmed'=>'accepted','notes'=>'required|string|min:5|max:2000']);
+        $p = BusinessWalletPayout::findOrFail($id); $this->wallet($r,$p->wallet_id);
+        $replacement = $ledger->replacement($p);
+        AccountAdministration::audit($r,'business.payout_replacement','business',$p->wallet->business_id,
+            ['original_id'=>$p->id,'payout_id'=>$replacement->id,'reason'=>$r->input('notes'),'amount_minor'=>$replacement->amount_minor]);
+        return sendSuccess('Replacement request created. Review the recalculated amount and saved bank account before approval.',['payout'=>$replacement]);
     }
 
     public function receipt(Request $r,int $id)
@@ -254,7 +273,7 @@ class BusinessWalletController extends Controller
     {
         $p = BusinessWalletPayout::findOrFail($id);
         $this->wallet($r, $p->wallet_id);
-        return sendSuccess('Wise sandbox payout', ['wise'=>$service->view($p->wiseTransfer), 'real_transfers_enabled'=>false]);
+        return sendSuccess('Bank transfer', ['wise'=>$service->view($p->wiseTransfer), 'real_transfers_enabled'=>false]);
     }
 
     public function wiseAction(Request $r, int $id, string $action, ProviderWisePayouts $service)
@@ -267,6 +286,11 @@ class BusinessWalletController extends Controller
             $d = $r->validate(['confirmed'=>'accepted', 'fingerprint'=>'required|string|size:64']);
             $t = $service->submit($p, $d['fingerprint']);
         } elseif ($action === 'refresh') $t = $service->refresh($p->wiseTransfer()->firstOrFail());
+        elseif ($action === 'cancel') {
+            $d = $r->validate(['confirmed'=>'accepted','notes'=>'required|string|min:5|max:2000']);
+            AccountAdministration::audit($r,'business.payout_cancellation_requested','business',$p->wallet->business_id,['payout_id'=>$p->id,'reason'=>$d['notes']]);
+            $t = $service->requestCancellation($p,$r->user()->id,$d['notes']);
+        }
         elseif (in_array($action, ['evidence','sandbox-test'], true)) {
             $t = $p->wiseTransfer()->firstOrFail();
             $gateway = app(\App\Services\WiseProviderGateway::class);
@@ -280,6 +304,6 @@ class BusinessWalletController extends Controller
         else abort(404);
         AccountAdministration::audit($r, 'business.wise_sandbox_'.$action, 'business', $p->wallet->business_id,
             ['payout_id'=>$p->id, 'transfer_id'=>$t->external_id, 'status'=>$t->status]);
-        return sendSuccess('Wise sandbox payout updated', ['wise'=>$service->view($t), 'real_transfers_enabled'=>false]);
+        return sendSuccess('Bank transfer updated', ['wise'=>$service->view($t), 'real_transfers_enabled'=>false]);
     }
 }

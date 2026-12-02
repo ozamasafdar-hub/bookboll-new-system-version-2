@@ -64,6 +64,7 @@ class ProviderWisePayouts
     {
         $this->guard($p);
         $t = $p->wiseTransfer()->firstOrFail();
+        abort_if($t->cancel_requested_at || $t->resolved_at,409,'This transfer is cancelled or being reviewed for cancellation. It cannot be submitted again.');
         abort_unless(hash_equals($this->fingerprint($t), $fingerprint), 409, 'The quote changed. Review its amounts and bank details again.');
         $this->wise->guard($t);
         if (!$t->submitted_at) {
@@ -80,7 +81,7 @@ class ProviderWisePayouts
                 $this->payable($p);
                 abort_unless($t->bank_snapshot === $p->bank_snapshot && $t->debit_minor === $p->amount_minor, 409, 'This payout changed after review.');
                 abort_unless($t->expires_at?->isFuture(), 409, 'The quote expired. Get a new Wise quote.');
-                $pending = (int)ProviderWiseTransfer::where('profile_id', $t->profile_id)->where('balance_id', $t->balance_id)->whereNotNull('submitted_at')->whereNull('sent_at')->sum('debit_minor');
+                $pending = (int)ProviderWiseTransfer::where('profile_id', $t->profile_id)->where('balance_id', $t->balance_id)->whereNotNull('submitted_at')->whereNull('sent_at')->whereNull('resolved_at')->sum('debit_minor');
                 $companyPending = (int)$pool->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])->sum('debit_minor');
                 abort_unless($cash - $pending - $companyPending >= $t->debit_minor, 409, 'The Wise balance is insufficient after other reserved transfers.');
                 if (!$pool->entries()->exists()) $pool->entries()->create(['event_key'=>'wise-sandbox-opening', 'type'=>'opening', 'amount_minor'=>$cash,
@@ -97,6 +98,7 @@ class ProviderWisePayouts
             });
             $attempt = DB::transaction(function () use ($t) {
                 $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                abort_if($t->cancel_requested_at || $t->resolved_at,409,'This transfer is being cancelled and cannot be funded.');
                 if ($t->funding_attempted_at || $t->sent_at) return false;
                 $t->update(['funding_attempted_at'=>now()]);
                 return true;
@@ -113,34 +115,103 @@ class ProviderWisePayouts
     {
         $this->guard($t->payout);
         $r = $this->wise->providerStatus($t);
-        return DB::transaction(function () use ($t, $r) {
+        $evidence = null; $evidenceError = null;
+        if (in_array($r['status'] ?? '', ['cancelled','funds_refunded'], true)) {
+            try { $evidence = $this->wise->returnEvidence($t); }
+            catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $evidenceError = $e->getMessage(); }
+        }
+        return DB::transaction(function () use ($t, $r, $evidence, $evidenceError) {
             $pool = BookbollTreasuryAccount::where('mode','wise_sandbox')->lockForUpdate()->firstOrFail();
             $p = $this->lockedPayout($t->payout_id);
             $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             $status = $r['status'] ?? '';
-            $next = $status === 'outgoing_payment_sent' ? 'sent' : (in_array($status, ['cancelled','funds_refunded','bounced_back'], true) || ($r['hasActiveIssues'] ?? false) ? 'needs_review' : ($status === 'incoming_payment_waiting' ? 'awaiting_funding' : 'processing'));
+            // A stale external response must never undo a reconciled cancellation/return.
+            if ($t->resolved_at && !in_array($status, ['cancelled','funds_refunded'], true)) {
+                $t->update(['synced_at'=>now()]);
+                return $t->fresh();
+            }
+            $next = match ($status) {
+                'outgoing_payment_sent' => 'sent',
+                'cancelled','funds_refunded','bounced_back' => 'return_pending',
+                'incoming_payment_waiting' => $t->cancel_requested_at ? 'cancellation_pending' : 'awaiting_funding',
+                'processing','funds_converted','outgoing_payment_waiting' => 'processing',
+                default => 'needs_review',
+            };
+            if (($r['hasActiveIssues'] ?? false) && $next === 'processing') $next = 'needs_review';
             // A stale processing response cannot undo a confirmed sent transfer.
             if ($t->sent_at && in_array($next, ['processing','awaiting_funding'], true)) $next = $t->status;
             if ($next === 'sent' && !$t->sent_at) {
                 abort_unless($p->status === 'pending', 409, 'This request changed outside its Wise transfer. Reconcile before continuing.');
                 // Actual outgoing money must be recorded even if a later refund made this wallet negative.
-                $this->ledger->entry($p->wallet, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), [
-                    'payout_id'=>$p->id, 'description'=>'Wise sandbox payout · '.$p->cycle,
-                    'metadata'=>['wise_transfer_id'=>$t->external_id, 'wise_fee_minor'=>$t->fee_minor, 'recipient_minor'=>$t->target_minor,
-                        'currency'=>'AUD', 'sandbox_only'=>true, 'paid_by'=>$t->created_by]]);
-                $p->update(['status'=>'paid', 'paid_by'=>$t->created_by, 'paid_at'=>now(), 'notes'=>'Wise sandbox sent transfer '.$t->external_id.'. Recipient AUD '.number_format($t->target_minor/100,2).'; Wise fee AUD '.number_format($t->fee_minor/100,2).'.']);
-                $pool->entries()->firstOrCreate(['event_key'=>'provider-sandbox-payout:'.$p->id], ['type'=>'provider_payout_test', 'amount_minor'=>-$p->amount_minor,
-                    'description'=>'Provider sandbox payout #'.$p->id.' · '.$p->wallet->business_id,
-                    'metadata'=>['business_id'=>$p->wallet->business_id,'payout_id'=>$p->id,'wise_transfer_id'=>$t->external_id,
-                        'recipient_minor'=>$t->target_minor,'wise_fee_minor'=>$t->fee_minor,'sandbox_only'=>true]]);
+                $this->recordDebit($p,$t,$pool);
+                $p->update(['status'=>'paid', 'paid_by'=>$t->created_by, 'paid_at'=>now(), 'notes'=>'Wise sent transfer '.$t->external_id.'. Recipient AUD '.number_format($t->target_minor/100,2).'; Wise fee AUD '.number_format($t->fee_minor/100,2).'.']);
                 $t->sent_at = now();
             }
+            if ($evidence && $status === 'cancelled' && $evidence['unfunded'] && !$t->sent_at && !$t->returned_minor) {
+                $next = 'cancelled'; $t->resolved_at ??= now(); $t->return_evidence = $evidence;
+                $p->update(['status'=>'cancelled','notes'=>$t->cancel_reason ?: 'Wise cancelled the transfer before funding. The wallet reservation was released.']);
+            } elseif ($evidence && $evidence['debit_confirmed'] && $evidence['returned_minor'] > 0) {
+                abort_if($evidence['returned_minor'] < $t->returned_minor,409,'Wise return evidence changed. The previously credited return is preserved.');
+                $this->recordDebit($p,$t,$pool);
+                $delta = $evidence['returned_minor'] - $t->returned_minor;
+                if ($delta > 0) {
+                    $event = 'payout-return:'.$p->id.':'.$evidence['returned_minor'];
+                    $meta = ['wise_transfer_id'=>$t->external_id,'returned_minor'=>$evidence['returned_minor'],
+                        'unreturned_minor'=>$t->debit_minor-$evidence['returned_minor'],'currency'=>'AUD','sandbox_only'=>(bool)$p->sandbox_only];
+                    $this->ledger->entry($p->wallet,$event,'payout_return',$delta,now(),[
+                        'payout_id'=>$p->id,'description'=>'Bank payout returned · '.$p->cycle,'metadata'=>$meta]);
+                    $pool->entries()->firstOrCreate(['event_key'=>$event],['type'=>'provider_payout_return','amount_minor'=>$delta,
+                        'description'=>'Provider payout returned #'.$p->id,'metadata'=>$meta+['business_id'=>$p->wallet->business_id,'payout_id'=>$p->id]]);
+                }
+                $t->returned_minor = $evidence['returned_minor']; $t->return_evidence = $evidence;
+                $t->resolved_at ??= now(); $next = 'returned';
+                $p->update(['status'=>'returned','notes'=>'Wise returned AUD '.number_format($t->returned_minor/100,2).' to the wallet. AUD '.number_format(($t->debit_minor-$t->returned_minor)/100,2).' was not returned.']);
+            } elseif ($t->resolved_at) {
+                $next = $t->status;
+            }
             if ($next !== $t->status) $t->history = [...($t->history ?? []), ['status'=>$next,'at'=>now()->toIso8601String()]];
-            $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$next === 'needs_review'
-                ? 'Wise needs attention. Funds stay reserved or debited until the issue or actual return is reconciled. Do not send a replacement payout.'
-                : ($next === 'awaiting_funding' ? 'Open this transfer in Wise to complete its funding from the AUD balance. The wallet amount stays reserved. Do not create a separate transfer.' : null)])->save();
+            $message = match ($next) {
+                'return_pending' => $evidenceError ?: 'Wise stopped or returned this transfer. The wallet stays reserved or debited until the return is confirmed in the Wise balance statement.',
+                'cancellation_pending' => 'Cancellation has been requested. Funds stay reserved until Wise confirms the outcome.',
+                'needs_review' => 'Wise needs attention. Funds stay reserved or debited. Open the existing transfer in Wise; do not send a replacement.',
+                'awaiting_funding' => 'Open this transfer in Wise to complete its funding from the AUD balance. The wallet amount stays reserved. Do not create a separate transfer.',
+                default => null,
+            };
+            $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$message])->save();
             return $t->fresh();
         });
+    }
+
+    private function recordDebit(BusinessWalletPayout $p, ProviderWiseTransfer $t, BookbollTreasuryAccount $pool): void
+    {
+        $metadata = ['wise_transfer_id'=>$t->external_id,'wise_fee_minor'=>$t->fee_minor,'recipient_minor'=>$t->target_minor,
+            'currency'=>'AUD','sandbox_only'=>(bool)$p->sandbox_only,'paid_by'=>$t->created_by];
+        $this->ledger->entry($p->wallet,'payout:'.$p->id,'payout',-$p->amount_minor,now(),[
+            'payout_id'=>$p->id,'description'=>'Bank payout · '.$p->cycle,'metadata'=>$metadata]);
+        $pool->entries()->firstOrCreate(['event_key'=>'provider-sandbox-payout:'.$p->id],['type'=>'provider_payout_test',
+            'amount_minor'=>-$p->amount_minor,'description'=>'Provider payout #'.$p->id,
+            'metadata'=>$metadata+['business_id'=>$p->wallet->business_id,'payout_id'=>$p->id]]);
+    }
+
+    public function requestCancellation(BusinessWalletPayout $p, int $actor, string $reason): ProviderWiseTransfer
+    {
+        $this->guard($p);
+        $t = $this->refresh($p->wiseTransfer()->firstOrFail());
+        abort_unless(!$t->resolved_at && !$t->sent_at && $t->wise_status === 'incoming_payment_waiting',409,
+            'Wise is processing or has sent this transfer. Open it in Wise to check whether support can stop it.');
+        DB::transaction(function () use ($t,$actor,$reason) {
+            $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+            abort_if($t->resolved_at || $t->sent_at,409,'This transfer has already completed.');
+            $t->update(['cancel_requested_at'=>$t->cancel_requested_at ?? now(),'cancel_requested_by'=>$actor,
+                'cancel_reason'=>$reason,'status'=>'cancellation_pending',
+                'history'=>[...($t->history ?? []),['status'=>'cancellation_requested','at'=>now()->toIso8601String(),'actor_id'=>$actor,'reason'=>$reason]]]);
+        });
+        try { $this->wise->cancelProvider($t->fresh()); }
+        catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $t->fresh()->update(['last_error'=>$e->getMessage()]);
+            throw $e;
+        }
+        return $this->refresh($t->fresh());
     }
 
     public function view(?ProviderWiseTransfer $t): ?array
@@ -149,6 +220,11 @@ class ProviderWisePayouts
         return ['status'=>$t->status, 'wise_status'=>$t->wise_status, 'external_id'=>$t->external_id,
             'debit_minor'=>$t->debit_minor, 'fee_minor'=>$t->fee_minor, 'target_minor'=>$t->target_minor, 'currency'=>'AUD',
             'expires_at'=>$t->expires_at, 'submitted_at'=>$t->submitted_at, 'sent_at'=>$t->sent_at, 'synced_at'=>$t->synced_at,
+            'resolved_at'=>$t->resolved_at,'returned_minor'=>$t->returned_minor,
+            'unreturned_minor'=>$t->status==='returned' ? $t->debit_minor-$t->returned_minor : null,
+            'cancel_requested_at'=>$t->cancel_requested_at,'cancel_reason'=>$t->cancel_reason,
+            'can_request_cancel'=>!$t->resolved_at && !$t->sent_at && $t->wise_status==='incoming_payment_waiting',
+            'return_checked_at'=>$t->return_evidence['checked_at'] ?? null,
             'last_error'=>$t->last_error, 'fingerprint'=>$this->fingerprint($t), 'history'=>$t->history,
             'url'=>$t->external_id ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null];
     }

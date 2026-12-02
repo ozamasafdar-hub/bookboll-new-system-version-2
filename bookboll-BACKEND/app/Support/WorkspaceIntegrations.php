@@ -25,10 +25,20 @@ final class WorkspaceIntegrations
     {
         $uri=$request->getUri(); $token=(string)config('bookboll_balance.sandbox_token');
         $profile=(int)config('bookboll_balance.sandbox_profile_id');
-        if (!$token || $profile < 1 || $request->getMethod() !== 'POST'
+        if (!$token || $profile < 1 || !in_array($request->getMethod(),['POST','PUT'],true)
             || $uri->getScheme() !== 'https' || $uri->getHost() !== 'api.wise-sandbox.com'
             || ($uri->getPort() !== null && $uri->getPort() !== 443) || $uri->getUserInfo() || $uri->getQuery()
             || !hash_equals('Bearer '.$token,$request->getHeaderLine('Authorization'))) return false;
+        if ($request->getMethod()==='PUT') {
+            if (!preg_match('#^/2026Q4/transfers/([1-9][0-9]*)/cancel$#D',$uri->getPath(),$match)) return false;
+            $provider = \App\Models\ProviderWiseTransfer::where('external_id',$match[1])->where('profile_id',$profile)
+                ->where('balance_id',(int)config('bookboll_balance.sandbox_balance_id'))->whereNotNull('cancel_requested_at')
+                ->whereHas('payout',fn($q)=>$q->where('sandbox_only',true))->exists();
+            $company = \App\Models\BookbollTreasuryTransfer::where('external_id',$match[1])->whereHas('account',fn($q)=>$q->where('mode','wise_sandbox'))->get()
+                ->contains(fn($t)=>($t->quote['cancel_requested_at'] ?? null) && ($t->bank_snapshot['profile_id'] ?? null)===$profile
+                    && ($t->bank_snapshot['balance_id'] ?? null)===(int)config('bookboll_balance.sandbox_balance_id'));
+            return $provider || $company;
+        }
         if ($uri->getPath() === '/2026Q4/accounts') {
             $body = json_decode((string)$request->getBody(), true);
             return is_array($body) && ($body['profile'] ?? null) === $profile && ($body['currency'] ?? '') === 'AUD'

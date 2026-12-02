@@ -24,9 +24,15 @@ beforeEach(function () {
     $this->payout=$this->wallet->payouts()->create(['cycle'=>now()->subMonth()->format('Y-m'), 'amount_minor'=>10000,'bank_snapshot'=>$this->bank,'sandbox_only'=>true]);
     $this->wiseState='processing'; $this->fundFails=false; $this->createFails=false; $this->recipientChanged=false; $this->cash=1000000;
     $this->wrongEvidence=false; $this->badQuote=false; $this->fundingEvidence=[]; $this->reportedTarget=98;
+    $this->statement=null; $this->cancelFails=false;
     Http::preventStrayRequests();
     Http::fake(function ($r) {
         $path=parse_url($r->url(),PHP_URL_PATH);
+        if ($path==='/2026Q4/profiles/1/balance-statements/2/statement.json') return Http::response($this->statement??[], $this->statement===null?403:200);
+        if ($path==='/2026Q4/transfers/123/cancel' && $r->method()==='PUT') {
+            if ($this->cancelFails) return Http::response(['errors'=>[['code'=>'cancellation.not.allowed']]],409);
+            $this->wiseState='cancelled'; return Http::response(['id'=>123,'status'=>'cancelled']);
+        }
         if ($path==='/2026Q4/accounts' && $r->method()==='POST') return Http::response(['id'=>3]);
         if ($path==='/2026Q4/accounts/3') return Http::response(['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,
             'name'=>['fullName'=>'QA Wise Provider'],'details'=>['accountNumber'=>$this->recipientChanged?'87654321':'12345678','bsbCode'=>'062000']]);
@@ -47,6 +53,142 @@ beforeEach(function () {
 function providerQuote() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/quote')->assertOk()->json('data.wise'); }
 function providerSubmit($q) { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/submit',['confirmed'=>true,'fingerprint'=>$q['fingerprint']]); }
 function providerRefresh() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/refresh'); }
+function providerReturnStatement(int $returned=9800): array {
+    return ['query'=>['currency'=>'AUD','accountId'=>2], 'transactions'=>[
+        ['referenceNumber'=>'TRANSFER-123','date'=>now()->toIso8601String(),'type'=>'DEBIT','amount'=>['value'=>-100,'currency'=>'AUD']],
+        ['referenceNumber'=>'TRANSFER-123','date'=>now()->toIso8601String(),'type'=>'CREDIT','amount'=>['value'=>$returned/100,'currency'=>'AUD']],
+    ]];
+}
+function providerCancel() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/cancel',['confirmed'=>true,'notes'=>'Bank details need correction']); }
+
+it('releases a confirmed unfunded Wise cancellation once and stops automatic retries for the month', function () {
+    $this->wallet->update(['bank_details'=>$this->bank]);
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='incoming_payment_waiting';
+    $this->statement=['query'=>['currency'=>'AUD','accountId'=>2],'transactions'=>[]];
+    providerCancel()->assertOk()->assertJsonPath('data.wise.status','cancelled');
+    providerRefresh()->assertOk();
+    expect($this->payout->fresh()->status)->toBe('cancelled')->and(ProviderWiseTransfer::sole()->cancel_requested_by)->toBe($this->admin->id)
+        ->and($this->ledger->balances($this->wallet)['available_minor'])->toBe(10000)
+        ->and($this->wallet->entries()->count())->toBe(1)->and($this->ledger->requestMonthEnd($this->wallet->fresh()))->toBeNull();
+    expect(app(BookbollTreasury::class)->balances(app(BookbollTreasury::class)->account('wise_sandbox'))['reserved_minor'])->toBe(0);
+    providerSubmit($q)->assertConflict();
+    $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','cancelled');
+    expect($this->wallet->entries()->count())->toBe(1);
+});
+
+it('keeps funds reserved when a cancellation is refused or the outcome cannot be reconciled', function ($case) {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='incoming_payment_waiting';
+    $this->cancelFails=$case==='refused';
+    $response=providerCancel();
+    if ($case==='refused') $response->assertStatus(502); else $response->assertOk()->assertJsonPath('data.wise.status','return_pending');
+    expect($this->ledger->balances($this->wallet)['awaiting_payout_minor'])->toBe(10000)->and($this->payout->fresh()->status)->toBe('pending');
+    providerSubmit($q)->assertConflict();
+    $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/replacement',['confirmed'=>true,'notes'=>'Try another bank'])->assertConflict();
+})->with(['refused','no statement access']);
+
+it('does not send a cancellation request after Wise starts processing or sends the money', function ($state) {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState=$state;
+    providerCancel()->assertConflict();
+    Http::assertNotSent(fn($r)=>$r->method()==='PUT');
+})->with(['processing','funds_converted','outgoing_payment_sent']);
+
+it('credits the actual returned amount once and preserves original payout and company earnings', function ($sentFirst,$returned) {
+    $treasury=app(BookbollTreasury::class); $pool=$treasury->account('wise_sandbox');
+    $pool->entries()->create(['event_key'=>'pool-opening','type'=>'opening','amount_minor'=>50000,'description'=>'Pool balance']);
+    $q=providerQuote(); providerSubmit($q)->assertOk();
+    if ($sentFirst) { $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk(); }
+    $this->wiseState='funds_refunded'; $this->statement=providerReturnStatement($returned);
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','returned')->assertJsonPath('data.wise.returned_minor',$returned);
+    providerRefresh()->assertOk();
+    expect($this->payout->fresh()->status)->toBe('returned')->and($this->ledger->balances($this->wallet)['available_minor'])->toBe($returned)
+        ->and($this->wallet->entries()->where('type','payout')->sole()->amount_minor)->toBe(-10000)
+        ->and($this->wallet->entries()->where('type','payout_return')->sole()->amount_minor)->toBe($returned)
+        ->and($treasury->balances($pool)['cash_minor'])->toBe(40000+$returned)
+        ->and($treasury->balances($pool)['reserved_minor'])->toBe(0)
+        ->and($treasury->account('recorded')->entries()->count())->toBe(0);
+    $this->getJson('/api/admin/business-wallets/'.$this->wallet->id.'/entries?statement=1&type=payout_return')->assertOk()
+        ->assertJsonPath('data.entries.data.0.kind','payout_return')->assertJsonPath('data.entries.data.0.amount_minor',$returned);
+    $this->wiseState='processing'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','returned');
+})->with([[true,10000],[true,9800],[false,9800]]);
+
+it('credits a later returned fee only as an additional adjustment and rejects decreasing evidence', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='funds_refunded'; $this->statement=providerReturnStatement();
+    providerRefresh()->assertOk(); $this->statement=providerReturnStatement(10000); providerRefresh()->assertOk(); providerRefresh()->assertOk();
+    expect($this->wallet->entries()->where('type','payout_return')->pluck('amount_minor')->all())->toBe([9800,200]);
+    $this->statement=providerReturnStatement(9800); providerRefresh()->assertConflict();
+    expect($this->ledger->balances($this->wallet)['available_minor'])->toBe(10000);
+});
+
+it('does not release money for mismatched or incomplete statement evidence', function ($case) {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='funds_refunded'; $this->statement=providerReturnStatement();
+    if($case==='wrong balance') $this->statement['query']['accountId']=99;
+    if($case==='wrong currency') $this->statement['transactions'][1]['amount']['currency']='USD';
+    if($case==='negative credit') $this->statement['transactions'][1]['amount']['value']=-98;
+    if($case==='too much') $this->statement['transactions'][1]['amount']['value']=101;
+    if($case==='different transfer') $this->statement['transactions'][1]['referenceNumber']='TRANSFER-321';
+    if($case==='bank deposit') $this->statement['transactions'][1]['referenceNumber']='BNK-123';
+    if($case==='no debit') array_shift($this->statement['transactions']);
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','return_pending');
+    expect($this->ledger->balances($this->wallet)['awaiting_payout_minor'])->toBe(10000)->and($this->wallet->entries()->count())->toBe(1);
+})->with(['wrong balance','wrong currency','negative credit','too much','different transfer','bank deposit','no debit']);
+
+it('uses funding records if the statement confirms a return but does not contain the original debit', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='funds_refunded'; $this->statement=providerReturnStatement();
+    array_shift($this->statement['transactions']); $this->fundingEvidence=[['id'=>42,'method'=>'BALANCE','amount'=>100,'currency'=>'AUD']];
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','returned');
+    expect($this->ledger->balances($this->wallet)['available_minor'])->toBe(9800);
+});
+
+it('recalculates one replacement against current funds and current bank without mutating the old request', function () {
+    $this->wallet->update(['bank_details'=>array_replace($this->bank,['account'=>'87654321'])]);
+    $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/cancel',['notes'=>'Owner changed bank'])->assertOk();
+    $this->ledger->entry($this->wallet,'new-refund','refund',-2500,now());
+    $url='/api/admin/business-payouts/'.$this->payout->id.'/replacement'; $body=['confirmed'=>true,'notes'=>'Reviewed new bank account'];
+    $this->postJson($url,['notes'=>'Test replacement'])->assertUnprocessable();
+    $id=$this->postJson($url,$body)->assertOk()->json('data.payout.id');
+    $this->postJson($url,$body)->assertOk()->assertJsonPath('data.payout.id',$id);
+    $p=BusinessWalletPayout::findOrFail($id);
+    expect($p->amount_minor)->toBe(7500)->and($p->bank_snapshot['account'])->toBe('87654321')
+        ->and($this->payout->fresh()->bank_snapshot['account'])->toBe('12345678')->and($p->status)->toBe('pending')
+        ->and($p->sandbox_only)->toBeTrue()->and(BusinessWalletPayout::count())->toBe(2);
+    $this->getJson('/api/admin/business-payouts/'.$this->payout->id)->assertOk()->assertJsonPath('data.can_replace',false)->assertJsonPath('data.replacement_id',$id);
+    Http::assertNothingSent();
+});
+
+it('blocks a replacement with no bank details or no eligible funds', function ($case) {
+    $this->payout->update(['status'=>'cancelled']);
+    if ($case==='no funds') { $this->wallet->update(['bank_details'=>$this->bank]); $this->ledger->entry($this->wallet,'refund-all','refund',-11000,now()); }
+    $r=$this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/replacement',['confirmed'=>true,'notes'=>'Create replacement']);
+    $case==='no funds'?$r->assertConflict():$r->assertUnprocessable();
+    expect(BusinessWalletPayout::count())->toBe(1);
+})->with(['no bank','no funds']);
+
+it('allows later monthly cycles after a cancellation without resurrecting the cancelled cycle', function () {
+    $this->wallet->update(['bank_details'=>$this->bank]); $this->payout->update(['status'=>'cancelled']);
+    expect($this->ledger->requestMonthEnd($this->wallet->fresh()))->toBeNull();
+    $this->travel(1)->months();
+    $next=$this->ledger->requestMonthEnd($this->wallet->fresh());
+    expect($next->cycle)->not->toBe($this->payout->cycle)->and($next->amount_minor)->toBe(10000);
+});
+
+it('keeps the return and its actor visible to the owner without exposing bank or statement records', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='incoming_payment_waiting';
+    $this->statement=providerReturnStatement(); providerCancel()->assertOk();
+    $this->actingAs($this->owner);
+    $r=$this->getJson('/api/admin/business-wallets/'.$this->wallet->id.'/entries')->assertOk();
+    expect($r->json('data.payouts.0.wise.history.2.actor_id'))->toBe($this->admin->id);
+    expect($r->getContent())->toContain('returned','Bank payout returned')->not->toContain('return_evidence','accountId','12345678','sandbox-test');
+    foreach(['cancel','replacement','wise/cancel'] as $action) $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/'.$action,['confirmed'=>true,'notes'=>'Try replacement'])->assertForbidden();
+});
+
+it('allows the sandbox cancel network request only for the persisted scoped cancellation', function () {
+    $q=providerQuote(); providerSubmit($q)->assertOk();
+    $check=fn($host='api.wise-sandbox.com',$id=123)=>\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request('PUT',"https://$host/2026Q4/transfers/$id/cancel",['Authorization'=>'Bearer sandbox-test']));
+    expect($check())->toBeFalse();
+    $t=ProviderWiseTransfer::sole(); $t->update(['cancel_requested_at'=>now()]);
+    expect($check())->toBeTrue()->and($check('api.wise.com'))->toBeFalse()->and($check('api.wise-sandbox.com',321))->toBeFalse();
+    $t->update(['profile_id'=>99]); expect($check())->toBeFalse();
+});
 
 it('allows only a funded QA transfer to request an external sandbox transition without marking it paid', function () {
     $q=providerQuote(); providerSubmit($q)->assertOk();
@@ -132,7 +274,7 @@ it('recovers a create timeout with the same UUID and never replaces the submitte
 
 it('keeps failures and returns reserved until actual return evidence is reconciled', function ($state) {
     $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState=$state;
-    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','needs_review');
+    providerRefresh()->assertOk()->assertJsonPath('data.wise.status','return_pending');
     expect($this->payout->fresh()->status)->toBe('pending')->and($this->ledger->balances($this->wallet)['awaiting_payout_minor'])->toBe(10000)
         ->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
 })->with(['cancelled','funds_refunded','bounced_back']);
@@ -140,7 +282,7 @@ it('keeps failures and returns reserved until actual return evidence is reconcil
 it('does not undo sent money on stale statuses or guess that a bank return refunded all fees', function () {
     $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk();
     $this->wiseState='processing'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','sent');
-    $this->wiseState='funds_refunded'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','needs_review');
+    $this->wiseState='funds_refunded'; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','return_pending');
     expect($this->ledger->balances($this->wallet)['balance_minor'])->toBe(0)->and($this->payout->fresh()->status)->toBe('paid');
 });
 

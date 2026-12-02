@@ -371,13 +371,13 @@ it('executes reviewed refunds through the API with the requested wallet fee poli
     $this->actingAs($admin);
     $url = '/api/admin/payments/'.$p->id;
     $preview = $this->getJson($url.'/refund-preview')->assertOk()->json('data');
-    expect($preview['wallet_fee_policy'])->toBeTrue()->and($preview['retained_wallet_fee'])->toEqual(10);
+    expect($preview['wallet_fee_policy'])->toBeTrue()->and($preview['retained_wallet_fee'])->toEqual(0);
     $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk()->assertJsonPath('data.requested_for', $by)->assertJsonPath('data.status', 'succeeded');
-    expect($this->ledger->balances(BusinessWallet::firstOrFail())['balance_minor'])->toBe($by === 'provider' ? -1000 : 0)->and($gateway->calls)->toBe(1);
+    expect($this->ledger->balances($this->ledger->wallet($this->business->id,'QAR'))['balance_minor'])->toBe(0)->and($gateway->calls)->toBe(1);
     $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk();
     expect($gateway->calls)->toBe(1);
     $q = collect($this->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency', 'QAR');
-    expect($q['platform_fees'])->toEqual($by === 'provider' ? 10 : 0)->and($q['provider_received'])->toEqual($by === 'provider' ? -10 : 0);
+    expect($q['platform_fees'])->toEqual(0)->and($q['provider_received'])->toEqual(0);
 })->with([['full', 'provider'], ['full', 'bookboll'], ['deposit', 'provider'], ['deposit', 'bookboll']]);
 
 it('protects payout review, private receipts and duplicate submissions', function () {

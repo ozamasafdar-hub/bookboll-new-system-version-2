@@ -153,13 +153,63 @@ class WiseTreasuryGateway
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('GET', 'transfers/'.$t->external_id);
         abort_unless((string)($r['id'] ?? '') === (string)$t->external_id
-            && (!isset($r['targetAccount']) || (int)$r['targetAccount'] === (int)$t->bank_snapshot['recipient_id']),409,'Wise returned a different transfer. The balance has not been changed.');
+            && (int)($r['targetAccount'] ?? 0) === (int)$t->bank_snapshot['recipient_id']
+            && ($r['sourceCurrency'] ?? '')==='AUD' && ($r['targetCurrency'] ?? '')==='AUD'
+            && is_numeric($r['sourceValue'] ?? null) && (int)round($r['sourceValue']*100)===$t->debit_minor
+            && (in_array($r['status'] ?? '',['incoming_payment_waiting','cancelled','funds_refunded'],true)
+                || (is_numeric($r['targetValue'] ?? null) && (int)round($r['targetValue']*100)===$t->target_minor)),409,'Wise returned different transfer amounts or recipient. The balance has not been changed.');
         return $r;
+    }
+
+    /** Fetch only this transfer's balance movements. Never infer a return from the overall balance. */
+    protected function balanceReturnEvidence(int $profile, int $balance, string $transfer, int $debitMinor, $submitted): array
+    {
+        $start = CarbonImmutable::parse($submitted)->subDay()->utc();
+        abort_if($start->lt(CarbonImmutable::now()->subDays(468)),409,'This older transfer needs statement reconciliation through Bookboll support.');
+        $query = ['currency'=>'AUD', 'intervalStart'=>$start->toIso8601String(),
+            'intervalEnd'=>CarbonImmutable::now()->utc()->toIso8601String(), 'type'=>'COMPACT'];
+        $r = $this->request('GET', 'profiles/'.$profile.'/balance-statements/'.$balance.'/statement.json?'.http_build_query($query));
+        abort_unless(data_get($r,'query.currency') === 'AUD' && (int)data_get($r,'query.accountId') === $balance
+            && is_array($r['transactions'] ?? null),409,'Wise did not confirm the payout balance statement. Funds have not been released.');
+        $reference = 'TRANSFER-'.$transfer;
+        $rows = []; $credit = 0; $debit = 0;
+        foreach ($r['transactions'] as $row) {
+            if (($row['referenceNumber'] ?? '') !== $reference) continue;
+            abort_unless(in_array($row['type'] ?? '',['CREDIT','DEBIT'],true) && data_get($row,'amount.currency') === 'AUD'
+                && is_numeric(data_get($row,'amount.value'))
+                && ($row['type'] !== 'CREDIT' || (float)data_get($row,'amount.value') > 0),409,'Wise returned incomplete transfer movements. Nothing has been credited.');
+            $minor = (int) round(abs((float)data_get($row,'amount.value')) * 100);
+            if ($row['type'] === 'CREDIT') $credit += $minor; else $debit += $minor;
+            $rows[] = ['reference'=>$reference,'type'=>$row['type'],'date'=>$row['date'] ?? null,'amount_minor'=>$minor,'currency'=>'AUD'];
+        }
+        abort_if($credit > $debitMinor || $debit > $debitMinor,409,'The returned amount does not reconcile with this payout. Nothing has been credited.');
+        $payments = $this->request('GET', 'transfers/'.$transfer.'/payments');
+        abort_unless(array_is_list($payments),502,'Wise has not confirmed the transfer funding records.');
+        $funded = count($payments) === 1 && ($payments[0]['method'] ?? '') === 'BALANCE'
+            && ($payments[0]['currency'] ?? '') === 'AUD' && is_numeric($payments[0]['amount'] ?? null)
+            && (int)round($payments[0]['amount']*100) === $debitMinor;
+        return ['returned_minor'=>$credit, 'debit_confirmed'=>$debit === $debitMinor || $funded,
+            'unfunded'=>!$payments && !$debit && !$credit, 'movements'=>$rows, 'checked_at'=>now()->toIso8601String(),
+            'profile_id'=>$profile,'balance_id'=>$balance,'transfer_id'=>$transfer];
+    }
+
+    public function companyReturnEvidence(BookbollTreasuryTransfer $t): array
+    {
+        $this->guardSnapshot($t->bank_snapshot);
+        return $this->balanceReturnEvidence($t->bank_snapshot['profile_id'],$t->bank_snapshot['balance_id'],$t->external_id,$t->debit_minor,$t->created_at);
+    }
+
+    public function cancelCompany(BookbollTreasuryTransfer $t): void
+    {
+        $r = $this->status($t);
+        abort_unless(($r['status'] ?? '') === 'incoming_payment_waiting',409,'Wise is already processing this transfer. Open it in Wise to ask whether support can stop it.');
+        $r = $this->request('PUT','transfers/'.$t->external_id.'/cancel');
+        abort_unless((string)($r['id'] ?? '') === $t->external_id && ($r['status'] ?? '') === 'cancelled',409,'Wise has not confirmed cancellation. Refresh before taking another action.');
     }
 
     public function receipt(BookbollTreasuryTransfer $t): string
     {
-        abort_unless($t->account->mode === 'wise_sandbox' && $t->status === 'sent' && ctype_digit((string)$t->external_id), 409);
+        abort_unless($t->account->mode === 'wise_sandbox' && $t->sent_at && ctype_digit((string)$t->external_id), 409);
         $this->guardSnapshot($t->bank_snapshot);
         $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', [], true);
         abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');

@@ -89,6 +89,7 @@ const router = createRouter({
     admin('/audit-logs', AuditLogs),
     admin('/settings', Settings),
     admin('/payment-setup', PaymentSetup),
+    { path:'/payout-requests', redirect: { path:'/payment-setup', query:{payouts:'1'} } },
     admin('/bookboll-balance', BookbollBalance),
     { path: '/wallet', redirect: '/payment-setup' },
     { path: '/wallet/:purpose', redirect: '/payment-setup' },

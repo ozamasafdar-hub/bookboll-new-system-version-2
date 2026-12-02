@@ -240,11 +240,12 @@ class BusinessWalletLedger
         $hold = (int) $w->entries()->where('available_at', '>', $cutoff)->sum('amount_minor');
         $reserved = (int) $w->payouts()->where('status', 'pending')->sum('amount_minor');
         $transferring = (int) $w->payouts()->where('status', 'pending')->whereHas('wiseTransfer', fn ($q) => $q->whereNotNull('submitted_at'))->sum('amount_minor');
-        $sent = (int) $w->payouts()->where('status', 'paid')->sum('amount_minor');
+        $sent = (int) $w->payouts()->where('status', 'paid')->whereDoesntHave('wiseTransfer', fn ($q) => $q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
+        $returnPending = (int)$w->payouts()->where('status','paid')->whereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
         $end = CarbonImmutable::now($w->timezone)->endOfMonth()->setTimezone(config('app.timezone'));
         $forecast = (int) $w->entries()->where('available_at', '<=', $end)->sum('amount_minor') - $reserved;
 
-        return ['payout_review_minor'=>$reserved - $transferring, 'payout_processing_minor'=>$transferring, 'payout_sent_minor'=>$sent, 'processing_costs_pending' => $this->pendingProcessingCosts($w), 'balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
+        return ['payout_return_pending_minor'=>$returnPending,'payout_review_minor'=>$reserved - $transferring, 'payout_processing_minor'=>$transferring, 'payout_sent_minor'=>$sent, 'processing_costs_pending' => $this->pendingProcessingCosts($w), 'balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
     }
 
     public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout
@@ -256,12 +257,14 @@ class BusinessWalletLedger
         return DB::transaction(function () use ($w, $cutoff, $cycle) {
             Business::whereKey($w->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
-            if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->where('status', '!=', 'cancelled')->exists()) {
+            // Cancelling a request stops automatic retries for this cycle. A superadmin
+            // must explicitly review a replacement; future month-end cycles still run.
+            if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->exists()) {
                 return null;
             }
             // Paid requests no longer reserve funds. A late payout still consumes
             // the earlier month-end earnings; newly matured money cannot replace it.
-            $paidSinceCutoff = (int) $w->entries()->where('type', 'payout')
+            $paidSinceCutoff = (int) $w->entries()->whereIn('type', ['payout','payout_return'])
                 ->where('available_at', '>', $cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
             // Later debits/refunds must reduce an overdue monthly payout too.
             $amount = min($this->balances($w, $cutoff)['available_minor'] + $paidSinceCutoff, $this->balances($w)['available_minor']);
@@ -270,6 +273,27 @@ class BusinessWalletLedger
             }
 
             return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details]);
+        });
+    }
+
+    public function replacement(BusinessWalletPayout $original): BusinessWalletPayout
+    {
+        return DB::transaction(function () use ($original) {
+            Business::whereKey($original->wallet->business_id)->lockForUpdate()->firstOrFail();
+            $w = BusinessWallet::whereKey($original->wallet_id)->lockForUpdate()->firstOrFail();
+            $p = BusinessWalletPayout::whereKey($original->id)->lockForUpdate()->firstOrFail();
+            if ($existing = BusinessWalletPayout::where('replacement_of',$p->id)->first()) return $existing;
+            abort_unless(in_array($p->status,['cancelled','returned'],true),409,'Only cancelled or reconciled returned payouts can be replaced.');
+            abort_if($p->wiseTransfer?->submitted_at && !$p->wiseTransfer?->resolved_at,409,'Confirm the Wise return before creating another request.');
+            abort_unless($w->bank_details,422,'The business owner must save receiving bank details first.');
+            abort_if($this->pendingProcessingCosts($w)>0,409,'Wait for outstanding settlement and fee conversions before recalculating.');
+            abort_if($w->payouts()->where('cycle',$p->cycle)->whereIn('status',['pending','paid'])->exists(),409,'There is already an active or completed request for this month.');
+            $cutoff = CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth()->utc();
+            $since = (int)$w->entries()->whereIn('type',['payout','payout_return'])->where('available_at','>',$cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
+            $amount = min($this->balances($w,$cutoff)['available_minor']+$since,$this->balances($w)['available_minor']);
+            abort_unless($amount>0,409,'There is no eligible balance for a replacement payout.');
+            return $w->payouts()->create(['cycle'=>$p->cycle,'amount_minor'=>$amount,'bank_snapshot'=>$w->bank_details,
+                'sandbox_only'=>$p->sandbox_only,'replacement_of'=>$p->id,'notes'=>'Replacement for request #'.$p->id.'. Awaiting approval.']);
         });
     }
 

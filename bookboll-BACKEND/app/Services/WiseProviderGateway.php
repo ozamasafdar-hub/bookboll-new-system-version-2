@@ -104,9 +104,26 @@ class WiseProviderGateway extends WiseTreasuryGateway
             && (int)round($r['sourceValue']*100) === $t->debit_minor
             // Unfunded Wise transfers can show the bank-funding price until BALANCE is selected.
             // Every funded/sent state must match the approved recipient amount exactly.
-            && (($r['status'] ?? '') === 'incoming_payment_waiting' || (int)round($r['targetValue']*100) === $t->target_minor),
+            && (in_array($r['status'] ?? '', ['incoming_payment_waiting','cancelled','funds_refunded'], true) || (int)round($r['targetValue']*100) === $t->target_minor),
             409, 'Wise transfer evidence does not match the approved payout. Its wallet reservation has not been released.');
         return $r;
+    }
+
+    public function cancelProvider(ProviderWiseTransfer $t): void
+    {
+        $this->guard($t);
+        $r = $this->providerStatus($t);
+        abort_unless(($r['status'] ?? '') === 'incoming_payment_waiting', 409,
+            'Wise is already processing this transfer. Open it in Wise to ask whether it can still be stopped. Funds remain reserved.');
+        $result = $this->request('PUT', 'transfers/'.$t->external_id.'/cancel');
+        abort_unless((string)($result['id'] ?? '') === $t->external_id && ($result['status'] ?? '') === 'cancelled',
+            409, 'Wise has not confirmed cancellation. Refresh the transfer before taking another action.');
+    }
+
+    public function returnEvidence(ProviderWiseTransfer $t): array
+    {
+        $this->guard($t);
+        return $this->balanceReturnEvidence($t->profile_id,$t->balance_id,$t->external_id,$t->debit_minor,$t->submitted_at);
     }
 
     public function providerReceipt(ProviderWiseTransfer $t): string
