@@ -181,7 +181,8 @@ class MembershipCollections
             if ($order->business_id) {
                 $wallet = $this->wallets->wallet($order->business_id, $currency);
                 BusinessWallet::whereKey($wallet->id)->lockForUpdate()->firstOrFail();
-                $extra = ['payment_id' => $order->payment_id, 'channel' => $order->channel, 'metadata' => $metadata, 'description' => $order->title];
+                $walletChannel = match ($order->channel) { 'provider_site' => 'site', 'dashboard' => 'admin', default => $order->channel };
+                $extra = ['payment_id' => $order->payment_id, 'channel' => $walletChannel, 'metadata' => $metadata, 'description' => $order->title];
                 foreach (['online_payment' => $gross, 'platform_fee' => -$platformFee, 'processing_fee' => -$gatewayFee] as $type => $value) {
                     $this->wallets->entry($wallet, 'membership:'.$order->id.':'.$type, $type, $value, $paidAt->copy()->addHours(336), $extra);
                 }
@@ -202,6 +203,8 @@ class MembershipCollections
             $refunded = max((int) ($payment->processor_adjustment['loss_minor'] ?? 0), min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0)));
             $payment->forceFill(['status' => $refunded === $order->amount_minor ? 'refunded' : 'paid', 'processor_adjustment' => $refunded ? ['loss_minor' => $refunded] : null, 'processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $order->amount_minor / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
                 'settlement_payment_minor' => $gross, 'settlement_fee_minor' => $gatewayFee, 'settlement_bookboll_fee_minor' => $platformFee,
+                'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String(), 'charge_amount_minor' => $order->amount_minor,
+                'payment_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
             $order->update(['status' => 'paid']);
 

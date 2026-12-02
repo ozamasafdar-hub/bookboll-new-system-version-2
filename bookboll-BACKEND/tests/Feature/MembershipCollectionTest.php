@@ -90,6 +90,9 @@ it('settles each storefront payment once with a ten percent fee and the actual S
         ->and(BusinessWalletEntry::where('type', 'processing_fee')->value('amount_minor'))->toEqual(-213)
         ->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567)->and(BusinessWalletEntry::count())->toBe(3);
     $payment = Payment::with('ownedAllocations')->sole()->toArray();
+    expect($payment['processing_cost']['source'])->toBe('Stripe Balance Transaction API')
+        ->and($payment['processing_cost']['stripe_net_minor'])->toBe(3987)
+        ->and(BusinessWalletEntry::where('type','online_payment')->value('channel'))->toBe($channel==='provider_site'?'site':'marketplace');
     $report = collect(PaymentReportRules::rows([$payment]))->keyBy('category');
     expect($report->get('provider_membership_fee')['amount'])->toEqual(10)
         ->and($report->get('provider_online')['amount'])->toEqual(90)
@@ -124,6 +127,7 @@ it('shares one online checkout per period and prevents duplicate cash collection
 });
 
 it('collects an existing recurring member’s next period at the plan price and converts a partial offline fee', function () {
+    app(\App\Services\BusinessWalletLedger::class)->wallet($this->business->id,'QAR');
     $plan = ProviderMemberPlan::create(['program_id' => $this->program->id, 'name' => 'Weekly training', 'amount' => 80,
         'currency' => 'QAR', 'interval' => 'weekly', 'public_sale' => false, 'active' => true, 'created_by' => $this->owner->id]);
     $m = membershipMember($this);

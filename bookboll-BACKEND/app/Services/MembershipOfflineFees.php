@@ -24,7 +24,9 @@ class MembershipOfflineFees
         Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
         $debt = BusinessWalletDebt::create(['business_id' => $business->id, 'event_key' => 'member-offline:'.$receipt->id,
             'type' => 'membership_fee', 'currency' => $member->currency, 'amount_minor' => $fee]);
-        $wallet = BusinessWallet::where('business_id', $business->id)->where('currency', $member->currency)->lockForUpdate()->first();
+        $wallet = BusinessWallet::where('business_id', $business->id)->where('currency', $member->currency)
+            ->whereHas('entries', fn ($q) => $q->where('type', 'online_payment')->where('metadata->settlement_version', 2))
+            ->lockForUpdate()->first();
         if ($wallet) {
             $entry = app(BusinessWalletLedger::class)->entry($wallet, 'debt:'.$debt->id, 'offline_fee', -$fee, now(), [
                 'description' => 'Offline membership fee (4%)', 'channel' => 'admin', 'metadata' => ['member_payment_id' => $receipt->id]]);
