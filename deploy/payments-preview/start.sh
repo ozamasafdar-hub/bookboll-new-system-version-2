@@ -41,6 +41,7 @@ su -s /bin/sh www-data -c '
         php artisan send-booking-reminders || echo "Comeback preview check failed; inspect application logs"
         php artisan chat:send-alerts || echo "Chat preview check failed; inspect application logs"
         php artisan payments:sync-processing-costs || echo "Stripe cost reconciliation failed; inspect application logs"
+        php artisan memberships:sync-payments || echo "Membership payment reconciliation pending; inspect application logs"
         php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"
         php artisan business-wallets:sync-wise --limit=10 || echo "Provider Wise status refresh pending; inspect application logs"
         sleep 60

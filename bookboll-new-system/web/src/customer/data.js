@@ -135,6 +135,12 @@ export async function loadProgram(id) {
   return apiLoadProgram(id, brandOwnerId)
 }
 
+export function purchaseMembership(id, requestId, planId) {
+  return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
+    method: 'POST', body: { request_id: requestId, plan_id:planId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+  })
+}
+
 // Customer self-enrolment (marketplace membership checkout) — Laravel authoritative.
 export async function enrollInProgram(program, { customer, answers = {}, discount = 0, promocode = null, rewards = null } = {}) {
   if (!program?.id) return { error: 'Program not found.' }

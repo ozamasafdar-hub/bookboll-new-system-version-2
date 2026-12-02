@@ -1,0 +1,211 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Business;
+use App\Models\BusinessWallet;
+use App\Models\ClassProgram;
+use App\Models\MembershipCollection;
+use App\Models\Payment;
+use App\Models\ProviderMember;
+use App\Models\ProviderMemberPlan;
+use App\Models\User;
+use App\Support\MembershipListingPolicy as Policy;
+use App\Support\Money;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Stripe\Exception\InvalidRequestException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+class MembershipCollections
+{
+    public function __construct(private MembershipCheckoutGateway $gateway, private ProviderMemberLedger $dues, private BusinessWalletLedger $wallets) {}
+
+    public function purchase(ClassProgram $program, User $customer, ?string $brand, string $reference, ?int $planId = null): string
+    {
+        abort_unless(Policy::visible($program, $brand), 404);
+        $order = DB::transaction(function () use ($program, $customer, $brand, $reference, $planId) {
+            User::whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            $channel = $brand ? 'provider_site' : 'marketplace';
+            $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
+            $previous = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)->where('plan_id', $planId);
+            $retry = (clone $previous)->where('reference', $reference)->first();
+            if ($retry) {
+                return $retry;
+            }
+            abort_if(MembershipCollection::where('reference', $reference)->exists(), 409, 'Start a new checkout for this plan.');
+            $open = (clone $previous)->where('status', 'open')->latest('id')->first();
+            if ($open) {
+                return $open;
+            }
+            $last = (clone $previous)->whereIn('status', ['paid', 'settling'])->whereNotNull('member_id')->latest('id')->first();
+            $member = $last ? ProviderMember::find($last->member_id) : null;
+            if ($member && $member->billing_interval !== 'once' && $member->effectiveStatus() === 'active') {
+                $member = $this->dues->sync($member);
+                $due = $this->dues->summary($member)['charges']->firstWhere('balance', '>', 0);
+                abort_unless($due, 409, 'Your membership is paid up for this period.');
+
+                return $this->periodOrder($member, $due['id'], $customer->id, $channel, $reference);
+            }
+
+            return $this->order($program, $plan?->amount ?? $program->monthly_price, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
+                ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
+        }, 3);
+
+        return $this->link($order);
+    }
+
+    public function periodOrder(ProviderMember $member, int $chargeId, int $actor, string $channel = 'dashboard', ?string $reference = null): MembershipCollection
+    {
+        $member = ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+        $charge = $member->charges()->findOrFail($chargeId);
+        $balance = (float) $charge->amount - (float) $charge->payments()->whereNull('voided_at')->sum('amount');
+        abort_unless($balance > 0, 409, 'This period is already paid.');
+        $existing = MembershipCollection::where('charge_id', $charge->id)->where('status', 'open')->first();
+        if ($existing) {
+            return $existing;
+        }
+
+        return $this->order($member->program, $balance, $charge->currency, $member->billing_interval, [
+            'reference' => $reference ?: (string) Str::uuid(), 'member_id' => $member->id, 'charge_id' => $charge->id,
+            'plan_id' => $member->plan_id, 'actor_id' => $channel === 'dashboard' ? $actor : null, 'customer_id' => $channel === 'dashboard' ? null : $actor, 'channel' => $channel,
+        ]);
+    }
+
+    private function order(ClassProgram $program, $amount, string $currency, string $interval, array $attributes): MembershipCollection
+    {
+        $business = Policy::business($program);
+        abort_if($business?->status === Business::STATUS_SUSPENDED, 403, 'This business cannot accept payments.');
+        $minor = Money::toMinor($amount, $currency);
+        abort_unless($minor > 0, 422, 'Contact the provider for membership pricing.');
+
+        return MembershipCollection::create($attributes + ['business_id' => $business?->id, 'program_id' => $program->id,
+            'title' => $program->name, 'currency' => strtoupper($currency), 'amount_minor' => $minor, 'interval' => $interval, 'status' => 'open']);
+    }
+
+    public function link(MembershipCollection $order): string
+    {
+        abort_unless($order->status === 'open', 409, 'This checkout is closed. Refresh the membership to continue.');
+        if ($order->session_id) {
+            $session = $this->refresh($order);
+            abort_unless($session === 'open', 409, $session === 'expired' ? 'The link expired. Request a new link.' : 'This payment was already received.');
+
+            return $order->url;
+        }
+        try {
+            $session = $this->gateway->create($order);
+        } catch (InvalidRequestException|HttpException $e) {
+            // A rejected request has no payable session. Transport failures retain the reservation for an idempotent retry.
+            MembershipCollection::whereKey($order->id)->whereNull('session_id')->where('status', 'open')->update(['status' => 'expired']);
+            throw $e;
+        }
+        $order->update(['session_id' => $session['id'], 'url' => $session['url']]);
+
+        return $session['url'];
+    }
+
+    public function refresh(MembershipCollection $order): string
+    {
+        if (! $order->session_id) {
+            return $order->status;
+        }
+        $session = $this->gateway->retrieve($order->session_id);
+        abort_unless($session['id'] === $order->session_id && ($session['metadata']['reference'] ?? null) === $order->reference
+            && ($session['metadata']['source'] ?? null) === 'member_dues', 409, 'Membership payment reference mismatch.');
+        if (($session['payment_status'] ?? '') !== 'paid') {
+            if (($session['status'] ?? '') === 'expired') {
+                MembershipCollection::whereKey($order->id)->where('status', 'open')->update(['status' => 'expired']);
+            }
+
+            return $order->refresh()->status;
+        }
+        $pi = $session['payment_intent'];
+        $charge = $pi['latest_charge'];
+        abort_unless(($pi['status'] ?? '') === 'succeeded' && ($charge['paid'] ?? false) && ($charge['captured'] ?? false)
+            && (int) $charge['amount_captured'] === $order->amount_minor && strtoupper($charge['currency']) === $order->currency
+            && (int) $session['amount_total'] === $order->amount_minor && strtoupper($session['currency']) === $order->currency, 409, 'Stripe payment does not match this membership fee.');
+
+        return DB::transaction(function () use ($order, $charge, $pi) {
+            $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;
+            $order = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $paidAt = Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone'));
+            if (! $order->payment_id) {
+                $customer = $order->customer_id ? User::findOrFail($order->customer_id) : null;
+                $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
+                $amount = Money::toMajor($order->amount_minor, $order->currency);
+                if (! $member) {
+                    $start = $paidAt->copy()->timezone(ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+                    $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
+                        'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
+                        'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
+                    $member = $this->dues->sync($member);
+                    $order->member_id = $member->id;
+                    $order->charge_id = $member->charges()->where('period_start', $start)->firstOrFail()->id;
+                }
+                $fee = Money::percentOf($order->amount_minor, 10);
+                $member->payments()->create(['request_id' => $order->reference, 'charge_id' => $order->charge_id, 'amount' => $amount,
+                    'method' => 'stripe', 'paid_on' => $paidAt->toDateString(), 'reference' => $charge['id'], 'recorded_by' => $order->actor_id ?: $customer->id,
+                    'platform_fee_minor' => $fee]);
+                $venue = $member->program->venue;
+                $payment = Payment::withoutEvents(fn () => Payment::create(['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',
+                    'method' => 'online', 'status' => 'paid', 'amount' => $amount, 'currency' => $order->currency, 'date' => $paidAt, 'paid_at' => $paidAt,
+                    'user_id' => $order->customer_id ?: $order->actor_id, 'charge_id' => $charge['id'], 'payment_intent_id' => $pi['id'],
+                    'stripe_receipt_url' => $charge['receipt_url'] ?? null, 'financial_context' => ['business_id' => $order->business_id,
+                        'operator' => $order->business_id ? 'provider' : 'bookboll', 'business_name' => $business?->name, 'member_name' => $member->name,
+                        'member_email' => $member->email, 'customer_id' => $order->customer_id,
+                        'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
+                        'member_id' => $member->id, 'program_id' => $order->program_id, 'wallet_version' => 2, 'channel' => $order->channel === 'provider_site' ? 'site' : $order->channel,
+                        'fee_rate' => 10, 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $order->amount_minor, 'currency' => $order->currency]]));
+                if ($order->business_id) {
+                    foreach (['platform' => $fee, 'venue' => $order->amount_minor - $fee] as $bucket => $value) {
+                        $payment->ownedAllocations()->create(['bucket' => $bucket, 'amount_minor' => $value, 'currency' => $order->currency, 'fee_rate' => 10, 'basis' => 'membership_sale']);
+                    }
+                }
+                $order->payment_id = $payment->id;
+                $order->stripe_charge = $charge['id'];
+                $order->status = 'settling';
+                $order->save();
+            }
+            $bt = $charge['balance_transaction'] ?? null;
+            if (! is_array($bt)) {
+                return $order->status;
+            }
+            $gross = (int) $bt['amount'];
+            $gatewayFee = (int) $bt['fee'];
+            $currency = strtoupper($bt['currency']);
+            abort_unless($gross > 0 && $gatewayFee >= 0 && $gross - $gatewayFee === (int) $bt['net'], 409, 'Stripe settlement totals do not match.');
+            $platformFee = (int) round($gross * Money::percentOf($order->amount_minor, 10) / $order->amount_minor);
+            $metadata = ['balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'settlement_version' => 2, 'original_currency' => $order->currency,
+                'original_amount_minor' => $order->amount_minor, 'fee_minor' => $platformFee, 'processing_minor' => $gatewayFee, 'membership_reference' => $order->reference];
+            if ($order->business_id) {
+                $wallet = $this->wallets->wallet($order->business_id, $currency);
+                BusinessWallet::whereKey($wallet->id)->lockForUpdate()->firstOrFail();
+                $extra = ['payment_id' => $order->payment_id, 'channel' => $order->channel, 'metadata' => $metadata, 'description' => $order->title];
+                foreach (['online_payment' => $gross, 'platform_fee' => -$platformFee, 'processing_fee' => -$gatewayFee] as $type => $value) {
+                    $this->wallets->entry($wallet, 'membership:'.$order->id.':'.$type, $type, $value, $paidAt->copy()->addHours(336), $extra);
+                }
+                app(SettlementWalletLedger::class)->convertDebts($wallet, Payment::findOrFail($order->payment_id), [
+                    'payment_recorded_at' => $paidAt->format('Y-m-d H:i:s'), 'balance_transaction_id' => $bt['id'],
+                    'charge_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'exchange_rate' => $bt['exchange_rate'] ?? null]);
+                $refunded = min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0));
+                if ($refunded > 0) {
+                    $loss = (int) round(($gross - $platformFee) * $refunded / $order->amount_minor);
+                    $prefix = 'membership:'.$order->id.':refund:';
+                    $previous = -(int) $wallet->entries()->where('event_key', 'like', $prefix.'%')->sum('amount_minor');
+                    if ($loss > $previous) {
+                        $this->wallets->entry($wallet, $prefix.$refunded, 'refund', -($loss - $previous), now(), $extra);
+                    }
+                }
+            }
+            $payment = Payment::findOrFail($order->payment_id);
+            $refunded = max((int) ($payment->processor_adjustment['loss_minor'] ?? 0), min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0)));
+            $payment->forceFill(['status' => $refunded === $order->amount_minor ? 'refunded' : 'paid', 'processor_adjustment' => $refunded ? ['loss_minor' => $refunded] : null, 'processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $order->amount_minor / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
+                'settlement_payment_minor' => $gross, 'settlement_fee_minor' => $gatewayFee, 'settlement_bookboll_fee_minor' => $platformFee,
+                'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
+            $order->update(['status' => 'paid']);
+
+            return 'paid';
+        }, 3);
+    }
+}

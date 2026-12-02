@@ -471,8 +471,10 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::put('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'update']);
             Route::post('provider-members/{id}/state', [\App\Http\Controllers\ProviderMemberController::class, 'state']);
             Route::post('provider-members/{id}/attendance', [\App\Http\Controllers\ProviderMemberController::class, 'attendance']);
-            Route::post('provider-members/{id}/payments', [\App\Http\Controllers\ProviderMemberController::class, 'payment']);
-            Route::post('provider-members/{id}/payments/{payment}/void', [\App\Http\Controllers\ProviderMemberController::class, 'voidPayment']);
+            Route::post('provider-members/{id}/online-link',[\App\Http\Controllers\MembershipCollectionController::class,'link'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
+            Route::post('provider-members/{id}/close-link',[\App\Http\Controllers\MembershipCollectionController::class,'close'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
+            Route::post('provider-members/{id}/payments', [\App\Http\Controllers\ProviderMemberController::class, 'payment'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments']);
+            Route::post('provider-members/{id}/payments/{payment}/void', [\App\Http\Controllers\ProviderMemberController::class, 'voidPayment'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments']);
         });
         Route::post('membership-listings/{id}/checkout', [\App\Http\Controllers\MembershipListingController::class, 'checkout'])->middleware('capability:manage_listings');
         Route::post('membership-listings/{id}/billing', [\App\Http\Controllers\MembershipListingController::class, 'billing'])->middleware('capability:manage_listings');
@@ -1015,8 +1017,10 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('games/{uuid}', [CustomerGameController::class, 'show'])->name('games.show');
     Route::get('programs', [CustomerProgramController::class, 'index'])->name('programs.index');
     Route::get('programs/{uuid}', [CustomerProgramController::class, 'show'])->name('programs.show');
+    Route::post('programs/{uuid}/purchase',[\App\Http\Controllers\MembershipCollectionController::class,'purchase'])->middleware(['auth:sanctum','throttle:12,1']);
     Route::get('programs/{uuid}/hours', [CustomerProgramController::class, 'hours'])->name('programs.hours');
 });
+Route::get('membership-receipts/{reference}',[\App\Http\Controllers\MembershipCollectionController::class,'receipt'])->whereUuid('reference')->middleware('throttle:30,1');
 Route::get('fetch-suggested-listings', [ListingController::class, 'fetchSuggestedListings'])->name('fetch-suggested-listings');
 Route::get('fetch-listing/{id}', [ListingController::class, 'fetchListing'])->name('fetch-listing');
 Route::get('fetch-time-slots', [ListingController::class, 'fetchTimeSlots'])->name('fetch-time-slots');

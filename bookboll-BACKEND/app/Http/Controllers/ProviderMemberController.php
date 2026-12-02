@@ -47,7 +47,9 @@ class ProviderMemberController extends Controller {
     }
     public function show(Request $r, int $id) {
         $m=$this->member($r,$id); $m->load('program.venue');
-        return sendSuccess('Member loaded',['member'=>$this->map($m),'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(), 'payments'=>$m->payments()->latest('id')->get(),
+        return sendSuccess('Member loaded',['member'=>$this->map($m),'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(), 'payments'=>$m->payments()->latest('id')->get()->map(fn($receipt)=>$receipt->toArray()+[
+                'platform_fee'=>$receipt->platform_fee_minor===null ? null : \App\Support\Money::toMajor($receipt->platform_fee_minor,$m->currency),
+            ]),
             'activity'=>DB::table('provider_member_activity as a')->leftJoin('users as u','u.id','=','a.actor_id')->where('a.member_id',$id)->orderByDesc('a.id')->select('a.*','u.name as actor_name')->get()]);
     }
     private function validated(Request $r): array {
@@ -106,7 +108,7 @@ class ProviderMemberController extends Controller {
         });
     }
     public function payment(Request $r, int $id) {
-        $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
+        $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             $m=app(ProviderMemberLedger::class)->sync($m);
@@ -118,16 +120,21 @@ class ProviderMemberController extends Controller {
                 abort_unless($charge,422,'Select the fee period this payment covers.');
                 $remaining=round((float)$charge->amount-(float)$charge->payments()->whereNull('voided_at')->sum('amount'),2);
                 abort_if(round((float)$d['amount'],2)>$remaining,422,'The amount exceeds this period’s outstanding fee.');
-                $d['charge_id']=$charge->id; $m->payments()->create($d+['recorded_by'=>$r->user()->id]);$this->audit($r,$m,'Offline payment recorded',$d);
+                abort_if(\App\Models\MembershipCollection::where('charge_id',$charge->id)->where('status','open')->exists(),409,'An online link is open for this period. Close the link before collecting offline.');
+                $d['charge_id']=$charge->id;
+                $receipt=$m->payments()->create($d+['recorded_by'=>$r->user()->id]);
+                app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt);
+                $this->audit($r,$m,'Offline payment recorded',$d);
             }
-            return sendSuccess('Offline payment recorded. No money was charged.');
+            return sendSuccess('Offline payment recorded.');
         });
     }
     public function voidPayment(Request $r, int $id, int $payment) {
         $d=$r->validate(['reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$payment,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);$p=$m->payments()->findOrFail($payment);
-            if (!$p->voided_at) { $p->update(['voided_at'=>now(),'void_reason'=>$d['reason']]);$this->audit($r,$m,'Offline payment voided',['payment_id'=>$payment,'reason'=>$d['reason']]); }
+            abort_if($p->method==='stripe',422,'Online payments cannot be voided as offline receipts.');
+            if (!$p->voided_at) { app(\App\Services\MembershipOfflineFees::class)->void($m,$p); $p->update(['voided_at'=>now(),'void_reason'=>$d['reason']]);$this->audit($r,$m,'Offline payment voided',['payment_id'=>$payment,'reason'=>$d['reason']]); }
             return sendSuccess('Record voided. This does not refund any money.');
         });
     }

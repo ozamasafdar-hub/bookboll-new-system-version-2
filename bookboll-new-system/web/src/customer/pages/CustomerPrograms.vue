@@ -57,7 +57,7 @@ const faqs = computed(() => {
   const city = selectedCity.value?.name
   return [
     { q: 'How do I join an academy or membership?', a: 'Choose a listing and call the academy using its contact number. The provider will explain availability, enrolment and payment.' },
-    { q: 'Does Bookboll collect my membership payment?', a: 'No. You arrange and pay for your academy membership directly with the provider. Bookboll helps you discover the listing.' },
+    { q: 'Does Bookboll collect my membership payment?', a: 'You can pay online for a priced membership or arrange payment directly with the provider.' },
     { q: 'Can I try a class first?', a: 'Ask the academy about trial sessions, schedules and prices. Each provider sets its own offers and policies.' },
     { q: 'Who handles changes, cancellations and attendance?', a: 'Contact the academy directly. It manages your membership, attendance and any changes or refunds.' },
     { q: `How do I find programmes${city ? ' in ' + city : ''} near me?`, a: 'Choose your city, then filter by sport, category and audience. Check the location and call the academy for details.' },

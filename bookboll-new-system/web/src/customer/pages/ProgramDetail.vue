@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { loadProgram } from '../data.js'
+import { isCustomer } from '../../lib/customerSession.js'
+import { loadProgram, purchaseMembership } from '../data.js'
 import { trackStorefrontEvent } from '../../lib/storefrontEvents.js'
 import { useSeo } from '../../lib/seo.js'
 import { Phone, MapPin, Clock, ArrowLeft, Store } from 'lucide-vue-next'
@@ -12,8 +13,28 @@ const phone = computed(() => program.value?.contact_phone || data.value?.locatio
 const phoneHref = computed(() => 'tel:' + phone.value.replace(/[^+0-9]/g, ''))
 const details = computed(() => program.value?.listing_details || {})
 const formatLabel = computed(() => ({ongoing:'Ongoing membership',course:'Course / term',pack:'Class or lesson pack',camp:'Camp / seasonal programme',drop_in:'Drop-in session'}[details.value.type] || 'Membership'))
-const interval = computed(() => ({ monthly:'month', weekly:'week', yearly:'year', session:'session', term:'term', package:'package', day:'day' }[program.value?.billing_interval] || 'month'))
-async function load() { loading.value = true; error.value = ''; photo.value = 0; try { data.value = await loadProgram(route.params.id); if (data.value?.program) trackStorefrontEvent('ViewContent', { kind: 'membership' }) } catch(e) { error.value = 'This listing could not be loaded. Please try again.' } finally { loading.value = false } }
+const planId=ref(null)
+const plan=computed(()=>data.value?.plans?.find(p=>p.id===planId.value))
+const price=computed(()=>Number(plan.value?.amount ?? program.value?.monthly_price ?? 0))
+watch(planId,()=>{ attempt=crypto.randomUUID(); paymentError.value='' })
+const interval = computed(() => ({ monthly:'month', weekly:'week', yearly:'year', session:'session', term:'term', package:'package', day:'day' }[plan.value?.interval ?? program.value?.billing_interval] || 'membership'))
+const buying = ref(false), paymentError = ref('')
+let attempt = crypto.randomUUID()
+async function buy() {
+  if (buying.value) return
+  buying.value = true
+  paymentError.value = ''
+  try {
+    const result = await purchaseMembership(program.value.id, attempt, planId.value)
+    if (!result.success) {
+      if ([409,422,503].includes(result.status)) attempt = crypto.randomUUID()
+      throw Error(result.message || 'Could not start checkout.')
+    }
+    window.location.assign(result.data.url)
+  } catch (e) { paymentError.value = e.message }
+  finally { buying.value = false }
+}
+async function load() { paymentError.value=''; attempt=crypto.randomUUID(); loading.value = true; error.value = ''; photo.value = 0; try { data.value = await loadProgram(route.params.id); planId.value=Number(data.value?.program?.monthly_price)>0?null:(data.value?.plans?.[0]?.id??null); if (data.value?.program) trackStorefrontEvent('ViewContent', { kind: 'membership' }) } catch(e) { error.value = 'This listing could not be loaded. Please try again.' } finally { loading.value = false } }
 onMounted(load); watch(() => route.params.id, load)
 useSeo(() => ({ title: program.value?.name || 'Membership listing', description: program.value?.description?.slice(0,160) || 'Discover an academy and contact the provider directly.', path: `/programs/${route.params.id}` }))
 </script>
@@ -25,7 +46,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
     <template v-else>
       <div class="academy-gallery"><img v-if="photos.length" :src="photos[photo]" :alt="program.name"/><div v-else class="academy-fallback"><Store :size="60"/></div><div v-if="photos.length>1" class="academy-thumbs"><button v-for="(src,i) in photos" :key="i" :aria-label="`View photo ${i+1}`" :aria-pressed="photo===i" @click="photo=i"><img :src="src" alt=""/></button></div></div>
       <div class="academy-layout"><article><p class="academy-kicker">{{ program.sport_category || 'MEMBERSHIP & ACADEMY' }}</p><h1>{{ program.name }}</h1><p v-if="data.location" class="academy-location"><MapPin :size="17"/> {{ data.location.name }}</p><section><h2>About this programme</h2><p class="academy-description">{{ program.description || 'Contact the academy to learn about this programme, availability and enrolment.' }}</p></section><section v-if="program.schedule_description"><h2><Clock :size="18"/> Schedule</h2><p class="academy-description">{{ program.schedule_description }}</p></section><section><h2>Membership at a glance</h2><dl class="academy-facts"><div><dt>Format</dt><dd>{{ formatLabel }}</dd></div><div v-if="details.duration"><dt>Duration</dt><dd>{{ details.duration }}</dd></div><div v-if="details.age_group"><dt>Age group</dt><dd>{{ details.age_group }}</dd></div><div v-if="details.level"><dt>Level</dt><dd>{{ details.level }}</dd></div><div v-if="program.coach_name"><dt>Coach / instructor</dt><dd>{{ program.coach_name }}</dd></div><div v-if="['women','men'].includes(program.gender_policy)"><dt>Who can join</dt><dd>{{ program.gender_policy==='women'?'Women only':'Men only' }}</dd></div></dl></section><section v-for="(title,key) in {inclusions:'What is included',access:'Access and availability',requirements:'What you need',enrolment:'How to join',cancellation_policy:'Provider cancellation and pause policy'}" :key="key" v-show="details[key]"><h2>{{ title }}</h2><p class="academy-description">{{ details[key] }}</p></section><section v-if="data.location?.address"><h2>Location</h2><p>{{ data.location.address }}</p></section></article>
-      <aside><span class="academy-kicker">CONTACT THE PROVIDER</span><h2>Interested in joining?</h2><p>Ask the provider about availability, enrolment and payment.</p><div class="academy-price"><template v-if="Number(program.monthly_price)>0"><strong>{{ program.currency }} {{ Number(program.monthly_price).toLocaleString() }}</strong><span> / {{ interval }}</span><small>Advertised academy price. Confirm details with the provider.</small></template><strong v-else>Contact for pricing</strong></div><p v-if="details.pricing_note" class="academy-description">{{ details.pricing_note }}</p><a v-if="phone" :href="phoneHref" class="academy-call" @click="trackStorefrontEvent('Contact', { kind: 'membership', method: 'phone' })"><Phone :size="18"/> Call the provider</a><p class="academy-number">{{ phone }}</p><div class="academy-direct">Enrolment, academy payments and attendance are arranged directly with the provider.</div></aside></div>
+      <aside><span class="academy-kicker">MEMBERSHIP</span><h2>Join this programme</h2><label v-if="data.plans?.length">Choose a plan <select v-model="planId"><option v-if="Number(program.monthly_price)>0" :value="null">Standard</option><option v-for="p in data.plans" :key="p.id" :value="p.id">{{p.name}}</option></select></label><div class="academy-price"><template v-if="price>0"><strong>{{ plan?.currency || program.currency }} {{ price.toLocaleString() }}</strong><span> / {{ interval }}</span><small>Pay for one {{ interval }} at a time.</small></template><strong v-else>Contact for pricing</strong></div><p v-if="details.pricing_note" class="academy-description">{{ details.pricing_note }}</p><template v-if="price>0"><button v-if="isCustomer" class="academy-call" :disabled="buying" @click="buy">{{ buying ? 'Opening checkout…' : 'Pay online' }}</button><router-link v-else class="academy-call" to="/account">Sign in to pay online</router-link><p v-if="paymentError" role="alert">{{ paymentError }}</p></template><a v-if="phone" :href="phoneHref" class="academy-call" @click="trackStorefrontEvent('Contact', { kind: 'membership', method: 'phone' })"><Phone :size="18"/> Call the provider</a><p class="academy-number">{{ phone }}</p></aside></div>
     </template>
   </main>
 </template>

@@ -14,7 +14,7 @@ class BookbollEarnings
 
     public function query(): \Illuminate\Database\Eloquent\Builder
     {
-        return Payment::where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)
+        return Payment::where(fn($q)=>$q->where('financial_context->processing_fee_policy', StripeProcessingFees::POLICY)->orWhere('source_type','membership'))
             ->where('method', 'online')->whereNotNull('charge_id')
             ->whereIn('status', ['paid', 'refunded'])
             ->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])
@@ -43,11 +43,15 @@ class BookbollEarnings
                 $earnings += $adjustment;
             }
         }
+        if ($confirmed && $p->source_type==='membership' && $p->processor_adjustment) {
+            $adjustment=-(int)round(($owned?$gross:$commission)*$p->processor_adjustment['loss_minor']/max(1,Money::toMinor($p->amount,$p->currency)));
+            $earnings=($owned?$gross:$commission)-$expense+$adjustment;
+        }
         return [
             'id'=>$p->id, 'payment_id'=>$p->id, 'payment_ref'=>$p->payment_id, 'booking_id'=>$p->booking_id,
-            'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->booking?->listing?->name,
+            'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->financial_context['membership_title'] ?? $p->booking?->listing?->name,
             'venue_name'=>$p->booking?->venue?->name, 'created_at'=>$p->paid_at ?? $p->created_at,
-            'description'=>$owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission'),
+            'description'=>$p->source_type==='membership' ? ($owned?'Membership income':'Membership commission') : ($owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission')),
             'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
             'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,

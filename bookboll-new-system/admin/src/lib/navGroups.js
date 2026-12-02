@@ -45,7 +45,7 @@ export const NAV_GROUPS = [
     ],
     items: [
     { path: '/customers', label: 'All customers', icon: Users, desc: 'Profiles, history & contact details' },
-    { path: '/subscriptions', label: 'Membership management', icon: UsersRound, desc: 'Offline enrolments, attendance & member records' },
+    { path: '/subscriptions', label: 'Membership management', icon: UsersRound, desc: 'Member enrolments, payments & attendance' },
   ]},
   { key: 'money', label: 'Payments', icon: Wallet,
     blurb: 'Booking payments, business earnings and bank payouts.',

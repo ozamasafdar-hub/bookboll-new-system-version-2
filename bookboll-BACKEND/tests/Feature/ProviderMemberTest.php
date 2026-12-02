@@ -6,7 +6,7 @@ use Spatie\Permission\Models\Role;
 uses(RefreshDatabase::class);
 beforeEach(function(){
     foreach(['super_admin','provider_admin','provider_viewer','staff'] as $r) Role::findOrCreate($r,'web');
-    $this->owner=User::factory()->create();$this->owner->assignRole('provider_admin');
+    $this->owner=User::factory()->create(['status'=>'active']);$this->owner->assignRole('provider_admin');
     $this->business=Business::create(['name'=>'Manual QA','username'=>'manual-qa','owner_id'=>$this->owner->id,'plan'=>'free']);
     $this->venue=Venue::create(['name'=>'Manual QA venue','business_id'=>$this->business->id,'owner_user_id'=>$this->owner->id,'status'=>'active','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
     $this->program=ClassProgram::create(['name'=>'Gym access','venue_id'=>$this->venue->id,'mapped_owner_user_id'=>$this->owner->id,'owner_user_id'=>(string)$this->owner->id,'status'=>'inactive','is_draft'=>true,'currency'=>'QAR']);
@@ -23,7 +23,7 @@ it('allows a free provider without a gateway or customer account to add and mana
     $this->getJson('/api/admin/provider-members/'.$id)->assertOk()->assertJsonPath('data.member.guardian_name','QA Parent')->assertJsonCount(2,'data.activity');
 });
 it('enforces tenant boundaries on every manual operation and refuses another business programme',function(){
-    $m=manualMember($this);$other=User::factory()->create();$other->assignRole('provider_admin');Business::create(['owner_id'=>$other->id,'name'=>'Other','username'=>'other-manual']);$this->actingAs($other);
+    $m=manualMember($this);$other=User::factory()->create(['status'=>'active']);$other->assignRole('provider_admin');Business::create(['owner_id'=>$other->id,'name'=>'Other','username'=>'other-manual']);$this->actingAs($other);
     $this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',0)->assertJsonCount(0,'data.programs');
     $this->getJson('/api/admin/provider-members/'.$m->id)->assertNotFound();
     $this->postJson('/api/admin/provider-members',$this->data)->assertNotFound();
@@ -74,7 +74,7 @@ it('rejects date inversions currency changes after receipts and programme moves'
     $this->putJson($url,array_merge($this->data,['program_id'=>$another->id]))->assertUnprocessable();
 });
 it('saves different membership formats and exposes only approved public listing information',function(){
-    $admin=User::factory()->create();$admin->assignRole('super_admin');$this->actingAs($admin);
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);
     $d=['name'=>'Ten badminton lessons','location_id'=>$this->venue->id,'contact_phone'=>'+97400000000','category'=>'coaching','billing_interval'=>'package','listing_details'=>['type'=>'pack','inclusions'=>'Ten lessons with a coach','age_group'=>'Adults','level'=>'Beginner','duration'=>'10 sessions','cancellation_policy'=>'Contact the provider'],'show_on_marketplace'=>false,'show_on_provider_site'=>false];
     $r=$this->postJson('/api/admin/subscriptions/programs',$d)->assertOk()->assertJsonPath('data.program.listing_details.type','pack');
     $p=ClassProgram::find($r->json('data.program.id'));
@@ -83,12 +83,12 @@ it('saves different membership formats and exposes only approved public listing 
     $this->getJson('/api/marketplace/programs/'.$p->uuid)->assertOk()->assertJsonPath('data.program.listing_details.duration','10 sessions');
 });
 it('lets scoped provider staff manage members and limits viewers to reads',function(){
-    $staff=User::factory()->create();$staff->assignRole('staff');
+    $staff=User::factory()->create(['status'=>'active']);$staff->assignRole('staff');
     \App\Models\BusinessMembership::create(['business_id'=>$this->business->id,'user_id'=>$staff->id,'role'=>'staff','scope'=>'all','status'=>'active','version'=>1]);
     $this->actingAs($staff->fresh());
     $this->postJson('/api/admin/provider-members',$this->data)->assertOk();
     $this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',1);
-    $viewer=User::factory()->create();$viewer->assignRole('provider_viewer');
+    $viewer=User::factory()->create(['status'=>'active']);$viewer->assignRole('provider_viewer');
     \App\Models\BusinessMembership::create(['business_id'=>$this->business->id,'user_id'=>$viewer->id,'role'=>'provider_viewer','scope'=>'all','status'=>'active','version'=>1]);
     $this->actingAs($viewer->fresh());$this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',1);
     $this->postJson('/api/admin/provider-members',$this->data)->assertForbidden();
@@ -98,7 +98,7 @@ it('stages membership information changes and publishes them only on approval',f
     $d=['name'=>$this->program->name,'location_id'=>$this->venue->id,'contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Twelve lessons']];
     $this->putJson('/api/admin/subscriptions/programs/'.$this->program->id,$d)->assertOk()->assertJsonPath('data.stage_mode','content');
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Ten lessons');
-    $admin=User::factory()->create();$admin->assignRole('super_admin');$this->actingAs($admin);
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);
     $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve',[])->assertOk();
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Twelve lessons');
 });

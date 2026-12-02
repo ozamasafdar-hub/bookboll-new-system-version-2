@@ -1,0 +1,207 @@
+<?php
+
+use App\Models\Business;
+use App\Models\BusinessWalletDebt;
+use App\Models\BusinessWalletEntry;
+use App\Models\ClassProgram;
+use App\Models\MembershipCollection;
+use App\Models\Payment;
+use App\Models\ProviderMember;
+use App\Models\ProviderMemberPayment;
+use App\Models\ProviderMemberPlan;
+use App\Models\User;
+use App\Models\Venue;
+use App\Services\BookbollEarnings;
+use App\Services\MembershipCheckoutGateway;
+use App\Services\MembershipCollections;
+use App\Services\ProviderMemberLedger;
+use App\Services\StripeService;
+use App\Support\PaymentReportRules;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+use Stripe\ApiRequestor;
+use Stripe\Event;
+use Stripe\HttpClient\ClientInterface;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    Http::preventStrayRequests();
+    foreach (['provider_admin', 'customer'] as $role) {
+        Role::findOrCreate($role, 'web');
+    }
+    $this->owner = User::factory()->create(['status' => 'active']);
+    $this->owner->assignRole('provider_admin');
+    $this->buyer = User::factory()->create(['status' => 'active']);
+    $this->buyer->assignRole('customer');
+    $this->business = Business::create(['owner_id' => $this->owner->id, 'name' => 'Member club', 'username' => 'member-club', 'status' => 'active']);
+    $venue = Venue::create(['business_id' => $this->business->id, 'owner_user_id' => $this->owner->id, 'name' => 'Court', 'status' => 'active']);
+    $this->program = ClassProgram::create(['name' => 'Junior club', 'venue_id' => $venue->id, 'owner_user_id' => (string) $this->owner->id,
+        'mapped_owner_user_id' => $this->owner->id, 'status' => 'active', 'currency' => 'QAR', 'monthly_price' => 100, 'is_draft' => false,
+        'approval_status' => 'approved', 'show_on_marketplace' => true, 'show_on_provider_site' => true, 'contact_phone' => '+97440000000', 'billing_interval' => 'monthly']);
+    $this->gateway = Mockery::mock(MembershipCheckoutGateway::class);
+    app()->instance(MembershipCheckoutGateway::class, $this->gateway);
+    $this->publicPath = '/api/marketplace/programs/'.$this->program->uuid.'/purchase';
+});
+
+function membershipSession($order, $settled = true, $paid = true): array
+{
+    return ['id' => $order->session_id, 'metadata' => ['source' => 'member_dues', 'reference' => $order->reference], 'status' => $paid ? 'complete' : 'open',
+        'currency' => 'qar', 'amount_total' => $order->amount_minor, 'payment_status' => $paid ? 'paid' : 'unpaid', 'payment_intent' => ['id' => 'pi_test_member', 'status' => 'succeeded',
+            'latest_charge' => ['id' => 'ch_test_member', 'created' => now()->timestamp, 'currency' => 'qar', 'amount_captured' => $order->amount_minor, 'paid' => true, 'captured' => true,
+                'balance_transaction' => $settled ? ['id' => 'txn_test_member', 'currency' => 'aud', 'amount' => 4200, 'fee' => 213, 'net' => 3987] : null]]];
+}
+
+function membershipOpen($t)
+{
+    $t->gateway->shouldReceive('create')->once()->andReturn(['id' => 'cs_test_member', 'url' => 'https://checkout.stripe.com/test-member']);
+}
+
+function membershipMember($t)
+{
+    $member = ProviderMember::create(['program_id' => $t->program->id, 'name' => 'Cash member', 'currency' => 'QAR', 'starts_on' => now()->toDateString(),
+        'agreed_fee' => 100, 'billing_interval' => 'monthly', 'status' => 'active', 'created_by' => $t->owner->id]);
+
+    return app(ProviderMemberLedger::class)->sync($member);
+}
+
+it('settles each storefront payment once with a ten percent fee and the actual Stripe charge', function ($channel, $interval) {
+    $this->program->update(['billing_interval' => $interval]);
+    membershipOpen($this);
+    $data = ['request_id' => (string) Str::uuid(), 'amount' => 1, 'fee_rate' => 0];
+    if ($channel === 'provider_site') {
+        $data['brand_owner'] = (string) $this->owner->id;
+    }
+    $this->actingAs($this->buyer)->postJson($this->publicPath, $data)->assertOk()->assertJsonPath('data.url', 'https://checkout.stripe.com/test-member');
+    $order = MembershipCollection::sole();
+    expect($order->amount_minor)->toBe(10000)->and($order->channel)->toBe($channel);
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order, false), membershipSession($order), membershipSession($order));
+    $service = app(MembershipCollections::class);
+    expect($service->refresh($order))->toBe('settling')->and(BusinessWalletEntry::count())->toBe(0);
+    expect($service->refresh($order))->toBe('paid');
+    $event = Event::constructFrom(['type' => 'checkout.session.completed', 'data' => ['object' => ['id' => $order->session_id,
+        'object' => 'checkout.session', 'metadata' => ['source' => 'member_dues', 'reference' => $order->reference]]]]);
+    app(StripeService::class)->handleWebhookEvent($event);
+    expect(ProviderMemberPayment::count())->toBe(1)->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(1000)
+        ->and(ProviderMember::sole()->billing_interval)->toBe(in_array($interval, ['session', 'term', 'package', 'day']) ? 'once' : $interval)
+        ->and(BusinessWalletEntry::where('type', 'platform_fee')->value('amount_minor'))->toEqual(-420)
+        ->and(BusinessWalletEntry::where('type', 'processing_fee')->value('amount_minor'))->toEqual(-213)
+        ->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567)->and(BusinessWalletEntry::count())->toBe(3);
+    $payment = Payment::with('ownedAllocations')->sole()->toArray();
+    $report = collect(PaymentReportRules::rows([$payment]))->keyBy('category');
+    expect($report->get('provider_membership_fee')['amount'])->toEqual(10)
+        ->and($report->get('provider_online')['amount'])->toEqual(90)
+        ->and($report->get('provider_online')['processing_cost']['amount_minor'])->toBe(507);
+})->with(['marketplace', 'provider_site'])->with(['weekly', 'monthly', 'yearly', 'session', 'term', 'package', 'day']);
+
+it('records four percent only once per actual offline collection and reverses a void', function () {
+    $member = membershipMember($this);
+    $path = '/api/admin/provider-members/'.$member->id.'/payments';
+    $this->assertDatabaseCount('business_wallet_debts', 0);
+    $body = ['request_id' => (string) Str::uuid(), 'charge_id' => $member->charges()->sole()->id, 'amount' => 25, 'method' => 'cash', 'paid_on' => now()->toDateString()];
+    $this->actingAs($this->owner)->postJson($path, $body)->assertOk();
+    $this->postJson($path, $body)->assertOk();
+    expect(BusinessWalletDebt::sole()->amount_minor)->toEqual(100);
+    $this->postJson($path.'/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Duplicate receipt'])->assertOk();
+    expect(BusinessWalletDebt::whereNull('voided_at')->count())->toBe(0);
+});
+
+it('shares one online checkout per period and prevents duplicate cash collection', function () {
+    $member = membershipMember($this);
+    $charge = $member->charges()->sole();
+    $path = '/api/admin/provider-members/'.$member->id;
+    membershipOpen($this);
+    $this->actingAs($this->owner)->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
+    $order = MembershipCollection::sole();
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order, false, false), membershipSession($order));
+    $this->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
+    $this->postJson($path.'/payments', ['charge_id' => $charge->id, 'request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertConflict();
+    $this->get('/api/membership-receipts/'.$order->reference)->assertOk()->assertSee('Payment received');
+    expect(ProviderMember::count())->toBe(1)->and(ProviderMemberPayment::sole()->method)->toBe('stripe');
+    $this->postJson($path.'/payments/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Void'])->assertUnprocessable();
+});
+
+it('collects an existing recurring member’s next period at the plan price and converts a partial offline fee', function () {
+    $plan = ProviderMemberPlan::create(['program_id' => $this->program->id, 'name' => 'Weekly training', 'amount' => 80,
+        'currency' => 'QAR', 'interval' => 'weekly', 'public_sale' => false, 'active' => true, 'created_by' => $this->owner->id]);
+    $m = membershipMember($this);
+    $offline = ['request_id' => (string) Str::uuid(), 'charge_id' => $m->charges()->sole()->id, 'amount' => 25, 'method' => 'cash', 'paid_on' => now()->toDateString()];
+    $path = '/api/admin/provider-members/'.$m->id.'/payments';
+    $this->actingAs($this->owner)->postJson($path, $offline)->assertOk();
+    $this->travel(5)->seconds();
+    $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order) => ['id' => 'cs_test_'.$order->id, 'url' => 'https://checkout.stripe.com/example']);
+    $this->actingAs($this->buyer);
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'plan_id' => $plan->id])->assertNotFound();
+    $plan->update(['public_sale' => true]);
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'plan_id' => $plan->id])->assertOk();
+    $first = MembershipCollection::sole();
+    expect($first->amount_minor)->toBe(8000);
+    $this->gateway->shouldReceive('retrieve')->once()->andReturn(membershipSession($first));
+    app(MembershipCollections::class)->refresh($first);
+    $first->refresh();
+    $debt = BusinessWalletDebt::sole()->fresh();
+    expect($debt->wallet_entry_id)->not->toBeNull()->and($debt->conversion['amount_minor'])->toEqual(53);
+    expect(app(BookbollEarnings::class)->rows()->first()['amount_minor'])->toBe(420);
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'plan_id' => $plan->id])->assertConflict();
+    $this->travel(7)->days();
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'plan_id' => $plan->id])->assertOk();
+    $next = MembershipCollection::latest('id')->first();
+    expect($next->member_id)->toBe($first->member_id)->and($next->charge_id)->not->toBe($first->charge_id)->and($next->amount_minor)->toBe(8000);
+    $this->actingAs($this->owner)->postJson($path.'/'.ProviderMemberPayment::where('method', 'cash')->sole()->id.'/void', ['reason' => 'Duplicate receipt'])->assertOk();
+    expect((int) BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toBe(0);
+});
+
+it('closes an unused Stripe link before accepting an offline payment', function () {
+    $member = membershipMember($this);
+    $charge = $member->charges()->sole();
+    $data = ['charge_id' => $charge->id];
+    $path = '/api/admin/provider-members/'.$member->id;
+    membershipOpen($this);
+    $this->actingAs($this->owner)->postJson($path.'/online-link', $data)->assertOk();
+    $order = MembershipCollection::sole();
+    $open = membershipSession($order, false, false);
+    $this->gateway->shouldReceive('retrieve')->twice()->andReturn($open, array_merge($open, ['status' => 'expired']));
+    $this->gateway->shouldReceive('expire')->once()->with($order->session_id);
+    $this->postJson($path.'/close-link', $data)->assertOk();
+    $this->postJson($path.'/payments', $data + ['request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertOk();
+    expect(BusinessWalletDebt::sole()->amount_minor)->toBe(400)->and(BusinessWalletEntry::count())->toBe(0);
+});
+
+it('sends the agreed amount and repeat-safe membership reference through the installed Stripe SDK', function () {
+    config(['preview.enabled' => false, 'preview.workspace' => false, 'services.stripe.secret' => 'sk_test_fixture']);
+    $reference = (string) Str::uuid();
+    $order = new MembershipCollection(['reference' => $reference, 'currency' => 'QAR', 'amount_minor' => 8000, 'title' => 'Weekly training']);
+    $previous = ApiRequestor::httpClient();
+    $transport = Mockery::mock(ClientInterface::class);
+    $transport->shouldReceive('request')->once()->andReturnUsing(function ($method, $url, $headers, $params) use ($reference) {
+        expect($method)->toBe('post')->and($url)->toEndWith('/v1/checkout/sessions')
+            ->and($params['mode'])->toBe('payment')->and($params['line_items'][0]['price_data']['unit_amount'])->toEqual(8000)
+            ->and($params['line_items'][0]['price_data']['currency'])->toBe('qar')
+            ->and($params['metadata'])->toBe($params['payment_intent_data']['metadata'])
+            ->and($params['metadata']['reference'])->toBe($reference)
+            ->and($params['success_url'])->toEndWith('/api/membership-receipts/'.$reference)
+            ->and($headers)->toContain('Idempotency-Key: membership:'.$reference);
+
+        return [json_encode(['object' => 'checkout.session', 'id' => 'cs_test_contract', 'url' => 'https://checkout.stripe.com/test']), 200, []];
+    });
+    ApiRequestor::setHttpClient($transport);
+    try {
+        expect((new MembershipCheckoutGateway)->create($order)['id'])->toBe('cs_test_contract');
+    } finally {
+        ApiRequestor::setHttpClient($previous);
+    }
+});
+
+it('rejects hidden listings, unrelated storefronts and another provider’s member', function () {
+    $member = membershipMember($this);
+    $this->program->update(['show_on_marketplace' => false]);
+    $body = ['request_id' => (string) Str::uuid()];
+    $this->actingAs($this->buyer)->postJson($this->publicPath, $body)->assertNotFound();
+    $this->postJson($this->publicPath, $body + ['brand_owner' => '0000000'])->assertNotFound();
+    $other = User::factory()->create(['status' => 'active']);
+    $other->assignRole('provider_admin');
+    $this->actingAs($other)->postJson('/api/admin/provider-members/'.$member->id.'/online-link', ['charge_id' => $member->charges()->sole()->id])->assertNotFound();
+    expect(MembershipCollection::count())->toBe(0);
+});

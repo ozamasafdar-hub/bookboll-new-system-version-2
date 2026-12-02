@@ -47,6 +47,7 @@ export async function apiLoadProgram(id, brandOwner = null) {
   if (!res.success || !res.data?.program) return null
   return {
     program: res.data.program,
+    plans: res.data.plans || [],
     image: res.data.image || '',
     photos: res.data.photos || [],
     location: res.data.location || null,

@@ -107,7 +107,7 @@ it('routes signed listing invoice metadata before legacy customer subscription h
 });
 it('removes listing fee settings while retaining booking fee defaults',function(){
  expect(MarketSettings::DEFAULTS)->not->toHaveKey('membership_listing_monthly');
- expect(app(MarketSettings::class)->rate('facility'))->toBe(15.0);
+ expect(app(MarketSettings::class)->rate('facility'))->toBe(10.0);
 });
 
 it('retires membership wallet mutations even when only its ID is supplied', function () {

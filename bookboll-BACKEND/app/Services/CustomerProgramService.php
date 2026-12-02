@@ -170,6 +170,7 @@ class CustomerProgramService
             'photos'           => $this->allPhotos($program),
             'location'         => $location,
             'openingHours'     => $openingHours,
+            'plans'            => \App\Models\ProviderMemberPlan::where('program_id',$program->id)->where('active',true)->where('public_sale',true)->where('amount','>',0)->orderBy('name')->get(['id','name','amount','interval','currency']),
             'memberCount'      => $memberCount,
             'isMember'         => $isMember,
             'mySubscriptionId' => $mySubscriptionId,

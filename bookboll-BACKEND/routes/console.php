@@ -41,6 +41,16 @@ Artisan::command('business-wallets:month-end', function () {
     });
 })->purpose('Create month-end requests from matured business earnings; never transfers money');
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
+Artisan::command('memberships:sync-payments', function () {
+    \App\Models\MembershipCollection::whereIn('status',['open','settling'])->whereNotNull('session_id')
+        ->chunkById(100,function ($orders) {
+            foreach ($orders as $order) {
+                try { app(\App\Services\MembershipCollections::class)->refresh($order); }
+                catch (\Throwable $e) { report($e); }
+            }
+        });
+});
+Schedule::command('memberships:sync-payments')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('business-wallets:sync-wise')->everyFiveMinutes()->withoutOverlapping();
 
 Schedule::command('backup:run --only-db')->daily()->at('01:30');

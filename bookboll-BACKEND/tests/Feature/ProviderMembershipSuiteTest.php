@@ -7,7 +7,7 @@ use Spatie\Permission\Models\Role;
 uses(RefreshDatabase::class);
 beforeEach(function(){
     foreach(['super_admin','provider_admin','provider_viewer'] as $r)Role::findOrCreate($r,'web');
-    $this->owner=User::factory()->create();$this->owner->assignRole('provider_admin');
+    $this->owner=User::factory()->create(['status'=>'active']);$this->owner->assignRole('provider_admin');
     $this->business=Business::create(['name'=>'Suite QA','username'=>'suite-qa','owner_id'=>$this->owner->id,'plan'=>'free']);
     $this->venue=Venue::create(['name'=>'Suite venue','business_id'=>$this->business->id,'owner_user_id'=>$this->owner->id,'timezone_override'=>'Asia/Qatar','status'=>'active']);
     $this->program=ClassProgram::create(['name'=>'Suite academy','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'currency'=>'QAR','status'=>'active']);
@@ -73,7 +73,7 @@ it('limits class rosters to the selected plan and membership dates',function(){
     $this->getJson('/api/admin/membership-classes/'.$c->id.'/2026-01-31')->assertOk()->assertJsonCount(1,'data.members')->assertJsonPath('data.members.0.id',$expected->id);
 });
 it('enforces tenant and viewer scope for plans schedules rosters attendance and cancellations',function(){
-    $p=suitePlan($this);$c=suiteClass($this);$m=suiteMember($this);$foreign=User::factory()->create();$foreign->assignRole('provider_admin');Business::create(['name'=>'Foreign','username'=>'foreign-suite','owner_id'=>$foreign->id]);$this->actingAs($foreign);
+    $p=suitePlan($this);$c=suiteClass($this);$m=suiteMember($this);$foreign=User::factory()->create(['status'=>'active']);$foreign->assignRole('provider_admin');Business::create(['name'=>'Foreign','username'=>'foreign-suite','owner_id'=>$foreign->id]);$this->actingAs($foreign);
     $this->getJson('/api/admin/membership-suite')->assertOk()->assertJsonCount(0,'data.plans')->assertJsonCount(0,'data.classes');
     $url='/api/admin/membership-classes/'.$c->id.'/2026-01-31';$this->getJson($url)->assertNotFound();
     $this->postJson($url.'/state',['cancelled'=>true,'reason'=>'Bad actor'])->assertNotFound();$this->postJson($url.'/attendance',['member_id'=>$m->id,'status'=>'present'])->assertNotFound();
@@ -82,5 +82,5 @@ it('enforces tenant and viewer scope for plans schedules rosters attendance and 
     BusinessMembership::create(['business_id'=>$this->business->id,'user_id'=>$viewer->id,'role'=>'provider_viewer','scope'=>'all','status'=>'active','version'=>1]);$this->actingAs($viewer->fresh());
     $this->getJson('/api/admin/membership-suite')->assertOk()->assertJsonCount(1,'data.plans');
     foreach(['/api/admin/membership-plans','/api/admin/membership-classes',$url.'/state',$url.'/attendance'] as $endpoint)$this->postJson($endpoint,[])->assertForbidden();
-    $admin=User::factory()->create();$admin->assignRole('super_admin');$this->actingAs($admin);$this->getJson($url)->assertOk();
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);$this->getJson($url)->assertOk();
 });

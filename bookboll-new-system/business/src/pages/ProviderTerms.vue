@@ -119,12 +119,12 @@ const SECTIONS = [
         </section>
 
         <section id="memberships">
-          <h2>7. Membership contact listings</h2>
-          <ul><li>Membership listings advertise a gym, academy or programme and show the provider’s contact phone. Customers arrange enrolment, academy payments and attendance directly with the provider.</li>
+          <h2>7. Membership listings and payments</h2>
+          <ul><li>Membership listings advertise a gym, academy or programme and show the provider’s contact phone. Customers can pay online on either storefront or pay the provider directly.</li>
           <li>Membership listings are free on the Bookboll marketplace and on the provider’s website on both Free and Premium plans.</li>
           <li>Providers may use the free dashboard tools for member plans, fee periods, offline receipts, cancellations and class attendance.</li>
           <li>Marketplace visibility requires approval and a complete, active listing. Providers control where the listing appears.</li>
-          <li>Bookboll does not collect or automatically charge membership fees. Fee and attendance records are maintained by the provider; enrolment, services, payments, refunds and member arrangements remain the provider’s responsibility.</li></ul>
+          <li>For each online membership payment, the provider pays Bookboll 10% of the amount collected plus the actual payment gateway fee. This includes payments by QR code or shared link. Bookboll charges 4% of membership payments the provider records as collected offline. Adding an unpaid member is free.</li></ul>
         </section>
 
         <section id="premium">

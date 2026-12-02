@@ -109,7 +109,7 @@ const SECTIONS = [
         </ul>
       </section>
 
-      <section id="memberships"><h2>6. Academy and membership listings</h2><p>Bookboll displays academy information and a contact phone so you can contact the provider directly. Availability, enrolment, academy payments, renewals, cancellations and attendance are arranged with the provider. Bookboll does not enrol you or collect academy membership payments through these listings. Confirm the programme details and price directly before enrolling.</p></section>
+      <section id="memberships"><h2>6. Academy and membership listings</h2><p>Bookboll displays academy information and a contact phone so you can contact the provider directly. You can pay for a membership period through Stripe where online enrolment is offered. Providers can also share a payment link or QR code for a fee that is due, or collect payment directly. Contact the provider about attendance and cancellations.</p></section>
 
       <section id="offers">
         <h2>7. Promo codes &amp; loyalty points</h2>

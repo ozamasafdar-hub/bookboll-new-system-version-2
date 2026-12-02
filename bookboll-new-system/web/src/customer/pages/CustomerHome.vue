@@ -124,7 +124,7 @@ const faqs = computed(() => {
       a: 'No. When a venue asks for a deposit, it is part of the total listed price — you pay that portion online to secure the slot and settle the remaining balance at the venue. It is never charged on top of the price.' },
     { q: 'Does Bookboll add booking fees for customers?',
       a: 'No. You pay the venue\'s listed price — Bookboll doesn\'t add service or booking fees on top at checkout.' },
-    { q: 'How do I join an academy?', a: 'Open its membership listing and call the academy. Enrolment, trials, schedules and payment are arranged directly with the provider.' },
+    { q: 'How do I join an academy?', a: 'Open the membership listing to see its price, pay online or contact the academy about joining.' },
     { q: 'What are Bookboll Rewards points?',
       a: 'Visit My Rewards to see the program for your selected country, your confirmed points and the earning rules. Rates and ranks can differ by country. The rewards page also explains redemption availability; venue-booking redemption is not available yet.' },
     { q: 'Can I play even if I don\'t have a group?',

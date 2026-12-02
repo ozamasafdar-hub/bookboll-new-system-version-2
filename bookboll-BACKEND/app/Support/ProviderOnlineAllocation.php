@@ -34,7 +34,7 @@ final class ProviderOnlineAllocation
         if ($row['row_kind'] === 'receipt' || $row['category'] !== 'unclassified'
             || $row['operator'] !== 'provider' || $row['method'] !== 'online'
             || !in_array($row['payment_type'], ['full','booking'], true)
-            || !in_array($row['channel'], ['marketplace','site'], true)) return [$row];
+            || (!in_array($row['channel'], ['marketplace','site'], true) && ($row['source_type'] ?? '') !== 'membership')) return [$row];
         $allocations = $row['owned_allocations'] ?? [];
         if (!$allocations) return [$row];
         $buckets = array_column($allocations, 'bucket');
@@ -47,7 +47,7 @@ final class ProviderOnlineAllocation
             'id'=>$row['id'].':'.$a['bucket'], 'source_payment_id'=>$row['id'],
             'allocation_id'=>$a['id'] ?? null, 'receipt_amount'=>$row['amount'], 'source_receipt_ids'=>[$row['id']],
             'amount'=>Money::toMajor((int)$a['amount_minor'], $row['currency']),
-            'category'=>$a['bucket'] === 'platform' ? 'provider_booking_fee' : 'provider_online',
+            'category'=>$a['bucket'] === 'platform' ? (($row['source_type'] ?? '') === 'membership' ? 'provider_membership_fee' : 'provider_booking_fee') : 'provider_online',
             'recipient_kind'=>$a['bucket'] === 'platform' ? 'bookboll' : 'provider',
             'recipient_label'=>$a['bucket'] === 'platform' ? 'Bookboll platform' : ($row['financial_context']['business_name'] ?? 'External provider'),
             'fee_rate'=>$a['fee_rate'], 'allocation_basis'=>$a['basis'], 'review_reason'=>null,

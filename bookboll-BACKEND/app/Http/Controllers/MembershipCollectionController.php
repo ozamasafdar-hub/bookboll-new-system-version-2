@@ -1,0 +1,70 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ClassProgram;
+use App\Models\MembershipCollection;
+use App\Models\ProviderMember;
+use App\Services\MembershipCheckoutGateway;
+use App\Services\MembershipCollections;
+use App\Support\MembershipListingPolicy;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class MembershipCollectionController extends Controller
+{
+    public function __construct(private MembershipCollections $collections) {}
+
+    public function purchase(Request $request, string $uuid)
+    {
+        $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1']);
+        $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
+
+        return sendSuccess('Membership checkout ready', ['url' => $this->collections->purchase($program, $request->user(), $data['brand_owner'] ?? null, $data['request_id'], $data['plan_id'] ?? null)]);
+    }
+
+    private function member(Request $request, int $id): ProviderMember
+    {
+        return ProviderMember::whereIn('program_id', MembershipListingPolicy::scope(ClassProgram::query(), $request->user())->select('id'))->findOrFail($id);
+    }
+
+    public function link(Request $request, int $id)
+    {
+        $data = $request->validate(['charge_id' => 'required|integer']);
+        $member = $this->member($request, $id);
+        $order = DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id), 3);
+
+        return sendSuccess('Payment link ready', ['url' => $this->collections->link($order)]);
+    }
+
+    public function close(Request $request, int $id)
+    {
+        $data = $request->validate(['charge_id' => 'required|integer']);
+        $member = $this->member($request, $id);
+        $order = MembershipCollection::where('member_id', $member->id)->where('charge_id', $data['charge_id'])->where('status', 'open')->first();
+        if ($order) {
+            if (! $order->session_id) {
+                $this->collections->link($order);
+            }
+            if ($this->collections->refresh($order) === 'open') {
+                app(MembershipCheckoutGateway::class)->expire($order->session_id);
+                $this->collections->refresh($order);
+            }
+        }
+
+        return sendSuccess('Payment link closed.');
+    }
+
+    public function receipt(Request $request, string $reference)
+    {
+        $order = MembershipCollection::where('reference', $reference)->firstOrFail();
+        $status = $this->collections->refresh($order);
+        $message = match ($status) {
+            'paid','settling' => 'Payment received. Your membership register has been updated.',
+            'expired' => 'Payment link expired. Ask the provider for a new link.',
+            default => $request->boolean('cancelled') ? 'Checkout closed. You can return to the original payment link.' : 'Waiting for Stripe to confirm your payment.',
+        };
+
+        return response()->view('membership-receipt',compact('message'))->header('Cache-Control','no-store');
+    }
+}

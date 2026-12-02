@@ -19,7 +19,7 @@ class ProviderMembershipSuiteController extends Controller {
         ]);
     }
     public function savePlan(Request $r, ?int $id=null) {
-        $d=$r->validate(['program_id'=>'required|integer','name'=>'required|string|max:120','interval'=>'required|in:once,weekly,monthly,yearly','amount'=>'required|numeric|min:0|max:1000000','currency'=>'required|regex:/^[A-Z]{3}$/','description'=>'nullable|string|max:2000','active'=>'required|boolean']);
+        $d=$r->validate(['program_id'=>'required|integer','name'=>'required|string|max:120','interval'=>'required|in:once,weekly,monthly,yearly','amount'=>'required|numeric|min:0|max:1000000','currency'=>'required|regex:/^[A-Z]{3}$/','description'=>'nullable|string|max:2000','public_sale'=>'sometimes|boolean','active'=>'required|boolean']);
         $this->programs($r)->findOrFail($d['program_id']);
         $p=$id?$this->plans($r)->findOrFail($id):new ProviderMemberPlan(['created_by'=>$r->user()->id]);
         abort_if($id && $p->program_id!=$d['program_id'],422,'A plan cannot move to another membership listing.');
