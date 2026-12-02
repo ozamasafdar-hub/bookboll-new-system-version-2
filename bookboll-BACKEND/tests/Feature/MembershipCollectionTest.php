@@ -116,12 +116,16 @@ it('shares one online checkout per period and prevents duplicate cash collection
     $charge = $member->charges()->sole();
     $path = '/api/admin/provider-members/'.$member->id;
     membershipOpen($this);
-    $this->actingAs($this->owner)->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
+    $response = $this->actingAs($this->owner)->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
     $order = MembershipCollection::sole();
+    $scan = '/api/membership-pay/'.$order->reference;
+    $response->assertJsonPath('data.qr_url', rtrim(config('app.url'), '/').$scan);
+    $this->get($scan)->assertRedirect($order->url);
     $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order, false, false), membershipSession($order));
     $this->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
     $this->postJson($path.'/payments', ['charge_id' => $charge->id, 'request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertConflict();
     $this->get('/api/membership-receipts/'.$order->reference)->assertOk()->assertSee('Payment received');
+    $this->get($scan)->assertRedirect('/api/membership-receipts/'.$order->reference);
     expect(ProviderMember::count())->toBe(1)->and(ProviderMemberPayment::sole()->method)->toBe('stripe');
     $this->postJson($path.'/payments/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Void'])->assertUnprocessable();
 });

@@ -1021,6 +1021,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('programs/{uuid}/hours', [CustomerProgramController::class, 'hours'])->name('programs.hours');
 });
 Route::get('membership-receipts/{reference}',[\App\Http\Controllers\MembershipCollectionController::class,'receipt'])->whereUuid('reference')->middleware('throttle:30,1');
+Route::get('membership-pay/{reference}',[\App\Http\Controllers\MembershipCollectionController::class,'scan'])->whereUuid('reference')->middleware('throttle:30,1');
 Route::get('fetch-suggested-listings', [ListingController::class, 'fetchSuggestedListings'])->name('fetch-suggested-listings');
 Route::get('fetch-listing/{id}', [ListingController::class, 'fetchListing'])->name('fetch-listing');
 Route::get('fetch-time-slots', [ListingController::class, 'fetchTimeSlots'])->name('fetch-time-slots');

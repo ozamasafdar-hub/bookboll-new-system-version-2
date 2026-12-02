@@ -34,7 +34,22 @@ class MembershipCollectionController extends Controller
         $member = $this->member($request, $id);
         $order = DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id), 3);
 
-        return sendSuccess('Payment link ready', ['url' => $this->collections->link($order)]);
+        return sendSuccess('Payment link ready', [
+            'url' => $this->collections->link($order),
+            'qr_url' => rtrim(config('app.url'), '/').'/api/membership-pay/'.$order->reference,
+        ]);
+    }
+
+    public function scan(string $reference)
+    {
+        $order = MembershipCollection::where('reference', $reference)->firstOrFail();
+        if ($order->status !== 'open') {
+            return redirect('/api/membership-receipts/'.$reference)->header('Cache-Control', 'no-store');
+        }
+        abort_unless(parse_url($order->url ?? '', PHP_URL_SCHEME) === 'https'
+            && parse_url($order->url ?? '', PHP_URL_HOST) === 'checkout.stripe.com', 404);
+
+        return redirect()->away($order->url)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
     public function close(Request $request, int $id)
