@@ -41,6 +41,8 @@ const loading = ref(true)
 const saving = ref(false)
 const ownerSlug = ref('')
 const catalog = ref(null), catalogError = ref(''), catalogLoading = ref(false), catalogCurrency = ref('')
+const feedPreviewOpen = ref(false), feedDownloading = ref(false), feedDownloadError = ref('')
+const feedItems = computed(() => (catalog.value?.items || []).filter(item => !catalogCurrency.value || item.price.endsWith(` ${catalogCurrency.value}`)))
 let catalogRequest = 0, settingsRequest = 0
 const feedUrl = computed(() => {
   if (!isPlatformMode.value && !ownerSlug.value) return ''
@@ -64,6 +66,23 @@ async function checkCatalog() {
 async function copyFeed() {
   try { await navigator.clipboard.writeText(feedUrl.value); toast.success('Catalog feed link copied.') }
   catch { toast.error('Select the feed link below and copy it.') }
+}
+async function downloadFeed() {
+  if (feedDownloading.value || !feedUrl.value) return
+  feedDownloading.value = true; feedDownloadError.value = ''
+  const url = feedUrl.value
+  const filename = `bookboll-catalog-${isPlatformMode.value ? 'marketplace' : ownerSlug.value}${catalogCurrency.value ? '-'+catalogCurrency.value : ''}.csv`
+  try {
+    const response = await fetch(url, { headers: { Accept: 'text/csv' }, credentials: 'omit' })
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/csv')) throw Error('The catalog could not be downloaded. Please try again.')
+    const blob = await response.blob(), downloadUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = downloadUrl; link.download = filename
+    document.body.appendChild(link); link.click(); link.remove()
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
+    toast.success('Catalog CSV downloaded.')
+  } catch (error) { feedDownloadError.value = error.message || 'The catalog could not be downloaded. Please try again.' }
+  finally { feedDownloading.value = false }
 }
 const eventGuide = [
   ['PageView', 'A customer opens a page or navigates to another page.'],
@@ -248,11 +267,19 @@ async function save() {
       <div class="trk-section-head"><div><h2 id="catalog-title">Meta catalog</h2><p>Advertise your bookable listings with the same item IDs used by your pixel.</p></div><button class="btn btn-secondary" :disabled="catalogLoading" @click="checkCatalog">{{ catalogLoading ? 'Checking…' : 'Check listings' }}</button></div>
       <p v-if="catalogError" role="alert">{{ catalogError }}</p>
       <template v-if="catalog">
-        <p><b>{{ catalog.items.length }} ready listings</b><span v-if="catalog.omitted.length"> · {{ catalog.omitted.length }} need a price or photo</span></p>
+        <p><b>{{ feedItems.length }} ready listings{{ catalogCurrency ? ' · '+catalogCurrency : '' }}</b><span v-if="catalog.omitted.length"> · {{ catalog.omitted.length }} need a price or photo</span></p>
         <p class="trk-hint">{{ isPlatformMode ? 'Only listings visible on the marketplace are included.' : 'Only listings visible on your published business website are included.' }} Private listings, staff-only listings and suspended businesses are excluded. Membership information and community events are not catalog products.</p>
         <label class="trk-label" for="catalog-currency">Feed currency</label>
         <select id="catalog-currency" v-model="catalogCurrency" class="trk-input"><option value="">All listed currencies</option><option v-for="currency in catalog.currencies" :key="currency">{{ currency }}</option></select>
-        <div v-if="feedUrl" class="trk-feed"><input aria-label="Catalog feed URL" readonly :value="feedUrl" class="trk-input" @focus="$event.target.select()"/><button class="btn btn-secondary" @click="copyFeed">Copy link</button><a :href="feedUrl" class="btn btn-secondary" target="_blank" rel="noopener">Open feed</a></div>
+        <div v-if="feedUrl" class="trk-feed"><input aria-label="Catalog feed URL" readonly :value="feedUrl" class="trk-input" @focus="$event.target.select()"/><button class="btn btn-secondary" @click="copyFeed">Copy link</button><button class="btn btn-secondary" :aria-expanded="feedPreviewOpen" aria-controls="catalog-preview" @click="feedPreviewOpen=!feedPreviewOpen">{{feedPreviewOpen?'Hide preview':'Preview feed'}}</button><button class="btn btn-secondary" :disabled="feedDownloading" @click="downloadFeed">{{feedDownloading?'Downloading…':'Download CSV'}}</button></div>
+        <p v-if="feedDownloadError" role="alert">{{feedDownloadError}}</p>
+        <section v-if="feedPreviewOpen" id="catalog-preview" class="trk-preview" aria-label="Catalog feed preview">
+          <header><h3>Feed preview</h3><p>{{feedItems.length}} listings · {{catalogCurrency || 'All listed currencies'}}</p></header>
+          <div v-if="feedItems.length" class="trk-preview-table" tabindex="0" role="region" aria-label="Catalog listings">
+            <table><thead><tr><th>Listing</th><th>Item ID</th><th>Starting price</th><th>Availability</th></tr></thead><tbody><tr v-for="item in feedItems" :key="item.id"><td><a :href="item.link" target="_blank" rel="noopener noreferrer">{{item.title}} <ExternalLink :size="12" aria-hidden="true"/></a></td><td>{{item.id}}</td><td>{{item.price}}</td><td>{{item.availability}}</td></tr></tbody></table>
+          </div>
+          <p v-else>No public listings match this feed. Check the listing visibility, price and photos.</p>
+        </section>
         <ol class="trk-steps"><li>In Meta Commerce Manager, create or select your catalog and add this URL as a scheduled data feed.</li><li>Connect this website’s pixel as the catalog event source. Connecting a pixel here does not create a Meta catalog automatically.</li><li>Review Meta’s import results and event match rate. Catalog prices are advertised starting prices; Purchase values are actual online payments.</li></ol>
         <details v-if="catalog.omitted.length"><summary>Listings to fix ({{ catalog.omitted.length }})</summary><ul><li v-for="item in catalog.omitted" :key="item.id"><b>{{ item.name || `Listing ${item.id}` }}</b> — {{ item.reason }}</li></ul></details>
       </template>
@@ -269,6 +296,7 @@ async function save() {
 </template>
 
 <style scoped>
+.trk-preview{border:1px solid var(--border);border-radius:10px;overflow:hidden}.trk-preview header{padding:16px;background:var(--surface)}.trk-preview h3{margin:0 0 5px;font-size:15px}.trk-preview p{font-size:12px;color:var(--text-muted)}.trk-preview>p{padding:16px}.trk-preview-table{overflow:auto;max-height:400px}.trk-preview table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}.trk-preview th{position:sticky;top:0;background:var(--surface);font-size:11px;color:var(--text-muted);font-weight:600;white-space:nowrap}.trk-preview th,.trk-preview td{padding:12px 16px;border-top:1px solid var(--border)}.trk-preview td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}.trk-preview a{display:inline-flex;align-items:center;gap:6px}.trk-preview a svg{flex-shrink:0}@media(max-width:900px){.trk-feed{flex-wrap:wrap}.trk-feed input{flex-basis:100%}}
 .trk-catalog{max-width:980px;padding:24px;margin-top:24px;display:grid;gap:16px}.trk-catalog h2{font-size:20px;margin:0}.trk-catalog p{margin:0;line-height:1.6}.trk-section-head{display:flex;justify-content:space-between;align-items:start;gap:20px}.trk-section-head p{color:var(--text-muted);font-size:13px;margin-top:6px}.trk-feed{display:flex;gap:8px;align-items:center}.trk-feed input{min-width:0;flex:1}.trk-feed .btn{white-space:nowrap}.trk-steps{padding-left:22px;margin:0;display:grid;gap:12px;font-size:13px;line-height:1.6}.trk-events{margin:0}.trk-events>div{display:grid;grid-template-columns:190px 1fr;gap:20px;padding:14px 0;border-bottom:1px solid var(--border)}.trk-events dt{font-weight:700;font-size:13px}.trk-events dd{margin:0;color:var(--text-muted);font-size:13px;line-height:1.55}.trk-catalog select{max-width:240px}.trk-catalog summary{cursor:pointer;font-weight:600}.trk-catalog li{font-size:13px;line-height:1.8}@media(max-width:650px){.trk-feed{flex-wrap:wrap}.trk-feed input{flex-basis:100%}.trk-events>div{grid-template-columns:1fr;gap:5px}.trk-section-head{flex-direction:column}}
 .trk-scope { display: flex; align-items: flex-start; gap: 11px; border-radius: 14px; padding: 14px 16px; font-size: 13.5px; line-height: 1.55; margin-bottom: 16px; }
 .trk-scope svg { flex-shrink: 0; margin-top: 1px; }
