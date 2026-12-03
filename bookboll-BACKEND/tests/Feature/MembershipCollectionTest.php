@@ -1099,6 +1099,81 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     }
 })->with(['period_end','term_end'])->with([false,true]);
 
+it('pauses dated term check-in after a declined second instalment and restores it once the hosted invoice is paid', function (string $channel) {
+    $start = \Carbon\CarbonImmutable::parse('2027-01-03 12:00','UTC');
+    $this->travelTo($start);
+    membershipPackage($this);
+    $this->program->update(['billing_interval'=>'term','listing_details'=>array_merge($this->program->listing_details, [
+        'type'=>'camp','access_window'=>'fixed','term_starts_on'=>'2027-01-03','term_ends_on'=>'2027-04-15','billing_mode'=>'manual',
+    ])]);
+    $brand = $channel === 'provider_site' ? ['brand_owner'=>(string)$this->owner->id] : [];
+    $this->actingAs($this->buyer);
+    $consent = function (array $site) {
+        $quote = $this->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?'.http_build_query($site+['payment_option'=>'monthly']))
+            ->assertOk()->json('data');
+        return $site+['request_id'=>(string)Str::uuid(),'payment_option'=>'monthly','terms_fingerprint'=>$quote['fingerprint'],'accepted_terms'=>true];
+    };
+    $sub = ['id'=>'sub_term_decline','status'=>'active','start_date'=>$start->timestamp,'billing_cycle_anchor'=>$start->timestamp,
+        'customer'=>'cus_term','latest_invoice'=>'in_term_first','current_period_end'=>$start->addMonth()->timestamp,
+        'cancel_at'=>$start->addMonths(3)->timestamp,'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>8000]]]]];
+    $invoices = [];
+    $this->gateway->shouldReceive('fixedSubscription')->once()->andReturnUsing(function ($order) use (&$sub,&$invoices,$start) {
+        $sub['metadata'] = ['source'=>'member_subscription','reference'=>$order->reference,'terms_fingerprint'=>$order->terms['sale_quote']['fingerprint']];
+        foreach (['in_term_first','in_term_second'] as $i=>$id) {
+            $pi = membershipSession($order)['payment_intent'];
+            $pi['id'] .= $i; $pi['latest_charge']['id'] .= $i; $pi['latest_charge']['balance_transaction']['id'] .= $i;
+            $pi['latest_charge']['created'] = $start->addMonths($i)->timestamp;
+            $invoices[$id] = ['id'=>$id,'subscription'=>$sub['id'],'currency'=>'qar','amount_due'=>8000,'amount_paid'=>$i ? 0 : 8000,
+                'status'=>$i ? 'open' : 'paid','payment_intent'=>$pi,'hosted_invoice_url'=>'https://invoice.stripe.com/i/'.$id,
+                'lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$start->addMonths($i)->timestamp,'end'=>$start->addMonths($i+1)->timestamp]]]]];
+        }
+        return $sub;
+    });
+    $this->gateway->shouldReceive('subscription')->with($sub['id'])->andReturnUsing(function () use (&$sub) { return $sub; });
+    $this->gateway->shouldReceive('invoice')->andReturnUsing(function ($id) use (&$invoices) { return $invoices[$id]; });
+    $this->postJson($this->publicPath,$consent($brand))->assertOk();
+    $member = ProviderMember::sole();
+    $this->travelTo($start->addMonth()->addHour());
+    $date = now('UTC')->toDateString();
+    $sub['status']='past_due'; $sub['latest_invoice']='in_term_second'; $sub['current_period_end']=$start->addMonths(2)->timestamp;
+    $event = fn ($type,$payload)=>Event::constructFrom(['type'=>$type,'data'=>['object'=>$payload]]);
+    // The subscription status can arrive before the failed invoice with the customer recovery URL.
+    app(StripeService::class)->handleWebhookEvent($event('customer.subscription.updated', $sub+['object'=>'subscription']));
+    $account = '/api/marketplace/my-online-memberships?'.http_build_query($brand+['program'=>$this->program->uuid]);
+    $this->getJson($account)->assertOk()->assertJsonCount(1,'data.memberships')->assertJsonPath('data.memberships.0.status','paused')
+        ->assertJsonPath('data.memberships.0.auto_status','past_due')->assertJsonPath('data.memberships.0.payment_action.kind','resolve_invoice')
+        ->assertJsonPath('data.memberships.0.payment_action.url',$invoices['in_term_second']['hosted_invoice_url'])
+        ->assertJsonPath('data.memberships.0.payment_action.currency','QAR')->assertJsonPath('data.memberships.0.payment_action.amount',80);
+    $opposite = $brand ? [] : ['brand_owner'=>(string)$this->owner->id];
+    foreach ([$brand,$opposite] as $site) $this->postJson($this->publicPath,$consent($site))->assertConflict()->assertSee('already exists');
+    expect(MembershipCollection::whereNull('contract_id')->count())->toBe(1)->and(ProviderMemberPayment::count())->toBe(1)
+        ->and(BusinessWalletEntry::count())->toBe(3);
+
+    $class=\App\Models\ProviderMemberClass::create(['program_id'=>$this->program->id,'name'=>'Wednesday camp','starts_on'=>$date,
+        'starts_at'=>'10:00','ends_at'=>'11:00','weekdays'=>[now('UTC')->dayOfWeek],'active'=>true,'created_by'=>$this->owner->id]);
+    $calendar = '/api/admin/membership-classes/'.$class->id.'/'.$date;
+    $register = '/api/admin/provider-members/'.$member->id;
+    $record = fn() => $this->postJson($register.'/attendance',['attended_on'=>$date,'session'=>'Afternoon camp','status'=>'present']);
+    $checkIn = fn() => $this->postJson($calendar.'/attendance',['member_id'=>$member->id,'status'=>'present']);
+    $this->actingAs($this->owner);
+    $this->getJson($calendar)->assertOk()->assertJsonPath('data.members.0.status','paused')->assertJsonPath('data.members.0.balance',80);
+    $record()->assertUnprocessable()->assertSee('My memberships');
+    $checkIn()->assertUnprocessable()->assertSee('My memberships');
+    expect($member->attendance()->count())->toBe(0);
+
+    $invoices['in_term_second']['status']='paid'; $invoices['in_term_second']['amount_paid']=8000; $sub['status']='active';
+    $this->travel(11)->seconds();
+    $this->actingAs($this->buyer)->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','active')
+        ->assertJsonPath('data.memberships.0.payment_action',null)->assertJsonPath('data.memberships.0.next_due_on','2027-03-03');
+    app(StripeService::class)->handleWebhookEvent($event('invoice.paid',['object'=>'invoice','id'=>'in_term_second','subscription'=>$sub['id']]));
+    $this->actingAs($this->owner);
+    $this->getJson($calendar)->assertOk()->assertJsonPath('data.members.0.status','active')->assertJsonPath('data.members.0.balance',0);
+    $record()->assertOk(); $checkIn()->assertOk();
+    expect($member->attendance()->count())->toBe(2)->and(ProviderMemberPayment::count())->toBe(2)->and(Payment::count())->toBe(2)
+        ->and((int)ProviderMemberPayment::sum('platform_fee_minor'))->toBe(1600)->and(BusinessWalletEntry::count())->toBe(6)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(7134);
+})->with(['marketplace','provider_site']);
+
 it('recovers missed finite renewals after Stripe closes even if the invoice cursor has already passed them', function (string $closure) {
     $anchor = \Carbon\CarbonImmutable::parse('2027-01-03 12:00','UTC');
     $this->travelTo($anchor);

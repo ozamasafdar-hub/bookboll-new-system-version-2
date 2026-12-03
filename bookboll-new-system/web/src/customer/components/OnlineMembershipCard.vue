@@ -54,8 +54,10 @@ const status = computed(() => {
     </header>
     <div v-if="failed" class="plan-billing">
       <strong v-if="firstInvoice">Pay {{ money(action.amount, action.currency) }} to {{dated ? 'confirm your enrolment' : 'start your package'}}.</strong>
+      <strong v-else-if="action?.amount != null && action.currency">{{ money(action.amount, action.currency) }} is due.</strong>
       <strong v-else>Your automatic payment is outstanding.</strong>
-      <p v-if="invoice">Review your invoice in Stripe to complete the payment.</p>
+      <p v-if="invoice && !firstInvoice && member.status === 'paused'">To use a different card, enter its details on your Stripe invoice and pay the amount due to restore membership access.</p>
+      <p v-else-if="invoice">Review your invoice in Stripe to complete the payment.</p>
       <p v-else>Refresh My memberships for the latest invoice status.</p>
     </div>
     <div v-else-if="trialing" class="plan-billing">
@@ -101,7 +103,7 @@ const status = computed(() => {
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
     <footer>
-      <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Resolve payment in Stripe' }}</a>
+      <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Update card and pay' }}</a>
       <button v-if="renewal" type="button" class="personal-button primary" :disabled="busy" @click="$emit('pay', member)">{{ opening ? 'Opening checkout…' : 'Pay ' + money(action.amount, action.currency) }}</button>
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
       <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{programmeDates(member)?'View programme':member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>

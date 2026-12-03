@@ -102,7 +102,7 @@ class ProviderMembershipSuiteController extends Controller {
             abort_if($this->stopped($c,$date) || $day?->cancelled,422,'This class is cancelled. Restore it before recording attendance.');
             abort_if($d['status']!=='cancelled' && $date>now($c->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString(),422,'Attendance can be recorded on or after the class date.');
             $m=$this->rosterQuery($c,$date)->lockForUpdate()->findOrFail($d['member_id']);
-            abort_if($m->status!=='active' && $d['status']==='present',422,'Resume the membership before marking the member present.');
+            if ($d['status']==='present') $m->requireActiveAttendance();
             $dayId=$day?->id ?? DB::table('provider_member_class_dates')->insertGetId(['class_id'=>$id,'held_on'=>$date,'created_at'=>now(),'updated_at'=>now()]);
             $label = mb_substr('Class #'.$id.' '.$c->name,0,100);
             $existing = $m->attendance()->where('class_date_id',$dayId)->first()

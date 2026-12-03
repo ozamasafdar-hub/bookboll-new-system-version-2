@@ -212,8 +212,10 @@ class ProviderMemberController extends Controller {
             $zone = $m->access_terms['timezone'] ?? ($m->program?->venue?->timezone_override ?: config('app.timezone'));
             abort_if($d['attended_on'] > now($zone)->toDateString(), 422, 'Attendance can be recorded on or after the class date.');
             abort_if($d['attended_on']<$m->starts_on || ($m->ends_on && $d['attended_on']>$m->ends_on),422,'Attendance must be within the membership dates.');
-            abort_if($d['status']==='present' && $m->status!=='active',422,'Resume this membership before marking the member present.');
-            if ($d['status']==='present') $m->checkSessionLimit(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])]);
+            if ($d['status']==='present') {
+                $m->requireActiveAttendance();
+                $m->checkSessionLimit(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])]);
+            }
             $log=$m->attendance()->updateOrCreate(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])],array_merge($d,['session'=>trim($d['session']),'recorded_by'=>$r->user()->id]));
             $this->audit($r,$m,'Attendance recorded',$d);return sendSuccess('Attendance saved',['attendance'=>$log]);
         });

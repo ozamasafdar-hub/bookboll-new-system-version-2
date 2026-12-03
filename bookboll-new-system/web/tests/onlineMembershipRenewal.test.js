@@ -72,9 +72,13 @@ test('a saved-card trial identifies the first automatic charge and offers cancel
 })
 
 test('a failed renewal links to its Stripe invoice and a scheduled cancellation shows the effective date', async () => {
-  const overdue = { billing_mode:'automatic', auto_status:'past_due', payment_action:{kind:'resolve_invoice',url:'https://invoice.stripe.com/i/test'} }
-  assert.match(await card(overdue), /href="https:\/\/invoice.stripe.com\/i\/test"/)
-  assert.doesNotMatch(await card({...overdue, payment_action:{...overdue.payment_action, url:'https://example.org'}}), /Resolve payment in Stripe/)
+  const overdue = { billing_mode:'automatic', auto_status:'past_due', status:'paused', payment_action:{kind:'resolve_invoice',amount:80,currency:'QAR',url:'https://invoice.stripe.com/i/test'} }
+  const html = await card(overdue)
+  assert.match(html, /href="https:\/\/invoice.stripe.com\/i\/test"/)
+  assert.match(html, /QAR 80.00 is due/)
+  assert.match(html, /enter its details on your Stripe invoice and pay the amount due to restore membership access/)
+  assert.match(html, /Update card and pay/)
+  assert.doesNotMatch(await card({...overdue, payment_action:{...overdue.payment_action, url:'https://example.org'}}), /Update card and pay/)
   const scheduled = await card({ billing_mode:'automatic', auto_status:'active', cancel_scheduled_for:'2027-04-05' })
   assert.match(scheduled, /Cancellation takes effect/)
   assert.doesNotMatch(scheduled, /Cancel membership/)

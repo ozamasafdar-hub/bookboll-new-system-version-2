@@ -64,7 +64,11 @@ class OnlineMembershipController extends Controller
         if (!empty($filters['program'])) {
             $query->whereIn('program_id', ClassProgram::select('id')->where('uuid', $filters['program']));
         }
-        $pending = (clone $query)->where('status','open')->whereNotNull('stripe_subscription_id')->limit(8)->get();
+        // A customer returning from a hosted renewal invoice can arrive before its paid webhook.
+        $pending = (clone $query)->whereNotNull('stripe_subscription_id')
+            ->where(fn ($q) => $q->where('status','open')->orWhere(fn ($renewal) => $renewal
+                ->where('status','subscribed')->whereIn('billing_state->status',['past_due','unpaid'])))
+            ->limit(8)->get();
         foreach ($pending as $contract) {
             $program = ClassProgram::find($contract->program_id);
             if (!$program || !MembershipListingPolicy::matchesBrand($program, $brand)) continue;

@@ -9,6 +9,11 @@ class ProviderMember extends Model {
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
     public function trialEnrollment() { return $this->hasOne(MembershipCollection::class, 'member_id')->where('status','trial'); }
+    public function requireActiveAttendance(): void {
+        abort_if($this->status !== 'active', 422, $this->automatic_contract_id && $this->status === 'paused'
+            ? 'Membership access is paused. The member can check the payment in My memberships.'
+            : 'Attendance requires an active membership.');
+    }
     public function checkSessionLimit(array $session): void {
         $limit = $this->access_terms['session_count'] ?? MembershipCollection::where('member_id', $this->id)->whereNotNull('terms->session_count')->oldest('id')->first(['terms'])?->terms['session_count'] ?? null;
         if (!$limit || $this->attendance()->where($session)->where('status','present')->exists()) return;
