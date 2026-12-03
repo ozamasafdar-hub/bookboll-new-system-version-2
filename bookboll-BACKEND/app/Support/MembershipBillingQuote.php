@@ -59,7 +59,7 @@ final class MembershipBillingQuote
             $trial = ['trial_consent_version'=>1, 'trial_timing'=>$relative ? 'from_confirmation' : 'fixed', 'trial_starts_on'=>$today->toDateString(),
                 'trial_ends_at'=>$relative ? null : $trialEnd->toIso8601String(),
                 'trial_last_free_on'=>$relative ? null : $trialEnd->subDay()->toDateString(),
-                'trial_cancel_mode'=>'immediate', 'auto_charge_authorized'=>$trialPolicy === 'auto_charge'];
+                'trial_cancel_mode'=>'immediate', 'requires_card_authorization'=>$trialPolicy === 'auto_charge'];
         }
         $firstPaid = $trialEnd ?? $today;
         $commitment = $package || ($startTrial && $trialPolicy === 'expires') ? 0 : ($automatic ? (int) ($terms['commitment_months'] ?? 0) : 0);

@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Models\{ClassProgram, MembershipCollection, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
+use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
 use Illuminate\Http\Request;
@@ -15,12 +15,13 @@ class ProviderMemberController extends Controller {
         DB::table('provider_member_activity')->insert(['member_id'=>$m->id,'actor_id'=>$r->user()->id,'action'=>$action,'details'=>json_encode($details),'created_at'=>now()]);
     }
     private function map(ProviderMember $m): array {
+        $trial = $m->trialEnrollment;
         $ledger=app(ProviderMemberLedger::class); $m=$ledger->sync($m); $money=$ledger->summary($m);
-        return array_merge($m->toArray(), $money, ['effective_status'=>$m->effectiveStatus(),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
+        return array_merge($m->toArray(), $money, ['trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
     }
     public function index(Request $r) {
         $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
-        $q=$this->members($r)->with('program.venue')->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],'amount')->withCount('attendance');
+        $q=$this->members($r)->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],'amount')->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
         $today=now()->toDateString();
@@ -92,7 +93,7 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
-            $trial = MembershipCollection::where('member_id', $id)->where('status', 'trial')->exists();
+            $trial = $m->trialEnrollment()->exists();
             if (($m->automatic_contract_id || $m->package_terms || $trial) && array_key_exists('ends_on', $d) && $d['ends_on'] != $m->ends_on) {
                 abort(422, 'Access dates follow the member’s online subscription.');
             }
@@ -108,7 +109,7 @@ class ProviderMemberController extends Controller {
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
             if ($d['status'] !== 'cancelled') {
-                abort_if(MembershipCollection::where('member_id', $id)->where('status', 'trial')->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
+                abort_if($m->trialEnrollment()->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
             }
             if ($terms = $m->package_terms) {
                 abort_unless($d['status'] === 'cancelled' && $m->status === 'active', 422, 'A fixed-term package cannot be paused or restarted.');

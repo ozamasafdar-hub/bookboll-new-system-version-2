@@ -410,7 +410,7 @@ it('preserves the accepted no-card cutoff and rejects changes to a free trial fr
     $quote = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
     expect($quote['trial_timing'])->toBe('fixed')->and($quote['trial_ends_at'])->toBe('2027-03-15T00:00:00-04:00')
         ->and($quote['trial_last_free_on'])->toBe('2027-03-14')->and($quote['first_charge_on'])->toBeNull()
-        ->and($quote['commitment_months'])->toBe(0)->and($quote['minimum_total'])->toBeNull()->and($quote['auto_charge_authorized'])->toBeFalse();
+        ->and($quote['commitment_months'])->toBe(0)->and($quote['minimum_total'])->toBeNull()->and($quote['requires_card_authorization'])->toBeFalse();
     $consent = ['accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']];
     $this->program->update(['listing_details'=>array_merge($terms, ['trial_days'=>3])]);
     $this->postJson($prefix.'/trial', $consent)->assertConflict();
@@ -423,6 +423,7 @@ it('preserves the accepted no-card cutoff and rejects changes to a free trial fr
     $this->program->update(['listing_details'=>array_merge($terms, ['trial_policy'=>'auto_charge','trial_days'=>5])]);
     $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
     $admin = '/api/admin/provider-members/'.$member->id;
+    $this->actingAs($this->owner)->getJson($admin)->assertOk()->assertJsonPath('data.member.trial_policy','expires');
     $this->actingAs($this->owner)->putJson($admin, ['program_id'=>$this->program->id, 'name'=>$member->name, 'starts_on'=>$member->starts_on,
         'ends_on'=>'2027-04-01','agreed_fee'=>0,'currency'=>'QAR'])->assertUnprocessable();
     $this->postJson($admin.'/state', ['status'=>'paused','reason'=>'Trial pause'])->assertUnprocessable();
@@ -441,7 +442,7 @@ it('uses the confirmed time for a short card trial and cancels immediately befor
     $prefix = '/api/marketplace/programs/'.$this->program->uuid;
     $quote = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
     expect($quote['trial_timing'])->toBe('from_confirmation')->and($quote['trial_ends_at'])->toBeNull()
-        ->and($quote['trial_days'])->toBe(1)->and($quote['auto_charge_authorized'])->toBeTrue()->and($quote['commitment_ends_on'])->toBeNull();
+        ->and($quote['trial_days'])->toBe(1)->and($quote['requires_card_authorization'])->toBeTrue()->and($quote['commitment_ends_on'])->toBeNull();
     membershipOpen($this);
     $this->postJson($this->publicPath, ['start_trial'=>true,'request_id'=>(string) Str::uuid(),'terms_fingerprint'=>$quote['fingerprint'],'accepted_terms'=>true])->assertOk();
     $contract = MembershipCollection::sole();

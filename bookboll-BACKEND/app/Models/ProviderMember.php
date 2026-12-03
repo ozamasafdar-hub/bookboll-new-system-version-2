@@ -8,6 +8,7 @@ class ProviderMember extends Model {
     public function attendance() { return $this->hasMany(ProviderMemberAttendance::class, 'member_id'); }
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
+    public function trialEnrollment() { return $this->hasOne(MembershipCollection::class, 'member_id')->where('status','trial'); }
     public function checkSessionLimit(array $session): void {
         $limit = MembershipCollection::where('member_id', $this->id)->whereNotNull('terms->session_count')->oldest('id')->first(['terms'])?->terms['session_count'] ?? null;
         if (!$limit || $this->attendance()->where($session)->where('status','present')->exists()) return;

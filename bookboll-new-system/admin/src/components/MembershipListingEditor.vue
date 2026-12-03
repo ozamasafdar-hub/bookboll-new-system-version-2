@@ -242,7 +242,7 @@ async function save(draft) {
                   <label v-if="eligibleForAutoTrial" :class="{chosen:chargesAfterTrial}"><input v-model="terms.trial_policy" type="radio" name="trial-end" value="auto_charge"/><span><b>Start paid membership automatically</b><small>Members enter a card and consent at signup. Stripe charges {{trialPayment}} starting at the end of the trial.</small></span></label>
                   <label :class="{chosen:!chargesAfterTrial}"><input type="radio" name="trial-end" value="expires" :checked="!chargesAfterTrial" :disabled="!eligibleForAutoTrial" @change="terms.trial_policy='expires'"/><span><b>End access and let the member choose</b><small>The trial ends without a charge. Members must choose a paid plan to continue.</small></span></label>
                 </fieldset>
-                <p class="wide me-note">Members can cancel at any point during the free trial without a charge.<template v-if="!eligibleForAutoTrial"> This plan uses customer-initiated payments.</template></p>
+                <p class="wide me-note">Members can cancel at any point during the free trial without a charge.<template v-if="!eligibleForAutoTrial"> This plan uses customer-initiated payments. <button v-if="recurring" type="button" class="btn btn-secondary btn-sm" @click="go(1)">Change billing method</button></template></p>
               </template>
               <template v-if="terms.promotion==='offer'">
                 <label>{{form.billing_interval==='session'?'Offer price for the pack':'Offer price per '+intervalLabel}}<div class="me-money"><span>{{ currency || '—' }}</span><input v-model.number="terms.offer_price" type="number" min="0" step="any"/></div></label>

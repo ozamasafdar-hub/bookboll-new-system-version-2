@@ -312,7 +312,8 @@ class AutomaticMembershipBilling
             if (!empty($s['package_completed'])) $package['status'] = 'expired';
         }
         $trialEnd = !empty($s['trial_end']) ? CarbonImmutable::createFromTimestamp($s['trial_end'], $zone) : null;
-        $trialTerms = $trialEnd ? ['trial_policy'=>'auto_charge', 'auto_charge_authorized'=>true, 'timezone'=>$zone,
+        $authorized = !empty($contract->terms['accepted_at']) && !empty($quote['start_trial']) && ($quote['trial_policy'] ?? null) === 'auto_charge';
+        $trialTerms = $trialEnd ? ['trial_policy'=>'auto_charge', 'auto_charge_authorized'=>$authorized, 'timezone'=>$zone,
             'trial_ends_at'=>$trialEnd->toIso8601String(), 'trial_last_free_on'=>$trialEnd->subSecond()->toDateString()] : [];
         return $package + $trialTerms + ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
             'trial_ends_on' => self::date($s['trial_end'], $zone), 'commitment_ends_on' => self::date($s['term_end'], $zone),
