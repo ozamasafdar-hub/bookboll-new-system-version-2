@@ -85,7 +85,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
         <section>
           <h2>Membership at a glance</h2>
           <dl class="academy-facts">
-            <div><dt>Format</dt><dd>{{ formatLabel }}</dd></div>
+            <div><dt>Format</dt><dd>{{ packageTerms ? 'Fixed-term package' : formatLabel }}</dd></div>
             <div v-if="audience"><dt>Who can join</dt><dd>{{ audience }}</dd></div>
             <div v-if="details.duration_unit"><dt>Access duration</dt><dd>{{ details.duration_count }} {{ details.duration_unit }}</dd></div>
             <div v-if="details.session_count"><dt>Included sessions</dt><dd>{{ details.session_count }}</dd></div>
