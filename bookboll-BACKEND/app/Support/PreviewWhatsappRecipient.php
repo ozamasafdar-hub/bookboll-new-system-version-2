@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Schema;
 /** Display-only recipient aliases for copied WhatsApp history. Never use an alias for delivery. */
 final class PreviewWhatsappRecipient
 {
-    // Hash of id, customer_id, campaign_id and created_at for three records in the bundled Qatar import.
-    private const QATAR_SNAPSHOT = 'cef12625537a66f77749ad9c8b03d436c10b148ac113e677e3cd2644867a9483';
+    // Stable outbound IDs, campaign IDs and their exact anonymizer values identify the bundled Qatar import.
+    private const IMPORTED_CAMPAIGNS = [1=>null, 432=>11, 868=>15];
     private const LAST_IMPORTED_ID = 868;
 
     public static function displayForRows(iterable $rows): array
@@ -49,10 +49,14 @@ final class PreviewWhatsappRecipient
     private static function isQatarSnapshot(): bool
     {
         if (!Schema::hasTable('preview_import_marker') || !DB::table('preview_import_marker')->exists()) return false;
-        $sample = DB::table('whatsapp_outbound')->whereIn('id',[1,432,868])->orderBy('id')
-            ->get(['id','customer_id','campaign_id','created_at'])->map(fn($r)=>implode('|',
-                [$r->id, $r->customer_id ?? 'NULL', $r->campaign_id ?? 'NULL', $r->created_at]))->implode("\n");
-        return hash('sha256',$sample) === self::QATAR_SNAPSHOT;
+        $sample = DB::table('whatsapp_outbound')->whereIn('id',array_keys(self::IMPORTED_CAMPAIGNS))->get(['id','campaign_id','to_number']);
+        if ($sample->count() !== count(self::IMPORTED_CAMPAIGNS)) return false;
+        foreach ($sample as $row) {
+            $campaign = $row->campaign_id === null ? null : (int)$row->campaign_id;
+            if ($campaign !== self::IMPORTED_CAMPAIGNS[(int)$row->id]
+                || $row->to_number !== '9715'.str_pad((string)$row->id,8,'0',STR_PAD_LEFT)) return false;
+        }
+        return true;
     }
 
     private static function label(int $id, string $code): string

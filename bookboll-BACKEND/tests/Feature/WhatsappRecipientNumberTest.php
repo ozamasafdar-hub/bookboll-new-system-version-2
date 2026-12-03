@@ -21,9 +21,9 @@ beforeEach(function () {
     }
     DB::table('preview_import_marker')->insert(['id'=>1]);
     DB::table('whatsapp_outbound')->insert([
-        ['id'=>1,'customer_id'=>null,'campaign_id'=>null,'created_at'=>'2026-10-29 10:10:44'],
-        ['id'=>432,'customer_id'=>37437,'campaign_id'=>11,'created_at'=>'2026-11-02 18:23:06'],
-        ['id'=>868,'customer_id'=>32226,'campaign_id'=>15,'created_at'=>'2026-11-03 13:45:50'],
+        ['id'=>1,'customer_id'=>null,'campaign_id'=>null,'created_at'=>'2026-10-29 13:10:44','to_number'=>'971500000001'],
+        ['id'=>432,'customer_id'=>37437,'campaign_id'=>11,'created_at'=>'2026-11-02 21:23:06','to_number'=>'971500000432'],
+        ['id'=>868,'customer_id'=>32226,'campaign_id'=>15,'created_at'=>'2026-11-03 16:45:50','to_number'=>'971500000868'],
     ]);
     DB::table('countries')->insert([['id'=>1,'iso2'=>'QA','phone_code'=>'974'],['id'=>2,'iso2'=>'AE','phone_code'=>'971']]);
     DB::table('users')->insert([['id'=>7,'country_id'=>1,'phone'=>'5000 0123'],['id'=>8,'country_id'=>2,'phone'=>'+971500000009']]);
@@ -43,6 +43,8 @@ it('labels only anonymized history in the identified preview import and leaves i
         ['id'=>869,'to_number'=>'971500000869','customer_id'=>null],
     ];
     expect(PreviewWhatsappRecipient::displayForRows($rows))->toEqual([868=>'+974 5••• 0868',867=>'+971 5•••• 0867']);
+    DB::table('whatsapp_outbound')->where('id',868)->update(['created_at'=>'2026-11-03 13:45:50']);
+    expect(PreviewWhatsappRecipient::displayForRows($rows))->toHaveKey(868); // UTC or venue time, same import.
     DB::table('whatsapp_outbound')->where('id',432)->update(['campaign_id'=>100]);
     expect(PreviewWhatsappRecipient::displayForRows($rows))->toBe([]);
     config(['preview.workspace'=>false]);
@@ -73,6 +75,7 @@ it('uses a linked Qatari contact only for that contacts own unprefixed local num
 });
 
 it('anonymizes a future local WhatsApp snapshot without retaining the actual phone or changing audit fields', function () {
+    DB::table('whatsapp_outbound')->where('id',1)->update(['to_number'=>null]);
     DB::table('whatsapp_outbound')->where('id',432)->update(['customer_id'=>7,'to_number'=>'5000 0123']);
     DB::table('whatsapp_outbound')->where('id',868)->update(['customer_id'=>7,'to_number'=>'+971 50 000 0123']);
     $seeder = new \Database\Seeders\YopmailEmailSeeder();
