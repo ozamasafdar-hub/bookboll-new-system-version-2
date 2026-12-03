@@ -1099,6 +1099,77 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     }
 })->with(['period_end','term_end'])->with([false,true]);
 
+it('recovers missed finite renewals after Stripe closes even if the invoice cursor has already passed them', function (string $closure) {
+    $anchor = \Carbon\CarbonImmutable::parse('2027-01-03 12:00','UTC');
+    $this->travelTo($anchor);
+    membershipPackage($this);
+    $this->program->update(['billing_interval'=>'term','listing_details'=>array_merge($this->program->listing_details, [
+        'type'=>'course','access_window'=>'fixed','term_starts_on'=>'2027-01-03','term_ends_on'=>'2027-04-15','billing_mode'=>'manual',
+    ])]);
+    $this->actingAs($this->buyer);
+    $quote = $this->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?payment_option=monthly')->assertOk()->json('data');
+    $end = $anchor->addMonthsNoOverflow(3)->timestamp;
+    $sub = ['id'=>'sub_missed','status'=>'active','customer'=>'cus_test','start_date'=>$anchor->timestamp,'billing_cycle_anchor'=>$anchor->timestamp,
+        'current_period_end'=>$anchor->addMonthNoOverflow()->timestamp,'cancel_at'=>$end,'latest_invoice'=>'in_month_0',
+        'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>8000]]]]];
+    $invoices = [];
+    $this->gateway->shouldReceive('fixedSubscription')->once()->andReturnUsing(function ($order) use (&$sub,&$invoices,$anchor,$quote) {
+        $sub['metadata'] = ['source'=>'member_subscription','reference'=>$order->reference,'terms_fingerprint'=>$quote['fingerprint']];
+        for ($i=0;$i<3;$i++) {
+            $id = 'in_month_'.$i;
+            $pi = membershipSession($order)['payment_intent'];
+            $pi['id'] .= $i;
+            $pi['latest_charge']['id'] .= $i;
+            $pi['latest_charge']['balance_transaction']['id'] .= $i;
+            $pi['latest_charge']['created'] = $anchor->addMonthsNoOverflow($i)->timestamp;
+            $invoices[$id] = ['id'=>$id,'status'=>'paid','amount_due'=>8000,'amount_paid'=>8000,'currency'=>'qar',
+                'subscription'=>$sub['id'],'hosted_invoice_url'=>'https://invoice.stripe.com/i/'.$id,'payment_intent'=>$pi,
+                'lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$anchor->addMonthsNoOverflow($i)->timestamp,'end'=>$anchor->addMonthsNoOverflow($i+1)->timestamp]]]]];
+        }
+        return $sub;
+    });
+    $this->gateway->shouldReceive('subscription')->with($sub['id'])->andReturnUsing(function () use (&$sub) { return $sub; });
+    $this->gateway->shouldReceive('invoice')->andReturnUsing(function ($id) use (&$invoices) { return $invoices[$id]; });
+    $this->postJson($this->publicPath,['request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint'],'payment_option'=>'monthly'])->assertOk();
+    expect(Payment::count())->toBe(1);
+    $contract = MembershipCollection::whereNotNull('stripe_subscription_id')->sole();
+    $this->travelTo($anchor->addMonthsNoOverflow(3)->addMinute());
+    $sub['status'] = 'canceled';
+    $sub['ended_at'] = $sub['current_period_end'] = $end;
+    $sub['latest_invoice'] = 'in_month_2';
+    $state = $contract->billing_state;
+    $state['last_scan'] = now()->subMinutes(5)->timestamp;
+    $state['next_sync'] = $closure === 'missed event' ? now()->timestamp : now()->addHours(6)->timestamp;
+    $contract->update(['billing_state'=>$state]);
+
+    if ($closure === 'missed event') {
+        $this->gateway->shouldReceive('recentInvoiceIds')->once()->with($sub['id'],$state['last_scan']-86400)->andReturn([]);
+        $this->artisan('memberships:sync-payments')->assertSuccessful();
+    } else {
+        app(StripeService::class)->handleWebhookEvent(Event::constructFrom(['type'=>'customer.subscription.deleted','data'=>['object'=>[
+            'id'=>$sub['id'],'object'=>'subscription','metadata'=>$sub['metadata'],
+        ]]]));
+        if ($closure === 'previously retired') {
+            MembershipCollection::whereKey($contract->id)->update(['billing_state->next_sync'=>null]);
+        }
+    }
+    if ($closure !== 'previously retired') expect($contract->fresh()->billing_state['next_sync'])->toEqual(now()->timestamp);
+
+    // Stripe first lists only two instalments. Keep retrying a completed three-payment term.
+    $this->gateway->shouldReceive('recentInvoiceIds')->twice()->with($sub['id'],0)
+        ->andReturn(['in_month_1','in_month_0'],['in_month_2','in_month_1','in_month_0']);
+    $this->artisan('memberships:sync-payments')->assertSuccessful();
+    expect(Payment::count())->toBe(2)->and($contract->fresh()->billing_state['next_sync'])->toEqual(now()->addHours(6)->timestamp);
+    $this->travel(6)->hours();
+    $this->artisan('memberships:sync-payments')->assertSuccessful();
+    $this->artisan('memberships:sync-payments')->assertSuccessful();
+    $state = $contract->fresh()->billing_state;
+    expect($state['next_sync'])->toBeNull()->and($state['terminal_invoices_checked_at'])->toEqual(now()->timestamp)
+        ->and($state['billing_complete'])->toBeTrue()->and(ProviderMember::sole()->ends_on)->toBe('2027-04-15')
+        ->and(ProviderMemberPayment::count())->toBe(3)->and(Payment::count())->toBe(3)->and(BusinessWalletEntry::count())->toBe(9)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(10701);
+})->with(['subscription event','missed event','previously retired']);
+
 it('keeps staff-created monthly package dues and the offline fee within the agreed term', function () {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00'));
     membershipPackage($this);

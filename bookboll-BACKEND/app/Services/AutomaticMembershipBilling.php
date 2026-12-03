@@ -107,6 +107,10 @@ class AutomaticMembershipBilling
             $status = $sub['status'];
             if ($observed < ($state['observed_at'] ?? 0)) return $contract;
             if (in_array($state['status'] ?? '', ['canceled','incomplete_expired'], true) && !in_array($status, ['canceled','incomplete_expired'], true)) return $contract;
+            if ($packageEnd && $status === 'canceled' && ($state['status'] ?? null) !== 'canceled') {
+                // Invoices may arrive after the subscription-ended event. Queue the final Stripe statement.
+                $state['next_sync'] = now()->timestamp;
+            }
             $start = (int) ($sub['start_date'] ?? $sub['created']);
             $trialEnd = (int) ($sub['trial_end'] ?? 0);
             if ($status === 'trialing' && ($quote['trial_timing'] ?? '') === 'fixed') {
@@ -307,13 +311,32 @@ class AutomaticMembershipBilling
     {
         $checked = now()->timestamp;
         $since = (int) ($contract->billing_state['last_scan'] ?? $contract->created_at->timestamp);
-        foreach ($this->gateway->recentInvoiceIds($contract->stripe_subscription_id, $since - 86400) as $id) {
-            $this->invoice($id);
+        $months = (int) ($contract->terms['sale_quote']['package_months'] ?? 0);
+        $finalScan = $months > 0 && ($contract->billing_state['status'] ?? '') === 'canceled';
+        $invoiceCount = 0;
+        $hasDraft = false;
+        // A missed paid event can belong to an invoice created before the ordinary cursor.
+        // A finite package has at most 24 monthly instalments. Walk its own history on closure.
+        foreach ($this->gateway->recentInvoiceIds($contract->stripe_subscription_id, $finalScan ? 0 : $since - 86400) as $id) {
+            $result = $this->invoice($id);
+            $hasDraft = $hasDraft || $result === 'draft';
+            ++$invoiceCount;
         }
         $observed = $this->observation();
         $contract = $this->sync($contract, $this->gateway->subscription($contract->stripe_subscription_id), $observed);
         $ended = in_array($contract->billing_state['status'], ['canceled','incomplete_expired'], true);
-        MembershipCollection::whereKey($contract->id)->update(['billing_state->last_scan' => $checked, 'billing_state->next_sync' => $ended ? null : $checked + 21600]);
+        $next = $ended ? null : $checked + 21600;
+        $updates = ['billing_state->last_scan' => $checked];
+        if ($months && $contract->billing_state['status'] === 'canceled') {
+            if (!$finalScan) {
+                $next = $checked; // The incremental scan just discovered closure.
+            } elseif ($hasDraft || (!empty($contract->billing_state['package_completed']) && $invoiceCount < $months)) {
+                $next = $checked + 21600;
+            } else {
+                $updates['billing_state->terminal_invoices_checked_at'] = $checked;
+            }
+        }
+        MembershipCollection::whereKey($contract->id)->update($updates + ['billing_state->next_sync' => $next]);
     }
 
     public static function presentation(MembershipCollection $contract): array

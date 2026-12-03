@@ -51,7 +51,10 @@ Artisan::command('memberships:sync-payments', function () {
             }
         });
     \App\Models\MembershipCollection::where('status', 'subscribed')->whereNotNull('stripe_subscription_id')
-        ->whereNotNull('billing_state->next_sync')->where('billing_state->next_sync', '<=', now()->timestamp)
+        ->where(fn ($q) => $q->where(fn ($due) => $due->whereNotNull('billing_state->next_sync')->where('billing_state->next_sync', '<=', now()->timestamp))
+            ->orWhere(fn ($ended) => $ended->whereNull('billing_state->next_sync')
+                ->where('billing_state->status', 'canceled')->whereNotNull('terms->sale_quote->package_months')
+                ->whereNull('billing_state->terminal_invoices_checked_at')))
         ->chunkById(100, function ($contracts) {
             foreach ($contracts as $contract) {
                 try { app(\App\Services\AutomaticMembershipBilling::class)->reconcile($contract); }

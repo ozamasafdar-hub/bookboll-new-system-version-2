@@ -19,6 +19,14 @@ it('routes Stripe payment returns through Laravel on Railway', function () {
     expect($nginx)->toMatch('/location\s+\/payment\/\s*\{\s*try_files\s+\/nonexistent\s+@api;\s*\}/');
 });
 
+it('routes the signed Stripe webhook to Laravel on the admin and storefront preview hosts', function () {
+    $path = preg_quote(route('stripe.payment.webhook', [], false), '~');
+    $admin = file_get_contents(base_path('../deploy/payments-preview/nginx.conf'));
+    $storefront = file_get_contents(base_path('../deploy/workspace-frontend/default.conf.template'));
+    expect($admin)->toMatch("~location\\s+=\\s+$path\\s*\\{\\s*try_files\\s+/nonexistent\\s+@api;~")
+        ->and($storefront)->toMatch("~location\\s+=\\s+$path\\s*\\{\\s*proxy_pass\\s+http://bookboll_api;~");
+});
+
 it('requires the preview flags, Railway host, preview database and a matching test key pair', function () {
     expect(WorkspaceStripeSandbox::enabled())->toBeTrue();
     foreach (['preview.enabled'=>false, 'preview.workspace'=>false, 'preview.stripe_sandbox'=>false,
