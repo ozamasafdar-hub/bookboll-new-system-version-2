@@ -7,6 +7,7 @@ use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
 use App\Models\User;
 use App\Services\MembershipCollections;
+use App\Services\MembershipCardUpdates;
 use App\Services\AutomaticMembershipBilling;
 use App\Support\MembershipBillingQuote;
 use App\Services\ProviderMemberLedger;
@@ -152,6 +153,18 @@ class OnlineMembershipController extends Controller
             ];
         }
         return sendSuccess('Online memberships', ['memberships'=>$rows]);
+    }
+
+    public function startCardSetup(Request $request, int $id, MembershipCardUpdates $updates)
+    {
+        $data = $request->validate(['request_id'=>'required|uuid','consent_future_charges'=>'required|accepted','brand_owner'=>'nullable|string|max:100']);
+        return sendSuccess('Card setup ready', ['url'=>$updates->start((int)$request->user()->id,$id,$data['brand_owner'] ?? null,$data['request_id'])]);
+    }
+
+    public function confirmCardSetup(Request $request, int $id, string $reference, MembershipCardUpdates $updates)
+    {
+        $data = $request->validate(['brand_owner'=>'nullable|string|max:100','cancelled'=>'sometimes|boolean']);
+        return sendSuccess('Card setup status', $updates->confirm((int)$request->user()->id,$id,$data['brand_owner'] ?? null,$reference,$request->boolean('cancelled')));
     }
 
     public function pay(Request $request, int $id, MembershipCollections $collections)

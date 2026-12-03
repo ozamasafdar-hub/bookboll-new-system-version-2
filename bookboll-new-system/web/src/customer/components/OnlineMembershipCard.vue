@@ -1,14 +1,21 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { billingDate as date, billingMoney as money, billingTime, datedTermPricing, intervalNoun, membershipFormat, programmeDates, prepaidAccess, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
 
 const props = defineProps({ membership: { type: Object, required: true }, busy: Boolean, opening: Boolean })
-defineEmits(['pay', 'manage'])
+defineEmits(['pay', 'manage', 'change-card'])
 
 const member = computed(() => props.membership)
 const action = computed(() => member.value.payment_action)
 const automatic = computed(() => member.value.billing_mode === 'automatic')
+const changingCard = ref(false)
+const cardConsent = ref(false)
+const cardLabel = computed(() => member.value.payment_option === 'monthly' ? 'Change card for future instalments' : 'Change card for renewals')
+function toggleCardSetup() {
+  changingCard.value = !changingCard.value
+  cardConsent.value = false
+}
 const dated = computed(() => datedTermPricing(member.value))
 const paidTerm = computed(() => dated.value && member.value.billing_complete === true)
 const renewal = computed(() => !automatic.value && action.value?.kind === 'renew')
@@ -56,7 +63,7 @@ const status = computed(() => {
       <strong v-if="firstInvoice">Pay {{ money(action.amount, action.currency) }} to {{dated ? 'confirm your enrolment' : 'start your package'}}.</strong>
       <strong v-else-if="action?.amount != null && action.currency">{{ money(action.amount, action.currency) }} is due.</strong>
       <strong v-else>Your automatic payment is outstanding.</strong>
-      <p v-if="invoice && !firstInvoice && member.status === 'paused'">To use a different card, enter its details on your Stripe invoice and pay the amount due to restore membership access.</p>
+      <p v-if="invoice && !firstInvoice && member.status === 'paused'">Pay this invoice in Stripe to restore membership access. You can enter a different card for this payment.</p>
       <p v-else-if="invoice">Review your invoice in Stripe to complete the payment.</p>
       <p v-else>Refresh My memberships for the latest invoice status.</p>
     </div>
@@ -103,7 +110,8 @@ const status = computed(() => {
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
     <footer>
-      <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Update card and pay' }}</a>
+      <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Pay overdue invoice' }}</a>
+      <button v-if="member.can_change_payment_card" type="button" class="plan-link" :aria-controls="'card-setup-'+member.id" :aria-expanded="changingCard" :disabled="busy" @click="toggleCardSetup">{{cardLabel}}</button>
       <button v-if="renewal" type="button" class="personal-button primary" :disabled="busy" @click="$emit('pay', member)">{{ opening ? 'Opening checkout…' : 'Pay ' + money(action.amount, action.currency) }}</button>
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
       <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{programmeDates(member)?'View programme':member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>
@@ -111,6 +119,12 @@ const status = computed(() => {
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
       <button v-if="canManage && member.can_cancel !== false && (!dated || member.payment_option==='monthly' && member.package_cancel==='period_end' && !paidTerm)" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : dated ? 'Stop future instalments' : prepaid ? 'End pass early' : 'Cancel membership' }}</button>
     </footer>
+    <form v-if="member.can_change_payment_card && changingCard" :id="'card-setup-'+member.id" class="card-setup" @submit.prevent="cardConsent && !busy && $emit('change-card', member, cardConsent)">
+      <strong>Card for {{member.title}}</strong>
+      <p>Stripe will save the card for this membership’s future payments. There is no charge today.<template v-if="failed"> Pay your overdue invoice separately to restore access.</template></p>
+      <label><input v-model="cardConsent" required type="checkbox" :disabled="busy"> Use the card I save in Stripe for future automatic payments on this membership.</label>
+      <div><button type="submit" class="personal-button primary" :disabled="!cardConsent || busy">Continue to Stripe</button><button type="button" class="plan-link" :disabled="busy" @click="toggleCardSetup">Cancel</button></div>
+    </form>
   </article>
 </template>
 
@@ -127,4 +141,9 @@ const status = computed(() => {
 .online-plan footer { margin-top: 14px; justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
 .plan-link { display: inline-flex; align-items: center; min-height: 40px; color: var(--brand-ink, var(--brand)); background: none; border: 0; padding: 0; font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
 .online-plan button:disabled { opacity: .6; cursor: wait; }
+.card-setup { display:grid; gap:12px; margin-top:12px; border-top:1px solid var(--border); padding-top:16px; }
+.card-setup label { display:flex; align-items:flex-start; gap:8px; font-size:14px; line-height:1.5; }
+.card-setup label input { margin-top:4px; accent-color:var(--brand); }
+.card-setup > div { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+.card-setup button:disabled { cursor:default; }
 </style>

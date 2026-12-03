@@ -1021,10 +1021,13 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
         Route::get('my-online-memberships', [\App\Http\Controllers\OnlineMembershipController::class, 'index'])
             ->middleware('throttle:30,1,membership-read:');
         Route::middleware('throttle:30,1,membership-management:')->group(function () {
+            Route::post('my-online-memberships/{id}/card-setup/{reference}/confirm', [\App\Http\Controllers\OnlineMembershipController::class, 'confirmCardSetup'])
+                ->whereNumber('id')->whereUuid('reference');
             Route::post('programs/{uuid}/trial', [\App\Http\Controllers\OnlineMembershipController::class, 'trial']);
             Route::post('my-online-memberships/{id}/state', [\App\Http\Controllers\OnlineMembershipController::class, 'state']);
         });
         Route::middleware('throttle:12,1,membership-checkout:')->group(function () {
+            Route::post('my-online-memberships/{id}/card-setup', [\App\Http\Controllers\OnlineMembershipController::class, 'startCardSetup'])->whereNumber('id');
             Route::post('my-online-memberships/{id}/pay', [\App\Http\Controllers\OnlineMembershipController::class, 'pay'])->whereNumber('id');
             Route::post('programs/{uuid}/purchase', [\App\Http\Controllers\MembershipCollectionController::class, 'purchase']);
         });

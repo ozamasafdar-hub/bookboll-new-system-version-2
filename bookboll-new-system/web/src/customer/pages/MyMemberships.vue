@@ -6,10 +6,12 @@
  * cancel. The old /pass page redirects here.
  */
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { billingDate, datedTermPricing, prepaidAccess } from '../../lib/membershipBilling.js'
+import { cardSetupReturn, cardSetupResult } from '../../lib/membershipCardSetup.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal } from '../../customer/data.js'
+import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal, startMembershipCardSetup, confirmMembershipCardSetup } from '../../customer/data.js'
 import { loadCustomerPasses, loadMemberPassBundle, passQrDataUrl } from '../../lib/entryPass.js'
 import { Dumbbell, CreditCard, CalendarClock, Gift, QrCode, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
@@ -20,6 +22,59 @@ useSeo({ title: 'My memberships', noindex: true, path: '/my-memberships' })
 const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
 const paying = ref(null)
 const attempts = new Map()
+const route = useRoute(), router = useRouter()
+const cardRequests = new Map()
+const cardNotice = ref(null), checkingCard = ref(false)
+async function changeCard(member, consent) {
+  if (pendingAction.value || !member.can_change_payment_card || consent !== true) return
+  if (!cardRequests.has(member.id)) cardRequests.set(member.id, crypto.randomUUID())
+  pendingAction.value = true
+  onlineError.value = ''
+  cardNotice.value = null
+  try {
+    const result = await startMembershipCardSetup(member.id, cardRequests.get(member.id), consent)
+    if (!result.success) {
+      if ([409,422].includes(result.status)) cardRequests.delete(member.id)
+      throw Error(result.message || 'Could not start your card change. Please try again.')
+    }
+    const url = new URL(result.data.url)
+    if (url.origin !== 'https://checkout.stripe.com') throw Error('Could not open Stripe. Please try again.')
+    window.location.assign(url.href)
+  } catch (error) {
+    onlineError.value = error.message
+  } finally {
+    pendingAction.value = false
+  }
+}
+
+let confirmVersion = 0
+async function checkCardReturn() {
+  const version = ++confirmVersion
+  const setup = cardSetupReturn(route.query)
+  checkingCard.value = Boolean(customer.value?.id && setup)
+  if (!checkingCard.value) return
+  try {
+    const response = await confirmMembershipCardSetup(setup.member, setup.requestId, setup.cancelled)
+    if (version !== confirmVersion) return
+    if (!response.success) throw Error('Could not confirm this card change.')
+    const notice = cardSetupResult(response.data)
+    cardNotice.value = notice
+    if (!notice.retry) {
+      const query = { ...route.query }
+      delete query.card_setup
+      delete query.card_setup_cancelled
+      delete query.member
+      await router.replace({ query, hash: route.hash })
+    }
+  } catch {
+    if (version === confirmVersion) cardNotice.value = {message:'We could not confirm your card change. Check again.', retry:true}
+  } finally {
+    if (version === confirmVersion) checkingCard.value = false
+  }
+}
+watch([() => customer.value?.id, () => route.query.card_setup, () => route.query.member, () => route.query.card_setup_cancelled], checkCardReturn, {immediate:true})
+watch(() => customer.value?.id, () => { cardNotice.value = null; cardRequests.clear() })
+onBeforeUnmount(() => { ++confirmVersion })
 const displayOnline = computed(() => {
   const priority = member => ['renew', 'resolve_invoice'].includes(member.payment_action?.kind) ? 0 : ['converted','cancelled','exhausted','expired'].includes(member.status) ? 2 : 1
   return [...online.value].sort((a, b) => priority(a) - priority(b))
@@ -181,11 +236,15 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
     <template v-else>
 
 
+      <p v-if="checkingCard || cardNotice" class="card-setup-result" role="status">
+        {{checkingCard ? 'Checking your card change with Stripe…' : cardNotice.message}}
+        <button v-if="!checkingCard && cardNotice?.retry" type="button" class="personal-button" @click="checkCardReturn">Check again</button>
+      </p>
       <p v-if="onlineError" role="alert">{{onlineError}}</p>
       <section v-if="online.length" class="online-plans">
         <h2>Your online memberships</h2>
         <OnlineMembershipCard v-for="member in displayOnline" :key="member.id" :membership="member"
-          :busy="pendingAction" :opening="paying === member.id" @pay="payOnline" @manage="manageOnline"/>
+          :busy="pendingAction || checkingCard" :opening="paying === member.id" @pay="payOnline" @manage="manageOnline" @change-card="changeCard"/>
       </section>
       <div v-if="!onlineError && !online.length && !subs.length && !hasPass" class="personal-empty">
         <Dumbbell :size="40" />
@@ -320,6 +379,7 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
 </template>
 
 <style scoped>
+.card-setup-result { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; border:1px solid var(--border); border-inline-start:3px solid var(--brand); border-radius:8px; color:var(--text); }
 .online-plans { display: grid; gap: 12px; margin-bottom: 24px; }
 .online-plans h2 { margin: 0 0 4px; font-size: 19px; }
 .mm { max-width: 640px; margin: 0 auto; }

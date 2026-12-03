@@ -164,6 +164,20 @@ export function changeOnlineMembership(id, action) {
   return apiFetch(`/marketplace/my-online-memberships/${id}/state`, {method:'POST', body:{action}})
 }
 
+export function startMembershipCardSetup(memberId, requestId, consent) {
+  return apiFetch(`/marketplace/my-online-memberships/${memberId}/card-setup`, {
+    method: 'POST',
+    body: { request_id: requestId, consent_future_charges: consent === true, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+  })
+}
+
+export function confirmMembershipCardSetup(memberId, requestId, cancelled) {
+  return apiFetch(`/marketplace/my-online-memberships/${memberId}/card-setup/${encodeURIComponent(requestId)}/confirm`, {
+    method: 'POST',
+    body: { cancelled, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+  })
+}
+
 export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
     method: 'POST', body: { request_id: requestId, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },

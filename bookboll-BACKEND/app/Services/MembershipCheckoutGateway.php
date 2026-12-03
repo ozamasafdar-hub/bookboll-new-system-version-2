@@ -109,6 +109,26 @@ class MembershipCheckoutGateway
         return $this->client()->subscriptions->retrieve($id)->toArray();
     }
 
+    public function createCardSetup(string $customer, string $currency, array $metadata, string $return): array
+    {
+        return $this->client()->checkout->sessions->create([
+            'mode'=>'setup', 'customer'=>$customer, 'currency'=>strtolower($currency), 'payment_method_types'=>['card'],
+            'metadata'=>$metadata, 'setup_intent_data'=>['metadata'=>$metadata],
+            'success_url'=>$return, 'cancel_url'=>$return.'&card_setup_cancelled=1',
+        ], ['idempotency_key'=>'membership-card-setup:'.$metadata['reference']])->toArray();
+    }
+
+    public function cardSetup(string $session): array
+    {
+        return $this->client()->checkout->sessions->retrieve($session, ['expand'=>['setup_intent.payment_method']])->toArray();
+    }
+
+    public function updateSubscriptionCard(string $subscription, string $method, string $reference): array
+    {
+        return $this->client()->subscriptions->update($subscription, ['default_payment_method'=>$method],
+            ['idempotency_key'=>'membership-card-apply:'.$reference])->toArray();
+    }
+
     private function knownCustomer(StripeClient $client, User $user): ?\Stripe\Customer
     {
         $prior = MembershipCollection::where('customer_id', $user->id)->whereNotNull('stripe_subscription_id')

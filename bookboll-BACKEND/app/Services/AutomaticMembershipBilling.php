@@ -371,6 +371,7 @@ class AutomaticMembershipBilling
         $trialTerms = $trialEnd ? ['trial_policy'=>'auto_charge', 'auto_charge_authorized'=>$authorized, 'timezone'=>$zone,
             'trial_ends_at'=>$trialEnd->toIso8601String(), 'trial_last_free_on'=>$trialEnd->subSecond()->toDateString()] : [];
         return $package + $trialTerms + ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
+            'can_change_payment_card' => $contract->status === 'subscribed' && !empty($s['stripe_customer']) && MembershipCardUpdates::eligible($s),
             'trial_ends_on' => self::date($s['trial_end'], $zone), 'commitment_ends_on' => self::date($s['term_end'], $zone),
             'cancel_scheduled_for' => self::date($s['cancel_at'], $zone), 'next_due_on' => $next,
             'next_amount' => $next ? ($discounted ? $quote['first_amount'] : $quote['regular_amount']) : null,
@@ -392,6 +393,10 @@ class AutomaticMembershipBilling
         if ($event->account ?? null) return false;
         $payload = $event->data->object->toArray();
         $type = $event->type;
+        if (in_array($type, ['checkout.session.completed','checkout.session.expired'], true) && ($payload['metadata']['source'] ?? null) === 'membership_card_setup') {
+            app(MembershipCardUpdates::class)->webhook($payload['metadata']['reference'], $payload['id']);
+            return true;
+        }
         if (str_starts_with($type, 'checkout.session.') && ($payload['metadata']['source'] ?? null) === 'member_subscription') {
             $contract = MembershipCollection::where('reference', $payload['metadata']['reference'])->firstOrFail();
             if (!$contract->session_id) $contract->update(['session_id' => $payload['id'], 'url' => $payload['url'] ?? null]);

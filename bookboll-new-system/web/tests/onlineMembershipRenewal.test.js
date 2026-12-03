@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createServer } from 'vite'
+import { cardSetupReturn, cardSetupResult } from '../src/lib/membershipCardSetup.js'
 
 const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
 after(() => server.close())
@@ -76,12 +77,35 @@ test('a failed renewal links to its Stripe invoice and a scheduled cancellation 
   const html = await card(overdue)
   assert.match(html, /href="https:\/\/invoice.stripe.com\/i\/test"/)
   assert.match(html, /QAR 80.00 is due/)
-  assert.match(html, /enter its details on your Stripe invoice and pay the amount due to restore membership access/)
-  assert.match(html, /Update card and pay/)
-  assert.doesNotMatch(await card({...overdue, payment_action:{...overdue.payment_action, url:'https://example.org'}}), /Update card and pay/)
+  assert.match(html, /Pay this invoice in Stripe to restore membership access/)
+  assert.match(html, /Pay overdue invoice/)
+  assert.doesNotMatch(await card({...overdue, payment_action:{...overdue.payment_action, url:'https://example.org'}}), /Pay overdue invoice/)
   const scheduled = await card({ billing_mode:'automatic', auto_status:'active', cancel_scheduled_for:'2027-04-05' })
   assert.match(scheduled, /Cancellation takes effect/)
   assert.doesNotMatch(scheduled, /Cancel membership/)
+})
+
+test('saved-card setup is offered only when the membership allows future automatic charges', async () => {
+  const term = {billing_mode:'automatic',payment_option:'monthly',can_change_payment_card:true}
+  assert.match(await card(term), /Change card for future instalments/)
+  assert.match(await card({...term,payment_option:null}), /Change card for renewals/)
+  assert.doesNotMatch(await card({...term,can_change_payment_card:false}), /Change card for/)
+  const overdue = await card({...term,status:'paused',auto_status:'past_due',payment_action:{kind:'resolve_invoice',amount:80,currency:'QAR',url:'https://invoice.stripe.com/i/test'}})
+  assert.match(overdue,/Pay overdue invoice/)
+  assert.match(overdue,/Change card for future instalments/)
+})
+
+test('a card return checks the authenticated member and request rather than trusting query success', () => {
+  const request = 'a27301d4-a043-49eb-9133-0c81a9b6d525'
+  assert.deepEqual(cardSetupReturn({card_setup:request,member:'45',success:'1'}),{member:'45',requestId:request,cancelled:false})
+  assert.equal(cardSetupReturn({member:'45',card_setup:'https://example.org'}),null)
+  assert.equal(cardSetupReturn({member:['45'],card_setup:request}),null)
+  assert.equal(cardSetupReturn({member:'45',card_setup:request,card_setup_cancelled:'1'}).cancelled,true)
+  assert.match(cardSetupResult({status:'applied',card_last4:'4444'}).message,/updated.*4444/)
+  for (const status of ['open','superseded','ended','expired','cancelled','unexpected']) {
+    assert.doesNotMatch(cardSetupResult({status}).message,/been updated/)
+  }
+  assert.equal(cardSetupResult({status:'open'}).retry,true)
 })
 
 
