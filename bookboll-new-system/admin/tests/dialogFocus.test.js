@@ -15,7 +15,7 @@ function environment(t) {
     const panel={...node(),querySelectorAll:()=>[a,hidden,b],querySelector:()=>({id:'test-heading'}),hasAttribute:key=>attrs.has(key),setAttribute:(key,value)=>attrs.set(key,value),contains:n=>[panel,a,b,hidden].includes(n)}
     return {panel,a,b,attrs}
   }
-  function key(key,shiftKey=false){let prevented=false;listeners.get('keydown')?.({key,shiftKey,preventDefault:()=>prevented=true,stopImmediatePropagation(){}});return prevented}
+  function key(key,shiftKey=false){let prevented=false;listeners.get('keydown')?.({key,shiftKey,target:document.activeElement,preventDefault:()=>prevented=true,stopImmediatePropagation(){}});return prevented}
   return {document,listeners,node,make,key}
 }
 test('dialog traps both tab directions and ignores hidden controls',async t=>{
@@ -43,4 +43,15 @@ test('empty dialog keeps focus and updated close callbacks are respected',async 
  assert.equal(e.key('Tab'),true);assert.equal(e.document.activeElement,d.panel)
  dialogFocus.updated(d.panel,{value:()=>closes++});e.key('Escape');assert.equal(closes,1)
  dialogFocus.beforeUnmount(d.panel)
+})
+test('Escape dismisses an open combobox before closing its containing dialog',async t=>{
+ const e=environment(t),d=e.make();let closes=0
+ dialogFocus.mounted(d.panel,{value:()=>closes++})
+ try {
+  await Promise.resolve();d.a.focus()
+  d.a.closest=selector=>selector.includes('[aria-expanded="true"]')?d.a:null
+  assert.equal(e.key('Escape'),false);assert.equal(closes,0)
+  d.a.closest=()=>null
+  assert.equal(e.key('Escape'),true);assert.equal(closes,1)
+ } finally { dialogFocus.beforeUnmount(d.panel) }
 })

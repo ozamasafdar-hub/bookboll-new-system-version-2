@@ -22,6 +22,32 @@ it('allows a free provider without a gateway or customer account to add and mana
     $this->putJson('/api/admin/provider-members/'.$id,array_merge($this->data,['guardian_name'=>'QA Parent','phone'=>'+97400000000']))->assertOk();
     $this->getJson('/api/admin/provider-members/'.$id)->assertOk()->assertJsonPath('data.member.guardian_name','QA Parent')->assertJsonCount(2,'data.activity');
 });
+it('keeps fixed calendar enrolments on one agreed period and enforces their dates on attendance', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-01','Asia/Qatar'));
+    $this->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $this->program->update(['billing_interval'=>'session','monthly_price'=>125,'listing_details'=>['type'=>'drop_in','session_count'=>1,
+        'access_window'=>'fixed','term_starts_on'=>'2027-03-10','term_ends_on'=>'2027-03-10','cancel_mode'=>'period_end']]);
+    $url='/api/admin/provider-members';
+    $data=array_replace($this->data,['starts_on'=>'2027-01-01','ends_on'=>'2027-09-01','agreed_fee'=>1,'billing_interval'=>'monthly']);
+    $member=$this->postJson($url,$data)->assertOk()->assertJsonPath('data.member.effective_status','upcoming')
+        ->assertJsonPath('data.member.starts_on','2027-03-10')->assertJsonPath('data.member.ends_on','2027-03-10')
+        ->assertJsonPath('data.member.billing_interval','once')->assertJsonPath('data.member.total_due',125)->json('data.member');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.programs.0.access_window','fixed')->assertJsonPath('data.programs.0.term_ends_on','2027-03-10');
+    $plan=\App\Models\ProviderMemberPlan::create(['program_id'=>$this->program->id,'name'=>'Other','interval'=>'monthly','currency'=>'QAR','amount'=>1,'active'=>true,'created_by'=>$this->owner->id]);
+    $this->postJson($url,$data+['plan_id'=>$plan->id])->assertUnprocessable();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-10 00:01:00','Asia/Qatar'));
+    $record=$url.'/'.$member['id'];
+    $attend=fn ($date)=>$this->postJson($record.'/attendance',['attended_on'=>$date,'session'=>'class','status'=>'present']);
+    $attend('2027-03-09')->assertUnprocessable();
+    $attend('2027-03-10')->assertOk();
+    $attend('2027-03-10')->assertOk();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-04-10','Asia/Qatar'));
+    $attend('2027-03-11')->assertUnprocessable();
+    $this->postJson($url,$data)->assertUnprocessable();
+    $this->getJson($record)->assertOk()->assertJsonCount(1,'data.member.charges')->assertJsonPath('data.member.next_due_on',null)
+        ->assertJsonPath('data.member.effective_status','expired');
+});
+
 it('enforces tenant boundaries on every manual operation and refuses another business programme',function(){
     $m=manualMember($this);$other=User::factory()->create(['status'=>'active']);$other->assignRole('provider_admin');Business::create(['owner_id'=>$other->id,'name'=>'Other','username'=>'other-manual']);$this->actingAs($other);
     $this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',0)->assertJsonCount(0,'data.programs');

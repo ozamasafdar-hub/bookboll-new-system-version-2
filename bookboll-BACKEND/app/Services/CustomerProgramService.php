@@ -173,7 +173,8 @@ class CustomerProgramService
             'photos'           => $this->allPhotos($program),
             'location'         => $location,
             'openingHours'     => $openingHours,
-            'plans'            => \App\Models\ProviderMemberPlan::where('program_id',$program->id)->where('active',true)->where('public_sale',true)->where('amount','>',0)->orderBy('name')->get(['id','name','amount','interval','currency']),
+            'plans'            => PrepaidMembershipAccess::fixed($program->listing_details ?? []) ? [] :
+                \App\Models\ProviderMemberPlan::where('program_id',$program->id)->where('active',true)->where('public_sale',true)->where('amount','>',0)->orderBy('name')->get(['id','name','amount','interval','currency']),
             'memberCount'      => $memberCount,
             'isMember'         => $isMember,
             'mySubscriptionId' => $mySubscriptionId,
@@ -611,6 +612,7 @@ class CustomerProgramService
 
         return [
             ...$package,
+            ...PrepaidMembershipAccess::window($settings, $venue?->timezone_override ?: config('app.timezone')),
             'promotion' => $promotion,
             'type'=>$settings['type'] ?? null, 'access_type'=>PrepaidMembershipAccess::type($settings, $p->billing_interval),
             'duration_unit'=>$settings['duration_unit'] ?? null, 'duration_count'=>$settings['duration_count'] ?? null,
@@ -645,7 +647,7 @@ class CustomerProgramService
     protected function mapProgramRow(ClassProgram $p): array
     {
         return \Illuminate\Support\Arr::only($this->mapCard($p, 0), [
-            'type','access_type','duration_count','duration_unit','session_count','offer_price','offer_percent','offer_cycles','billing_mode','price',
+            'type','access_type','access_window','term_starts_on','term_ends_on','dated_sessions','sales_close_at','sales_closed','duration_count','duration_unit','session_count','offer_price','offer_percent','offer_cycles','billing_mode','price',
         ]) + [
             'id'                       => $p->uuid,
 

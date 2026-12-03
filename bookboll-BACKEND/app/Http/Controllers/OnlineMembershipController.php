@@ -111,10 +111,11 @@ class OnlineMembershipController extends Controller
             if ($access = $member->access_terms) {
                 $limit = $access['session_count'] ?? null;
                 $ended = in_array($status, ['expired','exhausted','cancelled'], true);
+                $available = \App\Support\PrepaidMembershipAccess::window($member->program->listing_details ?? [], $member->program->venue?->timezone_override ?: config('app.timezone'));
                 $automatic = $access + ['sessions_used'=>$limit ? $member->presentVisits() : null,
                     'sessions_remaining'=>$limit ? max(0, $limit - $member->presentVisits()) : null,
-                    'can_repurchase'=>$visible && $ended && !$activePasses->has($member->program_id.':'.$member->plan_id),
-                    'can_pause'=>!$ended && ($access['pause_mode'] ?? 'disabled') === 'allowed',
+                    'can_repurchase'=>$visible && $ended && empty($available['sales_closed']) && !$activePasses->has($member->program_id.':'.$member->plan_id),
+                    'can_pause'=>in_array($status, ['active','paused'], true) && ($access['pause_mode'] ?? 'disabled') === 'allowed',
                     'can_cancel'=>!$ended && $access['cancel_mode'] === 'immediate'];
             }
             if ($trial && $member->ends_on) {
@@ -134,7 +135,7 @@ class OnlineMembershipController extends Controller
             $rows[] = $automatic + [
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
                 'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
-                'status' => $status, 'ends_on' => $member->ends_on, 'trial' => $trial, 'listing_visible' => $visible,
+                'status' => $status, 'starts_on' => $member->starts_on, 'ends_on' => $member->ends_on, 'trial' => $trial, 'listing_visible' => $visible,
                 'payment_action' => $action, 'next_due_on' => $nextDue, 'currency' => $member->currency,
                 'next_amount' => $nextDue ? (float) $member->agreed_fee : null,
                 'can_pause' => !$trial && ($order->terms['pause_mode'] ?? '') === 'allowed',
@@ -172,7 +173,8 @@ class OnlineMembershipController extends Controller
             }
             abort_if(MembershipCollection::where('member_id',$id)->where('status','open')->exists(), 409, 'Finish or close the outstanding payment link before changing this membership.');
             $today = $ledger->today($member);
-            abort_unless(in_array($member->effectiveStatus($order->terms['sale_quote']['timezone'] ?? null), ['active','paused'], true), 409, 'This membership has ended.');
+            $allowedStates = $action === 'cancel' && $member->access_terms ? ['active','paused','upcoming'] : ['active','paused'];
+            abort_unless(in_array($member->effectiveStatus($order->terms['sale_quote']['timezone'] ?? null), $allowedStates, true), 409, 'This membership is outside its active dates.');
             $member = $ledger->sync($member);
             if ($action === 'cancel') {
                 $end = null;

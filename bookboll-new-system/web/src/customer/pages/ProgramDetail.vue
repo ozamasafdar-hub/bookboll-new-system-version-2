@@ -2,8 +2,10 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
-import { accessDuration, hasCurrentAccess, membershipFormat, prepaidAccess } from '../../lib/membershipBilling.js'
+import { accessDuration, billingDate, programmeDates, hasCurrentAccess, membershipFormat, prepaidAccess } from '../../lib/membershipBilling.js'
 import MembershipCheckoutPanel from '../components/MembershipCheckoutPanel.vue'
+import MembershipCoachProfiles from '../../../../shared/MembershipCoachProfiles.vue'
+import { coachProfiles } from '../../../../shared/membershipCoaches.mjs'
 import { customer } from '../../lib/customerSession.js'
 import { loadProgram, loadOnlineMemberships } from '../data.js'
 import { trackStorefrontEvent } from '../../lib/storefrontEvents.js'
@@ -17,20 +19,15 @@ const formatLabel = computed(() => {
   if (plan.value) return ['weekly','monthly','yearly'].includes(plan.value.interval) ? 'Recurring membership' : 'One-time membership'
   return membershipFormat(details.value) || 'Membership'
 })
-const coach = computed(() => {
-  const settings = details.value
-  const name = program.value?.coach_name
-  if (settings.coach_enabled == null) return name ? { name } : null
-  if (![true, 1, '1'].includes(settings.coach_enabled)) return null
-  if (!name && !settings.coach_photo_url && !settings.coach_message) return null
-  return { name, photo:settings.coach_photo_url, message:settings.coach_message }
-})
+const coaches = computed(() => coachProfiles(program.value))
 const planId=ref(null)
 const plan=computed(()=>data.value?.plans?.find(p=>p.id===planId.value))
 const packageTerms = computed(() => !plan.value && details.value.promotion === 'package' ? details.value : null)
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const classSchedule = computed(() => [...(details.value.schedule || [])].sort((a, b) =>
   a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)))
+const datedSessions = computed(() => [...(details.value.dated_sessions || [])].sort((a,b)=>a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time)))
+const termDates = computed(() => programmeDates(details.value))
 const audience = computed(() => membershipAudienceLabel(program.value || {}))
 const memberships = ref([]), checkingMemberships = ref(false), membershipError = ref(false)
 let membershipRead = 0
@@ -102,10 +99,12 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
         <h1>{{ program.name }}</h1>
         <p v-if="data.location" class="academy-location"><MapPin :size="17"/> {{ data.location.name }}</p>
         <section v-if="program.description"><h2>About this programme</h2><p class="academy-description">{{ program.description }}</p></section>
-        <section v-if="classSchedule.length">
-          <h2><Clock :size="18"/> Weekly class schedule</h2>
+        <section v-if="classSchedule.length || datedSessions.length || termDates">
+          <h2><Clock :size="18"/> Class schedule</h2>
+          <p v-if="termDates"><strong>Programme dates</strong> · {{termDates}}</p>
           <p>Venue local time<span v-if="program.venue_timezone"> · {{ program.venue_timezone }}</span></p>
-          <ul class="class-times"><li v-for="slot in classSchedule" :key="slot.weekday + '/' + slot.start_time"><strong>{{ weekdays[slot.weekday - 1] }}</strong> {{ slot.start_time }} – {{ slot.end_time }}</li></ul>
+          <h3 v-if="classSchedule.length && datedSessions.length">Every week</h3><ul v-if="classSchedule.length" class="class-times"><li v-for="slot in classSchedule" :key="slot.weekday + '/' + slot.start_time"><strong>{{ weekdays[slot.weekday - 1] }}</strong> {{ slot.start_time }} – {{ slot.end_time }}</li></ul>
+          <h3 v-if="datedSessions.length && classSchedule.length">Additional class dates</h3><ul v-if="datedSessions.length" class="class-times"><li v-for="slot in datedSessions" :key="slot.date+slot.start_time"><time :datetime="slot.date">{{billingDate(slot.date)}}</time><span>{{slot.start_time}} – {{slot.end_time}}</span></li></ul>
         </section>
         <section v-else-if="program.schedule_description"><h2><Clock :size="18"/> Schedule</h2><p class="academy-description">{{ program.schedule_description }}</p></section>
         <section>
@@ -113,16 +112,16 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
           <dl class="academy-facts">
             <div><dt>Format</dt><dd>{{ packageTerms ? 'Fixed-term package' : formatLabel }}</dd></div>
             <div v-if="audience"><dt>Who can join</dt><dd>{{ audience }}</dd></div>
-            <div v-if="!plan && details.duration_unit"><dt>Access duration</dt><dd>{{ accessDuration(details.duration_count, details.duration_unit) }}</dd></div>
+            <div v-if="!plan && !termDates && details.duration_unit"><dt>Access duration</dt><dd>{{ accessDuration(details.duration_count, details.duration_unit) }}</dd></div>
             <div v-if="!plan && details.session_count"><dt>Included sessions</dt><dd>{{ details.session_count }}</dd></div>
             <div v-if="details.age_group"><dt>Age group</dt><dd>{{ details.age_group }}</dd></div>
             <div v-if="details.level"><dt>Level</dt><dd>{{ details.level }}</dd></div>
             <div v-if="packageTerms"><dt>Package length</dt><dd>{{ packageTerms.package_months }} months</dd></div>
           </dl>
         </section>
-        <section v-if="coach" class="academy-coach">
-          <div><img v-if="coach.photo" :src="coach.photo" :alt="coach.name || 'Coach'" loading="lazy"/><div><h2>Your coach</h2><strong v-if="coach.name">{{ coach.name }}</strong></div></div>
-          <p v-if="coach.message" class="academy-description">{{ coach.message }}</p>
+        <section v-if="coaches.length">
+          <h2>{{ coaches.length === 1 ? 'Your coach' : 'Your coaches' }}</h2>
+          <MembershipCoachProfiles :profiles="coaches"/>
         </section>
         <section v-for="(title,key) in {inclusions:'What is included',access:'Access and availability',requirements:'What you need'}" :key="key" v-show="details[key]"><h2>{{ title }}</h2><p class="academy-description">{{ details[key] }}</p></section>
         <section v-if="data.location?.address"><h2>Location</h2><p>{{ data.location.address }}</p></section>
@@ -141,6 +140,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
           <p v-else>Your plan is {{ currentMembership.auto_status === 'trialing' ? 'in its free trial' : currentMembership.status }}. You can check payment dates and manage access in My memberships.</p>
           <router-link class="academy-call" to="/my-memberships">{{ currentMembership.payment_action?.kind === 'renew' ? 'View renewal payment' : 'Manage membership' }}</router-link>
         </template>
+        <p v-else-if="program.sales_closed && termDates" role="status">Enrolment has closed for this programme.</p>
         <MembershipCheckoutPanel v-else-if="Number(plan?.amount ?? program.monthly_price) > 0" :program-id="program.id" :plan-id="planId" :package-terms="packageTerms" :standard-monthly-price="Number(program.monthly_price)" :currency="program.currency" :has-trial="canStartTrial" :previous-trial="!plan && Boolean(previousTrial)" :checking-memberships="checkingMemberships"/>
         <p v-else>Online enrolment is currently unavailable.</p>
       </aside></div>
@@ -151,5 +151,5 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
 .academy-trial{display:block;width:100%;margin:10px 0;padding:12px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--surface);cursor:pointer}.academy-call{width:100%;cursor:pointer}
 .academy-facts{display:grid;grid-template-columns:1fr 1fr;gap:20px}.academy-facts dt{font-size:12px;color:var(--text-muted);margin-bottom:6px}.academy-facts dd{margin:0;font-size:14px;white-space:pre-wrap}.academy-page{max-width:1160px;margin:0 auto;padding:30px 24px 80px;color:var(--text)}.academy-back{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted);text-decoration:none;margin-bottom:22px}.academy-gallery>img,.academy-fallback{width:100%;height:340px;object-fit:cover;border-radius:18px;background:var(--surface);display:grid;place-items:center}.academy-thumbs{display:flex;gap:10px;margin-top:12px;overflow:auto}.academy-thumbs button{padding:3px;background:transparent;border:2px solid transparent;border-radius:8px;cursor:pointer}.academy-thumbs button[aria-pressed=true]{border-color:var(--brand,#2563eb)}.academy-thumbs img{width:78px;height:55px;object-fit:cover;border-radius:5px}.academy-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:64px;margin-top:35px}.academy-kicker{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--brand-ink,var(--brand,#2563eb));font-weight:700}.academy-layout h1{font-size:34px;line-height:1.2;letter-spacing:-.02em;margin:12px 0}.academy-location{display:flex;align-items:center;gap:7px;color:var(--text-muted);font-size:14px}.academy-layout article section{padding:24px 0;border-top:1px solid var(--border);margin-top:24px}.academy-layout h2{display:flex;align-items:center;gap:8px;font-size:20px;margin:0 0 14px}.academy-layout p{line-height:1.7;color:var(--text-muted);font-size:14px}.academy-description{white-space:pre-wrap}.academy-layout aside{border:1px solid var(--border);border-radius:16px;padding:26px;background:var(--surface);align-self:start;position:sticky;top:100px}.academy-layout aside h2{margin-top:12px}.academy-price{border-top:1px solid var(--border);margin-top:22px;padding-top:20px}.academy-price strong{font-size:23px}.academy-price small{display:block;font-size:11px;line-height:1.6;color:var(--text-muted);margin:8px 0}.academy-call{display:flex;justify-content:center;align-items:center;gap:10px;padding:14px;border-radius:8px;background:var(--brand,#2563eb);color:white;font-weight:700;text-decoration:none;margin-top:20px}.academy-number{text-align:center;font-variant-numeric:tabular-nums}.academy-direct{border-top:1px solid var(--border);padding-top:16px;margin-top:16px;color:var(--text-muted);font-size:12px;line-height:1.6}.academy-empty{padding:80px 20px;text-align:center}@media(max-width:700px){.academy-facts{display:grid;grid-template-columns:1fr 1fr;gap:20px}.academy-facts dt{font-size:12px;color:var(--text-muted);margin-bottom:6px}.academy-facts dd{margin:0;font-size:14px;white-space:pre-wrap}.academy-page{padding:20px 16px 60px}.academy-gallery>img,.academy-fallback{height:230px}.academy-layout{grid-template-columns:1fr;gap:20px}.academy-layout h1{font-size:28px}.academy-layout aside{position:static;grid-row:2}}
 .academy-layout aside{position:static}.academy-layout aside select{width:100%;margin:6px 0 12px}.class-times{list-style:none;padding:0;margin:12px 0}.class-times li{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
-.academy-coach>div{display:flex;align-items:center;gap:16px}.academy-coach img{width:72px;height:72px;object-fit:cover;border-radius:50%}.academy-coach h2{margin:0 0 4px}.academy-thumbs button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.academy-thumbs button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 </style>

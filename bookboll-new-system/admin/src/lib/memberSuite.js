@@ -10,7 +10,8 @@ export function packageEndsOn(startsOn, months) {
   return new Date(Date.UTC(year,nextMonth,Math.min(day,lastDay)-1)).toISOString().slice(0,10)
 }
 export const passLabels = {time_pass:'Prepaid time pass', drop_in:'Single visit', session_pack:'Visit pack', course_pass:'Prepaid course term', camp_pass:'Prepaid camp term'}
-export function passEndsOn(start, {duration_unit:unit,duration_count:count}) {
+export function passEndsOn(start, {duration_unit:unit,duration_count:count,access_window,term_ends_on}) {
+  if (access_window === 'fixed') return term_ends_on || ''
   if(unit==='months') return packageEndsOn(start,count)
   if(!['days','weeks'].includes(unit) || !Number.isInteger(Number(count)) || Number(count)<1 || !/^\d{4}-\d{2}-\d{2}$/.test(start || '')) return ''
   const last = new Date(start+'T00:00:00Z')
@@ -21,7 +22,7 @@ export function passCancellation(terms) {
   if(!terms) return ''
   if(terms.cancel_mode==='immediate') return terms.session_count?'Cancellation ends access immediately and forfeits unused visits.':'Cancellation ends access immediately.'
   if(!terms.session_count) return 'Members keep access through the last day of their pass.'
-  return terms.duration_unit?'Members keep unused visits until the pass expires.':'Members keep all unused visits.'
+  return terms.access_window === 'fixed' || terms.duration_unit ? 'Members keep unused visits until the pass expires.':'Members keep all unused visits.'
 }
 export function passActions(member, today) {
   const terms=member?.access_terms

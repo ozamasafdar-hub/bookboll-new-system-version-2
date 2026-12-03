@@ -28,6 +28,11 @@ export function accessDuration(count, unit) {
   return count + ' ' + singular + (Number(count) === 1 ? '' : 's')
 }
 
+export function programmeDates(record) {
+  if (record?.access_window !== 'fixed' || !record.term_starts_on || !record.term_ends_on) return ''
+  return record.term_starts_on === record.term_ends_on ? billingDate(record.term_starts_on) : billingDate(record.term_starts_on) + ' – ' + billingDate(record.term_ends_on)
+}
+
 export function prepaidAccess(record) {
   return Object.hasOwn(accessNames, record?.access_type)
 }
@@ -106,9 +111,11 @@ export function paymentSchedule(quote, startTrial) {
     const visits = Number(quote.session_count)
     if (visits > 0) rows.push({ label:'Visits included', value:String(visits) })
     const duration = accessDuration(quote.duration_count, quote.duration_unit)
-    if (duration) rows.push({ label:'Access period', value:duration + ' from the day of payment' })
-    if (duration && quote.access_last_on_if_paid_today) rows.push({ label:'Last day if paid today', value:billingDate(quote.access_last_on_if_paid_today) })
-    if (!duration && visits > 0) rows.push({ label:'Valid until', value:'All included visits have been used' })
+    const dates = programmeDates(quote)
+    if (dates) rows.push({ label:'Programme dates', value:dates })
+    if (!dates && duration) rows.push({ label:'Access period', value:duration + ' from the day of payment' })
+    if (!dates && duration && quote.access_last_on_if_paid_today) rows.push({ label:'Last day if paid today', value:billingDate(quote.access_last_on_if_paid_today) })
+    if (!dates && !duration && visits > 0) rows.push({ label:'Valid until', value:'All included visits have been used' })
   }
   if (!startTrial && Number(quote.offer_percent) > 0 && Number(quote.first_amount) < Number(quote.regular_amount)) {
     rows.push({ label:'Offer', value:Number(quote.offer_percent) + '% off the regular price of ' + billingMoney(quote.regular_amount, quote.currency) })

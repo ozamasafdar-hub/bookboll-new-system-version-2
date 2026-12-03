@@ -654,6 +654,71 @@ it('sends the agreed amount and repeat-safe membership reference through the ins
     }
 });
 
+it('honours the signed calendar term from presale through expiry across storefronts', function (string $channel) {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-25','Asia/Qatar'));
+    $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $terms=['type'=>'course','access_window'=>'fixed','billing_mode'=>'manual','term_starts_on'=>'2027-02-01','term_ends_on'=>'2027-02-06',
+        'dated_sessions'=>[['date'=>'2027-02-04','start_time'=>'11:00','end_time'=>'12:00']],'cancel_mode'=>'period_end'];
+    $this->program->update(['billing_interval'=>'term','listing_details'=>$terms]);
+    $other=ProviderMemberPlan::create(['program_id'=>$this->program->id,'name'=>'Named plan','interval'=>'monthly','currency'=>'QAR',
+        'amount'=>7,'active'=>true,'public_sale'=>true,'created_by'=>$this->owner->id]);
+    $brand=$channel==='marketplace'?[]:['brand_owner'=>(string)$this->owner->id];
+    $prefix='/api/marketplace/programs/'.$this->program->uuid;
+    $quoteUrl=$prefix.'/billing-quote?'.http_build_query($brand);
+    $this->actingAs($this->buyer);
+    $this->getJson($prefix.'?'.http_build_query($brand))->assertOk()->assertJsonCount(0,'data.plans');
+    $this->getJson($prefix.'/billing-quote?'.http_build_query($brand+['plan_id'=>$other->id]))->assertUnprocessable();
+    $this->postJson($this->publicPath,$brand+['plan_id'=>$other->id,'request_id'=>(string)Str::uuid()])->assertUnprocessable();
+    $quote=$this->getJson($quoteUrl)->assertOk()->json('data');
+    expect($quote['access_type'])->toBe('course_pass')->and($quote['term_starts_on'])->toBe('2027-02-01')
+        ->and($quote['access_last_on_if_paid_today'])->toBe('2027-02-06')->and($quote['sales_closed'])->toBeFalse();
+    $this->program->update(['listing_details'=>array_replace($terms,['term_starts_on'=>'2027-02-02'])]);
+    $makePurchase=fn ($fingerprint)=>$this->postJson($this->publicPath,$brand+['terms_fingerprint'=>$fingerprint,'accepted_terms'=>true,'request_id'=>(string)Str::uuid()]);
+    $makePurchase($quote['fingerprint'])->assertConflict();
+    $this->program->update(['listing_details'=>$terms]);
+    membershipOpen($this);
+    $makePurchase($quote['fingerprint'])->assertOk();
+    $order=MembershipCollection::sole();
+    $session=membershipSession($order);
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    $this->program->update(['listing_details'=>array_replace($terms,['term_ends_on'=>'2027-02-07'])]);
+    foreach ([1,2] as $retry) expect(app(MembershipCollections::class)->refresh($order))->toBe('paid');
+    $member=ProviderMember::sole();
+    expect($member->starts_on)->toBe('2027-02-01')->and($member->ends_on)->toBe('2027-02-06')->and($member->billing_interval)->toBe('once')
+        ->and($member->effectiveStatus())->toBe('upcoming')->and($member->charges()->count())->toBe(1)
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toBe(1000);
+    $makePurchase($this->getJson($quoteUrl)->json('data.fingerprint'))->assertConflict();
+    $this->program->update(['listing_details'=>$terms]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-06 23:29','Asia/Qatar'));
+    $closed=$this->getJson($quoteUrl)->assertOk()->assertJsonPath('data.sales_closed',true)->json('data');
+    $makePurchase($closed['fingerprint'])->assertConflict();
+    $account='/api/marketplace/my-online-memberships?'.http_build_query($brand);
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','active')->assertJsonPath('data.memberships.0.payment_action',null)
+        ->assertJsonPath('data.memberships.0.dated_sessions.0.date','2027-02-04')->assertJsonPath('data.memberships.0.starts_on','2027-02-01');
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-07','Asia/Qatar'));
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired')->assertJsonPath('data.memberships.0.can_repurchase',false);
+    expect(app(ProviderMemberLedger::class)->sync($member)->charges()->count())->toBe(1);
+})->with(['marketplace','provider_site']);
+
+it('expires the Stripe Checkout session at the local midnight ending the fixed term', function () {
+    config(['preview.enabled'=>false,'preview.workspace'=>false,'services.stripe.secret'=>'sk_test_fixture']);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-14 12:00','America/New_York'));
+    $this->program->venue->update(['timezone_override'=>'America/New_York']);
+    $this->program->update(['billing_interval'=>'term','listing_details'=>['type'=>'camp','access_window'=>'fixed','term_starts_on'=>'2027-03-14','term_ends_on'=>'2027-03-14']]);
+    $quote=\App\Support\MembershipBillingQuote::for($this->program,null,false);
+    $order=new MembershipCollection(['reference'=>(string)Str::uuid(),'title'=>'Day camp','currency'=>'QAR','amount_minor'=>10000,'terms'=>['sale_quote'=>$quote]]);
+    $order->created_at=now();
+    $previous=ApiRequestor::httpClient();
+    $transport=Mockery::mock(ClientInterface::class);
+    $transport->shouldReceive('request')->once()->andReturnUsing(function ($method,$url,$headers,$params) {
+        expect($params['mode'])->toBe('payment')->and((int)$params['expires_at'])->toBe(\Carbon\CarbonImmutable::parse('2027-03-15 04:00 UTC')->timestamp);
+        return [json_encode(['object'=>'checkout.session','id'=>'cs_fixed','url'=>'https://checkout.stripe.com/test']),200,[]];
+    });
+    ApiRequestor::setHttpClient($transport);
+    try { expect((new MembershipCheckoutGateway)->create($order)['id'])->toBe('cs_fixed'); }
+    finally { ApiRequestor::setHttpClient($previous); }
+});
+
 it('preserves the paid pass duration and settled percentage price until its last local day on either storefront', function (string $channel) {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-30 23:00:00','UTC'));
     $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);

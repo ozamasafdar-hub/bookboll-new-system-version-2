@@ -35,6 +35,7 @@ class MembershipCollections
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
             $terms = $program->listing_details ?? [];
             $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false), $consent['payment_option'] ?? null);
+            abort_if($quote['sales_closed'] ?? false, 409, 'Online enrolment for these membership dates has closed.');
             if ($plan && PrepaidMembershipAccess::type($terms, $program->billing_interval)) {
                 unset($terms['session_count'], $terms['duration_unit'], $terms['duration_count']);
             }
@@ -258,10 +259,10 @@ class MembershipCollections
                 if (! $member) {
                     $access = PrepaidMembershipAccess::snapshot($order->terms['sale_quote'] ?? []);
                     $zone = $access['timezone'] ?? (ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'));
-                    $start = $paidAt->copy()->timezone($zone)->toDateString();
+                    $start = $access['term_starts_on'] ?? $paidAt->copy()->timezone($zone)->toDateString();
                     $packageMonths = $order->terms['sale_quote']['package_months'] ?? null;
                     $duration = $packageMonths ?: ($order->terms['duration_count'] ?? null);
-                    $end = PrepaidMembershipAccess::endOn($start, $packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null), $duration, $zone);
+                    $end = $access['term_ends_on'] ?? PrepaidMembershipAccess::endOn($start, $packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null), $duration, $zone);
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
                         'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end, 'access_terms'=>$access, 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
                         'package_terms' => $packageMonths ? \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_cancel','package_total']) +

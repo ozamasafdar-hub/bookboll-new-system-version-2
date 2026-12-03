@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { billingDate as date, billingMoney as money, billingTime, intervalNoun, membershipFormat, prepaidAccess, safeInvoiceUrl } from '../../lib/membershipBilling.js'
+import { billingDate as date, billingMoney as money, billingTime, intervalNoun, membershipFormat, programmeDates, prepaidAccess, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 
 const props = defineProps({ membership: { type: Object, required: true }, busy: Boolean, opening: Boolean })
 defineEmits(['pay', 'manage'])
@@ -20,7 +20,7 @@ const prepaid = computed(() => !member.value.trial && prepaidAccess(member.value
 const firstInvoice = computed(() => fixedPackage.value && member.value.auto_status === 'incomplete' && invoice.value)
 const canManage = computed(() => automatic.value
   ? !member.value.cancel_scheduled_for && ['trialing','active','past_due','unpaid','paused'].includes(member.value.auto_status)
-  : ['active', 'paused'].includes(member.value.status))
+  : ['active', 'paused'].includes(member.value.status) || (member.value.status === 'upcoming' && member.value.can_cancel === true))
 const listing = computed(() => ({
   path: '/programs/' + member.value.program,
   query: member.value.plan_id ? { plan: member.value.plan_id } : {},
@@ -73,6 +73,7 @@ const status = computed(() => {
     </div>
     <div v-if="prepaid" class="plan-billing">
       <strong>{{ membershipFormat(member) }} · Paid once</strong>
+      <p v-if="programmeDates(member)">Programme dates · {{programmeDates(member)}}</p>
       <p v-if="member.session_count > 0 && member.sessions_remaining != null">{{ member.sessions_remaining }} of {{ member.session_count }} {{ Number(member.session_count)===1?'visit':'visits' }} remaining.</p>
     </div>
     <p v-if="prepaid && member.status==='active'" class="access-end">Give the venue team the name on your membership when you check in.</p>
@@ -83,14 +84,14 @@ const status = computed(() => {
     </div>
     <p v-if="member.cancel_scheduled_for && member.status !== 'cancelled'" class="access-end">Cancellation takes effect on <time :datetime="member.cancel_scheduled_for">{{ date(member.cancel_scheduled_for) }}</time>.</p>
     <p v-else-if="!fixedPackage && automatic && member.commitment_ends_on && canManage && !trialing" class="access-end">Minimum paid term ends <time :datetime="member.commitment_ends_on">{{ date(member.commitment_ends_on) }}</time>.</p>
-    <p v-if="!fixedPackage && member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
+    <p v-if="!programmeDates(member) && !fixedPackage && member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
     <footer>
       <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Resolve payment in Stripe' }}</a>
       <button v-if="renewal" type="button" class="personal-button primary" :disabled="busy" @click="$emit('pay', member)">{{ opening ? 'Opening checkout…' : 'Pay ' + money(action.amount, action.currency) }}</button>
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
-      <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>
+      <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{programmeDates(member)?'View programme':member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>
       <router-link v-else-if="member.listing_visible !== false" :to="listing" class="plan-link">View plan</router-link>
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
       <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : prepaid ? 'End pass early' : 'Cancel membership' }}</button>

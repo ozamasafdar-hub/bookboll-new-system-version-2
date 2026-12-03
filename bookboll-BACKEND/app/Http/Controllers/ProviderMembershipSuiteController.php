@@ -31,7 +31,7 @@ class ProviderMembershipSuiteController extends Controller {
         if (!empty($d['plan_id'])) $this->plans($r)->where('program_id',$d['program_id'])->findOrFail($d['plan_id']);
         $c=$id?$this->classes($r)->findOrFail($id):new ProviderMemberClass(['created_by'=>$r->user()->id]);
         if ($id) {
-            abort_if($c->from_listing, 422, 'Edit these weekly hours in the membership listing. You can cancel an individual class in the calendar.');
+            abort_if($c->from_listing, 422, 'Edit these class dates and times in the membership listing. You can cancel an individual class in the calendar.');
             abort_if($c->program_id!=$d['program_id'],422,'A class cannot move to another membership listing.');
             // Keep historical roster/time identity. Stop a schedule and create a new one for changed times.
             foreach (['plan_id','starts_on','starts_at','ends_at','weekdays'] as $key) {

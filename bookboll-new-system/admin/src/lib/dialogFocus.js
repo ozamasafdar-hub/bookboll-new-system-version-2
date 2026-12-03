@@ -49,6 +49,8 @@ function onKey(event) {
   const record = stack.at(-1)
   if (!record) return
   if (event.key === 'Escape' && typeof record.close === 'function') {
+    // Let an expanded combobox handle its own Escape before dismissing its dialog.
+    if (record.el.contains(event.target) && event.target?.closest?.('[role="combobox"][aria-haspopup="listbox"][aria-expanded="true"]')) return
     event.preventDefault()
     event.stopImmediatePropagation()
     record.close()

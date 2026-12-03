@@ -63,7 +63,7 @@ watch([() => props.programId, () => props.planId, startTrial, paymentOption], re
 
 onBeforeUnmount(() => { sequence++; checked.value = false })
 async function submit() {
-  if (!checked.value || !quote.value || props.checkingMemberships || busy.value) return
+  if (!checked.value || !quote.value || quote.value.sales_closed || props.checkingMemberships || busy.value) return
   const fingerprint = quote.value.fingerprint
   busy.value = true
   error.value = ''
@@ -113,6 +113,7 @@ async function submit() {
     </fieldset>
     <p v-if="quoting" role="status">Loading your payment schedule…</p>
     <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
+    <p v-else-if="quote?.sales_closed" role="status">Enrolment has closed for this programme.</p>
     <template v-else-if="quote">
       <div class="due-today"><span>Due today</span><strong>{{ due }}</strong></div>
       <section v-if="trialTerms" class="trial-summary" aria-label="Free trial terms">
@@ -125,9 +126,13 @@ async function submit() {
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>
       <p v-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
+      <p v-else-if="prepaid && quote.access_window==='fixed'">Pay once for access during the programme dates shown above. Joining after the first day gives access for the rest of the term.</p>
       <p v-else-if="prepaid">Pay once. Access starts when your payment is confirmed and does not renew.</p>
       <p v-else-if="!startTrial && automatic">Your saved card is charged automatically until cancellation takes effect.</p>
       <p v-else-if="!startTrial && ['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
+      <details v-if="quote.dated_sessions?.length || quote.schedule?.length" class="checkout-policies"><summary>Class schedule</summary>
+        <ul><li v-for="s in quote.schedule" :key="'w'+s.weekday+s.start_time">{{['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][s.weekday-1]}} · {{s.start_time}} – {{s.end_time}}</li><li v-for="s in quote.dated_sessions" :key="s.date+s.start_time">{{billingDate(s.date)}} · {{s.start_time}} – {{s.end_time}}</li></ul><p>{{quote.timezone || 'Venue local time'}}</p>
+      </details>
       <details v-if="!expires" class="checkout-policies" open>
         <summary>{{ cardTrial ? 'Once paid access starts' : 'Cancellation and pauses' }}</summary>
         <p v-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
@@ -146,6 +151,7 @@ async function submit() {
         <span v-if="trialTerms">{{ trialTerms.consent }}</span>
         <span v-else-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
         <span v-else-if="packageQuote">I agree to the package terms and the one-time price shown above.</span>
+        <span v-else-if="prepaid && quote.access_window==='fixed'">I agree to pay {{due}} once for the programme dates, class schedule and cancellation terms shown here.</span>
         <span v-else-if="prepaid">I agree to pay {{ due }} once for the access and terms shown above.</span>
         <span v-else-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
         <span v-else>I agree to the price, payment schedule and cancellation terms.</span>

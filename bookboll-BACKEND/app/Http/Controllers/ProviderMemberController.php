@@ -80,7 +80,8 @@ class ProviderMemberController extends Controller {
         if (!$type) return [];
         $regular = Money::toMinor($program->monthly_price, $program->currency);
         $price = ($terms['promotion'] ?? null) === 'offer' ? MembershipBillingQuote::offerMinor($regular, $program->currency, $terms) : $regular;
-        return \Illuminate\Support\Arr::only($terms, ['duration_count','duration_unit','session_count']) + [
+        return PrepaidMembershipAccess::window($terms, $program->venue?->timezone_override ?: config('app.timezone')) +
+            \Illuminate\Support\Arr::only($terms, ['duration_count','duration_unit','session_count']) + [
             'access_type'=>$type, 'price'=>Money::toMajor($price, $program->currency), 'cancel_mode'=>$terms['cancel_mode'] ?? 'immediate',
         ];
     }
@@ -103,6 +104,7 @@ class ProviderMemberController extends Controller {
         if (!empty($d['plan_id'])) {
             $plan=ProviderMemberPlan::where('program_id',$d['program_id'])->findOrFail($d['plan_id']);
             if (!$r->route('id')) {
+                abort_if(PrepaidMembershipAccess::fixed($program->listing_details ?? []), 422, 'This membership is sold for its listed dates and price.');
                 abort_unless($plan->active,422,'Choose an active plan.');
                 $d=array_merge($d,['agreed_fee'=>$plan->amount,'currency'=>$plan->currency,'billing_interval'=>$plan->interval,'plan_name'=>$plan->name]);
             }
@@ -120,7 +122,14 @@ class ProviderMemberController extends Controller {
         } elseif (!$r->route('id') && empty($d['plan_id']) && PrepaidMembershipAccess::type($program->listing_details ?? [], $program->billing_interval)) {
             $quote = MembershipBillingQuote::for($program, null, false);
             $d['access_terms'] = PrepaidMembershipAccess::snapshot($quote);
-            $d['ends_on'] = PrepaidMembershipAccess::endOn($d['starts_on'], $quote['duration_unit'], $quote['duration_count'], $quote['timezone']);
+            if (PrepaidMembershipAccess::fixed($quote)) {
+                abort_if(empty($quote['term_starts_on']) || empty($quote['term_ends_on']) || $quote['term_ends_on'] < now($quote['timezone'])->toDateString(), 422,
+                    'Enrolment for these membership dates has ended.');
+                $d['starts_on'] = $quote['term_starts_on'];
+                $d['ends_on'] = $quote['term_ends_on'];
+            } else {
+                $d['ends_on'] = PrepaidMembershipAccess::endOn($d['starts_on'], $quote['duration_unit'], $quote['duration_count'], $quote['timezone']);
+            }
             $d['agreed_fee'] = $quote['first_amount'];
             $d['currency'] = $quote['currency'];
             $d['billing_interval'] = 'once';
@@ -158,7 +167,7 @@ class ProviderMemberController extends Controller {
             if ($m->access_terms) {
                 $status = $m->effectiveStatus();
                 $allowed = match ($d['status']) {
-                    'cancelled' => in_array($status, ['active','paused'], true) && $m->access_terms['cancel_mode'] === 'immediate',
+                    'cancelled' => in_array($status, ['active','paused','upcoming'], true) && $m->access_terms['cancel_mode'] === 'immediate',
                     'paused' => $status === 'active' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
                     'active' => $status === 'paused' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
                 };
@@ -182,9 +191,11 @@ class ProviderMemberController extends Controller {
         });
     }
     public function attendance(Request $r, int $id) {
-        $d=$r->validate(['attended_on'=>'required|date_format:Y-m-d|before_or_equal:today','session'=>'required|string|max:100','status'=>'required|in:present,absent,excused','note'=>'nullable|string|max:500']);
+        $d=$r->validate(['attended_on'=>'required|date_format:Y-m-d','session'=>'required|string|max:100','status'=>'required|in:present,absent,excused','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
+            $zone = $m->access_terms['timezone'] ?? ($m->program?->venue?->timezone_override ?: config('app.timezone'));
+            abort_if($d['attended_on'] > now($zone)->toDateString(), 422, 'Attendance can be recorded on or after the class date.');
             abort_if($d['attended_on']<$m->starts_on || ($m->ends_on && $d['attended_on']>$m->ends_on),422,'Attendance must be within the membership dates.');
             abort_if($d['status']==='present' && $m->status!=='active',422,'Resume this membership before marking the member present.');
             if ($d['status']==='present') $m->checkSessionLimit(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])]);

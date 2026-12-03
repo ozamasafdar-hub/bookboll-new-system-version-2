@@ -1,3 +1,7 @@
+import { coachProfiles, hasCoachDetails } from '../../../shared/membershipCoaches.mjs'
+
+import { datedScheduleIssue, termIssue } from './membershipSchedule.js'
+
 export const planIntervals = { weekly: 'Week', monthly: 'Month', yearly: 'Year', session: 'Session' }
 export const audiences = {
   everyone: 'Everyone', kids_female: 'Girls', kids_male: 'Boys', kids_mixed: 'Kids · mixed',
@@ -25,7 +29,7 @@ export function currentMembershipFormat(form) {
   if (t.type === 'time_pass' && form.billing_interval !== 'term') return 'custom'
   return membershipFormats[t.type] ? t.type : 'custom'
 }
-const planFields = ['type','duration_unit','duration_count','session_count','billing_mode','promotion','trial_days','trial_months','trial_policy',
+const planFields = ['type','access_window','term_starts_on','term_ends_on','duration_unit','duration_count','session_count','billing_mode','promotion','trial_days','trial_months','trial_policy',
   'offer_price','offer_percent','offer_cycles','package_months','package_payments','package_cancel','package_monthly_price','package_upfront_price',
   'commitment_months','cancel_mode','pause_mode']
 export function captureMembershipTerms(form) {
@@ -35,11 +39,12 @@ export function captureMembershipTerms(form) {
 export function changeMembershipFormat(form, format, previous) {
   if (!membershipFormats[format] && !previous) return
   const base = { type:format, billing_mode:'manual', promotion:'none', trial_policy:'auto_charge', cancel_mode:'period_end', pause_mode:'disabled' }
+  base.access_window = ['course','camp'].includes(format) ? 'fixed' : 'rolling'
   let interval = 'term'
   if (format === 'ongoing' || format === 'fixed_package') {
     interval = 'monthly'
     base.billing_mode = 'automatic'
-    if (format === 'fixed_package') Object.assign(base,{type:'ongoing',promotion:'package',package_months:3,package_payments:'both',package_cancel:'period_end'})
+    if (format === 'fixed_package') Object.assign(base,{type:'ongoing',promotion:'package',package_months:3,package_payments:'both',package_cancel:'term_end'})
   } else if (['pack','drop_in'].includes(format)) {
     interval = 'session'
     base.session_count = format === 'pack' ? 5 : 1
@@ -70,7 +75,7 @@ export const steps = [
   { id: 'details', title: 'Listing details', hint: 'Format, venue and photos' },
   { id: 'pricing', title: 'Pricing & policies', hint: 'Price, offers and payment terms' },
   { id: 'access', title: 'Member access', hint: 'Audience and visits' },
-  { id: 'schedule', title: 'Class schedule', hint: 'Optional weekly timetable' },
+  { id: 'schedule', title: 'Class schedule', hint: 'Weekly classes and individual dates' },
   { id: 'review', title: 'Review & publish', hint: 'Check terms and visibility' },
 ]
 
@@ -85,6 +90,9 @@ function audienceFor(program) {
 export function editMembership(program = {}) {
   const form = JSON.parse(JSON.stringify(program))
   const terms = form.listing_details || {}
+  const coaches = coachProfiles(form).map(coach => ({
+    name: coach.name || '', message: coach.message || '', photo_url: coach.photo_url || '',
+  }))
   const newListing = !form.id && !form.uuid && !form.billing_interval && !form.listing_details
   const images = Array.isArray(form.images) ? form.images : []
   const photos = [...new Set([form.photo_url, ...images].map(photo => typeof photo === 'string' ? photo : photo?.url)
@@ -97,13 +105,18 @@ export function editMembership(program = {}) {
     show_on_marketplace: Boolean(form.show_on_marketplace ?? true), show_on_provider_site: Boolean(form.show_on_provider_site ?? true),
     listing_details: {
       type: newListing ? null : 'ongoing', duration_unit: null, age_group: 'All ages', audience_group: audienceFor(form),
-      billing_mode: newListing ? 'automatic' : 'manual', promotion: 'none', coach_enabled: Boolean(form.coach_name),
+      billing_mode: newListing ? 'automatic' : 'manual', promotion: 'none',
       pause_mode:'disabled', cancel_mode: 'immediate', ...terms,
+      coach_enabled: terms.coach_enabled == null ? Boolean(coaches.length) : [true, 1, '1'].includes(terms.coach_enabled),
+      coaches,
       commitment_months: Number(terms.commitment_months) === 0 ? null : terms.commitment_months ?? null,
       offer_cycles: terms.offer_cycles ?? (terms.promotion === 'offer' && terms.billing_mode === 'automatic' ? 1 : null),
+      ...(terms.promotion === 'package' ? {package_cancel: terms.package_cancel ?? 'period_end'} : {}),
       // A stored trial without a policy has always been opt-in. On other
       // promotions the saved value is just a placeholder for an unused option.
       trial_policy: terms.promotion !== 'trial' || terms.trial_policy === 'auto_charge' ? 'auto_charge' : 'expires',
+      access_window: terms.access_window === 'fixed' ? 'fixed' : 'rolling',
+      dated_sessions: Array.isArray(terms.dated_sessions) ? terms.dated_sessions.map(row => ({...row})) : [],
       schedule: Array.isArray(terms.schedule) ? terms.schedule.map(row => ({...row})) : [],
       level: terms.level || 'All levels',
     },
@@ -129,6 +142,13 @@ export function membershipPayload(form, currency, draft) {
     terms.cancel_mode = 'period_end'
     terms.pause_mode = 'disabled'
   }
+  if (terms.access_window === 'fixed') {
+    terms.duration_unit = null
+    terms.duration_count = null
+  } else {
+    terms.term_starts_on = null
+    terms.term_ends_on = null
+  }
   if (!terms.duration_unit) terms.duration_count = null
   if (terms.promotion !== 'trial') {
     terms.trial_days = null
@@ -152,13 +172,17 @@ export function membershipPayload(form, currency, draft) {
   } else {
     for (const key of ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']) delete terms[key]
   }
-  if (!terms.coach_enabled) { terms.coach_photo_url = null; terms.coach_message = null }
+  terms.coaches = terms.coach_enabled ? terms.coaches.map(coach => ({
+    name: coach.name.trim(), message: coach.message.trim(), photo_url: coach.photo_url.trim(),
+  })) : []
+  terms.coach_message = terms.coaches[0]?.message || null
+  terms.coach_photo_url = terms.coaches[0]?.photo_url || null
   const group = terms.audience_group || 'everyone'
   const audience = group === 'everyone' ? 'both' : group.split('_')[0]
   const gender = group.endsWith('_female') ? 'women' : group.endsWith('_male') ? 'men' : 'mixed'
   const payload = { ...form, audience, gender_policy: gender, currency, is_draft: draft, status: draft ? 'inactive' : 'active',
     monthly_price: Number(form.monthly_price || 0), location_id: form.location_id || null, listing_details:terms,
-    coach_name: terms.coach_enabled ? form.coach_name || '' : '' }
+    coach_name: terms.coaches[0]?.name || '' }
   delete payload.contact_phone
   return payload
 }
@@ -185,7 +209,9 @@ export function stepIssue(step, form, currency) {
     if (!form.location_id) return 'Choose the venue for this membership.'
     if (!form.sport_category) return 'Choose a sport or activity.'
     const format=currentMembershipFormat(form)
-    if (format==='time_pass' && (!['days','weeks','months'].includes(t.duration_unit) || !whole(t.duration_count,1,3650))) return 'Set the access length and unit for this prepaid pass.'
+    const windowError = termIssue(t)
+    if (windowError) return windowError
+    if (t.access_window !== 'fixed' && format==='time_pass' && (!['days','weeks','months'].includes(t.duration_unit) || !whole(t.duration_count,1,3650))) return 'Set the access length and unit for this prepaid pass.'
     if (prepaidFormats.includes(format)) {
       if (format==='pack' && !whole(t.session_count,1,10000)) return 'Enter between 1 and 10,000 visits for this pack.'
       if (format==='drop_in' && !whole(t.session_count,1,1)) return 'A single visit includes one admission.'
@@ -196,8 +222,12 @@ export function stepIssue(step, form, currency) {
     if (t.duration_unit && !whole(t.duration_count, 1, 3650)) return 'Enter the number of days, weeks or months of access.'
     if ((t.session_count || form.billing_interval === 'session') && !whole(t.session_count, 1, 10000)) return 'Enter the number of visits included in this membership.'
   }
-  if (step === 'schedule') return scheduleIssue(t.schedule)
-  if (step === 'access' && t.coach_enabled && !form.coach_name?.trim()) return 'Enter the coach’s name or turn off the coach profile.'
+  if (step === 'schedule') return scheduleIssue(t.schedule) || datedScheduleIssue(t.dated_sessions, t.schedule, t)
+  if (step === 'access' && t.coach_enabled) {
+    if (!t.coaches?.length) return 'Add a coach profile or turn off coach profiles.'
+    const blank = t.coaches.findIndex(coach => !hasCoachDetails(coach))
+    if (blank >= 0) return 'Add a name, message or photo for coach '+(blank+1)+', or remove the profile.'
+  }
   if (step === 'pricing') {
     if (!currency) return 'Set the venue location to price this membership.'
     const regular = Number(form.monthly_price)

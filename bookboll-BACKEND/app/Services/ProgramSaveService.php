@@ -13,6 +13,7 @@ use App\Support\CityModules;
 use App\Support\CommissionPolicy;
 use App\Support\Money;
 use App\Support\MembershipBillingQuote;
+use App\Support\PrepaidMembershipAccess;
 use App\Support\StripeMinimumCharge;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -155,14 +156,11 @@ class ProgramSaveService
             abort_if(StripeMinimumCharge::isBelowFloor((float) $data['monthly_price'], $data['currency']), 422, 'The membership price is below the minimum for card payments in this currency.');
         }
         $settings = $data['listing_details'] ?? [];
-        if (array_key_exists('coach_enabled', $settings)) {
-            $settings['coach_enabled'] = (bool) $settings['coach_enabled'];
-            if (!$settings['coach_enabled']) {
-                $data['coach_name'] = '';
-                unset($settings['coach_photo_url'], $settings['coach_message']);
-            } elseif (!$isDraft) {
-                abort_if(trim($data['coach_name'] ?? '') === '', 422, 'Enter the coach or instructor’s name.');
-            }
+        $this->normalizeCoaches($settings, $data, $existing, $isDraft);
+        if (PrepaidMembershipAccess::fixed($settings)) {
+            unset($settings['duration_unit'], $settings['duration_count']);
+        } else {
+            unset($settings['term_starts_on'], $settings['term_ends_on']);
         }
         if (($settings['promotion'] ?? '') === 'package') {
             if (($settings['package_payments'] ?? '') === 'upfront') {
@@ -408,14 +406,66 @@ class ProgramSaveService
         ];
     }
 
+    private function normalizeCoaches(array &$settings, array &$data, ?ClassProgram $existing, bool $draft): void
+    {
+        $previous = $existing?->listing_details ?? [];
+        $coachFields = array_flip(['coaches', 'coach_enabled', 'coach_message', 'coach_photo_url']);
+        if (!array_intersect_key($settings, $coachFields) && !array_intersect_key($previous, $coachFields)
+            && empty($existing?->coach_name) && !isset($data['coach_name'])) return;
+        if (array_key_exists('coaches', $settings)) {
+            $profiles = $settings['coaches'] ?? [];
+            $enabled = $settings['coach_enabled'] ?? (bool) $profiles;
+        } else {
+            // A client editing only the old coach fields can change the first profile.
+            // Keep the other coaches and any fields that weren't submitted.
+            $profiles = $previous['coaches'] ?? [];
+            $first = $profiles[0] ?? [];
+            $profiles[0] = [
+                'name' => array_key_exists('coach_name', $data) ? $data['coach_name'] : ($first['name'] ?? $existing?->coach_name),
+                'message' => array_key_exists('coach_message', $settings) ? $settings['coach_message'] : ($first['message'] ?? $previous['coach_message'] ?? null),
+                'photo_url' => array_key_exists('coach_photo_url', $settings) ? $settings['coach_photo_url'] : ($first['photo_url'] ?? $previous['coach_photo_url'] ?? null),
+            ];
+            $enabled = $settings['coach_enabled'] ?? ($previous['coach_enabled'] ?? (bool) array_filter($profiles[0], fn ($v) => $v !== null && $v !== ''));
+        }
+        $coaches = [];
+        if ($enabled) {
+            foreach ($profiles as $i => $profile) {
+                $coach = [
+                    'name' => trim($profile['name'] ?? ''),
+                    'message' => trim($profile['message'] ?? ''),
+                    'photo_url' => trim($profile['photo_url'] ?? ''),
+                ];
+                if (implode('', $coach) === '') {
+                    abort_unless($draft, 422, 'Add a name, message or photo for coach '.($i + 1).', or remove the profile.');
+                    continue;
+                }
+                $coaches[] = $coach;
+            }
+            abort_if(!$draft && !$coaches, 422, 'Add a coach profile or turn off coach profiles.');
+        }
+        $settings['coach_enabled'] = (bool) $enabled;
+        $settings['coaches'] = $coaches;
+        $data['coach_name'] = $coaches[0]['name'] ?? '';
+        unset($settings['coach_message'], $settings['coach_photo_url']);
+        if (($coaches[0]['message'] ?? '') !== '') $settings['coach_message'] = $coaches[0]['message'];
+        if (($coaches[0]['photo_url'] ?? '') !== '') $settings['coach_photo_url'] = $coaches[0]['photo_url'];
+    }
+
     private function validateTerms(array $data, array $settings): void
     {
         $interval = $data['billing_interval'] ?? 'monthly';
         $automatic = ($settings['billing_mode'] ?? 'manual') === 'automatic';
         $promotion = $settings['promotion'] ?? 'none';
         $type = $settings['type'] ?? null;
+        $fixed = PrepaidMembershipAccess::fixed($settings);
+        if ($fixed) {
+            abort_unless(!empty($settings['term_starts_on']) && !empty($settings['term_ends_on']) && $settings['term_ends_on'] >= $settings['term_starts_on'],
+                422, 'Choose a start date and a last access date on or after it.');
+            abort_unless(PrepaidMembershipAccess::type($settings, $interval) && !$automatic && in_array($promotion, ['none','offer'], true),
+                422, 'Choose a one-time prepaid membership for fixed calendar dates.');
+        }
         if ($type === 'time_pass') {
-            abort_unless($interval === 'term' && !$automatic && !empty($settings['duration_count']) && !empty($settings['duration_unit']), 422, 'Choose a prepaid access period for the time pass.');
+            abort_unless($interval === 'term' && !$automatic && ($fixed || (!empty($settings['duration_count']) && !empty($settings['duration_unit']))), 422, 'Choose a prepaid access period for the time pass.');
             abort_if(!empty($settings['session_count']), 422, 'Use a session pack to limit the number of visits.');
         }
         if ($interval === 'session' && in_array($type, ['pack','drop_in'], true)) {
@@ -466,6 +516,16 @@ class ProgramSaveService
             abort_if(isset($lastEnd[$day]) && $slot['start_time'] < $lastEnd[$day], 422, 'Class times overlap on the same day.');
             $lastEnd[$day] = $slot['end_time'];
         }
+        $lastEnd = [];
+        foreach (collect($settings['dated_sessions'] ?? [])->sortBy('start_time') as $slot) {
+            $date = $slot['date'];
+            abort_if($fixed && ($date < $settings['term_starts_on'] || $date > $settings['term_ends_on']), 422, 'Choose a class date within the membership dates.');
+            abort_if($slot['end_time'] <= $slot['start_time'], 422, 'Each class must end after its start time on the same day.');
+            $weekday = \Carbon\CarbonImmutable::parse($date)->dayOfWeekIso;
+            $weeklyConflict = $slots->contains(fn ($weekly) => (int) $weekly['weekday'] === $weekday && $slot['start_time'] < $weekly['end_time'] && $weekly['start_time'] < $slot['end_time']);
+            abort_if($weeklyConflict || (isset($lastEnd[$date]) && $slot['start_time'] < $lastEnd[$date]), 422, 'Class times overlap on the same date.');
+            $lastEnd[$date] = $slot['end_time'];
+        }
     }
 
     protected function validated(Request $request): array
@@ -478,7 +538,15 @@ class ProgramSaveService
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',
             'currency' => 'nullable|string|alpha:ascii|size:3', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
-            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,offer_percent,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule,package_months,package_payments,package_cancel,package_monthly_price,package_upfront_price,coach_enabled,coach_photo_url,coach_message',
+            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,offer_percent,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule,package_months,package_payments,package_cancel,package_monthly_price,package_upfront_price,coach_enabled,coach_photo_url,coach_message,coaches,access_window,term_starts_on,term_ends_on,dated_sessions',
+            'listing_details.access_window' => 'nullable|in:fixed,rolling',
+            'listing_details.term_starts_on' => 'nullable|date_format:Y-m-d',
+            'listing_details.term_ends_on' => 'nullable|date_format:Y-m-d',
+            'listing_details.dated_sessions' => 'nullable|array|max:60|list',
+            'listing_details.dated_sessions.*' => 'required|array:date,start_time,end_time',
+            'listing_details.dated_sessions.*.date' => $timeRequired.'|date_format:Y-m-d',
+            'listing_details.dated_sessions.*.start_time' => $timeRequired.'|date_format:H:i',
+            'listing_details.dated_sessions.*.end_time' => $timeRequired.'|date_format:H:i',
             'listing_details.offer_percent' => 'nullable|numeric|decimal:0,2|between:0.01,99.99',
             'listing_details.package_months' => 'nullable|integer|between:2,24',
             'listing_details.package_payments' => 'nullable|in:monthly,upfront,both',
@@ -486,6 +554,11 @@ class ProgramSaveService
             'listing_details.package_monthly_price' => 'nullable|numeric|decimal:0,2|min:0|max:1000000',
             'listing_details.package_upfront_price' => 'nullable|numeric|decimal:0,2|min:0|max:24000000',
             'listing_details.coach_enabled' => 'nullable|boolean',
+            'listing_details.coaches' => 'sometimes|array|list',
+            'listing_details.coaches.*' => 'array:name,message,photo_url',
+            'listing_details.coaches.*.name' => 'nullable|string|max:150',
+            'listing_details.coaches.*.message' => 'nullable|string|max:1000',
+            'listing_details.coaches.*.photo_url' => 'nullable|url:http,https|max:2048',
             'listing_details.coach_message' => 'nullable|string|max:1000',
             'listing_details.coach_photo_url' => 'nullable|url:http,https|max:2048',
             'listing_details.billing_mode' => 'nullable|in:manual,automatic',

@@ -23,6 +23,12 @@ final class MembershipBillingQuote
         $terms = $program->listing_details ?? [];
         $interval = $plan?->interval ?: ($program->billing_interval ?: 'once');
         $listingAccess = PrepaidMembershipAccess::type($terms, $program->billing_interval);
+        $fixed = PrepaidMembershipAccess::fixed($terms);
+        if ($fixed) {
+            abort_if($plan, 422, 'This membership is sold for its listed dates and price.');
+            abort_unless($listingAccess && ($terms['billing_mode'] ?? 'manual') !== 'automatic' && in_array($terms['promotion'] ?? 'none', ['none','offer'], true),
+                422, 'This fixed-date membership needs a one-time payment.');
+        }
         // Named plans have their own price and interval and do not buy the listing's prepaid pass.
         if ($plan && $listingAccess) unset($terms['duration_unit'], $terms['duration_count'], $terms['session_count']);
         $recurring = in_array($interval, ['weekly', 'monthly', 'yearly'], true);
@@ -88,6 +94,11 @@ final class MembershipBillingQuote
         }
         $access = !$plan && $listingAccess ? ['access_type'=>$listingAccess, 'access_last_on_if_paid_today'=>PrepaidMembershipAccess::endOn(
             $today->toDateString(), $terms['duration_unit'] ?? null, $terms['duration_count'] ?? null, $zone)] : [];
+        $access += PrepaidMembershipAccess::window($terms, $zone);
+        if ($fixed) {
+            $access['access_last_on_if_paid_today'] = $terms['term_ends_on'] ?? null;
+            $access['schedule'] = $terms['schedule'] ?? [];
+        }
         $fixedWithoutPauses = in_array($access['access_type'] ?? null, ['time_pass','session_pack','drop_in'], true);
         if ($promotion === 'offer' && isset($terms['offer_percent'])) $access['offer_percent'] = (float) $terms['offer_percent'];
         $quote = $trial + $package + $access + [

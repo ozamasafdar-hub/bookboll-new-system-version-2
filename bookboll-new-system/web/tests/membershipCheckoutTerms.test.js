@@ -8,6 +8,15 @@ function schedule(quote, trial = false) {
   return Object.fromEntries(paymentSchedule(quote, trial).map(({label, value}) => [label, value.replaceAll('\u00a0',' ')]))
 }
 
+test('a calendar-based membership always displays its exact dates and included visits', () => {
+  const fixed={interval:'session',access_type:'session_pack',access_window:'fixed',term_starts_on:'2027-07-01',term_ends_on:'2027-07-31',session_count:4,first_amount:40,regular_amount:40,currency:'AUD'}
+  const labels=schedule(fixed)
+  assert.equal(labels['Programme dates'],billingDate(fixed.term_starts_on)+' – '+billingDate(fixed.term_ends_on))
+  assert.equal(labels['Visits included'],'4')
+  assert.equal(labels['Valid until'],undefined)
+  assert.equal(labels['Last day if paid today'],undefined)
+})
+
 test('a one-time pass shows the inclusive last day, exact discount and no renewal schedule', () => {
   const quote = {interval:'term', currency:'QAR', regular_amount:120, first_amount:90, offer_percent:25,
     access_type:'time_pass', duration_count:2, duration_unit:'weeks', access_last_on_if_paid_today:'2027-01-04'}

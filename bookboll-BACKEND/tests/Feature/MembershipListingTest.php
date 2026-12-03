@@ -91,6 +91,51 @@ it('adds a suggested activity to the public catalogue only when the listing chan
     $this->assertDatabaseHas('custom_types', $type + ['status' => 'approved']);
 });
 
+it('keeps multiple coaches through draft, approval and both public membership details', function () {
+    $url = '/api/admin/subscriptions/programs';
+    $body = ['name' => 'Team coached classes', 'location_id' => $this->venue->id, 'monthly_price' => 100];
+    $profiles = [
+        ['name' => 'Dana', 'message' => 'Welcome to class.', 'photo_url' => 'https://example.org/dana.jpg'],
+        ['name' => '', 'message' => 'Bring your swim cap.', 'photo_url' => ''],
+        ['name' => '', 'message' => '', 'photo_url' => 'https://example.org/assistant.jpg'],
+    ];
+    $terms = ['coach_enabled' => true, 'coaches' => $profiles];
+    $this->actingAs($this->owner);
+    $draft = $this->postJson($url, $body + ['is_draft' => true, 'listing_details' => $terms])
+        ->assertOk()->assertJsonPath('data.program.listing_details.coaches', $profiles)->json('data.program');
+    $public = '/api/marketplace/programs/'.$draft['uuid'];
+    $this->getJson($public)->assertNotFound();
+    $this->putJson($url.'/'.$draft['id'], $body + ['listing_details' => $terms])->assertOk()->assertJsonPath('data.stage_mode', 'full');
+    $approve = '/api/admin/approvals/program/'.$draft['id'].'/approve';
+    $this->actingAs($this->admin)->postJson($approve)->assertOk();
+    foreach (['', '?brand_owner='.$this->owner->id] as $channel) {
+        $this->getJson($public.$channel)->assertOk()->assertJsonPath('data.program.coach_name', 'Dana')
+            ->assertJsonPath('data.program.listing_details.coach_message', 'Welcome to class.')
+            ->assertJsonPath('data.program.listing_details.coaches', $profiles);
+    }
+    $this->actingAs($this->owner)->putJson($url.'/'.$draft['id'], $body + [
+        'coach_name' => 'Dani', 'listing_details' => ['coach_enabled' => true],
+    ])->assertOk()->assertJsonPath('data.stage_mode', 'content');
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.listing_details.coaches.0.name', 'Dana');
+    $this->actingAs($this->admin)->postJson($approve)->assertOk();
+    $profiles[0]['name'] = 'Dani';
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.listing_details.coaches', $profiles);
+    $this->putJson($url.'/'.$draft['id'], $body + ['listing_details' => ['coach_enabled' => false, 'coaches' => $profiles]])->assertOk();
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.coach_name', '')
+        ->assertJsonPath('data.program.listing_details.coaches', [])->assertJsonMissingPath('data.program.listing_details.coach_photo_url');
+});
+
+it('requires a displayable coach profile on publish and validates submitted fields', function () {
+    $url = '/api/admin/subscriptions/programs';
+    $body = ['name' => 'Coach validation', 'monthly_price' => 100, 'location_id' => $this->venue->id];
+    foreach ([[], [['message' => '   ']], [['photo_url' => 'not-a-url']], [['message' => str_repeat('a',1001)]],
+        [['name' => ['invalid']]], [['name' => 'Dana', 'unknown' => 'field']]] as $profiles) {
+        $this->postJson($url, $body + ['listing_details' => ['coach_enabled' => true, 'coaches' => $profiles]])->assertUnprocessable();
+    }
+    $this->postJson($url, $body + ['is_draft' => true, 'listing_details' => ['coach_enabled' => true, 'coaches' => [[]]]])
+        ->assertOk()->assertJsonPath('data.program.listing_details.coaches', []);
+});
+
 function listingSub($test, array $extra=[]): MembershipListingSubscription {
  return MembershipListingSubscription::create(array_merge(['program_id'=>$test->program->id,'business_id'=>$test->business->id,'payer_id'=>$test->owner->id,'amount'=>20,'currency'=>'USD','status'=>'active','stripe_subscription_id'=>'sub_listing_qa'], $extra));
 }
@@ -158,6 +203,39 @@ it('publishes a schedule to customers and class registers and keeps its attendan
  expect($class->fresh()->active)->toBeFalse()->and($class->fresh()->ends_on)->not->toBeNull();
  $active=\App\Models\ProviderMemberClass::where('program_id',$saved['id'])->where('active',true)->sole();
  expect($active->weekdays)->toBe([4]);
+});
+
+it('publishes a fixed cohort with bounded weekly and dated classes on both sites and the register', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-01 09:00:00 UTC'));
+    $country=\Nnjeim\World\Models\Country::create(['name'=>'Qatar','iso2'=>'QA','iso3'=>'QAT','phone_code'=>'974','region'=>'Asia','subregion'=>'Asia','status'=>1]);
+    $this->venue->update(['country_id'=>$country->id]);
+    $day=['date'=>'2027-01-07','start_time'=>'11:00','end_time'=>'12:00'];
+    $weekly=['weekday'=>4,'start_time'=>'10:00','end_time'=>'11:00'];
+    $data=['name'=>'January camp','location_id'=>$this->venue->id,'monthly_price'=>100,'billing_interval'=>'term'];
+    $terms=['type'=>'camp','access_window'=>'fixed','term_starts_on'=>'2027-01-06','term_ends_on'=>'2027-01-15','schedule'=>[$weekly],'dated_sessions'=>[$day]];
+    $url='/api/admin/subscriptions/programs';
+    $post=fn($fields)=>$this->postJson($url,$data+['listing_details'=>array_replace($terms,$fields)]);
+    foreach ([['term_starts_on'=>null],['term_ends_on'=>'2027-01-01'],['billing_mode'=>'automatic'],['promotion'=>'trial','trial_days'=>2],['type'=>'ongoing'],
+        ['dated_sessions'=>[array_replace($day,['date'=>'2027-01-16'])]],['dated_sessions'=>[array_replace($day,['start_time'=>'10:30'])]],
+        ['dated_sessions'=>[$day,$day]], ['dated_sessions'=>[array_replace($day,['end_time'=>'09:00'])]]] as $bad) $post($bad)->assertUnprocessable();
+    $saved=$post([])->assertOk()->json('data.program');
+    $detail='/api/marketplace/programs/'.$saved['uuid'];
+    foreach (['','?brand_owner='.$this->owner->id] as $channel) {
+        $this->getJson($detail.$channel)->assertOk()->assertJsonPath('data.program.access_type','camp_pass')
+            ->assertJsonPath('data.program.sales_closed',false)->assertJsonPath('data.program.term_starts_on','2027-01-06')
+            ->assertJsonPath('data.program.dated_sessions.0.date','2027-01-07');
+        $this->getJson('/api/marketplace/programs'.($channel ?: '?country_iso=QA'))->assertOk()->assertJsonFragment(['term_ends_on'=>'2027-01-15']);
+    }
+    $calendar='/api/admin/membership-calendar?from=2027-01-01&to=2027-01-31&program_id='.$saved['id'];
+    $rows=$this->getJson($calendar)->assertOk()->assertJsonCount(3,'data.sessions')->json('data.sessions');
+    expect(array_column($rows,'held_on'))->toBe(['2027-01-07','2027-01-07','2027-01-14']);
+    $this->putJson($url.'/'.$saved['id'],$data+['listing_details'=>$terms])->assertOk();
+    expect(\App\Models\ProviderMemberClass::where('program_id',$saved['id'])->count())->toBe(2);
+    $new=$terms; $new['term_ends_on']='2027-01-23'; $new['dated_sessions']=[];
+    $this->putJson($url.'/'.$saved['id'],$data+['listing_details'=>$new])->assertOk();
+    $updated=$this->getJson($calendar)->assertOk()->assertJsonCount(3,'data.sessions')->json('data.sessions');
+    expect(array_column($updated,'held_on'))->toBe(['2027-01-07','2027-01-14','2027-01-21'])
+        ->and($updated[0]['id'])->toBe($rows[0]['id']);
 });
 
 it('rejects conflicting class times and terms that cannot be billed as offered', function () {

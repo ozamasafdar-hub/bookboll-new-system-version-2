@@ -70,7 +70,16 @@ class MembershipCheckoutGateway
 
         $metadata = ['source' => 'member_dues', 'reference' => $order->reference];
         if (!empty($order->terms['sale_quote']['fingerprint'])) $metadata['terms_fingerprint'] = $order->terms['sale_quote']['fingerprint'];
+        $expiry = [];
+        $quote = $order->terms['sale_quote'] ?? [];
+        if (\App\Support\PrepaidMembershipAccess::fixed($quote)) {
+            $cutoff = \Carbon\CarbonImmutable::parse($quote['sales_close_at']);
+            abort_if(now()->gte($cutoff), 409, 'Online enrolment for these membership dates has closed.');
+            // Use a stable expiry for Stripe idempotency and cap an open session at local midnight.
+            $expiry['expires_at'] = min($cutoff->addMinutes(31)->timestamp, $order->created_at->timestamp + 86400);
+        }
         return $this->client()->checkout->sessions->create([
+            ...$expiry,
             'mode' => 'payment', 'payment_method_types' => ['card'],
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($order->currency),
                 'unit_amount' => $order->amount_minor, 'product_data' => ['name' => $order->title]]]],

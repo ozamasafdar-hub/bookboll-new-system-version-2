@@ -9,6 +9,8 @@ import {
   CalendarDays, DollarSign, Copy, Loader
 } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
+import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
+import { coachProfiles } from '../../../shared/membershipCoaches.mjs'
 import FilterBar from '../components/FilterBar.vue'
 import { matchesLocationGeo } from '../lib/geoFilter.js'
 import { usePagination } from '../lib/usePagination.js'
@@ -723,6 +725,8 @@ function membershipInformation(terms) {
   return Object.entries(terms || {})
     .filter(([key,value]) => !legacyNotes.includes(key) && value != null && value !== '' && !(Array.isArray(value) && !value.length))
     .map(([key,value]) => {
+      if (key === 'coaches' && Array.isArray(value)) return value.map((coach, index) =>
+        ['Coach '+(index+1), coach.name, coach.message, F.photo(coach.photo_url)].filter(Boolean).join(' · ')).join('\n')
       if (key==='schedule' && Array.isArray(value)) return 'Schedule: '+value.map(s=>`${DOW_SHORT[Number(s.weekday)%7]} ${s.start_time}–${s.end_time}`).join(', ')
       const text = typeof value === 'boolean' ? F.bool(value) : String(value)
       return key.replaceAll('_',' ')+': '+text
@@ -1202,6 +1206,10 @@ function livePhotos(item) { return previewPhotos(item).filter(u => !brokenPhotos
             </div>
 
             <div class="pv-meta-row">
+              <div v-if="previewItem._type==='program' && coachProfiles(previewItem.pending_content || previewItem).length" class="pv-coaches">
+                <h4>{{ isContentUpdate(previewItem) ? 'Proposed coach profiles' : 'Coach profiles' }}</h4>
+                <MembershipCoachProfiles :profiles="coachProfiles(previewItem.pending_content || previewItem)"/>
+              </div>
               <span class="pv-meta-chip"><Clock :size="11" />Submitted {{ timeAgo(previewItem.created_at) }}</span>
               <span class="pv-meta-chip"><Shield :size="11" />{{ previewItem.approval_status }}</span>
             </div>
@@ -1484,6 +1492,7 @@ function livePhotos(item) { return previewPhotos(item).filter(u => !brokenPhotos
 </template>
 
 <style scoped>
+.pv-coaches{flex:1 0 100%;min-width:0}.pv-coaches h4{margin:0 0 12px}
 /* page header badge */
 .total-badge { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--warning-border, #fde68a); white-space: nowrap; }
 

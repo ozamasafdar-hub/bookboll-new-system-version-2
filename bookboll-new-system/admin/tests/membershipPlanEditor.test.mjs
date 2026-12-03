@@ -3,6 +3,21 @@ import assert from 'node:assert/strict'
 import {captureMembershipTerms, changeMembershipFormat, currentMembershipFormat, editMembership, membershipPayload, percentagePrice, venueCurrency, scheduleIssue, stepIssue, steps} from '../src/lib/membershipPlanEditor.js'
 import {packageEndsOn, passActions, passCancellation, passEndsOn} from '../src/lib/memberSuite.js'
 
+test('new fixed-term packages require all instalments while a saved or duplicated package keeps its cancellation policy', () => {
+  const fresh = editMembership()
+  changeMembershipFormat(fresh,'fixed_package')
+  assert.equal(fresh.listing_details.package_cancel,'term_end')
+  for (const id of [null,51]) {
+    for (const [stored,expected] of [[undefined,'period_end'],['period_end','period_end'],['term_end','term_end']]) {
+      const existing = editMembership({id, billing_interval:'monthly', listing_details:{type:'ongoing',billing_mode:'automatic',promotion:'package',package_payments:'monthly',package_cancel:stored}})
+      assert.equal(existing.listing_details.package_cancel,expected)
+      const old = captureMembershipTerms(existing)
+      changeMembershipFormat(existing,'ongoing')
+      changeMembershipFormat(existing,'fixed_package',old)
+      assert.equal(membershipPayload(existing,'QAR',true).listing_details.package_cancel,expected)
+    }
+  }
+})
 test('manual package dates use calendar months and include the final paid day',()=>{
   assert.equal(packageEndsOn('2026-12-03',6),'2027-06-02')
   assert.equal(packageEndsOn('2027-01-31',1),'2027-02-27')
@@ -312,4 +327,23 @@ test('legacy zero commitments mean no minimum, while an explicitly enabled commi
   }
   terms.commitment_months = 1
   assert.equal(stepIssue('pricing',form,'QAR'),'')
+})
+test('preserves optional ordered coach profiles, supports removing the first, and detects empty published rows', () => {
+  const profiles = [
+    {name:'Dana', message:'Welcome', photo_url:''},
+    {name:'', message:'Check in at reception.', photo_url:''},
+    {name:'', message:'', photo_url:'https://example.org/portrait.jpg'},
+  ]
+  const form = editMembership({id:1, coach_name:'Legacy name', listing_details:{coach_enabled:true, coaches:profiles}})
+  assert.deepEqual(form.listing_details.coaches, profiles)
+  assert.equal(stepIssue('access', form, 'QAR'), '')
+  form.listing_details.coaches.shift()
+  const payload = membershipPayload(form, 'QAR', false)
+  assert.equal(payload.coach_name, '')
+  assert.equal(payload.listing_details.coach_message, 'Check in at reception.')
+  assert.deepEqual(payload.listing_details.coaches, profiles.slice(1))
+  form.listing_details.coaches.push({name:'', message:' ', photo_url:''})
+  assert.match(stepIssue('access', form, 'QAR'), /coach 3/)
+  form.listing_details.coach_enabled=false
+  assert.deepEqual(membershipPayload(form, 'QAR', false).listing_details.coaches, [])
 })
