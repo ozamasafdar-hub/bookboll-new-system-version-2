@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 class BusinessWallet extends Model
@@ -15,6 +16,11 @@ class BusinessWallet extends Model
     public function business()
     {
         return $this->belongsTo(Business::class);
+    }
+
+    public function nextPayoutMonth(): CarbonImmutable
+    {
+        return CarbonImmutable::now($this->timezone)->startOfMonth()->addMonth();
     }
 
     public function entries()

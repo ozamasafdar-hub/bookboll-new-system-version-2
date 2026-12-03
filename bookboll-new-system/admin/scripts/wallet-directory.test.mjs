@@ -9,8 +9,8 @@ const data = {
   can_manage_payouts: true,
   businesses: [{ id: 1, name: 'First Club' }, { id: 2, name: 'Second Club' }, { id: 3, name: 'New Club' }],
   wallets: [
-    { id: 11, business_id: 1, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 6000, on_hold_minor: 3400, awaiting_payout_minor: 10000 } },
-    { id: 12, business_id: 1, currency: 'JPY', minor_factor: 1, balances: { month_end_minor: 2500, on_hold_minor: 800, awaiting_payout_minor: 0 } },
+    { id: 11, business_id: 1, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 6000, on_hold_minor: 3400, next_month_minor: 1200, awaiting_payout_minor: 10000 } },
+    { id: 12, business_id: 1, currency: 'JPY', minor_factor: 1, balances: { month_end_minor: 2500, on_hold_minor: 800, next_month_minor: 150, awaiting_payout_minor: 0 } },
     { id: 21, business_id: 2, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 0, on_hold_minor: 0, awaiting_payout_minor: 6000, available_minor: -300 } },
   ],
   pending_debts: [{ business_id: 3, currency: 'QAR', amount_minor: 300 }],
@@ -49,8 +49,8 @@ test('the directory retains businesses without settled funds and shows their pen
 test('totals keep currencies and minor units separate without netting business debts', () => {
   const totals = walletCurrencyTotals(walletDirectoryRows(data))
   assert.deepEqual(totals, [
-    { key: 'AUD:100', currency: 'AUD', factor: 100, monthEnd: 6000, held: 3400, inProgress: 16000 },
-    { key: 'JPY:1', currency: 'JPY', factor: 1, monthEnd: 2500, held: 800, inProgress: 0 },
+    { key: 'AUD:100', currency: 'AUD', factor: 100, monthEnd: 6000, nextMonth: 1200, inProgress: 16000 },
+    { key: 'JPY:1', currency: 'JPY', factor: 1, monthEnd: 2500, nextMonth: 150, inProgress: 0 },
   ])
   assert.deepEqual(walletCurrencyTotals(walletDirectoryRows({ businesses: [{ id: 1 }], wallets: [] })), [])
 })
@@ -68,6 +68,9 @@ test('the real directory renders separate currency balances and wallet links for
     assert.match(html, /1 offline fees awaiting conversion/)
     assert.match(html, /1 payments settling/)
     assert.match(html, /balance owed/)
+    assert.match(html, /Available for next month/)
+    assert.match(html, /About this month’s estimate/)
+    assert.match(html, /About next month’s funds/)
     assert.match(html, /A?\$60\.00/)
   } finally { await vite.close() }
 })

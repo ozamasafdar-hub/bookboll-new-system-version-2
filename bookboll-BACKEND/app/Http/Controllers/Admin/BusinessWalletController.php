@@ -100,7 +100,7 @@ class BusinessWalletController extends Controller
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
     {
         $w = $this->wallet($r, $id);
-        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available,next_month', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
         $q = $w->entries()->with(['booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context', 'booking.listing:id,name', 'booking.venue:id,name', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
         if (! empty($d['booking_id'])) {
             $q->where('booking_id', $d['booking_id']);
@@ -131,7 +131,9 @@ class BusinessWalletController extends Controller
                 $q->where($field, $d[$field]);
             }
         }
-        if (! empty($d['state'])) {
+        if (($d['state'] ?? '') === 'next_month') {
+            $q->clearingInMonth($w->nextPayoutMonth());
+        } elseif (! empty($d['state'])) {
             $q->where('available_at', $d['state'] === 'held' ? '>' : '<=', now());
         }
         $entries = $q->paginate(50);

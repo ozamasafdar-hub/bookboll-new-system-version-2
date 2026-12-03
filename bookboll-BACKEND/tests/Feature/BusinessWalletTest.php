@@ -458,3 +458,33 @@ it('excludes funds that mature after the local month-end cutoff',function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-01 02:00:00','Asia/Qatar'));
     expect($this->ledger->balances($w)['available_minor'])->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull();
 });
+
+it('splits known earnings at wallet-local month boundaries and carries forward only an uncovered debt', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 10:00:00', 'Asia/Qatar'));
+    $w = $this->ledger->wallet($this->business->id, 'AUD');
+    $w->update(['timezone'=>'Australia/Sydney']);
+    $at = fn ($date) => CarbonImmutable::parse($date, $w->timezone);
+    $this->ledger->entry($w, 'balance-owed', 'offline_fee', -4395, now());
+    $this->ledger->entry($w, 'dec-release', 'opening', 140663, $at('2026-12-31 23:59:59'));
+    $balances = $this->ledger->balances($w);
+    expect($balances['month_end_minor'])->toBe(136268)
+        ->and($balances['clearing_this_month_minor'])->toBe(140663)
+        ->and($balances['next_month_minor'])->toBe(0);
+
+    $this->ledger->entry($w, 'jan-release', 'opening', 8000, $at('2027-01-01 00:00:00'));
+    $this->ledger->entry($w, 'jan-last-release', 'opening', 2000, $at('2027-01-31 23:59:59'));
+    $this->ledger->entry($w, 'feb-release', 'opening', 900, $at('2027-02-01 00:00:00'));
+    $w->payouts()->create(['cycle'=>'2026-11','amount_minor'=>2000,'bank_snapshot'=>[]]);
+    $url='/api/admin/business-wallets/'.$w->id.'/entries?state=next_month';
+    $this->actingAs($this->owner);
+    $this->getJson($url)->assertOk()->assertJsonCount(2,'data.entries.data');
+    $this->getJson($url.'&statement=1')->assertOk()->assertJsonCount(2,'data.entries.data')
+        ->assertJsonPath('data.statement_summary.net_minor',10000)
+        ->assertJsonPath('data.balances.month_end_minor',134268)
+        ->assertJsonPath('data.balances.next_month_minor',10000);
+    $this->ledger->entry($w, 'posted-debit', 'offline_fee', -140000, now());
+    $balances=$this->ledger->balances($w);
+    expect($balances['month_end_minor'])->toBe(0)->and($balances['next_month_minor'])->toBe(4268);
+    $this->ledger->entry($w, 'additional-debit', 'offline_fee', -5000, now());
+    expect($this->ledger->balances($w)['next_month_minor'])->toBe(0);
+});

@@ -236,10 +236,31 @@ class BusinessWalletLedger
         $transferring = (int) $w->payouts()->where('status', 'pending')->whereHas('wiseTransfer', fn ($q) => $q->whereNotNull('submitted_at'))->sum('amount_minor');
         $sent = (int) $w->payouts()->where('status', 'paid')->whereDoesntHave('wiseTransfer', fn ($q) => $q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
         $returnPending = (int)$w->payouts()->where('status','paid')->whereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
-        $end = CarbonImmutable::now($w->timezone)->endOfMonth()->setTimezone(config('app.timezone'));
+        $nextMonth = $w->nextPayoutMonth();
+        $end = $nextMonth->subMicrosecond()->setTimezone(config('app.timezone'));
         $forecast = (int) $w->entries()->where('available_at', '<=', $end)->sum('amount_minor') - $reserved;
 
-        return ['payout_return_pending_minor'=>$returnPending,'payout_review_minor'=>$reserved - $transferring, 'payout_processing_minor'=>$transferring, 'payout_sent_minor'=>$sent, 'processing_costs_pending' => $this->pendingProcessingCosts($w), 'balance_minor' => $eligible + $hold, 'available_minor' => $eligible - $reserved, 'on_hold_minor' => $hold, 'awaiting_payout_minor' => $reserved, 'month_end_minor' => max(0, $forecast), 'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'), 'month_end' => $end->utc()->toIso8601String()];
+        $clearingNextMonth = (int) $w->entries()->clearingInMonth($nextMonth)->sum('amount_minor');
+        // Only a shortfall rolls forward. A positive current estimate already belongs to this month.
+        $nextEstimate = max(0, $clearingNextMonth + min(0, $forecast));
+
+        return [
+            'balance_minor' => $eligible + $hold,
+            'available_minor' => $eligible - $reserved,
+            'on_hold_minor' => $hold,
+            'month_end' => $end->utc()->toIso8601String(),
+            'month_end_minor' => max(0, $forecast),
+            'clearing_this_month_minor' => $forecast - ($eligible - $reserved),
+            'next_month_end' => $nextMonth->endOfMonth()->utc()->toIso8601String(),
+            'next_month_minor' => $nextEstimate,
+            'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'),
+            'awaiting_payout_minor' => $reserved,
+            'payout_review_minor' => $reserved - $transferring,
+            'payout_processing_minor' => $transferring,
+            'payout_sent_minor' => $sent,
+            'payout_return_pending_minor' => $returnPending,
+            'processing_costs_pending' => $this->pendingProcessingCosts($w),
+        ];
     }
 
     public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout

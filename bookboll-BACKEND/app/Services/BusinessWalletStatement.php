@@ -54,7 +54,11 @@ class BusinessWalletStatement
             }
         }
         if (!empty($filters['type'])) $query->where('kind', $filters['type']);
-        if (!empty($filters['state'])) {
+        if (($filters['state'] ?? '') === 'next_month') {
+            $releaseIds = $wallet->entries()->clearingInMonth($wallet->nextPayoutMonth())->select('id');
+            $keys = DB::query()->fromSub(clone $base, 'releases')->whereIn('id', $releaseIds->toBase())->select('statement_key');
+            $query->whereIn('statement_key', $keys);
+        } elseif (!empty($filters['state'])) {
             $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->where('available_at','>',now())->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
             $query->where(function ($q) use ($filters, $heldPayments) {
                 if ($filters['state']==='held') $q->where('kind','payment')->whereIn('payment_id',$heldPayments);
