@@ -107,6 +107,9 @@ class AutomaticMembershipBilling
             if (in_array($state['status'] ?? '', ['canceled','incomplete_expired'], true) && !in_array($status, ['canceled','incomplete_expired'], true)) return $contract;
             $start = (int) ($sub['start_date'] ?? $sub['created']);
             $trialEnd = (int) ($sub['trial_end'] ?? 0);
+            if ($status === 'trialing' && ($quote['trial_timing'] ?? '') === 'fixed') {
+                abort_unless($trialEnd === CarbonImmutable::parse($quote['trial_ends_at'])->timestamp, 409, 'The Stripe trial end does not match the date accepted at checkout.');
+            }
             $periodEnd = (int) ($sub['current_period_end'] ?? $sub['items']['data'][0]['current_period_end'] ?? 0);
             $zone = $quote['timezone'] ?? config('app.timezone');
             $termEnd = (int) ($state['term_end'] ?? 0);
@@ -308,7 +311,10 @@ class AutomaticMembershipBilling
             ];
             if (!empty($s['package_completed'])) $package['status'] = 'expired';
         }
-        return $package + ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
+        $trialEnd = !empty($s['trial_end']) ? CarbonImmutable::createFromTimestamp($s['trial_end'], $zone) : null;
+        $trialTerms = $trialEnd ? ['trial_policy'=>'auto_charge', 'auto_charge_authorized'=>true, 'timezone'=>$zone,
+            'trial_ends_at'=>$trialEnd->toIso8601String(), 'trial_last_free_on'=>$trialEnd->subSecond()->toDateString()] : [];
+        return $package + $trialTerms + ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
             'trial_ends_on' => self::date($s['trial_end'], $zone), 'commitment_ends_on' => self::date($s['term_end'], $zone),
             'cancel_scheduled_for' => self::date($s['cancel_at'], $zone), 'next_due_on' => $next,
             'next_amount' => $next ? ($discounted ? $quote['first_amount'] : $quote['regular_amount']) : null,

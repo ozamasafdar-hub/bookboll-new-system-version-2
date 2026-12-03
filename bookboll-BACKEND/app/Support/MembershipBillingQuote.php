@@ -46,21 +46,34 @@ final class MembershipBillingQuote
         }
         $trialPolicy = $terms['trial_policy'] ?? 'expires';
         $trialEnd = null;
+        $trial = [];
         if ($startTrial) {
             abort_unless($promotion === 'trial', 422, 'This plan has no free trial.');
+            abort_unless(in_array($trialPolicy, ['expires','auto_charge'], true), 422, 'Choose what happens when the trial ends.');
             $trialEnd = !empty($terms['trial_months']) ? $today->addMonthsNoOverflow((int) $terms['trial_months']) : $today->addDays((int) ($terms['trial_days'] ?? 0));
             abort_unless($trialEnd->greaterThan($today), 422, 'The trial needs an end date.');
             abort_if($trialPolicy === 'auto_charge' && !$automatic, 422, 'Automatic trial conversion requires recurring billing.');
+            // Stripe accepts an explicit Checkout trial cutoff only when it is at least 48 hours away.
+            // A short card trial uses whole 24-hour periods from confirmation instead.
+            $relative = $trialPolicy === 'auto_charge' && $trialEnd->timestamp <= now()->addHours(48)->addMinutes(5)->timestamp;
+            $trial = ['trial_consent_version'=>1, 'trial_timing'=>$relative ? 'from_confirmation' : 'fixed', 'trial_starts_on'=>$today->toDateString(),
+                'trial_ends_at'=>$relative ? null : $trialEnd->toIso8601String(),
+                'trial_last_free_on'=>$relative ? null : $trialEnd->subDay()->toDateString(),
+                'trial_cancel_mode'=>'immediate', 'auto_charge_authorized'=>$trialPolicy === 'auto_charge'];
         }
         $firstPaid = $trialEnd ?? $today;
-        $commitment = $package ? 0 : ($automatic ? (int) ($terms['commitment_months'] ?? 0) : 0);
+        $commitment = $package || ($startTrial && $trialPolicy === 'expires') ? 0 : ($automatic ? (int) ($terms['commitment_months'] ?? 0) : 0);
         $cycles = $automatic && $promotion === 'offer' ? (int) ($terms['offer_cycles'] ?? 1) : null;
         abort_if($commitment > 0 && $interval !== 'monthly', 422, 'A minimum term in months needs a monthly plan.');
         abort_if(!$package && $automatic && (!empty($terms['duration_unit']) || !empty($terms['session_count']) || ($terms['pause_mode'] ?? 'disabled') === 'allowed'), 422,
             'Automatic renewals require rolling access without a session cap or pauses.');
         abort_if($cycles !== null && ($cycles < 1 || ($interval === 'weekly' && $cycles > 1)), 422, 'Choose a supported introductory offer duration.');
         $discounted = min($cycles ?? 0, $commitment);
-        $quote = $package + [
+        $commitmentEnd = $commitment ? $firstPaid->addMonthsNoOverflow($commitment)->toDateString() : null;
+        if ($startTrial && $commitment) {
+            $commitmentEnd = $relative ? null : $firstPaid->utc()->addMonthsNoOverflow($commitment)->timezone($zone)->toDateString();
+        }
+        $quote = $trial + $package + [
             'program' => $program->uuid, 'plan_id' => $plan?->id, 'automatic' => $automatic, 'interval' => $interval,
             'currency' => $currency, 'timezone' => $zone, 'regular_amount' => Money::toMajor($regular, $currency), 'first_amount' => Money::toMajor($first, $currency),
             'offer_cycles' => $cycles, 'trial_policy' => $trialPolicy, 'start_trial' => $startTrial,
@@ -68,7 +81,7 @@ final class MembershipBillingQuote
             'trial_days' => $trialEnd ? (int) $today->diffInDays($trialEnd) : 0, 'trial_end' => $trialEnd?->toDateString(),
             'amount_due_today' => $startTrial ? 0 : Money::toMajor($first, $currency),
             'first_charge_on' => $startTrial && $trialPolicy === 'expires' ? null : $firstPaid->toDateString(),
-            'commitment_months' => $commitment, 'commitment_ends_on' => $commitment ? $firstPaid->addMonthsNoOverflow($commitment)->toDateString() : null,
+            'commitment_months' => $commitment, 'commitment_ends_on' => $commitmentEnd,
             'minimum_total' => $commitment ? Money::toMajor($discounted * $first + ($commitment - $discounted) * $regular, $currency) : null,
             'cancel_mode' => $automatic ? 'period_end' : ($terms['cancel_mode'] ?? 'immediate'), 'pause_mode' => $automatic ? 'disabled' : ($terms['pause_mode'] ?? 'disabled'),
             'duration_unit' => $terms['duration_unit'] ?? null, 'duration_count' => $terms['duration_count'] ?? null,

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { billingDate as date, billingMoney as money, safeInvoiceUrl } from '../../lib/membershipBilling.js'
+import { billingDate as date, billingMoney as money, billingTime, intervalNoun, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 
 const props = defineProps({ membership: { type: Object, required: true }, busy: Boolean, opening: Boolean })
 defineEmits(['pay', 'manage'])
@@ -11,6 +11,8 @@ const automatic = computed(() => member.value.billing_mode === 'automatic')
 const renewal = computed(() => !automatic.value && action.value?.kind === 'renew')
 const failed = computed(() => automatic.value && (['past_due', 'unpaid', 'incomplete'].includes(member.value.auto_status) || action.value?.kind === 'resolve_invoice'))
 const invoice = computed(() => action.value?.kind === 'resolve_invoice' ? safeInvoiceUrl(action.value.url) : '')
+const trialDeadline = computed(() => billingTime(member.value.trial_ends_at, member.value.timezone))
+const trialCadence = computed(() => ['monthly', 'weekly', 'yearly'].includes(member.value.billing_interval) ? ' per ' + intervalNoun(member.value.billing_interval) : '')
 const trialing = computed(() => automatic.value && member.value.auto_status === 'trialing')
 const canConvert = computed(() => action.value?.kind === 'convert_trial')
 const fixedPackage = computed(() => Number(member.value.package_months) > 0)
@@ -53,17 +55,17 @@ const status = computed(() => {
       <p v-else>Refresh My memberships for the latest invoice status.</p>
     </div>
     <div v-else-if="trialing" class="plan-billing">
-      <p>Your first automatic payment<span v-if="member.next_amount != null && member.currency"> of <b>{{ money(member.next_amount, member.currency) }}</b></span> is scheduled<span v-if="member.next_due_on || member.trial_ends_on"> for <time :datetime="member.next_due_on || member.trial_ends_on">{{ date(member.next_due_on || member.trial_ends_on) }}</time></span>. Cancel during your free trial to avoid this charge.</p>
+      <p>Your first automatic payment<span v-if="member.next_amount != null && member.currency"> of <b>{{ money(member.next_amount, member.currency) }}</b>{{ trialCadence }}</span> is scheduled<span v-if="trialDeadline || member.next_due_on || member.trial_ends_on"> for <time :datetime="member.trial_ends_at || member.next_due_on || member.trial_ends_on">{{ trialDeadline || date(member.next_due_on || member.trial_ends_on) }}</time></span>. Cancel before your trial ends and you will pay nothing.</p>
     </div>
     <div v-else-if="renewal" class="plan-billing">
       <strong>{{ money(action.amount, action.currency) }} due <time v-if="action.due_on" :datetime="action.due_on">{{ date(action.due_on) }}</time></strong>
       <p v-if="action.period_start && action.period_end">Billing period {{ date(action.period_start) }} – {{ date(action.period_end) }}</p>
     </div>
     <div v-else-if="!automatic && member.trial && member.status === 'expired'" class="plan-billing">
-      <p>Your free trial ended <time v-if="member.ends_on" :datetime="member.ends_on">{{ date(member.ends_on) }}</time>. No payment was taken.</p>
+      <p>Your free trial ended<template v-if="trialDeadline"> on <time :datetime="member.trial_ends_at">{{ trialDeadline }}</time></template><template v-else-if="member.ends_on"> after <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time></template>. No payment was taken.</p>
     </div>
     <div v-else-if="member.trial && member.status === 'active'" class="plan-billing">
-      <p>Trial access through <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>. Choose a paid plan to continue afterwards.</p>
+      <p><template v-if="trialDeadline">Your free access ends on <time :datetime="member.trial_ends_at">{{ trialDeadline }}</time>.</template><template v-else>Trial access through <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>.</template> You can cancel this trial in My memberships without charge. Choose a paid plan to continue afterwards.</p>
     </div>
     <div v-else-if="member.next_due_on" class="plan-billing">
       <p>{{ automatic ? 'Next automatic payment' : 'Next payment' }}<span v-if="member.next_amount != null && member.currency"> of <b>{{ money(member.next_amount, member.currency) }}</b></span> due <time :datetime="member.next_due_on">{{ date(member.next_due_on) }}</time>.</p>
@@ -84,7 +86,7 @@ const status = computed(() => {
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
       <router-link v-else-if="member.listing_visible !== false" :to="listing" class="plan-link">View plan</router-link>
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
-      <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing ? 'Cancel free trial' : 'Cancel membership' }}</button>
+      <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : 'Cancel membership' }}</button>
     </footer>
   </article>
 </template>

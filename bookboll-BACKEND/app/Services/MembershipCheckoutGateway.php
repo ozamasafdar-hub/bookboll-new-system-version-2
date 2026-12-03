@@ -47,7 +47,9 @@ class MembershipCheckoutGateway
             if ($quote['start_trial']) {
                 // Respect the date shown before consent even when a checkout is completed on a later day.
                 $trialEnd = \Carbon\CarbonImmutable::parse($quote['trial_end'], $quote['timezone'])->startOfDay()->timestamp;
-                if ($trialEnd > now()->addHours(48)->timestamp) {
+                $fixed = isset($quote['trial_timing']) ? $quote['trial_timing'] === 'fixed' : $trialEnd > now()->addHours(48)->timestamp;
+                if ($fixed) {
+                    abort_unless($trialEnd > now()->addHours(48)->timestamp, 409, 'The trial dates have changed. Review your payment schedule again.');
                     $params['subscription_data']['trial_end'] = $trialEnd;
                 } else {
                     // Stripe permits a one-day trial with a relative duration; absolute ends require 48 hours.

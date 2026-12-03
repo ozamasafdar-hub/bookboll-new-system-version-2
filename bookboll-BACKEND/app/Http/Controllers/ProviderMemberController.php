@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
+use App\Models\{ClassProgram, MembershipCollection, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
 use Illuminate\Http\Request;
@@ -92,10 +92,11 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
-            if (($m->automatic_contract_id || $m->package_terms) && ($d['ends_on'] ?? null) != $m->ends_on) {
+            $trial = MembershipCollection::where('member_id', $id)->where('status', 'trial')->exists();
+            if (($m->automatic_contract_id || $m->package_terms || $trial) && array_key_exists('ends_on', $d) && $d['ends_on'] != $m->ends_on) {
                 abort(422, 'Access dates follow the member’s online subscription.');
             }
-            if ($m->automatic_contract_id || $m->billing_initialized) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
+            if ($m->automatic_contract_id || $m->billing_initialized || $trial) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
                 abort_if(array_key_exists($key,$d) && $d[$key]!=$m->$key,422,'Billing terms are already recorded. Add a new membership for a new plan or price; existing periods keep their amounts.');
             }
             $before=$m->only(array_keys($d)); $m->update($d); $this->audit($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
@@ -106,6 +107,9 @@ class ProviderMemberController extends Controller {
         $d=$r->validate(['status'=>'required|in:active,paused,cancelled','reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
+            if ($d['status'] !== 'cancelled') {
+                abort_if(MembershipCollection::where('member_id', $id)->where('status', 'trial')->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
+            }
             if ($terms = $m->package_terms) {
                 abort_unless($d['status'] === 'cancelled' && $m->status === 'active', 422, 'A fixed-term package cannot be paused or restarted.');
                 if ($terms['payment_option'] === 'monthly' && $terms['package_cancel'] === 'period_end') {

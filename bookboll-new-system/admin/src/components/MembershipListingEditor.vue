@@ -63,7 +63,20 @@ const billingHint = computed(() => {
 })
 const publishedIn = computed(() => [form.value.show_on_marketplace && 'Bookboll marketplace',form.value.show_on_provider_site && 'your business website'].filter(Boolean).join(' and ') || 'Private member register only')
 const cancellationText = computed(() => automatic.value || terms.value.cancel_mode==='period_end' ? 'Access continues through the paid period.' : 'Access ends immediately.')
-const rawTrial = computed(() => terms.value.trial_policy==='auto_charge' && automatic.value)
+const eligibleForAutoTrial = computed(() => automatic.value && recurring.value)
+const chargesAfterTrial = computed(() => eligibleForAutoTrial.value && terms.value.trial_policy === 'auto_charge')
+const trialPayment = computed(() => amount(form.value.monthly_price)+' per '+intervalLabel.value)
+const trialOutcome = computed(() => {
+  if (chargesAfterTrial.value) return 'The saved card is charged '+amount(form.value.monthly_price)+' when the trial ends, then '+trialPayment.value+'.'
+  if (eligibleForAutoTrial.value) return 'Access ends without a charge. The member must sign up again and authorise '+trialPayment.value+' to continue.'
+  if (recurring.value) return 'Access ends without a charge. To continue, the member chooses a paid plan at '+trialPayment.value+' and pays each renewal from their account.'
+  return 'Access ends without a charge. The member may buy the plan separately for '+amount(form.value.monthly_price)+'.'
+})
+const paidCommitment = computed(() => {
+  if (!supportsPackage.value || !hasCommitment.value || !(Number(terms.value.commitment_months)>0)) return ''
+  const months=Number(terms.value.commitment_months)
+  return months+' monthly '+(months===1?'payment':'payments')+' of '+amount(form.value.monthly_price)+' · '+amount(months*Number(form.value.monthly_price))+' total. The commitment starts with the first paid month.'
+})
 function amount(value) {
   if (!currency.value || value == null || value === '') return 'Set price'
   return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.value,currencyDisplay:'code'}).format(Number(value))
@@ -225,8 +238,11 @@ async function save(draft) {
               <template v-if="terms.promotion==='trial'">
                 <label>Trial length<input v-model.number="trialLength" type="number" min="1" :max="trialMaximum" step="1"/></label>
                 <label>Trial unit<select aria-label="Trial unit" :value="trialUnit" @change="setTrialUnit"><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Calendar months</option></select></label>
-                <label v-if="automatic" class="wide">When the trial ends<select aria-label="When the trial ends" v-model="terms.trial_policy"><option value="expires">End the trial and let the member choose a paid plan</option><option value="auto_charge">Charge the saved card and start the paid plan</option></select></label>
-                <p class="wide me-note">{{ rawTrial ? 'Stripe collects a payment method and consent at signup. The first '+amount(form.monthly_price)+' charge is due after '+trialLabel+'.' : 'The trial ends with no charge. To continue, the member must sign up for a paid plan'+(automatic ? ' and authorise future card payments.' : '.') }}</p>
+                <fieldset class="wide me-choice"><legend>If the member doesn't cancel before the trial ends, what happens?</legend>
+                  <label v-if="eligibleForAutoTrial" :class="{chosen:chargesAfterTrial}"><input v-model="terms.trial_policy" type="radio" name="trial-end" value="auto_charge"/><span><b>Start paid membership automatically</b><small>Members enter a card and consent at signup. Stripe charges {{trialPayment}} starting at the end of the trial.</small></span></label>
+                  <label :class="{chosen:!chargesAfterTrial}"><input type="radio" name="trial-end" value="expires" :checked="!chargesAfterTrial" :disabled="!eligibleForAutoTrial" @change="terms.trial_policy='expires'"/><span><b>End access and let the member choose</b><small>The trial ends without a charge. Members must choose a paid plan to continue.</small></span></label>
+                </fieldset>
+                <p class="wide me-note">Members can cancel at any point during the free trial without a charge.<template v-if="!eligibleForAutoTrial"> This plan uses customer-initiated payments.</template></p>
               </template>
               <template v-if="terms.promotion==='offer'">
                 <label>{{form.billing_interval==='session'?'Offer price for the pack':'Offer price per '+intervalLabel}}<div class="me-money"><span>{{ currency || '—' }}</span><input v-model.number="terms.offer_price" type="number" min="0" step="any"/></div></label>
@@ -246,11 +262,15 @@ async function save(draft) {
                   <div v-if="upfrontOption"><dt>Pay upfront</dt><dd>{{amount(terms.package_upfront_price)}} once for {{terms.package_months}} months of access</dd></div>
                   <div><dt>End of package</dt><dd>Access and billing end after {{terms.package_months}} months.</dd></div>
                   <div><dt>Early cancellation</dt><dd>{{packageCancellation}} {{upfrontOption && monthlyOption?'Prepaid access continues through the full term. Refund requests are handled separately.':''}}</dd></div>
-                </template><div v-else><dt>Payment today</dt><dd>{{ terms.promotion==='trial'?'Free for '+trialLabel:amount(firstCharge) }}</dd></div>
-                <div v-if="terms.promotion==='trial'"><dt>After the trial</dt><dd>{{ rawTrial ? 'Automatic first payment of '+amount(form.monthly_price) : 'No charge. A separate paid signup is required'+(automatic ? ', with consent to future card payments.' : '.') }}</dd></div>
+                </template><div v-else><dt>Payment today</dt><dd>{{ terms.promotion==='trial'?amount(0)+' · Free for '+trialLabel:amount(firstCharge) }}</dd></div>
+                <template v-if="terms.promotion==='trial'">
+                  <div><dt>Cancel during the trial</dt><dd>No charge. The paid membership does not start.</dd></div>
+                  <div><dt>If the member doesn't cancel</dt><dd>{{trialOutcome}}</dd></div>
+                  <div v-if="paidCommitment"><dt>Minimum paid term</dt><dd>{{paidCommitment}}</dd></div>
+                </template>
                 <div v-if="terms.promotion==='offer'"><dt>Offer</dt><dd>{{automatic?amount(terms.offer_price)+' for '+terms.offer_cycles+(Number(terms.offer_cycles)===1?' payment, then ':' payments, then ')+amount(form.monthly_price):amount(terms.offer_price)+(form.billing_interval==='session'?' for the pack':' per '+intervalLabel)}}</dd></div>
-                <div v-if="!isPackage"><dt>Renewal</dt><dd>{{billingHint}}</dd></div><div v-if="!isPackage && automatic && hasCommitment && form.billing_interval==='monthly'"><dt>Minimum commitment</dt><dd>{{terms.commitment_months}} monthly payments</dd></div>
-                <div v-if="!isPackage"><dt>Cancellation</dt><dd>{{cancellationText}}{{ automatic && hasCommitment && form.billing_interval==='monthly' ? ' The minimum commitment applies.' : '' }}</dd></div>
+                <div v-if="!isPackage && terms.promotion!=='trial'"><dt>Renewal</dt><dd>{{billingHint}}</dd></div><div v-if="!isPackage && terms.promotion!=='trial' && automatic && hasCommitment && form.billing_interval==='monthly'"><dt>Minimum commitment</dt><dd>{{terms.commitment_months}} monthly payments</dd></div>
+                <div v-if="!isPackage"><dt>{{terms.promotion==='trial'?'Cancel a paid membership':'Cancellation'}}</dt><dd>{{cancellationText}}{{ automatic && hasCommitment && form.billing_interval==='monthly' ? ' The minimum commitment applies.' : '' }}</dd></div>
                 <div><dt>Pauses</dt><dd>{{ !automatic && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}</dd></div>
                 <div><dt>Provider fees</dt><dd>10% plus gateway fees on online payments. 4% on collections recorded offline.</dd></div>
               </dl>

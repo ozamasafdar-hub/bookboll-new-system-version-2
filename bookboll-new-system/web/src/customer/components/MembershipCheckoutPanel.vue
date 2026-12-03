@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { billingDate, billingMoney, paymentSchedule, safeInvoiceUrl } from '../../lib/membershipBilling.js'
+import { billingDate, billingMoney, paymentSchedule, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
 const props = defineProps({
@@ -29,10 +29,10 @@ const packageMonthly = computed(() => packageQuote.value && quote.value.payment_
 const startTrial = computed(() => mode.value === 'trial' && props.hasTrial)
 const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
 const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy === 'auto_charge')
+const trialTerms = computed(() => trialDisclosure(quote.value))
 const rows = computed(() => quote.value ? paymentSchedule(quote.value, startTrial.value) : [])
 const automatic = computed(() => quote.value?.automatic && !expires.value)
 const due = computed(() => quote.value && billingMoney(quote.value.amount_due_today, quote.value.currency))
-const trialEnd = computed(() => billingDate(quote.value?.trial_end))
 let attempt = '', sequence = 0
 
 watch(() => props.hasTrial, value => { mode.value = value ? 'trial' : 'paid' }, { immediate: true })
@@ -49,6 +49,7 @@ async function refreshQuote() {
     const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value, paymentOption.value)
     if (version !== sequence) return
     if (!result.success || !result.data?.fingerprint) throw Error(result.message || 'Could not load the membership terms.')
+    if (startTrial.value && !trialDisclosure(result.data)) throw Error('The trial deadline and payment terms are unavailable. Please try again.')
     quote.value = result.data
   } catch (e) {
     if (version === sequence) quoteError.value = e.message
@@ -67,8 +68,8 @@ async function submit() {
     if (!await ensureSignedIn()) return
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     const result = expires.value
-      ? await startMembershipTrial(props.programId, fingerprint)
-      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value)
+      ? await startMembershipTrial(props.programId, fingerprint, checked.value)
+      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value)
     if (!result.success) {
       const message = result.message || 'Could not start the membership. Please try again.'
       if ([409, 422].includes(result.status)) await refreshQuote()
@@ -110,16 +111,20 @@ async function submit() {
     <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
     <template v-else-if="quote">
       <div class="due-today"><span>Due today</span><strong>{{ due }}</strong></div>
+      <section v-if="trialTerms" class="trial-summary" aria-label="Free trial terms">
+        <h3>{{ trialTerms.length }} free</h3>
+        <p><strong>Your trial ends {{ trialTerms.relative ? '' : 'on ' }}{{ trialTerms.end }}.</strong><template v-if="trialTerms.estimated"> If you confirm today, the expected end date is {{ trialTerms.estimated }}.</template></p>
+        <p>{{ trialTerms.outcome }}</p>
+        <p>{{ trialTerms.cancellation }}</p>
+      </section>
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>
       <p v-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
-      <p v-else-if="expires">Your trial ends<span v-if="trialEnd"> on {{ trialEnd }}</span>. No card is required.</p>
-      <p v-else-if="automatic">Your saved card is charged automatically until cancellation takes effect.</p>
-      <p v-else-if="['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
-      <details class="checkout-policies" open>
-        <summary>Cancellation and pauses</summary>
-        <p v-if="cardTrial">You can cancel during the free trial to avoid the first charge.</p>
+      <p v-else-if="!startTrial && automatic">Your saved card is charged automatically until cancellation takes effect.</p>
+      <p v-else-if="!startTrial && ['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
+      <details v-if="!expires" class="checkout-policies" open>
+        <summary>{{ cardTrial ? 'Once paid access starts' : 'Cancellation and pauses' }}</summary>
         <p v-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
         <p v-else-if="packageMonthly && quote.package_cancel === 'term_end'">You commit to all {{ quote.package_months }} instalments. Payments stop at the end of the package.</p>
         <p v-else-if="packageMonthly">You can cancel in My memberships before the next instalment. Access ends after the month you have paid for.</p>
@@ -130,10 +135,10 @@ async function submit() {
       </details>
       <label class="accept-terms">
         <input v-model="checked" type="checkbox" :disabled="busy">
-        <span v-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
+        <span v-if="trialTerms">{{ trialTerms.consent }}</span>
+        <span v-else-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
         <span v-else-if="packageQuote">I agree to the package terms and the one-time price shown above.</span>
         <span v-else-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
-        <span v-else-if="expires">I agree to the free trial dates and cancellation terms.</span>
         <span v-else>I agree to the price, payment schedule and cancellation terms.</span>
       </label>
       <button type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
@@ -147,6 +152,10 @@ async function submit() {
 <style scoped>
 .membership-checkout { min-width: 0; }
 .membership-checkout p { margin: 10px 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
+.trial-summary { margin: 0 0 12px; padding: 14px 16px; border-inline-start: 3px solid var(--brand); background: var(--surface-soft, var(--surface)); }
+.trial-summary h3 { margin: 0; font-size: 17px; color: var(--text); }
+.trial-summary p { margin: 6px 0 0; }
+.trial-summary strong { color: var(--text); font-weight: 600; }
 .start-mode { display: grid; gap: 8px; margin: 16px 0; padding: 0; border: 0; }
 .start-mode legend, .checkout-policies summary { margin-bottom: 7px; font-size: 14px; font-weight: 650; }
 .start-mode label, .accept-terms { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.45; }

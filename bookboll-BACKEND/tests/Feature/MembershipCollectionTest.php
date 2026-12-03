@@ -48,7 +48,9 @@ beforeEach(function () {
 
 function membershipSession($order, $settled = true, $paid = true): array
 {
-    return ['id' => $order->session_id, 'metadata' => ['source' => 'member_dues', 'reference' => $order->reference], 'status' => $paid ? 'complete' : 'open',
+    $metadata = ['source' => 'member_dues', 'reference' => $order->reference];
+    if (($order->terms['stripe_terms_version'] ?? 0) >= 1) $metadata['terms_fingerprint'] = $order->terms['sale_quote']['fingerprint'];
+    return ['id' => $order->session_id, 'metadata' => $metadata, 'status' => $paid ? 'complete' : 'open',
         'currency' => 'qar', 'amount_total' => $order->amount_minor, 'payment_status' => $paid ? 'paid' : 'unpaid', 'payment_intent' => ['id' => 'pi_test_member', 'status' => 'succeeded',
             'latest_charge' => ['id' => 'ch_test_member', 'created' => now()->timestamp, 'currency' => 'qar', 'amount_captured' => $order->amount_minor, 'paid' => true, 'captured' => true,
                 'balance_transaction' => $settled ? ['id' => 'txn_test_member', 'currency' => 'aud', 'amount' => 4200, 'fee' => 213, 'net' => 3987] : null]]];
@@ -102,8 +104,14 @@ it('settles each storefront payment once with a ten percent fee and the actual S
 it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {
     $this->program->update(['listing_details'=>['promotion'=>'trial','trial_days'=>7,'pause_mode'=>'disabled']]);
     $trial = '/api/marketplace/programs/'.$this->program->uuid.'/trial';
-    $this->actingAs($this->buyer)->postJson($trial)->assertOk();
-    $this->postJson($trial,['brand_owner'=>(string)$this->owner->id])->assertOk();
+    $prefix = '/api/marketplace/programs/'.$this->program->uuid;
+    $quote = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    $consent = ['accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']];
+    $this->postJson($trial)->assertConflict();
+    $this->postJson($trial, ['accepted_terms'=>false,'terms_fingerprint'=>$quote['fingerprint']])->assertConflict();
+    expect(ProviderMember::count())->toBe(0);
+    $this->postJson($trial, $consent)->assertOk();
+    $this->postJson($trial, $consent+['brand_owner'=>(string)$this->owner->id])->assertOk();
     $member = ProviderMember::sole();
     expect($member->ends_on)->toBe(now()->addDays(6)->toDateString())->and(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
     $path = '/api/marketplace/my-online-memberships';
@@ -111,7 +119,7 @@ it('starts one trial across storefronts, allows cancellation and never collects 
     $this->postJson($path.'/'.$member->id.'/state',['action'=>'pause'])->assertUnprocessable();
     $this->actingAs($this->owner)->postJson($path.'/'.$member->id.'/state',['action'=>'cancel'])->assertNotFound();
     $this->actingAs($this->buyer)->postJson($path.'/'.$member->id.'/state',['action'=>'cancel'])->assertOk();
-    $this->postJson($trial)->assertStatus(409);
+    $this->postJson($trial, $consent)->assertConflict();
     expect(ProviderMember::sole()->status)->toBe('cancelled');
 });
 
@@ -227,14 +235,19 @@ it('offers a paid plan after trial expiry on each storefront without charging or
     $this->program->update(['billing_interval' => 'weekly', 'listing_details' => ['promotion' => 'trial', 'trial_days' => 2]]);
     $brand = $channel === 'provider_site' ? ['brand_owner' => (string) $this->owner->id] : [];
     $path = '/api/marketplace/my-online-memberships?'.http_build_query($brand + ['program' => $this->program->uuid]);
-    $this->actingAs($this->buyer)->postJson('/api/marketplace/programs/'.$this->program->uuid.'/trial', $brand)->assertOk();
+    $prefix = '/api/marketplace/programs/'.$this->program->uuid;
+    $trial = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?'.http_build_query($brand+['start_trial'=>1]))->assertOk()->json('data');
+    $this->postJson($prefix.'/trial', $brand+['accepted_terms'=>true,'terms_fingerprint'=>$trial['fingerprint']])->assertOk();
     $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.status', 'active');
     $this->travel(2)->days();
     $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.status', 'expired')
         ->assertJsonPath('data.memberships.0.payment_action.kind', 'convert_trial');
     expect(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
     membershipOpen($this);
-    $this->postJson($this->publicPath, $brand + ['request_id' => (string) Str::uuid()])->assertOk();
+    $purchaseBody = $brand + ['request_id'=>(string) Str::uuid(), 'accepted_terms'=>true];
+    $this->postJson($this->publicPath, $purchaseBody + ['terms_fingerprint'=>$trial['fingerprint']])->assertConflict();
+    $paidTerms = $this->getJson($prefix.'/billing-quote?'.http_build_query($brand))->assertOk()->json('data.fingerprint');
+    $this->postJson($this->publicPath, $purchaseBody + ['terms_fingerprint'=>$paidTerms])->assertOk();
     $purchase = MembershipCollection::where('status', 'open')->sole();
     $this->gateway->shouldReceive('retrieve')->once()->andReturn(membershipSession($purchase));
     app(MembershipCollections::class)->refresh($purchase);
@@ -318,7 +331,7 @@ it('requires current accepted terms before starting a saved card trial and recon
     $this->postJson($this->publicPath,$body+['terms_fingerprint'=>$q['fingerprint'],'accepted_terms'=>true])->assertOk();
     $contract = MembershipCollection::sole();
     $time = now()->timestamp;
-    $end = now()->addMonthsNoOverflow(3)->timestamp;
+    $end = \Carbon\CarbonImmutable::parse($q['trial_ends_at'])->timestamp;
     $sub = ['id'=>'sub_enrol','status'=>'trialing','start_date'=>$time,'trial_end'=>$end,'current_period_end'=>$end,'latest_invoice'=>'in_trial',
         'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference,'terms_fingerprint'=>$q['fingerprint']],'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
     $this->gateway->shouldReceive('subscription')->with('sub_enrol')->andReturnUsing(function () use (&$sub) {return $sub;});
@@ -328,7 +341,8 @@ it('requires current accepted terms before starting a saved card trial and recon
     $this->get('/api/membership-receipts/'.$contract->reference)->assertOk()->assertSee('free trial');
     $m = ProviderMember::sole();
     $account='/api/marketplace/my-online-memberships';
-    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','trialing')->assertJsonPath('data.memberships.0.payment_action',null);
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','trialing')->assertJsonPath('data.memberships.0.payment_action',null)
+        ->assertJsonPath('data.memberships.0.trial_ends_at',$q['trial_ends_at'])->assertJsonPath('data.memberships.0.auto_charge_authorized',true);
     expect($m->automatic_contract_id)->toEqual($contract->id)->and(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
     $this->postJson($account.'/'.$m->id.'/state',['action'=>'pause'])->assertUnprocessable();
 
@@ -387,6 +401,69 @@ it('quotes an introductory monthly commitment and preserves a calendar month tri
     expect(ProviderMember::sole()->ends_on)->toBe('2027-02-27');
 });
 
+it('preserves the accepted no-card cutoff and rejects changes to a free trial from either dashboard', function () {
+    $terms = ['billing_mode'=>'automatic','promotion'=>'trial','trial_policy'=>'expires','trial_days'=>2,'commitment_months'=>3];
+    $this->program->update(['listing_details'=>$terms]);
+    $this->program->venue->update(['timezone_override'=>'America/New_York']);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-13 20:00:00', 'America/New_York'));
+    $prefix = '/api/marketplace/programs/'.$this->program->uuid;
+    $quote = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    expect($quote['trial_timing'])->toBe('fixed')->and($quote['trial_ends_at'])->toBe('2027-03-15T00:00:00-04:00')
+        ->and($quote['trial_last_free_on'])->toBe('2027-03-14')->and($quote['first_charge_on'])->toBeNull()
+        ->and($quote['commitment_months'])->toBe(0)->and($quote['minimum_total'])->toBeNull()->and($quote['auto_charge_authorized'])->toBeFalse();
+    $consent = ['accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']];
+    $this->program->update(['listing_details'=>array_merge($terms, ['trial_days'=>3])]);
+    $this->postJson($prefix.'/trial', $consent)->assertConflict();
+    $this->program->update(['listing_details'=>$terms]);
+    $this->postJson($prefix.'/trial', $consent)->assertOk();
+    $contract = MembershipCollection::sole();
+    $member = ProviderMember::sole();
+    expect($contract->customer_id)->toEqual($this->buyer->id)->and($contract->terms['sale_quote']['fingerprint'])->toBe($quote['fingerprint'])
+        ->and($contract->terms['accepted_at'])->not->toBeEmpty()->and($member->starts_on)->toBe('2027-03-13');
+    $this->program->update(['listing_details'=>array_merge($terms, ['trial_policy'=>'auto_charge','trial_days'=>5])]);
+    $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $admin = '/api/admin/provider-members/'.$member->id;
+    $this->actingAs($this->owner)->putJson($admin, ['program_id'=>$this->program->id, 'name'=>$member->name, 'starts_on'=>$member->starts_on,
+        'ends_on'=>'2027-04-01','agreed_fee'=>0,'currency'=>'QAR'])->assertUnprocessable();
+    $this->postJson($admin.'/state', ['status'=>'paused','reason'=>'Trial pause'])->assertUnprocessable();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-14 23:59:59', 'America/New_York'));
+    $account = '/api/marketplace/my-online-memberships';
+    $this->actingAs($this->buyer)->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','active')
+        ->assertJsonPath('data.memberships.0.trial_policy','expires')->assertJsonPath('data.memberships.0.trial_ends_at',$quote['trial_ends_at'])
+        ->assertJsonPath('data.memberships.0.auto_charge_authorized',false);
+    $this->travel(1)->seconds();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired')->assertJsonPath('data.memberships.0.payment_action.kind','convert_trial');
+    expect($contract->fresh()->terms['sale_quote'])->toEqual($contract->terms['sale_quote'])->and(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+});
+
+it('uses the confirmed time for a short card trial and cancels immediately before the first charge with no minimum payment', function () {
+    $this->program->update(['listing_details'=>['billing_mode'=>'automatic','promotion'=>'trial','trial_policy'=>'auto_charge','trial_days'=>1,'commitment_months'=>3]]);
+    $prefix = '/api/marketplace/programs/'.$this->program->uuid;
+    $quote = $this->actingAs($this->buyer)->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    expect($quote['trial_timing'])->toBe('from_confirmation')->and($quote['trial_ends_at'])->toBeNull()
+        ->and($quote['trial_days'])->toBe(1)->and($quote['auto_charge_authorized'])->toBeTrue()->and($quote['commitment_ends_on'])->toBeNull();
+    membershipOpen($this);
+    $this->postJson($this->publicPath, ['start_trial'=>true,'request_id'=>(string) Str::uuid(),'terms_fingerprint'=>$quote['fingerprint'],'accepted_terms'=>true])->assertOk();
+    $contract = MembershipCollection::sole();
+    $start = now()->addMinutes(8)->timestamp;
+    $end = $start + 86400;
+    $sub = ['id'=>'sub_short_trial','status'=>'trialing','start_date'=>$start,'trial_end'=>$end,'current_period_end'=>$end,'latest_invoice'=>null,
+        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference,'terms_fingerprint'=>$quote['fingerprint']],
+        'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
+    $this->gateway->shouldReceive('retrieve')->with('cs_test_member')->andReturn(['id'=>'cs_test_member','status'=>'complete','mode'=>'subscription','metadata'=>$sub['metadata'],'subscription'=>$sub['id']]);
+    $this->gateway->shouldReceive('subscription')->with($sub['id'])->andReturnUsing(function () use (&$sub) {return $sub;});
+    expect(app(MembershipCollections::class)->refresh($contract))->toBe('trialing');
+    $account = '/api/marketplace/my-online-memberships';
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.trial_ends_at', \Carbon\CarbonImmutable::createFromTimestamp($end, $quote['timezone'])->toIso8601String());
+    $this->gateway->shouldReceive('cancelSubscription')->once()->with($sub['id'], null, false, 'cancel-membership:'.$contract->reference)
+        ->andReturnUsing(function () use (&$sub) { $sub['status'] = 'canceled'; return $sub; });
+    $cancel = $account.'/'.ProviderMember::sole()->id.'/state';
+    $this->postJson($cancel,['action'=>'cancel'])->assertOk();
+    $this->postJson($cancel,['action'=>'cancel'])->assertOk();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','cancelled')->assertJsonPath('data.memberships.0.next_due_on',null);
+    expect(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+});
+
 it('closes the previous hosted checkout before replacing accepted manual or automated terms', function (string $mode) {
     $this->program->update(['listing_details' => ['billing_mode' => $mode]]);
     $this->actingAs($this->buyer);
@@ -430,6 +507,36 @@ it('settles existing accepted checkouts created before Stripe metadata carried t
     $this->gateway->shouldReceive('retrieve')->with('cs_existing')->andReturn($session);
     expect(app(MembershipCollections::class)->refresh($order))->toBe('paid')->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567);
 })->with(['manual','automatic']);
+
+it('sends the signed trial schedule and collects card authorization through the installed Stripe SDK', function (int $days) {
+    config(['preview.enabled'=>false,'preview.workspace'=>false,'services.stripe.secret'=>'sk_test_fixture']);
+    $this->program->update(['listing_details'=>['billing_mode'=>'automatic','promotion'=>'trial','trial_policy'=>'auto_charge','trial_days'=>$days]]);
+    $quote = \App\Support\MembershipBillingQuote::for($this->program, null, true);
+    $order = new MembershipCollection(['customer_id'=>$this->buyer->id,'reference'=>(string) Str::uuid(),'currency'=>'QAR',
+        'amount_minor'=>10000,'interval'=>'monthly','title'=>'Monthly club','terms'=>['sale_quote'=>$quote]]);
+    $oldClient = ApiRequestor::httpClient();
+    $transport = Mockery::mock(ClientInterface::class);
+    $transport->shouldReceive('request')->once()->andReturnUsing(function ($method, $url, $headers, $params) use ($days, $quote) {
+        $subscription = $params['subscription_data'];
+        expect($url)->toEndWith('/v1/checkout/sessions')->and($params['mode'])->toBe('subscription')
+            ->and($params['payment_method_collection'])->toBe('always')
+            ->and($subscription['metadata']['terms_fingerprint'])->toBe($quote['fingerprint'])
+            ->and($subscription['trial_settings']['end_behavior']['missing_payment_method'])->toBe('cancel');
+        if ($days === 1) {
+            expect($subscription['trial_period_days'])->toBe(1)->and($subscription)->not->toHaveKey('trial_end');
+        } else {
+            expect($subscription['trial_end'])->toBe(\Carbon\CarbonImmutable::parse($quote['trial_ends_at'])->timestamp)
+                ->and($subscription)->not->toHaveKey('trial_period_days');
+        }
+        return [json_encode(['object'=>'checkout.session','id'=>'cs_trial','url'=>'https://checkout.stripe.com/test']),200,[]];
+    });
+    ApiRequestor::setHttpClient($transport);
+    try {
+        expect((new MembershipCheckoutGateway)->create($order)['id'])->toBe('cs_trial');
+    } finally {
+        ApiRequestor::setHttpClient($oldClient);
+    }
+})->with([1,7]);
 
 it('configures a three-installment Stripe coupon against the regular recurring price through the installed SDK', function () {
     config(['preview.enabled' => false, 'preview.workspace' => false, 'services.stripe.secret' => 'sk_test_fixture']);

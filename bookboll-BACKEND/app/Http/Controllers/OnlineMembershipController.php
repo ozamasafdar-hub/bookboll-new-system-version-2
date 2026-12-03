@@ -20,31 +20,28 @@ class OnlineMembershipController extends Controller
     public function trial(Request $request, string $uuid)
     {
         $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
-        $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
-        abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
-        $terms = $program->listing_details ?? [];
-        abort_if(($terms['trial_policy'] ?? '') === 'auto_charge', 422, 'Start this trial through Stripe to authorize the first charge.');
-        $quote = MembershipBillingQuote::for($program, null, true);
-        if (isset($terms['billing_mode']) || isset($data['terms_fingerprint'])) {
-            MembershipBillingQuote::verify($quote, $data['terms_fingerprint'] ?? null, (bool) ($data['accepted_terms'] ?? false));
-            $terms['sale_quote'] = $quote;
-            $terms['accepted_at'] = now()->toIso8601String();
-        }
-        $days = $quote['trial_days'];
-        return DB::transaction(function () use ($request, $program, $terms, $days, $data) {
+        return DB::transaction(function () use ($request, $uuid, $data) {
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+            $program = ClassProgram::where('uuid', $uuid)->lockForUpdate()->firstOrFail();
+            abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
+            $terms = $program->listing_details ?? [];
+            abort_if(($terms['trial_policy'] ?? '') === 'auto_charge', 422, 'Start this trial through Stripe to authorize the first charge.');
+            $quote = MembershipBillingQuote::for($program, null, true);
+            MembershipBillingQuote::verify($quote, $data['terms_fingerprint'] ?? null, (bool) ($data['accepted_terms'] ?? false));
             $orders = MembershipCollection::where('program_id', $program->id)->where('customer_id', $user->id);
             $previous = (clone $orders)->where('status','trial')->first();
             if ($previous) {
                 $member = ProviderMember::find($previous->member_id);
-                abort_unless($member?->effectiveStatus() === 'active', 409, 'You have already used this trial. Choose a paid membership to continue.');
+                abort_unless(empty($previous->terms['converted_member_id']) && $member?->effectiveStatus($previous->terms['sale_quote']['timezone'] ?? null) === 'active',
+                    409, 'You have already used this trial. Choose a paid membership to continue.');
                 return sendSuccess('Trial already registered', ['member_id' => $previous->member_id]);
             }
             abort_if($orders->whereIn('status', ['paid','settling','open','subscribed'])->exists(), 409, 'Trials are for new members before their first checkout.');
-            $start = now($program->venue?->timezone_override ?: config('app.timezone'))->startOfDay();
+            $terms['sale_quote'] = $quote;
+            $terms['accepted_at'] = now()->toIso8601String();
             $member = ProviderMember::create(['program_id'=>$program->id, 'name'=>$user->name, 'email'=>$user->email,
                 'plan_name'=>'Free trial', 'status'=>'active', 'agreed_fee'=>0, 'billing_interval'=>'once', 'currency'=>$program->currency,
-                'starts_on'=>$start->toDateString(), 'ends_on'=>$start->copy()->addDays($days - 1)->toDateString(), 'created_by'=>$user->id]);
+                'starts_on'=>$quote['trial_starts_on'], 'ends_on'=>$quote['trial_last_free_on'], 'billing_initialized'=>true, 'created_by'=>$user->id]);
             MembershipCollection::create(['reference'=>(string) Str::uuid(), 'program_id'=>$program->id, 'customer_id'=>$user->id,
                 'member_id'=>$member->id, 'business_id'=>MembershipListingPolicy::business($program)?->id, 'channel'=>empty($data['brand_owner'])?'marketplace':'provider_site',
                 'status'=>'trial', 'amount_minor'=>0, 'interval'=>'once', 'terms'=>$terms, 'title'=>$program->name, 'currency'=>$program->currency]);
@@ -86,7 +83,8 @@ class OnlineMembershipController extends Controller
 
             $visible = MembershipListingPolicy::visible($member->program, $brand);
             $trial = $order->status === 'trial';
-            $status = $trial && !empty($order->terms['converted_member_id']) ? 'converted' : $member->effectiveStatus();
+            $savedZone = $order->terms['sale_quote']['timezone'] ?? null;
+            $status = $trial && !empty($order->terms['converted_member_id']) ? 'converted' : $member->effectiveStatus($savedZone);
             $action = null;
             $nextDue = null;
             if ($trial && $visible && in_array($status, ['active', 'expired'], true)) {
@@ -107,6 +105,15 @@ class OnlineMembershipController extends Controller
                 }
             }
             $automatic = $member->automatic_contract_id ? AutomaticMembershipBilling::presentation($order) : [];
+            if ($trial && $member->ends_on) {
+                // Older no-card enrolments have their original member dates without a quote snapshot.
+                $zone = $savedZone ?: ($member->program->venue?->timezone_override ?: config('app.timezone'));
+                $end = isset($order->terms['sale_quote']['trial_ends_at'])
+                    ? \Carbon\CarbonImmutable::parse($order->terms['sale_quote']['trial_ends_at'])->timezone($zone)
+                    : \Carbon\CarbonImmutable::parse($member->ends_on, $zone)->addDay();
+                $automatic = ['trial_policy'=>'expires', 'trial_ends_at'=>$end->toIso8601String(), 'trial_ends_on'=>$end->toDateString(),
+                    'trial_last_free_on'=>$end->subSecond()->toDateString(), 'timezone'=>$zone, 'auto_charge_authorized'=>false];
+            }
             if (($order->terms['sale_quote']['payment_option'] ?? null) === 'upfront') {
                 $automatic = \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_total','package_cancel']) + [
                     'package_ends_on' => \Carbon\CarbonImmutable::parse($member->ends_on)->addDay()->toDateString(), 'can_cancel' => false, 'can_pause' => false,
@@ -149,7 +156,7 @@ class OnlineMembershipController extends Controller
             $member = ProviderMember::whereKey($id)->lockForUpdate()->firstOrFail();
             abort_if(MembershipCollection::where('member_id',$id)->where('status','open')->exists(), 409, 'Finish or close the outstanding payment link before changing this membership.');
             $today = $ledger->today($member);
-            abort_unless(in_array($member->effectiveStatus(), ['active','paused'], true), 409, 'This membership has ended.');
+            abort_unless(in_array($member->effectiveStatus($order->terms['sale_quote']['timezone'] ?? null), ['active','paused'], true), 409, 'This membership has ended.');
             $member = $ledger->sync($member);
             if ($action === 'cancel') {
                 $end = null;

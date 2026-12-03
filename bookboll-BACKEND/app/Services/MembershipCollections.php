@@ -28,12 +28,14 @@ class MembershipCollections
         abort_unless(Policy::visible($program, $brand), 404);
         $reserve = function () use ($program, $customer, $brand, $reference, $planId, $consent, &$stale) {
             User::whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            $program = ClassProgram::whereKey($program->id)->lockForUpdate()->firstOrFail();
+            abort_unless(Policy::visible($program, $brand), 404);
             $channel = $brand ? 'provider_site' : 'marketplace';
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
             $terms = $program->listing_details ?? [];
             $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false), $consent['payment_option'] ?? null);
             if (isset($quote['package_months']) && $terms['package_payments'] === 'both') abort_unless(isset($consent['payment_option']), 422, 'Choose monthly instalments or a single upfront payment.');
-            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months'])) {
+            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months']) || (!$plan && ($terms['promotion'] ?? '') === 'trial')) {
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
@@ -45,13 +47,13 @@ class MembershipCollections
             $previous = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)->where('plan_id', $planId);
             $retry = (clone $previous)->where('reference', $reference)->first();
             if ($retry) {
-                $stale = $retry->status === 'open' && !$this->openTermsMatch($retry, $quote, $channel);
+                $stale = $retry->status === 'open' && !$this->openTermsMatch($retry, $quote, $channel, isset($terms['sale_quote']));
                 return $retry;
             }
             abort_if(MembershipCollection::where('reference', $reference)->exists(), 409, 'Start a new checkout for this plan.');
             $open = (clone $previous)->where('status', 'open')->latest('id')->first();
             if ($open) {
-                $stale = !$this->openTermsMatch($open, $quote, $channel);
+                $stale = !$this->openTermsMatch($open, $quote, $channel, isset($terms['sale_quote']));
                 return $open;
             }
             abort_if((clone $previous)->where('status', 'subscribed')->whereNotIn('billing_state->status', ['canceled', 'incomplete_expired'])->exists(),
@@ -102,12 +104,13 @@ class MembershipCollections
         abort(409, 'Your checkout changed. Review your membership and try again.');
     }
 
-    private function openTermsMatch(MembershipCollection $order, array $quote, string $channel): bool
+    private function openTermsMatch(MembershipCollection $order, array $quote, string $channel, bool $requiresSnapshot): bool
     {
         if ($order->charge_id) return true; // A due period keeps the member's originally agreed rate.
         if ($order->channel !== $channel) return false;
         $old = $order->terms['sale_quote'] ?? null;
         if ($old) return ($old['fingerprint'] ?? null) === $quote['fingerprint'];
+        if ($requiresSnapshot) return false;
         return !$quote['automatic'] && !$quote['start_trial'] && $order->currency === $quote['currency']
             && $order->interval === $quote['interval'] && $order->amount_minor === Money::toMinor($quote['first_amount'], $quote['currency']);
     }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { billingDate, membershipPriceUnit, paymentSchedule } from '../src/lib/membershipBilling.js'
+import { billingDate, billingTime, membershipPriceUnit, paymentSchedule, trialDisclosure } from '../src/lib/membershipBilling.js'
 import { membershipAudience, audienceFilterOptions } from '../src/lib/membershipCategories.js'
 
 const plan = { interval:'monthly', currency:'QAR', regular_amount:100, first_amount:80, offer_cycles:3, commitment_months:3, minimum_total:240 }
@@ -15,13 +15,29 @@ test('finite offers show both instalment amounts and the minimum paid term', () 
   assert.equal(labels['Minimum paid term'], '3 months · QAR 240.00 minimum')
 })
 
-test('a saved-card trial shows the actual charge date and an expiring trial requires a later choice', () => {
-  const quote = {...plan, trial_days:7, first_charge_on:'2027-01-07'}
-  assert.equal(schedule({...quote, trial_policy:'auto_charge'}, true)['First charge'], 'QAR 80.00 on ' + billingDate('2027-01-07'))
-  const manual = schedule({...quote, trial_policy:'expires'}, true)
-  assert.equal(manual['Free trial'], '7 days')
-  assert.equal(manual['First charge'], undefined)
-  assert.match(manual['After the trial'], /Access ends/)
+test('trial consent uses the venue deadline and explains what happens at expiry', () => {
+  const quote = {start_trial:true, trial_days:7, trial_timing:'fixed', trial_ends_at:'2027-01-07T00:00:00+03:00', timezone:'Asia/Qatar',
+    first_amount:80, regular_amount:80, interval:'monthly', currency:'QAR'}
+  const saved = trialDisclosure({...quote, trial_policy:'auto_charge'})
+  assert.equal(saved.end, billingTime('2027-01-06T21:00:00Z','Asia/Qatar'))
+  assert.match(saved.end, /Asia\/Qatar/)
+  assert.notEqual(saved.end,billingTime('2027-01-06T21:00:00Z','UTC'))
+  assert.match(saved.consent.replaceAll('\u00a0',' '), /authorise QAR 80.00 per month.*unless I cancel/)
+  assert.match(saved.cancellation, /My memberships.*pay nothing/)
+  const manual=trialDisclosure({...quote, interval:'session',session_count:4,trial_policy:'expires'})
+  assert.match(manual.outcome.replaceAll('\u00a0',' '), /access ends automatically.*QAR 80.00 for 4 sessions/)
+  assert.match(manual.consent,/only pay if I choose a paid membership/)
+  assert.equal(trialDisclosure({...quote, trial_ends_at:null, trial_policy:'expires'}),null)
+})
+
+test('a confirmation-timed trial never promises a fixed advance cutoff', () => {
+  const quote = {start_trial:true, trial_policy:'auto_charge', trial_days:1, trial_end:'2027-01-07', trial_timing:'from_confirmation',
+    timezone:'Asia/Qatar', currency:'QAR', first_amount:20, regular_amount:20, interval:'weekly'}
+  const trial=trialDisclosure(quote)
+  assert.equal(trial.end,'1 day after you confirm your card in Stripe')
+  assert.equal(trial.estimated,billingDate('2027-01-07'))
+  assert.match(trial.consent.replaceAll('\u00a0',' '),/QAR 20.00 per week/)
+  assert.deepEqual(paymentSchedule(quote,true),[])
 })
 
 test('new groups and historical age-unspecified audiences remain independently filterable', () => {

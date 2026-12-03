@@ -13,9 +13,9 @@ class ProviderMember extends Model {
         if (!$limit || $this->attendance()->where($session)->where('status','present')->exists()) return;
         abort_if($this->attendance()->where('status','present')->count() >= (int) $limit, 422, 'All included sessions have been used.');
     }
-    public function effectiveStatus(): string {
+    public function effectiveStatus(?string $timezone = null): string {
         if ($this->status !== 'active') return $this->status;
-        $today = now($this->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+        $today = now($timezone ?: ($this->program?->venue?->timezone_override ?: config('app.timezone')))->toDateString();
         if ($this->starts_on > $today) return 'upcoming';
         return $this->ends_on && $this->ends_on < $today ? 'expired' : 'active';
     }

@@ -70,6 +70,38 @@ test('new listings start with automatic renewal and All levels, while existing m
   assert.equal(editMembership({id:11,listing_details:{level:'Advanced'}}).listing_details.level,'Advanced')
 })
 
+test('new automatic trials default to a saved-card renewal, even on a listing that previously had no trial',()=>{
+  for (const source of [{}, {id:1,billing_interval:'weekly',listing_details:{promotion:'none',billing_mode:'automatic',trial_policy:'expires'}}]) {
+    const f=editMembership(source)
+    assert.equal(membershipPayload(f,'QAR',true).listing_details.trial_policy,'expires')
+    f.listing_details.promotion='trial'
+    assert.equal(membershipPayload(f,'QAR',false).listing_details.trial_policy,'auto_charge')
+    f.listing_details.trial_policy='expires'
+    assert.equal(editMembership(membershipPayload(f,'QAR',true)).listing_details.trial_policy,'expires')
+  }
+})
+
+test('editing or duplicating saved trial terms preserves both explicit choices and historic opt-in defaults',()=>{
+  for(const [stored,expected] of [[undefined,'expires'],[null,'expires'],['expires','expires'],['auto_charge','auto_charge']]){
+    for(const id of [8,null]){
+      const f=editMembership({id,billing_interval:'yearly',listing_details:{billing_mode:'automatic',promotion:'trial',trial_days:7,trial_policy:stored}})
+      assert.equal(f.listing_details.trial_policy,expected)
+      assert.equal(membershipPayload(f,'QAR',false).listing_details.trial_policy,expected)
+    }
+  }
+})
+
+test('manual or session billing never submits a trial conversion, including unfinished drafts',()=>{
+  const f=editMembership({})
+  f.listing_details.promotion='trial'
+  f.listing_details.billing_mode='manual'
+  assert.equal(membershipPayload(f,'QAR',true).listing_details.trial_policy,'expires')
+  f.listing_details.billing_mode='automatic'
+  assert.equal(membershipPayload(f,'QAR',true).listing_details.trial_policy,'auto_charge')
+  f.billing_interval='session'
+  assert.equal(membershipPayload(f,'QAR',false).listing_details.trial_policy,'expires')
+})
+
 test('coach profiles and reordered cover photos preserve existing data, while an explicit off clears the profile',()=>{
   const f=editMembership({id:7,coach_name:'Amal',photo_url:'cover',images:[{url:'pool'},{url:'cover'},'pool',null,{}],listing_details:{coach_photo_url:'portrait',coach_message:'Welcome'}})
   assert.equal(f.listing_details.coach_enabled,true)

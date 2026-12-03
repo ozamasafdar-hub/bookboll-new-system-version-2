@@ -54,8 +54,8 @@ async function manageOnline(m, action) {
   if (pendingAction.value) return
   if (action === 'cancel') {
     let message = 'Cancel this membership and end access now?'
-    if (m.billing_mode === 'automatic' && m.auto_status === 'trialing') {
-      message = 'Cancel your free trial now? Your access ends and your card will not be charged.'
+    if (m.auto_status === 'trialing' || (m.trial && m.status === 'active')) {
+      message = 'Cancel your free trial now? Access ends immediately and you will pay nothing.'
     } else if (m.package_months && m.package_cancel === 'period_end') {
       message = 'End this package after your current paid month? Future instalments will stop.'
     } else if (m.billing_mode === 'automatic' && m.commitment_ends_on) {

@@ -80,3 +80,15 @@ test('an unpaid first package invoice can be resumed before any access is purcha
   assert.match(pending,/First payment due/);assert.match(pending,/Pay QAR 80.00 to start your package/)
   assert.match(pending,/Pay first instalment in Stripe/);assert.doesNotMatch(pending,/Cancel membership/)
 })
+
+test('My memberships uses the confirmed trial cutoff in the venue timezone', async () => {
+  const trial={trial:true, trial_ends_at:'2027-01-07T11:25:00+03:00', timezone:'Asia/Qatar', billing_interval:'monthly', currency:'QAR'}
+  const automatic=await card({...trial, billing_mode:'automatic', auto_status:'trialing', next_amount:80})
+  assert.match(automatic,/Asia\/Qatar/)
+  assert.match(automatic,/per month/)
+  assert.match(automatic,/11:25/)
+  assert.match(automatic,/Cancel before your trial ends and you will pay nothing/)
+  const cardless=await card({...trial, trial_policy:'expires', billing_mode:'manual'})
+  assert.match(cardless,/Your free access ends on/)
+  assert.match(cardless,/cancel this trial in My memberships without charge/)
+})

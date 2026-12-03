@@ -38,7 +38,10 @@ export function editMembership(program = {}) {
     listing_details: {
       type: 'ongoing', duration_unit: null, age_group: 'All ages', audience_group: audienceFor(form),
       billing_mode: newListing ? 'automatic' : 'manual', promotion: 'none', coach_enabled: Boolean(form.coach_name),
-      trial_policy: 'expires', pause_mode:'disabled', cancel_mode: 'immediate', ...terms,
+      pause_mode:'disabled', cancel_mode: 'immediate', ...terms,
+      // A stored trial without a policy has always been opt-in. On other
+      // promotions the saved value is just a placeholder for an unused option.
+      trial_policy: terms.promotion !== 'trial' || terms.trial_policy === 'auto_charge' ? 'auto_charge' : 'expires',
       schedule: Array.isArray(terms.schedule) ? terms.schedule.map(row => ({...row})) : [],
       level: terms.level || 'All levels',
     },
@@ -67,7 +70,7 @@ export function membershipPayload(form, currency, draft) {
     terms.trial_days = null
     terms.trial_months = null
   }
-  if (!automatic || terms.promotion !== 'trial') terms.trial_policy = 'expires'
+  if (!automatic || !['weekly','monthly','yearly'].includes(form.billing_interval) || terms.promotion !== 'trial') terms.trial_policy = 'expires'
   if (terms.promotion !== 'offer') terms.offer_price = null
   if (terms.promotion !== 'offer' || !automatic) terms.offer_cycles = null
   if (!automatic || form.billing_interval !== 'monthly') terms.commitment_months = null
