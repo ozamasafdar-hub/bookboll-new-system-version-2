@@ -44,7 +44,7 @@ const distance = computed(() => {
           <span v-if="['monthly','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_monthly_price).toLocaleString() }} <span class="pc-per">/ month</span></span>
           <span v-if="['upfront','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_upfront_price).toLocaleString() }} <span class="pc-per">upfront</span></span>
         </div>
-        <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ priceUnit }}</span></span>
+        <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per">{{ ' ' + priceUnit }}</span></span>
         <span v-else class="pc-price">View plans</span>
         <span class="pc-foot-r"><span v-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
       </div>

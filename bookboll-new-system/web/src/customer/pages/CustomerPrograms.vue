@@ -1,12 +1,12 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { selectedCity } from '../../lib/customerSession.js'
+import { ref, computed, watch } from 'vue'
+import { selectedCity, selectedCountry } from '../../lib/customerSession.js'
 import { loadPrograms } from '../../customer/data.js'
 import { audienceFilterOptions, membershipAudience, membershipCategoryLabel } from '../../lib/membershipCategories.js'
 import { membershipFormat } from '../../lib/membershipBilling.js'
 import ProgramCard from '../components/ProgramCard.vue'
 import RecruitBanner from '../components/RecruitBanner.vue'
-import { Search, Dumbbell, SlidersHorizontal } from 'lucide-vue-next'
+import { Search, Dumbbell } from 'lucide-vue-next'
 import { useSeo, faqLd } from '../../lib/seo.js'
 import { isWhiteLabel } from '../../lib/brand.js'
 
@@ -15,15 +15,27 @@ const loading = ref(true)
 const q = ref('')
 const aud = ref('all')
 
-async function load() { loading.value = true; all.value = await loadPrograms(selectedCity.value?.id); loading.value = false }
-onMounted(load)
-watch(() => selectedCity.value?.id, load)
+const loadFailed = ref(false)
+let request = 0
+async function load() {
+  const current = ++request
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const programs = await loadPrograms(selectedCity.value?.id, { reportErrors: true })
+    if (current === request) all.value = programs
+  } catch {
+    if (current === request) loadFailed.value = true
+  } finally {
+    if (current === request) loading.value = false
+  }
+}
+watch([() => selectedCity.value?.id, () => selectedCountry.value?.iso_code], load, { immediate: true })
 
 const audChips = computed(() => audienceFilterOptions(all.value))
 
 // ── Filters (dashboard-style dropdown) — options come from what is ACTUALLY
 // offered in the selected city, never the full static taxonomy.
-const showFilters = ref(false)
 const fCat = ref('all')
 const fSub = ref('all')
 const fFormat = ref('all')
@@ -40,10 +52,6 @@ watch(fCat, () => { fSub.value = 'all' })
 watch(availCategories, (cats) => { if (fCat.value !== 'all' && !cats.some(c => c.key === fCat.value)) fCat.value = 'all' })
 const activeFilters = computed(() => (fCat.value !== 'all' ? 1 : 0) + (fSub.value !== 'all' ? 1 : 0) + (aud.value !== 'all' ? 1 : 0) + (fFormat.value !== 'all' ? 1 : 0))
 function clearFilters() { fCat.value = 'all'; fSub.value = 'all'; fFormat.value = 'all'; aud.value = 'all' }
-// Tapping anywhere outside the search+filter cluster closes the floating panel.
-function onDocClick(e) { if (showFilters.value && !e.target.closest('.fac-search-wrap')) showFilters.value = false }
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 // Membership FAQ — apex marketplace only, mirrored as FAQPage JSON-LD below.
 const faqs = computed(() => {
@@ -85,10 +93,11 @@ const filtered = computed(() => {
   <div class="discovery">
     <header class="discover-head"><div><h1><Dumbbell :size="29" /> Memberships{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }}</h1><p>Build a routine you enjoy. Explore gym access, guided classes and academy programs.</p></div></header>
     <div class="discover-tools"><label class="discover-search"><Search :size="21" /><input v-model="q" type="search" aria-label="Search memberships" placeholder="Search by membership, activity or sport" /></label>
-      <div v-if="availCategories.length" class="discover-filters" aria-label="Membership category"><button class="discover-filter" :class="{on:fCat==='all'}" :aria-pressed="fCat==='all'" @click="fCat='all'">All memberships</button><button v-for="category in availCategories" :key="category.key" class="discover-filter" :class="{on:fCat===category.key}" :aria-pressed="fCat===category.key" @click="fCat=category.key">{{ category.label }}</button></div>
-      <div v-if="all.length" class="membership-filters"><label v-if="availFormats.length">Membership format<select v-model="fFormat"><option value="all">All formats</option><option v-for="format in availFormats" :key="format">{{format}}</option></select></label><label>Audience<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
+      <div v-if="!loading && !loadFailed && availCategories.length" class="discover-filters" aria-label="Membership category"><button class="discover-filter" :class="{on:fCat==='all'}" :aria-pressed="fCat==='all'" @click="fCat='all'">All memberships</button><button v-for="category in availCategories" :key="category.key" class="discover-filter" :class="{on:fCat===category.key}" :aria-pressed="fCat===category.key" @click="fCat=category.key">{{ category.label }}</button></div>
+      <div v-if="!loading && !loadFailed && all.length" class="membership-filters"><label v-if="availFormats.length">Membership format<select v-model="fFormat"><option value="all">All formats</option><option v-for="format in availFormats" :key="format">{{format}}</option></select></label><label>Audience<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
     </div>
     <div v-if="loading" class="discover-loading" role="status">Finding memberships…</div>
+    <div v-else-if="loadFailed" class="discover-empty" role="alert"><h2>Memberships couldn’t be loaded</h2><button type="button" class="discover-action" @click="load">Try again</button></div>
     <template v-else><div v-if="filtered.length" class="discover-result-head"><h2>{{ filtered.length }} memberships to explore</h2><p>Choose a plan that fits your routine</p></div><div v-if="filtered.length" class="cgrid"><ProgramCard v-for="p in filtered" :key="p.id" :program="{ ...p, cityName: selectedCity?.name }" /></div>
       <div v-else class="discover-empty"><Dumbbell :size="40" /><h2>{{ q || activeFilters ? 'No memberships match your search' : 'Memberships are on their way' }}</h2><p>{{ q || activeFilters ? 'Try another activity or clear the filters to explore all memberships.' : 'Gym, class and academy memberships in ' + (selectedCity?.name || 'your city') + ' will appear here as businesses add them.' }}</p><button v-if="q || activeFilters" class="discover-action" @click="q='';clearFilters()">Clear search &amp; filters</button></div>
     </template>

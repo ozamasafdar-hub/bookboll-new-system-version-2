@@ -126,8 +126,8 @@ export async function loadServedRegions(brandSlug) {
 }
 
 // ── Programs / classes in a city ───────────────────────────────────────────────
-export async function loadPrograms(cityId, { iso = '' } = {}) {
-  return apiLoadPrograms(cityId, brandOwnerId, iso)
+export async function loadPrograms(cityId, { iso = '', reportErrors = false } = {}) {
+  return apiLoadPrograms(cityId, brandOwnerId, iso, reportErrors)
 }
 
 // Weekly opening hours — served with program detail from Laravel venues.

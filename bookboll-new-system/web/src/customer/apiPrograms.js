@@ -23,7 +23,7 @@ function withBrand(query = {}, brandOwner = null) {
   return q
 }
 
-export async function apiLoadPrograms(cityId, brandOwner = null, isoOverride = '') {
+export async function apiLoadPrograms(cityId, brandOwner = null, isoOverride = '', reportErrors = false) {
   // A city landing page is ABOUT a city, so it states that city's own country. Without
   // the override this falls back to the visitor's picker, which on /classes/lahore
   // meant asking for a Pakistani city inside Qatar.
@@ -35,8 +35,8 @@ export async function apiLoadPrograms(cityId, brandOwner = null, isoOverride = '
   const res = await apiFetch('/marketplace/programs', {
     query: withBrand(q, brandOwner),
   })
-  if (!res.success) return []
-  return res.data?.programs || []
+  if (!res.success && reportErrors) throw Error('Memberships could not be loaded.')
+  return res.success ? res.data?.programs || [] : []
 }
 
 export async function apiLoadProgram(id, brandOwner = null) {
@@ -44,7 +44,8 @@ export async function apiLoadProgram(id, brandOwner = null) {
   const res = await apiFetch(`/marketplace/programs/${encodeURIComponent(id)}`, {
     query: withBrand({}, brandOwner),
   })
-  if (!res.success || !res.data?.program) return null
+  if (!res.success && res.status !== 404) throw Error('This membership could not be loaded.')
+  if (!res.data?.program) return null
   return {
     program: res.data.program,
     plans: res.data.plans || [],
