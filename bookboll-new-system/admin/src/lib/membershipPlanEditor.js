@@ -7,10 +7,9 @@ export const ageGroups = ['All ages', 'Under 6', '6–8', '9–12', '13–17', '
 export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 export const steps = [
   { id: 'details', title: 'Listing details', hint: 'Venue, sport and photos' },
-  { id: 'pricing', title: 'Price & billing', hint: 'Price and payment frequency' },
+  { id: 'pricing', title: 'Pricing & policies', hint: 'Price, offers and payment terms' },
   { id: 'access', title: 'Member access', hint: 'Audience and visits' },
   { id: 'schedule', title: 'Class schedule', hint: 'Optional weekly timetable' },
-  { id: 'offers', title: 'Offers & policies', hint: 'Trials, offers and cancellations' },
   { id: 'review', title: 'Review & publish', hint: 'Check terms and visibility' },
 ]
 
@@ -39,6 +38,8 @@ export function editMembership(program = {}) {
       type: 'ongoing', duration_unit: null, age_group: 'All ages', audience_group: audienceFor(form),
       billing_mode: newListing ? 'automatic' : 'manual', promotion: 'none', coach_enabled: Boolean(form.coach_name),
       pause_mode:'disabled', cancel_mode: 'immediate', ...terms,
+      commitment_months: Number(terms.commitment_months) === 0 ? null : terms.commitment_months ?? null,
+      offer_cycles: terms.offer_cycles ?? (terms.promotion === 'offer' && terms.billing_mode === 'automatic' ? 1 : null),
       // A stored trial without a policy has always been opt-in. On other
       // promotions the saved value is just a placeholder for an unused option.
       trial_policy: terms.promotion !== 'trial' || terms.trial_policy === 'auto_charge' ? 'auto_charge' : 'expires',
@@ -57,6 +58,8 @@ export function venueCurrency(venue, countries, cities) {
 
 export function membershipPayload(form, currency, draft) {
   const terms = { ...form.listing_details }
+  const recurring = ['weekly','monthly','yearly'].includes(form.billing_interval)
+  if (!recurring) terms.billing_mode = 'manual'
   const automatic = terms.billing_mode === 'automatic'
   if (automatic) {
     terms.duration_unit = null
@@ -69,8 +72,11 @@ export function membershipPayload(form, currency, draft) {
   if (terms.promotion !== 'trial') {
     terms.trial_days = null
     terms.trial_months = null
+  } else if (terms.trial_months) {
+    // The editor and historic checkout both use calendar months when present.
+    terms.trial_days = null
   }
-  if (!automatic || !['weekly','monthly','yearly'].includes(form.billing_interval) || terms.promotion !== 'trial') terms.trial_policy = 'expires'
+  if (!automatic || terms.promotion !== 'trial') terms.trial_policy = 'expires'
   if (terms.promotion !== 'offer') terms.offer_price = null
   if (terms.promotion !== 'offer' || !automatic) terms.offer_cycles = null
   if (!automatic || form.billing_interval !== 'monthly') terms.commitment_months = null
@@ -116,31 +122,31 @@ export function stepIssue(step, form, currency) {
     if (!form.location_id) return 'Choose the venue for this membership.'
     if (!form.sport_category) return 'Choose a sport or activity.'
   }
-  if (step === 'pricing') {
-    if (!currency) return 'Set the venue location to price this membership.'
-    if (!(Number(form.monthly_price) > 0)) return 'Enter a price above zero.'
-  }
   if (step === 'access' && t.billing_mode !== 'automatic') {
     if (t.duration_unit && !whole(t.duration_count, 1, 3650)) return 'Enter the number of days, weeks or months of access.'
     if ((t.session_count || form.billing_interval === 'session') && !whole(t.session_count, 1, 10000)) return 'Enter the number of visits included in this membership.'
   }
   if (step === 'schedule') return scheduleIssue(t.schedule)
   if (step === 'access' && t.coach_enabled && !form.coach_name?.trim()) return 'Enter the coach’s name or turn off the coach profile.'
-  if (step === 'offers') {
+  if (step === 'pricing') {
+    if (!currency) return 'Set the venue location to price this membership.'
+    const regular = Number(form.monthly_price)
+    if (!(regular > 0 && regular <= 1000000)) return 'Enter a regular price above zero and no more than 1,000,000.'
     if (t.promotion === 'package') {
       if (t.billing_mode !== 'automatic' || form.billing_interval !== 'monthly') return 'Choose monthly billing and automatic payments to offer a fixed-term package.'
       if (!whole(t.package_months, 2, 24)) return 'Enter a package length between 2 and 24 months.'
       if (!['monthly','upfront','both'].includes(t.package_payments)) return 'Choose how customers can pay for this package.'
-      if (t.package_payments !== 'upfront' && !validPackagePrice(t.package_monthly_price, Number(form.monthly_price))) return 'Enter a discounted monthly payment below the standard monthly price, with up to two decimal places.'
-      if (t.package_payments !== 'monthly' && !validPackagePrice(t.package_upfront_price, Math.round(Number(form.monthly_price)*Number(t.package_months)*100)/100)) return 'Enter an upfront price below the full standard price for the term, with up to two decimal places.'
-      if (!['period_end','term_end'].includes(t.package_cancel)) return 'Choose when a customer can end monthly instalments.'
+      if (t.package_payments !== 'upfront' && !validPackagePrice(t.package_monthly_price, regular)) return 'Enter a discounted monthly payment below the standard monthly price, with up to two decimal places.'
+      if (t.package_payments !== 'monthly' && !validPackagePrice(t.package_upfront_price, Math.round(regular*Number(t.package_months)*100)/100)) return 'Enter an upfront price below the full standard price for the term, with up to two decimal places.'
+      if (t.package_payments !== 'upfront' && !['period_end','term_end'].includes(t.package_cancel)) return 'Choose when a customer can end monthly instalments.'
+      return ''
     }
     if (t.promotion === 'offer') {
-      if (!(Number(t.offer_price)>0 && Number(t.offer_price)<Number(form.monthly_price))) return 'Enter an offer price above zero and below the standard price.'
+      if (!(Number(t.offer_price)>0 && Number(t.offer_price)<regular)) return 'Enter an offer price above zero and below the standard price.'
       if (t.billing_mode === 'automatic' && !whole(t.offer_cycles, 1, form.billing_interval==='weekly' ? 1 : 12)) return 'Choose how many payments receive the offer.'
     }
     if (t.promotion === 'trial' && !(whole(t.trial_days, 1, 90) || whole(t.trial_months, 1, 3))) return 'Choose a trial of up to 90 days or three calendar months.'
-    if (t.billing_mode === 'automatic' && form.billing_interval === 'monthly' && t.commitment_months && !whole(t.commitment_months, 1, 24)) return 'Choose a minimum commitment of 1 to 24 monthly payments.'
+    if (t.billing_mode === 'automatic' && form.billing_interval === 'monthly' && t.commitment_months != null && !whole(t.commitment_months, 1, 24)) return 'Choose a minimum commitment of 1 to 24 monthly payments.'
   }
   return ''
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {editMembership, membershipPayload, venueCurrency, scheduleIssue, stepIssue} from '../src/lib/membershipPlanEditor.js'
+import {editMembership, membershipPayload, venueCurrency, scheduleIssue, stepIssue, steps} from '../src/lib/membershipPlanEditor.js'
 import {packageEndsOn} from '../src/lib/memberSuite.js'
 
 test('manual package dates use calendar months and include the final paid day',()=>{
@@ -25,11 +25,11 @@ test('automatic terms clear conflicting manual settings and use bounded introduc
   assert.equal(p.listing_details.duration_unit,null)
   assert.equal(p.listing_details.session_count,null)
   assert.equal(p.listing_details.commitment_months,12)
-  assert.equal(stepIssue('offers',p,'QAR'),'')
+  assert.equal(stepIssue('pricing',p,'QAR'),'')
   form.billing_interval='weekly'
   p=membershipPayload(form,'QAR',false)
   assert.equal(p.listing_details.commitment_months,null)
-  assert.match(stepIssue('offers',p,'QAR'),/how many/)
+  assert.match(stepIssue('pricing',p,'QAR'),/how many/)
 })
 test('free calendar months stay calendar months, manual trials expire and old offers retain their fee', () => {
   const form=editMembership({monthly_price:100,listing_details:{promotion:'trial',trial_months:1,trial_policy:'auto_charge',age_group:'Ages 4–5'}})
@@ -46,7 +46,7 @@ test('free calendar months stay calendar months, manual trials expire and old of
   assert.equal(offer.listing_details.offer_price,75)
   assert.equal(offer.listing_details.offer_cycles,null)
   assert.equal(offer.listing_details.trial_months,null)
-  assert.equal(stepIssue('offers',offer,'AUD'),'')
+  assert.equal(stepIssue('pricing',offer,'AUD'),'')
 })
 test('class timetable rejects overlaps on the same day and allows back-to-back sessions', () => {
  const monday={weekday:1,start_time:'09:00',end_time:'10:00'}
@@ -119,7 +119,7 @@ test('fixed-term package validates each payable price, end policy and active pay
     billing_mode:'automatic',promotion:'package',package_payments:'both',package_months:4,package_monthly_price:85,package_upfront_price:300,package_cancel:'period_end',commitment_months:6}})
  const terms=f.listing_details
  const body=()=>membershipPayload(f,'QAR',false)
- const issue=()=>stepIssue('offers',body(),'QAR')
+ const issue=()=>stepIssue('pricing',body(),'QAR')
  assert.equal(issue(),'')
  assert.equal(body().listing_details.commitment_months,null)
  terms.package_monthly_price=100
@@ -138,4 +138,55 @@ test('fixed-term package validates each payable price, end policy and active pay
  assert.equal(body().listing_details.package_monthly_price,null)
  terms.promotion='none'
  assert.ok(!Object.hasOwn(body().listing_details,'package_months'))
+})
+
+test('the pricing step checks the regular price, selected offer and cancellation terms before leaving the same page', () => {
+  assert.deepEqual(steps.map(step => step.id), ['details','pricing','access','schedule','review'])
+  assert.equal(steps.find(step => step.id === 'pricing').title, 'Pricing & policies')
+  const form = editMembership({monthly_price:100, listing_details:{billing_mode:'automatic', promotion:'none',
+    offer_price:150, trial_days:100, package_months:40, commitment_months:3}})
+  const issue = () => stepIssue('pricing', membershipPayload(form,'QAR',false),'QAR')
+  assert.equal(issue(), '')
+  form.listing_details.promotion = 'trial'
+  assert.match(issue(), /trial/)
+  form.listing_details.trial_days = 7
+  assert.equal(issue(), '')
+  form.listing_details.promotion = 'offer'
+  assert.match(issue(), /offer price/)
+  form.listing_details.offer_price = 70
+  form.listing_details.offer_cycles = 3
+  assert.equal(issue(), '')
+  form.listing_details.commitment_months = 25
+  assert.match(issue(), /commitment/)
+  form.listing_details.commitment_months = 3
+  form.monthly_price = ''
+  assert.match(issue(), /regular price/)
+})
+
+test('saved session and calendar-month trial drafts keep their displayed access and trial terms', () => {
+  const form = editMembership({id:5, monthly_price:80, billing_interval:'session', listing_details:{
+    billing_mode:'automatic', promotion:'trial', trial_months:1, trial_days:14, trial_policy:'expires', session_count:8}})
+  const payload = membershipPayload(form,'QAR',true)
+  assert.equal(payload.listing_details.billing_mode,'manual')
+  assert.equal(payload.listing_details.session_count,8)
+  assert.equal(payload.listing_details.trial_days,null)
+  assert.equal(payload.listing_details.trial_months,1)
+  assert.equal(payload.listing_details.trial_policy,'expires')
+  assert.equal(stepIssue('pricing',payload,'QAR'),'')
+  assert.equal(form.listing_details.trial_days,14)
+})
+
+test('legacy zero commitments mean no minimum, while an explicitly enabled commitment needs a count', () => {
+  const source = {id:7,monthly_price:90,billing_interval:'monthly',listing_details:{billing_mode:'automatic',promotion:'offer',offer_price:70,commitment_months:'0'}}
+  const form = editMembership(source)
+  const terms = form.listing_details
+  assert.equal(terms.commitment_months,null)
+  assert.equal(terms.offer_cycles,1)
+  assert.equal(stepIssue('pricing',form,'QAR'),'')
+  for (const incomplete of ['',0,'0']) {
+    terms.commitment_months = incomplete
+    assert.match(stepIssue('pricing',membershipPayload(form,'QAR',false),'QAR'), /commitment/)
+  }
+  terms.commitment_months = 1
+  assert.equal(stepIssue('pricing',form,'QAR'),'')
 })
