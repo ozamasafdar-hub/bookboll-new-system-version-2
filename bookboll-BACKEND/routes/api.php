@@ -1017,17 +1017,24 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('games/{uuid}', [CustomerGameController::class, 'show'])->name('games.show');
     Route::get('programs', [CustomerProgramController::class, 'index'])->name('programs.index');
     Route::get('programs/{uuid}', [CustomerProgramController::class, 'show'])->name('programs.show');
-    Route::middleware(['auth:sanctum','throttle:30,1'])->group(function () {
-        Route::post('programs/{uuid}/trial',[\App\Http\Controllers\OnlineMembershipController::class,'trial']);
-        Route::get('my-online-memberships',[\App\Http\Controllers\OnlineMembershipController::class,'index']);
-        Route::post('my-online-memberships/{id}/pay', [\App\Http\Controllers\OnlineMembershipController::class, 'pay'])->whereNumber('id')->middleware('throttle:12,1');
-        Route::post('my-online-memberships/{id}/state',[\App\Http\Controllers\OnlineMembershipController::class,'state']);
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('my-online-memberships', [\App\Http\Controllers\OnlineMembershipController::class, 'index'])
+            ->middleware('throttle:30,1,membership-read:');
+        Route::middleware('throttle:30,1,membership-management:')->group(function () {
+            Route::post('programs/{uuid}/trial', [\App\Http\Controllers\OnlineMembershipController::class, 'trial']);
+            Route::post('my-online-memberships/{id}/state', [\App\Http\Controllers\OnlineMembershipController::class, 'state']);
+        });
+        Route::middleware('throttle:12,1,membership-checkout:')->group(function () {
+            Route::post('my-online-memberships/{id}/pay', [\App\Http\Controllers\OnlineMembershipController::class, 'pay'])->whereNumber('id');
+            Route::post('programs/{uuid}/purchase', [\App\Http\Controllers\MembershipCollectionController::class, 'purchase']);
+        });
     });
-    Route::post('programs/{uuid}/purchase',[\App\Http\Controllers\MembershipCollectionController::class,'purchase'])->middleware(['auth:sanctum','throttle:12,1']);
     Route::get('programs/{uuid}/hours', [CustomerProgramController::class, 'hours'])->name('programs.hours');
 });
-Route::get('membership-receipts/{reference}',[\App\Http\Controllers\MembershipCollectionController::class,'receipt'])->whereUuid('reference')->middleware('throttle:30,1');
-Route::get('membership-pay/{reference}',[\App\Http\Controllers\MembershipCollectionController::class,'scan'])->whereUuid('reference')->middleware('throttle:30,1');
+Route::middleware('throttle:30,1,membership-public:')->group(function () {
+    Route::get('membership-receipts/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'receipt'])->whereUuid('reference');
+    Route::get('membership-pay/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'scan'])->whereUuid('reference');
+});
 Route::get('fetch-suggested-listings', [ListingController::class, 'fetchSuggestedListings'])->name('fetch-suggested-listings');
 Route::get('fetch-listing/{id}', [ListingController::class, 'fetchListing'])->name('fetch-listing');
 Route::get('fetch-time-slots', [ListingController::class, 'fetchTimeSlots'])->name('fetch-time-slots');

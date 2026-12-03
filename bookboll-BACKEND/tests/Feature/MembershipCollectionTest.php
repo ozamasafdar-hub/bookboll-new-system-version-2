@@ -197,6 +197,32 @@ it('collects an existing recurring member’s next period at the plan price and 
     expect((int) BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toBe(0);
 });
 
+it('keeps repeated membership views separate from the shared purchase and renewal limit', function () {
+    $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order) => [
+        'id' => 'cs_'.$order->id, 'url' => 'https://checkout.stripe.com/period-'.$order->id,
+    ]);
+    $this->actingAs($this->buyer)->postJson($this->publicPath, ['request_id' => (string) Str::uuid()])->assertOk();
+    $first = MembershipCollection::sole();
+    $this->gateway->shouldReceive('retrieve')->once()->andReturn(membershipSession($first));
+    app(MembershipCollections::class)->refresh($first);
+    $this->travel(32)->days();
+
+    $account = '/api/marketplace/my-online-memberships';
+    for ($visit = 0; $visit < 14; $visit++) {
+        $member = $this->getJson($account)->assertOk()->json('data.memberships.0');
+    }
+    $renew = $account.'/'.$member['id'].'/pay';
+    $body = ['charge_id' => $member['payment_action']['charge_id'], 'request_id' => (string) Str::uuid()];
+    $this->postJson($renew, $body)->assertOk()->assertHeader('X-RateLimit-Remaining', '11');
+
+    // Both checkout entry points share twelve attempts, while account reads keep their own quota.
+    for ($attempt = 0; $attempt < 11; $attempt++) {
+        $this->postJson($this->publicPath, [])->assertUnprocessable();
+    }
+    $this->postJson($renew, $body)->assertStatus(429);
+    $this->getJson($account)->assertOk();
+});
+
 it('offers a paid plan after trial expiry on each storefront without charging or renewing the trial', function ($channel) {
     $this->program->update(['billing_interval' => 'weekly', 'listing_details' => ['promotion' => 'trial', 'trial_days' => 2]]);
     $brand = $channel === 'provider_site' ? ['brand_owner' => (string) $this->owner->id] : [];
