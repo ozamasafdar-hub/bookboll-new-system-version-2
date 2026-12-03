@@ -9,7 +9,7 @@ import IconSelect from './IconSelect.vue'
 import { BadgePercent, Banknote, BookOpen, CalendarCheck, CalendarDays, CalendarX, CreditCard, Dumbbell, Gift, GraduationCap, Heart, Layers, ListChecks, Mountain, Package, Palette, RefreshCw, Settings2, Shapes, Sprout, Star, Target, Tent, Ticket, Tickets, Trophy, Users, UserRound, Wallet } from 'lucide-vue-next'
 import MembershipPhotos from './MembershipPhotos.vue'
 import MembershipDatedSchedule from './MembershipDatedSchedule.vue'
-import { calendarDateLabel, chronologicalSessions, datedFormats, termDateLabel } from '../lib/membershipSchedule.js'
+import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalmentDate, termDateLabel } from '../lib/membershipSchedule.js'
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
 import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
@@ -54,6 +54,8 @@ const supportsPackage = computed(() => automatic.value && form.value.billing_int
 const isPackage = computed(() => terms.value.promotion === 'package')
 const termPackage = computed(() => cohort.value && isPackage.value)
 const termPayment = computed(() => termPackage.value ? terms.value.package_payments : 'upfront')
+const projectedFinalPayment = computed(() => termPackage.value && terms.value.term_ends_on && venue.value
+  ? finalInstalmentDate(new Date(), Number(terms.value.package_months), timezone.value || 'Asia/Qatar') : '')
 const monthlyOption = computed(() => ['monthly','both'].includes(terms.value.package_payments))
 const upfrontOption = computed(() => ['upfront','both'].includes(terms.value.package_payments))
 const standardTotal = computed(() => Number(form.value.monthly_price || 0) * (termPackage.value ? 1 : Number(terms.value.package_months || 0)))
@@ -422,7 +424,7 @@ async function save(draft) {
                 <IconSelect v-if="isPackage && !termPackage" label="Payment options" aria-label="Package payment options" v-model="terms.package_payments" :options="packageOptions"/>
                 <label v-if="isPackage && upfrontOption">{{termPackage?'Upfront price for the full term':'Upfront price for the whole package'}}<div class="me-money"><span>{{currency || '—'}}</span><input :aria-label="termPackage?'Upfront price for the full term':'Upfront package price'" v-model.number="terms.package_upfront_price" type="number" min="0.01" step="0.01" required placeholder="0.00"/></div><small v-if="standardTotal>0">Regular price for the full term · {{amount(standardTotal)}}</small></label>
                 <label v-if="isPackage && monthlyOption">{{termPackage?'Amount per monthly instalment':'Discounted monthly payment'}}<div class="me-money"><span>{{currency || '—'}}</span><input :aria-label="termPackage?'Amount per monthly instalment':'Discounted monthly payment'" v-model.number="terms.package_monthly_price" type="number" min="0.01" step="0.01" required placeholder="0.00"/></div><small v-if="terms.package_monthly_price>0 && terms.package_months>0">{{terms.package_months}} monthly payments · {{amount(monthlyTotal)}} in total<span v-if="termPackage && monthlyTotal<standardTotal"> · {{amount(standardTotal-monthlyTotal)}} off the regular price</span></small></label>
-                <p v-if="termPackage && monthlyOption" class="wide me-help">The first instalment is due at enrolment. Stripe schedules the remaining instalments monthly on the saved card. Customers can choose instalments while their final payment falls on or before the last programme date.<template v-if="upfrontOption"> After that, they can still pay upfront.</template></p>
+                <p v-if="termPackage && monthlyOption" class="wide me-help">The first instalment is due at enrolment. Stripe schedules the remaining instalments monthly on the saved card. <template v-if="projectedFinalPayment">For someone enrolling today, the last instalment would be due on <strong>{{calendarDateLabel(projectedFinalPayment)}}</strong>. <template v-if="projectedFinalPayment>terms.term_ends_on"><strong>This falls after the programme ends, so customers cannot choose these instalments today.</strong><template v-if="upfrontOption"> They can still pay upfront while enrolment is open.</template></template><template v-else>The programme ends on {{calendarDateLabel(terms.term_ends_on)}}.</template></template><template v-else>All instalments must fall on or before the last programme date.</template></p>
                 <template v-if="terms.promotion==='offer'">
                   <label>Discount method<select aria-label="Discount method" :value="discountMethod" @change="setDiscountMethod($event.target.value)"><option value="amount">Set an offer price</option><option value="percent">Percentage off</option></select></label>
                   <label v-if="discountMethod==='percent'">Discount percentage<div class="me-money"><span>%</span><input aria-label="Discount percentage" v-model.number="terms.offer_percent" type="number" min="0.01" max="99.99" step="0.01" required/></div><small v-if="offerPrice!=null">{{offerPriceLabel}} · {{amount(offerPrice)}}</small></label>

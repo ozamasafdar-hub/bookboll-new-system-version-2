@@ -10,6 +10,19 @@ export function calendarDateLabel(value, options = { day:'numeric', month:'short
   return isCalendarDate(value) ? new Date(value + 'T12:00:00Z').toLocaleDateString(undefined, { ...options, timeZone:'UTC' }) : ''
 }
 
+// Stripe keeps the original UTC day and clamps it in a shorter billing month.
+export function finalInstalmentDate(anchor, count, timezone) {
+  if (!Number.isInteger(count) || count < 2 || count > 24) return ''
+  const final = new Date(anchor)
+  if (!Number.isFinite(final.getTime())) return ''
+  const day = final.getUTCDate()
+  final.setUTCDate(1)
+  final.setUTCMonth(final.getUTCMonth() + count - 1)
+  const monthEnd = new Date(Date.UTC(final.getUTCFullYear(), final.getUTCMonth() + 1, 0))
+  final.setUTCDate(Math.min(day, monthEnd.getUTCDate()))
+  return new Intl.DateTimeFormat('sv-SE', {timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit'}).format(final)
+}
+
 export function termDateLabel(terms) {
   if (!isCalendarDate(terms.term_starts_on) || !isCalendarDate(terms.term_ends_on)) return 'Choose the start and end dates.'
   if (terms.term_starts_on === terms.term_ends_on) return calendarDateLabel(terms.term_starts_on)

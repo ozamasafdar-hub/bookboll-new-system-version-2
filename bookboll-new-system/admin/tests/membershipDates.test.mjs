@@ -1,8 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { datedScheduleIssue, termIssue } from '../src/lib/membershipSchedule.js'
+import { datedScheduleIssue, finalInstalmentDate, termIssue } from '../src/lib/membershipSchedule.js'
 import { editMembership, changeMembershipFormat, membershipPayload, stepIssue } from '../src/lib/membershipPlanEditor.js'
 import { passEndsOn } from '../src/lib/memberSuite.js'
+
+test('the provider preview projects the final Stripe anniversary in venue time', () => {
+  assert.equal(finalInstalmentDate('2027-01-31T22:00:00Z', 2, 'Asia/Qatar'), '2027-03-01')
+  assert.equal(finalInstalmentDate('2027-01-31T22:00:00Z', 3, 'UTC'), '2027-03-31')
+  assert.equal(finalInstalmentDate('2027-01-31T22:00:00Z', 1, 'UTC'), '')
+})
 
 test('a new academy term asks for dates and a single day may be its whole term', () => {
   const form = editMembership({location_id:12,name:'Junior academy',sport_category:'Basketball'})
