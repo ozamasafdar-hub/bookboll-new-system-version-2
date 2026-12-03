@@ -965,6 +965,54 @@ it('charges one upfront package payment, ends access after three months and prev
     expect($member->charges()->count())->toBe(1);
 })->with(['marketplace','provider_site']);
 
+it('reconciles a first instalment paid before the purchase response and repeated paid webhooks exactly once', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00','UTC'));
+    membershipPackage($this,'term_end');
+    $this->program->update(['billing_interval'=>'term','monthly_price'=>300,'listing_details'=>array_merge($this->program->listing_details, [
+        'type'=>'course','access_window'=>'fixed','term_starts_on'=>'2027-02-10','term_ends_on'=>'2027-05-31','billing_mode'=>'manual',
+    ])]);
+    $this->actingAs($this->buyer);
+    $quote=$this->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?payment_option=monthly')->assertOk()->json('data');
+    $anchor=now('UTC');
+    $sub=['id'=>'sub_paid_race','status'=>'active','customer'=>'cus_returning','start_date'=>$anchor->timestamp,'billing_cycle_anchor'=>$anchor->timestamp,
+        'current_period_end'=>$anchor->copy()->addMonthNoOverflow()->timestamp,'cancel_at'=>$anchor->copy()->addMonthsNoOverflow(3)->timestamp,
+        'latest_invoice'=>'in_paid_race','items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>8000]]]]];
+    $invoice=['id'=>'in_paid_race','currency'=>'qar','subscription'=>$sub['id'],'status'=>'paid','amount_due'=>8000,'amount_paid'=>8000,
+        'hosted_invoice_url'=>'https://invoice.stripe.com/i/paid-race',
+        'lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$sub['start_date'],'end'=>$sub['current_period_end']]]]]];
+    $event=fn (string $type,array $metadata)=>Event::constructFrom(['type'=>$type,'data'=>['object'=>[
+        'object'=>'invoice','id'=>$invoice['id'],'subscription'=>$sub['id'],'subscription_details'=>['metadata'=>$metadata],
+    ]]]);
+    $this->gateway->shouldReceive('subscription')->with($sub['id'])->andReturnUsing(function () use (&$sub) { return $sub; });
+    $this->gateway->shouldReceive('invoice')->with($invoice['id'])->andReturnUsing(function () use (&$invoice) { return $invoice; });
+    $this->gateway->shouldReceive('fixedSubscription')->once()->andReturnUsing(function ($order) use (&$sub, &$invoice, $quote, $event) {
+        $sub['metadata']=['source'=>'member_subscription','reference'=>$order->reference,'terms_fingerprint'=>$quote['fingerprint']];
+        $invoice['payment_intent']=membershipSession($order)['payment_intent'];
+        // The paid event reaches Bookboll before the create response with its older status.
+        app(StripeService::class)->handleWebhookEvent($event('invoice.paid',$sub['metadata']));
+        expect(Payment::count())->toBe(1);
+        return array_replace($sub,['status'=>'incomplete']);
+    });
+    $this->postJson($this->publicPath,['request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint'],'payment_option'=>'monthly'])
+        ->assertOk()->assertJsonPath('data.url',$invoice['hosted_invoice_url']);
+    foreach (['invoice.paid','invoice.payment_succeeded'] as $type) app(StripeService::class)->handleWebhookEvent($event($type,$sub['metadata']));
+    $member=ProviderMember::sole();
+    $payment=Payment::sole();
+    $order=MembershipCollection::where('stripe_invoice_id',$invoice['id'])->sole();
+    expect($order->payment_id)->toEqual($payment->id)->and($order->status)->toBe('paid')->and($member->charges()->count())->toBe(1)
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(800)->and($payment->stripe_invoice_url)->toBe($invoice['hosted_invoice_url']);
+    $entries=BusinessWalletEntry::orderBy('id')->get();
+    expect($entries->pluck('payment_id')->unique()->values()->all())->toBe([$payment->id])
+        ->and($entries->pluck('amount_minor','type')->all())->toBe(['online_payment'=>4200,'platform_fee'=>-420,'processing_fee'=>-213])
+        ->and($entries)->toHaveCount(3)->and((int)$entries->sum('amount_minor'))->toBe(3567);
+    $this->getJson('/api/marketplace/my-online-memberships')->assertOk()->assertJsonCount(1,'data.memberships')
+        ->assertJsonPath('data.memberships.0.status','upcoming')->assertJsonPath('data.memberships.0.auto_status','active')
+        ->assertJsonPath('data.memberships.0.starts_on','2027-02-10')->assertJsonPath('data.memberships.0.ends_on','2027-05-31')
+        ->assertJsonPath('data.memberships.0.payment_action',null)->assertJsonPath('data.memberships.0.next_due_on','2027-02-28');
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-10 12:00','UTC'));
+    $this->getJson('/api/marketplace/my-online-memberships')->assertOk()->assertJsonPath('data.memberships.0.status','active');
+});
+
 it('caps monthly packages at Stripe, pays successive instalments once, and honors the chosen cancellation boundary', function (string $cancel, bool $dated) {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00','UTC'));
     membershipPackage($this,$cancel);
