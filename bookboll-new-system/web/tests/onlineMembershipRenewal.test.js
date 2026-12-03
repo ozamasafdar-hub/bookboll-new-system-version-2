@@ -1,0 +1,44 @@
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createSSRApp, h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createServer } from 'vite'
+
+const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
+after(() => server.close())
+const { default: OnlineMembershipCard } = await server.ssrLoadModule('/src/customer/components/OnlineMembershipCard.vue')
+
+async function card(overrides) {
+  const membership = { id: 8, title: 'Tennis academy', program: 'tennis', status: 'active', ...overrides }
+  const app = createSSRApp(OnlineMembershipCard, { membership })
+  app.component('RouterLink', { props: ['to'], setup(props, { slots }) { return () => h('a', { href: props.to.path }, slots.default()) } })
+  return (await renderToString(app)).replaceAll('\u00a0', ' ')
+}
+
+test('due instalments show the amount still owed and the period being purchased', async () => {
+  const html = await card({ payment_action: { kind: 'renew', amount: 22.5, currency: 'QAR', due_on: '2026-12-02', charge_id: 12, period_start:'2026-12-02', period_end:'2026-12-08' } })
+  assert.match(html, /Payment due/)
+  assert.match(html, /Pay QAR 22.50/)
+  assert.match(html, /Billing period/)
+  assert.match(html, /datetime="2026-12-02"/)
+})
+
+test('an expired trial offers an intentional paid signup without an automatic charge', async () => {
+  const html = await card({ trial:true, status:'expired', ends_on:'2026-12-01', payment_action:{kind:'convert_trial'} })
+  assert.match(html, /Trial ended/)
+  assert.match(html, /No payment was taken/)
+  assert.match(html, /Choose a paid plan/)
+  assert.ok(html.includes('href="/programs/tennis"'))
+  assert.doesNotMatch(html, /Cancel membership|Pay QAR/)
+})
+
+test('a paid-up member sees the next amount and date; a closed trial offers no conversion', async () => {
+  const paid = await card({ next_due_on:'2026-12-10', next_amount:50, currency:'QAR', payment_action:null })
+  assert.match(paid,/Next payment/)
+  assert.match(paid,/QAR 50.00/)
+  assert.match(paid,/datetime="2026-12-10"/)
+  assert.doesNotMatch(paid,/Pay QAR|Payment due/)
+  const end = await card({ trial:true, status:'converted', payment_action:null, listing_visible:false })
+  assert.match(end,/Converted to paid/)
+  assert.doesNotMatch(end,/Choose a paid plan|Cancel membership|View plan/)
+})

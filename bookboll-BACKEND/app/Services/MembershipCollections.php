@@ -43,7 +43,7 @@ class MembershipCollections
             $member = $last ? ProviderMember::find($last->member_id) : null;
             if ($member && $member->billing_interval !== 'once' && $member->effectiveStatus() === 'active') {
                 $member = $this->dues->sync($member);
-                $due = $this->dues->summary($member)['charges']->firstWhere('balance', '>', 0);
+                $due = $this->dues->firstDue($this->dues->summary($member));
                 abort_unless($due, 409, 'Your membership is paid up for this period.');
 
                 return $this->periodOrder($member, $due['id'], $customer->id, $channel, $reference);
@@ -54,6 +54,31 @@ class MembershipCollections
             $amount = $plan?->amount ?? (($terms['promotion'] ?? '') === 'offer' ? $terms['offer_price'] : $program->monthly_price);
             return $this->order($program, $amount, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
                 ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
+        }, 3);
+
+        return $this->link($order);
+    }
+
+    public function renew(User $customer, int $memberId, int $chargeId, ?string $brand, string $reference): string
+    {
+        $order = DB::transaction(function () use ($customer, $memberId, $chargeId, $brand, $reference) {
+            $member = ProviderMember::with('program.venue')->whereKey($memberId)->lockForUpdate()->firstOrFail();
+            abort_unless(MembershipCollection::where('customer_id', $customer->id)->where('member_id', $memberId)
+                ->whereIn('status', ['paid', 'settling'])->exists() && Policy::matchesBrand($member->program, $brand), 404);
+            abort_unless($member->status === 'active' && $member->billing_interval !== 'once' && Policy::acceptsDues($member->program),
+                409, 'This membership cannot currently accept a renewal payment.');
+
+            $member = $this->dues->sync($member);
+            $due = $this->dues->firstDue($this->dues->summary($member));
+            abort_unless($due && (int) $due['id'] === $chargeId, 409, 'Your payment period has changed. Refresh your memberships to see the amount due.');
+            $retry = MembershipCollection::where('reference', $reference)->first();
+            if ($retry) {
+                abort_unless((int) $retry->member_id === $memberId && (int) $retry->charge_id === $chargeId && $retry->status === 'open',
+                    409, 'This checkout has closed. Refresh your membership and try again.');
+                return $retry;
+            }
+
+            return $this->periodOrder($member, $chargeId, $customer->id, $brand === null ? 'marketplace' : 'provider_site', $reference);
         }, 3);
 
         return $this->link($order);
@@ -147,11 +172,15 @@ class MembershipCollections
                         'months' => Carbon::parse($start)->addMonthsNoOverflow($duration)->subDay(),
                         default => null,
                     } : null;
-                    $trials = MembershipCollection::where('program_id',$order->program_id)->where('customer_id',$customer->id)->where('status','trial')->pluck('member_id');
-                    ProviderMember::whereIn('id',$trials)->where('status','active')->update(['status'=>'cancelled']);
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
                         'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end?->toDateString(), 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
                         'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
+                    $trial = MembershipCollection::where('program_id', $order->program_id)->where('customer_id', $customer->id)
+                        ->where('status', 'trial')->lockForUpdate()->first();
+                    if ($trial && empty($trial->terms['converted_member_id'])) {
+                        ProviderMember::whereKey($trial->member_id)->where('status', 'active')->update(['status' => 'cancelled']);
+                        $trial->update(['terms' => array_merge($trial->terms ?? [], ['converted_member_id' => $member->id])]);
+                    }
                     $member = $this->dues->sync($member);
                     $order->member_id = $member->id;
                     $order->charge_id = $member->charges()->where('period_start', $start)->firstOrFail()->id;

@@ -80,15 +80,7 @@ class MetaCatalogService extends MarketplaceCatalogService
 
     protected function listingUrl(int $id, ?Business $business): string
     {
-        $base = rtrim(config('app.frontend_url', 'https://bookboll.com'), '/');
-        if (!$business) return $base.'/listings/'.$id;
-        $slug = $business->brand_subdomain ?: $business->username;
-        $host = parse_url($base, PHP_URL_HOST) ?: '';
-        // Staging feeds must point to staging and never to a live provider website.
-        if (str_ends_with($host, '.railway.app') || in_array($host, ['localhost', '127.0.0.1'])) return $base.'/listings/'.$id.'?b='.rawurlencode($slug);
-        $domain = strtolower(trim((string)$business->brand_custom_domain));
-        if ($business->brand_domain_status === 'active' && preg_match('/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/', $domain)) return 'https://'.$domain.'/listings/'.$id;
-        return 'https://'.$slug.'.'.preg_replace('/^www\./', '', $host).'/listings/'.$id;
+        return \App\Support\StorefrontUrl::path('/listings/'.$id, $business);
     }
 
     protected function publicImage(string $url): bool

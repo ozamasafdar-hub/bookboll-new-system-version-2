@@ -2,7 +2,8 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadProgram, purchaseMembership, startMembershipTrial } from '../data.js'
+import { customer } from '../../lib/customerSession.js'
+import { loadProgram, loadOnlineMemberships, purchaseMembership, startMembershipTrial } from '../data.js'
 import { trackStorefrontEvent } from '../../lib/storefrontEvents.js'
 import { useSeo } from '../../lib/seo.js'
 import { MapPin, Clock, ArrowLeft, Store } from 'lucide-vue-next'
@@ -18,6 +19,27 @@ const price=computed(()=>Number(plan.value?.amount ?? (offer.value ? details.val
 watch(planId,()=>{ attempt=crypto.randomUUID(); paymentError.value='' })
 const interval = computed(() => ({ monthly:'month', weekly:'week', yearly:'year', session:'session', term:'term', package:'package', day:'day' }[plan.value?.interval ?? program.value?.billing_interval] || 'membership'))
 const buying = ref(false), paymentError = ref('')
+const memberships = ref([]), checkingMemberships = ref(false)
+let membershipRead = 0
+watch([() => program.value?.id, () => customer.value?.id], async ([programId, userId]) => {
+  const read = ++membershipRead
+  memberships.value = []
+  checkingMemberships.value = Boolean(programId && userId)
+  if (!checkingMemberships.value) return
+  try {
+    const result = await loadOnlineMemberships(programId)
+    if (read === membershipRead) memberships.value = (result.data?.memberships || []).filter(m => m.program === programId)
+  } finally {
+    if (read === membershipRead) checkingMemberships.value = false
+  }
+}, { immediate: true })
+const usedTrial = computed(() => memberships.value.length > 0)
+const previousTrial = computed(() => memberships.value.find(m => m.trial && m.status === 'expired'))
+const currentMembership = computed(() => memberships.value.find(m =>
+  !m.trial && String(m.plan_id ?? '') === String(planId.value ?? '') &&
+  (m.payment_action?.kind === 'renew' || (['active','paused','upcoming'].includes(m.status) && ['weekly','monthly','yearly'].includes(m.billing_interval)))
+))
+const canStartTrial = computed(() => !plan.value && details.value.promotion === 'trial' && !usedTrial.value && !checkingMemberships.value)
 let attempt = crypto.randomUUID()
 async function buy(trial=false) {
   if (buying.value) return
@@ -51,7 +73,29 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
     <template v-else>
       <div class="academy-gallery"><img v-if="photos.length" :src="photos[photo]" :alt="program.name"/><div v-else class="academy-fallback"><Store :size="60"/></div><div v-if="photos.length>1" class="academy-thumbs"><button v-for="(src,i) in photos" :key="i" :aria-label="`View photo ${i+1}`" :aria-pressed="photo===i" @click="photo=i"><img :src="src" alt=""/></button></div></div>
       <div class="academy-layout"><article><p class="academy-kicker">{{ program.sport_category || 'MEMBERSHIP & ACADEMY' }}</p><h1>{{ program.name }}</h1><p v-if="data.location" class="academy-location"><MapPin :size="17"/> {{ data.location.name }}</p><section v-if="program.description"><h2>About this programme</h2><p class="academy-description">{{ program.description }}</p></section><section v-if="program.schedule_description"><h2><Clock :size="18"/> Schedule</h2><p class="academy-description">{{ program.schedule_description }}</p></section><section><h2>Membership at a glance</h2><dl class="academy-facts"><div><dt>Format</dt><dd>{{ formatLabel }}</dd></div><div v-if="details.duration_unit"><dt>Access duration</dt><dd>{{ details.duration_count }} {{details.duration_unit}}</dd></div><div v-if="details.session_count"><dt>Included sessions</dt><dd>{{details.session_count}}</dd></div><div v-if="details.age_group"><dt>Age group</dt><dd>{{ details.age_group }}</dd></div><div v-if="details.level"><dt>Level</dt><dd>{{ details.level }}</dd></div><div v-if="program.coach_name"><dt>Coach / instructor</dt><dd>{{ program.coach_name }}</dd></div><div v-if="['women','men'].includes(program.gender_policy)"><dt>Who can join</dt><dd>{{ program.gender_policy==='women'?'Women only':'Men only' }}</dd></div></dl></section><section v-for="(title,key) in {inclusions:'What is included',access:'Access and availability',requirements:'What you need'}" :key="key" v-show="details[key]"><h2>{{ title }}</h2><p class="academy-description">{{ details[key] }}</p></section><section v-if="data.location?.address"><h2>Location</h2><p>{{ data.location.address }}</p></section></article>
-      <aside><span class="academy-kicker">MEMBERSHIP</span><h2>Join this programme</h2><label v-if="data.plans?.length">Choose a plan <select v-model="planId"><option v-if="Number(program.monthly_price)>0" :value="null">Standard</option><option v-for="p in data.plans" :key="p.id" :value="p.id">{{p.name}}</option></select></label><div class="academy-price"><template v-if="price>0"><strong>{{ plan?.currency || program.currency }} {{ price.toLocaleString() }}</strong><span> / {{ interval }}</span><small>Pay for one {{ interval }} at a time.</small></template><strong v-else>Online enrolment unavailable</strong></div><p v-if="offer">Offer price for each period. Standard price {{program.currency}} {{program.monthly_price}}.</p><template v-if="price>0"><button class="academy-call" :disabled="buying" @click="buy(false)">{{ buying ? 'Opening checkout…' : 'Pay online' }}</button><button v-if="!plan && details.promotion==='trial'" class="academy-trial" :disabled="buying" @click="buy(true)">Start {{details.trial_days}}-day free trial</button><small v-if="!plan && details.promotion==='trial'">Your trial ends automatically. Choose a paid plan to continue.</small><p v-if="paymentError" role="alert">{{ paymentError }}</p></template><p>{{ details.cancel_mode==='period_end'?'Cancellation keeps access through the paid period.':'Cancellation ends access immediately.' }} {{details.pause_mode==='allowed'?'You can pause and resume in My memberships.':'Member-initiated pauses are unavailable.'}}</p></aside></div>
+      <aside>
+        <h2>{{ currentMembership ? 'Your membership' : 'Join this programme' }}</h2>
+        <label v-if="data.plans?.length">Choose a plan
+          <select v-model="planId"><option v-if="Number(program.monthly_price)>0" :value="null">Standard</option><option v-for="p in data.plans" :key="p.id" :value="p.id">{{p.name}}</option></select>
+        </label>
+        <template v-if="currentMembership">
+          <p v-if="currentMembership.payment_action?.kind === 'renew'">Your next instalment is due. Review the amount and pay in My memberships.</p>
+          <p v-else>Your plan is {{ currentMembership.status }}. You can check payment dates and manage access in My memberships.</p>
+          <router-link class="academy-call" to="/my-memberships">{{ currentMembership.payment_action?.kind === 'renew' ? 'View renewal payment' : 'Manage membership' }}</router-link>
+        </template>
+        <template v-else>
+          <div class="academy-price"><template v-if="price > 0"><strong>{{ plan?.currency || program.currency }} {{ price.toLocaleString() }}</strong><span> / {{ interval }}</span><small>Pay for one {{ interval }} at a time.</small></template><strong v-else>Online enrolment unavailable</strong></div>
+          <p v-if="previousTrial">Your free trial has ended. Pay online to start your paid membership.</p>
+          <p v-if="offer">Offer price for each period. Standard price {{program.currency}} {{program.monthly_price}}.</p>
+          <template v-if="price > 0">
+            <button type="button" class="academy-call" :disabled="buying || checkingMemberships" @click="buy(false)">{{ buying ? 'Opening checkout…' : 'Pay online' }}</button>
+            <button v-if="canStartTrial" type="button" class="academy-trial" :disabled="buying" @click="buy(true)">Start {{details.trial_days}}-day free trial</button>
+            <small v-if="canStartTrial">Your trial ends automatically. Choose a paid plan to continue.</small>
+            <p v-if="paymentError" role="alert">{{ paymentError }}</p>
+          </template>
+        </template>
+        <p>{{ details.cancel_mode==='period_end'?'Cancellation keeps access through the paid period.':'Cancellation ends access immediately.' }} {{details.pause_mode==='allowed'?'You can pause and resume in My memberships.':'Member-initiated pauses are unavailable.'}}</p>
+      </aside></div>
     </template>
   </main>
 </template>

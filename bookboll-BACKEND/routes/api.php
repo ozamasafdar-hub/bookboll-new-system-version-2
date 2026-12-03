@@ -1020,6 +1020,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::middleware(['auth:sanctum','throttle:30,1'])->group(function () {
         Route::post('programs/{uuid}/trial',[\App\Http\Controllers\OnlineMembershipController::class,'trial']);
         Route::get('my-online-memberships',[\App\Http\Controllers\OnlineMembershipController::class,'index']);
+        Route::post('my-online-memberships/{id}/pay', [\App\Http\Controllers\OnlineMembershipController::class, 'pay'])->whereNumber('id')->middleware('throttle:12,1');
         Route::post('my-online-memberships/{id}/state',[\App\Http\Controllers\OnlineMembershipController::class,'state']);
     });
     Route::post('programs/{uuid}/purchase',[\App\Http\Controllers\MembershipCollectionController::class,'purchase'])->middleware(['auth:sanctum','throttle:12,1']);

@@ -138,8 +138,17 @@ export async function loadProgram(id) {
 export function startMembershipTrial(id) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/trial`, {method:'POST', body:{brand_owner:brandOwnerId || null}})
 }
-export function loadOnlineMemberships() {
-  return apiFetch('/marketplace/my-online-memberships', {query:brandOwnerId ? {brand_owner:brandOwnerId} : {}})
+export function loadOnlineMemberships(program = null) {
+  const query = {}
+  if (brandOwnerId) query.brand_owner = String(brandOwnerId)
+  if (program) query.program = program
+  return apiFetch('/marketplace/my-online-memberships', { query })
+}
+export function payMembershipRenewal(memberId, chargeId, requestId) {
+  return apiFetch(`/marketplace/my-online-memberships/${encodeURIComponent(memberId)}/pay`, {
+    method: 'POST',
+    body: { charge_id: chargeId, request_id: requestId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+  })
 }
 export function changeOnlineMembership(id, action) {
   return apiFetch(`/marketplace/my-online-memberships/${id}/state`, {method:'POST', body:{action}})

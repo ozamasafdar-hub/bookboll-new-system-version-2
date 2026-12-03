@@ -197,6 +197,85 @@ it('collects an existing recurring member’s next period at the plan price and 
     expect((int) BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toBe(0);
 });
 
+it('offers a paid plan after trial expiry on each storefront without charging or renewing the trial', function ($channel) {
+    $this->program->update(['billing_interval' => 'weekly', 'listing_details' => ['promotion' => 'trial', 'trial_days' => 2]]);
+    $brand = $channel === 'provider_site' ? ['brand_owner' => (string) $this->owner->id] : [];
+    $path = '/api/marketplace/my-online-memberships?'.http_build_query($brand + ['program' => $this->program->uuid]);
+    $this->actingAs($this->buyer)->postJson('/api/marketplace/programs/'.$this->program->uuid.'/trial', $brand)->assertOk();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.status', 'active');
+    $this->travel(2)->days();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.status', 'expired')
+        ->assertJsonPath('data.memberships.0.payment_action.kind', 'convert_trial');
+    expect(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+    membershipOpen($this);
+    $this->postJson($this->publicPath, $brand + ['request_id' => (string) Str::uuid()])->assertOk();
+    $purchase = MembershipCollection::where('status', 'open')->sole();
+    $this->gateway->shouldReceive('retrieve')->once()->andReturn(membershipSession($purchase));
+    app(MembershipCollections::class)->refresh($purchase);
+    $this->getJson($path)->assertOk()->assertJsonPath('data.memberships.0.status', 'converted')
+        ->assertJsonPath('data.memberships.0.payment_action', null)
+        ->assertJsonPath('data.memberships.1.status', 'active')->assertJsonPath('data.memberships.1.payment_action', null)
+        ->assertJsonPath('data.memberships.1.next_due_on', now()->addWeek()->toDateString());
+    expect($purchase->channel)->toBe($channel)->and(BusinessWalletEntry::count())->toBe(3);
+})->with(['marketplace', 'provider_site']);
+
+it('renews the exact oldest instalment on each storefront at its remaining agreed price and settles the wallet once', function ($channel) {
+    $plan = ProviderMemberPlan::create(['program_id' => $this->program->id, 'name' => 'Weekly training', 'amount' => 80,
+        'currency' => 'QAR', 'interval' => 'weekly', 'public_sale' => true, 'active' => true, 'created_by' => $this->owner->id]);
+    $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order) => [
+        'id' => 'cs_'.$order->id, 'url' => 'https://checkout.stripe.com/period-'.$order->id,
+    ]);
+    $paid = true;
+    $this->gateway->shouldReceive('retrieve')->andReturnUsing(function ($session) use (&$paid) {
+        $order = MembershipCollection::where('session_id', $session)->sole();
+        $result = membershipSession($order, true, $paid);
+        $result['payment_intent']['id'] = 'pi_'.$order->id;
+        $result['payment_intent']['latest_charge']['id'] = 'ch_'.$order->id;
+        $result['payment_intent']['latest_charge']['balance_transaction']['id'] = 'txn_'.$order->id;
+        return $result;
+    });
+    $brand = $channel === 'provider_site' ? ['brand_owner' => (string) $this->owner->id] : [];
+    $path = '/api/marketplace/my-online-memberships';
+    $url = $path.'?'.http_build_query($brand + ['program' => $this->program->uuid]);
+    $this->actingAs($this->buyer)->postJson($this->publicPath, $brand + ['request_id' => (string) Str::uuid(), 'plan_id' => $plan->id])->assertOk();
+    $service = app(MembershipCollections::class);
+    $first = MembershipCollection::sole();
+    $service->refresh($first);
+    $member = ProviderMember::sole();
+    $endpoint = $path.'/'.$member->id.'/pay';
+    $this->getJson($url)->assertOk()->assertJsonPath('data.memberships.0.next_amount', 80)->assertJsonPath('data.memberships.0.payment_action', null);
+    $plan->update(['public_sale' => false, 'amount' => 130]);
+    $this->travel(15)->days();
+    $due = $this->getJson($url)->assertOk()->assertJsonPath('data.memberships.0.payment_action.kind', 'renew')
+        ->assertJsonPath('data.memberships.0.payment_action.amount', 80)->json('data.memberships.0.payment_action');
+    expect($due['due_on'])->toBe(now()->subDays(8)->toDateString());
+    $this->actingAs($this->owner)->postJson('/api/admin/provider-members/'.$member->id.'/payments', [
+        'charge_id' => $due['charge_id'], 'request_id' => (string) Str::uuid(), 'method' => 'cash', 'paid_on' => now()->toDateString(), 'amount' => 10,
+    ])->assertOk();
+    $body = ['charge_id' => $due['charge_id'], 'request_id' => (string) Str::uuid()] + $brand;
+    $this->postJson($endpoint, $body)->assertNotFound();
+    $this->actingAs($this->buyer)->postJson($endpoint, array_merge($body, ['brand_owner' => 'wrong']))->assertNotFound();
+    $this->postJson($endpoint, array_merge($body, ['charge_id' => $member->charges()->max('id')]))->assertConflict();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.memberships.0.payment_action.amount', 70);
+    $paid = false;
+    $this->postJson($endpoint, $body)->assertOk();
+    $renewal = MembershipCollection::where('status', 'open')->sole();
+    $this->postJson($endpoint, $body)->assertOk()->assertJsonPath('data.url', $renewal->url);
+    $paid = true;
+    $service->refresh($renewal);
+    $service->refresh($renewal);
+    $renewal->refresh();
+    expect(ProviderMember::count())->toBe(1)->and($renewal->amount_minor)->toBe(7000)
+        ->and((int) $renewal->member_id)->toBe($member->id)->and($renewal->channel)->toBe($channel)
+        ->and((int) ProviderMemberPayment::where('request_id', $renewal->reference)->sole()->platform_fee_minor)->toBe(700);
+    $entries = BusinessWalletEntry::where('payment_id', $renewal->payment_id)->get()->keyBy('type');
+    expect($entries)->toHaveCount(3)->and((int) $entries['processing_fee']->amount_minor)->toBe(-213)
+        ->and((int) $entries['platform_fee']->amount_minor)->toBe(-420)->and((int) $entries->sum('amount_minor'))->toBe(3567);
+    $this->postJson($endpoint, $body)->assertConflict();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.memberships.0.payment_action.due_on', now()->subDay()->toDateString())
+        ->assertJsonPath('data.memberships.0.payment_action.amount', 80);
+})->with(['marketplace', 'provider_site']);
+
 it('closes an unused Stripe link before accepting an offline payment', function () {
     $member = membershipMember($this);
     $charge = $member->charges()->sole();

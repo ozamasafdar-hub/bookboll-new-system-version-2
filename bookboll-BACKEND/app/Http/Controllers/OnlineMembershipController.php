@@ -6,6 +6,7 @@ use App\Models\ClassProgram;
 use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
 use App\Models\User;
+use App\Services\MembershipCollections;
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy;
 use Illuminate\Http\Request;
@@ -49,23 +50,64 @@ class OnlineMembershipController extends Controller
             ->whereIn('status',['paid','settling','trial'])->orderBy('id');
     }
 
-    public function index(Request $request)
+    public function index(Request $request, ProviderMemberLedger $ledger)
     {
-        $orders = $this->orders($request)->get()->unique('member_id');
+        $filters = $request->validate(['brand_owner' => 'nullable|string|max:100', 'program' => 'nullable|uuid']);
+        $brand = $filters['brand_owner'] ?? null;
+        $query = $this->orders($request);
+        if (!empty($filters['program'])) {
+            $query->whereIn('program_id', ClassProgram::select('id')->where('uuid', $filters['program']));
+        }
+        $orders = $query->get()->unique('member_id');
         $members = ProviderMember::with('program.venue')->whereIn('id',$orders->pluck('member_id'))->get()->keyBy('id');
         $rows = [];
         foreach ($orders as $order) {
             $member = $members->get($order->member_id);
             if (!$member || !$member->program) continue;
-            if ($brand = $request->query('brand_owner')) {
-                if (!in_array((string) $brand, [(string) $member->program->owner_user_id, (string) $member->program->mapped_owner_user_id], true)) continue;
+            if (!MembershipListingPolicy::matchesBrand($member->program, $brand)) continue;
+
+            $visible = MembershipListingPolicy::visible($member->program, $brand);
+            $trial = $order->status === 'trial';
+            $status = $trial && !empty($order->terms['converted_member_id']) ? 'converted' : $member->effectiveStatus();
+            $action = null;
+            $nextDue = null;
+            if ($trial && $visible && in_array($status, ['active', 'expired'], true)) {
+                $action = ['kind' => 'convert_trial'];
+            } elseif (!$trial && $member->status === 'active' && $member->billing_interval !== 'once') {
+                // Dues have the same venue-local cut-off as the provider register.
+                if (!$member->billing_initialized || ($member->next_due_on && $member->next_due_on <= $ledger->today($member))) {
+                    $member = $ledger->sync($member);
+                }
+                $summary = $ledger->summary($member);
+                $nextDue = $summary['next_due_on'];
+                $due = $ledger->firstDue($summary);
+                if ($due && ($visible || MembershipListingPolicy::acceptsDues($member->program))) {
+                    $action = [
+                        'kind' => 'renew', 'charge_id' => $due['id'], 'amount' => $due['balance'], 'currency' => $due['currency'],
+                        'due_on' => $due['due_on'], 'period_start' => $due['period_start'], 'period_end' => $due['period_end'],
+                    ];
+                }
             }
-            $rows[] = ['id'=>$member->id,'program'=>$member->program->uuid,'title'=>$order->title,'plan'=>$member->plan_name,'plan_id'=>$member->plan_id,
-                'status'=>$member->effectiveStatus(),'ends_on'=>$member->ends_on,'trial'=>$order->status==='trial',
-                'can_pause'=>$order->status!=='trial' && ($order->terms['pause_mode'] ?? '')==='allowed',
-                'cancel_mode'=>$order->terms['cancel_mode'] ?? 'immediate'];
+            $rows[] = [
+                'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
+                'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
+                'status' => $status, 'ends_on' => $member->ends_on, 'trial' => $trial, 'listing_visible' => $visible,
+                'payment_action' => $action, 'next_due_on' => $nextDue, 'currency' => $member->currency,
+                'next_amount' => $nextDue ? (float) $member->agreed_fee : null,
+                'can_pause' => !$trial && ($order->terms['pause_mode'] ?? '') === 'allowed',
+                'cancel_mode' => $order->terms['cancel_mode'] ?? 'immediate',
+            ];
         }
         return sendSuccess('Online memberships', ['memberships'=>$rows]);
+    }
+
+    public function pay(Request $request, int $id, MembershipCollections $collections)
+    {
+        $data = $request->validate([
+            'charge_id' => 'required|integer|min:1', 'request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100',
+        ]);
+        $url = $collections->renew($request->user(), $id, (int) $data['charge_id'], $data['brand_owner'] ?? null, $data['request_id']);
+        return sendSuccess('Renewal checkout ready', ['url' => $url]);
     }
 
     public function state(Request $request, int $id, ProviderMemberLedger $ledger)

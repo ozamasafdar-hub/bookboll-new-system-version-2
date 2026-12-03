@@ -12,6 +12,7 @@ ENV VITE_WEB_URL=https://bookboll-marketplace-preview.up.railway.app VITE_BUSINE
 RUN npm run build
 
 FROM php:8.4-fpm-bookworm
+ENV FRONTEND_URL=https://bookboll-marketplace-preview.up.railway.app
 RUN apt-get update && apt-get install -y --no-install-recommends nginx mariadb-client unzip git libzip-dev libicu-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev libonig-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j2 pdo_mysql bcmath gd intl zip pcntl exif mbstring opcache \

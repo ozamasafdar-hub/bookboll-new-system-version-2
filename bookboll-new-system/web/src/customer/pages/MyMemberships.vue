@@ -8,14 +8,47 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership } from '../../customer/data.js'
+import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal } from '../../customer/data.js'
 import { loadCustomerPasses, loadMemberPassBundle, passQrDataUrl } from '../../lib/entryPass.js'
 import { Dumbbell, CreditCard, CalendarClock, Gift, QrCode, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
+import OnlineMembershipCard from '../components/OnlineMembershipCard.vue'
 useSeo({ title: 'My memberships', noindex: true, path: '/my-memberships' })
 
 const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
+const paying = ref(null)
+const attempts = new Map()
+const displayOnline = computed(() => {
+  const priority = member => member.payment_action?.kind === 'renew' ? 0 : member.status === 'converted' || member.status === 'cancelled' ? 2 : 1
+  return [...online.value].sort((a, b) => priority(a) - priority(b))
+})
+async function payOnline(member) {
+  if (pendingAction.value || member.payment_action?.kind !== 'renew') return
+  const charge = member.payment_action.charge_id
+  if (!attempts.has(charge)) attempts.set(charge, crypto.randomUUID())
+  pendingAction.value = true
+  paying.value = member.id
+  onlineError.value = ''
+  try {
+    const response = await payMembershipRenewal(member.id, charge, attempts.get(charge))
+    if (!response.success) {
+      if ([409, 422].includes(response.status)) {
+        attempts.delete(charge)
+        await load()
+      }
+      throw Error(response.message || 'Could not open checkout. Please try again.')
+    }
+    const url = new URL(response.data.url)
+    if (url.origin !== 'https://checkout.stripe.com') throw Error('Could not open Stripe checkout. Please try again.')
+    window.location.assign(url.href)
+  } catch (error) {
+    onlineError.value = error.message
+  } finally {
+    paying.value = null
+    pendingAction.value = false
+  }
+}
 async function manageOnline(m, action) {
   if (pendingAction.value) return
   if (action==='cancel' && !window.confirm(m.trial || m.cancel_mode !== 'period_end' ? 'Cancel this membership and end access now?' : 'Cancel this membership at the end of your paid period?')) return
@@ -31,7 +64,9 @@ const loading = ref(true)
 const passes = ref([])   // legacy fallback: [{ pass, kind: 'membership', title, status, qr }]
 const bundle = ref(null) // one-QR member card: { pass, qr, memberships: [...] }
 
+let loadVersion = 0
 async function load() {
+  const version = ++loadVersion
   if (!isCustomer.value) { online.value=[]; subs.value = []; passes.value = []; bundle.value = null; loading.value = false; return }
   loading.value = true
   const [mySubs, b, result] = await Promise.all([
@@ -39,18 +74,21 @@ async function load() {
     loadMemberPassBundle({ customerId: customer.value?.id, email: customer.value?.email }),
     loadOnlineMemberships().catch(()=>({success:false})),
   ])
+  if (version !== loadVersion) return
   online.value=result.data?.memberships || []; onlineError.value=result.success?'':'Could not load online memberships. Please refresh.'
   subs.value = mySubs
   // ONE member card covering every membership. Pre-migration (member pass kind
   // not enabled yet) → fall back to the legacy one-card-per-membership view.
   if (b.pass) {
     b.qr = await passQrDataUrl(b.pass.code)
+    if (version !== loadVersion) return
     bundle.value = b
     passes.value = []
   } else {
     bundle.value = null
     const rows = await loadCustomerPasses({ customerId: customer.value?.id, email: customer.value?.email })
     for (const r of rows) r.qr = await passQrDataUrl(r.pass.code)
+    if (version !== loadVersion) return
     passes.value = rows
   }
   loading.value = false
@@ -127,8 +165,12 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
 
 
       <p v-if="onlineError" role="alert">{{onlineError}}</p>
-      <section v-if="online.length" class="online-plans"><h2>Your online memberships</h2><article v-for="m in online" :key="m.id"><div><strong>{{m.title}}</strong><p>{{m.trial?'Free trial':m.plan}} · {{m.status}}<span v-if="m.ends_on"> · Ends {{fmtDate(m.ends_on)}}</span></p></div><router-link :to="{path:'/programs/'+m.program,query:m.plan_id?{plan:m.plan_id}:{}}">View plan</router-link><button v-if="m.can_pause && ['active','paused'].includes(m.status)" :disabled="pendingAction" @click="manageOnline(m,m.status==='active'?'pause':'resume')">{{m.status==='active'?'Pause':'Resume'}}</button><button v-if="['paused','active'].includes(m.status)" :disabled="pendingAction" @click="manageOnline(m,'cancel')">Cancel membership</button></article></section>
-      <div v-if="!online.length && !subs.length && !hasPass" class="personal-empty">
+      <section v-if="online.length" class="online-plans">
+        <h2>Your online memberships</h2>
+        <OnlineMembershipCard v-for="member in displayOnline" :key="member.id" :membership="member"
+          :busy="pendingAction" :opening="paying === member.id" @pay="payOnline" @manage="manageOnline"/>
+      </section>
+      <div v-if="!onlineError && !online.length && !subs.length && !hasPass" class="personal-empty">
         <Dumbbell :size="40" />
         <h2>A regular place to play</h2><p>Find a plan that fits your routine. Once you join, your membership details and entry pass will be ready here.</p>
         <router-link to="/programs" class="personal-button primary">Explore membership plans</router-link>
@@ -261,7 +303,8 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
 </template>
 
 <style scoped>
-.online-plans article{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 0;border-bottom:1px solid var(--border)}.online-plans article>div{flex:1;min-width:180px}.online-plans p{margin:5px 0}.online-plans button{cursor:pointer;padding:7px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
+.online-plans { display: grid; gap: 12px; margin-bottom: 24px; }
+.online-plans h2 { margin: 0 0 4px; font-size: 19px; }
 .mm { max-width: 640px; margin: 0 auto; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
 .mm-h1 { font-size: 26px; font-weight: 900; color: var(--text, #0f172a); margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }

@@ -54,4 +54,9 @@ class ProviderMemberLedger {
         return ['charges'=>$charges,'total_due'=>round($charges->sum('amount'),2),'received'=>round($charges->sum('received'),2),'balance'=>round($charges->sum('balance'),2),
             'overdue'=>round($charges->where('status','overdue')->sum('balance'),2),'next_due_on'=>$next];
     }
+
+    /** The first payable instalment, after any partial collections by staff. */
+    public function firstDue(array $summary): ?array {
+        return $summary['charges']->first(fn (array $charge) => in_array($charge['status'], ['due', 'overdue'], true));
+    }
 }

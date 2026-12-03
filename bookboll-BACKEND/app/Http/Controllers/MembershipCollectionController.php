@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Business;
 use App\Models\ClassProgram;
 use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
 use App\Services\MembershipCheckoutGateway;
 use App\Services\MembershipCollections;
 use App\Support\MembershipListingPolicy;
+use App\Support\StorefrontUrl;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -74,12 +76,18 @@ class MembershipCollectionController extends Controller
     {
         $order = MembershipCollection::where('reference', $reference)->firstOrFail();
         $status = $this->collections->refresh($order);
+        $accountUrl = null;
+        if ($order->customer_id && in_array($order->channel, ['marketplace', 'provider_site'], true)) {
+            $business = $order->channel === 'provider_site' ? Business::find($order->business_id) : null;
+            $accountUrl = StorefrontUrl::path('/my-memberships', $business);
+        }
         $message = match ($status) {
             'paid','settling' => 'Payment received. Your membership register has been updated.',
-            'expired' => 'Payment link expired. Ask the provider for a new link.',
+            'expired' => $accountUrl ? 'This checkout has expired. Open your memberships to continue.' : 'Payment link expired. Ask the provider for a new link.',
             default => $request->boolean('cancelled') ? 'Checkout closed. You can return to the original payment link.' : 'Waiting for Stripe to confirm your payment.',
         };
 
-        return response()->view('membership-receipt',compact('message'))->header('Cache-Control','no-store');
+        return response()->view('membership-receipt', compact('message', 'accountUrl'))
+            ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 }

@@ -29,14 +29,22 @@ class MembershipListingPolicy
     {
         return true;
     }
+    public static function acceptsDues(ClassProgram $p): bool
+    {
+        return $p->status === 'active' && !$p->is_draft
+            && !in_array($p->eligibility_status, ['paused', 'ineligible'], true)
+            && self::business($p)?->status !== Business::STATUS_SUSPENDED;
+    }
+    public static function matchesBrand(ClassProgram $p, ?string $brandOwner): bool
+    {
+        return $brandOwner === null || in_array($brandOwner, [(string) $p->owner_user_id, (string) $p->mapped_owner_user_id], true);
+    }
     public static function visible(ClassProgram $p, ?string $brandOwner = null): bool
     {
-        if ($p->status !== 'active' || $p->is_draft || !self::phoneReady($p)) return false;
-        if (self::business($p)?->status === Business::STATUS_SUSPENDED) return false;
+        if (!self::acceptsDues($p) || !self::phoneReady($p)) return false;
         if ((float) $p->monthly_price <= 0 && !\App\Models\ProviderMemberPlan::where('program_id', $p->id)->where('active', true)->where('public_sale', true)->where('amount','>',0)->exists()) return false;
-        if (in_array($p->eligibility_status, ['paused', 'ineligible'], true)) return false;
         if ($brandOwner !== null) {
-            if (!in_array($brandOwner, [(string) $p->owner_user_id, (string) $p->mapped_owner_user_id], true)) return false;
+            if (!self::matchesBrand($p, $brandOwner)) return false;
             return $p->show_on_provider_site && self::websiteEntitled($p);
         }
         return $p->show_on_marketplace && ($p->approval_status ?: 'approved') === 'approved' && self::marketplaceEntitled($p);
