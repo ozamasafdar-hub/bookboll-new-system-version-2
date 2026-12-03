@@ -699,3 +699,91 @@ it('opens an exact customer booking history within the actors existing access sc
     $crm=$this->getJson('/api/admin/bookings/'.$mine->id.'/crm')->assertOk()->json('data');
     expect($crm)->not->toHaveKey('other_pending');
 });
+
+it('matches collections and refund origins without treating online deposits as provider payments', function () {
+    $deposits = sharedCheckoutFixture($this->externalVenue, $this->provider);
+    $refund = \App\Models\PaymentRefund::create([
+        'charge_id'=>'test-charge', 'idempotency_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'source_payment_id'=>$deposits[0]->id, 'amount_minor'=>2500, 'currency'=>'QAR', 'status'=>'succeeded',
+        'reason'=>'requested_by_customer','requested_for'=>'provider','payment_ids'=>[$deposits[0]->id], 'before'=>[],
+    ]);
+    $deposits[0]->forceFill(['status'=>'refunded','payment_refund_id'=>$refund->id])->saveQuietly();
+    $deposits[1]->forceFill(['status'=>'refunded'])->saveQuietly();
+    $path = '/api/admin/payments/dashboard?report_version=2&presentation=payments';
+    $this->actingAs($this->platform);
+    foreach (['provider'=>25,'unrecorded'=>20] as $initiator=>$amount) {
+        $url = $path.'&collection_kind=online_deposit&refund_for='.$initiator;
+        $screen = $this->getJson($url.'&group_by=stripe')->assertOk()->assertJsonPath('data.payments.total',1)
+            ->assertJsonPath('data.payments.data.0.amount',$amount);
+        $flat = $this->getJson($url.'&group_by=allocation')->assertOk();
+        expect($flat->json('data.summary'))->toBe($screen->json('data.summary'));
+    }
+    $this->getJson($path.'&refund_for=bookboll')->assertOk()->assertJsonPath('data.payments.total',0);
+    $this->getJson($path.'&collection_kind=anything')->assertUnprocessable();
+    $this->actingAs($this->provider)->getJson($path.'&collection_kind=online_deposit')->assertOk()
+        ->assertJsonPath('data.payments.total',0)->assertJsonPath('data.summary',[]);
+    $this->getJson($path.'&collection_kind=arrival_balance&status=pending')->assertOk()
+        ->assertJsonPath('data.payments.total',2)->assertJsonPath('data.summary.0.provider_pending',180);
+});
+
+it('combines chosen booking and membership listings within the selected business', function () {
+    $deposits=sharedCheckoutFixture($this->externalVenue,$this->provider);
+    $listing=reportFixtureListing($this->externalVenue,'Basketball');
+    $deposits[0]->booking->forceFill(['listing_id'=>$listing->id])->saveQuietly();
+    $sale=Payment::withoutEvents(fn()=>Payment::create(['payment_id'=>'MEM-qa', 'source_type'=>'membership','type'=>'full',
+        'amount'=>100,'currency'=>'QAR','method'=>'online','status'=>'paid','date'=>'2026-11-10','user_id'=>$this->provider->id,
+        'financial_context'=>['operator'=>'provider','business_id'=>$this->business->id,'channel'=>'site','program_id'=>17,
+            'member_id'=>39,'membership_title'=>'Swim team','venue_id'=>$this->externalVenue->id,'currency'=>'QAR']]));
+    foreach (['platform'=>1000,'venue'=>9000] as $bucket=>$minor) $sale->ownedAllocations()->create([
+        'bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'membership_sale']);
+    $base='/api/admin/payments/dashboard?report_version=2&presentation=payments&group_by=stripe';
+    $query='&listing_id='.$listing->id.'&program_id=17&business_id='.$this->business->id;
+    foreach ([$this->platform,$this->provider] as $actor) {
+        $this->actingAs($actor);
+        $view=$this->getJson($base.$query)->assertOk();
+        expect((float)$view->json('data.summary.0.total_sales'))->toBe($actor->is($this->platform)?225.0:200.0)
+            ->and($view->json('data.filter_options.listings.0.business_ids'))->toBe([(string)$this->business->id])
+            ->and($view->json('data.filter_options.programs.0.business_ids'))->toBe([(string)$this->business->id]);
+        $this->getJson($base.$query.'&search=member%20%2339&collection_kind=online_full')->assertOk()
+            ->assertJsonPath('data.summary.0.provider_received_online',90);
+        $this->getJson($base.$query.'&search=member%20%2340')->assertOk()->assertJsonPath('data.payments.total',0);
+    }
+});
+
+it('includes historical aliases in direct collections with consistent filter, row and earnings totals', function () {
+    $booking=reportFixtureBooking($this->externalVenue,$this->provider,'manual_admin');
+    foreach (['paid_cash','wire','paid_credit_card','paid_cheque'] as $method) {
+        reportFixturePayment($booking,'full',12,$method,'paid');
+    }
+    $deposit=reportFixtureBooking($this->externalVenue,$this->provider);
+    reportFixturePayment($deposit,'deposit',10,'online','paid');
+    $base='/api/admin/payments/dashboard?report_version=2&presentation=payments&collection_kind=direct';
+    foreach (['cash','wire_transfer','card','cheque'] as $method) {
+        $this->actingAs($this->provider)->getJson($base.'&method='.$method)->assertOk()
+            ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.method',$method)
+            ->assertJsonPath('data.summary.0.provider_received_offline',12)->assertJsonPath('data.summary.0.provider_received_other',0);
+    }
+    $response=$this->getJson($base)->assertOk()->assertJsonPath('data.summary.0.provider_received_offline',48);
+    expect($response->json('data.filter_options.collection_kinds'))->toBe(['direct']);
+});
+
+it('filters mixed provider payments by the actual combination of collection outcomes', function () {
+    $payments = [];
+    foreach ([1,2] as $i) {
+        $b=reportFixtureBooking($this->externalVenue,$this->provider);
+        $b->forceFill(['checkout_reference'=>'CHK-MIXED-QA'])->saveQuietly();
+        $p=reportFixturePayment($b,'full',100,'online','paid');
+        foreach (['platform'=>1000,'venue'=>9000] as $bucket=>$minor) $p->ownedAllocations()->create([
+            'bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'provider_booking_quote']);
+        $payments[]=$p;
+    }
+    $base='/api/admin/payments/dashboard?report_version=2&presentation=payments&group_by=stripe';
+    $this->actingAs($this->provider);
+    foreach ([['paid','pending','partially_paid'],['paid','refunded','partially_refunded'],['pending','refunded','mixed']] as [$first,$second,$expected]) {
+        $payments[0]->forceFill(['status'=>$first])->saveQuietly();
+        $payments[1]->forceFill(['status'=>$second])->saveQuietly();
+        $this->getJson($base.'&status='.$expected)->assertOk()->assertJsonPath('data.payments.total',1)
+            ->assertJsonPath('data.payments.data.0.status',$expected)->assertJsonPath('data.payments.data.0.amount',200);
+    }
+    $this->getJson($base.'&status=partially_paid')->assertOk()->assertJsonPath('data.payments.total',0);
+});

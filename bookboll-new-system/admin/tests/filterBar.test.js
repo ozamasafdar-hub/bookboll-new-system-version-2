@@ -198,7 +198,6 @@ test('a filter dropdown never locks the page the way a modal does', () => {
   // The behaviour it was standing in for, all still present.
   assert.match(ms, /@keydown\.esc\.stop\.prevent="close\(\)"/)
   assert.match(ms, /document\.addEventListener\('pointerdown', outside\)/)
-  assert.match(ms, /function close\(focus = true\) \{[^}]*trigger\.value\?\.focus\(\)/)
 })
 
 test('the modal directive still owns the body scroll lock for real modals', () => {

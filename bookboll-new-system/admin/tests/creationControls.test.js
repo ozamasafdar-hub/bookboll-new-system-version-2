@@ -51,6 +51,28 @@ test('searching filter options preserves independent multiple selections and cle
   assert.deepEqual(props.modelValue,[2])
 })
 
+test('a payment filter fits above the mobile keyboard and restores focus without scrolling', t => {
+  const { state } = setup(t, 'MultiSelect', {modelValue:[], options:[], placeholder:'All currencies'})
+  const originalWindow = globalThis.window
+  globalThis.window = { innerWidth:390, innerHeight:844, visualViewport:{width:390, height:315, offsetTop:50} }
+  t.after(() => {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  })
+  let focusOptions
+  state.trigger.value = {
+    getBoundingClientRect: () => ({top:150, bottom:194, left:25, width:346}),
+    focus: options => { focusOptions = options },
+  }
+  state.open.value = true
+  state.positionDropdown()
+  assert.equal(state.dropdownStyle.value.top, '62px')
+  assert.equal(state.dropdownStyle.value.maxHeight, '291px')
+  state.close()
+  assert.equal(state.open.value, false)
+  assert.deepEqual(focusOptions,{preventScroll:true})
+})
+
 test('photo control emits the complete reordered gallery and announces its cover', t => {
   const { state, props } = setup(t, 'PhotoOrderEditor', { modelValue:['a','b','c'] }, {'../lib/photoOrder.js':photoOrder})
   state.move(2,0)

@@ -36,7 +36,7 @@ final class PaymentReportAnalytics
         if ($date) $this->bucket('timeline', $this->grain === 'month' ? substr($date, 0, 7) : $date, $row);
         else $this->undated++;
         $this->bucket('channels', $row['channel'] ?: 'unknown', $row);
-        $this->bucket('methods', ($row['method'] === 'credit_card' ? 'card' : $row['method']) ?: 'unknown', $row);
+        $this->bucket('methods', PaymentReportFilter::method($row['method'] ?? '') ?: 'unknown', $row);
         $this->bucket('venues', (string)($row['venue_id'] ?? 'unassigned'), $row, $row['venue_name'] ?? 'No venue');
     }
 

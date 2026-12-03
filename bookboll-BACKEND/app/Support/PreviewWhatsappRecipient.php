@@ -22,28 +22,10 @@ final class PreviewWhatsappRecipient
             if (preg_match('/^sample:(\d{1,4}|unknown):(\d+)$/D', $to, $m) && $m[2] === $suffix) {
                 $masked[$id] = self::label($id, $m[1]);
             } elseif ($id >= 1 && $id <= self::LAST_IMPORTED_ID && $to === '9715'.$suffix) {
-                $legacy[$id] = $row;
+                $legacy[$id] = self::label($id, '971');
             }
         }
-        if (!$legacy || !self::isQatarSnapshot()) return $masked;
-
-        $countryCodes = self::contactCodes(collect($legacy)->pluck('customer_id')->filter()->unique()->all());
-        $owners = collect($legacy)->pluck('owner_user_id')->filter()->unique()->all();
-        $ownerCodes = self::contactCodes($owners);
-        if ($owners) $ownerCodes = DB::table('businesses as b')->join('countries as c','c.id','=','b.country_id')
-            ->whereIn('b.owner_id',$owners)->whereNotNull('c.phone_code')->pluck('c.phone_code','b.owner_id')->all() + $ownerCodes;
-        foreach ($legacy as $id=>$row) {
-            $code = $countryCodes[data_get($row,'customer_id')] ?? $ownerCodes[data_get($row,'owner_user_id')] ?? '974';
-            $masked[$id] = self::label($id, ltrim((string)$code, '+'));
-        }
-        return $masked;
-    }
-
-    private static function contactCodes(array $ids): array
-    {
-        if (!$ids) return [];
-        return DB::table('users as u')->join('countries as c','c.id','=','u.country_id')->whereIn('u.id',$ids)
-            ->whereNotNull('c.phone_code')->pluck('c.phone_code','u.id')->all();
+        return $legacy && self::isQatarSnapshot() ? $masked + $legacy : $masked;
     }
 
     private static function isQatarSnapshot(): bool
@@ -73,13 +55,10 @@ final class PreviewWhatsappRecipient
         if (preg_match('/^sample:(\d{1,4}|unknown):\d+$/D',$to)) return $to;
         $digits = preg_replace('/[\s()+.\-]/', '', $to);
         $code = null;
-        // Old snapshot placeholders do not carry geographic information.
-        if ($digits !== '9715'.str_pad((string)($id % 100000000),8,'0',STR_PAD_LEFT)) {
-            if (str_starts_with($digits,'00')) $digits = substr($digits,2);
-            if (ctype_digit($digits) && (strlen($digits)>8 || str_starts_with(trim($to),'+') || str_starts_with(trim($to),'00'))) {
-                foreach ($dialCodes as $dial) {
-                    if (str_starts_with($digits,$dial)) { $code=$dial; break; }
-                }
+        if (str_starts_with($digits,'00')) $digits = substr($digits,2);
+        if (ctype_digit($digits) && (strlen($digits)>8 || str_starts_with(trim($to),'+') || str_starts_with(trim($to),'00'))) {
+            foreach ($dialCodes as $dial) {
+                if (str_starts_with($digits,$dial)) { $code=$dial; break; }
             }
         }
         $code ??= ltrim((string)$contactCode,'+');

@@ -13,6 +13,7 @@ import { apiFetch, getAdminToken, setAdminToken, clearAdminToken } from './api.j
 import { disconnectEcho } from './echo.js'
 import { resetPlan } from './premium.js'
 import { supportSession, returnToSuperadmin, clearSupportSession } from './businessSupport.js'
+import { clearPaymentViews } from './paymentViewHistory.js'
 import {
   applyLaravelUser,
   clearLaravelUser,
@@ -64,6 +65,7 @@ function applySession(data) {
 }
 
 function clearSession() {
+  clearPaymentViews()
   try { disconnectEcho() } catch { /* ignore */ }
   clearAdminToken()
   clearLaravelUser()

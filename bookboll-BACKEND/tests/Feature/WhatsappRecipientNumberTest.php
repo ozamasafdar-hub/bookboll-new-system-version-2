@@ -42,7 +42,7 @@ it('labels only anonymized history in the identified preview import and leaves i
         ['id'=>866,'to_number'=>'971500001234','customer_id'=>7],
         ['id'=>869,'to_number'=>'971500000869','customer_id'=>null],
     ];
-    expect(PreviewWhatsappRecipient::displayForRows($rows))->toEqual([868=>'+974 5••• 0868',867=>'+971 5•••• 0867']);
+    expect(PreviewWhatsappRecipient::displayForRows($rows))->toEqual([868=>'+971 5•••• 0868',867=>'+971 5•••• 0867']);
     DB::table('whatsapp_outbound')->where('id',868)->update(['created_at'=>'2026-11-03 13:45:50']);
     expect(PreviewWhatsappRecipient::displayForRows($rows))->toHaveKey(868); // UTC or venue time, same import.
     DB::table('whatsapp_outbound')->where('id',432)->update(['campaign_id'=>100]);
@@ -54,7 +54,7 @@ it('labels only anonymized history in the identified preview import and leaves i
 it('preserves the source calling code in future masked history and never produces a dialable destination', function(){
     $dials=['974','971','44','1'];
     foreach ([['+974 5000 0123','971','974'],['00971 50 000 0123','974','971'],['5000 0123','974','974'],
-        ['971500000023','974','974'],['971500000023',null,'unknown'],['5000 0123',null,'unknown']] as [$to,$country,$expected]) {
+        ['971500000023','974','971'],['971500000023',null,'971'],['5000 0123',null,'unknown']] as [$to,$country,$expected]) {
         $alias=PreviewWhatsappRecipient::marker(23,$to,$country,$dials);
         expect($alias)->toBe('sample:'.$expected.':00000023')
             ->and(PreviewWhatsappRecipient::marker(23,$alias,'999',$dials))->toBe($alias)

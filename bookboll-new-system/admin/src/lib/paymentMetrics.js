@@ -1,31 +1,39 @@
 // Payments and Analytics deliberately use identical metric keys and definitions.
 export const paymentCards = platform => platform ? [
-  ['total_sales','Total sales · GMV','Paid + pending sales across all businesses. Excludes cancelled and refunded payments.'],
-  ['bookboll_received','Bookboll received','Platform fees + Bookboll’s own-venue share after fees; each receipt counted once'],
-  ['platform_fees','Platform fees','Agreed Bookboll fees before costs covered by Bookboll'],
-  ['bookboll_processing_fees','Stripe costs · Bookboll','Processing costs covered by Bookboll, including deposit bookings'],
-  ['owned_venue_received','Own venues · revenue','Venue share after the internal platform fee'],
-  ['owned_pending','Own bookings · to collect','Unpaid platform fee + venue share'],
+  ['total_sales','Total sales · GMV','Paid and pending sales across all businesses. Excludes cancelled and refunded payments.'],
+  ['bookboll_received','Bookboll received','Platform fees and Bookboll’s own-venue share, before Bookboll’s Stripe costs.'],
+  ['platform_fees','Platform fees','Agreed Bookboll fees before processing costs.'],
+  ['bookboll_processing_fees','Stripe costs · Bookboll','Processing fees Bookboll covers, including fees on deposits.'],
+  ['owned_venue_received','Own venues · revenue','Venue revenue after the internal platform fee.'],
+  ['owned_pending','Own bookings · to collect','Unpaid platform fees and venue share on Bookboll’s own bookings.'],
 ] : [
-  ['provider_received','Your net earnings','After Bookboll fees, refunds and confirmed processing costs. Follows the selected filters.'],
-  ['provider_received_online','Online wallet earnings','Your full-online payment share after fees and refunds. Excludes deposits retained by Bookboll. See your wallet for settlement amounts and monthly payouts.'],
-  ['provider_received_offline','Collected directly','Cash, card at the venue and bank transfers received by your business.'],
-  ['provider_pending','Still to collect','Unpaid amounts belonging to your business'],
+  ['provider_received','Your net earnings','After Bookboll fees, refunds and confirmed processing costs.'],
+  ['provider_received_online','Online wallet earnings','Your share of full online payments after fees and refunds. Bookboll keeps online deposits.'],
+  ['provider_received_offline','Collected directly','Payments collected by your business, including cash, card and bank transfer.'],
+  ['provider_pending','Still to collect','Unpaid amounts due to your business.'],
 ]
 
-export const paymentBreakdown = platform => platform ? [
-  ['external_marketplace_fees','External venue fees · marketplace'], ['external_site_fees','External venue fees · provider websites'],
-  ['owned_marketplace_fees','Own venue platform fees · marketplace'], ['owned_site_fees','Own venue platform fees · own website'],
-  ['other_channel_fees','Booking fees · channel not recorded'], ['membership_fees','Provider membership fees'],
-  ['event_fees','Event host fees'], ['owned_online','Own venue share · online'], ['owned_onsite','Own venue share · on site'],
-  ['owned_unallocated','Bookboll receipts · historical fee split missing'],
-  ['processing_fees','Total Stripe processing costs'], ['provider_processing_fees','Stripe costs covered by providers'],
-] : [['provider_received_online','Online payments · your share'], ['provider_received_offline','Direct collections · your share'], ['provider_received_other','Wallet charges & other adjustments']]
+export const bookbollReceiptGroups = [
+  { title:'Booking fees', rows:[
+    ['external_marketplace_fees','External venue fees · marketplace'], ['external_site_fees','External venue fees · provider websites'],
+    ['owned_marketplace_fees','Own venue platform fees · marketplace'], ['owned_site_fees','Own venue platform fees · own website'],
+    ['other_channel_fees','Booking fees · channel not recorded'],
+  ]},
+  { title:'Memberships and events', rows:[['membership_fees','Provider membership fees'], ['event_fees','Event host fees']] },
+  { title:'Bookboll venues and historical receipts', rows:[
+    ['owned_online','Own venue share · online'], ['owned_onsite','Own venue share · on site'],
+    ['owned_unallocated','Bookboll receipts · historical fee split missing'],
+  ]},
+  { title:'Payment processing', rows:[['processing_fees','Total Stripe processing costs'], ['provider_processing_fees','Stripe costs covered by providers']] },
+]
+export const paymentBreakdown = platform => platform
+  ? bookbollReceiptGroups.flatMap(group => group.rows)
+  : [['provider_received_online','Online payments · your share'], ['provider_received_offline','Direct collections · your share'], ['provider_received_other','Wallet charges & other adjustments']]
 
 export const externalBusinessMetrics = [
   ['provider_total_sales','Total external-business sales','Paid + pending value, including staff-added bookings and Bookboll fees.'],
-  ['provider_manual','Collected from staff-added bookings','Gross direct collections; agreed offline fees are recorded separately in the wallet.'],
-  ['provider_pending','Businesses still to collect','Unpaid provider share; external businesses manage collection.'],
+  ['provider_manual','Collected from staff-added bookings','Gross direct collections. The wallet records agreed offline fees separately.'],
+  ['provider_pending','Businesses still to collect','Unpaid provider share that external businesses collect.'],
   ['provider_sales','Sales from marketplace & websites','Customer booking value, including Bookboll fees and arrival balances. Excludes staff-added bookings.'],
 ]
 

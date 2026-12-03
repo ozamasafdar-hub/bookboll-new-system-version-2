@@ -16,19 +16,39 @@ const someMatchesSelected = computed(() => matches.value.some(o => selected.valu
 const displayLabel = computed(() => !selected.value.length ? props.placeholder : selected.value.length > props.maxDisplay ? selected.value.length + ' selected' : selected.value.map(v => props.options.find(o => o.value === v)?.label || v).join(', '))
 function positionDropdown() {
   if (!open.value || !trigger.value) return
-  const r = trigger.value.getBoundingClientRect(), width = Math.min(Math.max(r.width, 260), window.innerWidth - 24)
-  const below = window.innerHeight - r.bottom - 12, above = r.top - 12
-  const up = below < 280 && above > below
-  dropdownStyle.value = { position: 'fixed', zIndex: 10050, width: width + 'px', left: Math.max(12, Math.min(r.left, window.innerWidth - width - 12)) + 'px', maxHeight: Math.max(120, Math.min(360, up ? above : below)) + 'px', ...(up ? { bottom: (window.innerHeight - r.top + 4) + 'px' } : { top: (r.bottom + 4) + 'px' }) }
+  const r = trigger.value.getBoundingClientRect()
+  const viewport = window.visualViewport
+  const topEdge = (viewport?.offsetTop || 0) + 12
+  const leftEdge = (viewport?.offsetLeft || 0) + 12
+  const height = Math.max(1, (viewport?.height || window.innerHeight) - 24)
+  const availableWidth = Math.max(1, (viewport?.width || window.innerWidth) - 24)
+  const width = Math.min(Math.max(r.width, 260), availableWidth)
+  const bottomEdge = topEdge + height
+  const below = bottomEdge - Math.max(topEdge, r.bottom + 4)
+  const above = Math.min(bottomEdge, r.top - 4) - topEdge
+  const opensAbove = below < 280 && above > below
+  // A mobile keyboard can leave too little space on either side of the field.
+  const useViewport = Math.max(above, below) < 240
+  const maxHeight = Math.min(360, useViewport ? height : opensAbove ? above : below)
+  const placement = opensAbove && !useViewport
+    ? { bottom: (window.innerHeight - Math.min(bottomEdge, r.top - 4)) + 'px' }
+    : { top: (useViewport ? topEdge : Math.max(topEdge, r.bottom + 4)) + 'px' }
+  dropdownStyle.value = {
+    width: width + 'px', left: Math.max(leftEdge, Math.min(r.left, leftEdge + availableWidth - width)) + 'px',
+    maxHeight: maxHeight + 'px', ...placement,
+  }
 }
-async function toggleOpen() {
+async function toggleOpen(event) {
   if (open.value) { close(); return }
   query.value = ''; open.value = true
   await nextTick(); positionDropdown()
   // Focus only once the computed position has been flushed to the DOM. Focusing
   // the panel while it still sat in normal flow at the end of <body> made the
   // browser scroll the whole page to it — the "filters jump" users saw.
-  await nextTick(); searchInput.value?.focus({ preventScroll: true })
+  await nextTick()
+  const touchOpen = event?.detail > 0 && window.matchMedia('(pointer: coarse)').matches
+  const focusTarget = touchOpen ? panel.value : searchInput.value
+  focusTarget?.focus({ preventScroll: true })
 }
 function close(focus = true) { open.value = false; if (focus) trigger.value?.focus({ preventScroll: true }) }
 function toggle(value) {
@@ -39,8 +59,16 @@ function toggleAllMatches(checked) {
   emit('update:modelValue', checked ? [...new Set([...selected.value, ...values])] : selected.value.filter(value => !values.has(value)))
 }
 function outside(e) { if (open.value && !trigger.value?.contains(e.target) && !panel.value?.contains(e.target)) close(false) }
-onMounted(() => { document.addEventListener('pointerdown', outside); document.addEventListener('focusin', outside); window.addEventListener('scroll', positionDropdown, true); window.addEventListener('resize', positionDropdown) })
-onUnmounted(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside); window.removeEventListener('scroll', positionDropdown, true); window.removeEventListener('resize', positionDropdown) })
+onMounted(() => {
+  document.addEventListener('pointerdown', outside); document.addEventListener('focusin', outside)
+  window.addEventListener('scroll', positionDropdown, true); window.addEventListener('resize', positionDropdown)
+  window.visualViewport?.addEventListener('resize', positionDropdown); window.visualViewport?.addEventListener('scroll', positionDropdown)
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside)
+  window.removeEventListener('scroll', positionDropdown, true); window.removeEventListener('resize', positionDropdown)
+  window.visualViewport?.removeEventListener('resize', positionDropdown); window.visualViewport?.removeEventListener('scroll', positionDropdown)
+})
 </script>
 <template>
   <div class="ms-wrap">
@@ -58,7 +86,7 @@ onUnmounted(() => { document.removeEventListener('pointerdown', outside); docume
         here: Escape below, outside pointerdown/focusin above, and close()
         returning focus to the trigger.
       -->
-      <div v-if="open" :id="uid" ref="panel" role="group" aria-label="Filter options" class="ms-dropdown" :style="[adminBrandVars, dropdownStyle]" @click.stop @mousedown.stop @keydown.esc.stop.prevent="close()">
+      <div v-if="open" :id="uid" ref="panel" role="group" tabindex="-1" :aria-label="placeholder" class="ms-dropdown" :style="[adminBrandVars, dropdownStyle]" @click.stop @mousedown.stop @keydown.esc.stop.prevent="close()">
         <div class="ms-search"><Search :size="16" /><input ref="searchInput" v-model="query" type="search" :aria-label="'Search ' + placeholder.toLowerCase()" placeholder="Search options…" /></div>
         <div class="ms-options">
           <label v-for="opt in matches" :key="opt.value" class="ms-option" :class="{ checked: selected.includes(opt.value) }"><input type="checkbox" :checked="selected.includes(opt.value)" @change="toggle(opt.value)" /><span>{{ opt.label }}</span></label>

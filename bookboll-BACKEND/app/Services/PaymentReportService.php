@@ -52,6 +52,8 @@ final class PaymentReportService
             'search' => 'nullable|string|max:150', 'booking_id'=>'nullable|integer|min:1',
             'sort' => 'nullable|in:date,amount,status,method', 'sort_dir' => 'nullable|in:asc,desc',
             'scope' => 'nullable|in:all,bookboll,provider,review,fee_split',
+            'collection_kind' => ['nullable', 'string', 'max:180', 'regex:/^(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other)(,(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other))*$/D'],
+            'refund_for' => ['nullable', 'string', 'max:80', 'regex:/^(provider|bookboll|unrecorded)(,(provider|bookboll|unrecorded))*$/D'],
             'group_by' => 'nullable|in:stripe,allocation',
             'presentation' => 'nullable|in:payments',
         ]);
@@ -108,12 +110,14 @@ final class PaymentReportService
             });
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
+        $availableCollections = [];
+        $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
         $grouped = !$analyticsOnly && $request->input('group_by') === 'stripe';
         $groups = new PaymentReportGroups($rows);
         $matching = []; $selection = [];
         $rowFilters = $request->query();
-        if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope'] as $field) unset($rowFilters[$field]);
+        if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope','collection_kind','refund_for'] as $field) unset($rowFilters[$field]);
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         foreach ($rows as &$row) {
             $row = $groups->decorate($row);
@@ -124,17 +128,27 @@ final class PaymentReportService
             $row['can_view_booking'] = $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
             $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
             $row['can_review'] = $mayRefund && $row['category'] === 'unclassified';
-            if ($row['currency']) $currencies[$row['currency']] = true;
-            if ($row['venue_id']) $venues[$row['venue_id']] = ['value' => (string) $row['venue_id'], 'label' => $row['venue_name']];
-            if ($row['listing_id']) $listings[$row['listing_id']] = [
-                'value' => (string) $row['listing_id'], 'label' => $row['listing_name'] ?: 'Listing #'.$row['listing_id'],
-                'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
-            ];
-            if ($row['program_id']) $programs[$row['program_id']] = [
-                'value' => $row['program_id'], 'label' => $row['membership_name'] ?: 'Membership #'.$row['program_id'],
-                'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
-            ];
-            if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
+            // Provider choices describe their customer payments and wallet adjustments.
+            if (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge'])) {
+                $availableCollections[$row['collection_kind']] = true;
+                $businessKey = $row['operator'] === 'bookboll' ? 'bookboll' : ($row['business_id'] ?? null);
+                if ($businessKey !== null) {
+                    if ($row['venue_id']) $venueBusinesses[$row['venue_id']][(string) $businessKey] = true;
+                    if ($row['listing_id']) $listingBusinesses[$row['listing_id']][(string) $businessKey] = true;
+                    if ($row['program_id']) $programBusinesses[$row['program_id']][(string) $businessKey] = true;
+                }
+                if ($row['currency']) $currencies[$row['currency']] = true;
+                if ($row['venue_id']) $venues[$row['venue_id']] = ['value' => (string) $row['venue_id'], 'label' => $row['venue_name']];
+                if ($row['listing_id']) $listings[$row['listing_id']] = [
+                    'value' => (string) $row['listing_id'], 'label' => $row['listing_name'] ?: 'Listing #'.$row['listing_id'],
+                    'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
+                ];
+                if ($row['program_id']) $programs[$row['program_id']] = [
+                    'value' => $row['program_id'], 'label' => $row['membership_name'] ?: 'Membership #'.$row['program_id'],
+                    'venue_id' => $row['venue_id'], 'venue_name' => $row['venue_name'],
+                ];
+                if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
+            }
             if (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
             if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
@@ -155,9 +169,11 @@ final class PaymentReportService
             $entries = \App\Support\ProviderPaymentView::entries($matching, $rows);
             $entryCount = 0;
             foreach ($entries as $entry) {
-                $filters = array_intersect_key($request->query(), array_flip(['amount_min','amount_max','status','method']));
+                $filters = array_intersect_key($request->query(), array_flip(['amount_min','amount_max','status','method','collection_kind']));
                 if ($request->input('scope') === 'review' && !$entry['needs_review']) continue;
                 if (!\App\Support\PaymentReportFilter::matches($entry, $filters)) continue;
+                if ($request->filled('refund_for') && !collect($entry['allocations'])->contains(fn ($r) =>
+                    \App\Support\PaymentReportFilter::matches($r, ['refund_for'=>$request->input('refund_for')]))) continue;
                 if ($request->filled('search') && !collect($entry['allocations'])->contains(fn ($r) =>
                     \App\Support\PaymentReportFilter::matches($r, ['search'=>$request->input('search')]))) continue;
                 foreach ($entry['allocations'] as $allocation) {
@@ -193,6 +209,12 @@ final class PaymentReportService
             unset($booking);
         }
         unset($entry);
+        foreach ($venues as $id => &$option) $option['business_ids'] = array_map('strval', array_keys($venueBusinesses[$id] ?? []));
+        unset($option);
+        foreach ($listings as $id => &$option) $option['business_ids'] = array_map('strval', array_keys($listingBusinesses[$id] ?? []));
+        unset($option);
+        foreach ($programs as $id => &$option) $option['business_ids'] = array_map('strval', array_keys($programBusinesses[$id] ?? []));
+        unset($option);
         ksort($currencies);
         uasort($venues, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
         uasort($listings, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
@@ -209,7 +231,7 @@ final class PaymentReportService
             'summary' => $totals->result(), 'review_count' => $totals->reviewCount,
             ...($analytics ? ['analytics'=>$analytics->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
-            'filter_options' => ['currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'programs' => array_values($programs), 'businesses' => $businessOptions],
+            'filter_options' => ['collection_kinds' => array_keys($availableCollections), 'currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'programs' => array_values($programs), 'businesses' => $businessOptions],
         ]);
     }
 
@@ -218,12 +240,16 @@ final class PaymentReportService
     {
         $ids = collect($rows)->flatMap(fn ($r) => count($r['source_receipt_ids'] ?? []) === 1 ? $r['source_receipt_ids'] : [])->unique();
         if ($ids->isEmpty()) return $rows;
-        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->get(['id','charge_id','payment_intent_id'])->keyBy('id');
+        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->with('paymentRefund')->get(['id','charge_id','payment_intent_id','payment_refund_id'])->keyBy('id');
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];
             $source = count($links) === 1 ? $sources->get((int)$links[0]) : null;
             if (!$source || ($row['method'] ?? '') !== 'online') continue;
             $row['charge_id'] ??= $source->charge_id;
+            if ($source->paymentRefund && empty($row['refund_status'])) {
+                $row['refund_status'] = $source->paymentRefund->status;
+                $row['refund_for'] = $source->paymentRefund->requested_for ?: 'unrecorded';
+            }
             $row['payment_intent_id'] ??= $source->payment_intent_id;
         }
         return $rows;
@@ -280,6 +306,10 @@ final class PaymentReportService
             'review_reason','review_decision_id','bulk_correction_id','snapshot_recorded','payment_date','allocation_id','receipt_amount','allocation_basis',
         ]));
         if ($details) $row['notes'] = $payment->notes;
+        $row['method'] = \App\Support\PaymentReportFilter::method($row['method'] ?? '');
+        $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [
+            'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
+        ]);
         return array_merge($row, [
             'wallet_charge' => !empty($context['wallet_charge']),
             'booking_id' => $payment->booking_id ? (string) $payment->booking_id : (isset($context['wallet_booking_id']) ? (string)$context['wallet_booking_id'] : null),
@@ -312,6 +342,7 @@ final class PaymentReportService
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
             'refund_status' => $payment->paymentRefund?->status,
+            'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),
             'stripe_refund_receipt_url' => StripeDocumentLink::sanitize($payment->paymentRefund?->receipt_url),
             'can_collect' => (!config('preview.enabled') || config('preview.workspace')) && $row['status'] === 'pending' && $row['category'] !== 'unclassified'
                 && $payment->booking_id && $b?->status !== 'cancelled' && $payment->method !== 'online',

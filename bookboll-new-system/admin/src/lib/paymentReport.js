@@ -58,7 +58,11 @@ export function keepAvailableListings(selectedIds, listings) {
   const available = new Set(listings.map(listing => String(listing.value)))
   return selectedIds.filter(id => available.has(String(id)))
 }
-export const labelFor = (options, value) => options.find(x => x.value === (options === methodOptions && value === 'credit_card' ? 'card' : value))?.label || value || 'Not recorded'
+export function labelFor(options, value) {
+  const aliases = { credit_card:'card', paid_card:'card', paid_credit_card:'card', wire:'wire_transfer', paid_wire:'wire_transfer', paid_wire_transfer:'wire_transfer', paid_cash:'cash', paid_cheque:'cheque' }
+  const key = options === methodOptions ? aliases[value] || value : value
+  return options.find(option => option.value === key)?.label || value || 'Not recorded'
+}
 export const money = (amount, currency) => {
   if (amount === null || amount === undefined || !Number.isFinite(Number(amount))) return '—'
   try { return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' }).format(Number(amount)) }
@@ -67,8 +71,10 @@ export const money = (amount, currency) => {
 const localDate = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
 export function periodDates(period, now = new Date()) {
   if (period === 'all') return ['', '']
+  if (period === 'last_year') return [localDate(new Date(now.getFullYear()-1, 0, 1)), localDate(new Date(now.getFullYear()-1, 11, 31))]
   if (period === 'last_month') return [localDate(new Date(now.getFullYear(), now.getMonth()-1, 1)), localDate(new Date(now.getFullYear(), now.getMonth(), 0))]
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  if (period === 'year') from.setMonth(0, 1)
   if (period === 'month') from.setDate(1)
   if (period === '7') from.setDate(from.getDate()-6)
   if (period === '30') from.setDate(from.getDate()-29)

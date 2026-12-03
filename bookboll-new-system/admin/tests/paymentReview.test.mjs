@@ -6,6 +6,8 @@ import { renderToString } from 'vue/server-renderer'
 
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'})
 after(()=>server.close())
+globalThis.localStorage ??= { getItem:()=>null }
+globalThis.sessionStorage ??= { getItem:()=>null }
 const {default:Entry}=await server.ssrLoadModule('/src/components/PaymentLedgerEntry.vue')
 const {default:Review}=await server.ssrLoadModule('/src/components/PaymentReviewPanel.vue')
 const payment={id:'42',payment_id:'QA-42',category:'unclassified',status:'cancelled',amount:549,currency:'QAR',method:'online',row_kind:'allocation',can_review:true}
@@ -13,10 +15,10 @@ const review={options:['cancelled_uncollected','note'],history:[],evidence:{orig
 test('reviewable rows open details without inline financial actions',async()=>{
   const html=await renderToString(createSSRApp(Entry,{payment,canCollect:()=>false}))
   assert.match(html,/Needs review/)
-  assert.match(html,/aria-label="View details for payment QA-42"/)
+  assert.match(html,/aria-label="View details for payment PAY-000042"/)
   assert.doesNotMatch(html,/Preview action|Confirm action|Review payment/)
   const denied=await renderToString(createSSRApp(Entry,{payment:{...payment,can_review:false},canCollect:()=>false}))
-  assert.match(denied,/aria-label="View details for payment QA-42"/)
+  assert.match(denied,/aria-label="View details for payment PAY-000042"/)
   assert.doesNotMatch(denied,/Preview action|Confirm action|Review payment/)
 })
 test('review starts with evidence and no preselected financial decision',async()=>{

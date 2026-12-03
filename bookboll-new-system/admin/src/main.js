@@ -49,7 +49,13 @@ const admin = (path, component) => ({ path, component, meta: { area: 'admin' } }
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  scrollBehavior() { return { top: 0 } },
+  scrollBehavior(to, from, savedPosition) {
+    if (to.path === '/payments') {
+      if (from.path === to.path) return false
+      if (savedPosition) return savedPosition
+    }
+    return { top: 0 }
+  },
   routes: [
     { path: '/login', component: Login, meta: { area: 'auth' } },
     { path: '/auth/callback', component: AuthCallback, meta: { area: 'auth', allowAuthed: true } },

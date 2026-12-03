@@ -68,9 +68,9 @@ final class PaymentReportTotals
         if ($row['recipient_kind'] === 'bookboll') $s['bookboll_received'] += $amount;
         if ($row['recipient_kind'] === 'provider') {
             $s['provider_received'] += $amount;
-            $methodBucket = match ($row['method'] ?? '') {
+            $methodBucket = match (PaymentReportFilter::method($row['method'] ?? '')) {
                 'online' => 'provider_received_online',
-                'cash', 'card', 'credit_card', 'cheque', 'wire_transfer' => 'provider_received_offline',
+                'cash', 'card', 'cheque', 'wire_transfer' => 'provider_received_offline',
                 default => 'provider_received_other',
             };
             $s[$methodBucket] += $amount;
