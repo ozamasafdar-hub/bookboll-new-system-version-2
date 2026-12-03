@@ -66,7 +66,7 @@ const status = computed(() => {
     </div>
     <p v-if="member.cancel_scheduled_for && member.status !== 'cancelled'" class="access-end">Cancellation takes effect on <time :datetime="member.cancel_scheduled_for">{{ date(member.cancel_scheduled_for) }}</time>.</p>
     <p v-else-if="automatic && member.commitment_ends_on && canManage && !trialing" class="access-end">Minimum paid term ends <time :datetime="member.commitment_ends_on">{{ date(member.commitment_ends_on) }}</time>.</p>
-    <p v-if="member.ends_on && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
+    <p v-if="member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
     <footer>
