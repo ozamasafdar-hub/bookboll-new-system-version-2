@@ -1,9 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { billingDate, billingTime, hasCurrentAccess, membershipFormat, membershipPriceUnit, paymentSchedule, trialDisclosure } from '../src/lib/membershipBilling.js'
+import { availablePackageOptions, billingDate, billingTime, completeTermQuote, hasCurrentAccess, membershipFormat, membershipPriceUnit, paymentSchedule, trialDisclosure } from '../src/lib/membershipBilling.js'
 import { membershipAudience, audienceFilterOptions } from '../src/lib/membershipCategories.js'
 
 const plan = { interval:'monthly', currency:'QAR', regular_amount:100, first_amount:80, offer_cycles:3, commitment_months:3, minimum_total:240 }
+const academy = { type:'course', access_type:'course_pass', promotion:'package', access_window:'fixed', term_starts_on:'2027-02-10', term_ends_on:'2027-05-20', currency:'QAR', package_payments:'both', package_months:3, package_total:240, first_amount:80, payment_option:'monthly', available_payment_options:['monthly','upfront'], installment_dates:['2027-01-31','2027-02-28','2027-03-31'] }
+test('a dated academy keeps its format and signed instalments when billing ends months before access', () => {
+  assert.equal(membershipFormat(academy),'Course or academy term')
+  assert.deepEqual(availablePackageOptions(academy), ['monthly','upfront'])
+  assert.ok(completeTermQuote(academy,'monthly'))
+  assert.equal(schedule(academy)['Payment plan'],'3 monthly payments of QAR 80.00')
+  assert.equal(schedule(academy)['Full-term total'],'QAR 240.00')
+  assert.equal(schedule(academy)['Programme dates'],billingDate(academy.term_starts_on)+' – '+billingDate(academy.term_ends_on))
+  assert.ok(hasCurrentAccess({...academy,status:'active',billing_complete:true,billing_mode:'automatic',auto_status:'canceled'}))
+})
+test('late customers see only options still available, and inconsistent signed dates cannot be accepted', () => {
+  assert.deepEqual(availablePackageOptions({...academy,available_payment_options:['upfront']}), ['upfront'])
+  assert.deepEqual(availablePackageOptions({...academy,package_payments:'monthly',available_payment_options:[]}), [])
+  assert.equal(completeTermQuote({...academy,available_payment_options:['upfront']},'monthly'),false)
+  for (const dates of [[], ['2027-01-31','2027-01-31','2027-03-31'], ['2027-01-31','2027-02-28','2027-05-21']]) {
+    assert.equal(completeTermQuote({...academy,installment_dates:dates},'monthly'),false)
+  }
+  const upfront={...academy,payment_option:'upfront',first_amount:225,package_total:225,installment_dates:undefined}
+  assert.ok(completeTermQuote(upfront,'upfront'))
+  assert.equal(schedule(upfront)['Payment plan'],'One upfront payment')
+  assert.equal(completeTermQuote(upfront,'monthly'), false)
+})
 function schedule(quote, trial = false) {
   return Object.fromEntries(paymentSchedule(quote, trial).map(({label, value}) => [label, value.replaceAll('\u00a0',' ')]))
 }

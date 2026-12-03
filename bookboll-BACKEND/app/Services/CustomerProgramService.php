@@ -604,15 +604,19 @@ class CustomerProgramService
         $offer = $promotion === 'offer' ? Money::toMajor(MembershipBillingQuote::offerMinor(Money::toMinor($regular,$currency), $currency, $settings), $currency) : null;
         $price = $offer ?? $regular;
         $package = [];
-        if ($promotion === 'package') {
-            $package = array_intersect_key($settings, array_flip(['package_months', 'package_payments', 'package_monthly_price', 'package_upfront_price']));
-            $price = (float) (($settings['package_payments'] ?? '') === 'upfront' ? $settings['package_upfront_price'] : $settings['package_monthly_price']);
-        }
         $venue = $p->venue;
+        $choices = \App\Support\DatedMembershipPayments::choices($settings, $venue?->timezone_override ?: config('app.timezone'));
+        if ($choices) $offerBadge = '';
+        if ($promotion === 'package') {
+            $package = array_intersect_key($settings, array_flip(['package_months','package_payments','package_cancel','package_monthly_price','package_upfront_price']));
+            $option = $choices['available_payment_options'][0] ?? $settings['package_payments'] ?? null;
+            $price = (float) ($option === 'upfront' ? $settings['package_upfront_price'] : $settings['package_monthly_price']);
+        }
 
         return [
             ...$package,
             ...PrepaidMembershipAccess::window($settings, $venue?->timezone_override ?: config('app.timezone')),
+            ...$choices,
             'promotion' => $promotion,
             'type'=>$settings['type'] ?? null, 'access_type'=>PrepaidMembershipAccess::type($settings, $p->billing_interval),
             'duration_unit'=>$settings['duration_unit'] ?? null, 'duration_count'=>$settings['duration_count'] ?? null,
@@ -648,6 +652,7 @@ class CustomerProgramService
     {
         return \Illuminate\Support\Arr::only($this->mapCard($p, 0), [
             'type','access_type','access_window','term_starts_on','term_ends_on','dated_sessions','sales_close_at','sales_closed','duration_count','duration_unit','session_count','offer_price','offer_percent','offer_cycles','billing_mode','price',
+            'promotion','package_payments','package_months','package_monthly_price','package_upfront_price','package_cancel','available_payment_options','monthly_available','monthly_sales_close_at',
         ]) + [
             'id'                       => $p->uuid,
 

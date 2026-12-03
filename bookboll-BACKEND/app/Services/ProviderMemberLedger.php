@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 /** Offline amounts owed to the provider. Never creates a platform receipt or Stripe request. */
 class ProviderMemberLedger {
     public function today(ProviderMember $m): string {
-        return now($m->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+        return now($m->access_terms['timezone'] ?? ($m->program?->venue?->timezone_override ?: config('app.timezone')))->toDateString();
     }
     public function next(string $start, string $anchor, string $interval): ?string {
         $date=CarbonImmutable::parse($start); $base=CarbonImmutable::parse($anchor);
@@ -23,11 +23,13 @@ class ProviderMemberLedger {
         if ($member->automatic_contract_id) return $member->fresh();
         return DB::transaction(function() use($member) {
             $m=ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+            $dates = $m->package_terms['installment_dates'] ?? null;
             if (!$m->billing_initialized) {
-                $m->billing_anchor=$m->starts_on; $m->next_due_on=$m->starts_on;
+                $m->billing_anchor=$dates[0] ?? $m->starts_on; $m->next_due_on=$m->billing_anchor;
                 // Existing one-off records and receipts keep their exact agreed value.
                 if ($m->billing_interval==='once') {
-                    $charge=$m->charges()->firstOrCreate(['period_start'=>$m->starts_on],['period_end'=>$m->ends_on,'due_on'=>$m->starts_on,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);
+                    $due = \App\Support\PrepaidMembershipAccess::fixed($m->access_terms ?? []) ? ($m->package_terms['first_charge_on'] ?? $m->starts_on) : $m->starts_on;
+                    $charge=$m->charges()->firstOrCreate(['period_start'=>$m->starts_on],['period_end'=>$m->ends_on,'due_on'=>$due,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);
                     $m->payments()->whereNull('charge_id')->update(['charge_id'=>$charge->id]); $m->next_due_on=null;
                 }
                 $m->billing_initialized=true;
@@ -35,7 +37,12 @@ class ProviderMemberLedger {
             $today=$this->today($m);
             if ($m->status==='active') {
                 while ($m->next_due_on && $m->next_due_on<=$today && (!$m->ends_on || $m->next_due_on<=$m->ends_on)) {
-                    $next=$this->next($m->next_due_on,$m->billing_anchor,$m->billing_interval);
+                    if ($dates) {
+                        $index = array_search($m->next_due_on, $dates, true);
+                        $next = $index === false ? null : ($dates[$index+1] ?? null);
+                    } else {
+                        $next=$this->next($m->next_due_on,$m->billing_anchor,$m->billing_interval);
+                    }
                     $end=$next ? CarbonImmutable::parse($next)->subDay()->toDateString() : $m->ends_on;
                     if ($m->ends_on && $end) $end=min($end,$m->ends_on);
                     $m->charges()->firstOrCreate(['period_start'=>$m->next_due_on],['period_end'=>$end,'due_on'=>$m->next_due_on,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);

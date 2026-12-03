@@ -7,7 +7,9 @@ use App\Models\ProviderMember;
 use App\Models\ProviderMemberCharge;
 use App\Models\User;
 use App\Support\Money;
+use App\Support\PrepaidMembershipAccess;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Stripe\Event;
@@ -152,8 +154,23 @@ class AutomaticMembershipBilling
             $accessEnd = $packageEnd && (!$cancelAt || $cancelAt === ($state['package_cutoff'] ?? null)) ? $packageEnd : $cancelAt;
             $member->ends_on = $packageEnd ? CarbonImmutable::createFromTimestamp($accessEnd, $zone)->subDay()->toDateString()
                 : ($cancelAt ? self::date($cancelAt - 1, $zone) : null);
-            if ($packageEnd) $member->package_terms = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_cancel','package_total']) +
-                ['package_ends_on' => self::date($packageEnd, $zone)];
+            if ($packageEnd) {
+                $member->package_terms = Arr::only($quote, ['package_months','payment_option','package_cancel','package_total','installment_dates'])
+                    + ['package_ends_on' => self::date($packageEnd, $zone)];
+                if (PrepaidMembershipAccess::fixed($quote)) {
+                    // The instalment agreement and the programme can end on different dates.
+                    $early = $cancelAt && $cancelAt < $packageEnd && $cancelAt !== ($state['package_cutoff'] ?? null);
+                    $member->access_terms = PrepaidMembershipAccess::snapshot($quote);
+                    $member->package_terms = array_merge($member->package_terms, ['package_ends_on'=>$quote['package_ends_on']]);
+                    $member->starts_on = $quote['term_starts_on'];
+                    $member->ends_on = $early ? min($member->ends_on, $quote['term_ends_on']) : $quote['term_ends_on'];
+                    if (!empty($state['package_completed']) || (!$early && $periodEnd >= $packageEnd)) {
+                        $paidCount = MembershipCollection::where('contract_id', $contract->id)->whereNotNull('payment_id')->whereIn('status', ['paid','settling'])->count();
+                        $state['billing_complete'] = $paidCount >= $quote['package_months'];
+                        if (!empty($state['package_completed'])) $member->status = $state['billing_complete'] ? 'active' : 'paused';
+                    }
+                }
+            }
             $member->save();
             if (!$contract->member_id) {
                 $trial = MembershipCollection::where('program_id', $contract->program_id)->where('customer_id', $contract->customer_id)
@@ -163,6 +180,7 @@ class AutomaticMembershipBilling
                     $trial->update(['terms'=>array_merge($trial->terms ?? [], ['converted_member_id'=>$member->id])]);
                 }
             }
+            $contract->billing_state = $state;
             $contract->member_id = $member->id;
             $contract->status = $packageEnd && $status === 'incomplete' ? 'open' : 'subscribed';
             $contract->save();
@@ -241,6 +259,13 @@ class AutomaticMembershipBilling
         abort_unless(is_array($invoice['payment_intent'] ?? null) && !($invoice['paid_out_of_band'] ?? false)
             && is_array($invoice['payment_intent']['latest_charge'] ?? null), 409, 'Waiting for Stripe to confirm the invoice card charge.');
         $result = app(MembershipCollections::class)->settle($order, $invoice['payment_intent']);
+        $state = $contract->billing_state;
+        if ($result === 'paid' && PrepaidMembershipAccess::fixed($contract->terms['sale_quote'])
+            && empty($state['billing_complete']) && (!empty($state['package_completed']) || $state['period_end'] >= $state['package_end'])) {
+            // The last invoice can settle before or after Stripe ends the billing agreement.
+            $observed = $this->observation();
+            $this->sync($contract, $this->gateway->subscription($subId), $observed);
+        }
         if ($url = $this->hostedInvoice($invoice)) {
             \App\Models\Payment::whereKey($order->fresh()->payment_id)->whereNull('stripe_invoice_url')->update(['stripe_invoice_url' => $url]);
         }
@@ -310,7 +335,13 @@ class AutomaticMembershipBilling
                 'can_cancel' => $quote['package_cancel'] === 'period_end' && !$early && $s['cancel_at'] > $s['period_end']
                     && in_array($s['status'], ['active','past_due','unpaid'], true),
             ];
-            if (!empty($s['package_completed'])) $package['status'] = 'expired';
+            if (PrepaidMembershipAccess::fixed($quote)) {
+                $package += Arr::only($quote, ['access_window','term_starts_on','term_ends_on','installment_dates','first_amount','timezone','schedule','dated_sessions']);
+                $package['package_ends_on'] = $quote['package_ends_on'];
+                $package['billing_complete'] = (bool) ($s['billing_complete'] ?? false);
+            } elseif (!empty($s['package_completed'])) {
+                $package['status'] = 'expired';
+            }
         }
         $trialEnd = !empty($s['trial_end']) ? CarbonImmutable::createFromTimestamp($s['trial_end'], $zone) : null;
         $authorized = !empty($contract->terms['accepted_at']) && !empty($quote['start_trial']) && ($quote['trial_policy'] ?? null) === 'auto_charge';

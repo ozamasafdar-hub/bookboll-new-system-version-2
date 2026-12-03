@@ -24,10 +24,13 @@ final class MembershipBillingQuote
         $interval = $plan?->interval ?: ($program->billing_interval ?: 'once');
         $listingAccess = PrepaidMembershipAccess::type($terms, $program->billing_interval);
         $fixed = PrepaidMembershipAccess::fixed($terms);
+        $dated = DatedMembershipPayments::applies($terms);
+        $zone = $program->venue?->timezone_override ?: config('app.timezone');
+        $choices = DatedMembershipPayments::choices($terms, $zone);
         if ($fixed) {
             abort_if($plan, 422, 'This membership is sold for its listed dates and price.');
-            abort_unless($listingAccess && ($terms['billing_mode'] ?? 'manual') !== 'automatic' && in_array($terms['promotion'] ?? 'none', ['none','offer'], true),
-                422, 'This fixed-date membership needs a one-time payment.');
+            abort_unless($listingAccess && ($terms['billing_mode'] ?? 'manual') !== 'automatic' && (in_array($terms['promotion'] ?? 'none', ['none','offer'], true) || $dated),
+                422, 'This fixed-date membership needs a supported payment schedule.');
         }
         // Named plans have their own price and interval and do not buy the listing's prepaid pass.
         if ($plan && $listingAccess) unset($terms['duration_unit'], $terms['duration_count'], $terms['session_count']);
@@ -40,12 +43,15 @@ final class MembershipBillingQuote
             $allowed = match ($terms['package_payments'] ?? null) {
                 'both' => ['monthly','upfront'], 'monthly' => ['monthly'], 'upfront' => ['upfront'], default => [],
             };
-            $paymentOption ??= $allowed[0] ?? null;
+            if ($dated && $paymentOption && !in_array($paymentOption, $choices['available_payment_options'], true)) {
+                abort(409, 'This payment option has closed. Review the available payment options for the programme.');
+            }
+            $paymentOption ??= $choices['available_payment_options'][0] ?? $allowed[0] ?? null;
             abort_unless($paymentOption && in_array($paymentOption, $allowed, true), 422, 'Choose an available package payment option.');
-            $months = (int) ($terms['package_months'] ?? 0);
-            abort_unless($months >= 2 && $months <= 24 && in_array($terms['package_cancel'] ?? null, ['term_end','period_end'], true), 422, 'Set a valid package term and cancellation policy.');
+            $months = (int) ($terms['package_months'] ?? ($dated && $paymentOption === 'upfront' ? 1 : 0));
+            abort_unless(($months >= 2 || ($dated && $paymentOption === 'upfront')) && $months <= 24 && in_array($terms['package_cancel'] ?? null, ['term_end','period_end'], true), 422, 'Set a valid package term and cancellation policy.');
             $automatic = $paymentOption === 'monthly';
-            $interval = $automatic ? 'monthly' : 'once';
+            $interval = $automatic ? 'monthly' : ($dated ? 'term' : 'once');
             $package = ['payment_option' => $paymentOption, 'package_months' => $months, 'package_cancel' => $terms['package_cancel']];
         } else {
             abort_if($paymentOption !== null, 422, 'This membership has no package payment options.');
@@ -54,7 +60,6 @@ final class MembershipBillingQuote
         if ($package) $regular = Money::toMinor($terms[$automatic ? 'package_monthly_price' : 'package_upfront_price'] ?? 0, $currency);
         $first = $promotion === 'offer' ? self::offerMinor($regular, $currency, $terms) : $regular;
         abort_unless($regular > 0 && $first > 0 && $first <= $regular, 422, 'Set a valid membership price before starting checkout.');
-        $zone = $program->venue?->timezone_override ?: config('app.timezone');
         $today = CarbonImmutable::today($zone);
         if ($package) {
             $package['package_total'] = Money::toMajor($regular * ($automatic ? $months : 1), $currency);
@@ -62,6 +67,11 @@ final class MembershipBillingQuote
             $package['package_ends_on'] = $automatic
                 ? CarbonImmutable::now('UTC')->addMonthsNoOverflow($months)->timezone($zone)->toDateString()
                 : $today->addMonthsNoOverflow($months)->toDateString();
+            if ($dated) {
+                $package += $choices;
+                $package['package_ends_on'] = CarbonImmutable::parse($terms['term_ends_on'], $zone)->addDay()->toDateString();
+                if ($automatic) $package['installment_dates'] = $choices['monthly_available'] ? DatedMembershipPayments::installmentDates(now()->timestamp, $months, $zone) : [];
+            }
         }
         $trialPolicy = $terms['trial_policy'] ?? 'expires';
         $trialEnd = null;
@@ -111,10 +121,14 @@ final class MembershipBillingQuote
             'first_charge_on' => $startTrial && $trialPolicy === 'expires' ? null : $firstPaid->toDateString(),
             'commitment_months' => $commitment, 'commitment_ends_on' => $commitmentEnd,
             'minimum_total' => $commitment ? Money::toMajor($discounted * $first + ($commitment - $discounted) * $regular, $currency) : null,
-            'cancel_mode' => $automatic ? 'period_end' : ($terms['cancel_mode'] ?? 'immediate'), 'pause_mode' => $automatic || $fixedWithoutPauses ? 'disabled' : ($terms['pause_mode'] ?? 'disabled'),
+            'cancel_mode' => $automatic || $dated ? 'period_end' : ($terms['cancel_mode'] ?? 'immediate'), 'pause_mode' => $automatic || $fixedWithoutPauses || $dated ? 'disabled' : ($terms['pause_mode'] ?? 'disabled'),
             'duration_unit' => $terms['duration_unit'] ?? null, 'duration_count' => $terms['duration_count'] ?? null,
             'session_count' => $terms['session_count'] ?? null,
         ];
+        if ($quote['sales_closed'] ?? false) {
+            $quote['amount_due_today'] = 0;
+            $quote['first_charge_on'] = null;
+        }
         $quote['fingerprint'] = hash('sha256', json_encode(['v1', $zone, $quote], JSON_THROW_ON_ERROR));
         return $quote;
     }

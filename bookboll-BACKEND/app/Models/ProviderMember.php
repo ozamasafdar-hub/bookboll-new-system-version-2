@@ -28,7 +28,7 @@ class ProviderMember extends Model {
     public function effectiveStatus(?string $timezone = null): string {
         if ($this->status !== 'active' && !($this->access_terms && $this->status === 'paused')) return $this->status;
         $today = now($timezone ?: ($this->access_terms['timezone'] ?? ($this->program?->venue?->timezone_override ?: config('app.timezone'))))->toDateString();
-        if ($this->starts_on > $today) return 'upcoming';
+        if ($this->starts_on > $today) return $this->automatic_contract_id && $this->status === 'paused' ? 'paused' : 'upcoming';
         if ($this->ends_on && $this->ends_on < $today) return 'expired';
         if ($this->status === 'paused') return 'paused';
         $limit = $this->access_terms['session_count'] ?? null;

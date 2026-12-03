@@ -461,8 +461,8 @@ class ProgramSaveService
         if ($fixed) {
             abort_unless(!empty($settings['term_starts_on']) && !empty($settings['term_ends_on']) && $settings['term_ends_on'] >= $settings['term_starts_on'],
                 422, 'Choose a start date and a last access date on or after it.');
-            abort_unless(PrepaidMembershipAccess::type($settings, $interval) && !$automatic && in_array($promotion, ['none','offer'], true),
-                422, 'Choose a one-time prepaid membership for fixed calendar dates.');
+            abort_unless(PrepaidMembershipAccess::type($settings, $interval) && !$automatic && (in_array($promotion, ['none','offer'], true) || \App\Support\DatedMembershipPayments::applies($settings)),
+                422, 'Choose prepaid access or a finite course payment schedule for fixed calendar dates.');
         }
         if ($type === 'time_pass') {
             abort_unless($interval === 'term' && !$automatic && ($fixed || (!empty($settings['duration_count']) && !empty($settings['duration_unit']))), 422, 'Choose a prepaid access period for the time pass.');
@@ -481,11 +481,12 @@ class ProgramSaveService
             abort_unless($automatic && $interval === 'monthly', 422, 'A minimum term needs monthly instalments paid automatically.');
         }
         if ($promotion === 'package') {
-            abort_unless($automatic && $interval === 'monthly', 422, 'Choose monthly billing for a fixed-term package.');
+            $dated = \App\Support\DatedMembershipPayments::applies($settings);
+            abort_unless($dated ? (!$automatic && $interval === 'term') : ($automatic && $interval === 'monthly'), 422, 'Choose the billing period for this package.');
             abort_if(!empty($settings['commitment_months']), 422, 'Use the package cancellation policy to set the commitment.');
             $months = (int) ($settings['package_months'] ?? 0);
             $method = $settings['package_payments'] ?? null;
-            abort_unless($months >= 2 && $method && !empty($settings['package_cancel']), 422, 'Choose a package length, payment options and cancellation policy.');
+            abort_unless(($months >= 2 || ($dated && $method === 'upfront')) && $method && !empty($settings['package_cancel']), 422, 'Choose a package length, payment options and cancellation policy.');
             $currency = $data['currency'];
             $regular = Money::toMinor($data['monthly_price'], $currency);
             foreach (['monthly' => $regular, 'upfront' => $regular * $months] as $option => $standard) {
@@ -494,7 +495,7 @@ class ProgramSaveService
                 }
                 $price = (float) ($settings['package_'.$option.'_price'] ?? 0);
                 $minor = Money::toMinor($price, $currency);
-                abort_if($minor <= 0 || $minor >= $standard || Money::toMajor($minor, $currency) !== $price, 422, "Enter a discounted $option price in $currency.");
+                abort_if($minor <= 0 || (!$dated && $minor >= $standard) || Money::toMajor($minor, $currency) !== $price, 422, "Enter a valid $option price in $currency.");
                 abort_if(StripeMinimumCharge::isBelowFloor($price, $currency), 422, "The $option price is below the minimum for card payments.");
             }
         }

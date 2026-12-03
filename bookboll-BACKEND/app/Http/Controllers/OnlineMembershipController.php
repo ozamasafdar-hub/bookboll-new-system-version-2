@@ -108,15 +108,19 @@ class OnlineMembershipController extends Controller
                 }
             }
             $automatic = $member->automatic_contract_id ? AutomaticMembershipBilling::presentation($order) : [];
-            if ($access = $member->access_terms) {
+            if (($access = $member->access_terms) && !$member->automatic_contract_id) {
                 $limit = $access['session_count'] ?? null;
                 $ended = in_array($status, ['expired','exhausted','cancelled'], true);
-                $available = \App\Support\PrepaidMembershipAccess::window($member->program->listing_details ?? [], $member->program->venue?->timezone_override ?: config('app.timezone'));
+                $zone = $member->program->venue?->timezone_override ?: config('app.timezone');
+                $terms = $member->program->listing_details ?? [];
+                $available = \App\Support\DatedMembershipPayments::choices($terms, $zone) + \App\Support\PrepaidMembershipAccess::window($terms, $zone);
                 $automatic = $access + ['sessions_used'=>$limit ? $member->presentVisits() : null,
                     'sessions_remaining'=>$limit ? max(0, $limit - $member->presentVisits()) : null,
                     'can_repurchase'=>$visible && $ended && empty($available['sales_closed']) && !$activePasses->has($member->program_id.':'.$member->plan_id),
                     'can_pause'=>in_array($status, ['active','paused'], true) && ($access['pause_mode'] ?? 'disabled') === 'allowed',
                     'can_cancel'=>!$ended && $access['cancel_mode'] === 'immediate'];
+            } elseif ($access) {
+                $automatic += $access;
             }
             if ($trial && $member->ends_on) {
                 // Older no-card enrolments have their original member dates without a quote snapshot.
@@ -128,9 +132,9 @@ class OnlineMembershipController extends Controller
                     'trial_last_free_on'=>$end->subSecond()->toDateString(), 'timezone'=>$zone, 'auto_charge_authorized'=>false];
             }
             if (($order->terms['sale_quote']['payment_option'] ?? null) === 'upfront') {
-                $automatic = \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_total','package_cancel']) + [
+                $automatic = \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_total','package_cancel','first_amount']) + [
                     'package_ends_on' => \Carbon\CarbonImmutable::parse($member->ends_on)->addDay()->toDateString(), 'can_cancel' => false, 'can_pause' => false,
-                ];
+                ] + $automatic;
             }
             $rows[] = $automatic + [
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,

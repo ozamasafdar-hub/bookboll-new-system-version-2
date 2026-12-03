@@ -20,9 +20,12 @@ export const membershipFormats = {
 }
 export const prepaidFormats = ['time_pass','drop_in','pack']
 const recurringIntervals = ['weekly','monthly','yearly']
+export function isDatedCourse(terms) {
+  return terms.access_window === 'fixed' && ['camp','course'].includes(terms.type)
+}
 export function currentMembershipFormat(form) {
   const t = form.listing_details
-  if (t.promotion === 'package') return 'fixed_package'
+  if (t.promotion === 'package' && !isDatedCourse(t)) return 'fixed_package'
   if (!t.type) return ''
   if (t.type === 'ongoing' && !recurringIntervals.includes(form.billing_interval)) return 'custom'
   if (['drop_in','pack'].includes(t.type) && form.billing_interval !== 'session') return 'custom'
@@ -111,7 +114,7 @@ export function editMembership(program = {}) {
       coaches,
       commitment_months: Number(terms.commitment_months) === 0 ? null : terms.commitment_months ?? null,
       offer_cycles: terms.offer_cycles ?? (terms.promotion === 'offer' && terms.billing_mode === 'automatic' ? 1 : null),
-      ...(terms.promotion === 'package' ? {package_cancel: terms.package_cancel ?? 'period_end'} : {}),
+      ...(terms.promotion === 'package' ? {package_cancel: terms.package_cancel ?? (isDatedCourse(terms) ? 'term_end' : 'period_end')} : {}),
       // A stored trial without a policy has always been opt-in. On other
       // promotions the saved value is just a placeholder for an unused option.
       trial_policy: terms.promotion !== 'trial' || terms.trial_policy === 'auto_charge' ? 'auto_charge' : 'expires',
@@ -201,6 +204,11 @@ export function scheduleIssue(rows) {
 const whole = (value, min, max) => Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max
 const validPackagePrice = (amount, regular) =>
   /^\d+(?:\.\d{1,2})?$/.test(String(amount)) && Number(amount) >= 0.01 && Number(amount) < regular
+function validTermPrice(value, currency) {
+  const digits = Math.min(2,currencyDigits(currency))
+  return Number(value)>0 && Number(value)<=1000000 && /^\d+(?:\.\d{1,2})?$/.test(String(value))
+    && (digits!==0 || Number.isInteger(Number(value)))
+}
 export function stepIssue(step, form, currency) {
   const t = form.listing_details
   if (step === 'details') {
@@ -233,6 +241,18 @@ export function stepIssue(step, form, currency) {
     const regular = Number(form.monthly_price)
     if (!(regular > 0 && regular <= 1000000)) return 'Enter a regular price above zero and no more than 1,000,000.'
     if (t.promotion === 'package') {
+      if (isDatedCourse(t)) {
+        if (form.billing_interval !== 'term' || t.billing_mode !== 'manual') return 'Use term billing for a programme with calendar dates.'
+        if (!['upfront','monthly','both'].includes(t.package_payments)) return 'Choose how customers can pay for the term.'
+        if (!validTermPrice(form.monthly_price,currency)) return 'Enter the regular full-term price in your currency.'
+        if (t.package_payments !== 'monthly' && !validTermPrice(t.package_upfront_price,currency)) return 'Enter the upfront price for the whole term in your currency.'
+        if (t.package_payments !== 'upfront') {
+          if (!whole(t.package_months,2,24)) return 'Choose between 2 and 24 monthly instalments.'
+          if (!validTermPrice(t.package_monthly_price,currency)) return 'Enter the amount of each monthly instalment in your currency.'
+          if (!['period_end','term_end'].includes(t.package_cancel)) return 'Choose the cancellation policy for unpaid instalments.'
+        }
+        return ''
+      }
       if (t.billing_mode !== 'automatic' || form.billing_interval !== 'monthly') return 'Choose monthly billing and automatic payments to offer a fixed-term package.'
       if (!whole(t.package_months, 2, 24)) return 'Enter a package length between 2 and 24 months.'
       if (!['monthly','upfront','both'].includes(t.package_payments)) return 'Choose how customers can pay for this package.'

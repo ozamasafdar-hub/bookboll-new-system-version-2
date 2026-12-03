@@ -48,6 +48,30 @@ it('keeps fixed calendar enrolments on one agreed period and enforces their date
         ->assertJsonPath('data.member.effective_status','expired');
 });
 
+it('limits offline instalments to their signed dates even when access starts later and lasts longer', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 10:00 UTC'));
+    $this->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $terms=['type'=>'camp','access_window'=>'fixed','term_starts_on'=>'2027-03-07','term_ends_on'=>'2027-06-15','promotion'=>'package',
+        'package_payments'=>'both','package_months'=>2,'package_monthly_price'=>45,'package_upfront_price'=>80,'package_cancel'=>'period_end'];
+    $this->program->update(['billing_interval'=>'term','monthly_price'=>90,'listing_details'=>$terms]);
+    $url='/api/admin/provider-members';
+    $body=array_replace($this->data,['starts_on'=>'2027-01-01','ends_on'=>'2027-11-01','agreed_fee'=>1]);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.programs.0.available_payment_options',['monthly','upfront']);
+    $this->postJson($url,$body)->assertUnprocessable();
+    $m=$this->postJson($url,$body+['payment_option'=>'monthly'])->assertOk()->assertJsonPath('data.member.starts_on','2027-03-07')
+        ->assertJsonPath('data.member.ends_on','2027-06-15')->assertJsonPath('data.member.effective_status','upcoming')
+        ->assertJsonPath('data.member.total_due',45)->assertJsonPath('data.member.next_due_on','2027-02-28')
+        ->assertJsonPath('data.member.package_terms.installment_dates',['2027-01-31','2027-02-28'])->json('data.member');
+    $this->postJson($url,$body+['payment_option'=>'upfront'])->assertOk()->assertJsonPath('data.member.total_due',80)
+        ->assertJsonPath('data.member.charges.0.due_on','2027-01-31')->assertJsonPath('data.member.next_due_on',null);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-04-01','Asia/Qatar'));
+    $this->getJson($url.'/'.$m['id'])->assertOk()->assertJsonPath('data.member.effective_status','active')->assertJsonCount(2,'data.member.charges')
+        ->assertJsonPath('data.member.total_due',90)->assertJsonPath('data.member.next_due_on',null);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-06-01','Asia/Qatar'));
+    $this->getJson($url)->assertOk()->assertJsonPath('data.programs.0.available_payment_options',['upfront']);
+    $this->postJson($url,$body+['payment_option'=>'monthly'])->assertConflict();
+});
+
 it('enforces tenant boundaries on every manual operation and refuses another business programme',function(){
     $m=manualMember($this);$other=User::factory()->create(['status'=>'active']);$other->assignRole('provider_admin');Business::create(['owner_id'=>$other->id,'name'=>'Other','username'=>'other-manual']);$this->actingAs($other);
     $this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',0)->assertJsonCount(0,'data.programs');

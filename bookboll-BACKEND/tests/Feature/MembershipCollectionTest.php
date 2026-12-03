@@ -719,6 +719,81 @@ it('expires the Stripe Checkout session at the local midnight ending the fixed t
     finally { ApiRequestor::setHttpClient($previous); }
 });
 
+it('settles the upfront price for a dated academy once with no later renewal', function (bool $brandSite) {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-03 10:00 UTC'));
+    $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $terms=['type'=>'course','access_window'=>'fixed','term_starts_on'=>'2027-04-01','term_ends_on'=>'2027-06-30','promotion'=>'package',
+        'package_payments'=>'both','package_months'=>3,'package_monthly_price'=>50,'package_upfront_price'=>120,'package_cancel'=>'term_end'];
+    $this->program->update(['billing_interval'=>'term','monthly_price'=>150,'listing_details'=>$terms]);
+    $brand=$brandSite?['brand_owner'=>(string)$this->owner->id]:[];
+    $base='/api/marketplace/programs/'.$this->program->uuid;
+    $this->actingAs($this->buyer);
+    $q=$this->getJson($base.'/billing-quote?'.http_build_query($brand+['payment_option'=>'upfront']))->assertOk()->json('data');
+    $body=$brand+['accepted_terms'=>true,'terms_fingerprint'=>$q['fingerprint'],'request_id'=>(string)Str::uuid()];
+    $this->postJson($base.'/purchase',$body)->assertUnprocessable();
+    membershipOpen($this);
+    $this->postJson($base.'/purchase',$body+['payment_option'=>'upfront'])->assertOk();
+    $order=MembershipCollection::sole(); $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    foreach ([1,2] as $_) expect(app(MembershipCollections::class)->refresh($order))->toBe('paid');
+    $this->getJson('/api/marketplace/my-online-memberships?'.http_build_query($brand))->assertOk()->assertJsonPath('data.memberships.0.status','upcoming')
+        ->assertJsonPath('data.memberships.0.term_starts_on','2027-04-01')->assertJsonPath('data.memberships.0.term_ends_on','2027-06-30')
+        ->assertJsonPath('data.memberships.0.package_total',120)->assertJsonPath('data.memberships.0.payment_option','upfront')
+        ->assertJsonPath('data.memberships.0.billing_interval','once')->assertJsonPath('data.memberships.0.payment_action',null)->assertJsonPath('data.memberships.0.can_cancel',false);
+    $member=ProviderMember::sole(); expect($member->charges()->count())->toBe(1)->and($member->ends_on)->toBe('2027-06-30')
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toBe(1200)->and(BusinessWalletEntry::count())->toBe(3);
+    $monthly=$this->getJson($base.'/billing-quote?'.http_build_query($brand+['payment_option'=>'monthly']))->assertOk()->json('data');
+    $this->postJson($base.'/purchase',$brand+['request_id'=>(string)Str::uuid(),'payment_option'=>'monthly','accepted_terms'=>true,'terms_fingerprint'=>$monthly['fingerprint']])->assertConflict();
+})->with([false,true]);
+
+it('creates a bounded dated Stripe subscription only for the accepted instalment dates and recovers a prior creation', function (string $scenario) {
+    config(['preview.enabled'=>false,'preview.workspace'=>false,'services.stripe.secret'=>'sk_test_fixture']);
+    $clock=\Illuminate\Support\Carbon::parse('2027-01-31 11:00 UTC');
+    $this->travelTo($clock);
+    $terms=['type'=>'camp','access_window'=>'fixed','term_starts_on'=>'2027-02-15','term_ends_on'=>'2027-04-30','promotion'=>'package',
+        'package_payments'=>'monthly','package_months'=>3,'package_monthly_price'=>50,'package_cancel'=>'term_end'];
+    $this->program->update(['listing_details'=>$terms,'billing_interval'=>'term','monthly_price'=>150]);
+    $quote=\App\Support\MembershipBillingQuote::for($this->program,null,false,'monthly');
+    $order=MembershipCollection::create(['reference'=>(string)Str::uuid(),'business_id'=>$this->business->id,'program_id'=>$this->program->id,
+        'customer_id'=>$this->buyer->id,'title'=>'Camp','currency'=>'QAR','amount_minor'=>5000,'interval'=>'monthly','channel'=>'marketplace','status'=>'open',
+        'terms'=>['sale_quote'=>$quote],'billing_state'=>['package_customer'=>'cus_fixture','package_cutoff'=>$clock->copy()->addMonthsNoOverflow(3)->timestamp]]);
+    if ($scenario!=='fresh') $this->travelTo($clock->copy()->addDay());
+    $prior=ApiRequestor::httpClient();
+    $transport=Mockery::mock(ClientInterface::class);
+    $created=0; $searched=0;
+    $subscription=['object'=>'subscription','id'=>'sub_dated_fixture','metadata'=>['reference'=>$order->reference],'status'=>'incomplete'];
+    $transport->shouldReceive('request')->andReturnUsing(function($method,$url,$headers,$params) use ($scenario,$subscription,$order,&$created,&$searched) {
+        $path=parse_url($url,PHP_URL_PATH);
+        if ($method==='get' && $path==='/v1/subscriptions') {
+            $searched++;
+            expect($params['customer'])->toBe('cus_fixture');
+            $data=($scenario==='recover' && $searched===2) ? [$subscription] : [];
+            return [json_encode(['object'=>'list','data'=>$data,'has_more'=>false,'url'=>'/v1/subscriptions']),200,[]];
+        }
+        if ($method==='post' && $path==='/v1/prices') {
+            expect($params['unit_amount'])->toBe(5000)->and($params['currency'])->toBe('qar')->and($params['recurring']['interval'])->toBe('month');
+            return [json_encode(['object'=>'price','id'=>'price_fixture']),200,[]];
+        }
+        expect($method)->toBe('post')->and($path)->toBe('/v1/subscriptions')->and($scenario)->toBe('fresh')
+            ->and($params['cancel_at'])->toBe($order->billing_state['package_cutoff'])->and($params['payment_behavior'])->toBe('default_incomplete')
+            ->and($params['proration_behavior'])->toBe('none')->and($params['metadata']['terms_fingerprint'])->toBe($order->terms['sale_quote']['fingerprint'])
+            ->and($headers)->toContain('Idempotency-Key: fixed-membership:'.$order->reference);
+        ++$created;
+        return [json_encode($subscription),200,[]];
+    });
+    ApiRequestor::setHttpClient($transport);
+    try {
+        $gateway=new MembershipCheckoutGateway;
+        if ($scenario==='stale') {
+            expect(fn()=>$gateway->fixedSubscription($order))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+            expect($order->fresh()->status)->toBe('expired')->and($created)->toBe(0);
+        } else {
+            expect($gateway->fixedSubscription($order)['id'])->toBe('sub_dated_fixture')->and($created)->toBe($scenario==='fresh'?1:0);
+        }
+    } finally {
+        ApiRequestor::setHttpClient($prior);
+    }
+})->with(['fresh','stale','recover']);
+
 it('preserves the paid pass duration and settled percentage price until its last local day on either storefront', function (string $channel) {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-30 23:00:00','UTC'));
     $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
@@ -890,9 +965,14 @@ it('charges one upfront package payment, ends access after three months and prev
     expect($member->charges()->count())->toBe(1);
 })->with(['marketplace','provider_site']);
 
-it('caps monthly packages at Stripe, pays successive instalments once, and honors the chosen cancellation boundary', function (string $cancel) {
+it('caps monthly packages at Stripe, pays successive instalments once, and honors the chosen cancellation boundary', function (string $cancel, bool $dated) {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00','UTC'));
     membershipPackage($this,$cancel);
+    if ($dated) {
+        $this->program->update(['billing_interval'=>'term','monthly_price'=>300,'listing_details'=>array_merge($this->program->listing_details, [
+            'access_window'=>'fixed','type'=>'course','billing_mode'=>'manual','term_starts_on'=>'2027-02-10','term_ends_on'=>'2027-05-31',
+        ])]);
+    }
     $this->actingAs($this->buyer);
     $quote=$this->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?payment_option=monthly')->assertOk()->json('data');
     $start=now('UTC')->timestamp;
@@ -927,9 +1007,9 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     $this->travel(11)->seconds();
     // A read following the initial hosted invoice also reconciles when its webhook has been delayed.
     $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','active')
-        ->assertJsonPath('data.memberships.0.can_cancel',$cancel==='period_end')->assertJsonPath('data.memberships.0.package_ends_on','2027-04-30');
+        ->assertJsonPath('data.memberships.0.can_cancel',$cancel==='period_end')->assertJsonPath('data.memberships.0.package_ends_on',$dated ? '2027-06-01' : '2027-04-30');
     expect(Payment::count())->toBe(1);
-    $this->actingAs($this->owner)->getJson($register.'/'.$member->id)->assertOk()->assertJsonPath('data.member.effective_status','active')
+    $this->actingAs($this->owner)->getJson($register.'/'.$member->id)->assertOk()->assertJsonPath('data.member.effective_status',$dated ? 'upcoming' : 'active')
         ->assertJsonPath('data.member.charges.0.status','paid')->assertJsonPath('data.member.charges.0.online_link_open',false)
         ->assertJsonPath('data.payments.0.platform_fee',8);
     $this->actingAs($this->buyer);
@@ -960,8 +1040,16 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     $this->travelTo(\Illuminate\Support\Carbon::createFromTimestamp($end)->addMinute());
     $sub['status']='canceled';$sub['ended_at']=$end;
     app(\App\Services\AutomaticMembershipBilling::class)->refreshPackage($contract);
-    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired');
-})->with(['period_end','term_end']);
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status',$dated ? 'active' : 'expired');
+    if ($dated) {
+        expect($member->fresh()->starts_on)->toBe('2027-02-10')->and($member->fresh()->ends_on)->toBe('2027-05-31');
+        $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.billing_complete',true)
+            ->assertJsonPath('data.memberships.0.next_due_on',null)->assertJsonCount(3,'data.memberships.0.installment_dates');
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-06-01 12:00','UTC'));
+        $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired');
+        expect(Payment::count())->toBe(3);
+    }
+})->with(['period_end','term_end'])->with([false,true]);
 
 it('keeps staff-created monthly package dues and the offline fee within the agreed term', function () {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00'));

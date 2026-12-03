@@ -6,7 +6,7 @@
  * cancel. The old /pass page redirects here.
  */
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
-import { billingDate, prepaidAccess } from '../../lib/membershipBilling.js'
+import { billingDate, datedTermPricing, prepaidAccess } from '../../lib/membershipBilling.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal } from '../../customer/data.js'
@@ -56,6 +56,8 @@ async function manageOnline(m, action) {
     let message = 'Cancel this membership and end access now?'
     if (m.auto_status === 'trialing' || (m.trial && m.status === 'active')) {
       message = 'Cancel your free trial now? Access ends immediately and you will pay nothing.'
+    } else if (datedTermPricing(m) && m.payment_option==='monthly') {
+      message = 'Stop future instalments? Your access ends at the end of your paid month or on '+billingDate(m.term_ends_on)+', whichever comes first.'
     } else if (prepaidAccess(m)) {
       message = 'End this pass now? You will lose any remaining access and visits.'
     } else if (m.package_months && m.package_cancel === 'period_end') {

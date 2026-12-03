@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Models\MembershipCollection;
 use App\Models\User;
+use App\Support\DatedMembershipPayments;
 use App\Support\Money;
+use App\Support\PrepaidMembershipAccess;
 use App\Support\PaymentReleaseGate;
 use App\Support\WorkspaceStripeSandbox;
+use Illuminate\Support\Facades\DB;
 use Stripe\StripeClient;
 
 class MembershipCheckoutGateway
@@ -140,7 +143,7 @@ class MembershipCheckoutGateway
             if (empty($customer->test_clock)) $cutoff -= 300;
             // Keep the parameters repeatable across connection errors and concurrent buyer requests.
             MembershipCollection::whereKey($order->id)->whereNull('billing_state->package_customer')
-                ->update(['billing_state' => json_encode($state + ['package_customer' => $customer->id, 'package_cutoff' => $cutoff], JSON_THROW_ON_ERROR)]);
+                ->update(['billing_state' => json_encode($state + ['package_customer' => $customer->id, 'package_cutoff' => $cutoff, 'package_clock' => $customer->test_clock ?? null], JSON_THROW_ON_ERROR)]);
             $state = $order->fresh()->billing_state;
         }
         $customerId = $state['package_customer'];
@@ -150,13 +153,36 @@ class MembershipCheckoutGateway
         $metadata = ['reference' => $order->reference, 'source' => 'member_subscription', 'terms_fingerprint' => $quote['fingerprint']];
         $price = $client->prices->create(['currency' => strtolower($order->currency), 'unit_amount' => $order->amount_minor,
             'recurring' => ['interval' => 'month'], 'product_data' => ['name' => $order->title]], ['idempotency_key' => 'package-price:'.$order->reference]);
-        $subscription = $client->subscriptions->create([
+        $params = [
             'customer' => $customerId, 'items' => [['price' => $price->id, 'quantity' => 1]],
             'cancel_at' => (int) $state['package_cutoff'], 'proration_behavior' => 'none', 'payment_behavior' => 'default_incomplete',
             'payment_settings' => ['payment_method_types' => ['card'], 'save_default_payment_method' => 'on_subscription'],
             'metadata' => $metadata, 'description' => $order->title.' · '.$quote['package_months'].' monthly instalments',
-        ], ['idempotency_key' => 'fixed-membership:'.$order->reference]);
-        return $subscription->toArray();
+        ];
+        $key = ['idempotency_key' => 'fixed-membership:'.$order->reference];
+        if (!PrepaidMembershipAccess::fixed($quote)) return $client->subscriptions->create($params, $key)->toArray();
+
+        // Serialize first-invoice creation with expiry at the date boundary. A retry recovers the
+        // original Stripe subscription if the response was lost after Stripe created it.
+        $subscription = DB::transaction(function () use ($order, $client, $quote, $state, $params, $key) {
+            $locked = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($locked->stripe_subscription_id) return $this->subscription($locked->stripe_subscription_id);
+            if ($locked->status !== 'open') return null;
+            $timestamp = !empty($state['package_clock']) ? $this->testClockTime($state['package_clock']) : now()->timestamp;
+            $dates = DatedMembershipPayments::installmentDates($timestamp, $quote['package_months'], $quote['timezone']);
+            if ($dates !== $quote['installment_dates'] || end($dates) > $quote['term_ends_on']) {
+                foreach ($client->subscriptions->all(['customer' => $params['customer'], 'status' => 'all', 'limit' => 100])->autoPagingIterator() as $existing) {
+                    if (($existing->metadata['reference'] ?? '') === $order->reference) return $existing->toArray();
+                }
+                $locked->update(['status'=>'expired']);
+                return null;
+            }
+            $created = $client->subscriptions->create($params, $key);
+            $locked->update(['stripe_subscription_id'=>$created->id]);
+            return $created->toArray();
+        });
+        abort_unless($subscription, 409, 'The monthly payment dates have changed. Review the available term prices again.');
+        return $subscription;
     }
 
     public function voidInvoice(string $id): void

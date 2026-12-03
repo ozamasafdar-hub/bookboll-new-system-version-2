@@ -3,10 +3,11 @@ import { computed } from 'vue'
 import { MapPin, Dumbbell, ChevronRight } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
 import { haversineKm, formatDistance } from '../../lib/distance.js'
-import { accessDuration, programmeDates, membershipFormat, membershipPriceUnit } from '../../lib/membershipBilling.js'
+import { accessDuration, availablePackageOptions, datedTermPricing, programmeDates, membershipFormat, membershipPriceUnit } from '../../lib/membershipBilling.js'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
 const props = defineProps({ program: { type: Object, required: true } })
 const packageTerms = computed(() => props.program.promotion === 'package' ? props.program : null)
+const options = computed(() => availablePackageOptions(packageTerms.value))
 const format = computed(() => membershipFormat(props.program))
 const priceUnit = computed(() => {
   const p = props.program
@@ -32,18 +33,18 @@ const distance = computed(() => {
   <router-link :to="`/programs/${program.id}`" class="pc">
     <div class="pc-img" :style="img ? { backgroundImage: `url(${img})` } : { background: color }">
       <div v-if="!img" class="pc-img-fallback"><Dumbbell :size="34" /></div>
-      <span v-if="program.offerBadge" class="pc-trial">{{ program.promotion==='offer' && Number(program.offer_percent)>0 ? Number(program.offer_percent)+'% off' : program.offerBadge }}</span>
+      <span v-if="program.offerBadge && !datedTermPricing(program)" class="pc-trial">{{ program.promotion==='offer' && Number(program.offer_percent)>0 ? Number(program.offer_percent)+'% off' : program.offerBadge }}</span>
       <div v-if="audience" class="pc-chips"><span class="pc-aud">{{ audience }}</span></div>
       <!-- Proximity pill (only when the visitor has shared their location). -->
       <span v-if="distance" class="pc-dist"><MapPin :size="11" /> {{ distance }}</span>
     </div>
     <div class="pc-body">
-      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">{{ membershipCategoryLabel(program.category) }}<template v-if="packageTerms"> · {{ packageTerms.package_months }}-month package</template><template v-else-if="format"> · {{ format }}</template></small>
+      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">{{ membershipCategoryLabel(program.category) }}<template v-if="packageTerms && !datedTermPricing(program)"> · {{ packageTerms.package_months }}-month package</template><template v-else-if="format"> · {{ format }}</template></small>
       <small v-if="programmeDates(program)" class="pc-dates">{{programmeDates(program)}}<template v-if="program.sales_closed"> · Enrolment closed</template></small>
       <div class="pc-foot">
         <div v-if="packageTerms" class="pc-package-prices">
-          <span v-if="['monthly','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_monthly_price).toLocaleString() }} <span class="pc-per">/ month</span></span>
-          <span v-if="['upfront','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_upfront_price).toLocaleString() }} <span class="pc-per">upfront</span></span>
+          <span v-if="options.includes('monthly')" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_monthly_price).toLocaleString() }} <span class="pc-per">{{datedTermPricing(program) ? '× '+packageTerms.package_months+' monthly payments' : '/ month'}}</span></span>
+          <span v-if="options.includes('upfront')" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_upfront_price).toLocaleString() }} <span class="pc-per">upfront</span></span>
         </div>
         <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per">{{ ' ' + priceUnit }}</span></span>
         <span v-else class="pc-price">View plans</span>

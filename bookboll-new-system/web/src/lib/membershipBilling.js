@@ -18,7 +18,7 @@ const accessNames = { time_pass:'Prepaid time pass', session_pack:'Multi-visit p
 const formatNames = { ongoing:'Ongoing membership', course:'Course or academy term', pack:'Class or lesson pack', camp:'Camp or seasonal programme', drop_in:'Drop-in session', time_pass:'Prepaid time pass' }
 
 export function membershipFormat(record) {
-  if (record.promotion === 'package') return 'Fixed-term package'
+  if (record.promotion === 'package' && !datedTermPricing(record)) return 'Fixed-term package'
   return accessNames[record.access_type] || formatNames[record.type] || ''
 }
 
@@ -33,12 +33,37 @@ export function programmeDates(record) {
   return record.term_starts_on === record.term_ends_on ? billingDate(record.term_starts_on) : billingDate(record.term_starts_on) + ' – ' + billingDate(record.term_ends_on)
 }
 
+export function datedTermPricing(record) {
+  return record?.access_window === 'fixed' && (record.promotion === 'package' || ['monthly','upfront'].includes(record.payment_option))
+}
+
+export function availablePackageOptions(terms) {
+  if (!terms) return []
+  const configured = terms.package_payments === 'both' ? ['monthly','upfront'] : [terms.package_payments]
+  if (!datedTermPricing(terms)) return configured
+  return configured.filter(option => terms.available_payment_options?.includes(option))
+}
+
+export function completeTermQuote(quote, selected) {
+  if (!datedTermPricing(quote) || quote.sales_closed) return true
+  if (!programmeDates(quote) || quote.payment_option !== selected || !quote.available_payment_options?.includes(selected)
+      || !(Number(quote.first_amount) > 0) || !(Number(quote.package_total) > 0)) return false
+  if (selected === 'upfront') return true
+  const dates = quote.installment_dates
+  return Array.isArray(dates) && dates.length === Number(quote.package_months) && dates.length >= 2 &&
+    dates.every((date, i) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= quote.term_ends_on && (!i || date > dates[i-1]))
+}
+
 export function prepaidAccess(record) {
   return Object.hasOwn(accessNames, record?.access_type)
 }
 
 export function hasCurrentAccess(member, planId) {
   if (String(member.plan_id ?? '') !== String(planId ?? '')) return false
+  if (datedTermPricing(member)) {
+    if (['cancelled','expired','exhausted'].includes(member.status)) return false
+    if (['active','upcoming','paused'].includes(member.status)) return true
+  }
   if (member.billing_mode === 'automatic') return ['trialing','active','past_due','unpaid','incomplete','paused'].includes(member.auto_status)
   if (member.trial) return false
   if (member.payment_action?.kind === 'renew') return true
@@ -95,6 +120,14 @@ export function trialDisclosure(quote) {
 
 export function paymentSchedule(quote, startTrial) {
   const rows = []
+  if (datedTermPricing(quote)) {
+    rows.push({ label:'Programme dates', value:programmeDates(quote) })
+    const monthly = quote.payment_option === 'monthly'
+    const first = billingMoney(quote.first_amount, quote.currency)
+    rows.push({ label:'Payment plan', value:monthly ? quote.package_months+' monthly payments of '+first : 'One upfront payment' })
+    rows.push({ label:'Full-term total', value:billingMoney(quote.package_total, quote.currency) })
+    return rows
+  }
   if (Number(quote.package_months) > 0) {
     const months = Number(quote.package_months)
     const total = billingMoney(quote.package_total, quote.currency)

@@ -250,6 +250,38 @@ it('rejects conflicting class times and terms that cannot be billed as offered',
  $this->postJson('/api/admin/subscriptions/programs',$data+['currency'=>'USD'])->assertUnprocessable();
 });
 
+it('publishes a dated programme with independent upfront and monthly prices and closes choices as invoices cease to fit', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 10:00:00 UTC'));
+    $this->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $terms=['type'=>'course','access_window'=>'fixed','term_starts_on'=>'2027-02-01','term_ends_on'=>'2027-03-31',
+        'promotion'=>'package','package_payments'=>'both','package_months'=>3,'package_monthly_price'=>40,'package_upfront_price'=>120,'package_cancel'=>'term_end','billing_mode'=>'manual'];
+    $data=['name'=>'Academy dates','monthly_price'=>120,'location_id'=>$this->venue->id,'billing_interval'=>'term'];
+    $store='/api/admin/subscriptions/programs';
+    foreach ([['package_months'=>1],['package_payments'=>'upfront','package_upfront_price'=>0],['billing_mode'=>'automatic'],['type'=>'time_pass']] as $bad) {
+        $this->postJson($store,$data+['listing_details'=>array_replace($terms,$bad)])->assertUnprocessable();
+    }
+    $saved=$this->postJson($store,$data+['listing_details'=>$terms])->assertOk()->json('data.program');
+    $public='/api/marketplace/programs/'.$saved['uuid'];
+    foreach (['','brand_owner='.$this->owner->id] as $brand) {
+        $this->getJson($public.'?'.$brand)->assertOk()->assertJsonPath('data.program.price',40)->assertJsonPath('data.program.package_upfront_price',120)
+            ->assertJsonPath('data.program.available_payment_options',['monthly','upfront'])->assertJsonPath('data.program.monthly_available',true);
+        $this->getJson($public.'/billing-quote?payment_option=monthly&'.$brand)->assertOk()->assertJsonPath('data.first_amount',40)
+            ->assertJsonPath('data.interval','monthly')->assertJsonPath('data.automatic',true)->assertJsonPath('data.package_total',120)
+            ->assertJsonPath('data.installment_dates',['2027-01-31','2027-02-28','2027-03-31'])->assertJsonPath('data.term_ends_on','2027-03-31');
+        $this->getJson($public.'/billing-quote?payment_option=upfront&'.$brand)->assertOk()->assertJsonPath('data.first_amount',120)
+            ->assertJsonPath('data.interval','term')->assertJsonPath('data.automatic',false)->assertJsonMissingPath('data.installment_dates');
+    }
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-07','Asia/Qatar'));
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.available_payment_options',['upfront'])->assertJsonPath('data.program.price',120);
+    $this->getJson($public.'/billing-quote')->assertOk()->assertJsonPath('data.payment_option','upfront');
+    $this->getJson($public.'/billing-quote?payment_option=monthly')->assertConflict();
+    $terms['package_payments']='monthly';
+    $this->putJson($store.'/'.$saved['id'],$data+['listing_details'=>$terms])->assertOk();
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.available_payment_options',[])->assertJsonPath('data.program.sales_closed',true);
+    $this->getJson($public.'/billing-quote')->assertOk()->assertJsonPath('data.sales_closed',true);
+    $this->postJson($public.'/purchase',['request_id'=>(string)\Illuminate\Support\Str::uuid(),'accepted_terms'=>true,'payment_option'=>'monthly'])->assertConflict();
+});
+
 it('retires legacy customer enrolment subscriber operations and checkin APIs',function(){
  $this->postJson('/api/customer/programs/'.$this->program->uuid.'/enroll',[])->assertStatus(410);
  $this->postJson('/api/admin/subscriptions/dashboard',[])->assertStatus(410);

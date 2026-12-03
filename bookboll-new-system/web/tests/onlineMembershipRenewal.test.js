@@ -8,6 +8,24 @@ const server = await createServer({ server: { middlewareMode: true, hmr: false }
 after(() => server.close())
 const { default: OnlineMembershipCard } = await server.ssrLoadModule('/src/customer/components/OnlineMembershipCard.vue')
 
+test('a fully paid dated term stays active through the programme end after Stripe finishes billing', async () => {
+  const html=await card({access_type:'course_pass',access_window:'fixed',payment_option:'monthly',billing_mode:'automatic',
+    auto_status:'canceled',billing_complete:true,package_months:2,package_total:160,first_amount:80,currency:'QAR',
+    installment_dates:['2027-02-01','2027-03-01'],term_starts_on:'2027-02-10',term_ends_on:'2027-05-31',next_due_on:'2027-04-01'})
+  assert.match(html,/Active/);assert.match(html,/All instalments have been paid/);assert.match(html,/QAR 160.00/)
+  assert.match(html,/2027-03-01/);assert.match(html,/does not renew/)
+  assert.doesNotMatch(html,/Next automatic payment|Paid once|Stop future instalments|>Ended</)
+})
+
+test('an upfront camp and a flexibly cancelled academy show the access and payments of that option', async () => {
+  const term={access_type:'camp_pass',access_window:'fixed',term_starts_on:'2027-03-01',term_ends_on:'2027-05-31',package_months:2,currency:'QAR'}
+  const upfront=await card({...term,payment_option:'upfront',first_amount:140,package_total:140})
+  assert.match(upfront,/Paid upfront/);assert.match(upfront,/QAR 140.00/);assert.doesNotMatch(upfront,/Stop future instalments|Agreed payment dates|monthly payments/)
+  const stopped=await card({...term,payment_option:'monthly',billing_mode:'automatic',auto_status:'active',package_cancel:'period_end',
+    cancel_scheduled_for:'2027-03-31',next_due_on:'2027-04-01',installment_dates:['2027-03-01','2027-04-01'],first_amount:80,package_total:160})
+  assert.match(stopped,/Cancellation scheduled/);assert.match(stopped,/Cancellation takes effect on/);assert.doesNotMatch(stopped,/Next automatic payment|Stop future instalments/)
+})
+
 async function card(overrides) {
   const membership = { id: 8, title: 'Tennis academy', program: 'tennis', status: 'active', ...overrides }
   const app = createSSRApp(OnlineMembershipCard, { membership })

@@ -24,6 +24,64 @@ test('manual package dates use calendar months and include the final paid day',(
   assert.equal(packageEndsOn('2028-01-31',1),'2028-02-28')
   assert.equal(packageEndsOn('',6),'')
 })
+test('dated camps and courses keep their format, whole-term prices, dates and finite instalments through edit and duplication',()=>{
+  for (const type of ['course','camp']) {
+    for (const id of [undefined,31]) {
+      const stored={id,name:'February cohort',monthly_price:'300.00',billing_interval:'term',listing_details:{
+        type,access_window:'fixed',term_starts_on:'2027-02-01',term_ends_on:'2027-04-15',billing_mode:'manual',
+        promotion:'package',package_payments:'both',package_months:3,package_monthly_price:'90.00',package_upfront_price:'275.00',
+        dated_sessions:[{date:'2027-02-05',start_time:'09:00',end_time:'10:00'}]}}
+      const form=editMembership(stored)
+      assert.equal(currentMembershipFormat(form),type)
+      assert.equal(form.listing_details.package_cancel,'term_end')
+      const payload=membershipPayload(form,'QAR',false)
+      assert.equal(stepIssue('pricing',payload,'QAR'),'')
+      assert.equal(payload.monthly_price,300)
+      assert.equal(payload.listing_details.billing_mode,'manual')
+      assert.equal(payload.billing_interval,'term')
+      assert.deepEqual(payload.listing_details.dated_sessions,stored.listing_details.dated_sessions)
+      form.listing_details.package_cancel='period_end'
+      for (const key of ['monthly','upfront','both']) {
+        form.listing_details.package_payments=key
+        const saved=membershipPayload(form,'QAR',false)
+        assert.equal(saved.listing_details.package_upfront_price,key==='monthly'?null:'275.00')
+        assert.equal(saved.listing_details.package_monthly_price,key==='upfront'?null:'90.00')
+        assert.equal(saved.listing_details.package_cancel,key==='upfront'?'term_end':'period_end')
+        assert.equal(currentMembershipFormat(editMembership(saved)),type)
+        assert.equal(stepIssue('pricing',saved,'QAR'),'')
+      }
+      form.listing_details.promotion='none'
+      const oneTime=membershipPayload(form,'QAR',false)
+      assert.equal(stepIssue('pricing',oneTime,'QAR'),'')
+      assert.equal(oneTime.monthly_price,300)
+      assert.ok(!Object.hasOwn(oneTime.listing_details,'package_months'))
+    }
+  }
+})
+test('dated instalments allow equal prices and presale and validate each payable option only on completion',()=>{
+  const form=editMembership({monthly_price:300,billing_interval:'term',listing_details:{
+    type:'camp',access_window:'fixed',term_starts_on:'2027-03-01',term_ends_on:'2027-03-15',
+    billing_mode:'manual',promotion:'package',package_payments:'both',package_months:3,
+    package_monthly_price:100,package_upfront_price:300,package_cancel:'term_end'}})
+  const issue=(currency='QAR')=>stepIssue('pricing',membershipPayload(form,currency,false),currency)
+  assert.equal(issue(),'')
+  form.listing_details.package_months=1
+  assert.match(issue(),/2 and 24/)
+  form.listing_details.package_months=''
+  const draft=membershipPayload(form,'',true)
+  assert.equal(draft.listing_details.package_months,'')
+  assert.equal(currentMembershipFormat(editMembership(draft)),'camp')
+  form.listing_details.package_months=3
+  form.listing_details.package_monthly_price=0
+  assert.match(issue(),/each monthly instalment/)
+  form.listing_details.package_monthly_price=99.5
+  assert.match(issue('JPY'),/each monthly instalment/)
+  form.listing_details.package_monthly_price=120
+  form.listing_details.package_upfront_price=250.001
+  assert.match(issue(),/upfront price/)
+  form.listing_details.package_payments='monthly'
+  assert.equal(issue(),'')
+})
 test('source currency comes from the chosen venue or its country and never defaults to a previous venue', () => {
   const countries=[{id:1,currency_code:'QAR'},{id:2,currency_code:'AUD'}],cities=[{id:8,country_id:2,currency_override:'NZD'}]
   assert.equal(venueCurrency({currency_override:'JPY',country_id:1},countries,cities),'JPY')

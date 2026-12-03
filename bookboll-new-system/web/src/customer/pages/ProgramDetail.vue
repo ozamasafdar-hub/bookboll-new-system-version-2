@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
-import { accessDuration, billingDate, programmeDates, hasCurrentAccess, membershipFormat, prepaidAccess } from '../../lib/membershipBilling.js'
+import { accessDuration, billingDate, programmeDates, datedTermPricing, hasCurrentAccess, membershipFormat, prepaidAccess } from '../../lib/membershipBilling.js'
 import MembershipCheckoutPanel from '../components/MembershipCheckoutPanel.vue'
 import MembershipCoachProfiles from '../../../../shared/MembershipCoachProfiles.vue'
 import { coachProfiles } from '../../../../shared/membershipCoaches.mjs'
@@ -22,7 +22,12 @@ const formatLabel = computed(() => {
 const coaches = computed(() => coachProfiles(program.value))
 const planId=ref(null)
 const plan=computed(()=>data.value?.plans?.find(p=>p.id===planId.value))
-const packageTerms = computed(() => !plan.value && details.value.promotion === 'package' ? details.value : null)
+const packageTerms = computed(() => {
+  if (plan.value || details.value.promotion !== 'package') return null
+  return datedTermPricing(details.value)
+    ? { ...details.value, available_payment_options:program.value.available_payment_options, monthly_sales_close_at:program.value.monthly_sales_close_at, timezone:program.value.venue_timezone }
+    : details.value
+})
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const classSchedule = computed(() => [...(details.value.schedule || [])].sort((a, b) =>
   a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)))
@@ -66,7 +71,7 @@ async function load() {
     const result = await loadProgram(route.params.id)
     if (version !== listingRead) return
     data.value = result
-    planId.value = result?.plans?.find(p => String(p.id) === route.query.plan)?.id ??
+    planId.value = result?.program?.listing_details?.access_window === 'fixed' ? null : result?.plans?.find(p => String(p.id) === route.query.plan)?.id ??
       (Number(result?.program?.monthly_price) > 0 ? null : result?.plans?.[0]?.id ?? null)
     if (result?.program) trackStorefrontEvent('ViewContent', { kind:'membership' })
   } catch {
@@ -110,13 +115,13 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
         <section>
           <h2>Membership at a glance</h2>
           <dl class="academy-facts">
-            <div><dt>Format</dt><dd>{{ packageTerms ? 'Fixed-term package' : formatLabel }}</dd></div>
+            <div><dt>Format</dt><dd>{{ formatLabel }}</dd></div>
             <div v-if="audience"><dt>Who can join</dt><dd>{{ audience }}</dd></div>
             <div v-if="!plan && !termDates && details.duration_unit"><dt>Access duration</dt><dd>{{ accessDuration(details.duration_count, details.duration_unit) }}</dd></div>
             <div v-if="!plan && details.session_count"><dt>Included sessions</dt><dd>{{ details.session_count }}</dd></div>
             <div v-if="details.age_group"><dt>Age group</dt><dd>{{ details.age_group }}</dd></div>
             <div v-if="details.level"><dt>Level</dt><dd>{{ details.level }}</dd></div>
-            <div v-if="packageTerms"><dt>Package length</dt><dd>{{ packageTerms.package_months }} months</dd></div>
+            <div v-if="packageTerms && !datedTermPricing(packageTerms)"><dt>Package length</dt><dd>{{ packageTerms.package_months }} months</dd></div>
           </dl>
         </section>
         <section v-if="coaches.length">
@@ -128,7 +133,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
       </article>
       <aside>
         <h2>{{ currentMembership ? 'Your membership' : 'Choose your membership' }}</h2>
-        <label v-if="data.plans?.length">Choose a plan
+        <label v-if="data.plans?.length && details.access_window!=='fixed'">Choose a plan
           <select v-model="planId"><option v-if="Number(program.monthly_price)>0" :value="null">Standard</option><option v-for="p in data.plans" :key="p.id" :value="p.id">{{p.name}}</option></select>
         </label>
         <p v-if="checkingMemberships" role="status">Checking your membership…</p>
@@ -136,6 +141,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
         <template v-else-if="currentMembership">
           <p v-if="currentMembership.payment_action?.kind === 'renew'">Your next instalment is due. Review the amount and pay in My memberships.</p>
           <p v-else-if="currentMembership.payment_action?.kind === 'resolve_invoice'">Your payment needs attention. Open My memberships to review the outstanding invoice.</p>
+          <p v-else-if="datedTermPricing(currentMembership)">You are enrolled for {{programmeDates(currentMembership)}}. View your payment plan and access in My memberships.</p>
           <p v-else-if="prepaidAccess(currentMembership)">You already have this pass.<template v-if="currentMembership.sessions_remaining != null"> You have {{currentMembership.sessions_remaining}} {{Number(currentMembership.sessions_remaining)===1?'visit':'visits'}} remaining.</template> View your access in My memberships.</p>
           <p v-else>Your plan is {{ currentMembership.auto_status === 'trialing' ? 'in its free trial' : currentMembership.status }}. You can check payment dates and manage access in My memberships.</p>
           <router-link class="academy-call" to="/my-memberships">{{ currentMembership.payment_action?.kind === 'renew' ? 'View renewal payment' : 'Manage membership' }}</router-link>

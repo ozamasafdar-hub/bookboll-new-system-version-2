@@ -5,6 +5,7 @@ use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
 use App\Support\MembershipBillingQuote;
 use App\Support\PrepaidMembershipAccess;
+use App\Support\DatedMembershipPayments;
 use App\Support\Money;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +76,11 @@ class ProviderMemberController extends Controller {
     }
     private function programTerms(ClassProgram $program): array {
         $terms = $program->listing_details ?? [];
-        if (($terms['promotion'] ?? '') === 'package') return \Illuminate\Support\Arr::only($terms, ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']);
+        if (($terms['promotion'] ?? '') === 'package') {
+            $zone = $program->venue?->timezone_override ?: config('app.timezone');
+            return DatedMembershipPayments::choices($terms, $zone) + PrepaidMembershipAccess::window($terms, $zone) +
+                \Illuminate\Support\Arr::only($terms, ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']);
+        }
         $type = PrepaidMembershipAccess::type($terms, $program->billing_interval);
         if (!$type) return [];
         $regular = Money::toMinor($program->monthly_price, $program->currency);
@@ -111,14 +116,21 @@ class ProviderMemberController extends Controller {
         }
         if (!$r->route('id') && empty($d['plan_id']) && ($program->listing_details['promotion'] ?? null) === 'package') {
             $option = $r->validate(['payment_option'=>'nullable|in:monthly,upfront'])['payment_option'] ?? null;
-            abort_if($program->listing_details['package_payments'] === 'both' && !$option, 422, 'Choose how this member will pay for the package.');
             $quote = \App\Support\MembershipBillingQuote::for($program, null, false, $option);
-            $end = \Carbon\CarbonImmutable::parse($d['starts_on'])->addMonthsNoOverflow($quote['package_months']);
-            $d['package_terms'] = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_cancel','package_total']) + ['package_ends_on'=>$end->toDateString()];
+            abort_if($quote['sales_closed'] ?? false, 422, 'Enrolment for this payment schedule has ended.');
+            abort_if($program->listing_details['package_payments'] === 'both' && !$option && count($quote['available_payment_options'] ?? ['upfront','monthly']) > 1, 422, 'Choose how this member will pay for the package.');
+            if (PrepaidMembershipAccess::fixed($quote)) {
+                $d['starts_on'] = $quote['term_starts_on'];
+                $d['access_terms'] = PrepaidMembershipAccess::snapshot($quote);
+                $end = \Carbon\CarbonImmutable::parse($quote['term_ends_on'], $quote['timezone'])->addDay();
+            } else {
+                $end = \Carbon\CarbonImmutable::parse($d['starts_on'])->addMonthsNoOverflow($quote['package_months']);
+            }
+            $d['package_terms'] = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_cancel','package_total','installment_dates','first_charge_on','first_amount']) + ['package_ends_on'=>$end->toDateString()];
             $d['ends_on'] = $end->subDay()->toDateString();
             $d['agreed_fee'] = $quote['first_amount'];
             $d['currency'] = $quote['currency'];
-            $d['billing_interval'] = $quote['interval'];
+            $d['billing_interval'] = $quote['payment_option'] === 'upfront' ? 'once' : $quote['interval'];
         } elseif (!$r->route('id') && empty($d['plan_id']) && PrepaidMembershipAccess::type($program->listing_details ?? [], $program->billing_interval)) {
             $quote = MembershipBillingQuote::for($program, null, false);
             $d['access_terms'] = PrepaidMembershipAccess::snapshot($quote);
@@ -164,7 +176,7 @@ class ProviderMemberController extends Controller {
             if ($d['status'] !== 'cancelled') {
                 abort_if($m->trialEnrollment()->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
             }
-            if ($m->access_terms) {
+            if ($m->access_terms && !$m->package_terms) {
                 $status = $m->effectiveStatus();
                 $allowed = match ($d['status']) {
                     'cancelled' => in_array($status, ['active','paused','upcoming'], true) && $m->access_terms['cancel_mode'] === 'immediate',
@@ -177,7 +189,10 @@ class ProviderMemberController extends Controller {
                 abort_unless($d['status'] === 'cancelled' && $m->status === 'active', 422, 'A fixed-term package cannot be paused or restarted.');
                 if ($terms['payment_option'] === 'monthly' && $terms['package_cancel'] === 'period_end') {
                     $currentEnd = $m->charges()->where('period_start','<=',$ledger->today($m))->max('period_end');
-                    if ($currentEnd) $m->ends_on = min($m->ends_on, $currentEnd);
+                    if ($currentEnd) {
+                        $m->ends_on = min($m->ends_on, $currentEnd);
+                        if ($m->ends_on < $m->starts_on) $m->status = 'cancelled';
+                    }
                     else $m->status = 'cancelled';
                     $m->save();
                 }

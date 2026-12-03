@@ -3,7 +3,8 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { billingDate, billingMoney, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
+import { availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
+import TermPaymentDates from './TermPaymentDates.vue'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
 const props = defineProps({
@@ -16,17 +17,23 @@ const router = useRouter()
 const mode = ref('paid'), quote = ref(null), checked = ref(false), quoting = ref(false)
 const busy = ref(false), error = ref(''), quoteError = ref('')
 const paymentOption = ref(null)
+const updatedOptions = ref(null)
+const dated = computed(() => datedTermPricing(props.packageTerms))
+watch(() => props.packageTerms, () => { updatedOptions.value = null })
 const options = computed(() => {
   const terms = props.packageTerms
   if (!terms) return []
   const choices = []
-  if (['monthly','both'].includes(terms.package_payments)) choices.push({ key:'monthly', label:'Monthly instalments', price:billingMoney(terms.package_monthly_price, props.currency) + ' / month' })
-  if (['upfront','both'].includes(terms.package_payments)) choices.push({ key:'upfront', label:'Pay in full', price:billingMoney(terms.package_upfront_price, props.currency) + ' once' })
+  const available = updatedOptions.value ?? availablePackageOptions(terms)
+  if (available.includes('monthly')) choices.push({ key:'monthly', label:'Monthly instalments', price:dated.value
+    ? terms.package_months+' payments of '+billingMoney(terms.package_monthly_price, props.currency)
+    : billingMoney(terms.package_monthly_price, props.currency) + ' / month' })
+  if (available.includes('upfront')) choices.push({ key:'upfront', label:'Pay in full', price:billingMoney(terms.package_upfront_price, props.currency) + ' once' })
   return choices
 })
 watch([() => props.programId, options], () => { paymentOption.value = options.value.length === 1 ? options.value[0].key : null }, { immediate: true })
-const packageQuote = computed(() => Number(quote.value?.package_months) > 0)
-const packageMonthly = computed(() => packageQuote.value && quote.value.payment_option === 'monthly')
+const packageQuote = computed(() => dated.value || Number(quote.value?.package_months) > 0)
+const packageMonthly = computed(() => packageQuote.value && quote.value?.payment_option === 'monthly')
 const startTrial = computed(() => mode.value === 'trial' && props.hasTrial)
 const prepaid = computed(() => !startTrial.value && prepaidAccess(quote.value))
 const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
@@ -50,7 +57,19 @@ async function refreshQuote() {
   try {
     const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value, paymentOption.value)
     if (version !== sequence) return
+    if (!result.success && result.status === 409 && dated.value && paymentOption.value) {
+      const current = await loadMembershipBillingQuote(props.programId, props.planId, false)
+      if (version !== sequence) return
+      const available = current.data?.available_payment_options
+      if (current.success && Array.isArray(available) && !available.includes(paymentOption.value)) {
+        updatedOptions.value = available
+        return
+      }
+    }
     if (!result.success || !result.data?.fingerprint) throw Error(result.message || 'Could not load the membership terms.')
+    if (dated.value && (!datedTermPricing(result.data) || !completeTermQuote(result.data, paymentOption.value))) {
+      throw Error('The payment dates and price for this term are unavailable. Please refresh before paying.')
+    }
     if (startTrial.value && !trialDisclosure(result.data)) throw Error('The trial deadline and payment terms are unavailable. Please try again.')
     quote.value = result.data
   } catch (e) {
@@ -103,7 +122,10 @@ async function submit() {
       <label><input type="radio" value="trial" v-model="mode"> Free trial</label>
       <label><input type="radio" value="paid" v-model="mode"> Start paid access today</label>
     </fieldset>
-    <p v-if="packageTerms && standardMonthlyPrice" class="package-standard">{{ packageTerms.package_months }}-month package · Standard rate {{ billingMoney(standardMonthlyPrice, currency) }} / month</p>
+    <p v-if="packageTerms && standardMonthlyPrice" class="package-standard"><template v-if="dated">Regular full-term price {{ billingMoney(standardMonthlyPrice, currency) }}</template><template v-else>{{ packageTerms.package_months }}-month package · Standard rate {{ billingMoney(standardMonthlyPrice, currency) }} / month</template></p>
+    <p v-if="dated && !options.length" role="status">Enrolment has closed for this programme.</p>
+    <p v-else-if="dated && packageTerms.package_payments==='both' && !options.some(o => o.key==='monthly')">Only upfront payment is available. There is no longer time for all monthly instalments before the term ends.</p>
+    <p v-else-if="dated && packageTerms.monthly_sales_close_at && packageTerms.timezone && options.some(o => o.key==='monthly')">Monthly enrolment closes {{billingTime(packageTerms.monthly_sales_close_at, packageTerms.timezone)}}.</p>
     <fieldset v-if="options.length > 1" class="package-options" :disabled="busy">
       <legend>How would you like to pay?</legend>
       <label v-for="option in options" :key="option.key" :class="{ chosen: paymentOption === option.key }">
@@ -125,7 +147,13 @@ async function submit() {
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>
-      <p v-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
+      <template v-if="dated">
+        <TermPaymentDates :terms="quote"/>
+        <p v-if="packageMonthly">Pay the first instalment today in Stripe. Your saved card pays the remaining instalments on the dates shown. Payments stop after the final instalment.</p>
+        <p v-else>Pay once today for access through {{billingDate(quote.term_ends_on)}}.</p>
+        <p>Access begins on the programme start date or when your first payment is confirmed, whichever is later. Joining late keeps the same end date. This term does not renew.</p>
+      </template>
+      <p v-else-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
       <p v-else-if="prepaid && quote.access_window==='fixed'">Pay once for access during the programme dates shown above. Joining after the first day gives access for the rest of the term.</p>
       <p v-else-if="prepaid">Pay once. Access starts when your payment is confirmed and does not renew.</p>
       <p v-else-if="!startTrial && automatic">Your saved card is charged automatically until cancellation takes effect.</p>
@@ -135,7 +163,10 @@ async function submit() {
       </details>
       <details v-if="!expires" class="checkout-policies" open>
         <summary>{{ cardTrial ? 'Once paid access starts' : 'Cancellation and pauses' }}</summary>
-        <p v-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
+        <p v-if="dated && !packageMonthly">Your upfront payment covers access through {{billingDate(quote.term_ends_on)}}. Refund requests are handled separately by Bookboll.</p>
+        <p v-else-if="dated && quote.package_cancel==='term_end'">You commit to all {{quote.package_months}} payments. Ending attendance early does not cancel the agreed instalments.</p>
+        <p v-else-if="dated">You can cancel future instalments in My memberships. Access ends at the end of your paid month or on {{billingDate(quote.term_ends_on)}}, whichever comes first.</p>
+        <p v-else-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
         <p v-else-if="packageMonthly && quote.package_cancel === 'term_end'">You commit to all {{ quote.package_months }} instalments. Payments stop at the end of the package.</p>
         <p v-else-if="packageMonthly">You can cancel in My memberships before the next instalment. Access ends after the month you have paid for.</p>
         <p v-else-if="prepaid && quote.cancel_mode === 'period_end'">Your payment covers the full access shown above. There are no future payments to cancel.</p>
@@ -149,6 +180,8 @@ async function submit() {
       <label v-if="isCustomer" class="accept-terms">
         <input v-model="checked" type="checkbox" :disabled="busy">
         <span v-if="trialTerms">{{ trialTerms.consent }}</span>
+        <span v-else-if="dated && packageMonthly">I agree to the programme dates and cancellation policy, and authorise {{quote.package_months}} charges totalling {{billingMoney(quote.package_total, quote.currency)}} on the payment dates shown.</span>
+        <span v-else-if="dated">I agree to pay {{due}} once for the programme dates and cancellation terms shown.</span>
         <span v-else-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
         <span v-else-if="packageQuote">I agree to the package terms and the one-time price shown above.</span>
         <span v-else-if="prepaid && quote.access_window==='fixed'">I agree to pay {{due}} once for the programme dates, class schedule and cancellation terms shown here.</span>
@@ -158,7 +191,7 @@ async function submit() {
       </label>
       <button v-if="!isCustomer" type="button" class="pay-action" @click="ensureSignedIn">Sign in to continue</button>
       <button v-else type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
-        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : packageQuote ? 'Pay for package' : prepaid ? 'Pay '+due+' once' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
+        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : dated ? 'Pay '+due+' upfront' : packageQuote ? 'Pay for package' : prepaid ? 'Pay '+due+' once' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
       </button>
       <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     </template>
