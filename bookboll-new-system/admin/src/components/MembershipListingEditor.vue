@@ -47,7 +47,8 @@ const includeSchedule = ref(terms.value.schedule.length > 0)
 const initialChoices = [limitedVisits.value, hasCommitment.value, includeSchedule.value].join()
 const trialMaximum = computed(() => ({days:90,weeks:12,months:3})[trialUnit.value])
 const newActivity = ref(null), activityAdded = ref('')
-const sportOptions = computed(() => [...new Set([...SPORTS, ...subcategoriesFor('sports'), ...MEMBERSHIP_CATEGORIES.flatMap(c=>c.subcategories), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name), props.program.sport_category, activityAdded.value].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(name=>({value:name,label:name})))
+const catalogActivities = computed(() => [...SPORTS, ...subcategoriesFor('sports'), ...MEMBERSHIP_CATEGORIES.flatMap(c=>c.subcategories), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name)])
+const sportOptions = computed(() => [...new Set([...catalogActivities.value,props.program.sport_category,activityAdded.value].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(name=>({value:name,label:name})))
 const venueOptions = computed(() => props.venues.map(v=>({value:String(v.id), label:v.name})))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
 const intervalLabel = computed(() => planIntervals[form.value.billing_interval]?.toLowerCase() || form.value.billing_interval)
@@ -139,8 +140,8 @@ async function save(draft) {
   if (!form.value.name.trim()) {go(0);error.value='Enter a membership name to save this listing.';return}
   busy.value=true;error.value=''
   try {
-    if(activityAdded.value && activityAdded.value === body.sport_category) {
-      await addPendingType({domain:'program',category:body.category,name:activityAdded.value})
+    if(!draft && (activityAdded.value===body.sport_category || props.program.is_draft) && !catalogActivities.value.some(name=>name.toLowerCase()===body.sport_category.toLowerCase())) {
+      await addPendingType({domain:'program',category:body.category,name:body.sport_category})
     }
     const result=form.value.id ? await updateProgram(form.value.id,body) : await createProgram(body)
     if (!result.success) throw Error(firstError(result))
