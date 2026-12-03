@@ -1,56 +1,11 @@
-/*
- * Exercise the grid's painting logic — the part the render check cannot reach,
- * because painting is a pointer gesture.
- *
- * Pulls the pure functions out of PricingGrid.vue by name and runs them against
- * listing 16's real schedule, so a change to how squares become groups is
- * checked against the cases that have actually gone wrong on the live site: a
- * window the grid cannot draw being destroyed by an unrelated paint, adjacent
- * squares failing to merge, a lone paint re-pricing the hours around it.
- */
-import fs from 'fs'
+/* Exercise the actual pricing component against listing 16's hours. Rebuilding
+ * pricing groups from painted slots must preserve existing group windows. */
+import { setupPricingGrid } from '../tests/helpers/componentSetup.mjs'
 
-const src = fs.readFileSync('src/components/PricingGrid.vue', 'utf8')
-function grab(name) {
-  const i = src.indexOf('function ' + name + '(')
-  if (i < 0) throw new Error('missing function ' + name)
-  let d = 0, k = src.indexOf('{', i)
-  for (;; k++) {
-    if (src[k] === '{') d++
-    else if (src[k] === '}' && --d === 0) break
-  }
-  return src.slice(i, k + 1)
-}
-const names = ['listingDay', 'venueDay', 'openPeriods', 'inPeriods', 'slotsForDay', 'slotInOpen', 'groupDays', 'groupEndMin',
-  'groupCoversSlot', 'windowGroupFor', 'resolvedCell', 'squaresOf', 'rectanglesOf', 'rebuild', 'numberParts',
-  'applyPaint', 'paintWithPrice', 'rejectPrice', 'typedPrice', 'paintCell', 'fillDay']
-
-const slots = await import('../src/lib/slots.js')
-const harness = `
-const { toMinutes, toTimeStr, endMinutes, periodsOf, effectivePeriods, periodSlotStarts } = slots
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-const DAY_INDEX = { sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tuesday: 2, wed: 3, wednesday: 3, thu: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 }
-const minutesOf = toMinutes, endMin = endMinutes
-const hm = (m) => (m >= 24 * 60 ? '00:00' : toTimeStr(m))
-const props = { groups: [], basePrice: 100, slotDuration: 120, pattern: 'B', hours: [], venueHours: [] }
-const slotMins = { get value() { return props.slotDuration } }
-const daySlots = { get value() { const m = {}; for (const d of DAY_ORDER) m[d] = new Set(slotsForDay(d)); return m } }
-const activeGroupId = { value: null }, directPriceInput = { value: null }
-const priceInputError = { value: false }, priceErrorMsg = { value: '' }
-const PART = / · \\d+$/
-const baseName = (n) => String(n || 'Group').replace(PART, '')
-const isGridGroup = (g) => /^Grid\\s/.test(baseName(g.name))
-const touchesAny = (g, keys) => keys.some(key => { const [d, slot] = key.split('|'); return groupCoversSlot(g, Number(d), slot) })
-const toast = { error: (m) => { toasts.push(m) } }, toasts = []
-const priceInputEl = { value: { scrollIntoView: () => { scrolled++ }, focus: () => {} } }
+const { state: g, props, errors, stop } = setupPricingGrid({ slotDuration: 120 })
+const { activeGroupId, directPriceInput } = g
 let scrolled = 0
-function markDirty() {}
-function emit(ev, v) { if (ev === 'update:groups') props.groups = v }
-${names.map(grab).join('\n')}
-return { props, activeGroupId, directPriceInput, paintCell, fillDay, resolvedCell, groupDays, slotsForDay, toasts, scrolled: () => scrolled }
-`
-const g = new Function('slots', harness)(slots)
-const { props, activeGroupId, directPriceInput } = g
+g.priceInputEl.value = { scrollIntoView: () => { scrolled++ }, focus() {} }
 
 const day = (d, ps) => ({ day_of_week: d, is_open: true, periods: ps.map(([o, c]) => ({ open_time: o, close_time: c })) })
 props.hours = [
@@ -86,10 +41,10 @@ directPriceInput.value = 50
 const before = show().join('|')
 g.paintCell(6, '07:00', 'paint')
 check(show().join('|') === before, 'a price below base is refused and changes nothing')
-check(g.toasts.at(-1)?.includes('lower than the base price') && g.scrolled() > 0, '…and says so in a toast, scrolling the price box into view')
+check(errors.at(-1)?.includes('lower than the base price') && scrolled > 0, '…and says so in a toast, scrolling the price box into view')
 directPriceInput.value = null
 g.paintCell(6, '07:00', 'paint')
-check(g.toasts.at(-1) === 'Enter a price first, then click or drag the slots to apply it.' && g.scrolled() > 1, 'clicking with no price typed toasts and scrolls to the price box')
+check(errors.at(-1) === 'Enter a price first, then click or drag the slots to apply it.' && scrolled > 1, 'clicking with no price typed toasts and scrolls to the price box')
 
 console.log('\nGroups tab: select a group, click, drag')
 props.pattern = 'A'
@@ -107,4 +62,5 @@ g.paintCell(1, '15:00', 'erase')
 check(g.resolvedCell(1, '15:00').price === 100, 'clicking a square the group owns clears it back to base')
 
 console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nAll paint checks passed')
-process.exit(failures ? 1 : 0)
+stop()
+process.exitCode = failures ? 1 : 0

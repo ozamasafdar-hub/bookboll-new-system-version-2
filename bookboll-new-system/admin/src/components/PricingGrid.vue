@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import { fmt12, toMinutes, toTimeStr, endMinutes, periodsOf, effectivePeriods, periodSlotStarts } from '../lib/slots'
+import { groupDays } from '../lib/pricingSetup.js'
 import { markDirty } from '../lib/unsavedGuard.js'
 import { useToast } from '../lib/toast.js'
 
@@ -19,14 +20,6 @@ const DAY_NAME = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6
 const DAY_SHORT = { 0: 'SUN', 1: 'MON', 2: 'TUE', 3: 'WED', 4: 'THU', 5: 'FRI', 6: 'SAT' }
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
 
-/* `pricing_groups.days` comes back in two shapes depending on which editor last
-   wrote the listing: this grid posts numeric indices ("1,2,3", Sunday = 0), the
-   API validates lowercase day NAMES ("monday"). Read both. */
-const DAY_INDEX = {
-  sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2,
-  wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4,
-  fri: 5, friday: 5, sat: 6, saturday: 6,
-}
 const ALL_TIMES = Array.from({ length: 24 * 2 }, (_, i) => toTimeStr(i * 30))
 
 const props = defineProps({
@@ -217,16 +210,6 @@ function explainClosed(c) {
 }
 
 // ── Pricing group days ───────────────────────────────────────────────────────
-function groupDays(g) {
-  const raw = Array.isArray(g?.days) ? g.days : String(g?.days ?? '').split(',')
-  return [...new Set(
-    raw
-      .map(d => String(d).trim().toLowerCase())
-      .filter(Boolean)
-      .map(d => (/^[0-6]$/.test(d) ? Number(d) : DAY_INDEX[d]))
-      .filter(d => Number.isInteger(d)),
-  )].sort((a, b) => a - b)
-}
 function groupHasDay(g, d) { return groupDays(g).includes(d) }
 function toggleGroupDay(g, d) {
   const set = new Set(groupDays(g))
@@ -469,7 +452,7 @@ function rejectPrice(message) {
 /** The typed price, or null with the error shown if it cannot be used. */
 function typedPrice() {
   const v = directPriceInput.value
-  if (v === null || v === '' || isNaN(Number(v))) return rejectPrice('Enter a price first, then click or drag the slots to apply it.')
+  if (v == null || v === '' || !Number.isFinite(Number(v))) return rejectPrice('Enter a price first, then click or drag the slots to apply it.')
   const price = Number(v)
   if (price < Number(props.basePrice)) return rejectPrice(`Price cannot be lower than the base price (${props.basePrice}). Change the base price first.`)
   priceInputError.value = false
@@ -510,7 +493,9 @@ function fillDay(day) {
 // ── Drag to paint ────────────────────────────────────────────────────────────
 const painting = ref(false)
 const paintMode = ref('paint')
+let mousePressHandled = false
 function beginPaint(day, slot) {
+  if (!slotInOpen(day, slot)) return
   const owner = resolvedCell(day, slot).group
   if (props.pattern === 'B') {
     // Repainting a square with the price it already shows clears it, which is
@@ -527,17 +512,25 @@ function beginPaint(day, slot) {
 }
 function endPaint() { painting.value = false }
 function onPointerDown(event, c) {
-  if (event.pointerType !== 'mouse') return
+  mousePressHandled = event.pointerType === 'mouse' && event.button === 0
+  if (!mousePressHandled) return
   event.preventDefault()
   beginPaint(c.day, c.slot)
 }
 function onPointerEnter(event, c) {
-  if (painting.value && event.pointerType === 'mouse') paintCell(c.day, c.slot, paintMode.value)
+  if (painting.value && event.pointerType === 'mouse') {
+    if (event.buttons & 1) paintCell(c.day, c.slot, paintMode.value)
+    else endPaint()
+  }
 }
 function onClick(event, c) {
-  // Mouse presses paint immediately (and drag). Touch and keyboard activate on
-  // click so swiping the grid never changes prices accidentally.
-  if (event.detail === 0 || event.pointerType !== 'mouse') { beginPaint(c.day, c.slot); endPaint() }
+  // Some browsers dispatch click as a MouseEvent with no pointerType, including
+  // after touch. Only skip a click if its mouse press already handled the edit.
+  const alreadyPainted = mousePressHandled && event.detail > 0
+  mousePressHandled = false
+  if (alreadyPainted) return
+  beginPaint(c.day, c.slot)
+  endPaint()
 }
 
 // ── Group cards ──────────────────────────────────────────────────────────────
@@ -583,6 +576,8 @@ function removeGroup(id) {
             <span class="gc-dot" :style="{background: groupColor(g)}"></span>
             <input class="gc-name-input" aria-label="Pricing group name" :value="g.name" @input="e => updateGroup(g.id, {name: e.target.value})" />
           </div>
+          <button type="button" class="btn btn-secondary btn-sm" :aria-label="`Use ${g.name} to price slots`" :aria-pressed="activeGroupId === g.id"
+                  @click.stop="activeGroupId = g.id">{{ activeGroupId === g.id ? 'Selected' : 'Use group' }}</button>
           <button type="button" class="icon-del" :aria-label="`Remove ${g.name}`" @click.stop="removeGroup(g.id)"><Trash2 :size="16" /></button>
         </div>
         <div class="form-group">

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /* A toast reports what just happened — often an error from the server, raised
  * by the dialog the person is still looking at. It sat at z-index 4000, under
@@ -17,7 +18,7 @@ function sourceFiles(dir, out = []) {
   return out
 }
 
-const SRC = new URL('../src', import.meta.url).pathname
+const SRC = fileURLToPath(new URL('../src', import.meta.url))
 
 function toastZIndex() {
   const css = readFileSync(join(SRC, 'components/ToastHost.vue'), 'utf8')

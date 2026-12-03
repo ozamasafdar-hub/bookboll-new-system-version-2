@@ -16,11 +16,53 @@ import { apiFetch } from './api.js'
 export async function fetchBookingsDashboard(params = {}) {
   const query = {}
   for (const [k, v] of Object.entries(params)) {
-    if (v === '' || v === null || v === undefined) continue
-    if (Array.isArray(v)) { if (v.length) query[k] = v.join(',') ; continue }
-    query[k] = v
+    if (v == null) continue
+    const value = Array.isArray(v) || selectionFilters.has(k) ? selectionValues(v).join(',') : typeof v === 'string' ? v.trim() : v
+    if (value !== '') query[k] = value
   }
-  return apiFetch('/admin/bookings/dashboard', { query })
+  const res = await apiFetch('/admin/bookings/dashboard', { query })
+  if (!res.success || !(query.with_activity || query.analytics_only)) return res
+
+  if (!matchesBookingFilters(query, res.data?.filters)) {
+    return { success: false, message: 'Could not verify the booking filters for this report.' }
+  }
+  const activity = res.data.activity
+  if (!completeBookingActivity(activity)) {
+    return { ...res, data: { ...res.data, activity: null }, activityError: 'Complete booking activity totals are unavailable for these filters.' }
+  }
+  return res
+}
+
+const filterDefaults = { date_basis: 'booking', sort: 'created_at', sort_dir: 'desc' }
+const reportControls = new Set(['page', 'per_page', 'analytics_only', 'with_activity', 'with_customers'])
+const selectionFilters = new Set(['status','payment_status','payment_method','currency','kind','channel','purpose',
+  'business_id','listing_id','venue_id','country_id','city_id'])
+
+function selectionValues(input) {
+  const entries = Array.isArray(input) ? input : String(input).split(',')
+  return [...new Set(entries.filter(v => v != null).map(v => String(v).trim()).filter(Boolean))]
+}
+
+function matchesBookingFilters(query, filters) {
+  if (!filters || !Object.hasOwn(filters, 'date_basis')) return false
+  // Laravel echoes multi-selects as arrays, but receives them as CSV query parameters.
+  for (const key of new Set([...Object.keys(query), ...Object.keys(filters)])) {
+    if (reportControls.has(key)) continue
+    const asked = query[key] ?? filterDefaults[key] ?? ''
+    const echoed = filters[key] ?? filterDefaults[key] ?? ''
+    if (selectionFilters.has(key)) {
+      if (JSON.stringify(selectionValues(asked).sort()) !== JSON.stringify(selectionValues(echoed).sort())) return false
+    } else if (String(asked) !== String(echoed)) return false
+  }
+  return true
+}
+
+function completeBookingActivity(activity) {
+  if (activity?.version !== 1 || activity.coverage?.status !== 'complete' || activity.coverage.matched !== activity.matched) return false
+  const counts = ['matched', 'active', 'customers', 'identified_bookings', 'walk_in_bookings', 'slot_blocks', 'cancelled']
+  return counts.every(key => Number.isSafeInteger(activity[key]) && activity[key] >= 0)
+    && ['per_customer', 'repeat_pct'].every(key => activity[key] === null || Number.isFinite(activity[key]))
+    && ['channels', 'statuses', 'series', 'frequency', 'hours', 'sales', 'venues'].every(key => Array.isArray(activity[key]))
 }
 
 /** Picker lists only (new-booking drawer, detail modal) — no bookings page. */

@@ -1,10 +1,23 @@
+const DAY_INDEX = {
+  sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2,
+  wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4,
+  fri: 5, friday: 5, sat: 6, saturday: 6,
+}
+
+// Older listings store comma-separated day indices. API-created groups can use weekday names.
+export function groupDays(group) {
+  const values = Array.isArray(group?.days) ? group.days : String(group?.days ?? '').split(',')
+  const days = values.map(value => String(value).trim().toLowerCase())
+    .map(day => /^[0-6]$/.test(day) ? Number(day) : DAY_INDEX[day])
+    .filter(Number.isInteger)
+  return [...new Set(days)].sort((a, b) => a - b)
+}
+
 export function missingPricingSetup({ enabled, groups = [], form }) {
   const base = Number(form.base_price)
-  // Pricing groups are the only store for dynamic prices now (the grid is a view
-  // of them), so "has a custom price" means a group priced away from base.
   const hasCustomPrice = enabled && groups.some(group => {
     const price = Number(group?.price)
-    return Number.isFinite(price) && price > 0 && price !== base
+    return Number.isFinite(price) && price > 0 && price !== base && groupDays(group).length > 0
   })
   const discount = Number(form.extension_value)
   const hasExtension = discount > 0 && (

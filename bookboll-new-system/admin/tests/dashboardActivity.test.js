@@ -1,106 +1,120 @@
-import test from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { parse, compileScript } from '@vue/compiler-sfc'
-import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
-import * as permissions from '../src/lib/permissions.js'
-import * as bookingMeta from '../src/lib/bookingMeta.js'
+import { createServer } from 'vite'
+import { renderToString } from 'vue/server-renderer'
+import { setupComponent } from './helpers/componentSetup.mjs'
 import * as bookingFrequency from '../src/lib/bookingFrequency.js'
-import * as finance from '../src/lib/finance.js'
+import * as bookingActivity from '../src/lib/bookingActivity.js'
 
-let code = compileScript(parse(readFileSync(new URL('../src/pages/Dashboard.vue', import.meta.url), 'utf8')).descriptor, { id: 'dashboard' }).content
-for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().reverse()) {
-  if (node.type === 'ImportDeclaration') code = code.slice(0,node.start) + node.specifiers.map(s => `const ${s.local.name}=imports[${JSON.stringify(node.source.value)}][${JSON.stringify(s.type === 'ImportDefaultSpecifier' ? 'default' : s.imported.name)}];`).join('\n') + code.slice(node.end)
-  else if (node.type === 'ExportDefaultDeclaration') code = code.slice(0,node.start) + 'return ' + code.slice(node.declaration.start)
+const vite = await createServer({ server:{ middlewareMode:true, hmr:false }, appType:'custom' })
+after(() => vite.close())
+const { default: Summary } = await vite.ssrLoadModule('/src/components/BookingActivitySummary.vue')
+const { default: Charts } = await vite.ssrLoadModule('/src/components/BookingActivityCharts.vue')
+const summaryHtml = (data, busy = false) => renderToString(vue.createSSRApp(Summary, { data, busy }))
+
+function mount(t, fetchBookingsDashboard) {
+  const cleanup = []
+  const user = { role: vue.ref('provider_admin'), isSuperAdmin: vue.ref(false), isCountryAdmin: vue.ref(false),
+    currentOwnerUserId: vue.ref(5), can: () => true, scopeLocations: rows => rows }
+  const { state, stop } = setupComponent('../pages/Bookings', { analytics: true }, {
+    vue: { ...vue, onMounted() {}, onBeforeUnmount(fn) { cleanup.push(fn) } },
+    'vue-router': { useRoute: () => ({ query: {} }), useRouter: () => ({}) },
+    '../lib/bookings.js': { fetchBookingsDashboard, firstError: res => res.message },
+    '../lib/bookingActivity.js': bookingActivity,
+    '../lib/currentUser.js': { useCurrentUser: () => user },
+    '../lib/jurisdiction.js': { useJurisdiction: () => ({ scopeCountries: x => x, scopeCities: x => x }) },
+    '../lib/premium.js': { usePremium: () => ({}) },
+  })
+  t.after(() => { cleanup.forEach(fn => fn()); stop() })
+  return state
 }
+const response = activity => ({ success: true, data: { activity } })
 
-function mount(t, superAdmin = true) {
-  const scope = vue.effectScope(), noop = () => {}
-  const context = {
-    role: vue.ref(superAdmin ? 'super_admin' : 'country_admin'), isSuperAdmin: vue.ref(superAdmin), isCountryAdmin: vue.ref(!superAdmin),
-    currentOwnerUserId: vue.ref(null), currentCountryId: vue.ref(1), assignedCountryIds: vue.ref([1]), assignedLocationIds: vue.ref([]),
-    currentUser: vue.ref({}), can: () => true, scopeLocations: rows => rows,
-  }
-  const imports = new Proxy({
-    vue: { ...vue, onMounted: noop },
-    '../lib/currentUser.js': { useCurrentUser: () => context },
-    '../lib/permissions.js': permissions,
-    '../lib/bookingMeta.js': bookingMeta,
-    '../lib/bookingFrequency.js': bookingFrequency,
-    '../lib/finance.js': finance,
-  }, { get: (o,k) => o[k] || new Proxy({}, { get: () => noop }) })
-  const s = scope.run(() => new Function('imports', code)(imports).setup({}, { expose: noop }))
-  t.after(() => scope.stop())
-  s.loading.value = false
-  s.countries.value = [{ id: 1, currency_code: 'QAR' }, { id: 2, currency_code: 'PKR' }]
-  s.cities.value = [{ id: 1, country_id: 1 }, { id: 2, country_id: 2 }]
-  s.locations.value = [{ id: 1, city_id: 1 }, { id: 2, city_id: 2 }]
-  s.bookings.value = [
-    { id: 'a', location_id: 1, commission_amount: 12.5, booking_date: '2026-10-14', booking_status: 'confirmed' },
-    { id: 'b', location_id: 1, commission_amount: 2.25, booking_date: '2026-10-13', booking_status: 'confirmed', origin: 'customer_game' },
-    { id: 'c', location_id: 1, commission_amount: 100, booking_date: '2026-10-14', booking_status: 'cancelled' },
-    { id: 'd', location_id: 1, commission_amount: 100, booking_date: '2026-10-14', origin: 'class_program' },
-    { id: 'e', location_id: 2, commission_amount: 50, booking_date: '2026-10-14', booking_status: 'confirmed' },
-  ]
-  return { s, card: () => s.platformKpis.value.find(k => k.label === 'Bookings per customer') }
-}
-
-test('activity frequency respects jurisdiction, venue and inclusive custom dates', t => {
-  const { s, card } = mount(t)
-  s.bookings.value=[
-    {id:1,customer_id:1,location_id:1,booking_date:'2026-10-13',booking_status:'confirmed'},
-    {id:2,customer_id:'1',location_id:1,booking_date:'2026-10-14T22:00:00',booking_status:'completed'},
-    {id:3,customer_id:2,location_id:2,booking_date:'2026-10-14',booking_status:'confirmed'},
-    {id:4,customer_id:3,location_id:1,booking_date:'2026-10-14',payment_method:'payment_skipped'},
-  ]
-  assert.equal(card().value,'1.5×');assert.equal(card().sub,'50% booked more than once')
-  s.fLocations.value = [1]
-  assert.equal(card().value,'2×')
-  s.fRange.value='custom';s.setActivityPeriod()
-  s.fDateFrom.value = '2026-10-14';s.fDateTo.value='2026-10-14'
-  assert.equal(card().value,'1×');assert.equal(s.chartBuckets.value.length,1)
-  assert.equal(s.chartBuckets.value[0].from,'2026-10-14')
-  s.fKinds.value = ['membership']
-  assert.equal(card().value,'—')
-  const countryAdmin = mount(t, false)
-  countryAdmin.s.bookings.value=s.bookings.value
-  assert.equal(countryAdmin.card().value,'2×')
+test('venue and inclusive date selections request scoped server frequency for the activity cards', async t => {
+  const requests = []
+  const page = mount(t, async query => {
+    requests.push(query)
+    return response({ matched: 7, active: 4, customers: 2, per_customer: 1.5, repeat_pct: 50 })
+  })
+  page.filterVenue.value = ['42']
+  page.filterDateFrom.value = '2026-10-14'
+  page.filterDateTo.value = '2026-10-14'
+  await page.load()
+  assert.equal(requests.length, 1)
+  assert.deepEqual(requests[0].venue_id, ['42'])
+  assert.equal(requests[0].date_from, '2026-10-14')
+  assert.equal(requests[0].date_to, '2026-10-14')
+  assert.equal(requests[0].analytics_only, 1)
+  assert.deepEqual(page.bookings.value, [])
+  const html = await summaryHtml(page.activity.value)
+  assert.match(html, /1\.50×/)
+  assert.match(html, /50% booked more than once/)
 })
 
-test('custom dates validate and presets replace them without intersecting stale dates', t => {
-  const {s}=mount(t)
-  s.fRange.value='custom';s.setActivityPeriod()
-  assert.equal(s.activityDateError.value,'')
-  s.fDateFrom.value='2026-10-15';s.fDateTo.value='2026-10-14'
-  assert.match(s.activityDateError.value,/end date/);assert.deepEqual(s.filteredBookings.value,[]);assert.deepEqual(s.chartBuckets.value,[])
-  s.fDateFrom.value='';assert.match(s.activityDateError.value,/valid/)
-  s.fRange.value='today';s.setActivityPeriod()
-  assert.equal(s.fDateFrom.value,'');assert.equal(s.fDateTo.value,'');assert.equal(s.activityDateError.value,'')
-  s.fDateFrom.value='2026-10-01';s.fDateTo.value='2026-10-14';s.useCustomDates()
-  assert.equal(s.fRange.value,'custom')
-  s.chartFilters.value.revenue={range:'90d'}
-  assert.ok(s.bucketsFor('revenue').every(b=>b.from>='2026-10-01' && b.to<='2026-10-14'))
+test('invalid custom dates clear the report, open-ended dates work, and presets replace previous boundaries', async t => {
+  const requests = []
+  const page = mount(t, async query => { requests.push(query); return response({matched: 0}) })
+  page.period.value = 'custom'
+  page.filterDateFrom.value = '2026-10-15'
+  page.filterDateTo.value = '2026-10-14'
+  await page.load()
+  assert.match(page.invalidDates.value, /end date/i)
+  assert.equal(page.activity.value, null)
+  assert.equal(requests.length, 0)
+  page.filterDateFrom.value = ''
+  await page.load()
+  assert.equal(page.invalidDates.value, '')
+  assert.equal(requests[0].date_to, '2026-10-14')
+  page.period.value = 'today'
+  page.setPeriod()
+  await page.load()
+  assert.deepEqual([requests[1].date_from, requests[1].date_to], bookingActivity.periodDates('today'))
+  page.period.value = 'all'
+  page.setPeriod()
+  assert.deepEqual([page.filterDateFrom.value,page.filterDateTo.value], ['', ''])
 })
-test('slot blocks carry availability but never inflate sales, customer counts or acquisition charts', t => {
-  const {s}=mount(t)
-  s.bookings.value=[{id:'block',location_id:1,customer_id:1,total:9000,payment_method:'payment_skipped',booking_date:'2026-10-14'},{id:'sale',location_id:1,customer_id:2,total:100,booking_status:'confirmed',booking_date:'2026-10-14'},{id:'cancelled',location_id:1,total:5000,booking_status:'cancelled'}]
-  assert.equal(s.platformKpis.value[0].value,'QAR 100')
-  assert.equal(s.platformKpis.value[1].value,1)
-  assert.equal(s.platformKpis.value[2].value,1)
-  assert.equal(s.chartData('newcust').some(row=>row.id==='block'),false)
-  assert.equal(s.chartData('hours').some(row=>row.id==='block'),true)
-  assert.equal(s.pendingPaymentBookings.value.some(row=>row.id==='block'),false)
+
+test('the charts distinguish blocked and cancelled slots from booking customers and sales', async t => {
+  const data = { matched:3, active:1, customers:1, per_customer:1, repeat_pct:0, identified_bookings:1,
+    walk_in_bookings:0, slot_blocks:1, cancelled:1, sales:[{currency:'QAR',amount:100}], channels:[], statuses:[],
+    frequency:[], hours:[], series:[], venues:[] }
+  const page = mount(t, async () => response(data))
+  await page.load()
+  const app = vue.createSSRApp(Charts, { data:page.activity.value, locations:[], dateBasis:'booking' })
+  app.component('RouterLink', { props:['to'], render() { return this.$slots.default?.() } })
+  const html = await renderToString(app)
+  assert.match(html, /All 3 matching records/)
+  assert.match(html, /1 slot blocks and 1 cancellations/)
+  assert.match(html, /QAR(?:\s|&nbsp;)*100\.00/)
+  const cards = await summaryHtml(page.activity.value)
+  assert.match(cards, /Customer bookings<\/span><strong[^>]*>1<\/strong>/)
+  assert.match(cards, /Booking customers<\/span><strong[^>]*>1<\/strong>/)
 })
-test('loading, failure and zero customers never manufacture frequency', t => {
-  const { s, card } = mount(t)
-  s.loading.value = true
-  assert.equal(card().value, 'Loading…')
-  s.loading.value = false
-  s.loadError.value = 'Server unavailable'
-  assert.equal(card().value, 'Unavailable')
-  assert.match(card().note, /retry/)
-  s.loadError.value='';s.bookings.value=[];assert.equal(card().value,'—')
+
+test('loading, failed and stale requests cannot overwrite current frequency; a confirmed empty result stays distinct', async t => {
+  const pending = []
+  const page = mount(t, () => new Promise(resolve => pending.push(resolve)))
+  const older = page.load()
+  assert.equal(page.loading.value, true)
+  assert.doesNotMatch(await summaryHtml(page.activity.value, true), /No identified booking customers|0\.00×/)
+  page.filterVenue.value = ['8']
+  const newer = page.load()
+  pending[1]({ success:false, message:'Booking activity could not be loaded.' })
+  await newer
+  assert.match(page.loadError.value, /could not be loaded/)
+  assert.equal(page.activity.value, null)
+  pending[0](response({ matched:12, per_customer:4 }))
+  await older
+  assert.equal(page.activity.value, null)
+  const retry = page.load()
+  pending[2](response({ matched:0, active:0, customers:0, per_customer:null, repeat_pct:null }))
+  await retry
+  assert.equal(page.loadError.value, '')
+  const html = await summaryHtml(page.activity.value, page.loading.value)
+  assert.match(html, /Matching records<\/span><strong[^>]*>0<\/strong>/)
+  assert.match(html, /No identified booking customers/)
+  assert.doesNotMatch(html, /0\.00×/)
 })
 
 test('frequency counts distinct confirmed venue bookings and excludes non-customer activity', () => {

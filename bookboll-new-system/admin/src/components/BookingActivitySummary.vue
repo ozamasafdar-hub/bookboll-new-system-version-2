@@ -9,7 +9,7 @@ const s=computed(()=>props.busy ? null : props.data)
     <article><span>Matching records</span><strong>{{ activityCount(s?.matched) }}</strong><small>All statuses · includes slot blocks</small></article>
     <article><span>Customer bookings</span><strong>{{ activityCount(s?.active) }}</strong><small>Pending, confirmed &amp; completed · excludes refunds &amp; blocks</small></article>
     <article><span>Booking customers</span><strong>{{ activityCount(s?.customers) }}</strong><small>Distinct customers in these bookings</small></article>
-    <article><span>Bookings per customer</span><strong>{{ s?.per_customer == null ? '—' : `${s.per_customer.toFixed(2)}×` }}</strong><small>{{ s?.repeat_pct == null ? 'No identified booking customers' : `${s.repeat_pct}% booked more than once in this period` }}</small></article>
+    <article><span>Bookings per customer</span><strong>{{ s?.per_customer == null ? '—' : `${s.per_customer.toFixed(2)}×` }}</strong><small v-if="s">{{ s.repeat_pct == null ? 'No identified booking customers' : `${s.repeat_pct}% booked more than once in this period` }}</small></article>
   </section>
 </template>
 <style scoped>

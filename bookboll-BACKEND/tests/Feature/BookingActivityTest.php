@@ -77,6 +77,21 @@ it('uses the same records for table, charts and analytics and never multiplies a
         ->and($rows['activity']['slot_blocks'])->toBe(1)->and($rows['activity']['per_customer'])->toEqual(2);
     expect(array_sum(array_column($rows['activity']['series'],'value')))->toBe(2)
         ->and(array_sum(array_column($rows['activity']['channels'],'value')))->toBe(4);
+    $blocks = activityReport($this,['analytics_only'=>1, 'purpose'=>'provider_slot_block'])->assertOk()->json('data.activity');
+    expect($blocks['matched'])->toBe(1)->and($blocks['slot_blocks'])->toBe(1)
+        ->and($blocks['active'])->toBe(0)->and($blocks['customers'])->toBe(0)->and($blocks['sales'])->toBe([])
+        ->and($blocks['hours'])->toBe([])->and($blocks['per_customer'])->toBeNull();
+});
+
+it('echoes the applied booking filters with trimmed literal search and list-valued selections', function () {
+    $this->customer->update(['name'=>'Santos, Maria']);
+    activityBooking($this);
+    $data = activityReport($this,['analytics_only'=>1, 'venue_id'=>(string)$this->venue->id, 'status'=>'completed,confirmed',
+        'search'=>'  Santos, Maria  ', 'date_from'=>'2026-11-10', 'date_to'=>'2026-11-10'])->assertOk()->json('data');
+    expect($data['filters']['search'])->toBe('Santos, Maria')
+        ->and($data['filters']['venue_id'])->toBe([(string)$this->venue->id])
+        ->and($data['filters']['status'])->toBe(['completed','confirmed'])
+        ->and($data['activity']['coverage'])->toBe(['status'=>'complete','matched'=>1]);
 });
 
 it('uses saved creator channels identically to payments even when legacy origin says marketplace',function(){
@@ -125,7 +140,8 @@ it('has no 5000-row chart cap or 400-day timeline cutoff and exports cursor batc
         'currency'=>'QAR','status'=>'confirmed','payment_status'=>'fully_paid','created_at'=>now(),'updated_at'=>now()];
     foreach(array_chunk($rows,500) as $batch) Booking::insert($batch);
     $r=activityReport($this,['analytics_only'=>1])->assertOk()->json('data.activity');
-    expect($r['active'])->toBe(5201)->and(array_sum(array_column($r['series'],'value')))->toBe(5201)
+    expect($r['coverage'])->toBe(['status'=>'complete','matched'=>5201])
+        ->and($r['matched'])->toBe(5201)->and($r['active'])->toBe(5201)->and(array_sum(array_column($r['series'],'value')))->toBe(5201)
         ->and(end($r['series'])['label'])->toBe('2027-12');
     $after=0; $ids=[];
     do { $data=activityReport($this,['export'=>1,'with_activity'=>0,'after_id'=>$after])->assertOk()->json('data');
@@ -147,7 +163,8 @@ it('applies business ownership and listing pins equally to charts, rows, options
     $outside=Venue::create(['name'=>'Outside venue']); activityBooking($this,['venue_id'=>$outside->id]);
     $this->actingAs($provider->fresh());
     $r=activityReport($this)->assertOk()->json('data');
-    expect($r['activity']['matched'])->toBe(1)->and($r['pagination']['total'])->toBe(1)
+    expect($r['activity']['coverage'])->toBe(['status'=>'complete','matched'=>1])
+        ->and($r['activity']['matched'])->toBe(1)->and($r['pagination']['total'])->toBe(1)
         ->and(array_column($r['listings'],'id'))->toBe([(string)$court->id]);
     $this->getJson('/api/admin/bookings/'.$hidden->id.'/crm')->assertForbidden();
     activityReport($this,['export'=>1,'with_activity'=>0])->assertForbidden();

@@ -1,38 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { parse, compileScript } from '@vue/compiler-sfc'
-import { parse as parseJs } from '@babel/parser'
-import * as vue from 'vue'
+import { setupComponent, setupPricingGrid } from './helpers/componentSetup.mjs'
 import * as storefrontSort from '../src/lib/storefrontSort.js'
 import * as photoOrder from '../src/lib/photoOrder.js'
 
-function setup(t, file, props, extraImports = {}) {
-  const source = readFileSync(new URL(`../src/components/${file}.vue`, import.meta.url), 'utf8')
-  let code = compileScript(parse(source).descriptor, { id: 'creation-controls' }).content
-  for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().reverse()) {
-    if (node.type === 'ImportDeclaration') {
-      const declarations = node.specifiers.map(s => `const ${s.local.name} = imports[${JSON.stringify(node.source.value)}][${JSON.stringify(s.type === 'ImportDefaultSpecifier' ? 'default' : s.imported.name)}];`).join('\n')
-      code = code.slice(0, node.start) + declarations + code.slice(node.end)
-    } else if (node.type === 'ExportDefaultDeclaration') code = code.slice(0, node.start) + 'return ' + code.slice(node.declaration.start)
-  }
-  const noop = () => {}
-  const imports = new Proxy({ vue, ...extraImports }, { get: (target, key) => target[key] || new Proxy({}, { get: () => noop }) })
-  const scope = vue.effectScope()
-  t.after(() => scope.stop())
-  const events = []
-  const reactiveProps = vue.reactive(props)
-  const state = scope.run(() => new Function('imports', code)(imports).setup(reactiveProps, {
-    expose: noop,
-    emit: (event, value) => { events.push([event, value]); if (event.startsWith('update:')) reactiveProps[event.slice(7)] = value },
-  }))
-  return { state, events, props: reactiveProps }
+function setup(t, file, props, extraImports) {
+  const component = setupComponent(file, props, extraImports)
+  t.after(component.stop)
+  return component
 }
 function pricing(t) {
-  const result = setup(t, 'PricingGrid', { groups: [], cells: [], basePrice: 100, slotDuration: 60, pattern: 'B', currency: 'QAR', hours: [
+  const result = setupPricingGrid({ hours: [
     { day_of_week: 1, is_open: true, periods: [{ open_time: '09:00', close_time: '18:00' }] },
     { day_of_week: 2, is_open: false, periods: [] },
   ] })
+  t.after(result.stop)
   result.state.directPriceInput.value = 150
   return result
 }
@@ -161,36 +143,51 @@ const painted = (groups) => groups.map(g => [g.price, g.start_time, g.end_time, 
 
 test('touch scroll does not paint prices; a completed tap paints once', t => {
   const { state, props } = pricing(t)
-  state.startPointerPaint({ pointerType: 'touch' }, 1, '09:00')
-  state.continuePointerPaint({ pointerType: 'touch' }, 1, '10:00')
+  const first = { day: 1, slot: '09:00' }, second = { day: 1, slot: '10:00' }
+  state.onPointerDown({ pointerType: 'touch', button: 0 }, first)
+  state.onPointerEnter({ pointerType: 'touch', buttons: 1 }, second)
+  state.endPaint() // the browser cancels the gesture when the grid scrolls
   assert.equal(props.groups.length, 0)
-  state.activateCell({ pointerType: 'touch', detail: 1 }, 1, '09:00')
+  state.onPointerDown({ pointerType: 'touch', button: 0 }, first)
+  state.onClick({ detail: 1 }, first) // touch compatibility click with no pointerType
   assert.deepEqual(painted(props.groups), [[150, '09:00', '10:00', '1']])
   assert.equal(state.painting.value, false)
 })
 
 test('mouse click and drag paint once without the click erasing the price', t => {
   const { state, props } = pricing(t)
-  state.startPointerPaint({ pointerType: 'mouse', preventDefault() {} }, 1, '09:00')
-  state.continuePointerPaint({ pointerType: 'mouse' }, 1, '10:00')
-  state.onMouseUp()
+  const first = { day: 1, slot: '09:00' }, second = { day: 1, slot: '10:00' }
+  state.onPointerDown({ pointerType: 'mouse', button: 2 }, first)
+  assert.equal(props.groups.length, 0)
+  const press = { pointerType: 'mouse', button: 0, preventDefault() {} }
+  state.onPointerDown(press, first)
+  state.onPointerEnter({ pointerType: 'mouse', buttons: 1 }, second)
+  state.endPaint()
   // Both hours merge into one rectangle, and the click that ends the drag must
   // not be read as a second press — that would erase what was just painted.
   assert.deepEqual(painted(props.groups), [[150, '09:00', '11:00', '1']])
-  state.activateCell({ pointerType: 'mouse', detail: 1 }, 1, '09:00')
+  state.onClick({ detail: 1 }, first) // legacy MouseEvent
   assert.deepEqual(painted(props.groups), [[150, '09:00', '11:00', '1']])
+  state.onPointerDown(press, first)
+  state.endPaint()
+  state.onClick({ pointerType: 'mouse', detail: 1 }, first)
+  assert.deepEqual(painted(props.groups), [[150, '10:00', '11:00', '1']])
 })
 
 test('keyboard activation respects closed times and minimum price', t => {
-  const { state, props } = pricing(t)
-  state.activateCell({ detail: 0 }, 2, '09:00')
+  const { state, props, errors } = pricing(t)
+  const closed = { day: 2, slot: '09:00', reason: 'listing' }
+  const open = { day: 1, slot: '09:00' }
+  state.explainClosed(closed)
+  assert.match(errors.at(-1), /closed in this listing/)
+  state.onClick({ detail: 0 }, closed)
   assert.equal(props.groups.length, 0)
   state.directPriceInput.value = 50
-  state.activateCell({ detail: 0 }, 1, '09:00')
+  state.onClick({ detail: 0 }, open)
   assert.equal(props.groups.length, 0)
   assert.equal(state.priceInputError.value, true)
   state.directPriceInput.value = 150
-  state.activateCell({ detail: 0 }, 1, '09:00')
+  state.onClick({ detail: 0 }, open)
   assert.deepEqual(painted(props.groups), [[150, '09:00', '10:00', '1']])
 })
 

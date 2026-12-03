@@ -34,6 +34,7 @@ const { role, can, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocati
 const props=defineProps({analytics:{type:Boolean,default:false}})
 const route=useRoute(), router=useRouter()
 const activity=ref(null), loadError=ref(''), period=ref('all'), dateBasis=ref('booking')
+const activityError = ref('')
 const filterPurpose=ref([]), filterBusiness=ref([]), businessOptions=ref([])
 const invalidDates=computed(()=>dateError(filterDateFrom.value,filterDateTo.value) || dateError(filterCreatedFrom.value,filterCreatedTo.value))
 function setPeriod() { if(period.value !== 'custom') [filterDateFrom.value,filterDateTo.value]=periodDates(period.value) }
@@ -257,6 +258,7 @@ async function load() {
   if(invalidDates.value) { ++loadSeq; loading.value=false; activity.value=null; bookings.value=[]; return }
   loading.value = true
   loadError.value=''
+  activityError.value=''
   // Filters change fast (typing, clicking chips); only the newest response may win,
   // or a slow earlier request can overwrite a newer one.
   const seq = ++loadSeq
@@ -270,6 +272,7 @@ async function load() {
   }
   const d = res.data || {}
   activity.value=d.activity
+  activityError.value = res.activityError || ''
   businessOptions.value=d.business_options || []
   bookings.value  = d.bookings || []
   total.value     = d.pagination?.total ?? bookings.value.length
@@ -520,7 +523,8 @@ async function exportCSV(useFilters) {
       <div class="bk-period-actions"><button class="btn btn-secondary" :disabled="loading" @click="load"><RotateCcw :size="14" /> Refresh</button><button v-if="analytics" class="btn btn-secondary" @click="openRecords">View matching bookings</button></div>
       <p>Every total follows your filters.<br />One record per reserved slot.</p>
     </section>
-    <BookingActivitySummary :data="activity" :busy="loading || !!loadError || !!invalidDates" />
+    <p v-if="activityError && !loading && !invalidDates" class="bk-error" role="alert">{{ activityError }} <button class="btn" @click="load">Try again</button></p>
+    <BookingActivitySummary v-else :data="activity" :busy="loading || !!loadError || !!invalidDates" />
     <FilterBar
       v-model:search="search"
       v-model:country="filterCountry"

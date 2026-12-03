@@ -15,8 +15,8 @@ import { parse as parseJs } from '@babel/parser'
  */
 
 /** Load the adapter with apiFetch replaced, so no network or env is needed. */
-function loadAdapter(apiFetch) {
-  const src = readFileSync(new URL('../src/lib/analytics.js', import.meta.url), 'utf8')
+function loadAdapter(apiFetch, filename = 'analytics.js', method = 'loadAnalyticsAggregates') {
+  const src = readFileSync(new URL(`../src/lib/${filename}`, import.meta.url), 'utf8')
   let code = src
   for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().reverse()) {
     if (node.type === 'ImportDeclaration') {
@@ -25,7 +25,7 @@ function loadAdapter(apiFetch) {
       code = code.slice(0, node.start) + code.slice(node.start + 'export '.length, node.end) + code.slice(node.end)
     }
   }
-  const factory = new Function('apiFetch', `${code}; return { loadAnalyticsAggregates }`)
+  const factory = new Function('apiFetch', `${code}; return { ${method} }`)
   return factory(apiFetch)
 }
 
@@ -104,16 +104,61 @@ test('reports a failed request instead of pretending the totals are zero', async
   assert.equal(res.bookings, undefined)
 })
 
-test('the dashboard reads coverage from the server, not from how many rows arrived', () => {
-  const raw = readFileSync(new URL('../src/pages/Dashboard.vue', import.meta.url), 'utf8')
+const bookingFilters = { date_basis: 'booking', status: ['confirmed'], venue_id: ['1', '2'], sort: 'created_at', sort_dir: 'desc' }
+const completeActivity = matched => ({
+  version: 1, coverage: { status: 'complete', matched }, matched, active: matched, customers: 0, identified_bookings: 0,
+  walk_in_bookings: matched, slot_blocks: 0, cancelled: 0, per_customer: null, repeat_pct: null,
+  channels: [], statuses: [], series: [], frequency: [], hours: [], sales: [], venues: [],
+})
+function activeDashboard(data) {
+  return loadAdapter(async (path, { query }) => {
+    assert.equal(path, '/admin/bookings/dashboard')
+    assert.equal(query.status, 'confirmed')
+    assert.equal(query.venue_id, '2,1')
+    return ok(data)
+  }, 'bookings.js', 'fetchBookingsDashboard').fetchBookingsDashboard
+}
+const selected = { with_activity: 1, status: ['confirmed'], venue_id: [2, 1] }
 
-  // Strip comments: the code explains WHY it no longer uses the row count, and
-  // the explanation naturally quotes the test it replaced.
-  const page = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+test('the active report normalizes multi-select IDs and enums while preserving commas inside customer search', async () => {
+  const search = 'Santos, Maria'
+  const load = loadAdapter(async (path, {query}) => {
+    assert.equal(query.venue_id, '2,1')
+    assert.equal(query.status, 'confirmed')
+    assert.equal(query.search, search)
+    return ok({ filters: { ...bookingFilters, search }, activity: completeActivity(1) })
+  }, 'bookings.js', 'fetchBookingsDashboard').fetchBookingsDashboard
+  const response = await load({ with_activity: 1, venue_id: [' 2 ', 1, '2', '', null], status: 'confirmed, confirmed', search: '  Santos, Maria  ' })
+  assert.equal(response.success, true)
+  assert.equal(response.data.activity.matched, 1)
+})
 
-  // The old test was the cap talking, not the data.
-  assert.ok(!/bookings\.(value\.)?length\s*>=\s*5000/.test(page),
-    'Dashboard still infers coverage from the row count')
-  assert.ok(page.includes("coverage?.status === 'complete'"),
-    'Dashboard should take coverage from the server response')
+test('the bookings dashboard uses confirmed coverage across all matches with or without a page of records', async () => {
+  for (const [matched, records, analytics] of [[5201, [{}], false], [5201, undefined, true], [0, [], true]]) {
+    const load = activeDashboard({ filters: bookingFilters, activity: completeActivity(matched), bookings: records })
+    const result = await load({ ...selected, analytics_only: analytics ? 1 : undefined, per_page: 1 })
+    assert.equal(result.success, true)
+    assert.equal(result.data.activity.matched, matched)
+    assert.equal(result.activityError, undefined)
+  }
+})
+
+test('partial, missing or contradictory coverage hides totals and preserves the matching booking rows', async () => {
+  const valid = completeActivity(5201)
+  for (const activity of [null, { ...valid, coverage: undefined }, { ...valid, coverage: {status:'partial', matched:5201} },
+    { ...valid, matched: 1 }, { ...valid, version: 9 }, { ...valid, channels: undefined }]) {
+    const result = await activeDashboard({ filters: bookingFilters, activity, bookings: [{ id: '42' }] })(selected)
+    assert.equal(result.success, true)
+    assert.equal(result.data.activity, null)
+    assert.match(result.activityError, /unavailable/)
+    assert.deepEqual(result.data.bookings, [{ id: '42' }])
+  }
+})
+
+test('rejects mismatched and unverified dashboard selections before showing any totals or records', async () => {
+  for (const filters of [null, {}, { ...bookingFilters, status: [] }, { ...bookingFilters, search: 'previous search' }, { ...bookingFilters, date_basis: 'created' }]) {
+    const result = await activeDashboard({ filters, activity: completeActivity(999), bookings: [{id:'other'}] })(selected)
+    assert.equal(result.success, false)
+    assert.equal(result.data, undefined)
+  }
 })
