@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Business;
 use App\Models\Listing;
+use App\Models\Venue;
 use App\Services\BookingWalletService;
 
 /**
@@ -108,7 +109,11 @@ class CommissionPolicy
      */
     public static function currencyFor(?Listing $listing): string
     {
-        $venue = $listing?->venue;
+        return self::venueCurrency($listing?->venue);
+    }
+
+    public static function venueCurrency(?Venue $venue): string
+    {
         if (! $venue) {
             return '';
         }

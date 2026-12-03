@@ -41,7 +41,7 @@ class MembershipListingPolicy
     }
     public static function visible(ClassProgram $p, ?string $brandOwner = null): bool
     {
-        if (!self::acceptsDues($p) || !self::phoneReady($p)) return false;
+        if (!self::acceptsDues($p)) return false;
         if ((float) $p->monthly_price <= 0 && !\App\Models\ProviderMemberPlan::where('program_id', $p->id)->where('active', true)->where('public_sale', true)->where('amount','>',0)->exists()) return false;
         if ($brandOwner !== null) {
             if (!self::matchesBrand($p, $brandOwner)) return false;

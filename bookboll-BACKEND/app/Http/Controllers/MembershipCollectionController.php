@@ -6,9 +6,11 @@ use App\Models\Business;
 use App\Models\ClassProgram;
 use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
+use App\Models\ProviderMemberPlan;
 use App\Services\MembershipCheckoutGateway;
 use App\Services\MembershipCollections;
 use App\Support\MembershipListingPolicy;
+use App\Support\MembershipBillingQuote;
 use App\Support\StorefrontUrl;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,10 +21,21 @@ class MembershipCollectionController extends Controller
 
     public function purchase(Request $request, string $uuid)
     {
-        $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1']);
+        $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1',
+            'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
 
-        return sendSuccess('Membership checkout ready', ['url' => $this->collections->purchase($program, $request->user(), $data['brand_owner'] ?? null, $data['request_id'], $data['plan_id'] ?? null)]);
+        return sendSuccess('Membership checkout ready', ['url' => $this->collections->purchase($program, $request->user(), $data['brand_owner'] ?? null, $data['request_id'], $data['plan_id'] ?? null, $data)]);
+    }
+
+    public function quote(Request $request, string $uuid)
+    {
+        $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1', 'start_trial' => 'sometimes|boolean']);
+        $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
+        abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
+        $plan = empty($data['plan_id']) ? null : ProviderMemberPlan::where('program_id', $program->id)
+            ->where('public_sale', true)->where('active', true)->findOrFail($data['plan_id']);
+        return sendSuccess('Membership terms', MembershipBillingQuote::for($program, $plan, $request->boolean('start_trial')));
     }
 
     private function member(Request $request, int $id): ProviderMember
@@ -82,7 +95,10 @@ class MembershipCollectionController extends Controller
             $accountUrl = StorefrontUrl::path('/my-memberships', $business);
         }
         $message = match ($status) {
+            'trialing' => 'Your free trial has started. Your saved card will be charged on the date shown in My memberships unless you cancel.',
             'paid','settling' => 'Payment received. Your membership register has been updated.',
+            'past_due','unpaid' => 'Your membership payment is due. Open My memberships for your Stripe invoice.',
+            'canceled','incomplete_expired' => 'This membership checkout has ended. Open My memberships to see your access and payments.',
             'expired' => $accountUrl ? 'This checkout has expired. Open your memberships to continue.' : 'Payment link expired. Ask the provider for a new link.',
             default => $request->boolean('cancelled') ? 'Checkout closed. You can return to the original payment link.' : 'Waiting for Stripe to confirm your payment.',
         };

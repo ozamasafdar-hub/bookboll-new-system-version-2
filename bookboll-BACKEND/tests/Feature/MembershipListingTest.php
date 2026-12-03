@@ -10,7 +10,7 @@ beforeEach(function () {
     $this->admin = User::factory()->create(); $this->admin->assignRole('super_admin');
     $this->owner = User::factory()->create(); $this->owner->assignRole('provider_admin');
     $this->business = Business::create(['name'=>'QA Academy','username'=>'qa-academy','owner_id'=>$this->owner->id,'plan'=>'free']);
-    $this->venue = Venue::create(['name'=>'QA Academy venue','owner_user_id'=>$this->owner->id,'business_id'=>$this->business->id,'status'=>'active','phone'=>'+97455551234','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
+    $this->venue = Venue::create(['name'=>'QA Academy venue','currency_override'=>'QAR','owner_user_id'=>$this->owner->id,'business_id'=>$this->business->id,'status'=>'active','phone'=>'+97455551234','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
     $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
@@ -53,11 +53,48 @@ it('requires a sale price to publish, defaults new listings to the business site
 });
 it('creates priced membership listings on both surfaces without customers wallets or reserved sessions',function(){
  $data=['name'=>'New academy','monthly_price'=>100,'currency'=>'QAR','location_id'=>$this->venue->id,'contact_phone'=>'+97455550000','schedule_description'=>'Tuesday evenings','show_on_provider_site'=>false,'status'=>'active'];
- $this->postJson('/api/admin/subscriptions/programs',$data)->assertOk()->assertJsonPath('data.program.contact_phone','+97455550000');
+ $this->postJson('/api/admin/subscriptions/programs',$data)->assertOk()->assertJsonPath('data.program.contact_phone',$this->venue->phone);
  $this->assertDatabaseCount('class_subscriptions',0); $this->assertDatabaseCount('class_sessions',0); $this->assertDatabaseCount('membership_listing_subscriptions',0);
  $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['show_on_provider_site'=>true]))->assertOk();
- $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['contact_phone'=>'-------']))->assertStatus(422);
+ $this->venue->update(['phone'=>null]);
+ $this->postJson('/api/admin/subscriptions/programs',array_replace($data,['contact_phone'=>'-------','currency'=>'USD']))->assertOk()->assertJsonPath('data.program.currency','QAR')->assertJsonPath('data.program.contact_phone','');
 });
+it('publishes a schedule to customers and class registers and keeps its attendance history on edits', function () {
+ $day = ['weekday'=>7,'start_time'=>'16:00','end_time'=>'17:00'];
+ $data = ['name'=>'Sunday swim','location_id'=>$this->venue->id,'monthly_price'=>150,'billing_interval'=>'monthly',
+    'listing_details'=>['audience_group'=>'kids_mixed','schedule'=>[$day],'billing_mode'=>'automatic','commitment_months'=>3,'cancel_mode'=>'period_end']];
+ $url='/api/admin/subscriptions/programs';
+ $saved=$this->postJson($url,$data)->assertOk()->json('data.program');
+ $listing=$url.'/'.$saved['id'];
+ $this->getJson('/api/marketplace/programs/'.$saved['uuid'])->assertOk()->assertJsonPath('data.program.audience_group','kids_mixed')->assertJsonPath('data.program.listing_details.schedule.0.weekday',7);
+ $this->getJson('/api/marketplace/programs?brand_owner='.$this->owner->id)->assertOk()->assertJsonFragment(['audience_group'=>'kids_mixed']);
+ $this->putJson($listing,$data)->assertOk();
+ $class=\App\Models\ProviderMemberClass::where('program_id',$saved['id'])->sole();
+ expect($class->weekdays)->toBe([0])->and((bool)$class->from_listing)->toBeTrue();
+ $this->actingAs($this->owner);
+ $data['listing_details']['schedule'][0]['weekday']=4; $data['monthly_price']=125;
+ $this->putJson($listing,$data)->assertOk()->assertJsonPath('data.stage_mode','content');
+ expect($class->fresh()->active)->toBeTrue();
+ $this->getJson('/api/marketplace/programs/'.$saved['uuid'])->assertOk()->assertJsonPath('data.program.monthly_price',150)->assertJsonPath('data.program.listing_details.schedule.0.weekday',7);
+ $this->actingAs($this->admin);
+ $this->putJson($listing,$data)->assertOk();
+ expect($class->fresh()->active)->toBeFalse()->and($class->fresh()->ends_on)->not->toBeNull();
+ $active=\App\Models\ProviderMemberClass::where('program_id',$saved['id'])->where('active',true)->sole();
+ expect($active->weekdays)->toBe([4]);
+});
+
+it('rejects conflicting class times and terms that cannot be billed as offered', function () {
+ $data=['name'=>'Gym','location_id'=>$this->venue->id,'monthly_price'=>100,'billing_interval'=>'weekly'];
+ $post=fn($terms)=>$this->postJson('/api/admin/subscriptions/programs',$data+['listing_details'=>$terms]);
+ $post(['schedule'=>[['weekday'=>2,'start_time'=>'09:00','end_time'=>'10:00'],['weekday'=>2,'start_time'=>'09:30','end_time'=>'11:00']]])->assertUnprocessable();
+ $post(['billing_mode'=>'manual','promotion'=>'trial','trial_days'=>7,'trial_policy'=>'auto_charge'])->assertUnprocessable();
+ $post(['billing_mode'=>'automatic','commitment_months'=>3])->assertUnprocessable();
+ $post(['billing_mode'=>'automatic','promotion'=>'offer','offer_price'=>80,'offer_cycles'=>3])->assertUnprocessable();
+ $post(['billing_mode'=>'automatic','promotion'=>'trial','trial_months'=>1,'trial_policy'=>'auto_charge'])->assertOk();
+ $this->venue->update(['currency_override'=>null]);
+ $this->postJson('/api/admin/subscriptions/programs',$data+['currency'=>'USD'])->assertUnprocessable();
+});
+
 it('retires legacy customer enrolment subscriber operations and checkin APIs',function(){
  $this->postJson('/api/customer/programs/'.$this->program->uuid.'/enroll',[])->assertStatus(410);
  $this->postJson('/api/admin/subscriptions/dashboard',[])->assertStatus(410);

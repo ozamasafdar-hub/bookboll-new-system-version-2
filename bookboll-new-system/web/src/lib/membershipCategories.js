@@ -97,17 +97,46 @@ export function audienceOptionsFor(catKey) { return normMembershipCategory(catKe
 export function categoryNeedsAudience(catKey) { return ['class', 'academy'].includes(normMembershipCategory(catKey)) }
 // Gym = facility-access membership (no coach / capacity / sessions / fixed seasons).
 export function categoryIsGym(catKey) { return normMembershipCategory(catKey) === 'gym' }
-// Does a program's audience match a storefront filter chip? 'all' matches all; 'adults' also
-// covers gym audiences (a gym membership is an adult membership). The optional `gender`
-// arg ('mixed'|'men'|'women') lets women-/men-only classes match those chips too.
-export function audienceMatches(filterKey, audience, gender) {
-  const a = audience || ''
-  const g = gender || ''
-  if (filterKey === 'kids')   return a === 'kids' || a === 'both'
-  if (filterKey === 'adults') return a === 'adults' || a === 'both' || a === 'everyone' || a === 'ladies' || a === 'men'
-  if (filterKey === 'ladies') return a === 'ladies' || g === 'women'
-  if (filterKey === 'men')    return a === 'men' || g === 'men'
-  return true
+export const membershipAudiences = [
+  { key: 'everyone', label: 'Everyone' },
+  { key: 'kids_female', label: 'Kids – girls' },
+  { key: 'kids_male', label: 'Kids – boys' },
+  { key: 'kids_mixed', label: 'Kids – girls and boys' },
+  { key: 'adults_female', label: 'Adults – women' },
+  { key: 'adults_male', label: 'Adults – men' },
+  { key: 'adults_mixed', label: 'Adults – women and men' },
+]
+
+const legacyAudiences = [
+  { key: 'legacy_women', label: 'Female only · age unspecified' },
+  { key: 'legacy_men', label: 'Male only · age unspecified' },
+]
+
+export function membershipAudience(program) {
+  const selected = program.audience_group || program.listing_details?.audience_group
+  if (membershipAudiences.some(({ key }) => key === selected)) return selected
+  if (selected === 'female') return 'legacy_women'
+  if (selected === 'male') return 'legacy_men'
+  const age = program.audience
+  const gender = normGenderPolicy(program.gender || program.gender_policy || age)
+  const suffix = { women: 'female', men: 'male', mixed: 'mixed' }[gender]
+  if (age === 'kids' || age === 'adults') return age + '_' + suffix
+  if (age === 'ladies' || gender === 'women') return 'legacy_women'
+  if (age === 'men' || gender === 'men') return 'legacy_men'
+  return age === 'both' || age === 'everyone' || age === 'all' ? 'everyone' : ''
+}
+
+export function membershipAudienceLabel(program) {
+  const selected = membershipAudience(program)
+  return [...membershipAudiences, ...legacyAudiences].find(({ key }) => key === selected)?.label || ''
+}
+
+export function audienceFilterOptions(programs) {
+  const groups = new Set(programs.map(membershipAudience))
+  return [
+    { key: 'all', label: 'All audiences' }, ...membershipAudiences,
+    ...legacyAudiences.filter(({ key }) => groups.has(key)),
+  ]
 }
 
 // Normalise any stored value to a known category key (missing/legacy → 'academy').

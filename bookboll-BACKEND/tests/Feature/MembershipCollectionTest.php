@@ -302,6 +302,71 @@ it('renews the exact oldest instalment on each storefront at its remaining agree
         ->assertJsonPath('data.memberships.0.payment_action.amount', 80);
 })->with(['marketplace', 'provider_site']);
 
+it('requires current accepted terms before starting a saved card trial and reconciles failed and paid renewal invoices without duplicate wallet entries', function () {
+    $this->program->update(['listing_details' => ['billing_mode'=>'automatic','promotion'=>'trial','trial_policy'=>'auto_charge',
+        'trial_months'=>3,'commitment_months'=>3,'cancel_mode'=>'period_end']]);
+    $prefix = '/api/marketplace/programs/'.$this->program->uuid;
+    $this->actingAs($this->buyer);
+    $q = $this->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    expect($q['first_charge_on'])->toBe(now()->addMonthsNoOverflow(3)->toDateString())->and($q['amount_due_today'])->toBe(0);
+    $body = ['request_id'=>(string) Str::uuid(),'start_trial'=>true];
+    $this->postJson($prefix.'/trial')->assertUnprocessable();
+    $this->postJson($this->publicPath, $body)->assertConflict();
+    $this->postJson($this->publicPath, $body+['terms_fingerprint'=>str_repeat('a',64),'accepted_terms'=>true])->assertConflict();
+    membershipOpen($this);
+    $this->postJson($this->publicPath,$body+['terms_fingerprint'=>$q['fingerprint'],'accepted_terms'=>true])->assertOk();
+    $contract = MembershipCollection::sole();
+    $time = now()->timestamp;
+    $end = now()->addMonthsNoOverflow(3)->timestamp;
+    $sub = ['id'=>'sub_enrol','status'=>'trialing','start_date'=>$time,'trial_end'=>$end,'current_period_end'=>$end,'latest_invoice'=>'in_trial',
+        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference],'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
+    $this->gateway->shouldReceive('subscription')->with('sub_enrol')->andReturnUsing(function () use (&$sub) {return $sub;});
+    $this->gateway->shouldReceive('retrieve')->with('cs_test_member')->andReturn(['id'=>'cs_test_member','status'=>'complete','mode'=>'subscription',
+        'metadata'=>$sub['metadata'],'subscription'=>'sub_enrol']);
+    $this->gateway->shouldReceive('invoice')->with('in_trial')->andReturn(['id'=>'in_trial','subscription'=>'sub_enrol','amount_due'=>0,'currency'=>'qar']);
+    $this->get('/api/membership-receipts/'.$contract->reference)->assertOk()->assertSee('free trial');
+    $m = ProviderMember::sole();
+    $account='/api/marketplace/my-online-memberships';
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','trialing')->assertJsonPath('data.memberships.0.payment_action',null);
+    expect($m->automatic_contract_id)->toEqual($contract->id)->and(Payment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+    $this->postJson($account.'/'.$m->id.'/state',['action'=>'pause'])->assertUnprocessable();
+
+    $this->travelTo(\Illuminate\Support\Carbon::createFromTimestamp($end)->addMinute());
+    $sub['status']='past_due';$sub['latest_invoice']='in_period';$sub['current_period_end']=now()->addMonthNoOverflow()->timestamp;
+    $invoice=['id'=>'in_period','currency'=>'qar','subscription'=>'sub_enrol','status'=>'open','amount_due'=>10000,'amount_paid'=>0,
+        'hosted_invoice_url'=>'https://invoice.stripe.com/i/example','lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$end,'end'=>$sub['current_period_end']]]]]];
+    $this->gateway->shouldReceive('invoice')->with('in_period')->andReturnUsing(function () use (&$invoice) {return $invoice;});
+    $event=fn($type)=>Event::constructFrom(['type'=>$type,'data'=>['object'=>['object'=>'invoice','id'=>'in_period','subscription'=>'sub_enrol','subscription_details'=>['metadata'=>$sub['metadata']]]]]);
+    app(StripeService::class)->handleWebhookEvent($event('invoice.payment_failed'));
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.payment_action.kind','resolve_invoice')->assertJsonPath('data.memberships.0.status','paused');
+    expect(BusinessWalletEntry::count())->toBe(0);
+    $sub['status']='active';$invoice['status']='paid';$invoice['amount_paid']=10000;
+    $invoice['payment_intent']=membershipSession($contract)['payment_intent'];
+    app(StripeService::class)->handleWebhookEvent($event('invoice.paid'));
+    app(StripeService::class)->handleWebhookEvent($event('invoice.payment_succeeded'));
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','active')->assertJsonPath('data.memberships.0.payment_action',null);
+    expect(Payment::count())->toBe(1)->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(1000)
+        ->and(BusinessWalletEntry::count())->toBe(3)->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567);
+    $minimum=\Carbon\CarbonImmutable::createFromTimestamp($end,'UTC')->addMonthsNoOverflow(3)->timestamp;
+    $this->gateway->shouldReceive('cancelSubscription')->once()->with('sub_enrol',$minimum,true,'cancel-membership:'.$contract->reference)
+        ->andReturn(array_merge($sub,['cancel_at'=>$minimum]));
+    $this->postJson($account.'/'.$m->id.'/state',['action'=>'cancel'])->assertOk();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.cancel_scheduled_for',\Carbon\CarbonImmutable::createFromTimestamp($minimum,config('app.timezone'))->toDateString());
+});
+
+it('quotes an introductory monthly commitment and preserves a calendar month trial without a card', function () {
+    $this->program->update(['listing_details'=>['billing_mode'=>'automatic','promotion'=>'offer','offer_price'=>70,'offer_cycles'=>3,'commitment_months'=>6]]);
+    $prefix='/api/marketplace/programs/'.$this->program->uuid;
+    $q=$this->getJson($prefix.'/billing-quote')->assertOk()->json('data');
+    expect($q['minimum_total'])->toEqual(510)->and($q['regular_amount'])->toEqual(100)->and($q['first_amount'])->toEqual(70);
+    $this->program->update(['listing_details'=>['billing_mode'=>'manual','promotion'=>'trial','trial_policy'=>'expires','trial_months'=>1]]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00'));
+    $trial=$this->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    expect($trial['trial_end'])->toBe('2027-02-28')->and($trial['first_charge_on'])->toBeNull();
+    $this->actingAs($this->buyer)->postJson($prefix.'/trial',['accepted_terms'=>true,'terms_fingerprint'=>$trial['fingerprint']])->assertOk();
+    expect(ProviderMember::sole()->ends_on)->toBe('2027-02-27');
+});
+
 it('closes an unused Stripe link before accepting an offline payment', function () {
     $member = membershipMember($this);
     $charge = $member->charges()->sole();

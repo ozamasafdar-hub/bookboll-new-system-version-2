@@ -8,8 +8,8 @@
  */
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { loadPlacePrograms, priceRange, MEMBERSHIP_HEADING, MEMBERSHIP_NOUN } from '../../lib/programPages.js'
-import { audienceMatches } from '../../lib/membershipCategories.js'
+import { loadPlacePrograms, MEMBERSHIP_HEADING, MEMBERSHIP_NOUN } from '../../lib/programPages.js'
+import { audienceFilterOptions, membershipAudience } from '../../lib/membershipCategories.js'
 import { useSeo, itemListLd, breadcrumbLd, faqLd } from '../../lib/seo.js'
 import { isWhiteLabel } from '../../lib/brand.js'
 import ProgramCard from '../components/ProgramCard.vue'
@@ -32,20 +32,13 @@ const place = computed(() => data.value.place)
 const isCountry = computed(() => place.value?.type === 'country')
 const mode = computed(() => data.value.mode)
 const programs = computed(() => data.value.programs)
-const range = computed(() => place.value ? priceRange(programs.value, place.value.currencyCode) : null)
 const cards = computed(() => programs.value.map(p => ({ ...p, cityName: place.value?.name })))
 const placePath = computed(() => place.value ? `/memberships/${place.value.slug}` : '')
 
-// Audience filter (kids / adults, + ladies/men if present in the results).
 const aud = ref('all')
-const AUD_LABELS = { all: 'All ages', kids: 'Kids', adults: 'Adults', ladies: 'Women only', men: 'Men only' }
-const audChips = computed(() => {
-  const keys = ['all', 'kids', 'adults']
-  if (cards.value.some(p => p.audience === 'ladies' || p.gender === 'women')) keys.push('ladies')
-  if (cards.value.some(p => p.audience === 'men' || p.gender === 'men')) keys.push('men')
-  return keys.map(k => ({ key: k, label: AUD_LABELS[k] }))
-})
-const visibleCards = computed(() => cards.value.filter(p => audienceMatches(aud.value, p.audience, p.gender)))
+const audChips = computed(() => audienceFilterOptions(cards.value))
+
+const visibleCards = computed(() => cards.value.filter(p => (aud.value === 'all' || membershipAudience(p) === aud.value)))
 watch(() => [route.params.place, route.params.segment], () => { aud.value = 'all' })
 
 const subjectTitle = computed(() => {
@@ -67,9 +60,8 @@ const heading = computed(() => {
 const intro = computed(() => {
   if (!place.value) return ''
   const n = programs.value.length
-  const price = range.value ? ` from ${range.value.currency} ${range.value.from.toLocaleString()}/month` : ''
   if (!n) return `We don't have any ${subjectNoun.value} listed in ${place.value.name} just yet — check back soon.`
-  return `Browse ${n} ${subjectNoun.value} in ${place.value.name}${price} — compare plans, check the schedule and enrol online.`
+  return `Browse ${n} ${subjectNoun.value} in ${place.value.name}. Compare plans, check the schedule and enrol online.`
 })
 
 // Keyword FAQ — apex marketplace only (white-label sites must not carry Bookboll
@@ -78,7 +70,6 @@ const intro = computed(() => {
 const faqs = computed(() => {
   if (isWhiteLabel.value || !place.value) return []
   const w = subjectNoun.value, c = place.value.name
-  const price = range.value ? `${range.value.currency} ${range.value.from.toLocaleString()}/month` : 'competitive rates'
   return [
     { q: `How do I join ${w} in ${c}?`, a: `Open a listing, choose a plan and enrol online.` },
     { q: `How much do ${w} cost in ${c}?`, a: `Each listing shows its price and billing period before checkout.` },
@@ -151,7 +142,7 @@ useSeo(() => {
 
       <!-- Audience filter (kids / adults, + ladies/men if present) -->
       <div v-if="cards.length && audChips.length > 1" class="cv-chips cv-aud-chips">
-        <button v-for="c in audChips" :key="c.key" type="button" class="cv-chip" :class="{ on: aud === c.key }" @click="aud = c.key">{{ c.label }}</button>
+        <button v-for="c in audChips" :key="c.key" type="button" class="cv-chip" :class="{ on: aud === c.key }" :aria-pressed="aud === c.key" @click="aud = c.key">{{ c.label }}</button>
       </div>
 
       <!-- Program grid -->

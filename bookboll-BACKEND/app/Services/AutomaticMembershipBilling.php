@@ -1,0 +1,268 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\MembershipCollection;
+use App\Models\ProviderMember;
+use App\Models\User;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Stripe\Event;
+
+class AutomaticMembershipBilling
+{
+    public function __construct(private MembershipCheckoutGateway $gateway) {}
+
+    public function checkout(MembershipCollection $contract, array $session): string
+    {
+        abort_unless($session['id'] === $contract->session_id && ($session['mode'] ?? null) === 'subscription'
+            && ($session['metadata']['source'] ?? null) === 'member_subscription'
+            && ($session['metadata']['reference'] ?? null) === $contract->reference, 409, 'Subscription checkout mismatch.');
+        if (($session['status'] ?? null) !== 'complete') {
+            if ($session['status'] === 'expired') MembershipCollection::whereKey($contract->id)->where('status', 'open')->update(['status' => 'expired']);
+            return $contract->refresh()->status;
+        }
+        $observed = $this->observation();
+        $subscription = $this->gateway->subscription($session['subscription']);
+        $contract = $this->sync($contract, $subscription, $observed, true);
+        $result = isset($subscription['latest_invoice']) ? $this->invoice($subscription['latest_invoice']) : 'open';
+        return $contract->billing_state['status'] === 'active' ? $result : $contract->billing_state['status'];
+    }
+
+    /** Re-read current Stripe state so delayed webhook deliveries cannot independently grant access. */
+    private function sync(MembershipCollection $contract, array $sub, int $observed, bool $checkoutComplete = false): MembershipCollection
+    {
+        $quote = $contract->terms['sale_quote'];
+        $price = $sub['items']['data'][0]['price'] ?? [];
+        abort_unless(($sub['metadata']['source'] ?? null) === 'member_subscription' && ($sub['metadata']['reference'] ?? null) === $contract->reference
+            && ($contract->stripe_subscription_id === null || $sub['id'] === $contract->stripe_subscription_id)
+            && strtoupper($price['currency'] ?? '') === $contract->currency
+            && ($price['unit_amount'] ?? null) === Money::toMinor($quote['regular_amount'], $contract->currency), 409, 'Stripe subscription terms do not match the enrolment.');
+        // A trialing subscription alone can precede confirmation of the card setup in Checkout.
+        if (!$contract->member_id && $sub['status'] === 'trialing' && !$checkoutComplete && empty($sub['default_payment_method']) && $contract->session_id) {
+            $session = $this->gateway->retrieve($contract->session_id);
+            $checkoutComplete = ($session['status'] ?? '') === 'complete' && ($session['subscription'] ?? '') === $sub['id']
+                && ($session['metadata']['reference'] ?? '') === $contract->reference;
+        }
+        return DB::transaction(function () use ($contract, $sub, $quote, $observed, $checkoutComplete) {
+            $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
+            $state = $contract->billing_state ?? [];
+            $status = $sub['status'];
+            if ($observed < ($state['observed_at'] ?? 0)) return $contract;
+            if (in_array($state['status'] ?? '', ['canceled','incomplete_expired'], true) && !in_array($status, ['canceled','incomplete_expired'], true)) return $contract;
+            $start = (int) ($sub['start_date'] ?? $sub['created']);
+            $trialEnd = (int) ($sub['trial_end'] ?? 0);
+            $periodEnd = (int) ($sub['current_period_end'] ?? $sub['items']['data'][0]['current_period_end'] ?? 0);
+            $zone = $quote['timezone'] ?? config('app.timezone');
+            $termEnd = (int) ($state['term_end'] ?? 0);
+            if (!$termEnd && $quote['commitment_months']) {
+                $termEnd = CarbonImmutable::createFromTimestamp($trialEnd ?: $start, 'UTC')->addMonthsNoOverflow($quote['commitment_months'])->timestamp;
+            }
+            $cancelAt = (int) ($sub['cancel_at'] ?? 0) ?: (!empty($sub['cancel_at_period_end']) ? $periodEnd : 0);
+            $invoice = $sub['latest_invoice'] ?? null;
+            if ($invoice !== ($state['latest_invoice'] ?? null) || !in_array($status, ['past_due','unpaid','incomplete'], true)) {
+                unset($state['invoice_url'], $state['invoice_due']);
+            }
+            $state = array_merge($state, ['status' => $status, 'observed_at' => $observed, 'period_end' => $periodEnd, 'trial_end' => $trialEnd,
+                'term_end' => $termEnd, 'cancel_at' => $cancelAt, 'latest_invoice' => $invoice, 'stripe_customer' => $sub['customer'] ?? null,
+                'next_sync' => array_key_exists('next_sync', $state) ? $state['next_sync'] : now()->addHours(6)->timestamp]);
+            $contract->stripe_subscription_id = $sub['id'];
+            $contract->billing_state = $state;
+            if (!$contract->member_id && (in_array($status, ['incomplete','incomplete_expired','canceled'], true)
+                || ($status === 'trialing' && !$checkoutComplete && empty($sub['default_payment_method'])))) {
+                if (in_array($status, ['incomplete_expired','canceled'], true)) $contract->status = 'expired';
+                $contract->save();
+                return $contract;
+            }
+            $member = $contract->member_id ? ProviderMember::whereKey($contract->member_id)->lockForUpdate()->firstOrFail() : new ProviderMember();
+            if (!$member->exists) {
+                $customer = User::findOrFail($contract->customer_id);
+                $member->fill(['program_id' => $contract->program_id, 'name' => $customer->name, 'email' => $customer->email,
+                    'plan_id' => $contract->plan_id, 'plan_name' => $contract->plan_name, 'starts_on' => self::date($start, $zone),
+                    'created_by' => $customer->id, 'agreed_fee' => $quote['regular_amount'], 'currency' => $contract->currency,
+                    'billing_interval' => $contract->interval, 'billing_initialized' => true, 'automatic_contract_id' => $contract->id]);
+            }
+            $member->status = match ($status) {
+                'active','trialing' => 'active', 'canceled','incomplete_expired' => 'cancelled', default => 'paused',
+            };
+            $member->next_due_on = $member->status === 'active' && (!$cancelAt || $cancelAt > $periodEnd) ? self::date($periodEnd, $zone) : null;
+            $member->ends_on = $cancelAt ? self::date($cancelAt - 1, $zone) : null;
+            $member->save();
+            if (!$contract->member_id) {
+                $trial = MembershipCollection::where('program_id', $contract->program_id)->where('customer_id', $contract->customer_id)
+                    ->where('status','trial')->lockForUpdate()->first();
+                if ($trial && empty($trial->terms['converted_member_id'])) {
+                    ProviderMember::whereKey($trial->member_id)->where('status','active')->update(['status'=>'cancelled']);
+                    $trial->update(['terms'=>array_merge($trial->terms ?? [], ['converted_member_id'=>$member->id])]);
+                }
+            }
+            $contract->member_id = $member->id;
+            $contract->status = 'subscribed';
+            $contract->save();
+            return $contract;
+        }, 3);
+    }
+
+    /** Each actual paid invoice owns its own receipt, wallet hold and gateway evidence. */
+    public function invoice(string $invoiceId): string
+    {
+        $invoice = $this->gateway->invoice($invoiceId);
+        $subId = $invoice['subscription'] ?? $invoice['parent']['subscription_details']['subscription'] ?? null;
+        if (!$subId) return 'unrelated';
+        $contract = MembershipCollection::where('stripe_subscription_id', $subId)->first();
+        $observed = $this->observation();
+        $subscription = $this->gateway->subscription($subId);
+        if (($subscription['metadata']['source'] ?? null) !== 'member_subscription') return 'unrelated';
+        $contract ??= MembershipCollection::where('reference', $subscription['metadata']['reference'])->firstOrFail();
+        $contract = $this->sync($contract, $subscription, $observed);
+        abort_unless($invoice['id'] === $invoiceId && strtoupper($invoice['currency']) === $contract->currency, 409, 'Subscription invoice currency mismatch.');
+        if (!$contract->member_id || (int) $invoice['amount_due'] === 0) return $subscription['status'];
+        if ($invoice['status'] === 'draft') return 'draft';
+        if (in_array($invoice['status'], ['void','uncollectible'], true)) {
+            DB::transaction(function () use ($invoice) {
+                $order = MembershipCollection::where('stripe_invoice_id', $invoice['id'])->where('status','invoice_due')->lockForUpdate()->first();
+                if (!$order) return;
+                $order->update(['status' => 'expired']);
+                \App\Models\ProviderMemberCharge::whereKey($order->charge_id)->whereDoesntHave('payments')->update(['amount' => 0]);
+            });
+            return $invoice['status'];
+        }
+        $paid = $invoice['status'] === 'paid';
+        $sum = (int) ($paid ? $invoice['amount_paid'] : $invoice['amount_due']);
+        if ($sum <= 0) return $subscription['status'];
+        $period = collect($invoice['lines']['data'] ?? [])->first(fn ($l) => empty($l['proration']) && ($l['type'] ?? '') === 'subscription')['period'] ?? null;
+        abort_unless($period && $sum <= Money::toMinor($contract->terms['sale_quote']['regular_amount'], $contract->currency), 409,
+            'Check the Stripe invoice amount and service period against the accepted membership.');
+        $order = DB::transaction(function () use ($contract, $invoice, $period, $sum, $paid) {
+            $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
+            $member = ProviderMember::whereKey($contract->member_id)->lockForUpdate()->firstOrFail();
+            $zone = $contract->terms['sale_quote']['timezone'] ?? config('app.timezone');
+            $start = self::date($period['start'], $zone);
+            $finish = CarbonImmutable::createFromTimestamp($period['end'], $zone)->subDay()->toDateString();
+            $charge = $member->charges()->firstOrCreate(['period_start' => $start], ['period_end' => $finish, 'due_on' => $start,
+                'amount' => Money::toMajor($sum, $contract->currency), 'currency' => $contract->currency]);
+            $order = MembershipCollection::firstOrCreate(['stripe_invoice_id' => $invoice['id']], [
+                'reference' => (string) Str::uuid(), 'contract_id' => $contract->id, 'channel' => $contract->channel,
+                'customer_id' => $contract->customer_id, 'business_id' => $contract->business_id, 'program_id' => $contract->program_id,
+                'member_id' => $member->id, 'charge_id' => $charge->id, 'plan_id' => $contract->plan_id, 'plan_name' => $contract->plan_name,
+                'title' => $contract->title, 'currency' => $contract->currency, 'interval' => $contract->interval,
+                'amount_minor' => $sum, 'status' => $paid ? 'settling' : 'invoice_due',
+            ]);
+            abort_unless((int)$order->contract_id === $contract->id && (int)$order->amount_minor === $sum, 409, 'Subscription invoice amount changed.');
+            if (!$paid && $invoice['status'] === 'open' && in_array($contract->billing_state['status'], ['past_due','unpaid','incomplete'], true)
+                && ($contract->billing_state['latest_invoice'] ?? '') === $invoice['id']) {
+                $url = $invoice['hosted_invoice_url'] ?? '';
+                if (parse_url($url, PHP_URL_SCHEME) === 'https' && parse_url($url, PHP_URL_HOST) === 'invoice.stripe.com') {
+                    $contract->update(['billing_state' => array_merge($contract->billing_state, ['invoice_url' => $url, 'invoice_due' => $sum])]);
+                }
+            }
+            return $order;
+        }, 3);
+        if (!$paid) return $invoice['status'];
+        abort_unless(is_array($invoice['payment_intent'] ?? null) && !($invoice['paid_out_of_band'] ?? false)
+            && is_array($invoice['payment_intent']['latest_charge'] ?? null), 409, 'Waiting for Stripe to confirm the invoice card charge.');
+        $result = app(MembershipCollections::class)->settle($order, $invoice['payment_intent']);
+        $url = $invoice['hosted_invoice_url'] ?? '';
+        if ($url && parse_url($url, PHP_URL_SCHEME) === 'https' && parse_url($url, PHP_URL_HOST) === 'invoice.stripe.com') {
+            \App\Models\Payment::whereKey($order->fresh()->payment_id)->whereNull('stripe_invoice_url')->update(['stripe_invoice_url' => $url]);
+        }
+        return $result;
+    }
+
+    public function cancel(MembershipCollection $contract): void
+    {
+        $observed = $this->observation();
+        $sub = $this->gateway->subscription($contract->stripe_subscription_id);
+        $contract = $this->sync($contract, $sub, $observed);
+        $state = $contract->billing_state;
+        if (in_array($state['status'], ['canceled','incomplete_expired'], true) || $state['cancel_at']) return;
+        $trial = $state['status'] === 'trialing';
+        $current = !empty($sub['test_clock']) && empty($sub['livemode']) ? $this->gateway->testClockTime($sub['test_clock']) : now()->timestamp;
+        $termEnd = !$trial && $state['term_end'] > $current ? $state['term_end'] : null;
+        $periodEnd = !$trial && $contract->terms['sale_quote']['cancel_mode'] === 'period_end';
+        $observed = $this->observation();
+        $sub = $this->gateway->cancelSubscription($sub['id'], $termEnd, $periodEnd, 'cancel-membership:'.$contract->reference);
+        $this->sync($contract, $sub, $observed);
+    }
+
+    /** Recover missed invoice events and walk all pages before advancing the cursor. */
+    public function reconcile(MembershipCollection $contract): void
+    {
+        $checked = now()->timestamp;
+        $since = (int) ($contract->billing_state['last_scan'] ?? $contract->created_at->timestamp);
+        foreach ($this->gateway->recentInvoiceIds($contract->stripe_subscription_id, $since - 86400) as $id) {
+            $this->invoice($id);
+        }
+        $observed = $this->observation();
+        $contract = $this->sync($contract, $this->gateway->subscription($contract->stripe_subscription_id), $observed);
+        $ended = in_array($contract->billing_state['status'], ['canceled','incomplete_expired'], true);
+        MembershipCollection::whereKey($contract->id)->update(['billing_state->last_scan' => $checked, 'billing_state->next_sync' => $ended ? null : $checked + 21600]);
+    }
+
+    public static function presentation(MembershipCollection $contract): array
+    {
+        $quote = $contract->terms['sale_quote'];
+        $zone = $quote['timezone'] ?? config('app.timezone');
+        $s = $contract->billing_state;
+        $trial = $s['status'] === 'trialing';
+        $action = !empty($s['invoice_url']) ? ['kind'=>'resolve_invoice','url'=>$s['invoice_url'],'currency'=>$contract->currency,
+            'amount'=>Money::toMajor($s['invoice_due'], $contract->currency)] : null;
+        $next = in_array($s['status'], ['active','trialing'], true) && (!$s['cancel_at'] || $s['cancel_at'] > $s['period_end']) ? self::date($s['period_end'], $zone) : null;
+        $cycles = $quote['offer_cycles'] ?? 0;
+        $discounted = $cycles && MembershipCollection::where('contract_id', $contract->id)->whereIn('status', ['paid','settling'])->count() < $cycles;
+        return ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
+            'trial_ends_on' => self::date($s['trial_end'], $zone), 'commitment_ends_on' => self::date($s['term_end'], $zone),
+            'cancel_scheduled_for' => self::date($s['cancel_at'], $zone), 'next_due_on' => $next,
+            'next_amount' => $next ? ($discounted ? $quote['first_amount'] : $quote['regular_amount']) : null,
+            'payment_action' => $action];
+    }
+
+    private static function date(?int $timestamp, string $zone): ?string
+    {
+        return $timestamp ? CarbonImmutable::createFromTimestamp($timestamp, $zone)->toDateString() : null;
+    }
+
+    private function observation(): int
+    {
+        return (int) (microtime(true) * 1000000);
+    }
+
+    public function webhook(Event $event): bool
+    {
+        if ($event->account ?? null) return false;
+        $payload = $event->data->object->toArray();
+        $type = $event->type;
+        if (str_starts_with($type, 'checkout.session.') && ($payload['metadata']['source'] ?? null) === 'member_subscription') {
+            $contract = MembershipCollection::where('reference', $payload['metadata']['reference'])->firstOrFail();
+            if (!$contract->session_id) $contract->update(['session_id' => $payload['id'], 'url' => $payload['url'] ?? null]);
+            app(MembershipCollections::class)->refresh($contract);
+            return true;
+        }
+        if (str_starts_with($type, 'customer.subscription.') && ($payload['metadata']['source'] ?? null) === 'member_subscription') {
+            $contract = MembershipCollection::where('reference', $payload['metadata']['reference'])->firstOrFail();
+            $observed = $this->observation();
+            $this->sync($contract, $this->gateway->subscription($payload['id']), $observed);
+            return true;
+        }
+        if (in_array($type, ['invoice.paid','invoice.payment_succeeded','invoice.payment_failed','invoice.payment_action_required','invoice.voided','invoice.marked_uncollectible'], true)) {
+            $details = $payload['parent']['subscription_details'] ?? $payload['subscription_details'] ?? [];
+            $subId = $payload['subscription'] ?? $details['subscription'] ?? null;
+            if (($details['metadata']['source'] ?? null) !== 'member_subscription' &&
+                (!$subId || !MembershipCollection::where('stripe_subscription_id', $subId)->exists())) return false;
+            $this->invoice($payload['id']);
+            return true;
+        }
+        if ($type === 'invoice_payment.paid' && ($id = $payload['invoice'] ?? null)
+            && MembershipCollection::where('stripe_invoice_id', $id)->exists()) {
+            $this->invoice($id);
+            return true;
+        }
+        if (in_array($type, ['charge.updated','charge.refunded'], true)) {
+            $id = MembershipCollection::where('stripe_charge', $payload['id'])->value('stripe_invoice_id');
+            if ($id) { $this->invoice($id); return true; }
+        }
+        return false;
+    }
+}

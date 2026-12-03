@@ -80,7 +80,10 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
-            if ($m->billing_initialized) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
+            if ($m->automatic_contract_id && ($d['ends_on'] ?? null) != $m->ends_on) {
+                abort(422, 'Access dates follow the member’s online subscription.');
+            }
+            if ($m->automatic_contract_id || $m->billing_initialized) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
                 abort_if(array_key_exists($key,$d) && $d[$key]!=$m->$key,422,'Billing terms are already recorded. Add a new membership for a new plan or price; existing periods keep their amounts.');
             }
             $before=$m->only(array_keys($d)); $m->update($d); $this->audit($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
@@ -90,7 +93,7 @@ class ProviderMemberController extends Controller {
     public function state(Request $r, int $id) {
         $d=$r->validate(['status'=>'required|in:active,paused,cancelled','reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
-            $m=$this->members($r)->lockForUpdate()->findOrFail($id);$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
+            $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
             if ($old!=='active' && $d['status']==='active' && $m->billing_interval!=='once' && $m->next_due_on && $m->next_due_on<$ledger->today($m)) {
                 $m->next_due_on=$ledger->today($m); $m->billing_anchor=$m->next_due_on;
             }
@@ -112,6 +115,7 @@ class ProviderMemberController extends Controller {
         $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
+            abort_if($m->automatic_contract_id, 409, 'This membership bills the saved card through Stripe.');
             $m=app(ProviderMemberLedger::class)->sync($m);
             $existing=ProviderMemberPayment::where('request_id',$d['request_id'])->first();
             abort_if($existing && $existing->member_id!==$m->id,409,'This payment reference has already been used.');

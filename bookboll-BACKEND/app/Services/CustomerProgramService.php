@@ -154,7 +154,7 @@ class CustomerProgramService
             'id'      => (string) $venue->id,
             'name'    => $venue->name ?? '',
             'address' => $venue->address ?? '',
-            'phone'   => $venue->phone ?? '',
+            'timezone' => $venue->timezone_override ?: config('app.timezone'),
         ] : null;
 
         $openingHours = null;
@@ -592,7 +592,8 @@ class CustomerProgramService
     {
         $settings = $p->listing_details ?? [];
         $promotion = $settings['promotion'] ?? 'none';
-        $offerBadge = match ($promotion) { 'trial' => ($settings['trial_days'] ?? 0).' day free trial', 'offer' => 'Membership offer', default => '' };
+        $freePeriod = !empty($settings['trial_months']) ? $settings['trial_months'].'-month' : ($settings['trial_days'] ?? 0).'-day';
+        $offerBadge = match ($promotion) { 'trial' => $freePeriod.' free trial', 'offer' => 'Membership offer', default => '' };
         $memberCount = 0;
         $price = (float) ($promotion === 'offer' ? $settings['offer_price'] : $p->monthly_price);
         $venue = $p->venue;
@@ -604,6 +605,8 @@ class CustomerProgramService
             'sport'        => $p->sport_category,
             'category'     => $p->category ?: 'academy',
             'audience'     => $p->audience ?: '',
+            'audience_group' => $this->audienceGroup($p),
+            'venue_timezone' => $venue?->timezone_override ?: config('app.timezone'),
             'gender'       => $this->effectiveGenderPolicy($p),
             'color'        => $p->color ?: '#7c3aed',
             'image'        => $this->firstPhoto($p),
@@ -624,6 +627,8 @@ class CustomerProgramService
             'id'                       => $p->uuid,
 
             'schedule_description' => $p->schedule_description,
+            'audience_group' => $this->audienceGroup($p),
+            'venue_timezone' => $p->venue?->timezone_override ?: config('app.timezone'),
             'listing_details' => array_diff_key($p->listing_details ?? [], array_flip(['enrolment','pricing_note','cancellation_policy','duration'])),
             'membership_model' => 'online_enrolment',
             'name'                     => $p->name,
@@ -743,6 +748,20 @@ class CustomerProgramService
         }
 
         return $out;
+    }
+
+    private function audienceGroup(ClassProgram $p): string
+    {
+        if (!empty($p->listing_details['audience_group'])) return $p->listing_details['audience_group'];
+        $age = match (strtolower((string) $p->audience)) {
+            'kids', 'children', 'youth' => 'kids',
+            'adults', 'adult' => 'adults',
+            default => null,
+        };
+        $gender = match ($this->effectiveGenderPolicy($p)) {
+            'women' => 'female', 'men' => 'male', default => 'mixed',
+        };
+        return $age ? $age.'_'.$gender : ($gender === 'mixed' ? 'everyone' : $gender);
     }
 
     protected function effectiveGenderPolicy(ClassProgram $p): string

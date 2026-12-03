@@ -135,8 +135,17 @@ export async function loadProgram(id) {
   return apiLoadProgram(id, brandOwnerId)
 }
 
-export function startMembershipTrial(id) {
-  return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/trial`, {method:'POST', body:{brand_owner:brandOwnerId || null}})
+export function loadMembershipBillingQuote(id, planId, startTrial) {
+  const query = { start_trial: startTrial ? 1 : 0 }
+  if (planId != null) query.plan_id = planId
+  if (brandOwnerId) query.brand_owner = String(brandOwnerId)
+  return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/billing-quote`, { query })
+}
+
+export function startMembershipTrial(id, fingerprint) {
+  return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/trial`, {
+    method: 'POST', body: { brand_owner: brandOwnerId ? String(brandOwnerId) : null, accepted_terms: true, terms_fingerprint: fingerprint },
+  })
 }
 export function loadOnlineMemberships(program = null) {
   const query = {}
@@ -154,9 +163,9 @@ export function changeOnlineMembership(id, action) {
   return apiFetch(`/marketplace/my-online-memberships/${id}/state`, {method:'POST', body:{action}})
 }
 
-export function purchaseMembership(id, requestId, planId) {
+export function purchaseMembership(id, requestId, planId, startTrial, fingerprint) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
-    method: 'POST', body: { request_id: requestId, plan_id:planId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+    method: 'POST', body: { request_id: requestId, plan_id: planId, start_trial: startTrial, accepted_terms: true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
   })
 }
 

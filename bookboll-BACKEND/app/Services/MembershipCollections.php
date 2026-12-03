@@ -11,6 +11,7 @@ use App\Models\ProviderMember;
 use App\Models\ProviderMemberPlan;
 use App\Models\User;
 use App\Support\MembershipListingPolicy as Policy;
+use App\Support\MembershipBillingQuote;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,22 +23,41 @@ class MembershipCollections
 {
     public function __construct(private MembershipCheckoutGateway $gateway, private ProviderMemberLedger $dues, private BusinessWalletLedger $wallets) {}
 
-    public function purchase(ClassProgram $program, User $customer, ?string $brand, string $reference, ?int $planId = null): string
+    public function purchase(ClassProgram $program, User $customer, ?string $brand, string $reference, ?int $planId = null, array $consent = []): string
     {
         abort_unless(Policy::visible($program, $brand), 404);
-        $order = DB::transaction(function () use ($program, $customer, $brand, $reference, $planId) {
+        $reserve = function () use ($program, $customer, $brand, $reference, $planId, $consent, &$stale) {
             User::whereKey($customer->id)->lockForUpdate()->firstOrFail();
             $channel = $brand ? 'provider_site' : 'marketplace';
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
+            $terms = $program->listing_details ?? [];
+            $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false));
+            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic']) {
+                MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
+            }
+            if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
+            if (!empty($consent['accepted_terms'])) {
+                $terms['sale_quote'] = $quote;
+                $terms['accepted_at'] = now()->toIso8601String();
+            }
             $previous = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)->where('plan_id', $planId);
             $retry = (clone $previous)->where('reference', $reference)->first();
             if ($retry) {
+                $stale = $retry->status === 'open' && !$this->openTermsMatch($retry, $quote, $channel);
                 return $retry;
             }
             abort_if(MembershipCollection::where('reference', $reference)->exists(), 409, 'Start a new checkout for this plan.');
             $open = (clone $previous)->where('status', 'open')->latest('id')->first();
             if ($open) {
+                $stale = !$this->openTermsMatch($open, $quote, $channel);
                 return $open;
+            }
+            abort_if((clone $previous)->where('status', 'subscribed')->whereNotIn('billing_state->status', ['canceled', 'incomplete_expired'])->exists(),
+                409, 'This automatic membership already exists. Manage it in My memberships.');
+            if ($quote['start_trial']) {
+                $used = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)
+                    ->whereIn('status', ['trial', 'paid', 'settling', 'subscribed', 'open'])->exists();
+                abort_if($used, 409, 'Free trials are available once before the first purchase.');
             }
             $last = (clone $previous)->whereIn('status', ['paid', 'settling'])->whereNotNull('member_id')->latest('id')->first();
             $member = $last ? ProviderMember::find($last->member_id) : null;
@@ -50,13 +70,39 @@ class MembershipCollections
             }
 
             abort_if($member?->status === 'paused', 409, 'Resume your membership before paying for another period.');
-            $terms = $program->listing_details ?? [];
             $amount = $plan?->amount ?? (($terms['promotion'] ?? '') === 'offer' ? $terms['offer_price'] : $program->monthly_price);
             return $this->order($program, $amount, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
                 ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
-        }, 3);
+        };
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $stale = false;
+            $order = DB::transaction($reserve, 3);
+            if (!$stale) return $this->link($order);
+            // Finish any interrupted session creation with its original idempotency key before expiring it.
+            if (!$order->session_id) $this->link($order);
+            $status = $this->refresh($order->refresh());
+            if ($status === 'open') {
+                try {
+                    $this->gateway->expire($order->session_id);
+                } catch (InvalidRequestException $e) {
+                    if ($this->refresh($order) === 'open') throw $e;
+                }
+                $status = $this->refresh($order);
+            }
+            abort_unless($status === 'expired', 409, 'Your earlier checkout completed. Check My memberships before starting another.');
+            abort_if($order->reference === $reference, 409, 'The old checkout has closed. Review the new terms to continue.');
+        }
+        abort(409, 'Your checkout changed. Review your membership and try again.');
+    }
 
-        return $this->link($order);
+    private function openTermsMatch(MembershipCollection $order, array $quote, string $channel): bool
+    {
+        if ($order->charge_id) return true; // A due period keeps the member's originally agreed rate.
+        if ($order->channel !== $channel) return false;
+        $old = $order->terms['sale_quote'] ?? null;
+        if ($old) return ($old['fingerprint'] ?? null) === $quote['fingerprint'];
+        return !$quote['automatic'] && !$quote['start_trial'] && $order->currency === $quote['currency']
+            && $order->interval === $quote['interval'] && $order->amount_minor === Money::toMinor($quote['first_amount'], $quote['currency']);
     }
 
     public function renew(User $customer, int $memberId, int $chargeId, ?string $brand, string $reference): string
@@ -87,6 +133,7 @@ class MembershipCollections
     public function periodOrder(ProviderMember $member, int $chargeId, int $actor, string $channel = 'dashboard', ?string $reference = null): MembershipCollection
     {
         $member = ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+        abort_if($member->automatic_contract_id, 409, 'Stripe collects this automatic membership. Use the subscription invoice for any outstanding payment.');
         $charge = $member->charges()->findOrFail($chargeId);
         $balance = (float) $charge->amount - (float) $charge->payments()->whereNull('voided_at')->sum('amount');
         abort_unless($balance > 0, 409, 'This period is already paid.');
@@ -136,10 +183,14 @@ class MembershipCollections
 
     public function refresh(MembershipCollection $order): string
     {
+        if ($order->stripe_invoice_id) return app(AutomaticMembershipBilling::class)->invoice($order->stripe_invoice_id);
         if (! $order->session_id) {
             return $order->status;
         }
         $session = $this->gateway->retrieve($order->session_id);
+        if (!empty($order->terms['sale_quote']['automatic'])) {
+            return app(AutomaticMembershipBilling::class)->checkout($order, $session);
+        }
         abort_unless($session['id'] === $order->session_id && ($session['metadata']['reference'] ?? null) === $order->reference
             && ($session['metadata']['source'] ?? null) === 'member_dues', 409, 'Membership payment reference mismatch.');
         if (($session['payment_status'] ?? '') !== 'paid') {
@@ -150,10 +201,18 @@ class MembershipCollections
             return $order->refresh()->status;
         }
         $pi = $session['payment_intent'];
+        abort_unless((int) $session['amount_total'] === $order->amount_minor && strtoupper($session['currency']) === $order->currency,
+            409, 'Stripe checkout does not match this membership fee.');
+        return $this->settle($order, $pi);
+    }
+
+    /** Single receipt and wallet ledger for upfront payments and each paid subscription invoice. */
+    public function settle(MembershipCollection $order, array $pi): string
+    {
         $charge = $pi['latest_charge'];
         abort_unless(($pi['status'] ?? '') === 'succeeded' && ($charge['paid'] ?? false) && ($charge['captured'] ?? false)
-            && (int) $charge['amount_captured'] === $order->amount_minor && strtoupper($charge['currency']) === $order->currency
-            && (int) $session['amount_total'] === $order->amount_minor && strtoupper($session['currency']) === $order->currency, 409, 'Stripe payment does not match this membership fee.');
+            && (int) $charge['amount_captured'] === $order->amount_minor && strtoupper($charge['currency']) === $order->currency,
+            409, 'Stripe payment does not match this membership fee.');
 
         return DB::transaction(function () use ($order, $charge, $pi) {
             $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;

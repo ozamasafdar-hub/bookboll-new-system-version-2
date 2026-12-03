@@ -6,6 +6,7 @@
  * cancel. The old /pass page redirects here.
  */
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
+import { billingDate } from '../../lib/membershipBilling.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal } from '../../customer/data.js'
@@ -20,7 +21,7 @@ const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
 const paying = ref(null)
 const attempts = new Map()
 const displayOnline = computed(() => {
-  const priority = member => member.payment_action?.kind === 'renew' ? 0 : member.status === 'converted' || member.status === 'cancelled' ? 2 : 1
+  const priority = member => ['renew', 'resolve_invoice'].includes(member.payment_action?.kind) ? 0 : member.status === 'converted' || member.status === 'cancelled' ? 2 : 1
   return [...online.value].sort((a, b) => priority(a) - priority(b))
 })
 async function payOnline(member) {
@@ -51,7 +52,17 @@ async function payOnline(member) {
 }
 async function manageOnline(m, action) {
   if (pendingAction.value) return
-  if (action==='cancel' && !window.confirm(m.trial || m.cancel_mode !== 'period_end' ? 'Cancel this membership and end access now?' : 'Cancel this membership at the end of your paid period?')) return
+  if (action === 'cancel') {
+    let message = 'Cancel this membership and end access now?'
+    if (m.billing_mode === 'automatic' && m.auto_status === 'trialing') {
+      message = 'Cancel your free trial now? Your access ends and your card will not be charged.'
+    } else if (m.billing_mode === 'automatic' && m.commitment_ends_on) {
+      message = 'Schedule cancellation on the first date allowed by your plan? Your minimum paid term ends ' + billingDate(m.commitment_ends_on) + '.'
+    } else if (!m.trial && m.cancel_mode === 'period_end') {
+      message = 'Cancel this membership at the end of your paid period?'
+    }
+    if (!window.confirm(message)) return
+  }
   pendingAction.value=true
   try {
     const r=await changeOnlineMembership(m.id,action)

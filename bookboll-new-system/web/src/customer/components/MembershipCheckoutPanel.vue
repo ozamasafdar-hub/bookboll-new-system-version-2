@@ -1,0 +1,137 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ensureSignedIn } from '../../lib/authGate.js'
+import { billingDate, billingMoney, paymentSchedule } from '../../lib/membershipBilling.js'
+import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
+
+const props = defineProps({
+  programId: { type: String, required: true },
+  planId: { type: [String, Number], default: null },
+  hasTrial: Boolean, checkingMemberships: Boolean, previousTrial: Boolean,
+})
+const router = useRouter()
+const mode = ref('paid'), quote = ref(null), checked = ref(false), quoting = ref(false)
+const busy = ref(false), error = ref(''), quoteError = ref('')
+const startTrial = computed(() => mode.value === 'trial' && props.hasTrial)
+const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
+const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy === 'auto_charge')
+const rows = computed(() => quote.value ? paymentSchedule(quote.value, startTrial.value) : [])
+const automatic = computed(() => quote.value?.automatic && !expires.value)
+const due = computed(() => quote.value && billingMoney(quote.value.amount_due_today, quote.value.currency))
+const trialEnd = computed(() => billingDate(quote.value?.trial_end))
+let attempt = '', sequence = 0
+
+watch(() => props.hasTrial, value => { mode.value = value ? 'trial' : 'paid' }, { immediate: true })
+async function refreshQuote() {
+  const version = ++sequence
+  checked.value = false
+  error.value = ''
+  quoteError.value = ''
+  quote.value = null
+  attempt = crypto.randomUUID()
+  quoting.value = true
+  try {
+    const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value)
+    if (version !== sequence) return
+    if (!result.success || !result.data?.fingerprint) throw Error(result.message || 'Could not load the membership terms.')
+    quote.value = result.data
+  } catch (e) {
+    if (version === sequence) quoteError.value = e.message
+  } finally {
+    if (version === sequence) quoting.value = false
+  }
+}
+watch([() => props.programId, () => props.planId, startTrial], refreshQuote, { immediate: true })
+
+async function submit() {
+  if (!checked.value || !quote.value || props.checkingMemberships || busy.value) return
+  const fingerprint = quote.value.fingerprint
+  busy.value = true
+  error.value = ''
+  try {
+    if (!await ensureSignedIn()) return
+    if (!checked.value || quote.value?.fingerprint !== fingerprint) return
+    const result = expires.value
+      ? await startMembershipTrial(props.programId, fingerprint)
+      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint)
+    if (!result.success) {
+      const message = result.message || 'Could not start the membership. Please try again.'
+      if ([409, 422].includes(result.status)) await refreshQuote()
+      throw Error(message)
+    }
+    if (expires.value) {
+      await router.push('/my-memberships')
+      return
+    }
+    const url = new URL(result.data?.url)
+    if (url.origin !== 'https://checkout.stripe.com') throw Error('Could not open Stripe checkout. Please try again.')
+    window.location.assign(url.href)
+  } catch (e) { error.value = e.message }
+  finally { busy.value = false }
+}
+</script>
+
+<template>
+  <section class="membership-checkout" aria-label="Membership checkout" :aria-busy="quoting || busy">
+    <p v-if="previousTrial" class="trial-ended">Your free trial has ended. Choose a paid membership to continue.</p>
+    <fieldset v-if="hasTrial" class="start-mode" :disabled="busy">
+      <legend>How would you like to start?</legend>
+      <label><input type="radio" value="trial" v-model="mode"> Free trial</label>
+      <label><input type="radio" value="paid" v-model="mode"> Start paid access today</label>
+    </fieldset>
+    <p v-if="quoting" role="status">Loading your payment schedule…</p>
+    <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
+    <template v-else-if="quote">
+      <div class="due-today"><span>Due today</span><strong>{{ due }}</strong></div>
+      <dl v-if="rows.length" class="payment-schedule">
+        <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
+      </dl>
+      <p v-if="expires">Your trial ends<span v-if="trialEnd"> on {{ trialEnd }}</span>. No card is required.</p>
+      <p v-else-if="automatic">Your saved card is charged automatically until cancellation takes effect.</p>
+      <p v-else-if="['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
+      <details class="checkout-policies" open>
+        <summary>Cancellation and pauses</summary>
+        <p v-if="cardTrial">You can cancel during the free trial to avoid the first charge.</p>
+        <p v-if="automatic && Number(quote.commitment_months) > 0">Once paid access starts, your minimum term runs<span v-if="quote.commitment_ends_on"> until {{ billingDate(quote.commitment_ends_on) }}</span>. You can schedule a cancellation in My memberships.</p>
+        <p v-else-if="quote.cancel_mode === 'period_end'">Cancelling paid access keeps your membership active through the paid period.</p>
+        <p v-else>Cancellation ends paid access immediately.</p>
+        <p>{{ quote.pause_mode === 'allowed' && !automatic ? 'You can pause and resume in My memberships.' : 'This plan does not allow pauses.' }}</p>
+      </details>
+      <label class="accept-terms">
+        <input v-model="checked" type="checkbox" :disabled="busy">
+        <span v-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
+        <span v-else-if="expires">I agree to the free trial dates and cancellation terms.</span>
+        <span v-else>I agree to the price, payment schedule and cancellation terms.</span>
+      </label>
+      <button type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
+        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
+      </button>
+      <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.membership-checkout { min-width: 0; }
+.membership-checkout p { margin: 10px 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
+.start-mode { display: grid; gap: 8px; margin: 16px 0; padding: 0; border: 0; }
+.start-mode legend, .checkout-policies summary { margin-bottom: 7px; font-size: 14px; font-weight: 650; }
+.start-mode label, .accept-terms { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.45; }
+.membership-checkout input { margin: .2em 0 0; accent-color: var(--brand); flex-shrink: 0; }
+.due-today { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 18px 0 12px; }
+.due-today strong { color: var(--text); font-size: 24px; }
+.due-today span { font-size: 14px; font-weight: 650; }
+.payment-schedule { margin: 0; font-size: 13.5px; }
+.payment-schedule div { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.2fr); gap: 10px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--border); }
+.payment-schedule dt { color: var(--text-muted); }
+.payment-schedule dd { margin: 0; text-align: end; line-height: 1.4; font-weight: 550; }
+.checkout-policies { margin: 14px 0; padding: 12px 0; border-block: 1px solid var(--border); }
+.checkout-policies summary { cursor: pointer; margin: 0; }
+.checkout-policies p { font-size: 13px; }
+.accept-terms { margin: 16px 0; }
+.pay-action { width: 100%; min-height: 44px; background: var(--brand, #2563eb); color: white; border: 0; border-radius: 8px; padding: 10px; font: inherit; font-weight: 650; cursor: pointer; }
+.pay-action:disabled { opacity: .55; cursor: default; }
+.membership-checkout .checkout-error { color: var(--danger-ink, #9e2838); }
+.membership-checkout :focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+</style>

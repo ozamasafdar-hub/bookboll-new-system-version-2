@@ -166,6 +166,7 @@ class StripeService
 
     public function handleWebhookEvent(\Stripe\Event $event): void
     {
+        if (app(AutomaticMembershipBilling::class)->webhook($event)) return;
         $object=$event->data->object;
         if (!($event->account ?? null) && ($object->metadata['source'] ?? null)==='member_dues') {
             if (str_starts_with($event->type,'checkout.session.') || in_array($event->type,['charge.updated','charge.refunded'],true)) {

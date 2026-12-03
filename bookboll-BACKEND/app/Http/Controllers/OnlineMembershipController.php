@@ -7,6 +7,8 @@ use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
 use App\Models\User;
 use App\Services\MembershipCollections;
+use App\Services\AutomaticMembershipBilling;
+use App\Support\MembershipBillingQuote;
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy;
 use Illuminate\Http\Request;
@@ -17,12 +19,18 @@ class OnlineMembershipController extends Controller
 {
     public function trial(Request $request, string $uuid)
     {
-        $data = $request->validate(['brand_owner' => 'nullable|string|max:100']);
+        $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
         abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
         $terms = $program->listing_details ?? [];
-        $days = (int) ($terms['trial_days'] ?? 0);
-        abort_unless(($terms['promotion'] ?? '') === 'trial' && $days >= 1 && $days <= 90, 422, 'This listing has no active trial.');
+        abort_if(($terms['trial_policy'] ?? '') === 'auto_charge', 422, 'Start this trial through Stripe to authorize the first charge.');
+        $quote = MembershipBillingQuote::for($program, null, true);
+        if (isset($terms['billing_mode']) || isset($data['terms_fingerprint'])) {
+            MembershipBillingQuote::verify($quote, $data['terms_fingerprint'] ?? null, (bool) ($data['accepted_terms'] ?? false));
+            $terms['sale_quote'] = $quote;
+            $terms['accepted_at'] = now()->toIso8601String();
+        }
+        $days = $quote['trial_days'];
         return DB::transaction(function () use ($request, $program, $terms, $days, $data) {
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
             $orders = MembershipCollection::where('program_id', $program->id)->where('customer_id', $user->id);
@@ -32,7 +40,7 @@ class OnlineMembershipController extends Controller
                 abort_unless($member?->effectiveStatus() === 'active', 409, 'You have already used this trial. Choose a paid membership to continue.');
                 return sendSuccess('Trial already registered', ['member_id' => $previous->member_id]);
             }
-            abort_if($orders->whereIn('status', ['paid','settling','open'])->exists(), 409, 'Trials are for new members before their first checkout.');
+            abort_if($orders->whereIn('status', ['paid','settling','open','subscribed'])->exists(), 409, 'Trials are for new members before their first checkout.');
             $start = now($program->venue?->timezone_override ?: config('app.timezone'))->startOfDay();
             $member = ProviderMember::create(['program_id'=>$program->id, 'name'=>$user->name, 'email'=>$user->email,
                 'plan_name'=>'Free trial', 'status'=>'active', 'agreed_fee'=>0, 'billing_interval'=>'once', 'currency'=>$program->currency,
@@ -47,7 +55,7 @@ class OnlineMembershipController extends Controller
     private function orders(Request $request)
     {
         return MembershipCollection::where('customer_id',$request->user()->id)->whereNotNull('member_id')
-            ->whereIn('status',['paid','settling','trial'])->orderBy('id');
+            ->whereIn('status',['paid','settling','trial','subscribed'])->orderBy('id');
     }
 
     public function index(Request $request, ProviderMemberLedger $ledger)
@@ -73,7 +81,7 @@ class OnlineMembershipController extends Controller
             $nextDue = null;
             if ($trial && $visible && in_array($status, ['active', 'expired'], true)) {
                 $action = ['kind' => 'convert_trial'];
-            } elseif (!$trial && $member->status === 'active' && $member->billing_interval !== 'once') {
+            } elseif (!$trial && !$member->automatic_contract_id && $member->status === 'active' && $member->billing_interval !== 'once') {
                 // Dues have the same venue-local cut-off as the provider register.
                 if (!$member->billing_initialized || ($member->next_due_on && $member->next_due_on <= $ledger->today($member))) {
                     $member = $ledger->sync($member);
@@ -88,7 +96,8 @@ class OnlineMembershipController extends Controller
                     ];
                 }
             }
-            $rows[] = [
+            $automatic = $member->automatic_contract_id ? AutomaticMembershipBilling::presentation($order) : [];
+            $rows[] = $automatic + [
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
                 'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
                 'status' => $status, 'ends_on' => $member->ends_on, 'trial' => $trial, 'listing_visible' => $visible,
@@ -96,6 +105,7 @@ class OnlineMembershipController extends Controller
                 'next_amount' => $nextDue ? (float) $member->agreed_fee : null,
                 'can_pause' => !$trial && ($order->terms['pause_mode'] ?? '') === 'allowed',
                 'cancel_mode' => $order->terms['cancel_mode'] ?? 'immediate',
+                'billing_mode' => 'manual',
             ];
         }
         return sendSuccess('Online memberships', ['memberships'=>$rows]);
@@ -114,6 +124,11 @@ class OnlineMembershipController extends Controller
     {
         $action = $request->validate(['action'=>'required|in:cancel,pause,resume'])['action'];
         $order = $this->orders($request)->where('member_id',$id)->firstOrFail();
+        if ($order->stripe_subscription_id) {
+            abort_unless($action === 'cancel', 422, 'This automatically billed plan does not offer pauses.');
+            app(AutomaticMembershipBilling::class)->cancel($order);
+            return sendSuccess('Stripe cancellation updated.');
+        }
         return DB::transaction(function () use ($order, $action, $id, $ledger) {
             $member = ProviderMember::whereKey($id)->lockForUpdate()->firstOrFail();
             abort_if(MembershipCollection::where('member_id',$id)->where('status','open')->exists(), 409, 'Finish or close the outstanding payment link before changing this membership.');

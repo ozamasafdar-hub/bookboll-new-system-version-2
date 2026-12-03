@@ -1029,6 +1029,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
             Route::post('programs/{uuid}/purchase', [\App\Http\Controllers\MembershipCollectionController::class, 'purchase']);
         });
     });
+    Route::get('programs/{uuid}/billing-quote', [\App\Http\Controllers\MembershipCollectionController::class, 'quote'])->middleware('throttle:60,1,membership-quote:');
     Route::get('programs/{uuid}/hours', [CustomerProgramController::class, 'hours'])->name('programs.hours');
 });
 Route::middleware('throttle:30,1,membership-public:')->group(function () {

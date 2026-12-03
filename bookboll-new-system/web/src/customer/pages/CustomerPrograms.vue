@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { selectedCity } from '../../lib/customerSession.js'
 import { loadPrograms } from '../../customer/data.js'
-import { audienceMatches } from '../../lib/membershipCategories.js'
+import { audienceFilterOptions, membershipAudience } from '../../lib/membershipCategories.js'
 import ProgramCard from '../components/ProgramCard.vue'
 import RecruitBanner from '../components/RecruitBanner.vue'
 import { Search, Dumbbell, SlidersHorizontal } from 'lucide-vue-next'
@@ -12,21 +12,13 @@ import { isWhiteLabel } from '../../lib/brand.js'
 const all = ref([])
 const loading = ref(true)
 const q = ref('')
-const aud = ref('all')   // audience filter: all | kids | adults | ladies | men
+const aud = ref('all')
 
 async function load() { loading.value = true; all.value = await loadPrograms(selectedCity.value?.id); loading.value = false }
 onMounted(load)
 watch(() => selectedCity.value?.id, load)
 
-// Audience options — always offer Kids/Adults; add Women/Men only if present in the
-// results (via the gym access audience OR a class/academy gender policy).
-const AUD_LABELS = { all: 'All', kids: 'Kids', adults: 'Adults', ladies: 'Women only', men: 'Men only' }
-const audChips = computed(() => {
-  const keys = ['all', 'kids', 'adults']
-  if (all.value.some(p => p.audience === 'ladies' || p.gender === 'women')) keys.push('ladies')
-  if (all.value.some(p => p.audience === 'men' || p.gender === 'men')) keys.push('men')
-  return keys.map(k => ({ key: k, label: AUD_LABELS[k] }))
-})
+const audChips = computed(() => audienceFilterOptions(all.value))
 
 // ── Filters (dashboard-style dropdown) — options come from what is ACTUALLY
 // offered in the selected city, never the full static taxonomy.
@@ -77,7 +69,7 @@ useSeo(() => {
 const filtered = computed(() => {
   const s = q.value.trim().toLowerCase()
   return all.value.filter(p => {
-    if (!audienceMatches(aud.value, p.audience, p.gender)) return false
+    if (!(aud.value === 'all' || membershipAudience(p) === aud.value)) return false
     if (fCat.value !== 'all' && p.category !== fCat.value) return false
     if (fSub.value !== 'all' && p.sport !== fSub.value) return false
     if (s && !(p.name.toLowerCase().includes(s) || (p.sport || '').toLowerCase().includes(s))) return false
@@ -91,7 +83,7 @@ const filtered = computed(() => {
     <header class="discover-head"><div><h1><Dumbbell :size="29" /> Memberships{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }}</h1><p>Build a routine you enjoy. Explore gym access, guided classes and academy programs.</p></div></header>
     <div class="discover-tools"><label class="discover-search"><Search :size="21" /><input v-model="q" type="search" aria-label="Search memberships" placeholder="Search by membership, activity or sport" /></label>
       <div v-if="availCategories.length" class="discover-filters" aria-label="Membership category"><button class="discover-filter" :class="{on:fCat==='all'}" :aria-pressed="fCat==='all'" @click="fCat='all'">All memberships</button><button v-for="category in availCategories" :key="category.key" class="discover-filter" :class="{on:fCat===category.key}" :aria-pressed="fCat===category.key" @click="fCat=category.key">{{ category.label }}</button></div>
-      <div v-if="all.length" class="membership-filters"><label>Who’s it for?<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
+      <div v-if="all.length" class="membership-filters"><label>Audience<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
     </div>
     <div v-if="loading" class="discover-loading" role="status">Finding memberships…</div>
     <template v-else><div v-if="filtered.length" class="discover-result-head"><h2>{{ filtered.length }} memberships to explore</h2><p>Choose a plan that fits your routine</p></div><div v-if="filtered.length" class="cgrid"><ProgramCard v-for="p in filtered" :key="p.id" :program="{ ...p, cityName: selectedCity?.name }" /></div>

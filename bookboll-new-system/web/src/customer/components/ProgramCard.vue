@@ -1,27 +1,13 @@
 <script setup>
 import { computed } from 'vue'
-import { MapPin, Dumbbell, ChevronRight, Users } from 'lucide-vue-next'
+import { MapPin, Dumbbell, ChevronRight } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
 import { haversineKm, formatDistance } from '../../lib/distance.js'
-import { MEMBER_COUNT_MIN } from '../../customer/data.js'
-import { audienceLabel, categoryIsGym, effectiveGenderPolicy, genderPolicyLabel } from '../../lib/membershipCategories.js'
+import { membershipAudienceLabel } from '../../lib/membershipCategories.js'
 const props = defineProps({ program: { type: Object, required: true } })
-// Social proof: only show the "N members" pill once a program has real traction, so a
-// brand-new program never advertises "1 member". Below the threshold → hidden.
-const memberCount = computed(() => Number(props.program.memberCount) || 0)
-const showMembers = computed(() => false)
 const img = computed(() => props.program.image || '')
 const color = computed(() => props.program.color || '#7c3aed')
-const isGym = computed(() => categoryIsGym(props.program.category))
-// Gender policy tag (mixed/men/women). Gyms always show it — "Mixed" included, since
-// that's the tag gym browsers look for; class/academy only when men-/women-only (less
-// clutter — their age chip already occupies the corner). Falls back to the gym access
-// audience (ladies/men) for rows saved before the gender_policy migration.
-const gender = computed(() => props.program.gender || effectiveGenderPolicy(props.program))
-const genderChip = computed(() => (isGym.value || gender.value !== 'mixed') ? genderPolicyLabel(gender.value) : '')
-// Hide the no-signal default "Everyone"; show Kids/Adults/Both. Gym access values
-// (ladies/men) are suppressed — the gender chip now carries that meaning.
-const audience = computed(() => !isGym.value && props.program.audience && props.program.audience !== 'everyone' ? audienceLabel(props.program.audience) : '')
+const audience = computed(() => membershipAudienceLabel(props.program))
 // "X km away" — only when the visitor has shared their location AND the venue is pinned.
 const distance = computed(() => {
   const u = userCoords.value, p = props.program
@@ -35,11 +21,7 @@ const distance = computed(() => {
     <div class="pc-img" :style="img ? { backgroundImage: `url(${img})` } : { background: color }">
       <div v-if="!img" class="pc-img-fallback"><Dumbbell :size="34" /></div>
       <span v-if="program.offerBadge" class="pc-trial">{{ program.offerBadge }}</span>
-      <!-- Top-right chip stack: age (class/academy) + gender policy (mixed/men/women). -->
-      <div class="pc-chips">
-        <span v-if="audience" class="pc-aud" :class="'aud-' + program.audience">{{ audience }}</span>
-        <span v-if="genderChip" class="pc-aud pc-gen" :class="'gp-' + gender">{{ genderChip }}</span>
-      </div>
+      <div v-if="audience" class="pc-chips"><span class="pc-aud">{{ audience }}</span></div>
       <!-- Proximity pill (only when the visitor has shared their location). -->
       <span v-if="distance" class="pc-dist"><MapPin :size="11" /> {{ distance }}</span>
     </div>
@@ -48,7 +30,7 @@ const distance = computed(() => {
       <div class="pc-foot">
         <span v-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per">/{{ program.interval || 'month' }}</span></span>
         <span v-if="!Number(program.price)" class="pc-price">View plans</span>
-        <span class="pc-foot-r"><span v-if="showMembers" class="pc-members"><Users :size="11" /> {{ memberCount.toLocaleString() }} members</span><span v-else-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
+        <span class="pc-foot-r"><span v-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
       </div>
     </div>
   </router-link>

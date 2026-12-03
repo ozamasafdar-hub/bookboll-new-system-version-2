@@ -10,6 +10,7 @@ use App\Support\AdminAlerts;
 use App\Models\User;
 use App\Models\Venue;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Admin Approvals queue — listings + class_programs (content tab).
@@ -233,8 +234,18 @@ class ApprovalsDashboardService
 
     protected function applyProgramApprove(ClassProgram $pg): void
     {
+        DB::transaction(function () use ($pg) {
+            $locked = ClassProgram::whereKey($pg->id)->lockForUpdate()->firstOrFail();
+            $this->publishProgram($locked);
+            app(MembershipListingSchedule::class)->sync($locked, auth()->id());
+        });
+    }
+
+    private function publishProgram(ClassProgram $pg): void
+    {
         if ($this->isContentUpdate($pg->approval_status, $pg->pending_content)) {
             $pc = is_array($pg->pending_content) ? $pg->pending_content : [];
+            $pg->fill(array_intersect_key($pc, array_flip(['monthly_price', 'currency', 'billing_interval', 'audience', 'gender_policy', 'sport_category', 'coach_name', 'category'])));
             $pg->update([
                 'contact_phone' => $pc['contact_phone'] ?? $pg->contact_phone,
                 'schedule_description' => $pc['schedule_description'] ?? $pg->schedule_description,

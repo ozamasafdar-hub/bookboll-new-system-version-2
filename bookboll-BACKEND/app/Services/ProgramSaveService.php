@@ -9,7 +9,9 @@ use App\Models\ProviderTrialAgreement;
 use App\Models\Venue;
 use App\Support\AccessScope;
 use App\Support\CityModules;
-use App\Support\PremiumPlan;
+use App\Support\CommissionPolicy;
+use App\Support\Money;
+use App\Support\StripeMinimumCharge;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -37,7 +39,7 @@ class ProgramSaveService
     public const PLATFORM_COMMISSION = 10;
 
     /** Fields that require approval before customers see them. */
-    protected const CONTENT_KEYS = ['name', 'description', 'photo_url', 'images', 'contact_phone', 'schedule_description', 'listing_details'];
+    protected const CONTENT_KEYS = ['name', 'description', 'photo_url', 'images', 'schedule_description', 'listing_details', 'monthly_price', 'currency', 'billing_interval', 'audience', 'gender_policy', 'sport_category', 'coach_name', 'category'];
 
     public function store(Request $request)
     {
@@ -103,7 +105,11 @@ class ProgramSaveService
             return sendError('Nothing to change.');
         }
 
-        $program->update($patch);
+        DB::transaction(function () use ($program, $patch, $request) {
+            $locked = ClassProgram::whereKey($program->id)->lockForUpdate()->firstOrFail();
+            $locked->update($patch);
+            app(MembershipListingSchedule::class)->sync($locked, $request->user()->id);
+        });
 
         return sendSuccess('Program updated', ['program' => $program->fresh()]);
     }
@@ -138,23 +144,21 @@ class ProgramSaveService
         abort_if($venue && $allowed !== null && !in_array((int) $venue->id, $allowed, true), 403, 'This venue is outside your business or jurisdiction.');
         // Ownership follows the venue, never an arbitrary browser-supplied owner.
         $ownerId = $venue ? ((int) $venue->owner_user_id ?: null) : $ownerId;
-        $candidate = $existing ? clone $existing : new ClassProgram();
-        $candidate->fill(['venue_id' => $venue?->id, 'mapped_owner_user_id' => $ownerId, 'owner_user_id' => $ownerId]);
-        $candidate->setRelation('venue', $venue);
+        $data['currency'] = strtoupper(CommissionPolicy::venueCurrency($venue));
+        $data['contact_phone'] = $venue?->phone ?? '';
 
-        $data['contact_phone'] = trim($data['contact_phone'] ?? $venue?->phone ?? '');
         if (!$isDraft) {
             abort_unless($venue, 422, 'Choose a venue before publishing.');
-            abort_unless(!empty($data['currency']) && \App\Support\Money::toMinor($data['monthly_price'] ?? 0, $data['currency']) > 0, 422, 'Enter the membership price and currency before publishing.');
-            $candidate->contact_phone = $data['contact_phone'];
-            abort_unless(preg_match('/^\\+[1-9]\\d{7,14}$/', preg_replace('/[\\s().-]/', '', $data['contact_phone'])), 422, 'Enter a valid international contact number including the country code.');
+            abort_unless($data['currency'], 422, 'Set the venue country or its currency before publishing.');
+            abort_unless(Money::toMinor($data['monthly_price'] ?? 0, $data['currency']) > 0, 422, 'Enter a membership price before publishing.');
+            abort_if(StripeMinimumCharge::isBelowFloor((float) $data['monthly_price'], $data['currency']), 422, 'The membership price is below the minimum for card payments in this currency.');
         }
         $settings = $data['listing_details'] ?? [];
-        if (($settings['promotion'] ?? '') === 'offer') {
+        if (!$isDraft && ($settings['promotion'] ?? '') === 'offer') {
             abort_unless(\App\Support\Money::toMinor($settings['offer_price'] ?? 0, $data['currency'] ?? null) > 0 && \App\Support\Money::toMinor($settings['offer_price'], $data['currency'] ?? null) < \App\Support\Money::toMinor($data['monthly_price'] ?? 0, $data['currency'] ?? null), 422, 'The offer price must be above zero and below the standard price.');
         }
-        if (($settings['promotion'] ?? '') === 'trial') abort_unless(!empty($settings['trial_days']), 422, 'Choose the free trial length.');
-        if (!empty($settings['duration_unit'])) abort_unless(!empty($settings['duration_count']), 422, 'Enter the access duration.');
+        if (!$isDraft) $this->validateTerms($data, $settings);
+        if (!$isDraft && !empty($settings['duration_unit'])) abort_unless(!empty($settings['duration_count']), 422, 'Enter the access duration.');
         $data['show_on_provider_site'] ??= $existing?->show_on_provider_site ?? true;
         $base = $this->buildAttributes($data, $ownerId);
 
@@ -166,15 +170,7 @@ class ProgramSaveService
             $base['is_draft'] = false;
         }
 
-        $content = [
-            'listing_details' => $base['listing_details'] ?? [],
-            'contact_phone' => $base['contact_phone'] ?? '',
-            'schedule_description' => $base['schedule_description'] ?? '',
-            'name'        => $base['name'] ?? '',
-            'description' => $base['description'] ?? '',
-            'photo_url'   => $base['photo_url'] ?? '',
-            'images'      => $base['images'] ?? [],
-        ];
+        $content = array_intersect_key($base, array_flip(self::CONTENT_KEYS));
 
         // Captured before the write so a re-save of something already queued does
         // not raise a second alert.
@@ -182,6 +178,9 @@ class ProgramSaveService
         $entersReview = false;
 
         $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, &$entersReview) {
+            if ($existing) {
+                $existing = ClassProgram::lockForUpdate()->findOrFail($existing->id);
+            }
             [$program, $stageMode] = $existing
                 ? $this->applyUpdate($existing, $base, $content, $isAdmin, $isDraft)
                 : $this->applyCreate($base, $isAdmin, $isDraft);
@@ -191,6 +190,8 @@ class ProgramSaveService
             $program->forceFill([
                 'pending_content' => $stageMode === 'content' ? $content : null,
             ])->save();
+
+            app(MembershipListingSchedule::class)->sync($program, $request->user()->id);
 
             // Submission stamp — only when something actually entered the queue.
             if (! $isAdmin && in_array($stageMode, ['full', 'content'], true)) {
@@ -282,15 +283,7 @@ class ProgramSaveService
             return [$existing->fresh(), 'full'];
         }
 
-        $liveApproved = [
-            'listing_details' => $existing->listing_details ?? [],
-            'contact_phone' => $existing->contact_phone ?: '',
-            'schedule_description' => $existing->schedule_description ?: '',
-            'name'        => $existing->name ?: '',
-            'description' => $existing->description ?: '',
-            'photo_url'   => $existing->photo_url ?: '',
-            'images'      => is_array($existing->images) ? $existing->images : [],
-        ];
+        $liveApproved = $existing->only(self::CONTENT_KEYS);
 
         // Either way only the operational fields are written; the difference is
         // whether the changed content gets staged for review.
@@ -308,6 +301,9 @@ class ProgramSaveService
     protected function contentChanged(array $next, array $live): bool
     {
         foreach (self::CONTENT_KEYS as $k) {
+            if ($k === 'monthly_price' && (float) $next[$k] === (float) $live[$k]) {
+                continue;
+            }
             $a = $next[$k] ?? null;
             $b = $live[$k] ?? null;
             if (is_array($a) || is_array($b)) {
@@ -381,15 +377,60 @@ class ProgramSaveService
         ];
     }
 
+    private function validateTerms(array $data, array $settings): void
+    {
+        $interval = $data['billing_interval'] ?? 'monthly';
+        $automatic = ($settings['billing_mode'] ?? 'manual') === 'automatic';
+        $promotion = $settings['promotion'] ?? 'none';
+        if ($automatic) {
+            abort_unless(in_array($interval, ['weekly', 'monthly', 'yearly'], true), 422, 'Choose a recurring billing period for automatic payments.');
+            abort_if(!empty($settings['duration_unit']) || !empty($settings['session_count']), 422, 'Choose a rolling membership for automatic payments.');
+            abort_if(($settings['pause_mode'] ?? 'disabled') === 'allowed' || ($settings['cancel_mode'] ?? 'period_end') !== 'period_end', 422, 'Automatic plans end at a billing boundary and cannot be paused.');
+        }
+        if (!empty($settings['commitment_months'])) {
+            abort_unless($automatic && $interval === 'monthly', 422, 'A minimum term needs monthly instalments paid automatically.');
+        }
+        if ($promotion === 'trial') {
+            abort_unless((bool) ($settings['trial_days'] ?? 0) !== (bool) ($settings['trial_months'] ?? 0), 422, 'Choose a trial length in days or calendar months.');
+            abort_if(!$automatic && ($settings['trial_policy'] ?? 'expires') === 'auto_charge', 422, 'Choose what happens to the membership when its trial ends.');
+        }
+        if ($promotion === 'offer') {
+            abort_if(StripeMinimumCharge::isBelowFloor((float) $settings['offer_price'], $data['currency']), 422, 'The offer price is below the minimum for card payments.');
+            if (!empty($settings['offer_cycles'])) {
+                abort_unless($automatic && ($interval !== 'weekly' || (int) $settings['offer_cycles'] === 1), 422, 'Choose a supported introductory billing period.');
+            }
+        }
+        $lastEnd = [];
+        $slots = collect($settings['schedule'] ?? [])->sortBy('start_time');
+        foreach ($slots as $slot) {
+            $day = (int) $slot['weekday'];
+            abort_if($slot['end_time'] <= $slot['start_time'], 422, 'Each class must end after its start time on the same day.');
+            abort_if(isset($lastEnd[$day]) && $slot['start_time'] < $lastEnd[$day], 422, 'Class times overlap on the same day.');
+            $lastEnd[$day] = $slot['end_time'];
+        }
+    }
+
     protected function validated(Request $request): array
     {
+        $timeRequired = $request->boolean('is_draft') ? 'nullable' : 'required';
         return $request->validate([
             'name' => 'required|string|max:150', 'location_id' => 'nullable|integer|exists:venues,id',
             'description' => 'nullable|string|max:10000', 'contact_phone' => 'nullable|string|max:40',
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',
             'currency' => 'nullable|string|alpha:ascii|size:3', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
-            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode',
+            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule',
+            'listing_details.billing_mode' => 'nullable|in:manual,automatic',
+            'listing_details.trial_policy' => 'nullable|in:expires,auto_charge',
+            'listing_details.trial_months' => 'nullable|integer|between:1,3',
+            'listing_details.commitment_months' => 'nullable|integer|between:0,24',
+            'listing_details.offer_cycles' => 'nullable|integer|between:1,12',
+            'listing_details.audience_group' => 'nullable|in:everyone,kids_female,kids_male,kids_mixed,adults_female,adults_male,adults_mixed',
+            'listing_details.schedule' => 'nullable|array|max:60|list',
+            'listing_details.schedule.*' => 'required|array:weekday,start_time,end_time',
+            'listing_details.schedule.*.weekday' => $timeRequired.'|integer|between:1,7',
+            'listing_details.schedule.*.start_time' => $timeRequired.'|date_format:H:i',
+            'listing_details.schedule.*.end_time' => $timeRequired.'|date_format:H:i',
             'listing_details.type' => 'nullable|in:ongoing,course,pack,camp,drop_in',
             ...array_fill_keys(array_map(fn ($key) => 'listing_details.'.$key, ['inclusions','age_group','level','duration','access','requirements','cancellation_policy','enrolment','pricing_note']), 'nullable|string|max:2000'),
             'listing_details.session_count' => 'nullable|integer|min:1|max:10000',

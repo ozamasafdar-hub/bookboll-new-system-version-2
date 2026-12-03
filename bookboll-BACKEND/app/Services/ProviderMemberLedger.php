@@ -19,6 +19,8 @@ class ProviderMemberLedger {
         };
     }
     public function sync(ProviderMember $member): ProviderMember {
+        // Stripe invoices create the periods for automatic contracts, including trial and discounted periods.
+        if ($member->automatic_contract_id) return $member->fresh();
         return DB::transaction(function() use($member) {
             $m=ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
             if (!$m->billing_initialized) {
