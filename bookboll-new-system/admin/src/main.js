@@ -122,6 +122,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (authLoading.value) await initAuth()
+  if (to.path === '/subscriptions' && to.query.view === 'plans') return { path: '/memberships', replace: true }
   const area = to.meta?.area || 'admin'
   if (area === 'admin' && !authUser.value) return '/login'
   if (area === 'auth' && authUser.value && !to.meta?.allowAuthed) return '/admin'

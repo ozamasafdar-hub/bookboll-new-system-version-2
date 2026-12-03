@@ -153,3 +153,72 @@ it('stages membership information changes and publishes them only on approval',f
     $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve',[])->assertOk();
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Twelve lessons');
 });
+
+it('enrols at the listing price, rejects a stale offer and records offline instalments once', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-10 12:00:00','Asia/Qatar'));
+    $this->program->update(['currency'=>'QAR','monthly_price'=>100,'billing_interval'=>'monthly','listing_details'=>[
+        'promotion'=>'offer','offer_price'=>60,'offer_cycles'=>2,'billing_mode'=>'automatic','commitment_months'=>3,
+    ]]);
+    $url = '/api/admin/provider-members';
+    $quote = fn () => $this->getJson($url)->assertOk()->json('data.programs.0.enrolment_options.0');
+    $offer = $quote();
+    expect($offer['first_amount'])->toEqual(60);
+    $body = ['program_id'=>$this->program->id,'name'=>'Counter enrolment','starts_on'=>'2027-01-10','terms_source'=>'listing',
+        'terms_fingerprint'=>$offer['fingerprint'],'enrolment_reference'=>(string) Str::uuid(),'agreed_fee'=>1,'currency'=>'USD','billing_interval'=>'once'];
+    $this->program->update(['monthly_price'=>120]);
+    $this->postJson($url,$body)->assertConflict();
+    $body['terms_fingerprint']=$quote()['fingerprint'];
+    $member=$this->postJson($url,$body)->assertOk()->assertJsonPath('data.member.currency','QAR')
+        ->assertJsonPath('data.member.billing_interval','monthly')->assertJsonPath('data.member.total_due',60)
+        ->assertJsonPath('data.member.received',0)->assertJsonPath('data.member.automatic_contract_id',null)->json('data.member.id');
+    $this->postJson($url,$body)->assertOk()->assertJsonPath('data.member.id',$member);
+    $this->assertDatabaseCount('provider_members',1);
+    $this->assertDatabaseCount('provider_member_payments',0);
+    $this->assertDatabaseCount('membership_collections',0);
+    $this->program->update(['monthly_price'=>200]);
+    $this->getJson("$url/$member")->assertOk()->assertJsonPath('data.member.enrolment_channel','dashboard');
+    $this->postJson("$url/$member/state",['status'=>'cancelled','reason'=>'End after the commitment'])->assertOk();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-10 12:00:00','Asia/Qatar'));
+    $this->getJson("$url/$member")->assertOk()->assertJsonPath('data.member.next_amount',120);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-04-10 12:00:00','Asia/Qatar'));
+    $this->getJson("$url/$member")->assertOk()->assertJsonCount(3,'data.member.charges')->assertJsonPath('data.member.total_due',240)
+        ->assertJsonPath('data.member.next_due_on',null)->assertJsonPath('data.member.effective_status','expired');
+});
+
+it('offers a paid offline enrolment for a trial listing and keeps incomplete listings out of checkout', function () {
+    $url = '/api/admin/provider-members';
+    $this->getJson($url)->assertOk()->assertJsonCount(0,'data.programs.0.enrolment_options');
+    $this->program->update(['monthly_price'=>90,'billing_interval'=>'weekly','listing_details'=>[
+        'promotion'=>'trial','trial_days'=>7,'trial_policy'=>'auto_charge','billing_mode'=>'automatic',
+    ]]);
+    $offer=$this->getJson($url)->assertOk()->assertJsonPath('data.programs.0.enrolment_options.0.online_trial',true)->json('data.programs.0.enrolment_options.0');
+    $this->postJson($url,['program_id'=>$this->program->id,'name'=>'Weekly member','starts_on'=>now()->toDateString(),
+        'terms_source'=>'listing','terms_fingerprint'=>$offer['fingerprint'],'enrolment_reference'=>(string) Str::uuid()])
+        ->assertOk()->assertJsonPath('data.member.total_due',90)->assertJsonPath('data.member.trial_policy',null);
+    $this->assertDatabaseCount('membership_collections',0);
+});
+
+it('enrols a staff member on the selected term schedule and records only the fee on the money collected', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-01 12:00:00','Asia/Qatar'));
+    $this->program->update(['monthly_price'=>100,'billing_interval'=>'term','listing_details'=>[
+        'type'=>'camp','promotion'=>'package','package_months'=>3,'package_payments'=>'both',
+        'package_monthly_price'=>80,'package_upfront_price'=>210,'package_cancel'=>'term_end',
+        'access_window'=>'fixed','term_starts_on'=>'2027-02-15','term_ends_on'=>'2027-05-15',
+    ]]);
+    $url='/api/admin/provider-members';
+    $options=collect($this->getJson($url)->assertOk()->json('data.programs.0.enrolment_options'))->keyBy('payment_option');
+    foreach (['monthly'=>80, 'upfront'=>210] as $method=>$first) {
+        $body=['program_id'=>$this->program->id,'name'=>'Camp member '.$method,'starts_on'=>'2027-02-01','terms_source'=>'listing',
+            'enrolment_reference'=>(string) Str::uuid(),'payment_option'=>$method,'terms_fingerprint'=>$options[$method]['fingerprint']];
+        $member=$this->postJson($url,$body)->assertOk()->assertJsonPath('data.member.starts_on','2027-02-15')
+            ->assertJsonPath('data.member.ends_on','2027-05-15')->assertJsonPath('data.member.balance',$first)
+            ->assertJsonPath('data.member.next_due_on',$method==='monthly'?'2027-03-01':null)->json('data.member');
+        $receipt=['request_id'=>(string) Str::uuid(),'charge_id'=>$member['charges'][0]['id'],'method'=>'cash',
+            'amount'=>50,'paid_on'=>'2027-02-01','expected_offline_fee_rate'=>4];
+        $record=$url.'/'.$member['id'];
+        $this->postJson($record.'/payments',$receipt)->assertOk();
+        $this->postJson($record.'/payments',$receipt)->assertOk();
+        $this->getJson($record)->assertOk()->assertJsonCount(1,'data.payments')->assertJsonPath('data.payments.0.platform_fee',2)
+            ->assertJsonPath('data.member.balance',$first-50);
+    }
+});

@@ -18,6 +18,13 @@ class ProviderMemberLedger {
             default=>null,
         };
     }
+    private function periodAmount(ProviderMember $member, int $periodsIssued)
+    {
+        $terms = $member->offline_listing_terms;
+        return !empty($terms['offer_cycles']) && $periodsIssued >= $terms['offer_cycles']
+            ? $terms['regular_amount'] : $member->agreed_fee;
+    }
+
     public function sync(ProviderMember $member): ProviderMember {
         // Stripe invoices create the periods for automatic contracts, including trial and discounted periods.
         if ($member->automatic_contract_id) return $member->fresh();
@@ -36,6 +43,7 @@ class ProviderMemberLedger {
             }
             $today=$this->today($m);
             if ($m->status==='active') {
+                $issued = !empty($m->offline_listing_terms['offer_cycles']) ? $m->charges()->count() : 0;
                 while ($m->next_due_on && $m->next_due_on<=$today && (!$m->ends_on || $m->next_due_on<=$m->ends_on)) {
                     if ($dates) {
                         $index = array_search($m->next_due_on, $dates, true);
@@ -45,7 +53,7 @@ class ProviderMemberLedger {
                     }
                     $end=$next ? CarbonImmutable::parse($next)->subDay()->toDateString() : $m->ends_on;
                     if ($m->ends_on && $end) $end=min($end,$m->ends_on);
-                    $m->charges()->firstOrCreate(['period_start'=>$m->next_due_on],['period_end'=>$end,'due_on'=>$m->next_due_on,'amount'=>$m->agreed_fee,'currency'=>$m->currency]);
+                    $m->charges()->firstOrCreate(['period_start'=>$m->next_due_on],['period_end'=>$end,'due_on'=>$m->next_due_on,'amount'=>$this->periodAmount($m, $issued++),'currency'=>$m->currency]);
                     $m->next_due_on=$next;
                 }
             }
@@ -62,7 +70,7 @@ class ProviderMemberLedger {
         });
         $next=$m->status==='active' && $m->next_due_on && (!$m->ends_on || $m->next_due_on<=$m->ends_on) ? $m->next_due_on : null;
         return ['charges'=>$charges,'total_due'=>round($charges->sum('amount'),2),'received'=>round($charges->sum('received'),2),'balance'=>round($charges->sum('balance'),2),
-            'overdue'=>round($charges->where('status','overdue')->sum('balance'),2),'next_due_on'=>$next];
+            'overdue'=>round($charges->where('status','overdue')->sum('balance'),2),'next_due_on'=>$next,'next_amount'=>$next ? $this->periodAmount($m,$charges->count()) : null];
     }
 
     /** The first payable instalment, after any partial collections by staff. */

@@ -1,6 +1,16 @@
 # Free membership listings and provider management
 
-Current product decision, 28 November 2026. This supersedes paid marketplace listing subscriptions and the Premium website restriction in earlier membership notes.
+## Current dashboard workflow
+
+Membership listings own prices, offers, policies, visibility and class schedules. The member register links to the listing editor. The class calendar handles dated sessions and their attendance rosters.
+
+Customers enrol through Bookboll marketplace or the provider website. Automatic subscriptions and card trials require customer authorisation at checkout. Staff can use **Add offline member** for direct enrolments. They select a listing and, when offered, an instalment or upfront price. The register snapshots the terms and checks for price changes before saving.
+
+Staff can leave a balance outstanding, record a direct payment, or share a QR code and payment link for a specific period. The default offline system fee is 4% of the amount recorded. An online payment carries the configured platform fee (10% by default) plus gateway charges. The dashboard shows applicable listing rates. Stripe handles collections for saved-card subscriptions.
+
+## Historical release notes from 28 November 2026
+
+The following sections document the original register and its acceptance checks at that date.
 
 ## Product rules
 
