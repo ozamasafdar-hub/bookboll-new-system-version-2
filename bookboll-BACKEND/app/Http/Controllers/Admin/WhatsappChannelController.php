@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\WhatsappQueueService;
+use App\Services\WhatsappCampaignAudience;
 use App\Services\WhatsappDeliveryReport;
 use App\Services\WhatsappService;
 use Illuminate\Http\Request;
@@ -23,6 +24,34 @@ class WhatsappChannelController extends Controller
         protected WhatsappQueueService $queue,
     ) {}
 
+    public function campaignReadiness(Request $request)
+    {
+        return sendSuccess('Campaign sender', WhatsappService::campaignReadiness($this->whatsapp->senderForCaller($request->user())));
+    }
+
+    public function campaignTemplates(Request $request)
+    {
+        $sender = $this->whatsapp->senderForCaller($request->user());
+        $readiness = WhatsappService::campaignReadiness($sender);
+        if (!$readiness['ready']) return sendSuccess('Campaign templates', ['ok'=>false, 'templates'=>[], 'error'=>'Complete WhatsApp sender setup first.']);
+        if (!$readiness['delivery_enabled']) return sendSuccess('Campaign templates', ['ok'=>false, 'templates'=>[], 'error'=>'Template review is unavailable in this workspace.']);
+        return sendSuccess('Campaign templates', $this->whatsapp->listTemplates($sender));
+    }
+
+    public function campaignAudience(Request $request)
+    {
+        WhatsappService::ownerForCaller($request->user());
+        $data = $request->validate(['customer_ids'=>['bail','required','array','max:'.WhatsappCampaignAudience::SELECTION_LIMIT,
+            function ($attribute, $ids, $fail) {
+                foreach ($ids as $id) {
+                    if (!(is_int($id) || is_string($id)) || !ctype_digit((string)$id) || (int)$id < 1) {
+                        $fail('Select valid customers for this campaign.'); return;
+                    }
+                }
+            }]]);
+        return sendSuccess('Campaign audience', WhatsappCampaignAudience::review($request->user(), $data['customer_ids']));
+    }
+
     public function showConfig(Request $request)
     {
         $sender = $this->whatsapp->senderForCaller($request->user());
@@ -30,6 +59,7 @@ class WhatsappChannelController extends Controller
 
         return sendSuccess('WhatsApp settings', [
             'config'       => $config,
+            'campaign_readiness' => WhatsappService::campaignReadiness($sender),
             'is_provider'  => $sender['is_provider'],
             'configured'   => WhatsappService::isConfigured($config, $sender['is_provider']),
             'webhook_url'  => url('/api/whatsapp/webhook'),
@@ -60,6 +90,7 @@ class WhatsappChannelController extends Controller
 
         return sendSuccess('WhatsApp settings saved', [
             'config'     => $res['config'],
+            'campaign_readiness' => WhatsappService::campaignReadiness($sender),
             'configured' => WhatsappService::isConfigured($res['config'], $sender['is_provider']),
         ]);
     }
@@ -93,6 +124,13 @@ class WhatsappChannelController extends Controller
         $sender = $this->whatsapp->senderForCaller($request->user());
         $action = $data['action'];
 
+        if ($action === 'send_campaign') {
+            WhatsappService::authorizeCampaign($request->user());
+            $request->validate(['recipients'=>'required|array|min:1|max:200', 'recipients.*.customerId'=>'required|integer|min:1',
+                'recipients.*.variables'=>'sometimes|array', 'recipients.*.variables.*'=>'nullable|string']);
+            return sendSuccess('Campaign result', $this->whatsapp->sendCampaign($sender, $data, $request->user()));
+        }
+
         // Status is answerable without a token — it is how the page explains that one
         // is missing in the first place.
         if ($action === 'status') {
@@ -123,7 +161,6 @@ class WhatsappChannelController extends Controller
         return sendSuccess('OK', match ($action) {
             'send_template' => $this->whatsapp->sendTemplate($sender, $data),
             'send_text'     => $this->whatsapp->sendText($sender, $data),
-            'send_campaign' => $this->whatsapp->sendCampaign($sender, $data),
         });
     }
 

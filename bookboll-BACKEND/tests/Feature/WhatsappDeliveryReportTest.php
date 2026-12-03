@@ -130,10 +130,18 @@ it('accepts provider verification and applies a provider signature only to its o
 });
 
 it('reports held, rejected, unknown and early delivered results from simulated Meta responses', function () {
+    $this->business->update(['whatsapp_config'=>array_merge($this->business->whatsapp_config, ['enabled'=>true,'waba_id'=>'456'])]);
     $sender = app(WhatsappService::class)->senderForCaller($this->owner);
     $campaign = deliveryCampaign($this->owner->id, 'reminder', 5);
     $foreign = deliveryCampaign($this->other->id);
-    $template = ['template'=>['name'=>'reminder'], 'recipients'=>array_fill(0,5,['to'=>'+97455550000'])];
+    Role::findOrCreate('customer','web');
+    $recipients = [];
+    foreach (range(0,4) as $n) {
+        $customer = User::factory()->create(['phone'=>'+9745555000'.$n,'marketing_whatsapp'=>true])->assignRole('customer');
+        \App\Models\BusinessCustomer::link($this->owner->id, $customer->id);
+        $recipients[] = ['customerId'=>$customer->id, 'to'=>$customer->phone];
+    }
+    $template = ['template'=>['name'=>'reminder'], 'recipients'=>$recipients];
     receiveDeliveryReceipt($this, [['id'=>'early','status'=>'read']], 'own-app')->assertOk();
     Http::fake(['*' => Http::sequence()
         ->push(['messages'=>[['id'=>'early','message_status'=>'accepted']]])
@@ -142,9 +150,9 @@ it('reports held, rejected, unknown and early delivered results from simulated M
         ->push(['error'=>['code'=>131050,'message'=>'Marketing opt-out']],400)
         ->push(['messages'=>[]])]);
     $service = app(WhatsappService::class);
-    expect($service->sendCampaign($sender, $template+['campaignId'=>$foreign->id])['ok'])->toBeFalse();
+    expect($service->sendCampaign($sender, $template+['campaignId'=>$foreign->id], $this->owner)['ok'])->toBeFalse();
     Http::assertNothingSent();
-    $out = $service->sendCampaign($sender, $template+['campaignId'=>$campaign->id]);
+    $out = $service->sendCampaign($sender, $template+['campaignId'=>$campaign->id], $this->owner);
     expect($out)->toMatchArray(['sent'=>1,'pending'=>1,'failed'=>2,'unknown'=>1,'dropped'=>0]);
     $this->getJson('/api/admin/whatsapp/outbound?campaign_id='.$campaign->id)->assertOk()
         ->assertJsonPath('data.campaign.delivery.read',1)->assertJsonPath('data.campaign.delivery.sent',1)

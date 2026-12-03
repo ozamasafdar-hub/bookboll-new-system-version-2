@@ -9,6 +9,8 @@ use Illuminate\Http\Client\ConnectionException;
 use App\Models\User;
 use App\Models\WhatsappOutbound;
 use App\Support\AccessScope;
+use App\Support\Capabilities;
+use App\Support\PremiumPlan;
 use App\Support\WhatsappRecipientNumber;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -168,9 +170,9 @@ class WhatsappService
                 return ['ok' => false, 'error' => 'No business found for this account.'];
             }
             // A provider counts as connected once both required fields are present.
-            $clean['enabled'] = (bool) (trim((string) ($clean['phone_number_id'] ?? ''))
-                && trim((string) ($clean['access_token'] ?? '')));
-            $business->update(['whatsapp_config' => array_merge($this->providerConfig($ownerId), $clean)]);
+            $merged = array_merge($this->providerConfig($ownerId), $clean);
+            $merged['enabled'] = trim((string)$merged['phone_number_id']) !== '' && trim((string)$merged['access_token']) !== '';
+            $business->update(['whatsapp_config' => $merged]);
 
             return ['ok' => true, 'config' => $this->providerConfig($ownerId)];
         }
@@ -196,6 +198,31 @@ class WhatsappService
     }
 
     /* ───────────────────────────── The actions ────────────────────────────── */
+
+    public static function campaignReadiness(array $sender): array
+    {
+        $missing = [];
+        foreach (['phone_number_id'=>'phone_number_id','waba_id'=>'waba_id','token'=>'access_token'] as $key => $field) {
+            if (trim((string) $sender[$key]) === '') $missing[] = $field;
+        }
+        if ($sender['is_provider'] && !$sender['enabled'] && !$missing) $missing[] = 'enabled';
+        return ['ready'=>$missing === [], 'missing'=>$missing, 'is_provider'=>$sender['is_provider'],
+            'delivery_enabled'=>!config('preview.enabled')];
+    }
+
+    public static function campaignBlock(array $sender): ?string
+    {
+        $readiness = self::campaignReadiness($sender);
+        if (!$readiness['ready']) return 'Complete WhatsApp sender setup before sending or queuing a campaign.';
+        return $readiness['delivery_enabled'] ? null : 'WhatsApp campaign delivery is disabled in this workspace.';
+    }
+
+    public static function authorizeCampaign(User $caller): void
+    {
+        abort_unless($caller->hasCapability(Capabilities::MANAGE_CUSTOMERS), 403);
+        self::ownerForCaller($caller);
+        if (!PremiumPlan::entitled($caller)) throw new \Illuminate\Http\Exceptions\HttpResponseException(PremiumPlan::denied('marketing'));
+    }
 
     /** Is this business connected, and what does Meta say about the number? */
     public function status(array $sender): array
@@ -361,7 +388,7 @@ class WhatsappService
         return ['ok' => true];
     }
 
-    private function ownsCampaign(array $sender, mixed $id): bool
+    public function ownsCampaign(array $sender, mixed $id): bool
     {
         return MarketingCampaign::where('channel', 'whatsapp')->where('owner_user_id', $sender['owner_user_id'])
             ->whereKey($id)->exists();
@@ -444,8 +471,9 @@ class WhatsappService
      * Bulk templated send. Recipients past the cap are reported as `dropped` rather
      * than silently discarded, so the dashboard can tell the provider what happened.
      */
-    public function sendCampaign(array $sender, array $input): array
+    public function sendCampaign(array $sender, array $input, User $caller): array
     {
+        if ($error = self::campaignBlock($sender)) return ['ok'=>false, 'error'=>$error];
         $template = $input['template'] ?? null;
         if (empty($template['name'])) {
             return ['ok' => false, 'error' => 'Template is required for campaigns.'];
@@ -456,25 +484,24 @@ class WhatsappService
         }
 
         $all        = array_values((array) ($input['recipients'] ?? []));
-        $recipients = array_slice($all, 0, self::CAMPAIGN_CAP);
+        $recipients = WhatsappCampaignAudience::forDispatch($caller, $all);
         if (! $recipients) {
-            return ['ok' => false, 'error' => 'No recipients.'];
+            return ['ok' => false, 'error' => 'No eligible customers remain in the selected audience.'];
         }
         if (isset($input['campaignId']) && !$this->ownsCampaign($sender, $input['campaignId'])) {
             return ['ok' => false, 'error' => 'WhatsApp campaign not found.'];
         }
         $input['campaignId'] ??= MarketingCampaign::create([
             'channel' => 'whatsapp', 'owner_user_id' => $sender['owner_user_id'], 'subject' => $template['name'],
-            'body' => $input['bodyText'] ?? '', 'recipient_count' => count($all),
+            'body' => $input['bodyText'] ?? '', 'recipient_count' => count($recipients), 'created_by'=>$caller->id,
         ])->id;
         $dropped  = count($all) - count($recipients);
         $bodyText = (string) ($input['bodyText'] ?? '');
 
         $results = [];
         $rows    = [];
-        $contacts = WhatsappRecipientNumber::contacts($recipients);
         foreach ($recipients as $r) {
-            $to        = WhatsappRecipientNumber::destination($r, $contacts);
+            $to        = $r['to'];
             $variables = array_map('strval', (array) ($r['variables'] ?? []));
             $row = [
                 'to_number'     => $to,
@@ -484,12 +511,6 @@ class WhatsappService
                 'template_name' => $template['name'],
                 'body'          => self::renderBody($bodyText, $variables) ?: '[template: '.$template['name'].']',
             ];
-
-            if ($to === '') {
-                $results[] = ['to' => '', 'ok' => false, 'status' => 'failed', 'error' => 'Invalid number'];
-                $rows[] = $row + ['status' => 'failed', 'error' => 'Invalid number'];
-                continue;
-            }
 
             try {
                 $dispatch = $this->dispatch($sender, $to, self::templatePayload($template, $variables));

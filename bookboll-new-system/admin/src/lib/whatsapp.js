@@ -60,10 +60,26 @@ export function generateVerifyToken() {
 // A provider (ownerId set) stores config on their admin_users row. Bookboll (no ownerId)
 // stores it in platform_settings and keeps the token as the function's WHATSAPP_ACCESS_TOKEN
 // secret (so platform config never carries a token in the browser).
-export async function loadWhatsappConfig() {
+export async function readWhatsappSettings() {
   const res = await apiFetch('/admin/whatsapp/config')
-  if (!res.success) return blankWhatsappConfig()
-  return { ...blankWhatsappConfig(), ...(res.data?.config || {}) }
+  if (!res.success) return { error: res.message || 'Could not load sender settings.' }
+  if (!res.data?.config || typeof res.data?.campaign_readiness?.ready !== 'boolean') {
+    return { error: 'Sender settings are unavailable. Try loading them again.' }
+  }
+  return { config: { ...blankWhatsappConfig(), ...res.data.config }, readiness: res.data.campaign_readiness }
+}
+
+export async function loadWhatsappConfig() {
+  return (await readWhatsappSettings()).config || blankWhatsappConfig()
+}
+
+export async function loadWaCampaignReadiness() {
+  const res = await apiFetch('/admin/whatsapp/campaign-readiness')
+  if (!res.success) return { ready: false, missing: [], error: res.message || 'Could not check your sender settings.' }
+  if (typeof res.data?.ready !== 'boolean' || !Array.isArray(res.data.missing)) {
+    return { ready: false, missing: [], error: 'Could not check your sender settings.' }
+  }
+  return res.data
 }
 
 /**
@@ -78,7 +94,7 @@ export async function loadWhatsappConfig() {
 export async function saveWhatsappConfig(_ownerId, cfg) {
   const res = await apiFetch('/admin/whatsapp/config', { method: 'PUT', body: cfg })
   if (!res.success) return { error: { message: res.message || 'Could not save.' } }
-  return { config: res.data?.config || null }
+  return { config: res.data?.config || null, readiness: res.data?.campaign_readiness }
 }
 
 /**
@@ -162,9 +178,8 @@ export function loadWaCampaigns(query) {
 
 // ── Queued campaigns: compose now, auto-send when Meta approves ────────────────
 // A campaign composed against a PENDING template is snapshotted into
-// whatsapp_queued_campaigns. processWaQueue() — run whenever the WhatsApp page or
-// the marketing composer opens — asks the backend to check template statuses and
-// either fire the stored campaign (APPROVED) or record the rejection (REJECTED).
+// whatsapp_queued_campaigns. Live template management checks approvals and
+// dispatches eligible queued campaigns when opened or refreshed.
 
 export async function queueWaCampaign({ template, payload }) {
   const res = await apiFetch('/admin/whatsapp/queue', {
@@ -185,11 +200,11 @@ export async function loadWaQueue() {
 }
 
 export async function dismissWaQueueItem(id) {
-  await apiFetch(`/admin/whatsapp/queue/${encodeURIComponent(id)}/dismiss`, { method: 'POST' })
+  return apiFetch(`/admin/whatsapp/queue/${encodeURIComponent(id)}/dismiss`, { method: 'POST' })
 }
 
 export async function cancelWaQueueItem(id) {
-  await apiFetch(`/admin/whatsapp/queue/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  return apiFetch(`/admin/whatsapp/queue/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
 }
 
 /**

@@ -63,6 +63,7 @@ class BusinessSupportAccess
     {
         $path = $r->path(); $method = $r->method();
         if ($path === 'api/business-support/exit' && $method === 'POST') return true;
+        if ($path === 'api/admin/whatsapp/campaign-audience' && $method === 'POST') return true; // Read-only selection review.
         // Produces an evidence report from existing Stripe records; no financial changes.
         if ($method==='POST' && preg_match('~^api/admin/payments/\d+/fee-report$~',$path)) return true;
         if (in_array($method, ['GET','HEAD'], true)) {

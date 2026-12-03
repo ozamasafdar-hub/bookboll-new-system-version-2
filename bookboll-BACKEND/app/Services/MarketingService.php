@@ -87,9 +87,15 @@ class MarketingService
         ]);
 
         $user = $request->user();
+        $ownerId = AccessScope::ownerUserId($user);
+        if (($data['channel'] ?? '') === 'whatsapp') {
+            WhatsappService::authorizeCampaign($user);
+            $sender = app(WhatsappService::class)->senderForCaller($user);
+            if ($error = WhatsappService::campaignBlock($sender)) return sendError($error, [], 409);
+        }
 
         $campaign = MarketingCampaign::create([
-            'owner_user_id'   => AccessScope::ownerUserId($user),
+            'owner_user_id'   => $ownerId,
             'created_by'      => $user?->id,
             'sender_label'    => $data['sender_label'] ?? 'Bookboll',
             'channel'         => $data['channel'] ?? 'email',
@@ -206,6 +212,7 @@ class MarketingService
         $ownerId = AccessScope::ownerUserId($request->user());
 
         $rows = MarketingCampaign::query()
+            ->when($ownerId === null && !AccessScope::isPlatform($request->user()), fn($q) => $q->where('channel','!=','whatsapp'))
             ->when($ownerId !== null,
                 fn ($q) => $q->where('owner_user_id', $ownerId),
                 fn ($q) => $q->whereNull('owner_user_id'))
@@ -222,6 +229,7 @@ class MarketingService
             return false;
         }
         $ownerId = AccessScope::ownerUserId($user);
+        if ($campaign->channel === 'whatsapp' && $ownerId === null && !AccessScope::isPlatform($user)) return false;
 
         // A platform admin owns the platform's campaigns; a provider owns theirs.
         return $ownerId === null

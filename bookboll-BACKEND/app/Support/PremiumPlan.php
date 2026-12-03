@@ -36,7 +36,7 @@ class PremiumPlan
     /** Canonical feature list (order = upsell display order), mirroring premium.js. */
     public const FEATURES = [
         ['key' => 'blog',        'label' => 'Website blog',        'desc' => 'Publish posts on your own site — great for Google.'],
-        ['key' => 'marketing',   'label' => 'Marketing emails',    'desc' => 'Email campaigns to your opted-in customers.'],
+        ['key' => 'marketing',   'label' => 'Marketing campaigns', 'desc' => 'Email and WhatsApp campaigns for customers who opted in.'],
         ['key' => 'exports',     'label' => 'Data exports',        'desc' => 'Download bookings, customers, payments & more as CSV.'],
         ['key' => 'promocodes',  'label' => 'Promo codes',         'desc' => 'Discount codes with targeting & usage limits.'],
         ['key' => 'banners',     'label' => 'Custom home banners', 'desc' => 'Your own hero slides with buttons & images.'],

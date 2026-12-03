@@ -185,7 +185,7 @@ export const PAGE_CAP = {
   '/tracking':      CAP.MANAGE_WEBSITE,
   '/notifications': CAP.MANAGE_WEBSITE,   // automated message templates (manager+)
   '/email-sender':  CAP.MANAGE_WEBSITE,   // own SMTP sending identity (manager+)
-  '/whatsapp':      CAP.MANAGE_WEBSITE,   // provider's own WhatsApp sender (super admin edits Bookboll's) — like Email sender
+  '/whatsapp':      [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/website-blog':  CAP.MANAGE_WEBSITE_BLOG,
   '/payment-setup': [CAP.VIEW_WALLET, CAP.MANAGE_PAYOUTS],
   '/wallet':        [CAP.VIEW_WALLET, CAP.MANAGE_PAYOUTS, CAP.WITHDRAW_FUNDS],

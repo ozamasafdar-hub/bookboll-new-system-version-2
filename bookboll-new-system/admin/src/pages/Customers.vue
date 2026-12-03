@@ -18,10 +18,12 @@ import { useJurisdiction } from '../lib/jurisdiction.js'
 import { CAP } from '../lib/permissions.js'
 import { marketingEmailHtml, recordCampaign, sendCampaignEmails, unsubscribeUrl } from '../lib/marketing.js'
 import { useProviderSmtp } from '../lib/emailSender.js'
-import { loadWhatsappConfig, isWhatsappConfigured, invokeWhatsapp, normalizeWaNumber, renderTemplateBody, personalizeVariable, queueWaCampaign, processWaQueue, createWaTemplate, slugifyTemplateName } from '../lib/whatsapp.js'
+import { loadWaCampaignReadiness, invokeWhatsapp, normalizeWaNumber, renderTemplateBody, personalizeVariable, queueWaCampaign, createWaTemplate, slugifyTemplateName } from '../lib/whatsapp.js'
+import { loadWaCampaignTemplates, resolveWaAudience } from '../lib/waCampaignAudience.js'
+import WaCampaignSenderGate from '../components/WaCampaignSenderGate.vue'
 import { uploadWhatsappMedia, uploadImage } from '../lib/imageUpload.js'
 import { fmt12 } from '../lib/slots.js'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { downloadCSV } from '../lib/useExport.js'
 import { usePremium } from '../lib/premium.js'
 import CustomerHistoryModal from '../components/CustomerHistoryModal.vue'
@@ -33,7 +35,10 @@ import FilterBar from '../components/FilterBar.vue'
 
 const { role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocations, can, currentUser, allUsers } = useCurrentUser()
 const canExport = computed(() => can(CAP.EXPORT_CUSTOMERS))
-const canViewWhatsappReports = computed(() => can(CAP.MANAGE_WEBSITE))
+const canViewWhatsappReports = computed(() => can(CAP.MANAGE_WEBSITE) || can(CAP.MANAGE_PLATFORM_WEBSITE))
+const canComposeWhatsapp = computed(() => can(CAP.MANAGE_CUSTOMERS))
+const route = useRoute()
+const isWaCampaignEntry = computed(() => route.query.campaign === 'whatsapp')
 const { isPremium, requirePremium } = usePremium()   // exports + marketing emails are Premium features
 const isPlatformAdmin = computed(() => isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
 const ownedLocationIds = computed(() => {
@@ -174,7 +179,8 @@ function buildCustomerQuery({ useFilters = true, includeLookups = false, exportA
   if (currencyFilter.value.length) q.currency = currencyFilter.value
   if (subStatusFilter.value.length) q.sub_status = subStatusFilter.value
   if (tagFilter.value.length) q.tag = tagFilter.value
-  if (marketingFilter.value.length) q.marketing = marketingFilter.value
+  if (isWaCampaignEntry.value) q.marketing = ['whatsapp']
+  else if (marketingFilter.value.length) q.marketing = marketingFilter.value
   if (tierFilter.value) q.tier = tierFilter.value
   if (lastActivityFilter.value) q.last_activity = lastActivityFilter.value
   if (joinedFrom.value) q.joined_from = joinedFrom.value
@@ -216,6 +222,7 @@ function applyDashboardPayload(d, { mergeLookups = true } = {}) {
 }
 
 async function load(opts = {}) {
+  if (isWaCampaignEntry.value && !waConfigured.value) return
   const id = ++listRequestId.value
   loadingList.value = true
   directoryError.value = ''
@@ -692,14 +699,17 @@ async function sendCampaign() {
 // WhatsApp marketing must use Meta-APPROVED templates (no free-form blasts), and only
 // customers with marketing_whatsapp === true AND a phone number are eligible. Each business
 // sends from ITS OWN connected number (providers → their own; Bookboll → its platform number),
-// resolved server-side from `waOwnerId` by the send-whatsapp Edge Function.
+// The API resolves the sender, selected customers and current consent in the signed-in account.
 const waOwnerId = computed(() => currentOwnerUserId.value || null)
 const showWaDialog = ref(false)
-const waConfig = ref(null)                 // this business's whatsapp_config (null until loaded)
+const waReadiness = ref(null)
+const waAudience = ref(null)
+const waCheckingAudience = ref(false)
+const waReviewing = ref(false)
+const waTemplatesError = ref('')
 const waTemplates = ref([])                // approved templates from the WABA
-const waTemplatesState = ref('')           // '' | 'loading' | 'ready' | 'manual'
+const waTemplatesState = ref('')
 const waTemplate = ref(null)               // selected template object
-const waManual = ref({ name: 'hello_world', language: 'en_US' })
 const waVariables = ref([])                // values for {{1}}…{{n}} ({name} = first name)
 const waSending = ref(false)
 const waResult = ref(null)                 // { sent, failed } after a campaign
@@ -747,56 +757,80 @@ function customerWhatsappNumber(customer) {
   const country = countries.value.find(c => String(c.id) === String(customer.country_id))
   return normalizeWaNumber(customer.phone, country?.iso_code)
 }
-const eligibleWaCustomers = computed(() =>
-  customers.value.filter(c => selectedIds.value.has(c.id) && customerWhatsappNumber(c) && c.marketing_whatsapp === true)
-)
-const skippedNoPhone = computed(() =>
-  customers.value.filter(c => selectedIds.value.has(c.id) && c.marketing_whatsapp === true && !customerWhatsappNumber(c)).length
-)
-const skippedNotOptedInWa = computed(() =>
-  customers.value.filter(c => selectedIds.value.has(c.id) && c.marketing_whatsapp !== true).length
-)
-const waConfigured = computed(() => isWhatsappConfigured(waConfig.value, waOwnerId.value))
+const eligibleWaCustomers = computed(() => waAudience.value?.recipients || [])
+const waConfigured = computed(() => waReadiness.value?.ready === true && !waReadiness.value?.error)
+const waSenderLabel = computed(() => waReadiness.value?.is_provider ? 'your business WhatsApp number' : 'Bookboll’s WhatsApp number')
+let readinessRequest = 0
+let composerRequest = 0
+
+async function checkWaSender() {
+  const request = ++readinessRequest
+  waReadiness.value = null
+  if (!canComposeWhatsapp.value || !isPremium.value) return false
+  const result = await loadWaCampaignReadiness()
+  if (request !== readinessRequest) return false
+  waReadiness.value = result
+  if (waConfigured.value && isWaCampaignEntry.value && !showWaDialog.value) load({ includeLookups: true })
+  return waConfigured.value
+}
+
+watch([isWaCampaignEntry, () => currentUser.value?.id, waOwnerId, isPremium, canComposeWhatsapp], ([entry], previous) => {
+  ++composerRequest
+  ++readinessRequest
+  showWaDialog.value = false
+  waReadiness.value = null
+  if (previous?.length) {
+    clearSelection()
+    if (entry) {
+      listRequestId.value++
+      customers.value = []
+      matchingTotal.value = 0
+    }
+  }
+  if (entry) checkWaSender()
+}, { immediate: true })
+watch(isWaCampaignEntry, () => resetToFirstPageAndLoad())
+
+async function loadWaTemplates(request = composerRequest) {
+  waTemplatesState.value = 'loading'
+  waTemplatesError.value = ''
+  const res = await loadWaCampaignTemplates()
+  if (request !== composerRequest || !showWaDialog.value) return
+  waTemplates.value = (res.templates || []).filter(t => ['APPROVED', 'PENDING'].includes(t.status))
+  waTemplatesState.value = res.ok ? (waTemplates.value.length ? 'ready' : 'empty') : 'error'
+  waTemplatesError.value = res.error || ''
+}
+
+async function checkWaAudience(request) {
+  waCheckingAudience.value = true
+  const audience = await resolveWaAudience(selectedIds.value)
+  if (request !== composerRequest || !showWaDialog.value) return false
+  waCheckingAudience.value = false
+  waAudience.value = audience
+  return !!audience.recipients?.length
+}
 
 async function openWaDialog() {
+  if (!canComposeWhatsapp.value || !requirePremium('marketing') || !selectedIds.value.size) return
+  const request = ++composerRequest
   waResult.value = null
   waTemplate.value = null
+  waReviewing.value = false
+  waAudience.value = null
   waVariables.value = []
+  waTemplates.value = []
   waHeaderImage.value = ''; waHeaderVideo.value = ''; waMediaDimensions.value = ''
   waMode.value = 'pick'
   waNew.value = { name: '', category: 'MARKETING', language: 'en_US', body: '', headerImageUrl: '', headerVideoUrl: '' }
   showWaDialog.value = true
-  waConfig.value = await loadWhatsappConfig()   // this business's own config, resolved server-side
-  if (!isWhatsappConfigured(waConfig.value, waOwnerId.value)) return
-  // Load the approved-template list; fall back to manual entry when the WABA id is
-  // missing or the function isn't deployed.
-  waTemplatesState.value = 'loading'
-  // Auto-send pump first: any campaign queued on a template Meta has since APPROVED
-  // fires now; a REJECTED template surfaces its reason. This is the "get notified"
-  // touchpoint inside the composer itself.
-  processWaQueue().then(pump => {
-    for (const s of pump.sent || []) {
-      const r = s.result || {}
-      pushToast(r.error
-        ? `Queued campaign "${s.template_name}" failed: ${r.error}`
-        : `Template "${s.template_name}" approved — queued campaign auto-sent to ${r.sent} customer${r.sent === 1 ? '' : 's'}.`,
-        r.error ? 'error' : 'success')
-    }
-    for (const r of pump.rejected || []) pushToast(`Template "${r.template_name}" was REJECTED by Meta: ${r.reject_reason}. Its queued campaign was not sent.`, 'error')
-  })
-  const res = await invokeWhatsapp({ action: 'list_templates', ownerId: waOwnerId.value })
-  if (res.ok) {
-    // APPROVED = sendable now; PENDING = pickable too — the campaign queues and
-    // auto-sends the moment Meta approves the template (one platform, no waiting around).
-    waTemplates.value = (res.templates || []).filter(t => ['APPROVED', 'PENDING'].includes(t.status))
-    waTemplatesState.value = waTemplates.value.length ? 'ready' : 'manual'
-  } else {
-    waTemplates.value = []
-    waTemplatesState.value = 'manual'
-    if (res.notDeployed) pushToast(res.error, 'error')
-  }
+  if (!await checkWaSender() || request !== composerRequest || !showWaDialog.value) return
+  await Promise.all([checkWaAudience(request), loadWaTemplates(request)])
 }
-function goToWhatsappSetup() { showWaDialog.value = false; router.push('/whatsapp?view=setup') }
+function goToWhatsappSetup() {
+  if (!canViewWhatsappReports.value) return
+  showWaDialog.value = false
+  router.push({path:'/whatsapp', query:{view:'setup',intent:'campaign'}})
+}
 
 function pickWaTemplate(t) {
   waTemplate.value = t
@@ -806,9 +840,9 @@ function pickWaTemplate(t) {
   waMediaDimensions.value = ''
 }
 
-// Author a new template → submit to Meta for review → select it so the SAME queue path
-// (sendWaCampaign's PENDING branch) auto-sends the campaign the moment Meta approves it.
+// A submitted template can be selected for a queued campaign while Meta reviews it.
 async function submitNewTemplate() {
+  if (!waConfigured.value || !canComposeWhatsapp.value || !isPremium.value || waReadiness.value?.delivery_enabled !== true || waCreating.value) return
   const name = slugifyTemplateName(waNew.value.name)
   const body = String(waNew.value.body || '').trim()
   if (!name) { pushToast('Give the template a short name (letters, numbers, underscores).', 'error'); return }
@@ -832,7 +866,7 @@ async function submitNewTemplate() {
   waTemplatesState.value = 'ready'
   waMode.value = 'pick'
   pickWaTemplate(tpl)
-  pushToast(`“${tpl.name}” submitted to Meta for review. Fill any variables, then Queue — it auto-sends the moment Meta approves (usually minutes to a few hours).`, 'success')
+  pushToast(`“${tpl.name}” submitted to Meta. You can now review and queue a campaign with this template.`, 'success')
 }
 // Preview for the first eligible recipient (tokens personalized like the real send).
 const waPreviewBody = computed(() => {
@@ -841,7 +875,7 @@ const waPreviewBody = computed(() => {
   if (waTemplate.value) {
     return renderTemplateBody(waTemplate.value.bodyText, waVariables.value.map(v => personalizeVariable(v, sample)))
   }
-  return `[template: ${waManual.value.name || 'hello_world'}]`
+  return ''
 })
 
 // Any selected template variable still blank? (blank body parameters make Graph reject
@@ -849,53 +883,36 @@ const waPreviewBody = computed(() => {
 const waVarsMissing = computed(() =>
   !!waTemplate.value && waVariables.value.some(v => !String(v).trim())
 )
-// A template is chosen when one was picked from the list — or, when the list could
-// not be loaded, when a name has been typed. sendWaCampaign already sends the typed
-// name in that case; the button used to demand a picked one and stayed disabled.
-const waTemplateChosen = computed(() =>
-  !!waTemplate.value || (waMode.value === 'pick' && waTemplatesState.value === 'manual' && !!waManual.value.name.trim())
-)
+const waMayReview = computed(() => canComposeWhatsapp.value && isPremium.value && waConfigured.value &&
+  !!eligibleWaCustomers.value.length && waMode.value === 'pick' && !!waTemplate.value &&
+  !waVarsMissing.value && !waImageMissing.value && !waImageUploading.value && !waCheckingAudience.value &&
+  !waSending.value && !waResult.value)
 
-const WA_CAMPAIGN_CAP = 200   // must match the send-whatsapp function's per-run cap
+async function reviewWaCampaign() {
+  if (!waMayReview.value) return
+  const request = composerRequest
+  if (!await checkWaAudience(request)) return
+  if (!await checkWaSender() || request !== composerRequest || !showWaDialog.value) return
+  waReviewing.value = true
+}
 
 async function sendWaCampaign() {
-  if (waResult.value) return   // already sent — reopen the dialog for another campaign
-  const all = eligibleWaCustomers.value
-  if (!all.length) return
-  if (!waConfigured.value) { pushToast('Connect the WhatsApp channel first.', 'error'); return }
-  const tpl = waTemplate.value
-    ? { name: waTemplate.value.name, language: waTemplate.value.language }
-    : { name: waManual.value.name.trim(), language: waManual.value.language.trim() || 'en_US' }
-  if (!tpl.name) { pushToast('Pick or enter a template.', 'error'); return }
+  if (!waMayReview.value || !waReviewing.value || waReadiness.value?.delivery_enabled !== true) return
+  const recipients = eligibleWaCustomers.value
+  const overCap = waAudience.value.over_limit || 0
+  const tpl = { name: waTemplate.value.name, language: waTemplate.value.language }
   if (waHeaderImage.value) tpl.headerImageUrl = waHeaderImage.value
   if (waHeaderVideo.value) tpl.headerVideoUrl = waHeaderVideo.value
-  if (waImageMissing.value) { pushToast('Add the image or video required by this template.', 'error'); return }
-
-  // One message per NUMBER (two customer rows sharing a phone would double-message),
-  // capped to the function's per-run limit — with the overflow surfaced, never silent.
-  const seen = new Set()
-  const unique = all.filter(c => { const n = customerWhatsappNumber(c); if (seen.has(n)) return false; seen.add(n); return true })
-  const recipients = unique.slice(0, WA_CAMPAIGN_CAP)
-  const overCap = unique.length - recipients.length
-
-  // Template still in Meta review → QUEUE the campaign instead of sending. It fires
-  // automatically the moment the template is approved (checked whenever this composer
-  // or the WhatsApp page opens); a rejection surfaces here as a notification instead.
-  if (waTemplate.value && waTemplate.value.status === 'PENDING') {
-    const okQ = await askConfirm({
-      title: `Queue campaign for ${recipients.length} customer${recipients.length !== 1 ? 's' : ''}?`,
-      message: `Template “${tpl.name}” is still in Meta review. The campaign will be queued and sent AUTOMATICALLY as soon as Meta approves it. If Meta rejects the template you'll be notified and nothing is sent.`,
-      confirmText: 'Queue & auto-send on approval', cancelText: 'Cancel',
-    })
-    if (!okQ) return
-    waSending.value = true
+  waSending.value = true
+  const request = composerRequest
+  if (waTemplate.value.status === 'PENDING') {
     const q = await queueWaCampaign({
       ownerId: waOwnerId.value, template: tpl,
       payload: {
         bodyText: waTemplate.value?.bodyText || '',
         headerVideoUrl: waHeaderVideo.value, headerImageUrl: waHeaderImage.value || '',
         recipients: recipients.map(c => ({
-          to: customerWhatsappNumber(c), customerId: c.id,
+          to: c.phone, customerId: c.id,
           variables: waVariables.value.map(v => personalizeVariable(v, c)),
         })),
         campaignMeta: {
@@ -908,19 +925,11 @@ async function sendWaCampaign() {
     })
     waSending.value = false
     if (q.error) { pushToast(q.error, 'error'); return }
-    waResult.value = { queued: true, sent: 0, failed: 0, dropped: overCap }
-    pushToast(`Queued — will auto-send to ${recipients.length} customer${recipients.length !== 1 ? 's' : ''} once Meta approves “${tpl.name}”. Track it on the WhatsApp page.`, 'success')
+    waResult.value = { queued: true, recipients: recipients.length, dropped: overCap }
+    pushToast('Campaign queued for the next approval check.', 'success')
     return
   }
 
-  const ok = await askConfirm({
-    title: `Send WhatsApp to ${recipients.length} customer${recipients.length !== 1 ? 's' : ''}?`,
-    message: `This sends REAL WhatsApp messages (template “${tpl.name}”) through Bookboll's number. Only opted-in customers with a phone number are included.`
-      + (overCap > 0 ? ` Note: campaigns are limited to ${WA_CAMPAIGN_CAP} messages per run — ${overCap} of your selection will NOT be sent this time.` : ''),
-    confirmText: 'Send now', cancelText: 'Cancel',
-  })
-  if (!ok) return
-  waSending.value = true
   // Record the campaign first (same compliance ledger as email) — with the count we will
   // actually attempt. If the ledger write fails, no real messages go out unrecorded.
   const camp = await recordCampaign({
@@ -939,6 +948,7 @@ async function sendWaCampaign() {
     pushToast('Could not save the campaign. Please try again or contact support.', 'error')
     return
   }
+  if (request !== composerRequest || !showWaDialog.value) { waSending.value = false; return }
   const res = await invokeWhatsapp({
     action: 'send_campaign',
     ownerId: waOwnerId.value,
@@ -946,7 +956,7 @@ async function sendWaCampaign() {
     bodyText: waTemplate.value?.bodyText || '',
     campaignId: camp.data.id,
     recipients: recipients.map(c => ({
-      to: customerWhatsappNumber(c),
+      to: c.phone,
       customerId: c.id,
       variables: waVariables.value.map(v => personalizeVariable(v, c)),
     })),
@@ -1465,14 +1475,15 @@ function avatarColor(id) {
   <div class="page admin-workspace customers-workspace">
     <div class="page-header">
       <div>
-        <h1 class="page-title">Customers</h1>
-        <div class="page-subtitle">Find customers, review their bookings and manage their details.</div>
+        <h1 class="page-title">{{ isWaCampaignEntry ? 'New WhatsApp campaign' : 'Customers' }}</h1>
+        <div class="page-subtitle">{{ isWaCampaignEntry ? 'Choose recipients, pick a template and review your message before sending.' : 'Find customers, review their bookings and manage their details.' }}</div>
       </div>
-      <button v-if="isBookbollSide" class="btn btn-primary" @click="openNew"><Plus :size="16" />New Customer</button>
+      <router-link v-if="isWaCampaignEntry" class="btn btn-secondary" :to="canViewWhatsappReports ? '/whatsapp?view=campaigns' : '/customers'">Cancel</router-link>
+      <button v-else-if="isBookbollSide" class="btn btn-primary" @click="openNew"><Plus :size="16" />New Customer</button>
     </div>
 
     <!-- KPIs -->
-    <div class="grid customer-overview" :class="canSeeLoyalty ? 'grid-4' : 'grid-3'">
+    <div v-if="!isWaCampaignEntry" class="grid customer-overview" :class="canSeeLoyalty ? 'grid-4' : 'grid-3'">
       <div class="card kpi">
         <div class="kpi-top"><div class="kpi-label">Total Customers</div><div class="kpi-icon" style="background: var(--info-bg);color: var(--info-ink)"><Users :size="18" /></div></div>
         <div class="kpi-value">{{ kpis.total }}</div>
@@ -1495,8 +1506,10 @@ function avatarColor(id) {
       </div>
     </div>
 
-    <div class="card customer-directory">
-      <div class="workspace-section-heading"><div><h2>Customer directory</h2><p>Contact details, booking history and country rewards.</p></div><span>{{ directoryError ? 'Results unavailable' : loadingList ? 'Loading results…' : `${matchingTotal.toLocaleString()} results` }}</span></div>
+    <div v-if="isWaCampaignEntry && !isPremium" class="card wa-access"><p>WhatsApp campaigns are included in Premium.</p><button class="btn btn-primary" @click="requirePremium('marketing')">View Premium</button></div>
+    <WaCampaignSenderGate v-else-if="isWaCampaignEntry && !waConfigured" :readiness="waReadiness" :can-manage="canViewWhatsappReports" @retry="checkWaSender" @setup="goToWhatsappSetup" />
+    <div v-else class="card customer-directory">
+      <div class="workspace-section-heading"><div><h2>{{ isWaCampaignEntry ? 'Choose recipients' : 'Customer directory' }}</h2><p>{{ isWaCampaignEntry ? 'Select customers who opted in to WhatsApp marketing. Each campaign can reach up to 200 distinct phone numbers.' : 'Contact details, booking history and country rewards.' }}</p></div><span>{{ directoryError ? 'Results unavailable' : loadingList ? 'Loading results…' : `${matchingTotal.toLocaleString()} results` }}</span></div>
 
       <!-- ── Toolbar (search + all filters in the dropdown) ──────────────────── -->
       <FilterBar
@@ -1512,7 +1525,8 @@ function avatarColor(id) {
         @clear="clearFilters"
       >
         <template #actions>
-          <button v-if="canExport" class="btn btn-secondary btn-sm" @click="showExportModal = true">
+          <button v-if="isWaCampaignEntry" class="btn btn-primary btn-sm" :disabled="!selectedIds.size" @click="openWaDialog">Choose template</button>
+          <button v-else-if="canExport" class="btn btn-secondary btn-sm" @click="showExportModal = true">
             <Download :size="14" />Export<span v-if="!isPremium" class="prem-lock">Premium</span>
           </button>
         </template>
@@ -1587,7 +1601,7 @@ function avatarColor(id) {
               class="chip" :class="{ active: subStatusFilter.includes(s.v) }"
               @click="toggleChip(subStatusFilter, s.v)">{{ s.l }}</button>
           </div>
-          <div class="chip-group">
+          <div v-if="!isWaCampaignEntry" class="chip-group">
             <span class="chip-group-label">Marketing consent</span>
             <button v-for="m in [{v:'email',l:'Email'},{v:'sms',l:'SMS'},{v:'whatsapp',l:'WhatsApp'},{v:'none',l:'None'}]" :key="m.v"
               class="chip" :class="{ active: marketingFilter.includes(m.v) }"
@@ -1673,19 +1687,36 @@ function avatarColor(id) {
             </button>
           </div>
           <div class="bulk-actions">
+            <template v-if="!isWaCampaignEntry">
             <button class="bulk-btn" @click="requirePremium('marketing') && openEmailDialog()"><Mail :size="14" />Email<span v-if="!isPremium" class="prem-lock">Premium</span></button>
-            <button class="bulk-btn" @click="requirePremium('marketing') && openWaDialog()"><WhatsappIcon :size="14" />WhatsApp<span v-if="!isPremium" class="prem-lock">Premium</span></button>
+            <button class="bulk-btn" @click="openWaDialog"><WhatsappIcon :size="14" />WhatsApp<span v-if="!isPremium" class="prem-lock">Premium</span></button>
             <button class="bulk-btn danger" @click="openBlockDialog"><Ban :size="14" />Block…</button>
             <button class="bulk-btn success" @click="unblockSelected"><CheckCircle :size="14" />Remove All Blocks</button>
             <button class="bulk-btn" @click="openTagDialog"><Tag :size="14" />Add Tag</button>
-            <button class="bulk-deselect" @click="clearSelection" aria-label="Close"><X :size="15" /></button>
+            </template>
+            <button class="bulk-deselect" @click="clearSelection" aria-label="Clear selection"><X :size="15" /></button>
           </div>
         </div>
       </Transition>
 
       <!-- ── Table ───────────────────────────────────────────────────────────── -->
       <div class="table-wrap">
-        <table>
+        <table v-if="isWaCampaignEntry" class="wa-audience-table">
+          <thead><tr>
+            <th class="th-check"><input type="checkbox" class="row-checkbox" aria-label="Select all customers on this page" :checked="allOnPageSelected" :indeterminate.prop="someOnPageSelected && !allOnPageSelected" @change="togglePage" /></th>
+            <th scope="col">Customer</th><th scope="col">Phone number</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="c in paginatedCustomers" :key="c.id" :class="{ 'row-selected': selectedIds.has(c.id) }">
+              <td class="td-check"><input type="checkbox" class="row-checkbox" :aria-label="`Select ${c.full_name || 'customer'}`" :checked="selectedIds.has(c.id)" @change="toggleSelect(c.id)" /></td>
+              <td>{{ c.full_name }}</td><td>{{ c.phone || 'No phone number' }}</td>
+            </tr>
+            <tr v-if="loadingList"><td colspan="3" role="status">Loading customers…</td></tr>
+            <tr v-else-if="directoryError"><td colspan="3" role="alert">{{ directoryError }} <button class="link-btn" @click="load()">Retry</button></td></tr>
+            <tr v-else-if="!paginatedCustomers.length"><td colspan="3">No opted-in customers match this selection.</td></tr>
+          </tbody>
+        </table>
+        <table v-else>
           <thead>
             <tr>
               <th class="th-check">
@@ -1733,6 +1764,7 @@ function avatarColor(id) {
               <td class="td-check">
                 <input type="checkbox" class="row-checkbox"
                   :checked="selectedIds.has(c.id)"
+                  :aria-label="`Select ${c.full_name || 'customer'}`"
                   @change="toggleSelect(c.id)" />
               </td>
 
@@ -2079,42 +2111,36 @@ function avatarColor(id) {
     </div>
 
     <!-- ── Bulk WhatsApp campaign dialog ────────────────────────────────────── -->
-    <div v-if="showWaDialog" class="modal-backdrop" @click.self="showWaDialog=false">
+    <div v-if="showWaDialog" class="modal-backdrop" @click.self="!waSending && (showWaDialog = false)">
       <div class="modal mkt-modal" v-dialog>
         <div class="modal-header">
           <div class="modal-title"><WhatsappIcon :size="16" style="margin-right:6px;color:#25d366"/>WhatsApp campaign</div>
-          <button class="btn-icon" @click="showWaDialog=false" aria-label="Close"><X :size="18" /></button>
+          <button class="btn-icon" :disabled="waSending" @click="showWaDialog=false" aria-label="Close"><X :size="18" /></button>
         </div>
         <div class="modal-body mkt-body">
           <div class="mkt-compose">
-            <div class="email-recipients">
-              <Users :size="14" />
-              <span><strong>{{ eligibleWaCustomers.length }}</strong> opted-in recipient{{ eligibleWaCustomers.length !== 1 ? 's' : '' }} with a phone number</span>
-            </div>
-            <div v-if="skippedNotOptedInWa || skippedNoPhone" class="mkt-skip">
-              <Info :size="12" />
-              <span>
-                <template v-if="skippedNotOptedInWa">{{ skippedNotOptedInWa }} skipped — not opted in to WhatsApp marketing.</template>
-                <template v-if="skippedNotOptedInWa && skippedNoPhone"> </template>
-                <template v-if="skippedNoPhone">{{ skippedNoPhone }} skipped — no usable phone number.</template>
-              </span>
-            </div>
-
-            <!-- Mandatory: the platform WhatsApp channel must be connected -->
-            <div v-if="waConfig && !waConfigured" class="mkt-gate">
-              <WhatsappIcon :size="18" />
-              <div class="mkt-gate-txt">
-                <strong>Connect the WhatsApp channel first</strong>
-                <span>Campaigns send through Bookboll's WhatsApp Business number — it isn't set up yet.</span>
+            <WaCampaignSenderGate v-if="!waConfigured" :readiness="waReadiness" :can-manage="canViewWhatsappReports" @retry="openWaDialog" @setup="goToWhatsappSetup" />
+            <div v-else class="wa-editor">
+              <p v-if="waCheckingAudience" role="status">Checking selected recipients…</p>
+              <p v-else-if="waAudience?.error" role="alert">{{ waAudience.error }} <button type="button" class="link-btn" @click="checkWaAudience(composerRequest)">Retry</button></p>
+              <p v-else class="email-recipients"><Users :size="14" /><strong>{{ eligibleWaCustomers.length }}</strong> eligible recipient{{ eligibleWaCustomers.length === 1 ? '' : 's' }}</p>
+              <ul v-if="waAudience && waAudience.selected_count > eligibleWaCustomers.length" class="wa-exclusions">
+                <li v-if="waAudience.skipped_no_consent">{{ waAudience.skipped_no_consent }} without WhatsApp marketing consent</li>
+                <li v-if="waAudience.skipped_no_phone">{{ waAudience.skipped_no_phone }} without a usable phone number</li>
+                <li v-if="waAudience.skipped_duplicate">{{ waAudience.skipped_duplicate }} duplicate phone numbers</li>
+                <li v-if="waAudience.skipped_unavailable">{{ waAudience.skipped_unavailable }} unavailable customers</li>
+                <li v-if="waAudience.over_limit">{{ waAudience.over_limit }} beyond the 200-recipient limit</li>
+              </ul>
+              <p v-if="!waReviewing" class="mkt-sender">Pick an approved WhatsApp template or submit one for review.</p>
+              <div v-else class="wa-review">
+                <h3>{{ waResult ? 'Campaign status' : 'Review campaign' }}</h3>
+                <dl><div><dt>Sender</dt><dd>{{ waSenderLabel }}</dd></div><div><dt>Template</dt><dd>{{ waTemplate.name }} · {{ waTemplate.language }}</dd></div></dl>
+                <p v-if="!waResult && waReadiness.delivery_enabled === false">Delivery is disabled in this workspace.</p>
+                <p v-else-if="!waResult && waTemplate.status === 'PENDING'">After Meta approves this template, the campaign sends the next time a manager opens Connection &amp; templates or checks approvals.</p>
               </div>
-              <button class="btn btn-primary btn-sm" @click="goToWhatsappSetup">Set up <ChevronRight :size="14" /></button>
-            </div>
-
-            <div class="wa-editor">
-              <div class="mkt-sender">Messages use a <strong>Meta-approved template</strong> — WhatsApp doesn't allow free-form marketing texts.</div>
 
               <!-- Template: pick an existing one, OR author a new one and submit to Meta -->
-              <div class="form-group">
+              <div v-if="!waReviewing" class="form-group">
                 <div class="wa-mode-tabs">
                   <button type="button" class="wa-mode-tab" :class="{ on: waMode === 'pick' }" @click="waMode = 'pick'">Use a template</button>
                   <button type="button" class="wa-mode-tab" :class="{ on: waMode === 'new' }" @click="waMode = 'new'; waTemplate = null"><Plus :size="13" /> New template</button>
@@ -2150,9 +2176,10 @@ function avatarColor(id) {
                   </label>
                   <div class="form-hint">
                     Use <code v-text="'{{1}}'"></code>, <code v-text="'{{2}}'"></code> where you want personalized values (e.g. the customer's name) — you'll fill them after submitting.
-                    Meta reviews marketing templates (usually minutes to a few hours). Once approved, your campaign auto-sends.
+                    After submitting the template to Meta, you can review and queue a campaign.
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm wa-newtpl-submit" :disabled="waCreating || !!waImageUploading || !waConfigured" @click="submitNewTemplate">
+                  <p v-if="waReadiness.delivery_enabled === false" class="form-hint">Submitting templates to Meta is disabled in this workspace.</p>
+                  <button type="button" class="btn btn-secondary btn-sm wa-newtpl-submit" :disabled="waCreating || !!waImageUploading || !waConfigured || waReadiness.delivery_enabled !== true" @click="submitNewTemplate">
                     <component :is="waCreating ? Loader : Send" :size="14" :class="{ 'spin-icon': waCreating }" />
                     {{ waCreating ? 'Submitting to Meta…' : 'Submit to Meta &amp; use' }}
                   </button>
@@ -2167,27 +2194,20 @@ function avatarColor(id) {
                     class="wa-tpl" :class="{ active: waTemplate?.name === t.name && waTemplate?.language === t.language }"
                     @click="pickWaTemplate(t)"
                   >
-                    <span class="wa-tpl-name">{{ t.name }}<span v-if="t.status === 'PENDING'" class="wa-tpl-pending">In review — queues &amp; auto-sends on approval</span></span>
+                    <span class="wa-tpl-name">{{ t.name }}<span v-if="t.status === 'PENDING'" class="wa-tpl-pending">In review · queue only</span></span>
                     <span class="wa-tpl-meta">{{ t.language }} · {{ String(t.category || '').toLowerCase() }}<template v-if="t.headerFormat === 'IMAGE'"> · <ImagePlus :size="11" /> image</template></span>
                   </button>
                 </div>
-                <div v-else class="wa-manual">
-                  <input v-model="waManual.name" placeholder="Template name (e.g. hello_world)" spellcheck="false" />
-                  <input v-model="waManual.language" placeholder="en_US" spellcheck="false" style="max-width:110px" />
-                  <div class="form-hint">
-                    Couldn't load your templates yet. You don't need Meta's website for this —
-                    templates are created, submitted for Meta review and tracked right here in Bookboll:
-                    finish the guided connection on the <router-link to="/whatsapp?view=setup" class="wa-hint-link">WhatsApp page</router-link>
-                    (WhatsApp Business Account ID + access token), then use its <b>Message templates</b> section.
-                    Approved templates appear in this picker automatically, and campaigns composed against
-                    an in-review template queue and auto-send the moment Meta approves it.
-                  </div>
+                <div v-else class="form-hint" role="status">
+                  {{ waTemplatesState === 'error' ? waTemplatesError : 'There are no approved or pending templates for this sender.' }}
+                  <button type="button" class="link-btn" @click="loadWaTemplates()">Refresh templates</button>
+                  <button v-if="canViewWhatsappReports && waReadiness.delivery_enabled" type="button" class="link-btn" @click="goToWhatsappSetup">Open sender settings</button>
                 </div>
                 </template>
               </div>
 
               <!-- Header image: required by an IMAGE template, swappable per campaign -->
-              <div v-if="waNeedsImage" class="form-group">
+              <div v-if="waNeedsImage && !waReviewing" class="form-group">
                 <label class="form-label">{{ waTemplate.headerFormat === 'VIDEO' ? 'Header video' : 'Header photo' }} <span class="req">*</span></label>
                 <div class="wa-img-pick">
                   <img v-if="waHeaderImage" :src="waHeaderImage" alt="Uploaded photo" /><video v-if="waHeaderVideo" :src="waHeaderVideo" controls preload="metadata" />
@@ -2202,7 +2222,7 @@ function avatarColor(id) {
               </div>
 
               <!-- Variables -->
-              <div v-if="waTemplate && waVariables.length" class="form-group">
+              <div v-if="waTemplate && waVariables.length && !waReviewing" class="form-group">
                 <label class="form-label">Template variables</label>
                 <div v-for="(v, i) in waVariables" :key="i" class="wa-var-row">
                   <span class="wa-var-n" v-text="'{{' + (i + 1) + '}}'"></span>
@@ -2212,19 +2232,19 @@ function avatarColor(id) {
               </div>
 
               <div v-if="waResult && waResult.queued" class="mkt-sent">
-                <History :size="14" /> Queued — auto-sends to {{ Math.min(eligibleWaCustomers.length, 200) }} customer{{ Math.min(eligibleWaCustomers.length, 200) !== 1 ? 's' : '' }} the moment Meta approves this template<template v-if="waResult.dropped"> · {{ waResult.dropped }} beyond the 200-per-run limit</template>. Track it on the WhatsApp page.
+                <History :size="14" /> Queued for {{ waResult.recipients }} recipient{{ waResult.recipients === 1 ? '' : 's' }}. A manager can check approval in Connection &amp; templates.
               </div>
               <div v-else-if="waResult?.unconfirmed" class="form-hint" role="status">
                 Bookboll couldn’t confirm the send. {{ canViewWhatsappReports ? 'Check the campaign report before sending again.' : 'Ask your WhatsApp manager to check the campaign report before sending again.' }}
               </div>
               <div v-else-if="waResult" class="mkt-sent" role="status">
-                <CheckCircle :size="14" /> {{ waResult.sent }} sent<template v-if="waResult.pending"> · {{ waResult.pending }} awaiting confirmation</template><template v-if="waResult.failed"> · {{ waResult.failed }} failed</template><template v-if="waResult.unknown"> · {{ waResult.unknown }} unconfirmed</template><template v-if="waResult.dropped"> · {{ waResult.dropped }} beyond the send limit</template>.
+                <CheckCircle :size="14" /> {{ waResult.sent }} sent<template v-if="waResult.pending"> · {{ waResult.pending }} awaiting confirmation</template><template v-if="waResult.failed"> · {{ waResult.failed }} failed</template><template v-if="waResult.unknown"> · {{ waResult.unknown }} unconfirmed</template><template v-if="waResult.dropped"> · {{ waResult.dropped }} skipped after recipient and limit checks</template>.
               </div>
             </div>
           </div>
 
           <!-- WhatsApp-style preview -->
-          <div class="mkt-preview">
+          <div v-if="waConfigured" class="mkt-preview">
             <div class="mkt-preview-h"><Eye :size="13" /> Message preview</div>
             <div class="wa-chat">
               <div class="wa-bubble">
@@ -2238,19 +2258,19 @@ function avatarColor(id) {
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" @click="showWaDialog=false">Close</button>
-          <router-link v-if="waResult?.campaignId && canViewWhatsappReports" class="btn btn-primary"
+          <button class="btn btn-secondary" :disabled="waSending" @click="showWaDialog=false">Close</button>
+          <router-link v-if="waResult?.queued && canViewWhatsappReports" to="/whatsapp?view=setup" class="btn btn-primary">View queued campaign</router-link>
+          <router-link v-else-if="waResult?.campaignId && canViewWhatsappReports" class="btn btn-primary"
             :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: waResult.campaignId } }">
             View campaign report
           </router-link>
-          <button v-else-if="!waResult?.campaignId"
-            class="btn btn-primary"
-            :disabled="!eligibleWaCustomers.length || waSending || !waConfigured || (waMode === 'pick' && waTemplatesState === 'loading') || !waTemplateChosen || waVarsMissing || waImageMissing || !!waImageUploading || !!waResult"
-            :title="!waConfigured ? 'Connect the WhatsApp channel first' : (waMode === 'new' && !waTemplate ? 'Submit your template to Meta first' : (waVarsMissing ? 'Fill in every template variable first' : ''))"
-            @click="sendWaCampaign"
-          >
-            <WhatsappIcon :size="14" />{{ waSending ? (waTemplate?.status === 'PENDING' ? 'Queuing…' : 'Sending…') : (waResult?.queued ? 'Queued' : (waTemplate?.status === 'PENDING' ? `Queue for ${Math.min(eligibleWaCustomers.length, 200)}` : `Send to ${Math.min(eligibleWaCustomers.length, 200)}`)) }}
-          </button>
+          <template v-else-if="!waResult && waConfigured">
+            <button v-if="waReviewing" class="btn btn-secondary" :disabled="waSending" @click="waReviewing = false">Edit message</button>
+            <button v-if="waReviewing" class="btn btn-primary" :disabled="!waMayReview || waReadiness.delivery_enabled !== true" @click="sendWaCampaign">
+              {{ waSending ? 'Submitting…' : waTemplate.status === 'PENDING' ? 'Queue on approval' : 'Send now' }}
+            </button>
+            <button v-else class="btn btn-primary" :disabled="!waMayReview" @click="reviewWaCampaign">Review campaign</button>
+          </template>
         </div>
       </div>
     </div>
@@ -2359,6 +2379,11 @@ function avatarColor(id) {
 .mkt-gate .btn-sm { flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; }
 
 /* WhatsApp campaign dialog */
+.wa-access{display:flex;gap:16px;align-items:center;padding:16px}
+.wa-audience-table{width:100%;min-width:0;table-layout:auto}.wa-audience-table td{overflow-wrap:anywhere}
+.wa-exclusions{padding-inline-start:20px;color:var(--text-muted);font-size:13px}
+.wa-review h3{margin:0 0 12px}.wa-review dl{margin:0}.wa-review dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)}
+.wa-review dd{margin:0;overflow-wrap:anywhere;text-align:end}.wa-review dt{color:var(--text-muted)}
 .wa-tpl-loading { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted); }
 .wa-tpl-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
 .wa-tpl { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: start; border: 1.5px solid var(--border); background: var(--surface, #ffffff); border-radius: 10px; padding: 9px 12px; cursor: pointer; }

@@ -290,6 +290,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
         // The campaign ledger lives with the composer on the Customers page.
         Route::middleware('capability:manage_customers')->group(function () {
+            Route::get('whatsapp/campaign-readiness', [WhatsappChannelController::class, 'campaignReadiness']);
+            Route::get('whatsapp/campaign-templates', [WhatsappChannelController::class, 'campaignTemplates']);
+            Route::post('whatsapp/campaign-audience', [WhatsappChannelController::class, 'campaignAudience']);
             Route::get('marketing/campaigns', [MarketingController::class, 'campaigns'])->name('marketing.campaigns.index');
             Route::post('marketing/campaigns', [MarketingController::class, 'recordCampaign'])->name('marketing.campaigns.store');
             // The real send: recipients are re-scoped and re-consent-checked server-side,

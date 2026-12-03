@@ -4,14 +4,13 @@
  * dashboard (no Meta Business Manager round-trips), plus the queued-campaign board.
  *
  * Mounted on the /whatsapp page for BOTH the super admin (platform number) and
- * providers (their own number) — it resolves the active business itself via
- * useProviderWhatsapp. Flow: build template → "Submit for review" → shows PENDING →
+ * providers (their own number). Flow: build template → "Submit for review" → shows PENDING →
  * "Check for updates" (also runs automatically on open) → APPROVED (usable in the
  * Customers composer; any queued campaign auto-sends) or REJECTED (reason shown).
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
-  useProviderWhatsapp, listWaTemplates, createWaTemplate, deleteWaTemplate,
+  listWaTemplates, createWaTemplate, deleteWaTemplate,
   slugifyTemplateName, renderTemplateBody, processWaQueue, loadWaQueue,
   dismissWaQueueItem, cancelWaQueueItem,
 } from '../lib/whatsapp.js'
@@ -19,13 +18,20 @@ import { pushToast } from '../lib/toast.js'
 import { askConfirm } from '../lib/confirm.js'
 import { FileText, Plus, RefreshCw, Trash2, Send, CheckCircle2, Clock3, XCircle, Loader2, Megaphone, X } from 'lucide-vue-next'
 
-const { wa, load: loadWa, configured, ownerId } = useProviderWhatsapp()
+const props = defineProps({
+  ownerId: { type: [String, Number], default: null },
+  canManageCampaigns: Boolean,
+  checkQueueOnOpen: Boolean,
+})
 
 const templates = ref([])
 const tplState = ref('')          // '' | 'loading' | 'ready' | 'error'
 const tplError = ref('')
 const queue = ref([])
 const checking = ref(false)
+const hasWaitingCampaigns = computed(() => props.canManageCampaigns && queue.value.some(q => q.status === 'awaiting_approval'))
+let active = true
+onBeforeUnmount(() => { active = false })
 
 const LANGS = [
   { code: 'en_US', label: 'English (US)' }, { code: 'en_GB', label: 'English (UK)' },
@@ -52,9 +58,8 @@ function insertVar() {
 const previewBody = computed(() => renderTemplateBody(form.value.bodyText, examples.value.map((e, i) => e || `Sample ${i + 1}`)))
 
 async function refresh({ silent } = {}) {
-  if (!configured.value) { tplState.value = ''; return }
   if (!silent) tplState.value = 'loading'
-  const res = await listWaTemplates(ownerId.value)
+  const res = await listWaTemplates(props.ownerId)
   if (res.ok) {
     templates.value = res.templates || []
     tplState.value = 'ready'
@@ -63,13 +68,14 @@ async function refresh({ silent } = {}) {
     tplState.value = 'error'
     tplError.value = res.error || 'Could not load templates.'
   }
-  queue.value = await loadWaQueue()
+  if (props.canManageCampaigns) queue.value = await loadWaQueue()
 }
 
 /** Check statuses AND run the auto-send pump (queued campaigns fire on approval). */
 async function checkNow() {
   checking.value = true
-  const pump = await processWaQueue()
+  const pump = hasWaitingCampaigns.value ? await processWaQueue() : {}
+  if (pump.error) pushToast(pump.error, 'error')
   for (const s of pump.sent || []) {
     const r = s.result || {}
     pushToast(r.error
@@ -88,7 +94,7 @@ async function submitTemplate() {
   syncExamples()
   if (!cleanName.value || !form.value.bodyText.trim()) { pushToast('Give the template a name and body text.', 'error'); return }
   submitting.value = true
-  const res = await createWaTemplate(ownerId.value, {
+  const res = await createWaTemplate(props.ownerId, {
     name: cleanName.value, language: form.value.language, category: form.value.category,
     headerText: form.value.headerText, bodyText: form.value.bodyText, footerText: form.value.footerText,
     examples: examples.value,
@@ -109,17 +115,22 @@ async function removeTemplate(t) {
     confirmText: 'Delete', cancelText: 'Keep',
   })
   if (!ok) return
-  const res = await deleteWaTemplate(ownerId.value, t.name)
+  const res = await deleteWaTemplate(props.ownerId, t.name)
   if (!res.ok) { pushToast(res.error || 'Could not delete.', 'error'); return }
   pushToast(`Template "${t.name}" deleted.`, 'success')
   refresh({ silent: true })
 }
 
-async function dismiss(row) { await dismissWaQueueItem(row.id); queue.value = queue.value.filter(q => q.id !== row.id) }
+async function dismiss(row) {
+  const result = await dismissWaQueueItem(row.id)
+  if (result.success) queue.value = queue.value.filter(q => q.id !== row.id)
+  else pushToast(result.message || 'Could not dismiss the campaign.', 'error')
+}
 async function cancelQueued(row) {
   const ok = await askConfirm({ title: 'Cancel this queued campaign?', message: 'It will not send when the template is approved.', confirmText: 'Cancel campaign', cancelText: 'Keep queued' })
   if (!ok) return
-  await cancelWaQueueItem(row.id)
+  const result = await cancelWaQueueItem(row.id)
+  if (!result.success) pushToast(result.message || 'Could not cancel the campaign.', 'error')
   refresh({ silent: true })
 }
 
@@ -129,20 +140,24 @@ const STATUS_META = {
   REJECTED: { icon: XCircle, cls: 'bad', label: 'Rejected' },
 }
 const statusMeta = (s) => STATUS_META[s] || { icon: Clock3, cls: 'wait', label: s }
+const recipientCount = row => row.recipient_count ?? row.payload?.recipients?.length ?? 0
 const fmtT = (ts) => ts ? new Date(ts).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : ''
 
-onMounted(async () => { await loadWa(); await refresh(); if (configured.value) checkNow() })
+onMounted(async () => {
+  await refresh()
+  if (active && props.checkQueueOnOpen && hasWaitingCampaigns.value) await checkNow()
+})
 </script>
 
 <template>
-  <div v-if="configured" class="card wtm">
+  <div class="card wtm">
     <div class="wtm-head">
       <div class="wtm-title"><FileText :size="17" /> Message templates
         <span class="wtm-sub">Create marketing templates here and submit them to Meta — no Business Manager needed.</span>
       </div>
       <div class="wtm-actions">
         <button type="button" class="btn btn-sm" :disabled="checking" @click="checkNow">
-          <Loader2 v-if="checking" :size="14" class="wtm-spin" /><RefreshCw v-else :size="14" /> Check for updates
+          <Loader2 v-if="checking" :size="14" class="wtm-spin" /><RefreshCw v-else :size="14" /> {{ hasWaitingCampaigns ? 'Check approvals and send queued campaigns' : 'Refresh templates' }}
         </button>
         <button type="button" class="btn btn-primary btn-sm" @click="showBuilder = !showBuilder"><Plus :size="14" /> New template</button>
       </div>
@@ -209,7 +224,7 @@ onMounted(async () => { await loadWa(); await refresh(); if (configured.value) c
 
     <!-- Template list -->
     <div v-if="tplState === 'loading'" class="wtm-empty"><Loader2 :size="15" class="wtm-spin" /> Loading templates…</div>
-    <div v-else-if="tplState === 'error'" class="wtm-empty">{{ tplError }}</div>
+    <div v-else-if="tplState === 'error'" class="wtm-empty" role="alert">{{ tplError }}</div>
     <div v-else-if="tplState === 'ready' && !templates.length" class="wtm-empty">No templates yet — create your first one above.</div>
     <div v-else-if="templates.length" class="wtm-list">
       <div v-for="t in templates" :key="t.name + t.language" class="wtm-row">
@@ -232,18 +247,20 @@ onMounted(async () => { await loadWa(); await refresh(); if (configured.value) c
           <div class="wtm-row-main">
             <span class="wtm-name" data-no-translate>{{ q.template_name }}</span>
             <span v-if="q.status === 'awaiting_approval'" class="wtm-chip wait"><Clock3 :size="12" /> Sends on approval</span>
+            <span v-else-if="q.status === 'processing'" class="wtm-chip wait"><Clock3 :size="12" /> Sending</span>
             <span v-else-if="q.status === 'sent'" class="wtm-chip ok"><CheckCircle2 :size="12" /> Auto-sent {{ fmtT(q.sent_at) }}</span>
             <span v-else-if="q.status === 'rejected'" class="wtm-chip bad"><XCircle :size="12" /> Template rejected</span>
-            <span v-else class="wtm-chip">Cancelled</span>
-            <span class="wtm-meta">{{ (q.payload?.recipients || []).length }} recipient{{ (q.payload?.recipients || []).length === 1 ? '' : 's' }} · queued {{ fmtT(q.created_at) }}</span>
+            <span v-else-if="q.status === 'failed'" class="wtm-chip bad"><XCircle :size="12" /> Failed</span>
+            <span v-else class="wtm-chip">{{ q.status === 'cancelled' ? 'Cancelled' : 'Status unavailable' }}</span>
+            <span class="wtm-meta">{{ recipientCount(q) }} {{ recipientCount(q) === 1 ? 'recipient' : 'recipients' }} · queued {{ fmtT(q.created_at) }}</span>
           </div>
-          <div v-if="q.status === 'sent' && q.result" class="wtm-row-body">
-            {{ q.result.sent }} sent<template v-if="q.result.pending"> · {{ q.result.pending }} awaiting confirmation</template><template v-if="q.result.failed"> · {{ q.result.failed }} failed</template><template v-if="q.result.unknown"> · {{ q.result.unknown }} unconfirmed</template><template v-if="q.result.dropped"> · {{ q.result.dropped }} beyond the send limit</template>{{ q.result.error ? ' — ' + q.result.error : '' }}
+          <div v-if="['sent','failed'].includes(q.status) && q.result" class="wtm-row-body">
+            {{ q.result.sent || 0 }} sent<template v-if="q.result.pending"> · {{ q.result.pending }} awaiting confirmation</template><template v-if="q.result.failed"> · {{ q.result.failed }} failed</template><template v-if="q.result.unknown"> · {{ q.result.unknown }} unconfirmed</template><template v-if="q.result.dropped"> · {{ q.result.dropped }} beyond the send limit</template>{{ q.result.error ? ' — ' + q.result.error : '' }}
             <RouterLink v-if="q.result.campaign_id" :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: q.result.campaign_id } }">View campaign report</RouterLink>
           </div>
           <div v-if="q.status === 'rejected'" class="wtm-reject">{{ q.reject_reason }} — this campaign was NOT sent.</div>
           <button v-if="q.status === 'awaiting_approval'" type="button" class="wtm-del" aria-label="Cancel queued campaign" @click="cancelQueued(q)"><X :size="14" /></button>
-          <button v-else type="button" class="wtm-del" aria-label="Dismiss" @click="dismiss(q)"><X :size="14" /></button>
+          <button v-else-if="q.status !== 'processing'" type="button" class="wtm-del" aria-label="Dismiss" @click="dismiss(q)"><X :size="14" /></button>
         </div>
       </div>
     </template>
@@ -255,7 +272,7 @@ onMounted(async () => { await loadWa(); await refresh(); if (configured.value) c
 .wtm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .wtm-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; color: var(--text, #0f172a); flex-wrap: wrap; }
 .wtm-sub { font-size: 12.5px; font-weight: 500; color: var(--text-muted, #64748b); flex-basis: 100%; }
-.wtm-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.wtm-actions { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
 .wtm-spin { animation: wtmspin 1s linear infinite; } @keyframes wtmspin { to { transform: rotate(360deg); } }
 
 .wtm-builder { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; background: var(--surface-hover, #f8fafc); }

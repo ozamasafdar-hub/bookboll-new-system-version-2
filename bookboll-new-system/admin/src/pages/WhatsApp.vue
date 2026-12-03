@@ -12,26 +12,34 @@
  *
  * REAL infrastructure: the test send delivers an actual WhatsApp message via Meta's Cloud API.
  */
-import { ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useCurrentUser } from '../lib/currentUser.js'
+import { CAP } from '../lib/permissions.js'
+import { usePremium } from '../lib/premium.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import {
-  blankWhatsappConfig, loadWhatsappConfig, saveWhatsappConfig, isWhatsappConfigured, invokeWhatsapp,
+  blankWhatsappConfig, readWhatsappSettings, saveWhatsappConfig, loadWaCampaignReadiness, invokeWhatsapp,
   webhookCallbackUrl, generateVerifyToken,
 } from '../lib/whatsapp.js'
 import WhatsappIcon from '../components/WhatsappIcon.vue'
 import WaTemplateManager from '../components/WaTemplateManager.vue'
 import WaDeliveryReport from '../components/WaDeliveryReport.vue'
 import {
-  Check, Info, Loader, Send, ShieldCheck, RefreshCw, ChevronDown, HelpCircle, AlertTriangle,
-  Megaphone, CalendarCheck, Copy, Eye, EyeOff,
+  Check, Info, Loader, Send, ShieldCheck, RefreshCw, ChevronDown, HelpCircle,
+  Plus, ArrowRight, Copy, Eye, EyeOff,
 } from 'lucide-vue-next'
 
-const { currentOwnerUserId, currentUser, allUsers } = useCurrentUser()
+const { currentOwnerUserId, currentUser, allUsers, can } = useCurrentUser()
 const route = useRoute()
+const router = useRouter()
 const view = computed(() => ['campaigns', 'setup'].includes(route.query.view) ? route.query.view : 'sends')
+const campaignSetup = computed(() => view.value === 'setup' && route.query.intent === 'campaign')
+const canCreate = computed(() => can(CAP.MANAGE_CUSTOMERS))
+const { isPremium } = usePremium()
+const audienceRoute = { path: '/customers', query: { campaign: 'whatsapp' } }
+const setupRoute = { path: '/whatsapp', query: { view: 'setup', intent: 'campaign' } }
 const ownerId = computed(() => currentOwnerUserId.value || null)
 const isPlatform = computed(() => !ownerId.value)          // Bookboll (super admin) vs a provider
 const businessName = computed(() => {
@@ -41,7 +49,22 @@ const businessName = computed(() => {
 
 const cfg = ref(blankWhatsappConfig())
 const loading = ref(true)
+const settingsError = ref('')
+const readiness = ref(null)
+const missingLabels = {
+  phone_number_id: 'Phone number ID', waba_id: 'WhatsApp Business Account ID',
+  access_token: 'Permanent access token', enabled: 'Enable your sender by saving its details',
+}
+const missingSettings = computed(() => (readiness.value?.missing || [])
+  .filter(key => missingLabels[key] && (key !== 'enabled' || readiness.value.missing.length === 1))
+  .map(key => missingLabels[key]))
+const starting = ref(false)
+const senderKey = computed(() => String(currentUser.value?.id) + '/' + String(ownerId.value))
+let setupVersion = 0
+let statusVersion = 0
+let entryVersion = 0
 const saving = ref(false)
+const templateVersion = ref(0)
 const showToken = ref(false)
 const showSecret = ref(false)
 
@@ -55,7 +78,6 @@ const testTemplate = ref('hello_world')
 const testLang = ref('en_US')
 const testing = ref(false)
 
-const configured = computed(() => isWhatsappConfigured(cfg.value, ownerId.value))
 const connectedOk = computed(() => !!(fnStatus.value?.ok && fnStatus.value.hasToken && fnStatus.value.configured && fnStatus.value.phone))
 
 // ── The wizard ────────────────────────────────────────────────────────────────
@@ -93,6 +115,12 @@ const progressPct = computed(() => Math.round((doneCount.value / steps.value.len
 const openStep = ref('')
 function toggleStep(key) { openStep.value = openStep.value === key ? '' : key }
 function autoOpen() {
+  if (campaignSetup.value) {
+    const missing = readiness.value?.missing || []
+    if (missing.includes('phone_number_id') || missing.includes('waba_id')) { openStep.value = 'product'; return }
+    if (missing.includes('access_token')) { openStep.value = 'token'; return }
+    if (missing.includes('enabled')) { openStep.value = 'test'; return }
+  }
   const first = steps.value.find(s => !s.done)
   openStep.value = first ? first.key : 'test'
 }
@@ -101,34 +129,82 @@ function genVerify() { cfg.value.verify_token = generateVerifyToken() }
 
 // ── Status / data loading (unchanged logic) ───────────────────────────────────
 async function refreshStatus() {
+  const version = ++statusVersion
   checking.value = true
-  fnStatus.value = await invokeWhatsapp({ action: 'status', ownerId: ownerId.value })
+  const status = await invokeWhatsapp({ action: 'status', ownerId: ownerId.value })
+  if (version !== statusVersion) return
+  fnStatus.value = status
   checking.value = false
 }
 
 async function load() {
+  const version = ++setupVersion
   loading.value = true
-  cfg.value = await loadWhatsappConfig()
-  if (!testTo.value) testTo.value = (allUsers.value.find(u => u.id === ownerId.value) || currentUser.value)?.phone?.replace(/\D/g, '') || ''
+  settingsError.value = ''
+  const settings = await readWhatsappSettings()
+  if (version !== setupVersion) return
+  if (settings.error) { settingsError.value = settings.error; loading.value = false; return }
+  readiness.value = settings.readiness
+  cfg.value = settings.config
+  testTo.value = (allUsers.value.find(u => u.id === ownerId.value) || currentUser.value)?.phone?.replace(/\D/g, '') || ''
   loading.value = false
   clearDirty()
   autoOpen()
-  refreshStatus()
+  if (readiness.value?.delivery_enabled !== false) refreshStatus()
 }
-watch([view, currentOwnerUserId], () => { if (view.value === 'setup') load() }, { immediate: true })
+watch([senderKey, () => view.value === 'setup', campaignSetup], () => {
+  ++setupVersion
+  ++statusVersion
+  ++entryVersion
+  loading.value = true
+  checking.value = false
+  starting.value = false
+  saving.value = false
+  showToken.value = false
+  showSecret.value = false
+  templateVersion.value = 0
+  settingsError.value = ''
+  fnStatus.value = null
+  readiness.value = null
+  cfg.value = blankWhatsappConfig()
+  if (view.value === 'setup') load()
+}, { immediate: true })
+onBeforeUnmount(() => { ++setupVersion; ++entryVersion; ++statusVersion })
+
+async function newCampaign() {
+  if (!canCreate.value || starting.value || saving.value) return
+  const version = ++entryVersion
+  const path = route.fullPath
+  starting.value = true
+  const state = await loadWaCampaignReadiness()
+  if (version !== entryVersion) return
+  starting.value = false
+  if (path !== router.currentRoute.value.fullPath) return
+  readiness.value = state
+  if (state.error) return
+  if (state.ready) await router.push(audienceRoute)
+  else if (!campaignSetup.value) await router.push(setupRoute)
+  else autoOpen()
+}
 watch(cfg, () => { if (!loading.value) markDirty() }, { deep: true, flush: 'sync' })
 
 async function save() {
+  if (saving.value || loading.value || settingsError.value) return
+  const version = setupVersion
   saving.value = true
   // Provider: mark connected when the required fields are present.
   if (ownerId.value) cfg.value.enabled = !!(String(cfg.value.phone_number_id || '').trim() && String(cfg.value.access_token || '').trim())
-  const { error, config } = await saveWhatsappConfig(null, cfg.value)
-  saving.value = false
-  if (error) { pushToast(error.message || 'Could not save.', 'error'); return }
+  const { error, config, readiness: state } = await saveWhatsappConfig(null, cfg.value)
+  if (version !== setupVersion) return
+  if (error) { saving.value = false; pushToast(error.message || 'Could not save.', 'error'); return }
   if (config) cfg.value = { ...blankWhatsappConfig(), ...config }
   clearDirty()
   pushToast('WhatsApp settings saved.', 'success')
-  refreshStatus()
+  readiness.value = state
+  ++templateVersion.value
+  saving.value = false
+  if (campaignSetup.value) autoOpen()
+  if (readiness.value?.delivery_enabled !== false) refreshStatus()
 }
 
 async function sendTest() {
@@ -152,15 +228,24 @@ async function copyCmd(text, key) {
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <header class="page-header wa-heading">
       <div>
-        <h1 class="page-title"><WhatsappIcon :size="22" style="vertical-align:-3px;color:#25d366" /> WhatsApp</h1>
-        <p v-if="view === 'setup'" class="page-sub">Manage {{ isPlatform ? 'Bookboll’s' : businessName + '’s' }} sender, message templates and approval queue.</p>
+        <h1 class="page-title"><WhatsappIcon :size="24" aria-hidden="true" /> WhatsApp</h1>
+        <p class="page-sub">{{ isPlatform ? 'Send campaigns from Bookboll’s WhatsApp number and track delivery.' : 'Reach customers who opted in to messages from ' + businessName + ' and track delivery.' }}</p>
       </div>
-      <button v-if="view === 'setup'" class="btn btn-primary" :disabled="saving || loading" @click="save">
-        <Loader v-if="saving" :size="15" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save' }}
-      </button>
-    </div>
+      <div class="wa-header-actions">
+        <button v-if="view === 'setup'" type="button" class="btn" :class="campaignSetup ? 'btn-primary' : 'btn-secondary'"
+                :disabled="saving || loading || !!settingsError" @click="save">
+          <Loader v-if="saving" :size="16" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save settings' }}
+        </button>
+        <button v-if="canCreate && !campaignSetup" type="button" class="btn btn-primary" :disabled="starting || saving" @click="newCampaign">
+          <Loader v-if="starting" :size="16" class="wa-spin" /><Plus v-else :size="16" /> {{ starting ? 'Checking sender…' : 'New campaign' }}
+        </button>
+      </div>
+    </header>
+    <p v-if="readiness?.error" class="wa-feedback" role="alert">{{ readiness.error }}
+      <button type="button" class="btn btn-secondary btn-sm" :disabled="starting" @click="newCampaign">Try again</button>
+    </p>
 
     <nav class="wa-views" aria-label="WhatsApp sections">
       <RouterLink to="/whatsapp" :aria-current="view === 'sends' ? 'page' : undefined">Recent sends</RouterLink>
@@ -168,12 +253,24 @@ async function copyCmd(text, key) {
       <RouterLink to="/whatsapp?view=setup" :aria-current="view === 'setup' ? 'page' : undefined">Connection &amp; templates</RouterLink>
     </nav>
     <WaDeliveryReport v-if="view !== 'setup'" :key="String(currentUser?.id) + ':' + String(ownerId)" :view="view" />
+    <p v-else-if="loading" class="wa-feedback" role="status">Loading sender settings…</p>
+    <p v-else-if="settingsError" class="wa-feedback" role="alert">{{ settingsError }}
+      <button type="button" class="btn btn-secondary btn-sm" @click="load">Reload settings</button>
+    </p>
     <template v-else>
-    <!-- What it powers -->
-    <div class="wa-uses" :class="{ single: !isPlatform }">
-      <div class="wa-use"><span class="wa-use-ic on"><Megaphone :size="15" /></span><div><b>Marketing campaigns</b><small>Template messages to your opted-in customers — live now.</small></div></div>
-      <div v-if="isPlatform" class="wa-use"><span class="wa-use-ic dim"><CalendarCheck :size="15" /></span><div><b>WhatsApp venue booking</b><small>Marketplace customers book a venue over WhatsApp via a guided menu of buttons &amp; lists (not an AI chatbot). Next phase.</small></div></div>
-    </div>
+    <section v-if="campaignSetup && canCreate && readiness && !readiness.error" class="wa-next" aria-labelledby="wa-next-title">
+      <div>
+        <h2 id="wa-next-title">{{ readiness.ready ? 'Continue your campaign' : 'Set up your sender to start a campaign' }}</h2>
+        <p v-if="readiness.ready">Your sender details are saved. Choose who will receive your message.</p>
+        <template v-else>
+          <p>Save the following details, then continue to your audience.</p>
+          <ul><li v-for="label in missingSettings" :key="label">{{ label }}</li></ul>
+        </template>
+      </div>
+      <button v-if="readiness.ready" type="button" class="btn btn-primary" :disabled="starting || saving" @click="newCampaign">
+        Continue to audience <ArrowRight :size="16" />
+      </button>
+    </section>
 
     <!-- A) Connection checklist -->
     <div class="card wa-card">
@@ -182,7 +279,7 @@ async function copyCmd(text, key) {
           <div class="wa-prog-label"><b>Connection checklist</b><span class="wa-prog-count">{{ doneCount }} of {{ steps.length }} done</span></div>
           <div class="wa-prog-bar"><i :style="{ width: progressPct + '%' }"></i></div>
         </div>
-        <div class="wa-pill" :class="checking ? 'busy' : (connectedOk ? 'ok' : 'off')">
+        <div v-if="readiness?.delivery_enabled !== false" class="wa-pill" :class="checking ? 'busy' : (connectedOk ? 'ok' : 'off')">
           <Loader v-if="checking" :size="13" class="wa-spin" />
           <template v-else-if="connectedOk"><Check :size="14" /> Connected</template>
           <template v-else>Not connected yet</template>
@@ -190,17 +287,16 @@ async function copyCmd(text, key) {
       </div>
       <div class="wa-check-sub">
         <div class="wa-status-main">
-          <template v-if="checking">Checking the connection…</template>
+          <template v-if="readiness?.delivery_enabled === false">Message delivery is disabled in this workspace. You can save your sender details here.</template>
+          <template v-else-if="checking">Checking the connection…</template>
           <template v-else-if="fnStatus && fnStatus.ok === false"><b>WhatsApp service unavailable.</b>&nbsp;{{ fnStatus.error || 'Try again in a moment.' }}</template>
           <template v-else-if="connectedOk"><b>{{ fnStatus.phone.name }}</b>&nbsp;({{ fnStatus.phone.number }})<span v-if="fnStatus.phone.quality" class="wa-quality">quality: {{ String(fnStatus.phone.quality).toLowerCase() }}</span></template>
           <template v-else-if="fnStatus && !fnStatus.hasToken"><b>Token missing.</b>&nbsp;Add a permanent access token in step {{ stepMap.token.num }}, then Save.</template>
           <template v-else-if="fnStatus && !fnStatus.configured"><b>Almost there.</b>&nbsp;Enter your Phone number ID in step {{ stepMap.product.num }}, then Save.</template>
           <template v-else-if="fnStatus?.phoneError"><b>Token/number problem:</b>&nbsp;{{ fnStatus.phoneError }}</template>
           <template v-else>Work through the steps below — no Meta experience needed.</template>
-          <span v-if="fnStatus?.tokenSource === 'dashboard'" class="wa-chip">token from dashboard</span>
-          <span v-else-if="fnStatus?.tokenSource === 'secret'" class="wa-chip">token from function secret</span>
         </div>
-        <button class="btn btn-secondary btn-sm" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck</button>
+        <button v-if="readiness?.delivery_enabled !== false" class="btn btn-secondary btn-sm" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck</button>
       </div>
       <!-- Connected for sending, but the WABA ID is missing → marketing templates can't load.
            This is the exact state that makes the composer show the "couldn't load templates" fallback. -->
@@ -325,7 +421,7 @@ async function copyCmd(text, key) {
               <span>Access token <Check v-if="filled(cfg.access_token)" :size="13" class="wa-okck" /></span>
               <div class="wa-pass">
                 <input class="wa-input" :type="showToken ? 'text' : 'password'" v-model.trim="cfg.access_token" placeholder="EAAa… (permanent System-User token)" spellcheck="false" autocomplete="off" />
-                <button type="button" class="wa-eye" @click="showToken = !showToken"><component :is="showToken ? EyeOff : Eye" :size="15" /></button>
+                <button type="button" class="wa-eye" :aria-label="showToken ? 'Hide access token' : 'Show access token'" @click="showToken = !showToken"><component :is="showToken ? EyeOff : Eye" :size="15" /></button>
               </div>
               <em v-if="isPlatform"><ShieldCheck :size="11" style="vertical-align:-1px" /> Your access token is stored securely and used to send messages.</em>
               <em v-else><ShieldCheck :size="11" style="vertical-align:-1px" /> Stored securely and only used to send your messages.</em>
@@ -389,19 +485,20 @@ async function copyCmd(text, key) {
       <div class="card wa-step-card" :class="{ done: stepMap.test.done, open: openStep === 'test' }">
         <button type="button" class="wa-step-head" :aria-expanded="openStep === 'test'" @click="toggleStep('test')">
           <span class="wa-step-num"><Check v-if="stepMap.test.done" :size="14" /><template v-else>{{ stepMap.test.num }}</template></span>
-          <span class="wa-step-title">Save &amp; test</span>
+          <span class="wa-step-title">{{ readiness?.delivery_enabled === false ? 'Save sender settings' : 'Save & test' }}</span>
           <ChevronDown :size="16" class="wa-chev" />
         </button>
         <div v-show="openStep === 'test'" class="wa-step-body">
-          <p class="wa-lead">Save your details, recheck the connection, then send yourself a real test message.</p>
+          <p class="wa-lead">{{ readiness?.delivery_enabled === false ? 'Save your details for this sender.' : 'Save your details, recheck the connection, then send a test message to your own number.' }}</p>
           <div class="wa-save-row">
             <button class="btn btn-primary" :disabled="saving" @click="save">
               <Loader v-if="saving" :size="14" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save settings' }}
             </button>
-            <button class="btn btn-secondary" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck connection</button>
+            <button v-if="readiness?.delivery_enabled !== false" class="btn btn-secondary" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck connection</button>
             <span v-if="connectedOk" class="wa-chip ok"><Check :size="12" /> Connected</span>
           </div>
 
+          <template v-if="readiness?.delivery_enabled !== false">
           <div class="wa-sec wa-sec-gap"><Send :size="14" /> Send a test message</div>
           <div class="wa-test">
             <input class="wa-input" v-model.trim="testTo" placeholder="97450318233 (digits, with country code)" spellcheck="false" />
@@ -416,27 +513,30 @@ async function copyCmd(text, key) {
             <span>Sends a <b>real</b> WhatsApp message using the built-in <code>hello_world</code> template. While your Meta app is in test mode, only numbers on your test-recipient list can receive it — add yours on WhatsApp → API Setup (the “To” field).</span>
           </div>
 
+          </template>
           <RouterLink class="wa-history-link" to="/whatsapp">View recent sends</RouterLink>
         </div>
       </div>
     </div>
 
-    <!-- D) Where the keys take effect (platform only) -->
-    <div v-if="isPlatform" class="wa-amber">
-      <AlertTriangle :size="16" />
-      <div class="wa-amber-body">
-        <b>Connection settings:</b> saved changes apply to new messages.
-      </div>
-    </div>
-
-    <!-- C) Author + submit message templates and track queued auto-send campaigns -->
-    <WaTemplateManager />
+    <WaTemplateManager v-if="readiness?.ready && readiness.delivery_enabled" :key="senderKey + ':' + templateVersion"
+      :owner-id="ownerId" :can-manage-campaigns="canCreate && isPremium" :check-queue-on-open="!campaignSetup && templateVersion === 0" />
     </template>
   </div>
 </template>
 
 <style scoped>
 .page-sub { color: var(--text-muted); font-size: 13.5px; margin-top: 4px; max-width: 640px; }
+.wa-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; }
+.wa-heading .page-title { display:flex; align-items:center; gap:9px; }
+.wa-heading .page-title svg { color:var(--positive-ink, #15803d); }
+.wa-header-actions, .wa-feedback { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.wa-feedback { margin:12px 0; color:var(--text-muted); }
+.wa-next { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:16px; padding:16px 20px; border-inline-start:3px solid var(--primary); background:var(--surface); border-radius:4px; }
+.wa-next h2 { font-size:17px; margin:0; }
+.wa-next p, .wa-next ul { font-size:13px; margin:5px 0 0; line-height:1.5; }
+.wa-next ul { padding-inline-start:18px; }
+.wa-views a:focus-visible, .wa-header-actions button:focus-visible, .wa-next button:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .wa-views { display:flex; flex-wrap:wrap; gap:4px 18px; border-bottom:1px solid var(--border); margin:4px 0 20px; }
 .wa-views a { color:var(--text-muted); padding:10px 0; font-size:13px; text-decoration:none; border-bottom:2px solid transparent; }
 .wa-views a[aria-current="page"] { color:var(--primary); border-color:currentColor; font-weight:700; }
@@ -444,15 +544,6 @@ async function copyCmd(text, key) {
 .wa-spin { animation: waspin 1s linear infinite; }
 @keyframes waspin { to { transform: rotate(360deg); } }
 
-.wa-uses { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 14px 0; }
-.wa-uses.single { grid-template-columns: 1fr; max-width: 420px; }
-@media (max-width: 800px) { .wa-uses { grid-template-columns: 1fr; } }
-.wa-use { display: flex; gap: 11px; align-items: flex-start; background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; }
-.wa-use-ic { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.wa-use-ic.on { background: var(--positive-bg, #dcfce7); color: var(--positive-ink, #16a34a); }
-.wa-use-ic.dim { background: var(--bg); color: var(--text-muted); }
-.wa-use b { font-size: 13.5px; display: block; }
-.wa-use small { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
 
 .wa-card { padding: 16px 20px; margin-bottom: 14px; }
 
@@ -533,15 +624,6 @@ async function copyCmd(text, key) {
 .wa-sec { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 12px; }
 .wa-sec-gap { margin-top: 18px; }
 
-/* Amber deployment note */
-.wa-amber { display: flex; gap: 11px; align-items: flex-start; background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); border-radius: 12px; padding: 13px 15px; margin-bottom: 14px; color: var(--warning-ink, #92400e); font-size: 12.5px; line-height: 1.6; }
-.wa-amber > svg { flex-shrink: 0; margin-top: 2px; }
-.wa-amber-body { flex: 1; min-width: 0; }
-.wa-amber-body code { background: var(--warning-bg, #fef3c7); border: 1px solid var(--warning-border, #fde68a); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; }
-.wa-cmd { position: relative; background: #0f172a; border-radius: 10px; padding: 12px 40px 12px 14px; margin-top: 9px; }
-.wa-cmd pre { margin: 0; color: var(--border, #e2e8f0); font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.wa-cmd .btn-icon { position: absolute; top: 8px; right: 8px; color: var(--text-light, #94a3b8); }
-
 .wa-test { display: flex; gap: 8px; flex-wrap: wrap; }
 .wa-test .wa-input { max-width: 260px; }
 .wa-test-tpl { max-width: 170px !important; }
@@ -550,6 +632,9 @@ async function copyCmd(text, key) {
 
 /* Phone (≤600px) — 344px-safe tweaks, mobile only */
 @media (max-width: 600px) {
+  .wa-header-actions { width:100%; }
+  .wa-header-actions .btn, .wa-next .btn { min-height:44px; justify-content:center; flex:1; }
+  .wa-next { align-items:stretch; }
   .wa-input, .wa-input.wa-ro { font-size: 16px; }    /* iOS: prevent zoom-on-focus (incl. readonly callback URL, which is focusable) */
   .wa-card { padding: 14px; }
   .wa-step-head { padding: 13px 14px; }
