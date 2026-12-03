@@ -47,7 +47,8 @@ class ProviderMemberLedger {
     }
     public function summary(ProviderMember $m): array {
         $today=$this->today($m);
-        $openLinks=\App\Models\MembershipCollection::where('member_id',$m->id)->where('status','open')->pluck('charge_id')->flip();
+        $openLinks=\App\Models\MembershipCollection::where('member_id',$m->id)->where('status','open')
+            ->whereNotNull('charge_id')->pluck('charge_id')->flip();
         $charges=$m->charges()->withSum(['payments as received'=>fn($q)=>$q->whereNull('voided_at')],'amount')->orderBy('period_start')->get()->map(function($c) use($today,$openLinks) {
             $balance=round((float)$c->amount-(float)$c->received,2);
             return array_merge($c->toArray(),['online_link_open'=>$openLinks->has($c->id),'received'=>(float)$c->received,'balance'=>$balance,'status'=>$balance<=0?'paid':($c->due_on<$today?'overdue':($c->due_on===$today?'due':'upcoming'))]);

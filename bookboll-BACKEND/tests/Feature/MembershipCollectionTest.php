@@ -567,6 +567,12 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     $account='/api/marketplace/my-online-memberships';
     $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.payment_action.kind','resolve_invoice');
     expect(BusinessWalletEntry::count())->toBe(0);
+    $register='/api/admin/provider-members';
+    $this->actingAs($this->owner)->getJson($register.'?program_id='.$this->program->id)->assertOk()
+        ->assertJsonPath('data.members.0.id',$member->id);
+    $this->getJson($register.'/'.$member->id)->assertOk()->assertJsonPath('data.member.effective_status','paused')
+        ->assertJsonPath('data.member.package_terms.payment_option','monthly')->assertJsonCount(0,'data.payments');
+    $this->actingAs($this->buyer);
     $sub['status']='active';
     $invoice['status']='paid'; $invoice['amount_paid']=8000; $invoice['payment_intent']=membershipSession($contract)['payment_intent'];
     $this->travel(11)->seconds();
@@ -574,6 +580,10 @@ it('caps monthly packages at Stripe, pays successive instalments once, and honor
     $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','active')
         ->assertJsonPath('data.memberships.0.can_cancel',$cancel==='period_end')->assertJsonPath('data.memberships.0.package_ends_on','2027-04-30');
     expect(Payment::count())->toBe(1);
+    $this->actingAs($this->owner)->getJson($register.'/'.$member->id)->assertOk()->assertJsonPath('data.member.effective_status','active')
+        ->assertJsonPath('data.member.charges.0.status','paid')->assertJsonPath('data.member.charges.0.online_link_open',false)
+        ->assertJsonPath('data.payments.0.platform_fee',8);
+    $this->actingAs($this->buyer);
     if ($cancel==='period_end') {
         $this->gateway->shouldReceive('cancelSubscription')->once()->with('sub_pkg',$next,false,'early-end-package:'.$contract->reference)->andReturnUsing(function () use(&$sub,$next){
             $sub['cancel_at']=$next; return $sub;
