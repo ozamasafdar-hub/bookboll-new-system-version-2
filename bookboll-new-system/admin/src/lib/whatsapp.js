@@ -18,7 +18,7 @@
  *  - Free-form text only inside the 24-hour window after the customer last messaged.
  */
 import { ref, computed } from 'vue'
-import { apiFetch } from './api.js'
+import { API_BASE, apiFetch } from './api.js'
 import { useCurrentUser } from './currentUser.js'
 
 export const WHATSAPP_CONFIG_KEY = 'whatsapp_config'   // platform settings key (Bookboll's number)
@@ -46,8 +46,7 @@ export function blankWhatsappConfig() {
 
 /** The webhook callback URL to paste into Meta (App → WhatsApp → Configuration → Webhook). */
 export function webhookCallbackUrl() {
-  const base = String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '').replace(/\/api$/, '')
-  return base ? `${base}/api/whatsapp/webhook` : ''
+  return new URL(API_BASE + '/whatsapp/webhook', window.location.origin).href
 }
 
 /** A fresh random verify token (any string works — this just makes a strong one). */
@@ -115,12 +114,7 @@ export async function invokeWhatsapp(payload = {}) {
   }
 }
 
-/** Digits-only WhatsApp number (country code, no +). Returns '' when clearly unusable. */
-export function normalizeWaNumber(phone) {
-  let d = String(phone || '').replace(/\D/g, '')
-  if (d.startsWith('00')) d = d.slice(2)   // international dialing prefix → bare country code
-  return d.length >= 8 ? d : ''
-}
+export { normalizeWaNumber } from './whatsappNumber.js'
 
 /** Replace {{1}}…{{n}} in a template body with values (missing → keep the placeholder). */
 export function renderTemplateBody(bodyText, variables = []) {
@@ -158,11 +152,12 @@ export function listWaTemplates(ownerId) {
   return invokeWhatsapp({ action: 'list_templates', ownerId })
 }
 
-/** The recent-messages log for the caller's own sender (WhatsApp page). */
-export async function loadWaOutbound(limit = 15) {
-  const res = await apiFetch('/admin/whatsapp/outbound', { query: { limit } })
-  if (!res.success) return { ok: false, outbound: [] }
-  return { ok: true, outbound: res.data?.outbound || [] }
+export function loadWaOutbound(query) {
+  return apiFetch('/admin/whatsapp/outbound', { query })
+}
+
+export function loadWaCampaigns(query) {
+  return apiFetch('/admin/whatsapp/campaigns', { query })
 }
 
 // ── Queued campaigns: compose now, auto-send when Meta approves ────────────────

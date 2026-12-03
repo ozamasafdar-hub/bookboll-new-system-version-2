@@ -5,7 +5,8 @@ namespace App\Services;
 use App\Models\WhatsappInbound;
 use App\Models\WhatsappOutbound;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
+use App\Models\Business;
+use App\Support\BusinessMembershipSync;
 
 /**
  * Meta's side of the conversation — the Laravel replacement for the
@@ -17,8 +18,7 @@ use Illuminate\Support\Facades\Log;
  *
  * The endpoint is necessarily public, so the X-Hub-Signature-256 header is the only
  * thing that proves a POST really came from Meta. It is enforced whenever the app
- * secret is configured; without one we accept (so the webhook works before the secret
- * is added) — configure META_APP_SECRET in production.
+ * secret is configured. A provider app can authenticate receipts only for its own sender.
  *
  * NOT ported: the menu-driven booking bot that the edge function also ran from here.
  * It is a state machine over whatsapp_sessions plus live slot availability, and it is
@@ -30,7 +30,7 @@ class WhatsappWebhookService
     protected const MAX_ROWS = 200;
 
     /** Receipts only ever move forward: sent < delivered < read. */
-    protected const STATUS_RANK = ['sent' => 1, 'delivered' => 2, 'read' => 3];
+    protected const STATUS_RANK = ['sent' => 1, 'failed' => 2, 'delivered' => 3, 'read' => 4];
 
     public function __construct(protected WhatsappService $whatsapp)
     {}
@@ -45,10 +45,14 @@ class WhatsappWebhookService
         $token     = $request->query('hub_verify_token', $request->query('hub.verify_token'));
         $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
 
-        $expected = $this->verifyToken();
-
-        if ($mode === 'subscribe' && $token && $expected && hash_equals($expected, (string) $token)) {
-            return response((string) ($challenge ?? ''), 200)->header('Content-Type', 'text/plain');
+        if ($mode === 'subscribe' && is_string($token) && $token !== '' && strlen($token) <= 191) {
+            $expected = $this->verifyToken();
+            $matches = $expected !== '' && hash_equals($expected, $token);
+            if (!$matches) {
+                $matches = Business::where('whatsapp_config->verify_token', $token)->get(['whatsapp_config'])
+                    ->contains(fn ($b) => hash_equals((string) ($b->whatsapp_config['verify_token'] ?? ''), $token));
+            }
+            if ($matches) return response((string) ($challenge ?? ''), 200)->header('Content-Type', 'text/plain');
         }
 
         return response('Forbidden', 403);
@@ -59,38 +63,29 @@ class WhatsappWebhookService
     {
         $raw = $request->getContent();
 
-        if (! $this->validSignature($raw, $request->header('X-Hub-Signature-256'))) {
-            return response('Forbidden', 403);
-        }
-
         $payload = json_decode($raw, true);
-        if (! is_array($payload)) {
-            return response('EVENT_RECEIVED', 200);   // malformed body — never make Meta retry
-        }
+        $rows = is_array($payload) ? $this->extractRows($payload) : [];
+        $scopes = $this->signatureScopes($raw, $request->header('X-Hub-Signature-256'), $rows);
+        if ($scopes === null) return response('Forbidden', 403);
 
-        $rows = $this->extractRows($payload);
-
-        if ($rows) {
-            try {
-                $now = now();
-                WhatsappInbound::insert(array_map(fn ($r) => array_merge([
+        // An early signed receipt can be replayed after its outbound batch is inserted.
+        foreach (array_chunk($rows, self::MAX_ROWS) as $chunk) {
+            $now = now();
+            $records = [];
+            foreach ($chunk as $row) {
+                $row['signature_scope'] = $scopes['*'] ?? $scopes[$row['phone_number_id']];
+                $records[] = array_merge([
                     'wa_message_id' => null, 'from_number' => null, 'from_name' => null,
                     'phone_number_id' => null, 'message_type' => null, 'body' => null, 'status' => null,
-                ], $r, [
-                    'raw'         => json_encode($r['raw']),
-                    'received_at' => $now,
-                    'created_at'  => $now,
-                    'updated_at'  => $now,
-                ]), array_slice($rows, 0, self::MAX_ROWS)));
-            } catch (\Throwable $e) {
-                Log::error('whatsapp_inbound insert failed: '.$e->getMessage());
+                ], $row, ['raw' => json_encode($row['raw'], JSON_THROW_ON_ERROR), 'received_at' => $now,
+                    'created_at' => $now, 'updated_at' => $now]);
+            }
+            WhatsappInbound::insert($records);
+            foreach ($chunk as $row) {
+                $this->applyReceipt($row, $scopes['*'] ?? $scopes[$row['phone_number_id']]);
             }
         }
 
-        $this->syncReceipts($rows);
-
-        // Meta retries anything that is not a 200, so acknowledge even when a part of
-        // the processing above failed — the payload is already stored either way.
         return response('EVENT_RECEIVED', 200);
     }
 
@@ -145,34 +140,47 @@ class WhatsappWebhookService
         return $rows;
     }
 
-    /**
-     * Move our outbound log forward with Meta's receipts. Monotonic: a late-arriving
-     * "delivered" can never pull a message back from "read", because webhooks are not
-     * ordered.
-     *
-     * @param array<int, array<string, mixed>> $rows
-     */
-    protected function syncReceipts(array $rows): void
+    /** Reconcile signed receipts that arrived while a dispatch batch was being logged. */
+    public function reconcileLogged(array $messageIds): void
     {
-        foreach ($rows as $r) {
-            if (($r['kind'] ?? '') !== 'status' || empty($r['wa_message_id']) || empty($r['status'])) {
-                continue;
-            }
+        if (!$messageIds) return;
+        $receipts = WhatsappInbound::query()->useWritePdo()->where('kind', 'status')
+            ->whereNotNull('signature_scope')->whereIn('wa_message_id', $messageIds)->get();
+        foreach ($receipts as $receipt) $this->applyReceipt($receipt->toArray(), $receipt->signature_scope);
+    }
 
-            try {
-                $query = WhatsappOutbound::where('wa_message_id', $r['wa_message_id']);
+    private function applyReceipt(array $row, string $scope): void
+    {
+        $status = $row['status'] ?? '';
+        if ($row['kind'] !== 'status' || empty($row['wa_message_id']) || !isset(self::STATUS_RANK[$status])) return;
 
-                $rank = self::STATUS_RANK[$r['status']] ?? null;
-                if ($rank !== null) {
-                    $atOrAbove = array_keys(array_filter(self::STATUS_RANK, fn ($v) => $v >= $rank));
-                    $query->whereNotIn('status', $atOrAbove);
-                }
-
-                $query->update(['status' => $r['status'], 'updated_at' => now()]);
-            } catch (\Throwable $e) {
-                Log::error('outbound status sync failed: '.$e->getMessage());
-            }
+        $query = WhatsappOutbound::where('wa_message_id', $row['wa_message_id']);
+        if ($scope !== 'shared') $query->where('owner_user_id', (int) $scope);
+        if (!empty($row['phone_number_id'])) {
+            $query->where(fn ($q) => $q->whereNull('sender_phone_number_id')
+                ->orWhere('sender_phone_number_id', $row['phone_number_id']));
         }
+
+        if (in_array($status, ['sent', 'delivered', 'read'], true)) {
+            // An out-of-order sent receipt can establish acceptance even after the failure is terminal.
+            (clone $query)->where(fn ($q) => $q->whereNull('accepted_by_meta')->orWhere('accepted_by_meta', false))
+                ->update(['accepted_by_meta' => true]);
+        }
+        $code = null;
+        $error = null;
+        if ($status === 'failed') {
+            $event = collect($row['raw']['value']['statuses'] ?? [])
+                ->first(fn ($s) => ($s['id'] ?? null) === $row['wa_message_id'] && ($s['status'] ?? null) === 'failed');
+            $reason = $event['errors'][0] ?? [];
+            $code = isset($reason['code']) && is_numeric($reason['code']) ? (int) $reason['code'] : null;
+            $error = $reason['message'] ?? $reason['title'] ?? null;
+        }
+        // A duplicate failure can supply a missing error code. Confirmed delivery always wins.
+        $atOrAbove = array_keys(array_filter(self::STATUS_RANK, fn ($rank) => $rank >= self::STATUS_RANK[$status]));
+        $query->where(function ($q) use ($atOrAbove, $code) {
+            $q->whereNotIn('status', $atOrAbove);
+            if ($code !== null) $q->orWhere(fn ($duplicate) => $duplicate->where('status', 'failed')->whereNull('error_code'));
+        })->update(['status' => $status, 'error_code' => $code, 'error' => $error]);
     }
 
     /** Best-effort plain text for the inbound log. */
@@ -200,19 +208,27 @@ class WhatsappWebhookService
         return (string) ($cfg['verify_token'] ?: config('services.whatsapp.verify_token', ''));
     }
 
-    /** "sha256=" + HMAC-SHA256(rawBody, app secret), compared in constant time. */
-    protected function validSignature(string $raw, ?string $header): bool
+    /** An app signature authenticates either Bookboll's shared app or a specific provider and phone. */
+    private function signatureScopes(string $raw, ?string $header, array $rows): ?array
     {
-        $cfg    = $this->whatsapp->platformConfig();
-        $secret = (string) ($cfg['app_secret'] ?: config('services.whatsapp.app_secret', ''));
+        if (!is_string($header) || !preg_match('/^sha256=[0-9a-f]{64}$/D', $header)) return null;
+        $matches = static fn ($secret) => is_string($secret) && $secret !== ''
+            && hash_equals('sha256='.hash_hmac('sha256', $raw, $secret), $header);
+        $config = $this->whatsapp->platformConfig();
+        if ($matches($config['app_secret'] ?: config('services.whatsapp.app_secret'))) return ['*' => 'shared'];
 
-        if ($secret === '') {
-            return true;   // not configured yet — see the class docblock
+        $phones = array_values(array_unique(array_column($rows, 'phone_number_id')));
+        if (!$phones || in_array(null, $phones, true) || in_array('', $phones, true)) return null;
+        $scopes = [];
+        $businesses = Business::whereIn('whatsapp_config->phone_number_id', $phones)->get(['id', 'whatsapp_config']);
+        foreach ($businesses as $business) {
+            $cfg = $business->whatsapp_config;
+            if (!$matches($cfg['app_secret'] ?? null)) continue;
+            $phone = $cfg['phone_number_id'];
+            $owner = BusinessMembershipSync::ownerUserIdForBusiness($business->id);
+            if ($owner === null || isset($scopes[$phone])) return null;
+            $scopes[$phone] = (string) $owner;
         }
-        if (! $header || ! str_starts_with($header, 'sha256=')) {
-            return false;
-        }
-
-        return hash_equals('sha256='.hash_hmac('sha256', $raw, $secret), $header);
+        return count($scopes) === count($phones) ? $scopes : null;
     }
 }

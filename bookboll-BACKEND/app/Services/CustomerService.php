@@ -1303,6 +1303,7 @@ class CustomerService
                 return [
                     'id'            => (string) $c->id,
                     'name'          => $c->name,
+                    'iso_code'      => $c->iso2,
                     'currency_code' => $c->currency?->code ?: '',
                     'status'        => 'active',
                 ];

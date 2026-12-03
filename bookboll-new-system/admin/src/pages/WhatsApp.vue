@@ -5,29 +5,33 @@
  * PER-PROVIDER, like the Email sender:
  *  - A provider connects THEIR OWN number + access token (stored on businesses.whatsapp_config)
  *    and markets their own customers from it. Booking notifications always ride Bookboll's
- *    number, so providers never see webhook / app-secret plumbing.
+ *    number. Each sender can connect its Meta app for delivery receipts.
  *  - Bookboll (super admin) configures its OWN number here (platform settings, token included —
  *    the backend uses dashboard values first, the WHATSAPP_ACCESS_TOKEN env value as fallback)
  *    — used for marketplace notifications, Bookboll marketing and the booking bot.
  *
  * REAL infrastructure: the test send delivers an actual WhatsApp message via Meta's Cloud API.
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import {
   blankWhatsappConfig, loadWhatsappConfig, saveWhatsappConfig, isWhatsappConfigured, invokeWhatsapp,
-  webhookCallbackUrl, generateVerifyToken, loadWaOutbound,
+  webhookCallbackUrl, generateVerifyToken,
 } from '../lib/whatsapp.js'
 import WhatsappIcon from '../components/WhatsappIcon.vue'
 import WaTemplateManager from '../components/WaTemplateManager.vue'
+import WaDeliveryReport from '../components/WaDeliveryReport.vue'
 import {
   Check, Info, Loader, Send, ShieldCheck, RefreshCw, ChevronDown, HelpCircle, AlertTriangle,
-  MessageSquare, Megaphone, CalendarCheck, Copy, Eye, EyeOff,
+  Megaphone, CalendarCheck, Copy, Eye, EyeOff,
 } from 'lucide-vue-next'
 
 const { currentOwnerUserId, currentUser, allUsers } = useCurrentUser()
+const route = useRoute()
+const view = computed(() => ['campaigns', 'setup'].includes(route.query.view) ? route.query.view : 'sends')
 const ownerId = computed(() => currentOwnerUserId.value || null)
 const isPlatform = computed(() => !ownerId.value)          // Bookboll (super admin) vs a provider
 const businessName = computed(() => {
@@ -50,10 +54,6 @@ const testTo = ref('')
 const testTemplate = ref('hello_world')
 const testLang = ref('en_US')
 const testing = ref(false)
-
-// Recent outbound log
-const outbound = ref([])
-const outboundMissing = ref(false)
 
 const configured = computed(() => isWhatsappConfigured(cfg.value, ownerId.value))
 const connectedOk = computed(() => !!(fnStatus.value?.ok && fnStatus.value.hasToken && fnStatus.value.configured && fnStatus.value.phone))
@@ -78,7 +78,7 @@ const steps = computed(() => {
     { key: 'product', title: isPlatform.value ? 'Add the WhatsApp product' : 'Add your WhatsApp number', done: filled(c.phone_number_id) && filled(c.waba_id) },
     { key: 'token', title: 'Create a permanent access token', done: tokenOk },
   ]
-  if (isPlatform.value) list.push({ key: 'webhook', title: 'Connect the webhook (inbound messages + booking bot)', done: filled(c.verify_token) })
+  list.push({ key: 'webhook', title: 'Connect delivery updates', done: filled(c.verify_token) && filled(c.app_secret) })
   list.push({ key: 'test', title: 'Save & test', done: connectedOk.value })
   return list
 })
@@ -106,15 +106,6 @@ async function refreshStatus() {
   checking.value = false
 }
 
-async function loadOutbound() {
-  // Scoped server-side to this caller's own sender — a provider sees their own
-  // messages, Bookboll sees the platform number's.
-  const res = await loadWaOutbound(15)
-  if (!res.ok) { outboundMissing.value = true; return }
-  outboundMissing.value = false
-  outbound.value = res.outbound
-}
-
 async function load() {
   loading.value = true
   cfg.value = await loadWhatsappConfig()
@@ -123,10 +114,8 @@ async function load() {
   clearDirty()
   autoOpen()
   refreshStatus()
-  loadOutbound()
 }
-onMounted(load)
-watch(currentOwnerUserId, load)
+watch([view, currentOwnerUserId], () => { if (view.value === 'setup') load() }, { immediate: true })
 watch(cfg, () => { if (!loading.value) markDirty() }, { deep: true, flush: 'sync' })
 
 async function save() {
@@ -150,7 +139,6 @@ async function sendTest() {
   testing.value = false
   if (!res.ok) { pushToast(res.error || 'Send failed.', 'error'); return }
   pushToast(`Test message sent to ${to} — check WhatsApp.`, 'success')
-  loadOutbound()
 }
 
 const copied = ref('')
@@ -160,8 +148,6 @@ async function copyCmd(text, key) {
   setTimeout(() => { if (copied.value === key) copied.value = '' }, 1200)
 }
 
-const statusLabel = (s) => ({ sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Failed' }[s] || s)
-const fmtWhen = (iso) => new Date(iso).toLocaleString()
 </script>
 
 <template>
@@ -169,17 +155,20 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
     <div class="page-header">
       <div>
         <h1 class="page-title"><WhatsappIcon :size="22" style="vertical-align:-3px;color:#25d366" /> WhatsApp</h1>
-        <p class="page-sub">
-          {{ isPlatform
-            ? "Bookboll's WhatsApp Business connection — for Bookboll's own campaigns and the (upcoming) venue-booking funnel. Follow the numbered steps; each one tells you exactly where to click in Meta."
-            : `Connect ${businessName}'s WhatsApp Business number to send marketing campaigns to your opted-in customers. Follow the numbered steps — each one tells you exactly where to click in Meta.` }}
-        </p>
+        <p v-if="view === 'setup'" class="page-sub">Manage {{ isPlatform ? 'Bookboll’s' : businessName + '’s' }} sender, message templates and approval queue.</p>
       </div>
-      <button class="btn btn-primary" :disabled="saving" @click="save">
+      <button v-if="view === 'setup'" class="btn btn-primary" :disabled="saving || loading" @click="save">
         <Loader v-if="saving" :size="15" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save' }}
       </button>
     </div>
 
+    <nav class="wa-views" aria-label="WhatsApp sections">
+      <RouterLink to="/whatsapp" :aria-current="view === 'sends' ? 'page' : undefined">Recent sends</RouterLink>
+      <RouterLink to="/whatsapp?view=campaigns" :aria-current="view === 'campaigns' ? 'page' : undefined">Campaign analytics</RouterLink>
+      <RouterLink to="/whatsapp?view=setup" :aria-current="view === 'setup' ? 'page' : undefined">Connection &amp; templates</RouterLink>
+    </nav>
+    <WaDeliveryReport v-if="view !== 'setup'" :key="String(currentUser?.id) + ':' + String(ownerId)" :view="view" />
+    <template v-else>
     <!-- What it powers -->
     <div class="wa-uses" :class="{ single: !isPlatform }">
       <div class="wa-use"><span class="wa-use-ic on"><Megaphone :size="15" /></span><div><b>Marketing campaigns</b><small>Template messages to your opted-in customers — live now.</small></div></div>
@@ -245,7 +234,7 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
               <li>Give it a name (e.g. “Bookboll”) and click <b>Create app</b>.</li>
               <li>In the left menu open <b>App settings → Basic</b>.</li>
               <li>Copy the <b>App ID</b> shown at the top → paste it below.</li>
-              <li v-if="isPlatform">On the same page click <b>Show</b> next to <b>App secret</b>, copy it → paste it below.</li>
+              <li>For delivery reports, copy the <b>App secret</b> from the same page.</li>
             </ol>
           </details>
           <div class="wa-grid">
@@ -254,11 +243,11 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
               <input class="wa-input" v-model.trim="cfg.app_id" placeholder="e.g. 1089216549371284" spellcheck="false" inputmode="numeric" />
               <em>{{ isPlatform ? 'App settings → Basic → “App ID”.' : 'Just for your own reference — everything works without it.' }}</em>
             </label>
-            <label v-if="isPlatform" class="wa-field">
+            <label class="wa-field">
               <span>App secret <Check v-if="filled(cfg.app_secret)" :size="13" class="wa-okck" /></span>
               <div class="wa-pass">
                 <input class="wa-input" :type="showSecret ? 'text' : 'password'" v-model.trim="cfg.app_secret" placeholder="Click “Show” in Meta, then paste" spellcheck="false" autocomplete="off" />
-                <button type="button" class="wa-eye" @click="showSecret = !showSecret"><component :is="showSecret ? EyeOff : Eye" :size="15" /></button>
+                <button type="button" class="wa-eye" :aria-label="showSecret ? 'Hide app secret' : 'Show app secret'" @click="showSecret = !showSecret"><component :is="showSecret ? EyeOff : Eye" :size="15" /></button>
               </div>
               <em><ShieldCheck :size="11" style="vertical-align:-1px" /> Used to verify that webhook calls really come from Meta.</em>
             </label>
@@ -349,15 +338,15 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
         </div>
       </div>
 
-      <!-- Step: Webhook (SUPERADMIN ONLY) -->
-      <div v-if="isPlatform" class="card wa-step-card" :class="{ done: stepMap.webhook.done, open: openStep === 'webhook' }">
+      <!-- Delivery receipts for this sender -->
+      <div class="card wa-step-card" :class="{ done: stepMap.webhook.done, open: openStep === 'webhook' }">
         <button type="button" class="wa-step-head" :aria-expanded="openStep === 'webhook'" @click="toggleStep('webhook')">
           <span class="wa-step-num"><Check v-if="stepMap.webhook.done" :size="14" /><template v-else>{{ stepMap.webhook.num }}</template></span>
-          <span class="wa-step-title">Connect the webhook <small class="wa-step-sub">inbound messages + the booking bot</small></span>
+          <span class="wa-step-title">Connect delivery updates</span>
           <ChevronDown :size="16" class="wa-chev" />
         </button>
         <div v-show="openStep === 'webhook'" class="wa-step-body">
-          <p class="wa-lead">The webhook is how Meta delivers incoming customer messages and template-review updates to Bookboll — it powers the inbox and the booking bot. Copy the two values below into Meta.</p>
+          <p class="wa-lead">Connect your Meta app so campaign reports can show deliveries, reads and failures. Save your app secret and verify token here, then add the callback URL and verify token in Meta.</p>
           <details class="wa-help">
             <summary><HelpCircle :size="14" /> Where do I paste these?</summary>
             <ol>
@@ -427,23 +416,7 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
             <span>Sends a <b>real</b> WhatsApp message using the built-in <code>hello_world</code> template. While your Meta app is in test mode, only numbers on your test-recipient list can receive it — add yours on WhatsApp → API Setup (the “To” field).</span>
           </div>
 
-          <div class="wa-sec wa-sec-gap"><MessageSquare :size="14" /> Recent sends</div>
-          <div v-if="outboundMissing" class="wa-note"><Info :size="13" /> <span>Message history is currently unavailable. Please try again later.</span></div>
-          <div v-else-if="!outbound.length" class="wa-empty">Nothing sent yet — try a test message above.</div>
-          <div v-else class="table-scroll">
-            <table class="wa-log">
-              <thead><tr><th>To</th><th>Type</th><th>Message</th><th>Status</th><th>When</th></tr></thead>
-              <tbody>
-                <tr v-for="(m, i) in outbound" :key="i">
-                  <td class="wa-log-to">{{ m.to_number }}</td>
-                  <td>{{ m.template_name || m.kind }}</td>
-                  <td class="wa-log-body">{{ m.body }}</td>
-                  <td><span class="wa-badge" :class="m.status">{{ statusLabel(m.status) }}</span><em v-if="m.error" class="wa-err" :title="m.error">why?</em></td>
-                  <td class="wa-log-when">{{ fmtWhen(m.created_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <RouterLink class="wa-history-link" to="/whatsapp">View recent sends</RouterLink>
         </div>
       </div>
     </div>
@@ -458,11 +431,16 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
 
     <!-- C) Author + submit message templates and track queued auto-send campaigns -->
     <WaTemplateManager />
+    </template>
   </div>
 </template>
 
 <style scoped>
 .page-sub { color: var(--text-muted); font-size: 13.5px; margin-top: 4px; max-width: 640px; }
+.wa-views { display:flex; flex-wrap:wrap; gap:4px 18px; border-bottom:1px solid var(--border); margin:4px 0 20px; }
+.wa-views a { color:var(--text-muted); padding:10px 0; font-size:13px; text-decoration:none; border-bottom:2px solid transparent; }
+.wa-views a[aria-current="page"] { color:var(--primary); border-color:currentColor; font-weight:700; }
+.wa-history-link { display:inline-block; margin-top:12px; }
 .wa-spin { animation: waspin 1s linear infinite; }
 @keyframes waspin { to { transform: rotate(360deg); } }
 
@@ -569,19 +547,6 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
 .wa-test-tpl { max-width: 170px !important; }
 .wa-test-lang { max-width: 90px !important; }
 
-.wa-empty { font-size: 13px; color: var(--text-muted); }
-.wa-log { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.wa-log th { font-size: 10.5px; }
-.wa-log td, .wa-log th { padding: 8px 10px; }
-.wa-log-to { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
-.wa-log-body { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
-.wa-log-when { white-space: nowrap; color: var(--text-muted); }
-.wa-badge { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; border-radius: 999px; padding: 2px 8px; }
-.wa-badge.sent { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1e40af); }
-.wa-badge.delivered { background: var(--positive-bg, #dcfce7); color: var(--positive-ink, #166534); }
-.wa-badge.read { background: var(--primary-soft, #ccfbf1); color: var(--primary-ink, #0f766e); }
-.wa-badge.failed { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #b91c1c); }
-.wa-err { margin-left: 6px; font-size: 11px; color: var(--danger-ink, #b91c1c); cursor: help; font-style: normal; text-decoration: underline dotted; }
 
 /* Phone (≤600px) — 344px-safe tweaks, mobile only */
 @media (max-width: 600px) {
@@ -600,7 +565,5 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString()
   .wa-test { flex-direction: column; }
   .wa-test .wa-input, .wa-test-tpl, .wa-test-lang { max-width: 100% !important; }
   .wa-test .btn { width: 100%; min-height: 44px; justify-content: center; }
-  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }   /* undefined on this page → table must scroll in its own box, not the page */
-  .wa-log-body { max-width: 200px; }
 }
 </style>

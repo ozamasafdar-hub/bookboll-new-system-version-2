@@ -237,7 +237,10 @@ onMounted(async () => { await loadWa(); await refresh(); if (configured.value) c
             <span v-else class="wtm-chip">Cancelled</span>
             <span class="wtm-meta">{{ (q.payload?.recipients || []).length }} recipient{{ (q.payload?.recipients || []).length === 1 ? '' : 's' }} · queued {{ fmtT(q.created_at) }}</span>
           </div>
-          <div v-if="q.status === 'sent' && q.result" class="wtm-row-body">{{ q.result.sent }} sent{{ q.result.failed ? `, ${q.result.failed} failed` : '' }}{{ q.result.error ? ' — ' + q.result.error : '' }}</div>
+          <div v-if="q.status === 'sent' && q.result" class="wtm-row-body">
+            {{ q.result.sent }} sent<template v-if="q.result.pending"> · {{ q.result.pending }} awaiting confirmation</template><template v-if="q.result.failed"> · {{ q.result.failed }} failed</template><template v-if="q.result.unknown"> · {{ q.result.unknown }} unconfirmed</template><template v-if="q.result.dropped"> · {{ q.result.dropped }} beyond the send limit</template>{{ q.result.error ? ' — ' + q.result.error : '' }}
+            <RouterLink v-if="q.result.campaign_id" :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: q.result.campaign_id } }">View campaign report</RouterLink>
+          </div>
           <div v-if="q.status === 'rejected'" class="wtm-reject">{{ q.reject_reason }} — this campaign was NOT sent.</div>
           <button v-if="q.status === 'awaiting_approval'" type="button" class="wtm-del" aria-label="Cancel queued campaign" @click="cancelQueued(q)"><X :size="14" /></button>
           <button v-else type="button" class="wtm-del" aria-label="Dismiss" @click="dismiss(q)"><X :size="14" /></button>

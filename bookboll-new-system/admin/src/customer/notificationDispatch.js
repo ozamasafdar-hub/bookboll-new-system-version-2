@@ -31,11 +31,7 @@ import { fmt12 } from '../lib/slots.js'
 const FALLBACK_TEMPLATE = { name: 'bookboll_event_update', language: 'en_US' }
 const siteOrigin = () => (appBaseUrl() || 'https://bookboll.com')
 
-function normalizeWaNumber(phone) {
-  let d = String(phone || '').replace(/\D/g, '')
-  if (d.startsWith('00')) d = d.slice(2)
-  return d.length >= 8 ? d : ''
-}
+import { normalizeWaNumber } from '../lib/whatsappNumber.js'
 async function invokeWhatsapp(payload) {
   try {
     const res = await apiFetch('/admin/notifications/whatsapp', { method: 'POST', body: payload })

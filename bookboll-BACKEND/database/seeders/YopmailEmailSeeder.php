@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Support\PreviewWhatsappRecipient;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
@@ -74,7 +75,6 @@ class YopmailEmailSeeder extends Seeder
         ['hosted_games', 'host_whatsapp', '9715'],
         ['game_join_requests', 'joiner_phone', '+9715'],
         ['game_join_requests', 'joiner_whatsapp', '9715'],
-        ['whatsapp_outbound', 'to_number', '9715'],
         ['whatsapp_inbound', 'from_number', '9715'],
     ];
 
@@ -346,6 +346,7 @@ class YopmailEmailSeeder extends Seeder
 
     protected function maskPhones(): void
     {
+        $this->maskWhatsappHistory();
         $isMysql = in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true);
 
         foreach (self::PHONE_COLUMNS as [$table, $column, $prefix]) {
@@ -378,6 +379,27 @@ class YopmailEmailSeeder extends Seeder
 
             $this->command->info("{$table}.{$column}: masked {$updated} number(s).");
         }
+    }
+
+    /** Preserve calling-code information in a non-dialable alias in future local copies. */
+    private function maskWhatsappHistory(): void
+    {
+        if (!$this->hasColumns('whatsapp_outbound', ['id','to_number'])) return;
+        $geography = $this->hasColumns('countries',['id','phone_code']);
+        $dials = $geography ? DB::table('countries')->whereNotNull('phone_code')->pluck('phone_code')
+            ->map(fn($code)=>ltrim((string)$code,'+'))->filter(fn($code)=>preg_match('/^[1-9]\d{0,3}$/D',$code))
+            ->unique()->sortByDesc(fn($code)=>strlen($code))->values()->all() : [];
+        $contacts = $geography && $this->hasColumns('users',['id','country_id']) && $this->hasColumns('whatsapp_outbound',['customer_id']);
+        $rows = DB::table('whatsapp_outbound as w')->whereNotNull('w.to_number')->where('w.to_number','!=','')
+            ->select('w.id','w.to_number');
+        if ($contacts) $rows->leftJoin('users as u','u.id','=','w.customer_id')->leftJoin('countries as c','c.id','=','u.country_id')
+            ->addSelect('c.phone_code');
+        $rows->chunkById(self::CHUNK,function($batch) use ($dials) {
+            foreach ($batch as $row) {
+                $mask = PreviewWhatsappRecipient::marker((int)$row->id,$row->to_number,$row->phone_code ?? null,$dials);
+                DB::table('whatsapp_outbound')->where('id',$row->id)->update(['to_number'=>$mask]);
+            }
+        },'w.id','id');
     }
 
     // --------------------------------------------------------------- secrets

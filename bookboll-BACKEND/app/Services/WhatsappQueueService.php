@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\MarketingCampaign;
 use App\Models\WhatsappQueuedCampaign;
-use App\Support\AccessScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -37,7 +36,7 @@ class WhatsappQueueService
         ]);
 
         $row = WhatsappQueuedCampaign::create([
-            'owner_user_id'     => AccessScope::ownerUserId($request->user()),
+            'owner_user_id'     => WhatsappService::ownerForCaller($request->user()),
             'template_name'     => $data['template_name'],
             // `nullable` means the key may be absent entirely, not just empty.
             'template_language' => ($data['template_language'] ?? '') ?: 'en_US',
@@ -157,7 +156,8 @@ class WhatsappQueueService
             ]);
 
             $result = ! empty($out['ok'])
-                ? ['sent' => $out['sent'], 'failed' => $out['failed'], 'dropped' => $out['dropped'] ?? 0]
+                ? ['campaign_id' => $out['campaign_id'], 'sent' => $out['sent'], 'failed' => $out['failed'],
+                    'pending' => $out['pending'], 'unknown' => $out['unknown'], 'dropped' => $out['dropped'] ?? 0]
                 : ['sent' => 0, 'failed' => count($payload['recipients'] ?? []), 'error' => $out['error'] ?? 'Send failed.'];
 
             $row->update(['result' => $result]);
@@ -174,7 +174,7 @@ class WhatsappQueueService
     /** @return \Illuminate\Support\Collection<int, WhatsappQueuedCampaign> */
     protected function queueFor($user)
     {
-        $ownerId = AccessScope::ownerUserId($user);
+        $ownerId = WhatsappService::ownerForCaller($user);
 
         return WhatsappQueuedCampaign::query()
             ->whereNull('dismissed_at')
@@ -188,7 +188,7 @@ class WhatsappQueueService
 
     protected function ownedRow(Request $request, $id): ?WhatsappQueuedCampaign
     {
-        $ownerId = AccessScope::ownerUserId($request->user());
+        $ownerId = WhatsappService::ownerForCaller($request->user());
 
         return WhatsappQueuedCampaign::query()
             ->whereKey($id)
@@ -203,7 +203,7 @@ class WhatsappQueueService
     {
         try {
             return MarketingCampaign::create([
-                'owner_user_id'   => AccessScope::ownerUserId($request->user()),
+                'owner_user_id'   => WhatsappService::ownerForCaller($request->user()),
                 'created_by'      => $request->user()?->id,
                 'sender_label'    => $meta['senderLabel'] ?? $meta['sender_label'] ?? 'Bookboll',
                 'channel'         => 'whatsapp',

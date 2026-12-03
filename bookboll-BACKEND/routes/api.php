@@ -246,6 +246,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('whatsapp/config', [WhatsappChannelController::class, 'showConfig'])->name('whatsapp.config.show');
             Route::put('whatsapp/config', [WhatsappChannelController::class, 'saveConfig'])->name('whatsapp.config.save');
             Route::get('whatsapp/outbound', [WhatsappChannelController::class, 'outbound'])->name('whatsapp.outbound');
+            Route::get('whatsapp/campaigns', [WhatsappChannelController::class, 'campaigns'])->name('whatsapp.campaigns');
         });
 
         // Sending and the approval queue are driven from BOTH screens — the WhatsApp

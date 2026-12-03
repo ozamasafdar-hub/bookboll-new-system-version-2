@@ -16,7 +16,7 @@ import WhatsappIcon from '../components/WhatsappIcon.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
 import { CAP } from '../lib/permissions.js'
-import { marketingEmailHtml, recordCampaign, deleteCampaign, sendCampaignEmails, unsubscribeUrl } from '../lib/marketing.js'
+import { marketingEmailHtml, recordCampaign, sendCampaignEmails, unsubscribeUrl } from '../lib/marketing.js'
 import { useProviderSmtp } from '../lib/emailSender.js'
 import { loadWhatsappConfig, isWhatsappConfigured, invokeWhatsapp, normalizeWaNumber, renderTemplateBody, personalizeVariable, queueWaCampaign, processWaQueue, createWaTemplate, slugifyTemplateName } from '../lib/whatsapp.js'
 import { uploadWhatsappMedia, uploadImage } from '../lib/imageUpload.js'
@@ -33,6 +33,7 @@ import FilterBar from '../components/FilterBar.vue'
 
 const { role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocations, can, currentUser, allUsers } = useCurrentUser()
 const canExport = computed(() => can(CAP.EXPORT_CUSTOMERS))
+const canViewWhatsappReports = computed(() => can(CAP.MANAGE_WEBSITE))
 const { isPremium, requirePremium } = usePremium()   // exports + marketing emails are Premium features
 const isPlatformAdmin = computed(() => isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
 const ownedLocationIds = computed(() => {
@@ -742,11 +743,15 @@ const waNewVarCount = computed(() => {
   return n
 })
 
+function customerWhatsappNumber(customer) {
+  const country = countries.value.find(c => String(c.id) === String(customer.country_id))
+  return normalizeWaNumber(customer.phone, country?.iso_code)
+}
 const eligibleWaCustomers = computed(() =>
-  customers.value.filter(c => selectedIds.value.has(c.id) && normalizeWaNumber(c.phone) && c.marketing_whatsapp === true)
+  customers.value.filter(c => selectedIds.value.has(c.id) && customerWhatsappNumber(c) && c.marketing_whatsapp === true)
 )
 const skippedNoPhone = computed(() =>
-  customers.value.filter(c => selectedIds.value.has(c.id) && c.marketing_whatsapp === true && !normalizeWaNumber(c.phone)).length
+  customers.value.filter(c => selectedIds.value.has(c.id) && c.marketing_whatsapp === true && !customerWhatsappNumber(c)).length
 )
 const skippedNotOptedInWa = computed(() =>
   customers.value.filter(c => selectedIds.value.has(c.id) && c.marketing_whatsapp !== true).length
@@ -791,7 +796,7 @@ async function openWaDialog() {
     if (res.notDeployed) pushToast(res.error, 'error')
   }
 }
-function goToWhatsappSetup() { showWaDialog.value = false; router.push('/whatsapp') }
+function goToWhatsappSetup() { showWaDialog.value = false; router.push('/whatsapp?view=setup') }
 
 function pickWaTemplate(t) {
   waTemplate.value = t
@@ -869,7 +874,7 @@ async function sendWaCampaign() {
   // One message per NUMBER (two customer rows sharing a phone would double-message),
   // capped to the function's per-run limit — with the overflow surfaced, never silent.
   const seen = new Set()
-  const unique = all.filter(c => { const n = normalizeWaNumber(c.phone); if (seen.has(n)) return false; seen.add(n); return true })
+  const unique = all.filter(c => { const n = customerWhatsappNumber(c); if (seen.has(n)) return false; seen.add(n); return true })
   const recipients = unique.slice(0, WA_CAMPAIGN_CAP)
   const overCap = unique.length - recipients.length
 
@@ -890,7 +895,7 @@ async function sendWaCampaign() {
         bodyText: waTemplate.value?.bodyText || '',
         headerVideoUrl: waHeaderVideo.value, headerImageUrl: waHeaderImage.value || '',
         recipients: recipients.map(c => ({
-          to: normalizeWaNumber(c.phone), customerId: c.id,
+          to: customerWhatsappNumber(c), customerId: c.id,
           variables: waVariables.value.map(v => personalizeVariable(v, c)),
         })),
         campaignMeta: {
@@ -929,7 +934,7 @@ async function sendWaCampaign() {
     html: '',
     recipientCount: recipients.length,
   })
-  if (camp.error) {
+  if (camp.error || !camp.data?.id) {
     waSending.value = false
     pushToast('Could not save the campaign. Please try again or contact support.', 'error')
     return
@@ -939,26 +944,23 @@ async function sendWaCampaign() {
     ownerId: waOwnerId.value,
     template: tpl,
     bodyText: waTemplate.value?.bodyText || '',
-    campaignId: camp?.data?.id || null,
+    campaignId: camp.data.id,
     recipients: recipients.map(c => ({
-      to: normalizeWaNumber(c.phone),
+      to: customerWhatsappNumber(c),
       customerId: c.id,
       variables: waVariables.value.map(v => personalizeVariable(v, c)),
     })),
   })
   waSending.value = false
   if (!res.ok) {
-    // Nothing was dispatched — remove the orphaned ledger row so history stays honest.
-    if (camp.data?.id) await deleteCampaign(camp.data.id)
+    // A lost response can follow a successful dispatch. Keep the report and its recipient history.
+    waResult.value = { campaignId: camp.data.id, unconfirmed: true }
     pushToast(res.error || 'Campaign failed.', 'error')
     return
   }
   const dropped = (res.dropped || 0) + overCap
-  waResult.value = { sent: res.sent, failed: res.failed, dropped }
-  pushToast(
-    `WhatsApp campaign: ${res.sent} sent${res.failed ? `, ${res.failed} failed` : ''}${dropped ? `, ${dropped} not sent (${WA_CAMPAIGN_CAP}/run limit)` : ''}.`,
-    (res.failed || dropped) ? 'error' : 'success',
-  )
+  waResult.value = { campaignId: camp.data.id, sent: res.sent, pending: res.pending || 0, failed: res.failed, unknown: res.unknown || 0, dropped }
+  pushToast('Campaign report is available.', 'success')
 }
 
 // Per-row marketing consent chips (shown in the customers table).
@@ -981,8 +983,9 @@ function emailCustomer(c) {
   window.location.href = `mailto:${encodeURIComponent(c.email)}`
 }
 function whatsappCustomer(c) {
-  if (!c.phone) { pushToast('No phone number on file for this customer.', 'error'); return }
-  window.open(`https://wa.me/${c.phone.replace(/\D/g, '')}`, '_blank')
+  const number = customerWhatsappNumber(c)
+  if (!number) { pushToast('Enter a valid phone number for this customer.', 'error'); return }
+  window.open(`https://wa.me/${number}`, '_blank', 'noopener,noreferrer')
 }
 function openBlockForRow(c) {
   selectedIds.value = new Set([c.id])   // block dialog acts on the selection
@@ -2174,7 +2177,7 @@ function avatarColor(id) {
                   <div class="form-hint">
                     Couldn't load your templates yet. You don't need Meta's website for this —
                     templates are created, submitted for Meta review and tracked right here in Bookboll:
-                    finish the guided connection on the <router-link to="/whatsapp" class="wa-hint-link">WhatsApp page</router-link>
+                    finish the guided connection on the <router-link to="/whatsapp?view=setup" class="wa-hint-link">WhatsApp page</router-link>
                     (WhatsApp Business Account ID + access token), then use its <b>Message templates</b> section.
                     Approved templates appear in this picker automatically, and campaigns composed against
                     an in-review template queue and auto-send the moment Meta approves it.
@@ -2211,8 +2214,11 @@ function avatarColor(id) {
               <div v-if="waResult && waResult.queued" class="mkt-sent">
                 <History :size="14" /> Queued — auto-sends to {{ Math.min(eligibleWaCustomers.length, 200) }} customer{{ Math.min(eligibleWaCustomers.length, 200) !== 1 ? 's' : '' }} the moment Meta approves this template<template v-if="waResult.dropped"> · {{ waResult.dropped }} beyond the 200-per-run limit</template>. Track it on the WhatsApp page.
               </div>
-              <div v-else-if="waResult" class="mkt-sent">
-                <CheckCircle :size="14" /> Sent to {{ waResult.sent }} customer{{ waResult.sent !== 1 ? 's' : '' }}<template v-if="waResult.failed"> · {{ waResult.failed }} failed (see the WhatsApp page log)</template><template v-if="waResult.dropped"> · {{ waResult.dropped }} not sent — 200-per-run limit, run another campaign for the rest</template>.
+              <div v-else-if="waResult?.unconfirmed" class="form-hint" role="status">
+                Bookboll couldn’t confirm the send. {{ canViewWhatsappReports ? 'Check the campaign report before sending again.' : 'Ask your WhatsApp manager to check the campaign report before sending again.' }}
+              </div>
+              <div v-else-if="waResult" class="mkt-sent" role="status">
+                <CheckCircle :size="14" /> {{ waResult.sent }} sent<template v-if="waResult.pending"> · {{ waResult.pending }} awaiting confirmation</template><template v-if="waResult.failed"> · {{ waResult.failed }} failed</template><template v-if="waResult.unknown"> · {{ waResult.unknown }} unconfirmed</template><template v-if="waResult.dropped"> · {{ waResult.dropped }} beyond the send limit</template>.
               </div>
             </div>
           </div>
@@ -2233,13 +2239,17 @@ function avatarColor(id) {
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" @click="showWaDialog=false">Close</button>
-          <button
+          <router-link v-if="waResult?.campaignId && canViewWhatsappReports" class="btn btn-primary"
+            :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: waResult.campaignId } }">
+            View campaign report
+          </router-link>
+          <button v-else-if="!waResult?.campaignId"
             class="btn btn-primary"
             :disabled="!eligibleWaCustomers.length || waSending || !waConfigured || (waMode === 'pick' && waTemplatesState === 'loading') || !waTemplateChosen || waVarsMissing || waImageMissing || !!waImageUploading || !!waResult"
             :title="!waConfigured ? 'Connect the WhatsApp channel first' : (waMode === 'new' && !waTemplate ? 'Submit your template to Meta first' : (waVarsMissing ? 'Fill in every template variable first' : ''))"
             @click="sendWaCampaign"
           >
-            <WhatsappIcon :size="14" />{{ waSending ? (waTemplate?.status === 'PENDING' ? 'Queuing…' : 'Sending…') : (waResult ? 'Sent ✓' : (waTemplate?.status === 'PENDING' ? `Queue for ${Math.min(eligibleWaCustomers.length, 200)}` : `Send to ${Math.min(eligibleWaCustomers.length, 200)}`)) }}
+            <WhatsappIcon :size="14" />{{ waSending ? (waTemplate?.status === 'PENDING' ? 'Queuing…' : 'Sending…') : (waResult?.queued ? 'Queued' : (waTemplate?.status === 'PENDING' ? `Queue for ${Math.min(eligibleWaCustomers.length, 200)}` : `Send to ${Math.min(eligibleWaCustomers.length, 200)}`)) }}
           </button>
         </div>
       </div>

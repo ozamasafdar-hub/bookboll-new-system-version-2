@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Jobs\SendMarketingCampaign;
 use App\Models\MarketingCampaign;
 use App\Models\User;
+use App\Models\WhatsappOutbound;
 use App\Support\AccessScope;
 use Illuminate\Http\Request;
 
@@ -182,10 +183,7 @@ class MarketingService
         return sendSuccess('Campaign', ['campaign' => $this->map($campaign)]);
     }
 
-    /**
-     * Remove a ledger row for a send that never happened — the composer calls this
-     * when dispatch fails, so history does not claim messages nobody received.
-     */
+    /** An unused campaign draft can be removed. Recorded sends retain their report. */
     public function deleteCampaign(Request $request, $id)
     {
         $campaign = MarketingCampaign::find($id);
@@ -193,6 +191,10 @@ class MarketingService
             return sendError('Campaign not found.', [], 404);
         }
 
+        if ($campaign->channel === 'whatsapp' && WhatsappOutbound::where('campaign_id', $campaign->id)
+            ->where('owner_user_id', $campaign->owner_user_id)->exists()) {
+            return sendError('This campaign has recorded messages. Its delivery report is available.', [], 409);
+        }
         $campaign->delete();
 
         return sendSuccess('Campaign removed', ['ok' => true]);

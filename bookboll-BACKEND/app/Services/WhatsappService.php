@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Models\Business;
 use App\Models\Setting;
+use App\Models\MarketingCampaign;
+use Illuminate\Http\Client\ConnectionException;
 use App\Models\User;
 use App\Models\WhatsappOutbound;
 use App\Support\AccessScope;
+use App\Support\WhatsappRecipientNumber;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -52,7 +55,14 @@ class WhatsappService
      */
     public function senderForCaller(?User $user): array
     {
-        return $this->resolveSender($user ? AccessScope::ownerUserId($user) : null);
+        return $this->resolveSender(self::ownerForCaller($user));
+    }
+
+    public static function ownerForCaller(?User $user): ?int
+    {
+        $owner = AccessScope::ownerUserId($user);
+        abort_if($owner === null && !AccessScope::isPlatform($user), 403, 'A business sender is required.');
+        return $owner;
     }
 
     /** Bookboll's own number — automated notifications always use this one. */
@@ -141,7 +151,7 @@ class WhatsappService
     /** Load the config the CALLER may edit. */
     public function configForCaller(?User $user): array
     {
-        $ownerId = $user ? AccessScope::ownerUserId($user) : null;
+        $ownerId = self::ownerForCaller($user);
 
         return $ownerId !== null ? $this->providerConfig($ownerId) : $this->platformConfig();
     }
@@ -149,7 +159,7 @@ class WhatsappService
     /** Save the config the CALLER may edit — destination decided here, not by the request. */
     public function saveConfigForCaller(?User $user, array $cfg): array
     {
-        $ownerId = $user ? AccessScope::ownerUserId($user) : null;
+        $ownerId = self::ownerForCaller($user);
         $clean   = array_intersect_key($cfg, self::blankConfig());
 
         if ($ownerId !== null) {
@@ -351,12 +361,22 @@ class WhatsappService
         return ['ok' => true];
     }
 
+    private function ownsCampaign(array $sender, mixed $id): bool
+    {
+        return MarketingCampaign::where('channel', 'whatsapp')->where('owner_user_id', $sender['owner_user_id'])
+            ->whereKey($id)->exists();
+    }
+
     /** One templated message — test sends and automated notifications. */
     public function sendTemplate(array $sender, array $input): array
     {
-        $to = self::normalizeNumber($input['to'] ?? '');
+        $to = WhatsappRecipientNumber::destination($input, WhatsappRecipientNumber::contacts([$input]));
         if ($to === '') {
             return ['ok' => false, 'error' => 'Recipient number is required.'];
+        }
+
+        if (isset($input['campaignId']) && !$this->ownsCampaign($sender, $input['campaignId'])) {
+            return ['ok' => false, 'error' => 'WhatsApp campaign not found.'];
         }
 
         $template  = $input['template'] ?? ['name' => 'hello_world', 'language' => 'en_US'];
@@ -367,14 +387,14 @@ class WhatsappService
         $variables = array_map('strval', (array) ($input['variables'] ?? []));
 
         try {
-            $wamid = $this->dispatch($sender, $to, self::templatePayload($template, $variables));
+            $dispatch = $this->dispatch($sender, $to, self::templatePayload($template, $variables));
         } catch (\Throwable $e) {
             $this->logOutbound($sender, [[
                 'to_number' => $to, 'customer_id' => $input['customerId'] ?? null,
                 'campaign_id' => $input['campaignId'] ?? null, 'kind' => 'template',
                 'template_name' => $template['name'] ?? null,
                 'body' => self::renderBody($input['bodyText'] ?? '', $variables) ?: '[template: '.($template['name'] ?? '').']',
-                'wa_message_id' => null, 'status' => 'failed', 'error' => $e->getMessage(),
+                'wa_message_id' => null, ...$this->failureDetails($e),
             ]]);
 
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -385,28 +405,28 @@ class WhatsappService
             'campaign_id' => $input['campaignId'] ?? null, 'kind' => 'template',
             'template_name' => $template['name'] ?? null,
             'body' => self::renderBody($input['bodyText'] ?? '', $variables) ?: '[template: '.($template['name'] ?? '').']',
-            'wa_message_id' => $wamid, 'status' => 'sent',
+            ...$dispatch,
         ]]);
 
-        return ['ok' => true, 'id' => $wamid];
+        return ['ok' => true, 'id' => $dispatch['wa_message_id'], 'status' => $dispatch['status']];
     }
 
     /** One free-form text — only valid inside the 24-hour service window. */
     public function sendText(array $sender, array $input): array
     {
-        $to   = self::normalizeNumber($input['to'] ?? '');
+        $to   = WhatsappRecipientNumber::destination($input, WhatsappRecipientNumber::contacts([$input]));
         $text = mb_substr((string) ($input['text'] ?? $input['bodyText'] ?? ''), 0, 4096);
         if ($to === '' || trim($text) === '') {
             return ['ok' => false, 'error' => 'Recipient and text are required.'];
         }
 
         try {
-            $wamid = $this->dispatch($sender, $to, ['type' => 'text', 'text' => ['body' => $text, 'preview_url' => true]]);
+            $dispatch = $this->dispatch($sender, $to, ['type' => 'text', 'text' => ['body' => $text, 'preview_url' => true]]);
         } catch (\Throwable $e) {
             $this->logOutbound($sender, [[
                 'to_number' => $to, 'customer_id' => $input['customerId'] ?? null,
                 'kind' => 'text', 'body' => $text, 'wa_message_id' => null,
-                'status' => 'failed', 'error' => $e->getMessage(),
+                ...$this->failureDetails($e),
             ]]);
 
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -414,10 +434,10 @@ class WhatsappService
 
         $this->logOutbound($sender, [[
             'to_number' => $to, 'customer_id' => $input['customerId'] ?? null,
-            'kind' => 'text', 'body' => $text, 'wa_message_id' => $wamid, 'status' => 'sent',
+            'kind' => 'text', 'body' => $text, ...$dispatch,
         ]]);
 
-        return ['ok' => true, 'id' => $wamid];
+        return ['ok' => true, 'id' => $dispatch['wa_message_id'], 'status' => $dispatch['status']];
     }
 
     /**
@@ -440,20 +460,22 @@ class WhatsappService
         if (! $recipients) {
             return ['ok' => false, 'error' => 'No recipients.'];
         }
+        if (isset($input['campaignId']) && !$this->ownsCampaign($sender, $input['campaignId'])) {
+            return ['ok' => false, 'error' => 'WhatsApp campaign not found.'];
+        }
+        $input['campaignId'] ??= MarketingCampaign::create([
+            'channel' => 'whatsapp', 'owner_user_id' => $sender['owner_user_id'], 'subject' => $template['name'],
+            'body' => $input['bodyText'] ?? '', 'recipient_count' => count($all),
+        ])->id;
         $dropped  = count($all) - count($recipients);
         $bodyText = (string) ($input['bodyText'] ?? '');
 
         $results = [];
         $rows    = [];
+        $contacts = WhatsappRecipientNumber::contacts($recipients);
         foreach ($recipients as $r) {
-            $to        = self::normalizeNumber($r['to'] ?? '');
+            $to        = WhatsappRecipientNumber::destination($r, $contacts);
             $variables = array_map('strval', (array) ($r['variables'] ?? []));
-            if ($to === '') {
-                $results[] = ['to' => $r['to'] ?? '', 'ok' => false, 'error' => 'Invalid number'];
-
-                continue;
-            }
-
             $row = [
                 'to_number'     => $to,
                 'customer_id'   => $r['customerId'] ?? null,
@@ -463,13 +485,20 @@ class WhatsappService
                 'body'          => self::renderBody($bodyText, $variables) ?: '[template: '.$template['name'].']',
             ];
 
+            if ($to === '') {
+                $results[] = ['to' => '', 'ok' => false, 'status' => 'failed', 'error' => 'Invalid number'];
+                $rows[] = $row + ['status' => 'failed', 'error' => 'Invalid number'];
+                continue;
+            }
+
             try {
-                $wamid     = $this->dispatch($sender, $to, self::templatePayload($template, $variables));
-                $results[] = ['to' => $to, 'ok' => true, 'id' => $wamid];
-                $rows[]    = $row + ['wa_message_id' => $wamid, 'status' => 'sent'];
+                $dispatch = $this->dispatch($sender, $to, self::templatePayload($template, $variables));
+                $results[] = ['to' => $to, 'ok' => true, 'id' => $dispatch['wa_message_id'], 'status' => $dispatch['status']];
+                $rows[]    = $row + $dispatch;
             } catch (\Throwable $e) {
-                $results[] = ['to' => $to, 'ok' => false, 'error' => $e->getMessage()];
-                $rows[]    = $row + ['wa_message_id' => null, 'status' => 'failed', 'error' => $e->getMessage()];
+                $failure = $this->failureDetails($e);
+                $results[] = ['to' => $to, 'ok' => false] + $failure;
+                $rows[] = $row + $failure;
             }
 
             // Flush incrementally so a mid-run failure loses at most a handful of rows
@@ -481,12 +510,15 @@ class WhatsappService
         }
         $this->logOutbound($sender, $rows);
 
-        $sent = count(array_filter($results, fn ($r) => $r['ok']));
+        $counts = array_count_values(array_column($results, 'status'));
 
         return [
             'ok'      => true,
-            'sent'    => $sent,
-            'failed'  => count($results) - $sent,
+            'sent'    => $counts['sent'] ?? 0,
+            'pending' => $counts['pending'] ?? 0,
+            'failed'  => $counts['failed'] ?? 0,
+            'unknown' => $counts['unknown'] ?? 0,
+            'campaign_id' => $input['campaignId'],
             'dropped' => $dropped,
             'results' => $results,
         ];
@@ -547,43 +579,32 @@ class WhatsappService
             $now = now();
             WhatsappOutbound::insert(array_map(fn ($r) => array_merge([
                 'customer_id' => null, 'campaign_id' => null, 'template_name' => null,
-                'body' => null, 'wa_message_id' => null, 'status' => 'sent', 'error' => null,
+                'body' => null, 'wa_message_id' => null, 'status' => 'sent', 'error' => null, 'error_code' => null,
+                'accepted_by_meta' => false, 'sender_phone_number_id' => ($sender['phone_number_id'] ?? null) ?: null,
             ], $r, [
                 'owner_user_id' => $sender['owner_user_id'],
                 'created_at'    => $now,
                 'updated_at'    => $now,
             ]), $rows));
+            app(WhatsappWebhookService::class)->reconcileLogged(array_values(array_filter(array_column($rows, 'wa_message_id'))));
         } catch (\Throwable $e) {
             // The log must never take a send down with it.
             Log::error('whatsapp_outbound insert failed: '.$e->getMessage());
         }
     }
 
-    /** The recent-messages panel on the WhatsApp page, scoped to the caller's sender. */
-    public function recentOutbound(array $sender, int $limit = 15): array
-    {
-        return WhatsappOutbound::query()
-            ->when($sender['owner_user_id'] !== null,
-                fn ($q) => $q->where('owner_user_id', $sender['owner_user_id']),
-                fn ($q) => $q->whereNull('owner_user_id'))
-            ->orderByDesc('id')
-            ->limit($limit)
-            ->get(['to_number', 'kind', 'template_name', 'body', 'status', 'error', 'created_at'])
-            ->map(fn ($r) => [
-                'to_number'     => $r->to_number,
-                'kind'          => $r->kind,
-                'template_name' => $r->template_name,
-                'body'          => $r->body,
-                'status'        => $r->status,
-                'error'         => $r->error,
-                'created_at'    => optional($r->created_at)?->toIso8601String(),
-            ])->all();
-    }
-
     /* ────────────────────────────── Meta plumbing ─────────────────────────── */
 
-    /** One message via the Cloud API. Returns Meta's wamid. */
-    protected function dispatch(array $sender, string $to, array $payload): ?string
+    private function failureDetails(\Throwable $e): array
+    {
+        return [
+            'status' => $e instanceof ConnectionException || $e instanceof WhatsappUnconfirmedSend ? 'unknown' : 'failed',
+            'error' => $e->getMessage(), 'error_code' => $e instanceof \RuntimeException && $e->getCode() > 0 ? $e->getCode() : null,
+        ];
+    }
+
+    /** Meta can accept a message immediately or hold it for quality assessment. */
+    protected function dispatch(array $sender, string $to, array $payload): array
     {
         $body = $this->graph($sender['token'], 'POST', $sender['phone_number_id'].'/messages', [], array_merge([
             'messaging_product' => 'whatsapp',
@@ -591,7 +612,14 @@ class WhatsappService
             'to'                => $to,
         ], $payload));
 
-        return $body['messages'][0]['id'] ?? null;
+        $message = $body['messages'][0] ?? [];
+        if (empty($message['id'])) throw new WhatsappUnconfirmedSend('Meta did not return a message reference.');
+        $status = match ($message['message_status'] ?? 'accepted') {
+            'accepted' => 'sent',
+            'held_for_quality_assessment' => 'pending',
+            default => 'unknown',
+        };
+        return ['wa_message_id' => $message['id'], 'status' => $status, 'accepted_by_meta' => $status === 'sent'];
     }
 
     /**
@@ -662,7 +690,7 @@ class WhatsappService
 
         $body = $res->json() ?? [];
         if (! $res->successful()) {
-            throw new \RuntimeException($body['error']['message'] ?? 'Graph API '.$res->status());
+            throw new \RuntimeException($body['error']['message'] ?? 'Graph API '.$res->status(), (int) ($body['error']['code'] ?? 0));
         }
 
         return is_array($body) ? $body : [];
@@ -706,12 +734,7 @@ class WhatsappService
     /** Digits-only WhatsApp number (country code, no +). '' when clearly unusable. */
     public static function normalizeNumber($phone): string
     {
-        $d = preg_replace('/\D+/', '', (string) $phone) ?? '';
-        if (str_starts_with($d, '00')) {
-            $d = substr($d, 2);   // international dialing prefix → bare country code
-        }
-
-        return strlen($d) >= 8 ? $d : '';
+        return WhatsappRecipientNumber::normalize($phone);
     }
 
     /** Substitute {{1}}…{{n}} for the log / previews; missing values keep the token. */

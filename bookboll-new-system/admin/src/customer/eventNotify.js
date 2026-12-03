@@ -22,13 +22,7 @@ import { fmt12 } from '../lib/slots.js'
 
 const EVENT_TEMPLATE = { name: 'bookboll_event_update', language: 'en_US' }
 
-// Self-contained on purpose: lib/whatsapp.js drags admin-dashboard session libs into
-// the bundle; this only needs the send call + a number normalizer.
-function normalizeWaNumber(phone) {
-  let d = String(phone || '').replace(/\D/g, '')
-  if (d.startsWith('00')) d = d.slice(2)
-  return d.length >= 8 ? d : ''
-}
+import { normalizeWaNumber } from '../lib/whatsappNumber.js'
 // Event notices are SERVICE messages, so they ride Bookboll's own number — the
 // notifications route, never the caller's marketing sender.
 async function invokeWhatsapp(payload) {

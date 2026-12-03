@@ -13,6 +13,6 @@ class WhatsappOutbound extends Model
 
     protected $fillable = [
         'owner_user_id', 'to_number', 'customer_id', 'campaign_id',
-        'kind', 'template_name', 'body', 'wa_message_id', 'status', 'error',
+        'kind', 'template_name', 'body', 'wa_message_id', 'status', 'error', 'error_code', 'sender_phone_number_id', 'accepted_by_meta',
     ];
 }

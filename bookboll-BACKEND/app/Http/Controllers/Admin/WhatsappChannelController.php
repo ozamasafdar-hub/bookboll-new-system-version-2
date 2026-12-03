@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\WhatsappQueueService;
+use App\Services\WhatsappDeliveryReport;
 use App\Services\WhatsappService;
 use Illuminate\Http\Request;
 
@@ -127,13 +128,27 @@ class WhatsappChannelController extends Controller
     }
 
     /** The recent-messages panel on the WhatsApp page. */
-    public function outbound(Request $request)
+    public function outbound(Request $request, WhatsappDeliveryReport $report)
     {
-        $sender = $this->whatsapp->senderForCaller($request->user());
-
-        return sendSuccess('Recent messages', [
-            'outbound' => $this->whatsapp->recentOutbound($sender, (int) $request->query('limit', 15)),
+        $filters = $request->validate([
+            'campaign_id' => 'nullable|integer|min:1', 'status' => 'nullable|in:pending,sent,delivered,read,failed,unknown',
+            'limit' => 'sometimes|integer|between:1,100',
         ]);
+        [$perPage, $page] = $this->page($request, (int) ($filters['limit'] ?? 15));
+        return sendSuccess('Recent messages', $report->outbound(WhatsappService::ownerForCaller($request->user()),
+            $perPage, $page, isset($filters['campaign_id']) ? (int) $filters['campaign_id'] : null, $filters['status'] ?? null));
+    }
+
+    public function campaigns(Request $request, WhatsappDeliveryReport $report)
+    {
+        [$perPage, $page] = $this->page($request, 15);
+        return sendSuccess('WhatsApp campaigns', $report->campaigns(WhatsappService::ownerForCaller($request->user()), $perPage, $page));
+    }
+
+    private function page(Request $request, int $default): array
+    {
+        $data = $request->validate(['per_page' => 'sometimes|integer|between:1,100', 'page' => 'sometimes|integer|between:1,1000000']);
+        return [(int) ($data['per_page'] ?? $default), (int) ($data['page'] ?? 1)];
     }
 
     /* ── Queued campaigns ────────────────────────────────────────────────── */
