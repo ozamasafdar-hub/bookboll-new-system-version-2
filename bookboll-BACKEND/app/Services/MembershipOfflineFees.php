@@ -13,11 +13,13 @@ use App\Support\Money;
 
 class MembershipOfflineFees
 {
-    public function record(ProviderMember $member, ProviderMemberPayment $receipt): void
+    public function record(ProviderMember $member, ProviderMemberPayment $receipt, ?float $expectedRate = null): void
     {
-        $fee = Money::percentOf(Money::toMinor($receipt->amount, $member->currency), 4);
-        $receipt->update(['platform_fee_minor' => $fee]);
         $business = MembershipListingPolicy::business($member->program);
+        $terms = \App\Support\CommissionPolicy::membershipRate($member->program, 'offline', $business);
+        abort_if($expectedRate !== null && $expectedRate !== $terms['rate'],409,'The offline membership fee changed. Refresh the membership and review the fee.');
+        $fee = Money::percentOf(Money::toMinor($receipt->amount, $member->currency), $terms['rate']);
+        $receipt->update(['platform_fee_minor' => $fee, 'platform_fee_rate' => $terms['rate'], 'platform_fee_source' => $terms['source']]);
         if (! $business || ! $fee) {
             return;
         }
@@ -29,7 +31,7 @@ class MembershipOfflineFees
             ->lockForUpdate()->first();
         if ($wallet) {
             $entry = app(BusinessWalletLedger::class)->entry($wallet, 'debt:'.$debt->id, 'offline_fee', -$fee, now(), [
-                'description' => 'Offline membership fee (4%)', 'channel' => 'admin', 'metadata' => ['member_payment_id' => $receipt->id]]);
+                'description' => 'Offline membership fee', 'channel' => 'admin', 'metadata' => ['fee_type'=>'membership_fee','member_payment_id' => $receipt->id, 'fee_rate' => $terms['rate']]]);
             $debt->update(['wallet_entry_id' => $entry->id, 'converted_at' => now(), 'conversion' => ['currency' => $member->currency, 'amount_minor' => $fee, 'exchange_rate' => 1]]);
         }
     }

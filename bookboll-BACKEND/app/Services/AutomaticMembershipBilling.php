@@ -225,6 +225,7 @@ class AutomaticMembershipBilling
                 'customer_id' => $contract->customer_id, 'business_id' => $contract->business_id, 'program_id' => $contract->program_id,
                 'member_id' => $member->id, 'charge_id' => $charge->id, 'plan_id' => $contract->plan_id, 'plan_name' => $contract->plan_name,
                 'title' => $contract->title, 'currency' => $contract->currency, 'interval' => $contract->interval,
+                'terms' => \Illuminate\Support\Arr::only($contract->terms ?? [], ['platform_fee']),
                 'amount_minor' => $sum, 'status' => $paid ? 'settling' : 'invoice_due',
             ]);
             abort_unless((int)$order->contract_id === $contract->id && (int)$order->amount_minor === $sum, 409, 'Subscription invoice amount changed.');

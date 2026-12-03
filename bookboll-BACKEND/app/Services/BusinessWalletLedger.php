@@ -38,13 +38,7 @@ class BusinessWalletLedger
 
     public static function offlineRate($listing): array
     {
-        foreach (['listing' => $listing, 'venue' => $listing?->venue, 'business' => CommissionPolicy::businessFor($listing)] as $source => $model) {
-            if ($model?->offline_commission_rate !== null) {
-                return ['rate' => (float) $model->offline_commission_rate, 'source' => $source];
-            }
-        }
-
-        return ['rate' => 3.0, 'source' => 'global'];
+        return CommissionPolicy::resolve($listing, 'offline');
     }
 
     public function wallet(int $businessId, string $currency): BusinessWallet

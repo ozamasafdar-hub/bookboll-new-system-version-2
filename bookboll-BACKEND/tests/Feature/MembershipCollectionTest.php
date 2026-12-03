@@ -155,6 +155,50 @@ it('records four percent only once per actual offline collection and reverses a 
     expect(BusinessWalletDebt::whereNull('voided_at')->count())->toBe(0);
 });
 
+it('preserves the resolved membership fee at checkout through later rate changes and repeated settlement', function ($channel, $rate, $source) {
+    $this->business->forceFill(['website_commission_rate'=>7.5, 'marketplace_commission_rate'=>12])->save();
+    $this->program->venue->forceFill(['marketplace_commission_rate'=>8])->save();
+    if ($channel === 'dashboard') $this->program->forceFill(['website_commission_rate'=>0])->save();
+    membershipOpen($this);
+    if ($channel === 'dashboard') {
+        $member = membershipMember($this);
+        $this->actingAs($this->owner)->postJson('/api/admin/provider-members/'.$member->id.'/online-link', ['charge_id'=>$member->charges()->sole()->id])
+            ->assertOk()->assertJsonPath('data.fee_rate',0);
+    } else {
+        $data = $channel === 'provider_site' ? ['brand_owner'=>(string)$this->owner->id] : [];
+        $this->actingAs($this->buyer)->postJson($this->publicPath, $data+['request_id'=>(string)Str::uuid()])->assertOk();
+    }
+    $order = MembershipCollection::sole();
+    $this->program->forceFill(['marketplace_commission_rate'=>25,'website_commission_rate'=>26])->save();
+    $pi = membershipSession($order)['payment_intent'];
+    app(MembershipCollections::class)->settle($order, $pi);
+    app(MembershipCollections::class)->settle($order, $pi);
+    $receipt = ProviderMemberPayment::sole();
+    $fee = (int) round(100 * $rate);
+    expect((float)$receipt->platform_fee_rate)->toBe((float)$rate)->and($receipt->platform_fee_source)->toBe($source)
+        ->and((int)$receipt->platform_fee_minor)->toBe($fee)
+        ->and(Payment::sole()->financial_context['fee_minor'])->toBe($fee)
+        ->and((int)BusinessWalletEntry::where('type','platform_fee')->sum('amount_minor'))->toBe(-(int)round(42*$rate))
+        ->and((int)BusinessWalletEntry::where('type','processing_fee')->sum('amount_minor'))->toBe(-213);
+})->with([['marketplace',8,'venue'],['provider_site',7.5,'business'],['dashboard',0,'listing']]);
+
+it('snapshots a custom offline collection rate and honors a later zero exemption on new receipts', function () {
+    $member = membershipMember($this);
+    $path = '/api/admin/provider-members/'.$member->id.'/payments';
+    $body = ['charge_id'=>$member->charges()->sole()->id, 'amount'=>40, 'method'=>'bank_transfer', 'paid_on'=>now()->toDateString()];
+    $this->business->forceFill(['offline_commission_rate'=>5.5])->save();
+    $first = $body + ['request_id'=>(string)Str::uuid()];
+    $this->actingAs($this->owner)->postJson($path,$first+['expected_offline_fee_rate'=>4])->assertConflict();
+    expect(ProviderMemberPayment::count())->toBe(0);
+    $this->postJson($path,$first+['expected_offline_fee_rate'=>5.5])->assertOk();
+    $this->program->forceFill(['offline_commission_rate'=>0])->save();
+    $this->postJson($path,$first)->assertOk();
+    $this->postJson($path,$body+['request_id'=>(string)Str::uuid()])->assertOk();
+    $this->assertDatabaseHas('provider_member_payments',['request_id'=>$first['request_id'],'platform_fee_rate'=>5.5,'platform_fee_minor'=>220,'platform_fee_source'=>'business']);
+    $this->assertDatabaseHas('provider_member_payments',['platform_fee_rate'=>0,'platform_fee_minor'=>0,'platform_fee_source'=>'listing']);
+    expect((int)BusinessWalletDebt::sole()->amount_minor)->toBe(220);
+});
+
 it('shares one online checkout per period and prevents duplicate cash collection', function () {
     $member = membershipMember($this);
     $charge = $member->charges()->sole();
@@ -350,6 +394,7 @@ it('requires current accepted terms before starting a saved card trial and recon
     $sub['status']='past_due';$sub['latest_invoice']='in_period';$sub['current_period_end']=now()->addMonthNoOverflow()->timestamp;
     $invoice=['id'=>'in_period','currency'=>'qar','subscription'=>'sub_enrol','status'=>'open','amount_due'=>10000,'amount_paid'=>0,
         'hosted_invoice_url'=>'https://invoice.stripe.com/i/example','lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$end,'end'=>$sub['current_period_end']]]]]];
+    $this->program->forceFill(['marketplace_commission_rate'=>22, 'website_commission_rate'=>21])->save();
     $this->gateway->shouldReceive('invoice')->with('in_period')->andReturnUsing(function () use (&$invoice) {return $invoice;});
     $event=fn($type)=>Event::constructFrom(['type'=>$type,'data'=>['object'=>['object'=>'invoice','id'=>'in_period','subscription'=>'sub_enrol','subscription_details'=>['metadata'=>$sub['metadata']]]]]);
     app(StripeService::class)->handleWebhookEvent($event('invoice.payment_failed'));

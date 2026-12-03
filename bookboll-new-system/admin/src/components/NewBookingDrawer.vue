@@ -101,7 +101,7 @@ const saving        = ref(false)
 const saveError     = ref('')
 const offlineAccepted=ref(false),scheduleChoice=ref(false)
 const router=useRouter()
-const offlineRate=computed(()=>Number(selectedListing.value?.offline_fee_rate??3))
+const offlineRate=computed(()=>Number(selectedListing.value?.offline_fee_rate??4))
 function schedule(kind){scheduleChoice.value=false;clearDirty();emit('close');router.push(kind==='special'?{path:'/special-days',query:{new:'1',location_id:venueId.value,listing_id:listingId.value}}:{path:'/listings',query:{schedule:kind,id:kind==='venue'?venueId.value:listingId.value}})}
 
 // ── Add new customer inline ───────────────────────────────────────────────────
@@ -480,6 +480,7 @@ async function save() {
       discount:       discountAmount.value,
       payment_method: paymentMethod.value,
       offline_fee_accepted: offlineAccepted.value,
+      ...(isProviderScoped.value && !inBusinessSupport ? { expected_offline_fee_rate: offlineRate.value } : {}),
       notes:          notes.value.trim() || '',
       promocode_id:   promoApplied.value?.id || null,
       addons:         selectedAddons.value.map(a => ({
@@ -860,7 +861,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             </p>
           </div>
 
-          <section v-if="isProviderScoped && !inBusinessSupport" class="nbm-field"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my online wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Special days & closures</button></div></section>
+          <section v-if="selectedListing && isProviderScoped && !inBusinessSupport" class="nbm-field"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my online wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Special days & closures</button></div></section>
           <!-- Promo code -->
           <div class="nbm-field">
             <div class="nbm-toggle-row nbm-toggle-row-sm" @click="showPromo = !showPromo">

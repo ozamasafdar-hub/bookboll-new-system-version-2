@@ -56,7 +56,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
       <p v-else class="business-team-empty">Start by adding an owner. You can add managers and staff afterward.</p>
       <details class="business-settings"><summary>Business settings &amp; existing accounts<ChevronDown :size="14" /></summary><div>
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('plan')"><Crown :size="14" />Manage plan</button>
-        <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('fees')">Booking fees</button>
+        <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('fees')">Transaction fees</button>
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('contact')"><Phone :size="14" />Edit business phone</button>
         <button v-if="website" class="btn btn-sm btn-secondary" @click="$emit('copyWebsite')"><Copy :size="14" />Copy website link</button>
         <button v-if="group.provider.contact" class="btn btn-sm btn-secondary" @click="$emit('copyPhone')"><Copy :size="14" />Copy phone</button>

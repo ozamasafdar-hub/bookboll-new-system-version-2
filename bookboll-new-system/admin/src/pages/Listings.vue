@@ -6,10 +6,6 @@ import { loadReferenceData } from '../lib/referenceData.js'
 import { apiFetch } from '../lib/api.js'
 import { uploadImage } from '../lib/imageUpload.js'
 import {
-  fetchPaymentAccount, createPaymentAccount, updatePaymentAccount, deletePaymentAccount,
-} from '../lib/paymentAccounts.js'
-import { fetchWallets } from '../lib/walletPayouts.js'
-import {
   fetchVenuesDashboard, fetchVenueDashboard, deleteVenue, patchVenue, sortVenues,
   firstError as venueFirstError,
 } from '../lib/venues.js'
@@ -26,9 +22,7 @@ import { Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, C
 import { useRouter, useRoute } from 'vue-router'
 import { VENUE_CATEGORIES, SPORTS, subcategoriesFor, normCategory, categoryLabel } from '../lib/venueCategories.js'
 import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/customTypes.js'
-import { isWalletReady, hasActivePayoutMethodFor } from '../lib/walletSetup.js'
 import { usePremium, planState, openUpgrade } from '../lib/premium.js'
-import PayoutSetupModal from '../components/PayoutSetupModal.vue'
 import { askConfirm } from '../lib/confirm.js'
 import { idIn } from '../lib/geoFilter.js'
 import { contentChanged } from '../lib/approvalState.js'
@@ -41,7 +35,7 @@ import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
 import ListingPayments from '../components/ListingPayments.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
-import { paymentExample } from '../lib/listingPayments.js'
+import { listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
@@ -60,18 +54,6 @@ const COMMON_TIMEZONES = [
   'Australia/Melbourne','Australia/Sydney','Europe/Amsterdam','Europe/Berlin','Europe/Istanbul',
   'Europe/London','Europe/Madrid','Europe/Moscow','Europe/Paris','Europe/Rome','Pacific/Auckland',
   'Pacific/Honolulu','UTC',
-]
-
-const ISO_CURRENCIES = [
-  { code:'AED', name:'UAE Dirham' },{ code:'SAR', name:'Saudi Riyal' },{ code:'QAR', name:'Qatari Riyal' },
-  { code:'BHD', name:'Bahraini Dinar' },{ code:'KWD', name:'Kuwaiti Dinar' },{ code:'OMR', name:'Omani Rial' },
-  { code:'EGP', name:'Egyptian Pound' },{ code:'JOD', name:'Jordanian Dinar' },{ code:'LBP', name:'Lebanese Pound' },
-  { code:'USD', name:'US Dollar' },{ code:'EUR', name:'Euro' },{ code:'GBP', name:'British Pound' },
-  { code:'TRY', name:'Turkish Lira' },{ code:'INR', name:'Indian Rupee' },{ code:'PKR', name:'Pakistani Rupee' },
-  { code:'NGN', name:'Nigerian Naira' },{ code:'KES', name:'Kenyan Shilling' },{ code:'ZAR', name:'South African Rand' },
-  { code:'BRL', name:'Brazilian Real' },{ code:'AUD', name:'Australian Dollar' },{ code:'CAD', name:'Canadian Dollar' },
-  { code:'SGD', name:'Singapore Dollar' },{ code:'MYR', name:'Malaysian Ringgit' },{ code:'JPY', name:'Japanese Yen' },
-  { code:'CNY', name:'Chinese Yuan' },
 ]
 
 import WeeklyHours from '../components/WeeklyHours.vue'
@@ -122,12 +104,23 @@ function listingDraftSnapshot() {
   }
 }
 function applyListingDraft(d) {
-  if (d.form) form.value = { ...form.value, ...d.form }
+  if (d.form) {
+    const saved = { ...d.form }
+    if (!isSuperAdmin.value) {
+      delete saved.commission_rate
+      delete saved.website_commission_rate
+      delete saved.offline_commission_rate
+    }
+    form.value = { ...form.value, ...saved }
+  }
   if (Array.isArray(d.hours)) hours.value = d.hours
   if (Array.isArray(d.groups)) groups.value = d.groups
   if (d.pattern) pattern.value = d.pattern
   if (typeof d.dynamicPricing === 'boolean') dynamicPricing.value = d.dynamicPricing
-  if (d.pay) pay.value = { ...pay.value, ...d.pay }
+  if (d.pay) {
+    const draft = listingPaymentSettings(d.pay)
+    pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...pay.value, deposit_enabled: draft.deposit_enabled })
+  }
   if (Array.isArray(d.connectedAddons)) connectedAddons.value = d.connectedAddons
   if (Array.isArray(d.connectedResources)) connectedResources.value = d.connectedResources
   if (d.openSection !== undefined) openSection.value = d.openSection
@@ -145,7 +138,7 @@ async function offerListingDraft() {
   })
   if (resume) {
     applyListingDraft(d.data)
-    if (form.value.location_id) { await loadLocationHours(form.value.location_id); await checkProviderOnline(form.value.location_id) }
+    if (form.value.location_id) await loadLocationHours(form.value.location_id)
     markDirty()   // restored draft is still unsaved — keep the guard armed
   } else {
     clearFormDraft(key)
@@ -368,7 +361,7 @@ const cid = v => (v === null || v === undefined || v === '') ? '' : String(v)
 
 function countryOfLocation(loc) {
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
-  return city?.country_id || loc?.country_id || null
+  return loc?.country_id || city?.country_id || null
 }
 
 function cityOfLocation(loc) {
@@ -778,7 +771,7 @@ const hours = ref(defaultHours())
 const locationHours = ref([])
 const groups = ref([])
 const pattern = ref('B')
-const pay = ref(defaultPay())
+const pay = ref(listingPaymentSettings())
 const connectedAddons = ref([])        /* [{id?, addon_id, sort_order}] */
 const connectedResources = ref([])     /* [{id?, resource_id, quantity}] */
 /* Add-on / resource ids as the dropdown options carry them (numeric). */
@@ -787,43 +780,10 @@ function toCatalogId(v) {
   const n = Number(v)
   return Number.isFinite(n) ? n : v
 }
-const providerHasOnline = ref(false)
-// Full online payment now requires the venue owner's digital wallet to be set up,
-// because we split the payment and pay out the provider's share. Bookboll-owned
-// venues (no provider to pay) are exempt.
-const ownerWalletActive = ref(false)
-const payoutStatus = ref('idle')
-let payoutCheckSequence = 0
-const payChannel = ref('marketplace')
 const locationIsBookbollOwned = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   return isBookbollVenue(loc)
 })
-const onlineAllowed = computed(() => true)
-// The country (name + id) of the location chosen in the listing form — used to name
-// the country in the "set up a wallet" prompt and deep-link to it in My Wallet.
-const formCountryId = computed(() => countryIdOfLocation(form.value.location_id))
-const formCountryName = computed(() => countries.value.find(c => cid(c.id) === cid(formCountryId.value))?.name || 'this country')
-const formWalletLink = computed(() => '/payment-setup')
-// "Set up your Bookings wallet" modal — opened when full-online is enabled without a ready bookings wallet.
-const payoutModal = ref(false)
-// Which payment section opened the payout-setup modal — the deposit fallback
-// must act on THAT section's deposit option, not always the marketplace one.
-const payoutModalSource = ref('marketplace')   // 'marketplace' | 'site'
-// "Enable online deposit instead" from the payout-setup modal.
-function payoutFallbackDeposit() {
-  if (payoutModalSource.value === 'site') {
-    // Own-website deposits go to Bookboll while payouts are missing — that
-    // choice deserves the explainer, so route into the site-deposit modal.
-    pay.value.site_deposit_enabled = true
-    payChannel.value = 'site'
-    markDirty()
-    return
-  }
-  pay.value.deposit_enabled = true
-  markDirty()
-  toast.success('Online deposit is on — the deposit covers Bookboll\'s fee and the rest is paid to you at your venue. No payout method needed.')
-}
 const savedFlag = ref(false)
 const listingSaveError = ref('')
 const openSection = ref('basic')
@@ -860,7 +820,7 @@ const currentListingStep = computed(() => LISTING_STEPS[listingStepIndex.value] 
 const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price. Add time-based prices, extras or shared resources if you need them.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
 const listingVenueName = computed(() => locations.value.find(loc => cid(loc.id) === cid(form.value.location_id))?.name || 'No venue selected')
 const listingDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-function listingIssue(step) { return listingStepIssue(step, { form: form.value, hours: hours.value, hoursOutOfBounds: listingHoursOutOfBounds.value, paymentError: payError.value, customSlotErrors: customSlotErrors.value.map(e => e.message) }) }
+function listingIssue(step) { return listingStepIssue(step, { form: form.value, hours: hours.value, hoursOutOfBounds: listingHoursOutOfBounds.value, customSlotErrors: customSlotErrors.value.map(e => e.message) }) }
 const completedListingSteps = computed(() => LISTING_STEPS.filter(step => step.id !== 'review' && !listingIssue(step.id)).map(step => step.id))
 watch(openSection, section => {
   const step = listingStepFor(section)
@@ -875,9 +835,6 @@ function validateListingSteps(steps = LISTING_STEPS.filter(step => step.id !== '
     listingSaveError.value = issue.message
     listingStep.value = step
     openSection.value = issue.section
-    if (issue.section === 'placement') {
-      payChannel.value = siteNoMethod.value || (form.value.show_on_provider_site && pay.value.site_online_enabled && !onlineAllowed.value) ? 'site' : 'marketplace'
-    }
     scrollToInvalid()
     return false
   }
@@ -893,7 +850,6 @@ function selectListingStep(step) {
     if (features.length) { listingStep.value = 'pricing'; openSection.value = 'pricing'; pricingReminder.value = { features, step }; return }
   }
   listingStep.value = step
-  if (step === 'payments') payChannel.value = (!form.value.show_on_marketplace) && !locationIsBookbollOwned.value ? 'site' : 'marketplace'
   openSection.value = LISTING_STEPS.find(item => item.id === step)?.sections[0] || ''
 }
 function continueListing() {
@@ -1041,14 +997,6 @@ function countryIdOfLocation(locationId) {
   return city?.country_id || loc?.country_id || null
 }
 
-/* A deposit field the admin left blank is NOT an override: send null so the
-   country's rate keeps applying live. 0 and '' mean the same as blank. */
-function depositOverride(value) {
-  if (value === null || value === undefined || value === '') return null
-  const n = Number(value)
-  return Number.isFinite(n) && n > 0 ? n : null
-}
-
 /* ── Effective commission rate for the listing being edited ─── */
 const effectiveCommissionRate = computed(() => {
   if (form.value.commission_rate != null && form.value.commission_rate !== '') {
@@ -1073,25 +1021,11 @@ const ownSiteFees = computed(() => {
 })
 const payExample = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
-  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount),
-    marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : (loc?.booking_fees?.marketplace?.source || 'country'),
-    websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : (loc?.booking_fees?.website?.source || 'country') }
+  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value),
+    offlinePct: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : (loc?.booking_fees?.offline?.rate ?? 4),
+    marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : loc?.booking_fees?.marketplace?.source,
+    websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : loc?.booking_fees?.website?.source }
 })
-const fmtPay = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })
-
-/* ── Provider country lock ──────────────────────────────────── */
-// For providers: all listings must be in the same country.
-// We determine the provider's "home country" from their existing locations.
-const providerHomeCountryId = computed(() => {
-  if (userRole.value !== 'provider') return null
-  if (!locations.value.length) return null
-  const firstLoc = locations.value[0]
-  return countryIdOfLocation(firstLoc.id)
-})
-
-// Locations available for selection in the listing form. Providers may now operate
-// in MULTIPLE countries, so every location they own is selectable — full online
-// payment is gated per country by that country's wallet (see checkProviderOnline).
 const listingFormLocations = computed(() => locations.value)
 // Calendar booking colours — same swatch palette/UX as the Membership Program form.
 const BOOKING_COLORS = ['#10b981', '#2563eb', '#0891b2', '#7c3aed', '#d97706', '#dc2626', '#db2777', '#475569']
@@ -1125,27 +1059,6 @@ function defaultLocHours() {
 function minutesOfH(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m }
 // Midnight CLOSE = end of day (12 PM → 12 AM is 12 open hours, not empty).
 function endMinH(t) { const m = minutesOfH(t); return m === 0 ? 24 * 60 : m }
-function defaultPay({ forNewListing = false } = {}) {
-  const isProvider = userRole.value === 'provider'
-  return {
-    cash_on_arrival: false,
-    deposit_enabled: true,
-    deposit_amount: 0,
-    // null = no override: the country's rate applies, resolved live at booking
-    // time. Never seed a number here — it would be saved back and frozen.
-    deposit_percentage: null,
-    online_payment_enabled: true,   // Bookboll admin gets online available by default
-    // Provider's OWN-website payment options (independent of the marketplace ones above).
-    // The online deposit is Bookboll's commission, with or without payouts.
-    // Its rate is resolved from the applicable commission and merchant plan.
-    site_deposit_enabled: true,
-    site_deposit_amount: 0,
-    site_deposit_percentage: 10,
-    site_online_enabled: true,
-    site_cash_enabled: false,
-  }
-}
-
 async function loadListingEditor(task) {
   if (listingOpening.value) return
   listingOpening.value = true
@@ -1169,7 +1082,7 @@ async function openNewListingForm(presetLocationId) {
   hours.value = defaultHours()
   // Dynamic pricing is optional and can be enabled in Pricing & extras.
   groups.value = []; pattern.value = 'B'; dynamicPricing.value = false
-  pay.value = defaultPay({ forNewListing: true })
+  pay.value = listingPaymentSettings()
   connectedAddons.value = []
   connectedResources.value = []
   locationHours.value = []
@@ -1177,9 +1090,7 @@ async function openNewListingForm(presetLocationId) {
     await loadLocationHours(initialLocationId)
     hours.value = hoursFromLocation()   // seed new listing from the location schedule
   }
-  await checkProviderOnline(initialLocationId)
   openSection.value = 'basic'
-  payChannel.value = 'marketplace'
   listingTriedSave.value = false
   listingSaveError.value = ''
   clearDirty()
@@ -1285,7 +1196,7 @@ async function openEditListingForm(l) {
     groups.value = dash.data.pricing_groups || []
     pattern.value = 'A'
     dynamicPricing.value = groups.value.length > 0
-    pay.value = dash.data.payment ? { ...defaultPay(), ...dash.data.payment } : defaultPay()
+    pay.value = listingPaymentSettings(dash.data.payment || {})
     // The dashboard API casts ids to strings; the catalogue endpoints hand back
     // ints, which is what the PickerSelect options carry. Normalise on the way
     // in so the picker preselects and the used-elsewhere guard still matches.
@@ -1297,7 +1208,7 @@ async function openEditListingForm(l) {
     groups.value = []
     pattern.value = 'A'
     dynamicPricing.value = false
-    pay.value = defaultPay()
+    pay.value = listingPaymentSettings()
     connectedAddons.value = []
     connectedResources.value = []
   } else {
@@ -1312,77 +1223,13 @@ async function openEditListingForm(l) {
     return
   }
 
-  await checkProviderOnline(l.location_id)
   openSection.value = 'basic'
-  payChannel.value = 'marketplace'
   listingTriedSave.value = false
   listingSaveError.value = ''
   clearDirty()
   await offerListingDraft()
   registerDraftSaver(() => saveFormDraft(listingDraftKey(), listingDraftSnapshot()))
   view.value = 'editor'
-}
-
-/* ---- payment account (inline connect/manage) ---- */
-const providerAccount = ref(null)        // the connected account object or null
-const payAcctModal = ref(false)
-const payAcctForm = ref(defaultPayAcctForm())
-const payAcctEditing = ref(false)
-
-function defaultPayAcctForm() {
-  return { account_holder: '', bank_name: '', iban: '', swift: '', currency: '' }
-}
-
-async function checkProviderOnline(locationId) {
-  payoutStatus.value=locationId?'loaded':'idle'; ownerWalletActive.value=true;
-  pay.value.online_payment_enabled=true; pay.value.site_online_enabled=true;
-  pay.value.site_deposit_enabled=pay.value.deposit_enabled;
-}
-
-function openPayAcctConnect() {
-  payAcctEditing.value = false
-  payAcctForm.value = defaultPayAcctForm()
-  payAcctModal.value = true
-}
-
-function openPayAcctManage() {
-  payAcctEditing.value = true
-  payAcctForm.value = {
-    account_holder: providerAccount.value.account_holder || '',
-    bank_name: providerAccount.value.bank_name || '',
-    iban: providerAccount.value.iban || '',
-    swift: providerAccount.value.swift || '',
-    currency: providerAccount.value.currency || '',
-  }
-  payAcctModal.value = true
-}
-
-async function savePayAcct() {
-  const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
-  const ownerId = loc?.owner_user_id || currentOwnerUserId.value
-  const res = payAcctEditing.value && providerAccount.value
-    ? await updatePaymentAccount(providerAccount.value.id, { ...payAcctForm.value })
-    : await createPaymentAccount({ ...payAcctForm.value }, ownerId)
-  if (!res.success) { toast.error(res.message || 'Could not save the payment account.'); return }
-  providerAccount.value = res.data?.account || null
-  providerHasOnline.value = !!providerAccount.value
-  payAcctModal.value = false
-}
-
-async function deletePayAcct() {
-  if (!(await confirm({
-    title: 'Disconnect payment account?',
-    message: 'This payment account will be removed and online payments will be disabled for this listing.',
-    confirmText: 'Disconnect',
-  }))) return
-  const res = await deletePaymentAccount(providerAccount.value.id)
-  if (!res.success) { toast.error(res.message || 'Could not remove the payment account.'); return }
-  providerAccount.value = null
-  providerHasOnline.value = false
-  pay.value.online_payment_enabled = false
-  if (!pay.value.deposit_enabled) pay.value.deposit_enabled = true   // keep ≥1 method on
-  payAcctModal.value = false
-  toast.success('Payment account disconnected')
 }
 
 async function loadLocationHours(id) {
@@ -1411,14 +1258,10 @@ async function loadLocationHours(id) {
 
 async function onLocationChange() {
   const locationId = form.value.location_id
-  // Invalidate the previous venue's payout state immediately. Venue hours must
-  // not delay the payment check or leave the previous owner's methods active.
-  const payoutCheck = checkProviderOnline(locationId)
   await loadLocationHours(locationId)
   // A new (unsaved) listing adopts the chosen location's hours as its starting
   // point. Existing listings keep their own hours when moved to a new location.
   if (cid(form.value.location_id) === cid(locationId) && !editingExisting.value) hours.value = hoursFromLocation()
-  await payoutCheck
 }
 
 // ── Changing a listing's location: warn if connected add-ons/resources belong
@@ -1539,18 +1382,12 @@ function currencyForLocation(locationId) {
   const loc = locations.value.find(l => cid(l.id) === cid(locationId))
   if (loc?.currency_override) return loc.currency_override
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
-  const country = countries.value.find(c => cid(c.id) === cid(city?.country_id))
+  const country = countries.value.find(c => cid(c.id) === cid(loc?.country_id || city?.country_id))
   return country?.currency_code || ''
 }
 
 /* section completeness */
 const basicComplete = computed(() => !!form.value.name && !!form.value.location_id && !!form.value.category && !!form.value.sport_category && !!form.value.description)
-// Full online payments are always available through the online wallet.
-const payError = computed(() => '')
-const payComplete = computed(() => true)
-function onProviderOnlineToggle(){pay.value.online_payment_enabled=true}
-function onSiteOnlineToggle(){pay.value.site_online_enabled=true}
-function onAdminOnlineToggle(){pay.value.online_payment_enabled=true}
 const scheduleComplete = computed(() => hours.value.some(h => h.is_open))
 const pricingComplete = computed(() => Number(form.value.base_price) > 0)
 const timeslotComplete = computed(() => Number(form.value.slot_duration) > 0
@@ -1601,26 +1438,21 @@ async function confirmMarketplaceOff() {
 }
 
 function updatePaymentMethod(key, value) {
-  if (!['deposit_enabled', 'online_payment_enabled', 'cash_on_arrival', 'site_deposit_enabled', 'site_online_enabled', 'site_cash_enabled'].includes(key)) return
-  pay.value[key] = value
-  if (['deposit_enabled','site_deposit_enabled'].includes(key)) { pay.value.deposit_enabled=value; pay.value.site_deposit_enabled=value }
-  pay.value.online_payment_enabled=true; pay.value.site_online_enabled=true
+  if (key === 'deposit_enabled') {
+    pay.value.deposit_enabled = value
+    pay.value.site_deposit_enabled = value
+  } else if (isSuperAdmin.value && ['cash_on_arrival', 'site_cash_enabled'].includes(key)) {
+    pay.value[key] = value
+  } else {
+    return
+  }
   markDirty()
-  if (key === 'online_payment_enabled') userRole.value === 'provider' ? onProviderOnlineToggle() : onAdminOnlineToggle()
-  if (key === 'site_online_enabled') onSiteOnlineToggle()
 }
 function updatePaymentPlacement(channel, value) {
   if (channel === 'site') form.value.show_on_provider_site = value
   else { form.value.show_on_marketplace = value; onMarketplaceToggle() }
   markDirty()
 }
-function connectListingPayouts(channel) { payoutModalSource.value = channel; payoutModal.value = true }
-// At least one own-site method must stay on (only matters for provider listings).
-const siteNoMethod = computed(() =>
-  !locationIsBookbollOwned.value && form.value.show_on_provider_site &&
-  !pay.value.site_deposit_enabled && !pay.value.site_online_enabled
-)
-
 // ── Inline placement editing from the listings page (chip dropdowns) ───────────
 const placementMenuKey = ref(null)   // `${listingId}:${surface}` of the open dropdown, or null
 function togglePlacementMenu(id, surface) {
@@ -1654,21 +1486,17 @@ const placementComplete = computed(() =>
   form.value.show_on_marketplace !== false || form.value.show_on_provider_site !== false
 )
 
-// Payment summaries also appear on the final review screen.
-// Compact facts shown while a panel is collapsed.
-const mktPaySummary = computed(() => {
-  const s = []
-  if (pay.value.deposit_enabled) s.push('Deposit + at venue')
-  if (pay.value.online_payment_enabled) s.push('Everything online')
-  if (pay.value.cash_on_arrival) s.push('Cash at venue')
-  return s
-})
-const sitePaySummary = computed(() => {
-  const s = []
-  if (pay.value.site_deposit_enabled) s.push(`${payExample.value.siteFixedDeposit ? `${payCur.value} ${payExample.value.siteFixedDeposit} fixed deposit per slot` : `${payExample.value.sitePct}% deposit`} + on arrival · deposit is Bookboll’s fee`)
-  if (pay.value.site_online_enabled) s.push('Everything online')
-  return s
-})
+function reviewMethods(fixed, rate, cash) {
+  const methods = ['Full payment online']
+  if (pay.value.deposit_enabled) {
+    const deposit = fixed > 0 ? payCur.value + ' ' + fixed + ' per slot' : rate + '%'
+    methods.push('Deposit + on arrival (' + deposit + ')')
+  }
+  if (cash) methods.push('Full payment on arrival')
+  return methods
+}
+const mktPaySummary = computed(() => reviewMethods(payExample.value.fixedDeposit, payExample.value.feePct, pay.value.cash_on_arrival))
+const sitePaySummary = computed(() => reviewMethods(payExample.value.siteFixedDeposit, payExample.value.sitePct, pay.value.site_cash_enabled))
 const addonsComplete = computed(() => true)
 const resourcesComplete = computed(() => true)
 const imagesComplete = computed(() => (form.value.photos || []).length > 0)
@@ -1927,7 +1755,7 @@ async function save() {
     show_slot_capacity: form.value.show_slot_capacity !== false,
     ...(isSuperAdmin.value ? {
       commission_rate: form.value.commission_rate != null && form.value.commission_rate !== '' ? Number(form.value.commission_rate) : null,
-      offline_commission_rate: form.value.offline_commission_rate,
+      offline_commission_rate: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : null,
       website_commission_rate: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? Number(form.value.website_commission_rate) : null,
     } : {}),
   }
@@ -1994,23 +1822,7 @@ async function save() {
     extension_max_slots: Math.max(1, Number(form.value.extension_max_slots) || 1),
     hours: hours.value,
     pricing_groups: groups.value,
-    payment: {
-      cash_on_arrival: !!pay.value.cash_on_arrival,
-      deposit_enabled: !!pay.value.deposit_enabled,
-      ...(isSuperAdmin.value ? { deposit_amount: Number(pay.value.deposit_amount) || 0, site_deposit_amount: Number(pay.value.site_deposit_amount) || 0 } : {}),
-      // Only a percentage the admin typed is sent. Blank stays blank, so a
-      // later change to the country's deposit percentage still reaches this
-      // listing. This used to post the resolved rate on every save, which
-      // silently turned "follow the country" into a hardcoded number.
-      deposit_percentage: depositOverride(pay.value.deposit_percentage),
-      online_payment_enabled: !!pay.value.online_payment_enabled,
-      site_deposit_enabled: !!pay.value.site_deposit_enabled,
-      // Compatibility field; the backend must derive the current rate at booking
-      // time, including plan changes, instead of trusting this client value.
-      site_deposit_percentage: payExample.value.sitePct,
-      site_online_enabled: !!pay.value.site_online_enabled && onlineAllowed.value,
-      site_cash_enabled: !!pay.value.site_cash_enabled,
-    },
+    payment: listingPaymentPayload(pay.value, isSuperAdmin.value),
     addons: connectedAddons.value
       .filter(a => a.addon_id)
       .map((a, i) => ({ addon_id: Number(a.addon_id), sort_order: i })),
@@ -3212,16 +3024,14 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
         <!-- PLACEMENT & PAYMENT -->
         <ListingPayments v-show="listingStep === 'payments'"
-          :form="form" :payment="pay" :example="payExample" :currency="payCur" :role="userRole"
-          :channel="payChannel" :online-allowed="onlineAllowed" :bookboll-owned="locationIsBookbollOwned"
-          :payout-status="payoutStatus" :can-manage-fees="isSuperAdmin"
-          :show-errors="listingTriedSave"
-          @channel="payChannel = $event" @placement="updatePaymentPlacement" @method="updatePaymentMethod"
+          :form="form" :payment="pay" :example="payExample" :currency="payCur"
+          :bookboll-owned="locationIsBookbollOwned" :can-manage-fees="isSuperAdmin"
+          @placement="updatePaymentPlacement" @method="updatePaymentMethod"
           @commission="form.commission_rate = $event; markDirty()"
-          @website-commission="form.website_commission_rate = $event; markDirty()" @fixed-deposit="pay.deposit_amount = $event; markDirty()"
-          @site-fixed-deposit="pay.site_deposit_amount = $event; markDirty()"
-          @connect="connectListingPayouts" @retry="checkProviderOnline(form.location_id)"
-          @choose-venue="selectListingStep('details')" />
+          @website-commission="form.website_commission_rate = $event; markDirty()"
+          @offline-commission="form.offline_commission_rate = $event; markDirty()"
+          @fixed-deposit="pay.deposit_amount = $event; markDirty()"
+          @site-fixed-deposit="pay.site_deposit_amount = $event; markDirty()" />
 
         <!-- CONNECTED ADD-ONS -->
         <section v-show="listingStep === 'pricing'" class="section-card" >
@@ -3613,42 +3423,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       </div>
     </div>
 
-    <!-- PAYMENT ACCOUNT MODAL -->
-    <div v-if="payAcctModal" class="modal-backdrop" style="z-index:3400" @click.self="payAcctModal=false">
-      <div class="modal" v-dialog="() => payAcctModal = false" style="max-width: 520px;">
-        <div class="modal-header">
-          <div class="modal-title">{{ payAcctEditing ? 'Manage Payment Account' : 'Connect Payment Account' }}</div>
-          <button class="btn-icon" @click="payAcctModal=false" aria-label="Close"><X :size="18" /></button>
-        </div>
-        <div class="modal-body">
-          <div class="acct-modal-icon"><Landmark :size="26" /></div>
-          <p style="font-size:13px; color:var(--text-muted); margin:0 0 18px;">This account will receive online payouts for bookings at your facility. Only one account can be connected at a time.</p>
-          <div class="form-group"><label class="form-label">Account Holder Name</label><input v-model="payAcctForm.account_holder" placeholder="e.g. Ahmed Al Mansouri" /></div>
-          <div class="form-group"><label class="form-label">Bank Name</label><input v-model="payAcctForm.bank_name" placeholder="e.g. Emirates NBD" /></div>
-          <div class="form-group"><label class="form-label">IBAN</label><input v-model="payAcctForm.iban" placeholder="AE07 0331 2345 6789 0123 456" /></div>
-          <div class="grid grid-2">
-            <div class="form-group"><label class="form-label">SWIFT / BIC</label><input v-model="payAcctForm.swift" placeholder="EBILAEAD" /></div>
-            <div class="form-group"><label class="form-label">Currency</label>
-              <select v-model="payAcctForm.currency">
-                <option v-for="c in ISO_CURRENCIES" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
-              </select>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer" style="justify-content:space-between;">
-          <button v-if="payAcctEditing" class="btn btn-sm btn-danger" @click="deletePayAcct"><Trash2 :size="14" />Disconnect</button>
-          <div v-else></div>
-          <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary" @click="payAcctModal=false">Cancel</button>
-            <button class="btn btn-primary" :disabled="!payAcctForm.account_holder || !payAcctForm.bank_name || !payAcctForm.iban" @click="savePayAcct">
-              {{ payAcctEditing ? 'Save changes' : 'Connect account' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <PayoutSetupModal :open="payoutModal" purpose="bookings" :country-id="String(formCountryId || '')" @close="payoutModal = false" @fallback="payoutFallbackDeposit" />
     </div>
     </Teleport>
 

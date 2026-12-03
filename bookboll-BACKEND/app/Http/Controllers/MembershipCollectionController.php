@@ -51,6 +51,7 @@ class MembershipCollectionController extends Controller
 
         return sendSuccess('Payment link ready', [
             'url' => $this->collections->link($order),
+            'fee_rate' => $order->terms['platform_fee']['rate'] ?? 10.0,
             'qr_url' => rtrim(config('app.url'), '/').'/api/membership-pay/'.$order->reference,
         ]);
     }

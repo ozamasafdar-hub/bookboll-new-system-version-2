@@ -140,11 +140,13 @@ class AuditReadmeAlamgir extends Command
 
         // 6. Own-site commission policy (readmeAlamgir "Requested policy")
         $this->check(
-            'Commission: 15% marketplace and 10% website defaults on every plan',
-            \App\Support\MarketSettings::DEFAULTS['facility'] === 15.0
+            'Default booking and membership fees are 10% online and 4% offline',
+            \App\Support\MarketSettings::DEFAULTS['facility'] === 10.0
+                && \App\Support\MarketSettings::DEFAULTS['program'] === 10.0
                 && \App\Support\MarketSettings::DEFAULTS['site'] === 10.0
+                && \App\Support\MarketSettings::DEFAULTS['booking_offline'] === 4.0
                 && \App\Support\MarketSettings::SITE_KEYS === ['site'],
-            'MarketSettings; country/city overrides apply to new bookings'
+            'MarketSettings resolves geographic overrides for new payments'
         );
         $this->check(
             'Commission: 7.5% of 100 bills 7.50, not 7',

@@ -121,11 +121,15 @@ class SettlementWalletLedger
             $rate = $c['exchange_rate'] ?? ($c['settlement_amount_minor'] / $c['charge_amount_minor']);
             $converted = (int) round($debt->amount_minor * $rate);
             $conversion = ['settlement_version' => 2, 'source_payment_id' => $p->id, 'charge_id' => $p->charge_id, 'balance_transaction_id' => $c['balance_transaction_id'],
+                'fee_type'=>$debt->type,
                 'original_currency' => $debt->currency, 'original_amount_minor' => $debt->amount_minor,
                 'currency' => $w->currency, 'amount_minor' => $converted, 'exchange_rate' => $rate,
                 'charge_amount_minor' => $c['charge_amount_minor'], 'settlement_amount_minor' => $c['settlement_amount_minor']];
+            if ($debt->type === 'membership_fee' && str_starts_with($debt->event_key, 'member-offline:')) {
+                $conversion['member_payment_id'] = (int) substr($debt->event_key, strlen('member-offline:'));
+            }
             $entry = $this->ledger->entry($w, 'debt:'.$debt->id, 'offline_fee', -$converted, now(), [
-                'booking_id' => $debt->booking_id, 'channel' => 'admin', 'description' => $debt->type==='membership_fee' ? 'Offline membership fee (4%)' : 'Offline booking fee · '.$debt->booking?->booking_id, 'metadata' => $conversion]);
+                'booking_id' => $debt->booking_id, 'channel' => 'admin', 'description' => $debt->type==='membership_fee' ? 'Offline membership fee' : 'Offline booking fee · '.$debt->booking?->booking_id, 'metadata' => $conversion]);
             $debt->update(['wallet_entry_id' => $entry->id, 'conversion' => $conversion, 'converted_at' => now()]);
             if ($debt->charge_record_id) {
                 $record = Payment::find($debt->charge_record_id);

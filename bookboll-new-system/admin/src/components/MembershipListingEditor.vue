@@ -6,10 +6,11 @@ import { SPORTS, subcategoriesFor } from '../lib/venueCategories.js'
 import { addPendingType, approvedTypesFor, loadApprovedTypes } from '../lib/customTypes.js'
 import PickerSelect from './PickerSelect.vue'
 import MembershipPhotos from './MembershipPhotos.vue'
+import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
 import { ageGroups, audiences, captureMembershipTerms, changeMembershipFormat, currencyDigits, currentMembershipFormat, editMembership, membershipFormats, membershipPayload, percentagePrice, planIntervals, prepaidFormats, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
 
-const props = defineProps({ program: Object, venues: Array, cities: Array, countries: Array })
+const props = defineProps({ program: Object, venues: Array, cities: Array, countries: Array, canManageFees: Boolean })
 const emit = defineEmits(['close','saved'])
 const form = ref(editMembership(props.program))
 const terms = computed(() => form.value.listing_details)
@@ -24,6 +25,12 @@ const formatCache = new Map()
 const discountMethod = ref(terms.value.offer_percent != null ? 'percent' : 'amount')
 let percentDraft = terms.value.offer_percent ?? ''
 const venue = computed(() => props.venues.find(v => String(v.id) === form.value.location_id))
+const feeRows = computed(() => membershipFeeRows(form.value, venue.value))
+const feeSummary = computed(() => feeRows.value.map(row => `${row.label} ${row.effective == null ? '—' : row.effective + '%'}`).join(' · '))
+const invalidFee = computed(() => props.canManageFees && feeRows.value.some(({ field }) => {
+  const value = form.value[field]
+  return value != null && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100 || Number(Number(value).toFixed(2)) !== Number(value))
+}))
 const currency = computed(() => venueCurrency(venue.value, props.countries, props.cities))
 const timezone = computed(() => venue.value?.timezone_override || '')
 const progress = ref(null), active = ref(0), heading = ref(null), busy = ref(false), discard = ref(false), error = ref('')
@@ -202,7 +209,7 @@ function payload(draft) {
   if (!hasCommitment.value) result.listing_details.commitment_months=null
   else if (!draft && supportsPackage.value && !isPackage.value && !terms.value.commitment_months) result.listing_details.commitment_months=0
   if (!includeSchedule.value) result.listing_details.schedule=[]
-  return result
+  return membershipFeePayload(result, props.program, props.canManageFees)
 }
 function go(index) {
   if (index && (!format.value || formatPending.value)) {go(0);showIssue(formatPending.value?'Confirm the format change or keep the current format.':'Choose the membership format before setting up pricing.');return}
@@ -215,6 +222,7 @@ function showIssue(message) {
   nextTick(()=>errorMessage.value?.focus())
 }
 function next() {
+  if (step.value.id === 'pricing' && invalidFee.value) { showIssue('Enter a fee from 0 to 100% with up to two decimal places.'); return }
   const issue=stepIssue(step.value.id,payload(false),currency.value)
   if (issue) { showIssue(issue); return }
   if (active.value < steps.length-1) go(active.value+1)
@@ -237,6 +245,7 @@ function setSchedule(enabled) {
 async function save(draft) {
   if (busy.value) return
   if (formatPending.value) {go(0);showIssue('Confirm the format change or keep the current format.');return}
+  if (invalidFee.value) { go(steps.findIndex(item => item.id === 'pricing')); showIssue('Enter a fee from 0 to 100% with up to two decimal places.'); return }
   const body=payload(draft)
   if (!draft) {
     for(const [index,item] of steps.entries()) {
@@ -369,7 +378,12 @@ async function save(draft) {
                   </template>
                 </div>
               </section>
-              <p class="me-note">Bookboll charges 10% plus gateway fees on online payments and 4% on payments collected offline.</p>
+              <section class="wide me-fees"><h4>Transaction fees</h4>
+                <p v-if="!venue">Choose a venue to see the fees for this membership.</p>
+                <template v-else><dl><div v-for="row in feeRows" :key="row.key"><dt>{{ row.label }}</dt><dd>{{ row.effective == null ? 'Rate unavailable' : row.effective + '%' }}<span v-if="row.key!=='offline'"> + Stripe fees</span></dd></div></dl>
+                <p>Each online sale or renewal uses its channel’s rate. Recording an offline collection deducts the system fee from your online wallet.</p>
+                <details v-if="canManageFees"><summary>Set rates for this listing</summary><p>Leave a field blank to inherit its rate. Enter 0 to waive that Bookboll fee.</p><div class="me-fields"><label v-for="row in feeRows" :key="row.key">{{ row.label }} (%)<input v-model="form[row.field]" type="number" min="0" max="100" step="0.01" :placeholder="row.inherited == null ? 'Inherit' : 'Inherit ' + row.inherited + '%'" /></label></div></details></template>
+              </section>
             </div>
             <div v-else-if="step.id==='access'" class="me-fields">
               <label>Who can join<select aria-label="Who can join" v-model="terms.audience_group"><option v-for="(label,key) in audiences" :value="key" :key="key">{{ label }}</option></select></label>
@@ -422,7 +436,7 @@ async function save(draft) {
                 <div v-if="!isPackage && terms.promotion!=='trial'"><dt>Renewal</dt><dd>{{billingHint}}</dd></div><div v-if="!isPackage && terms.promotion!=='trial' && automatic && hasCommitment && form.billing_interval==='monthly'"><dt>Minimum commitment</dt><dd>{{terms.commitment_months}} monthly payments</dd></div>
                 <div v-if="!isPackage"><dt>{{terms.promotion==='trial'?'Cancel a paid membership':'Cancellation'}}</dt><dd>{{cancellationText}}{{ automatic && hasCommitment && form.billing_interval==='monthly' ? ' The minimum commitment applies.' : '' }}</dd></div>
                 <div><dt>Pauses</dt><dd>{{ !automatic && !prepaid && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}<template v-if="datedCourse && terms.pause_mode==='allowed'"> The last access day stays the same.</template></dd></div>
-                <div><dt>Provider fees</dt><dd>10% plus gateway fees on online payments. 4% on collections recorded offline.</dd></div>
+                <div><dt>Provider fees</dt><dd>{{ feeSummary }}. Stripe processing fees also apply to online payments.</dd></div>
               </dl>
               <h4>Access & schedule</h4><dl><div><dt>Audience</dt><dd>{{audiences[terms.audience_group]}} · {{terms.age_group}}</dd></div><div><dt>Duration</dt><dd>{{isPackage?terms.package_months+' calendar months':!automatic && terms.duration_unit?terms.duration_count+' '+terms.duration_unit:'Open-ended'}}<span v-if="visitAllowed && limitedVisits"> · {{terms.session_count}} visits</span></dd></div><div><dt>Skill level</dt><dd>{{terms.level}}</dd></div><div v-if="terms.coach_enabled"><dt>Coach</dt><dd>{{form.coach_name}}<span v-if="terms.coach_message" class="me-line">{{terms.coach_message}}</span></dd></div><div><dt>Class times</dt><dd><template v-if="includeSchedule && terms.schedule.length"><span v-for="(s,i) in terms.schedule" :key="i" class="me-line">{{weekdays[s.weekday-1]}} {{s.start_time}}–{{s.end_time}}</span>{{timezone || 'Bookboll calendar timezone'}}</template><template v-else>Flexible attendance</template></dd></div></dl>
               <fieldset class="me-publish"><legend>Where customers can join</legend><label><input type="checkbox" v-model="form.show_on_marketplace"/><Globe :size="17"/> Bookboll marketplace</label><label><input type="checkbox" v-model="form.show_on_provider_site"/><Store :size="17"/> Your business website</label><small>{{ publishedIn }}. Marketplace listings go through approval.</small></fieldset>
@@ -474,6 +488,7 @@ async function save(draft) {
 .me-timetable { display:grid; gap:14px; }.me-timetable .me-help { display:flex; align-items:center; gap:7px; }.me-timetable>.btn { justify-self:start; }
 .me-session { display:grid; grid-template-columns:minmax(100px,1.4fr) repeat(2,minmax(80px,1fr)) auto; align-items:end; gap:10px; }.me-session button { min-height:38px; }
 .me-preview { display:flex; align-items:center; gap:14px; border-bottom:1px solid var(--border); padding-bottom:20px; }.me-preview img { width:72px; height:72px; border-radius:8px; object-fit:cover; }.me-preview strong { font-size:18px; }.me-preview p { color:var(--text-muted); margin:4px 0 7px; font-size:13px; }
+.me-fees{border-top:1px solid var(--border);padding-top:14px}.me-fees h4,.me-fees dl{margin:0}.me-fees dl>div{display:flex;justify-content:space-between;gap:14px;margin-top:8px;font-size:13px}.me-fees dd{margin:0;font-weight:600;text-align:end}.me-fees p{font-size:13px;color:var(--text-muted);line-height:1.5}.me-fees details summary{cursor:pointer;font-size:13px;font-weight:600}.me-fees details .me-fields{padding:0}
 .me-review h4 { font-size:15px; margin:22px 0 8px; }.me-review dl { margin:0; }.me-review dl>div { display:grid; grid-template-columns:30% 1fr; gap:16px; padding:9px 0; border-bottom:1px solid var(--border); font-size:13px; line-height:1.6; }.me-review dt { color:var(--text-muted); }.me-review dd { margin:0; }.me-line { display:block; }
 .me-publish { margin-top:22px; }.me-publish label { min-height:36px; }.me-publish small { display:block; margin-top:8px; }
 .me-error { font-size:13px; color:var(--danger-ink,#ba3535); margin:16px 0 0; }.me-discard { position:sticky; bottom:0; background:var(--surface); border:1px solid var(--border); border-radius:8px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px; margin-top:16px; }

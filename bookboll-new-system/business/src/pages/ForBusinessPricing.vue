@@ -9,36 +9,35 @@
  * Booking fees read the live global defaults. Fixed teal landing theme (NOT the
  * marketplace brand), bare 'auth' layout, indexable with its own SEO + FAQ LD.
  */
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import { useSeo, faqLd } from '../lib/seo.js'
 import { authUser } from '../lib/auth.js'
 import { adminLoginUrl, adminDashboardUrl } from '../lib/crossApp.js'
 import { PREMIUM_YEARLY_TOTAL, PREMIUM_FEATURES } from '../lib/premium.js'
 import { useBookingFees } from '../lib/bookingFees.js'
+import TransactionFeeGuide from '../components/TransactionFeeGuide.vue'
 import BusinessHeader from '../components/BusinessHeader.vue'
 import { Check, X as XIcon, ArrowRight, ArrowLeft, Info } from 'lucide-vue-next'
 
 // Booking fees and core tools are identical on both plans.
-const { feeRates, feeLoading, feeError, loadFees, rateLabel, shareLabel } = useBookingFees()
-const CORE_ROWS = computed(() => [
-  { label: 'Your own website · booking fee', free: rateLabel('site'), premium: rateLabel('site'), fee: true },
-  { label: 'Bookboll marketplace · booking fee', free: rateLabel('facility'), premium: rateLabel('facility'), fee: true },
+const { feeRates, feeLoading, feeError, loadFees } = useBookingFees()
+const CORE_ROWS = [
   { label: 'Free branded booking website (yourclub.bookboll.com)' },
   { label: 'Bookboll marketplace listing' },
   { label: 'Court, venue & activity bookings' },
   { label: 'Membership listings on your website & marketplace' },
   { label: 'Member plans, fees & class attendance' },
-  { label: 'Deposits & optional Stripe payouts' },
+  { label: 'Online wallet and monthly bank payouts' },
   { label: 'Calendar & staff accounts' },
-])
+]
 
 const PRICING_FAQS = [
   { q: 'Is the Free plan really free?',
-    a: 'The Free plan has no setup or monthly subscription fee. Booking commissions apply on both your own website and the Bookboll marketplace. The table shows the current global defaults. Your venue’s country or city can set a different website rate for all plans. Your dashboard shows the applicable rates. Marketplace rates stay the same across plans.' },
+    a: 'The Free plan includes your booking website, marketplace listings and member management. Transaction fees apply on both plans. Check the fee guide for your country and city and your dashboard for agreed business, venue or listing rates.' },
   { q: 'How is Premium billed?',
     a: 'Premium is an annual subscription with no free trial. The annual charge is due when you subscribe. You can cancel renewal from the dashboard and keep access until the end of your paid year.' },
-  { q: 'Does connecting payouts remove the commission?',
-    a: 'No. Your website offers full payment online or deposit + on arrival. Full online payment needs connected payouts: Bookboll takes its platform fee and Stripe sends your share to your connected Stripe account. Deposit + on arrival works without connected payouts: Bookboll keeps the online deposit fee, and you collect the remaining balance. Commission applies either way.' },
+  { q: 'When do I receive online earnings?',
+    a: 'Full online payments credit your wallet after Bookboll and Stripe fees. Earnings become eligible for a month-end payout after 14 days. Add bank details in your dashboard. For deposit bookings you collect your share at the venue.' },
   { q: 'What does Premium cost?',
     a: `US$${PREMIUM_YEARLY_TOTAL} per year, billed annually. There is no monthly plan or free trial.` },
   { q: 'Can I switch or cancel later?',
@@ -88,7 +87,7 @@ const open = ref(-1)
     <!-- ── Plans ──────────────────────────────────────────────────────────── -->
     <section class="fbp-sec">
 
-      <div class="fbp-rate-context"><div><strong>Booking fees at a glance</strong><p>Current global defaults. Your venue’s city rate overrides its country rate; otherwise these defaults apply. <router-link to="/booking-fees">See country &amp; city rates →</router-link></p></div><span v-if="feeLoading" role="status">Loading rates…</span><div v-if="feeError" role="alert">{{ feeError }} <button @click="loadFees">Retry rates</button></div></div>
+      <div class="fbp-rate-context"><div><router-link to="/booking-fees">Check your country and city rates →</router-link></div><span v-if="feeLoading" role="status">Loading rates…</span><div v-if="feeError" role="alert">{{ feeError }} <button @click="loadFees">Retry rates</button></div></div>
       <div class="fbp-pt">
         <!-- column headers -->
         <div class="fbp-pt-corner"></div>
@@ -108,11 +107,11 @@ const open = ref(-1)
         </div>
 
         <!-- core platform: identical on both plans -->
-        <div class="fbp-pt-group">Booking fees &amp; included tools</div>
+        <div class="fbp-pt-group">Included on both plans</div>
         <template v-for="r in CORE_ROWS" :key="r.label">
           <div class="fbp-pt-l">{{ r.label }}</div>
-          <div class="fbp-pt-c" :class="{ 'fbp-fee-value': r.fee }" data-plan="Free"><template v-if="r.free">{{ r.free }}</template><Check v-else :size="17" class="fbp-pt-yes" aria-label="Included" /></div>
-          <div class="fbp-pt-c hot" :class="{ 'fbp-fee-value': r.fee }" data-plan="Premium"><template v-if="r.premium">{{ r.premium }}</template><Check v-else :size="17" class="fbp-pt-yes" aria-label="Included" /></div>
+          <div class="fbp-pt-c" data-plan="Free"><Check :size="17" class="fbp-pt-yes" aria-label="Included" /></div>
+          <div class="fbp-pt-c hot" data-plan="Premium"><Check :size="17" class="fbp-pt-yes" aria-label="Included" /></div>
         </template>
 
         <!-- premium growth toolkit -->
@@ -124,11 +123,7 @@ const open = ref(-1)
         </template>
       </div>
 
-      <div class="fbp-note">
-        <Info :size="14" />
-        <span><b>How the commission works:</b> the percentage is included in the booking price. The same website rate applies to deposits and full online payments. Marketplace listing-specific commissions or fixed deposits may differ. Staff-added bookings have no platform fee.</span>
-      </div>
-      <div v-if="feeRates" class="fbp-fee-example"><div><strong>A website booking priced at 100</strong><p>Before discounts and actual Stripe costs on full online payments. Bookboll covers processing costs on deposit + on-arrival bookings.</p></div><div><span>Your business keeps · any plan</span><b>{{ shareLabel('site') }}</b></div><div><span>Bookboll’s fee</span><b>{{ rateLabel('site') }}</b></div></div>
+      <TransactionFeeGuide v-if="feeRates" :rates="feeRates" />
       <div class="fbp-note">
         <Info :size="14" />
         <span>Premium is ${{ PREMIUM_YEARLY_TOTAL }} USD per year. Booking fees are the same on both plans. Membership listings and member management are included free. A custom domain is an optional one-time purchase. <router-link to="/terms" class="fbp-link">Provider terms apply</router-link>.</span>

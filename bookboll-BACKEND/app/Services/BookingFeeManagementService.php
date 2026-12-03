@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Business, Listing, Venue};
+use App\Models\{Business, ClassProgram, Listing, Venue};
 use App\Support\{AccountAdministration, CommissionPolicy, MarketSettings};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -37,14 +37,21 @@ class BookingFeeManagementService
         }
         $venues = $venues->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
         $listings = Listing::whereIn('venue_id', $venues->modelKeys())->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
-        $tree = $venues->map(function ($venue) use ($listings) {
-            $geography = app(MarketSettings::class)->config(app(BookingWalletService::class)->countryIdForVenue($venue), $venue->city_id ? \Nnjeim\World\Models\City::find($venue->city_id) : null);
+        $memberships = ClassProgram::whereIn('venue_id', $venues->modelKeys())->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $tree = $venues->map(function ($venue) use ($listings, $memberships) {
             $probe = (new Listing())->setRelation('venue', $venue);
             $business = CommissionPolicy::businessFor($probe);
+            $geography = app(MarketSettings::class)->config(app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id, $venue->city);
             return ['id' => $venue->id, 'name' => $venue->name, 'overrides' => $this->rates($venue),
                 'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'offline' => null],
                 'geography' => ['marketplace' => ['rate' => (float) $geography['effective']['facility'], 'source' => $geography['sources']['facility']],
-                    'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']], 'offline'=>['rate'=>3.0,'source'=>'global']],
+                    'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']],
+                    'offline' => ['rate' => (float) $geography['effective']['booking_offline'], 'source' => $geography['sources']['booking_offline']]],
+                'membership_marketplace_geography' => ['rate' => (float) $geography['effective']['program'], 'source' => $geography['sources']['program']],
+                'memberships' => $memberships->where('venue_id', $venue->id)->map(fn ($program) => [
+                    'id' => $program->id, 'name' => $program->name, 'type' => 'membership',
+                    'overrides' => $this->rates($program), 'fixed' => [], 'currency' => $program->currency,
+                ])->values()->all(),
                 'listings' => $listings->where('venue_id', $venue->id)->map(fn ($listing) => [
                     'id' => $listing->id, 'name' => $listing->name,
                     'overrides' => ['marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
@@ -55,7 +62,7 @@ class BookingFeeManagementService
             ];
         })->all();
         $snapshot = ['type' => $type, 'id' => $id, 'name' => $target->name, 'overrides' => $this->rates($target), 'venues' => $tree];
-        return compact('target', 'venues', 'listings', 'snapshot') + ['revision' => hash('sha256', json_encode($snapshot))];
+        return compact('target', 'venues', 'listings', 'memberships', 'snapshot') + ['revision' => hash('sha256', json_encode($snapshot))];
     }
 
     public function show(Request $request, string $type, int $id)
@@ -76,12 +83,13 @@ class BookingFeeManagementService
             'scope' => ['required', Rule::in(['default', 'all', 'selected'])],
             'venue_ids' => 'present|array', 'venue_ids.*' => 'integer|distinct|min:1',
             'listing_ids' => 'present|array', 'listing_ids.*' => 'integer|distinct|min:1',
+            'membership_ids' => 'sometimes|array', 'membership_ids.*' => 'integer|distinct|min:1',
             'revision' => 'required|string', 'reason' => 'required|string|min:5|max:500',
         ];
         if ($saving) $rules += ['confirmed' => 'required|accepted', 'review_token' => 'required|string'];
         $data = $request->validate($rules);
         foreach (array_keys(self::FIELDS) as $key) $data[$key] = ($data[$key] ?? null) === null ? null : (float) $data[$key];
-        foreach (['venue_ids', 'listing_ids'] as $key) { $data[$key] = array_map('intval', $data[$key]); sort($data[$key]); }
+        foreach (['venue_ids', 'listing_ids', 'membership_ids'] as $key) { $data[$key] = array_map('intval', $data[$key] ?? []); sort($data[$key]); }
         sort($data['channels']);
         return $data;
     }
@@ -91,6 +99,7 @@ class BookingFeeManagementService
         foreach (['listing' => $listing['overrides'] ?? [], 'venue' => $venue['overrides'], 'business' => $venue['business_rates']] as $source => $rates) {
             if (($rates[$channel] ?? null) !== null) return ['rate' => $rates[$channel], 'source' => $source];
         }
+        if (($listing['type'] ?? '') === 'membership' && $channel === 'marketplace') return $venue['membership_marketplace_geography'];
         return $venue['geography'][$channel];
     }
 
@@ -98,10 +107,11 @@ class BookingFeeManagementService
     {
         abort_unless(hash_equals($context['revision'], $data['revision']), 409, 'Fees or affected items changed. Reload the settings and review again.');
         $before = $context['snapshot'];
-        if (array_diff($data['venue_ids'], $context['venues']->modelKeys()) || array_diff($data['listing_ids'], $context['listings']->modelKeys()) || ($before['type'] === 'venue' && $data['venue_ids'])) {
+        if (array_diff($data['venue_ids'], $context['venues']->modelKeys()) || array_diff($data['listing_ids'], $context['listings']->modelKeys()) || array_diff($data['membership_ids'], $context['memberships']->modelKeys()) || ($before['type'] === 'venue' && $data['venue_ids'])) {
             throw ValidationException::withMessages(['scope' => 'Choose only venues and listings within this business or venue.']);
         }
-        if (($data['scope'] === 'selected' && !$data['venue_ids'] && !$data['listing_ids']) || ($data['scope'] !== 'selected' && ($data['venue_ids'] || $data['listing_ids']))) {
+        $hasSelection = $data['venue_ids'] || $data['listing_ids'] || $data['membership_ids'];
+        if (($data['scope'] === 'selected') !== $hasSelection) {
             throw ValidationException::withMessages(['scope' => 'Select the items to update, or use the default/all option without a selection.']);
         }
         $after = $before;
@@ -124,24 +134,27 @@ class BookingFeeManagementService
             $venueBefore = []; $venueAfter = [];
             foreach ($data['channels'] as $channel) { $venueBefore[$channel] = $this->resolve($oldVenue, [], $channel); $venueAfter[$channel] = $this->resolve($venue, [], $channel); }
             if ($venueBefore !== $venueAfter || $selectedVenue || $data['scope'] === 'all') $rows[] = ['type' => 'venue', 'id' => $venue['id'], 'name' => $venue['name'], 'before' => $venueBefore, 'after' => $venueAfter, 'fixed' => []];
-            foreach ($venue['listings'] as $li => &$listing) {
-                $oldListing = $oldVenue['listings'][$li];
-                $selectedListing = in_array($listing['id'], $data['listing_ids'], true);
+            $children = array_merge($venue['listings'], $venue['memberships']);
+            foreach ($children as $oldListing) {
+                $listing = $oldListing;
+                $kind = $listing['type'] ?? 'listing';
+                $selectedListing = in_array($listing['id'], $data[$kind.'_ids'], true);
                 if ($data['scope'] === 'all' || $selectedVenue || $selectedListing) {
                     foreach ($data['channels'] as $channel) $listing['overrides'][$channel] = ($data['scope'] === 'all' || $selectedVenue) ? null : $data[$channel];
-                    $changes[] = ['type' => 'listing', 'id' => $listing['id'], 'rates' => array_intersect_key($listing['overrides'], array_flip($data['channels']))];
+                    $changes[] = ['type' => $kind, 'id' => $listing['id'], 'rates' => array_intersect_key($listing['overrides'], array_flip($data['channels']))];
                 }
                 $ratesBefore = []; $ratesAfter = [];
                 foreach ($data['channels'] as $channel) { $ratesBefore[$channel] = $this->resolve($oldVenue, $oldListing, $channel); $ratesAfter[$channel] = $this->resolve($venue, $listing, $channel); }
-                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => 'listing', 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($data['channels'])), 'currency' => $listing['currency']];
+                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => $kind, 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($data['channels'])), 'currency' => $listing['currency']];
             }
-            unset($listing);
         }
         unset($venue);
         $binding = collect($data)->except(['confirmed', 'review_token'])->all();
         $token = hash_hmac('sha256', json_encode([$context['revision'], $binding]), config('app.key'));
         return ['before' => $before['overrides'], 'after' => $after['overrides'], 'scope' => $data['scope'], 'channels' => $data['channels'],
             'rows' => $rows, 'listing_count' => count(array_filter($rows, fn ($row) => $row['type'] === 'listing')),
+            'membership_count' => count(array_filter($rows, fn ($row) => $row['type'] === 'membership')),
+            'unchanged_memberships' => $context['memberships']->count() - count(array_filter($rows, fn ($row) => $row['type'] === 'membership')),
             'unchanged_listings' => $context['listings']->count() - count(array_filter($rows, fn ($row) => $row['type'] === 'listing')),
             'review_token' => $token, 'changes' => $changes];
     }
@@ -163,16 +176,16 @@ class BookingFeeManagementService
             $plan = $this->plan($context, $data);
             abort_unless(hash_equals($plan['review_token'], $data['review_token']), 409, 'The selection or rates changed. Review the changes again.');
             foreach ($plan['changes'] as $change) {
-                $model = $change['type'] === $type && $change['id'] === $id ? $context['target'] : ($change['type'] === 'venue' ? $context['venues']->find($change['id']) : $context['listings']->find($change['id']));
+                $model = $change['type'] === $type && $change['id'] === $id ? $context['target'] : $context[$change['type'].'s']->findOrFail($change['id']);
                 $attributes = [];
                 foreach ($change['rates'] as $channel => $rate) $attributes[$change['type'] === 'listing' && $channel === 'marketplace' ? 'commission_rate' : self::FIELDS[$channel]] = $rate;
                 $model->forceFill($attributes)->save();
             }
             AccountAdministration::audit($request, $type.'.fees_changed', $type, $id, [
                 'before' => $plan['before'], 'after' => $plan['after'], 'scope' => $data['scope'], 'channels' => $data['channels'],
-                'venue_ids' => $data['venue_ids'], 'listing_ids' => $data['listing_ids'], 'affected' => $plan['rows'], 'reason' => $data['reason'],
+                'venue_ids' => $data['venue_ids'], 'listing_ids' => $data['listing_ids'], 'membership_ids' => $data['membership_ids'], 'affected' => $plan['rows'], 'reason' => $data['reason'],
             ]);
         });
-        return sendSuccess('Booking fees saved. Existing bookings and fixed deposits keep their recorded amounts.');
+        return sendSuccess('Fees saved for the reviewed venues and listings.');
     }
 }

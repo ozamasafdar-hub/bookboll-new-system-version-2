@@ -1,7 +1,9 @@
 export const MARKET_GROUPS = [
-  { key: 'marketplace', label: 'Booking transaction fees', short: 'Booking fees', help: 'Two booking channels, the same rates on Free and Premium. Set global defaults here; countries and cities can override either rate. Premium unlocks extra features only.', fields: [
-    { key: 'facility', label: 'Bookboll marketplace' },
-    { key: 'site', label: 'Venue’s own website' },
+  { key: 'marketplace', label: 'Booking & membership fees', short: 'Transaction fees', help: 'Set the platform percentages for each source. Providers also pay actual Stripe fees on full online payments. Bookboll covers Stripe fees on booking deposits.', fields: [
+    { key: 'facility', label: 'Marketplace bookings' },
+    { key: 'program', label: 'Marketplace memberships' },
+    { key: 'site', label: 'Provider website & online membership links' },
+    { key: 'booking_offline', label: 'Provider dashboard · offline', detail: 'Charged when staff create a booking or collect a membership payment, including dues.' },
   ] },
   { key: 'events', label: 'Event fees', short: 'Events', help: 'Platform fee on event seats booked through Bookboll.', fields: [{ key: 'event', label: 'Event seats' }] },
   { key: 'comeback', label: 'Come back to the same venue', short: 'Comeback offer', help: 'After a customer’s first completed marketplace booking at each venue, send a personal code by email and WhatsApp where they have opted in. Valid for 7 days, once, at that venue on the marketplace. The discount comes only from Bookboll’s fee and is capped at that fee; the venue’s share stays unchanged.', fields: [
@@ -18,8 +20,8 @@ export function overrideCount(settings) { return MARKET_FIELDS.filter(f => setti
 export function effectiveDraft(values, parent) { return Object.fromEntries(MARKET_FIELDS.map(f => [f.key, values[f.key] ?? parent[f.key]])) }
 export function marketValue(effective, key) {
   if (key.startsWith('module_') || key === 'comeback_enabled') return effective[key] ? 'Enabled' : 'Disabled'
-  const rate = effective[key] ?? (key === 'site' ? 10 : 15)
-  return `${Number(Number(rate).toFixed(4))}%`
+  const rate = effective[key]
+  return rate == null ? '—' : `${Number(Number(rate).toFixed(4))}%`
 }
 export function marketChanges(initial, draft) {
   return MARKET_FIELDS.filter(f => {

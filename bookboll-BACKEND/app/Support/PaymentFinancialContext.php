@@ -69,7 +69,10 @@ final class PaymentFinancialContext
             $context['wallet_version'] = config('business_wallet.settlement_currency', true) ? 2 : 1;
             $context['wallet_started_at'] = now()->toIso8601String();
             if ($context['channel'] === 'admin' && AccessScope::isProviderScoped(auth()->user()) && !BusinessSupport::session()) {
-                $rate = \App\Services\BusinessWalletLedger::offlineRate($booking->listing);
+                $listing = $booking->listing ?? (new \App\Models\Listing())->setRelation('venue', $venue);
+                $rate = CommissionPolicy::resolve($listing, 'offline', $business);
+                $expected = request()->validate(['expected_offline_fee_rate'=>'sometimes|numeric|between:0,100|decimal:0,2']);
+                abort_if(isset($expected['expected_offline_fee_rate']) && (float)$expected['expected_offline_fee_rate'] !== $rate['rate'],409,'The offline booking fee changed. Refresh the booking form and review the fee.');
                 // Validate every creation path, including recurring bookings and imports.
                 if ($rate['rate'] > 0 && !request()->boolean('offline_fee_accepted')) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['offline_fee_accepted' =>

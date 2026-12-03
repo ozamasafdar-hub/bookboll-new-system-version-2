@@ -10,7 +10,7 @@ useSeo({
   path: '/terms',
 })
 
-const UPDATED = '5 July 2026'
+const UPDATED = '3 December 2026'
 
 const SECTIONS = [
   { id: 'who', n: 1, title: 'Who we are & what these terms cover' },
@@ -92,12 +92,12 @@ const SECTIONS = [
 
         <section id="fees">
           <h2>5. Fees, payments &amp; deposits</h2>
-          <p class="pt-callout">The global booking fee is <b>10% on the Bookboll marketplace and your own website</b>, on Free and Premium. Country, city, business, venue and listing overrides, including fixed deposits, may apply. Your dashboard and booking checkout show the applicable amounts.</p>
+          <p class="pt-callout">The standard platform fee is <b>10% for online bookings and memberships</b> on your website and the marketplace, on Free and Premium. Current geographic rates are available in the <router-link to="/booking-fees">transaction fee guide</router-link>. Your dashboard shows your agreed business, venue or listing terms, including fixed booking deposits.</p>
           <ul>
             <li><b>Full online payment is available by default.</b> Customers pay Bookboll through Stripe. The gross payment, Bookboll fee and actual Stripe processing cost are recorded separately in your business wallet, leaving your net share.</li>
-            <li><b>Deposit + on arrival</b> is enabled by default and can be turned off. Bookboll keeps the online deposit as its fee; you collect the remaining balance. The deposit is part of the booking price, not an extra charge.</li>
+            <li><b>Deposit + on arrival</b> is enabled by default and can be turned off. The deposit counts towards the booking price. Bookboll keeps it as its fee and pays its Stripe processing cost. You collect the remaining balance directly.</li>
             <li><b>Customer cash-on-arrival exceptions</b> require superadmin approval for the marketplace, your website or both. These customer bookings carry no platform fee.</li>
-            <li><b>Staff-created offline bookings cost 3% by default.</b> An agreed superadmin override or exemption may apply. Before creating each booking, your staff must accept the displayed fee. It is deducted from your online business wallet once, even when the customer pays cash or no payment is recorded. The fee is not recalculated after editing the price and is not reversed after cancellation. A negative balance is recovered from future earnings.</li>
+            <li><b>External providers pay 4% by default when their staff create an offline booking.</b> An agreed superadmin override or exemption may apply. Before creating each booking, your staff must accept the displayed fee. It is deducted from your online business wallet once, even when the customer pays cash or no payment is recorded. The fee is not recalculated after editing the price and is not reversed after cancellation. A negative balance is recovered from future earnings.</li>
             <li><b>Block availability without a booking fee.</b> Use venue schedules, listing schedules or special days and closures instead of creating a booking to block hours.</li>
             <li>Provider promo codes reduce the booking price before percentage fees are calculated; configured fixed fees remain fixed. Bookboll promo codes are funded from Bookboll’s available share.</li>
             <li>Custom domains may carry a separate setup fee, shown before confirmation. You remain responsible for taxes on your sales.</li>
@@ -110,7 +110,7 @@ const SECTIONS = [
             <li>Your business has one shared wallet per Stripe settlement currency. New credits use Stripe’s actual settled amount and processing cost, with the original booking currency shown for reference. Online earnings are held for <b>14 days from payment</b>. Pending refunds and chargebacks may reduce the balance.</li>
             <li>Offline booking fees remain due in their original currency until your business’s next Stripe payment in that currency provides an actual settlement rate. Each fee is converted and deducted once at that rate. Payouts wait while conversion is pending. Cancellations do not remove or reprice the fee.</li>
             <li><b>Automatic month-end payout requests are enabled by default.</b> Only funds that have completed the hold by month-end are included. Funds still on hold carry forward. A request reserves its amount until paid or cancelled.</li>
-            <li>Bookboll transfers funds manually to the bank account saved with the payout request. The dashboard shows pending and completed transfers, notes and any receipt. A completed payout reduces your wallet balance.</li>
+            <li>Once a payout is approved, Bookboll sends it to the bank account saved with that request. The dashboard shows pending and completed transfers, notes and any receipt. A completed payout reduces your wallet balance.</li>
             <li><b>Only active business owners can change bank details.</b> Keep them accurate and able to receive the wallet currency. Changing details does not redirect existing payout requests; contact Bookboll to cancel and replace a pending request if necessary.</li>
             <li>Negative balances are permitted and recovered from future earnings. Payouts cannot proceed while charges or refunds leave the reserved funds insufficient.</li>
             <li>For new full online payments, the provider pays the actual Stripe processing cost in addition to the agreed Bookboll fee. Non-returned Stripe processing costs remain charged to the provider wallet after either a provider-initiated or Bookboll-initiated refund. Bookboll covers processing costs on deposit + remaining-on-arrival payments, including refunded deposits. Stripe cost details and a statement are available in the dashboard. Separate dispute fees are not charged to the provider. Earlier bookings keep their recorded terms.</li>
@@ -124,7 +124,7 @@ const SECTIONS = [
           <li>Membership listings are free on the Bookboll marketplace and on the provider’s website on both Free and Premium plans.</li>
           <li>Providers may use the free dashboard tools for member plans, fee periods, offline receipts, cancellations and class attendance.</li>
           <li>Marketplace visibility requires approval and a complete, active listing. Providers control where the listing appears.</li>
-          <li>For each online membership payment, the provider pays Bookboll 10% of the amount collected plus the actual payment gateway fee. This includes payments by QR code or shared link. Bookboll charges 4% of membership payments the provider records as collected offline. Adding an unpaid member is free.</li></ul>
+          <li>Online membership enrolments, pass purchases and renewals use the applicable marketplace or website rate, plus actual Stripe fees. Payments by dashboard QR code or payment link use the website rate. Offline membership collections use the applicable offline rate, 4% by default. Bookboll charges it once on the amount staff record as paid, including renewal dues. Adding an unpaid member is free.</li></ul>
         </section>
 
         <section id="premium">
@@ -171,10 +171,10 @@ const SECTIONS = [
           <ul>
             <li>Publish and honour your customer cancellation policy. Cancelling a booking does not itself send a Stripe refund.</li>
             <li><b>Online payments and deposits can be refunded by authorised Bookboll platform admins or superadmins.</b> They review the original charge and identify whether the refund was requested by the provider or initiated by Bookboll.</li>
-            <li><b>Provider-requested refunds:</b> the customer’s online payment is refunded and Bookboll retains its fee, charged to the provider wallet. For a refunded deposit, that retained fee is also charged to the wallet.</li>
+            <li><b>Provider-requested refunds.</b> Bookboll returns its fee on the refunded amount. For full online payments, any processing cost Stripe keeps remains a deduction from your wallet. Bookboll covers that cost for a deposit. Earlier refunds retain their recorded terms.</li>
             <li><b>Bookboll-initiated refunds:</b> Bookboll reverses its fee. The provider’s associated online earnings are reversed. Wallet reservations are restored if Stripe confirms a refund failed or was cancelled.</li>
             <li><b>Offline booking fees remain charged</b> after cancellation or a price change. They are assessed for creating the staff booking and are not part of a customer refund.</li>
-            <li>Amounts paid directly to the provider, including cash collected on arrival and membership fees, must be handled directly by the provider.</li>
+            <li>The provider handles refunds for money collected directly, including cash paid on arrival and offline membership payments.</li>
           </ul>
         </section>
 

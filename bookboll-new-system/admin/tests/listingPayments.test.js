@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
-import { ref, computed, effectScope } from 'vue'
-import { paymentExample, websiteCommissionRate } from '../src/lib/listingPayments.js'
+import { ref } from 'vue'
+import { listingPaymentPayload, listingPaymentSettings, paymentExample, websiteCommissionRate } from '../src/lib/listingPayments.js'
 import { missingPricingSetup, pricingSetupGate } from '../src/lib/pricingSetup.js'
 import { LISTING_STEPS } from '../src/lib/creationFlow.js'
 
@@ -31,29 +31,10 @@ test('marketplace and website examples identify the correct fee and balance', ()
 // spy. No real account, consent or payment settings are changed by these tests.
 const script = parse(readFileSync(new URL('../src/pages/Listings.vue',import.meta.url),'utf8')).descriptor.scriptSetup.content
 const ast = parseJs(script,{sourceType:'module'}).program.body
-const payErrorNode = ast.flatMap(node => node.declarations || []).find(node => node.id?.name === 'payError')
-const saveNode = ast.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'save')
-test('listing save payload retires own-site cash and uses the shared website fee with or without payouts', () => {
-  const body = saveNode.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
-  const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
-  const payload = new Function('pay','payExample','onlineAllowed','depPct','isSuperAdmin','return '+script.slice(payment.start,payment.end))
-  for (const connected of [false,true]) {
-    const result = payload(ref({deposit_enabled:true,site_deposit_enabled:true,site_deposit_percentage:99,site_cash_enabled:true,site_online_enabled:true}),ref(paymentExample(100,15)),ref(connected),15,ref(false))
-    assert.equal(result.site_cash_enabled,false)
-    assert.equal(result.site_deposit_percentage,10)
-    assert.equal(result.deposit_percentage,15)
-    assert.equal(result.site_online_enabled,connected)
-  }
-})
 function actualFunction(name, bindings = {}) {
   const node = ast.find(node => node.type === 'FunctionDeclaration' && node.id.name === name)
   return new Function(...Object.keys(bindings),script.slice(node.start,node.end)+'; return '+name)(...Object.values(bindings))
 }
-function actualComputed(name, bindings) {
-  const node = ast.flatMap(node => node.declarations || []).find(node => node.id?.name === name)
-  return new Function(...Object.keys(bindings),'return '+script.slice(node.init.start,node.init.end))(...Object.values(bindings))
-}
-
 test('listing step navigation asks before skipping pricing and remembers an explicit skip', () => {
   const bindings = {
     listingSaving:ref(false),listingStep:ref('pricing'),LISTING_STEPS,validateListingSteps:()=>true,
@@ -82,80 +63,69 @@ test('pricing setup focuses the visible extension field, not its hidden availabi
   await actualFunction('setupSuggestedPricing',bindings)('extension')
   assert.equal(selected,'pricing'); assert.equal(focused,'visible'); assert.equal(dirty,true)
 })
-function formValidation(t, isNew = false) {
-  const scope = effectScope()
-  t.after(() => scope.stop())
-  const defaultPay = actualFunction('defaultPay',{userRole:ref('provider')})
-  const bindings = {
-    computed, locationIsBookbollOwned:ref(false), form:ref({show_on_marketplace:true,show_on_provider_site:true}),
-    payoutStatus:ref('loaded'), userRole:ref('provider'), pay:ref(isNew ? defaultPay({forNewListing:true}) : {...defaultPay(),site_deposit_enabled:true}),
-    onlineAllowed:ref(false),
+test('new listings have full online and a shared deposit with cash off', () => {
+  assert.deepEqual(listingPaymentSettings(), {
+    online_payment_enabled: true, site_online_enabled: true,
+    deposit_enabled: true, site_deposit_enabled: true,
+    cash_on_arrival: false, site_cash_enabled: false, deposit_amount: 0, site_deposit_amount: 0,
+  })
+})
+
+test('old settings use marketplace, legacy deposit, then website to initialize the shared switch', () => {
+  for (const [stored, expected] of [
+    [{ deposit_enabled: '0', site_deposit_enabled: true }, false],
+    [{ deposit: { enabled: false }, site_deposit_enabled: true }, false],
+    [{ site_deposit_enabled: 1 }, true],
+    [{ site_deposit_enabled: false }, false],
+    [{}, true],
+  ]) {
+    const result = listingPaymentSettings({ ...stored, online_payment_enabled: false, site_online_enabled: false })
+    assert.equal(result.deposit_enabled, expected)
+    assert.equal(result.site_deposit_enabled, expected)
+    assert.equal(result.online_payment_enabled, true)
+    assert.equal(result.site_online_enabled, true)
   }
-  bindings.siteNoMethod = actualComputed('siteNoMethod',bindings)
-  const error = new Function(...Object.keys(bindings),'return '+script.slice(payErrorNode.init.start,payErrorNode.init.end))(...Object.values(bindings))
-  let writes = 0
-  const saveBindings = { editingExisting:ref(!isNew), listingDraftKey:()=> isNew ? 'listing_new' : 'listing_59', validateListingSteps:()=> !error.value, createListing:()=>{writes++}, updateListing:()=>{writes++} }
-  const save = new Function(...Object.keys(saveBindings),script.slice(saveNode.start,saveNode.end)+'; return save')(...Object.values(saveBindings))
-  const toggles = {...bindings,markDirty:()=>{},payoutModalSource:ref('marketplace'),payoutModal:ref(false),toast:{error:()=>{}}}
-  for (const name of ['onProviderOnlineToggle','onSiteOnlineToggle','onAdminOnlineToggle']) toggles[name] = actualFunction(name,toggles)
-  const change = actualFunction('updatePaymentMethod',toggles)
-  return {bindings,error,save,change,writes:()=>writes}
-}
-test('payout lookup failures and disconnected full-online settings block saving', async t => {
-  const { bindings,error,save,writes } = formValidation(t)
-  bindings.payoutStatus.value = 'error'
-  assert.match(error.value,/could not check/)
-  await save()
-  bindings.payoutStatus.value = 'loading'
-  assert.match(error.value,/Wait/)
-  await save()
-  bindings.payoutStatus.value = 'loaded'
-  bindings.pay.value.site_online_enabled = true
-  assert.match(error.value,/Connect payouts/)
-  await save()
-  assert.equal(writes(),0)
 })
 
-test('new listing deposits work without acknowledgement or a payout connection', async t => {
-  const {bindings,error,save,change,writes} = formValidation(t,true)
-  assert.equal(bindings.pay.value.deposit_enabled,true)
-  assert.equal(bindings.pay.value.site_deposit_enabled,true)
-  assert.equal(error.value,'')
-  change('site_deposit_enabled',false)
-  assert.match(error.value,/Enable at least one payment method for your own website/)
-  await save()
-  assert.equal(writes(),0)
-  change('site_cash_enabled',true)
-  assert.equal(bindings.pay.value.site_cash_enabled,false)
-  bindings.onlineAllowed.value = true
-  change('site_online_enabled',true)
-  assert.equal(error.value,'')
-  change('site_deposit_enabled',true)
-  assert.equal(error.value,'')
+test('providers change both deposit switches at once and retain read-only cash grants', () => {
+  const pay = ref(listingPaymentSettings({ cash_on_arrival: true, site_cash_enabled: false }))
+  let dirty = 0
+  const change = actualFunction('updatePaymentMethod', { pay, isSuperAdmin: ref(false), markDirty: () => dirty++ })
+  change('deposit_enabled', false)
+  change('cash_on_arrival', false)
+  change('site_cash_enabled', true)
+  change('online_payment_enabled', false)
+  assert.equal(dirty, 1)
+  assert.deepEqual(listingPaymentPayload(pay.value, false), {
+    online_payment_enabled: true, site_online_enabled: true, deposit_enabled: false, site_deposit_enabled: false,
+  })
+  assert.equal(pay.value.cash_on_arrival, true)
+  assert.equal(pay.value.site_cash_enabled, false)
 })
 
-test('legacy own-site cash flags cannot satisfy form validation', async t => {
-  const {bindings,error,save,writes} = formValidation(t)
-  bindings.pay.value.site_deposit_enabled = false
-  bindings.pay.value.site_cash_enabled = true
-  assert.match(error.value,/Enable at least one payment method for your own website/)
-  await save()
-  assert.equal(writes(),0)
+test('superadmin can independently grant, revoke and reopen either cash option without changing fixed deposits', () => {
+  const pay = ref(listingPaymentSettings({ deposit: { amount: 100 }, deposit_amount: 99, site_deposit_amount: 60 }))
+  const change = actualFunction('updatePaymentMethod', { pay, isSuperAdmin: ref(true), markDirty: () => {} })
+  for (const [marketplace, site] of [[false,true],[true,true],[true,false],[false,false]]) {
+    change('cash_on_arrival', marketplace)
+    change('site_cash_enabled', site)
+    const reopened = listingPaymentSettings(listingPaymentPayload(pay.value, true))
+    assert.equal(reopened.cash_on_arrival, marketplace)
+    assert.equal(reopened.site_cash_enabled, site)
+    assert.equal(reopened.deposit_amount, 100)
+    assert.equal(reopened.site_deposit_amount, 60)
+  }
 })
 
-test('marketplace switches stay off until the owner chooses a method', async t => {
-  const {bindings,error,save,gate,change,writes} = formValidation(t,true)
-  change('deposit_enabled',false)
-  assert.equal(bindings.pay.value.deposit_enabled,false)
-  assert.match(error.value,/Keep at least one Bookboll marketplace/)
-  await save()
-  assert.equal(writes(),0)
-  bindings.onlineAllowed.value = true
-  change('online_payment_enabled',true)
-  assert.equal(error.value,'')
-  change('online_payment_enabled',false)
-  assert.equal(bindings.pay.value.deposit_enabled,false)
-  assert.match(error.value,/Keep at least one Bookboll marketplace/)
+test('provider draft restores preserve current grants and fees from the server', () => {
+  const pay = ref(listingPaymentSettings({ deposit_amount: 67, site_cash_enabled: true }))
+  const form = ref({location_id: 7, commission_rate: 15, website_commission_rate: 11, offline_commission_rate: 0})
+  const restore = actualFunction('applyListingDraft', {
+    pay, form, isSuperAdmin: ref(false), listingPaymentSettings, syncSlotModeFromForm() {}, prevLocationId: ref(''),
+  })
+  restore({ form: {commission_rate: 0, offline_commission_rate: 4, name: 'Restored title'}, pay: {deposit_enabled: false, site_cash_enabled: false, deposit_amount: 0} })
+  assert.deepEqual(form.value, {location_id: 7, commission_rate: 15, website_commission_rate: 11, offline_commission_rate: 0, name: 'Restored title'})
+  assert.deepEqual([pay.value.site_deposit_enabled, pay.value.site_cash_enabled, pay.value.deposit_amount], [false,true,67])
 })
 
 test('opening a new listing checks its sole or preset venue and leaves multiple venues for selection', async () => {
@@ -168,31 +138,16 @@ test('opening a new listing checks its sole or preset venue and leaves multiple 
       contentUnderReview:ref(false),form:ref({}),prevLocationId:ref(''),hours:ref([]),groups:ref([]),cells:ref([]),
       pattern:ref(''),dynamicPricing:ref(false),pay:ref({}),connectedAddons:ref([]),connectedResources:ref([]),
       locationHours:ref([]),openSection:ref(''),payChannel:ref(''),listingTriedSave:ref(false),listingSaveError:ref(''),view:ref('list'),
-      defaultForm:actualFunction('defaultForm'),defaultPay:actualFunction('defaultPay',{userRole:ref('provider')}),
-      defaultHours:()=>[],hoursFromLocation:()=>[],syncFixedFromTimes:()=>{},syncSlotModeFromForm:()=>{},loadLocationHours:async()=>{},
-      checkProviderOnline:async id=>checks.push(id),clearDirty:()=>{},offerListingDraft:async()=>{},registerDraftSaver:()=>{},
+      defaultForm:actualFunction('defaultForm'),listingPaymentSettings,
+      defaultHours:()=>[],hoursFromLocation:()=>[],syncFixedFromTimes:()=>{},syncSlotModeFromForm:()=>{},loadLocationHours:async id=>checks.push(id),
+      clearDirty:()=>{},offerListingDraft:async()=>{},registerDraftSaver:()=>{},
     }
     await actualFunction('openNewListingForm',bindings)(preset)
     assert.equal(bindings.form.value.location_id,expected)
-    assert.deepEqual(checks,[expected])
+    assert.deepEqual(checks, expected ? [expected] : [])
     assert.equal(bindings.pay.value.site_deposit_enabled,true)
     assert.equal(bindings.view.value,'editor')
   }
-  // The creation default must not silently opt existing listings into own-site deposits.
-  assert.equal(actualFunction('defaultPay',{userRole:ref('provider')})().site_deposit_enabled,false)
-})
-
-test('changing venue starts its payout check immediately, even while hours are loading', async () => {
-  let resolveHours
-  const checked = []
-  const bindings = {
-    form:ref({location_id:22}),editingExisting:ref(false),hours:ref([]),hoursFromLocation:()=>[],cid:String,
-    loadLocationHours:()=>new Promise(resolve=>{resolveHours=resolve}),checkProviderOnline:async id=>checked.push(id),
-  }
-  const changing = actualFunction('onLocationChange',bindings)()
-  assert.deepEqual(checked,[22])
-  resolveHours()
-  await changing
 })
 
 test('fixed marketplace deposit survives preview without altering online or website percentage splits', () => {
@@ -213,13 +168,22 @@ test('website fixed deposit is independent from marketplace and full-online fees
  assert.equal(paymentExample(350,15,{site:10},100,0).siteDep,35)
 })
 
-test('only superadmin form saves include either fixed-deposit override', () => {
- const body = saveNode.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
- const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
- const payload = new Function('pay','payExample','onlineAllowed','depPct','isSuperAdmin','return '+script.slice(payment.start,payment.end))
- const values=ref({deposit_amount:100,site_deposit_amount:60})
- const args=[values,ref(paymentExample(350,15,{site:10},100,60)),ref(true),15]
- const admin=payload(...args,ref(true)), provider=payload(...args,ref(false))
- assert.equal(admin.deposit_amount,100); assert.equal(admin.site_deposit_amount,60)
- assert.equal(provider.deposit_amount,undefined); assert.equal(provider.site_deposit_amount,undefined)
+test('fee examples round once in the currency minor unit and add back to the booking price', () => {
+  const kwd = paymentExample(10.05, 10, {site: 10}, 0, 0, 'KWD')
+  assert.equal(kwd.siteFee, 1.005)
+  assert.equal(kwd.siteRest, 9.045)
+  assert.equal(paymentExample(15,10,{},0,0,'JPY').marketplaceDeposit, 2)
+  assert.equal(paymentExample(10.05,10,{},0,0,'QAR').marketplaceDeposit, 1.01)
+})
+
+test('the listing save boundary uses the permission-aware payload and omits per-channel full payment toggles', () => {
+  const save = ast.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'save')
+  const body = save.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
+  const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
+  const write = new Function('pay','isSuperAdmin','listingPaymentPayload','return ' + script.slice(payment.start,payment.end))
+  const example = ref({cash_on_arrival: true, site_cash_enabled: true, deposit_amount: 9, site_deposit_amount: 5, online_payment_enabled: false})
+  assert.equal(write(example, ref(true), listingPaymentPayload).site_deposit_amount, 5)
+  const provider = write(example, ref(false), listingPaymentPayload)
+  assert.equal(provider.online_payment_enabled, true)
+  for (const key of ['cash_on_arrival','site_cash_enabled','deposit_amount','site_deposit_amount']) assert.equal(key in provider, false)
 })

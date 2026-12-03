@@ -1,11 +1,11 @@
 <script setup>
+import {publicFeeTypes, formatFee} from '../lib/publicFeeTypes.js'
 defineProps({ row: {type:Object,required:true} })
-const columns=['facility','site']
 const labels={global:'Global default',country:'Country rate',city:'City rate'}
 </script>
 <template>
-  <td v-for="key in columns" :key="key" :class="{custom:row.sources[key]!=='global'}">
-    <strong>{{ row.rates[key] == null ? '—' : Number(row.rates[key]) + '%' }}</strong>
+  <td v-for="{key} in publicFeeTypes" :key="key" :class="{custom:row.sources[key]!=='global'}">
+    <strong>{{ formatFee(row.rates[key]) }}</strong>
     <small>{{ labels[row.sources[key]] }}</small>
   </td>
 </template>

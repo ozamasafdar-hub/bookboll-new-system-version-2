@@ -4,12 +4,12 @@ const props = defineProps({ data: Object, loading: Boolean, error: String, model
 const emit = defineEmits(['retry', 'update:modelValue'])
 const selected = computed(() => props.data?.venues?.find(v => String(v.id) === String(props.modelValue)) || props.data?.venues?.[0] || props.data?.base)
 const percent = key => selected.value?.rates?.[key] == null ? '—' : `${Number(selected.value.rates[key])}%`
-const source = key => ({global:'Global default',country:'Country rate',city:'City rate'}[selected.value?.sources?.[key]] || '')
+const source = key => ({global:'Global default',country:'Country rate',city:'City rate',business:'Business rate',venue:'Venue rate'}[selected.value?.sources?.[key]] || '')
 const venueShare = key => selected.value?.rates?.[key] == null ? '—' : (100 - Number(selected.value.rates[key])).toFixed(2)
 </script>
 <template>
-  <section class="fee-compare" aria-label="Booking fee comparison">
-    <header><h4>Booking fees</h4><span>Separate from your annual plan</span></header>
+  <section class="fee-compare" aria-label="Booking and membership fees">
+    <header><h4>Booking &amp; membership fees</h4><span>Separate from your annual plan</span></header>
     <p v-if="loading" role="status">Loading current rates…</p>
     <div v-else-if="error" role="alert"><p>{{ error }}</p><button type="button" class="btn btn-secondary btn-sm" @click="emit('retry')">Retry rates</button></div>
     <template v-else-if="selected">
@@ -17,12 +17,14 @@ const venueShare = key => selected.value?.rates?.[key] == null ? '—' : (100 - 
         <select :value="selected.id" @change="emit('update:modelValue', $event.target.value)"><option v-for="v in data.venues" :key="v.id" :value="v.id">{{ v.name }}{{ v.location ? ' · ' + v.location : '' }}</option></select>
       </label>
       <p v-else>{{ selected.name }}. Your venue’s city can override these rates.</p>
-      <table><thead><tr><th>Booking source</th><th>Fee · all plans</th></tr></thead><tbody>
-        <tr><th>Your own website</th><td><strong>{{ percent('site') }}</strong><small>{{ source('site') }}</small></td></tr>
-        <tr><th>Bookboll marketplace</th><td><strong>{{ percent('facility') }}</strong> on both plans<small>{{ source('facility') }} · listing-specific rates or fixed deposits may differ</small></td></tr>
+      <table><thead><tr><th>Transaction</th><th>Fee · all plans</th></tr></thead><tbody>
+        <tr><th>Your website &amp; online membership links</th><td><strong>{{ percent('site') }}</strong><small>{{ source('site') }}</small></td></tr>
+        <tr><th>Marketplace bookings</th><td><strong>{{ percent('facility') }}</strong><small>{{ source('facility') }}</small></td></tr>
+        <tr><th>Marketplace memberships</th><td><strong>{{ percent('program') }}</strong><small>{{ source('program') }}</small></td></tr>
+        <tr><th>Provider dashboard · offline</th><td><strong>{{ percent('booking_offline') }}</strong><small>{{ source('booking_offline') }}</small></td></tr>
       </tbody></table>
-      <details><summary>Example: a website booking priced at 100</summary><p>You keep <b>{{ venueShare('site') }}</b> on either plan. The rest is Bookboll’s fee, included in the booking price. Before discounts and payment processing fees.</p></details>
-      <p class="fee-help">The website rate applies to deposit and full online bookings. No upgrade is needed for this rate. Staff-added bookings have no platform fee.</p>
+      <details><summary>Example: a website booking priced at 100</summary><p>Your share is <b>{{ venueShare('site') }}</b> before discounts and Stripe processing fees. A listing-specific rate or fixed deposit can change this example.</p></details>
+      <p class="fee-help">Full online payments also incur actual Stripe fees. Bookboll covers Stripe fees on booking deposits. The offline fee applies when staff create a booking or collect a membership payment.</p>
     </template>
   </section>
 </template>

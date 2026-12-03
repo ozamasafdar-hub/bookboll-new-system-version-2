@@ -11,7 +11,7 @@ class MarketSettings
 {
     public const DEFAULTS = [
         'comeback_enabled' => true, 'comeback_discount_pct' => 10.0,
-        'facility' => 10.0, 'program' => 15.0, 'event' => 10.0,
+        'facility' => 10.0, 'program' => 10.0, 'event' => 10.0, 'booking_offline' => 4.0,
         // Independent booking fees; website fees never derive from listing commissions.
         'site' => 10.0,
         'module_listings' => true, 'module_classes' => true, 'module_matchmaking' => true];

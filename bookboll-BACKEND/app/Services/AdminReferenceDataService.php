@@ -40,7 +40,7 @@ class AdminReferenceDataService
             // so that field sat permanently blank in the review modal.
             'address', 'phone', 'currency_override', 'timezone_override', 'sort_order',
             'approval_status', 'eligibility_status',
-            'marketplace_commission_rate', 'website_commission_rate',
+            'marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate',
         ])->orderBy('sort_order')->orderBy('name');
 
         if ($venueIds !== null) {
@@ -60,7 +60,12 @@ class AdminReferenceDataService
             $venue->setAttribute('booking_fees', [
                 'marketplace' => \App\Support\CommissionPolicy::resolve($preview, 'marketplace', $business),
                 'website' => \App\Support\CommissionPolicy::resolve($preview, 'site', $business),
+                'offline' => \App\Support\CommissionPolicy::resolve($preview, 'offline', $business),
             ]);
+            $membership = (new \App\Models\ClassProgram())->setRelation('venue', $venue);
+            $rates = \App\Support\CommissionPolicy::membershipRates($membership, $business);
+            $venue->setAttribute('membership_fee_rates', $rates['fee_rates']);
+            $venue->setAttribute('membership_fee_sources', $rates['fee_sources']);
         }
 
         $listings = Listing::query()

@@ -28,7 +28,7 @@ class MembershipListingService
     {
         $business = Policy::business($p);
         $sub = $p->listingSubscriptions->sortByDesc('id')->first();
-        return array_merge($p->toArray(), [
+        return array_merge($p->toArray(), \App\Support\CommissionPolicy::membershipRates($p, $business), [
             'location_id' => (string) ($p->venue_id ?: $p->location_id),
             'owner_user_id' => (string) ($p->mapped_owner_user_id ?: $p->owner_user_id),
             'business_name' => $business?->name ?: 'Bookboll', 'venue_name' => $p->venue?->name,

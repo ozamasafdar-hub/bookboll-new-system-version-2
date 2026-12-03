@@ -174,6 +174,7 @@ class MembershipCollections
         abort_if($business?->status === Business::STATUS_SUSPENDED, 403, 'This business cannot accept payments.');
         $minor = Money::toMinor($amount, $currency);
         abort_unless($minor > 0, 422, 'This membership is unavailable for online purchase.');
+        $attributes['terms']['platform_fee'] = \App\Support\CommissionPolicy::membershipRate($program, $attributes['channel'], $business);
 
         return MembershipCollection::create($attributes + ['business_id' => $business?->id, 'program_id' => $program->id,
             'title' => $program->name, 'currency' => strtoupper($currency), 'amount_minor' => $minor, 'interval' => $interval, 'status' => 'open']);
@@ -247,6 +248,9 @@ class MembershipCollections
             $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;
             $order = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $paidAt = Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone'));
+            // Checkouts created before configurable fees were sold at a flat 10%.
+            $feeTerms = $order->terms['platform_fee'] ?? ['rate' => 10.0, 'source' => 'historical'];
+            $fee = Money::percentOf($order->amount_minor, $feeTerms['rate']);
             if (! $order->payment_id) {
                 $customer = $order->customer_id ? User::findOrFail($order->customer_id) : null;
                 $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
@@ -273,10 +277,9 @@ class MembershipCollections
                     $order->member_id = $member->id;
                     $order->charge_id = $member->charges()->where('period_start', $start)->firstOrFail()->id;
                 }
-                $fee = Money::percentOf($order->amount_minor, 10);
                 $member->payments()->create(['request_id' => $order->reference, 'charge_id' => $order->charge_id, 'amount' => $amount,
                     'method' => 'stripe', 'paid_on' => $paidAt->toDateString(), 'reference' => $charge['id'], 'recorded_by' => $order->actor_id ?: $customer->id,
-                    'platform_fee_minor' => $fee]);
+                    'platform_fee_minor' => $fee, 'platform_fee_rate' => $feeTerms['rate'], 'platform_fee_source' => $feeTerms['source']]);
                 $venue = $member->program->venue;
                 $payment = Payment::withoutEvents(fn () => Payment::create(['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',
                     'method' => 'online', 'status' => 'paid', 'amount' => $amount, 'currency' => $order->currency, 'date' => $paidAt, 'paid_at' => $paidAt,
@@ -287,10 +290,10 @@ class MembershipCollections
                         'member_email' => $member->email, 'customer_id' => $order->customer_id,
                         'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
                         'member_id' => $member->id, 'program_id' => $order->program_id, 'wallet_version' => 2, 'channel' => $order->channel === 'provider_site' ? 'site' : $order->channel,
-                        'fee_rate' => 10, 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $order->amount_minor, 'currency' => $order->currency]]));
+                        'fee_rate' => $feeTerms['rate'], 'fee_source' => $feeTerms['source'], 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $order->amount_minor, 'currency' => $order->currency]]));
                 if ($order->business_id) {
                     foreach (['platform' => $fee, 'venue' => $order->amount_minor - $fee] as $bucket => $value) {
-                        $payment->ownedAllocations()->create(['bucket' => $bucket, 'amount_minor' => $value, 'currency' => $order->currency, 'fee_rate' => 10, 'basis' => 'membership_sale']);
+                        $payment->ownedAllocations()->create(['bucket' => $bucket, 'amount_minor' => $value, 'currency' => $order->currency, 'fee_rate' => $feeTerms['rate'], 'basis' => 'membership_sale']);
                     }
                 }
                 $order->payment_id = $payment->id;
@@ -306,7 +309,7 @@ class MembershipCollections
             $gatewayFee = (int) $bt['fee'];
             $currency = strtoupper($bt['currency']);
             abort_unless($gross > 0 && $gatewayFee >= 0 && $gross - $gatewayFee === (int) $bt['net'], 409, 'Stripe settlement totals do not match.');
-            $platformFee = (int) round($gross * Money::percentOf($order->amount_minor, 10) / $order->amount_minor);
+            $platformFee = (int) round($gross * $fee / $order->amount_minor);
             $metadata = ['balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'settlement_version' => 2, 'original_currency' => $order->currency,
                 'original_amount_minor' => $order->amount_minor, 'fee_minor' => $platformFee, 'processing_minor' => $gatewayFee, 'membership_reference' => $order->reference];
             if ($order->business_id) {

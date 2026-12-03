@@ -818,7 +818,7 @@ async function applyScheduleToSelected() {
             <div v-if="!form.owner_user_id && !form.business_id" class="form-hint">Bookboll collects venue income. The operating agreement determines rent or the landlord’s share.</div>
             <div v-else class="form-hint">Bookboll earns the agreed platform fees. The provider’s share is recorded separately.</div>
             <button v-if="editingExisting && originalBookboll" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px" @click="beginTransfer">Move to an external business</button>
-            <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;margin-left:8px" @click="feeSettingsOpen=true"><DollarSign :size="14"/> Booking fees</button>
+            <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;margin-left:8px" @click="feeSettingsOpen=true"><DollarSign :size="14"/> Transaction fees</button>
           </div>
           <div v-else class="assigned-chip" style="margin-bottom:16px;">
             <Building2 :size="13" />Business: <strong>{{ providerName(form.owner_user_id) || 'Your business' }}</strong>

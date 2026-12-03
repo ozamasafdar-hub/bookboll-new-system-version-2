@@ -40,11 +40,17 @@ beforeEach(function () {
 function marketValues(array $overrides = []): array { return array_replace(array_fill_keys(array_keys(MarketSettings::DEFAULTS), null), $overrides); }
 function saveMarket(string $scope, int $id, array $values) { return test()->putJson("/api/admin/geography/settings/$scope/$id", ['values' => $values]); }
 
-it('starts with two fees and inherits city country and global rates independently', function () {
+it('inherits online and offline booking and membership fees independently by geography', function () {
     $this->getJson('/api/admin/geography/settings/global/0')->assertOk()
-        ->assertJsonPath('data.settings.effective.facility', 15)->assertJsonPath('data.settings.effective.site', 10);
-    saveMarket('country', $this->country->id, marketValues(['facility' => 18, 'site' => 12]))->assertOk();
-    saveMarket('city', $this->city->id, marketValues(['site' => 0]))->assertOk();
+        ->assertJsonPath('data.settings.effective.facility', 10)->assertJsonPath('data.settings.effective.site', 10)
+        ->assertJsonPath('data.settings.effective.program', 10)->assertJsonPath('data.settings.effective.booking_offline', 4);
+    saveMarket('country', $this->country->id, marketValues(['facility' => 18, 'site' => 12,'program'=>7.5,'booking_offline'=>3]))->assertOk();
+    saveMarket('city', $this->city->id, marketValues(['site' => 0,'booking_offline'=>0]))->assertOk();
+    $membership = (new \App\Models\ClassProgram())->setRelation('venue',$this->venue);
+    expect(CommissionPolicy::membershipRate($membership,'marketplace'))->toBe(['rate'=>7.5,'source'=>'country'])
+        ->and(CommissionPolicy::membershipRate($membership,'dashboard'))->toBe(['rate'=>0.0,'source'=>'city'])
+        ->and(CommissionPolicy::membershipRate($membership,'offline'))->toBe(['rate'=>0.0,'source'=>'city'])
+        ->and(CommissionPolicy::resolve($this->listing,'offline'))->toBe(['rate'=>0.0,'source'=>'city']);
     $this->getJson('/api/admin/geography/settings/city/'.$this->city->id)->assertOk()
         ->assertJsonPath('data.settings.effective.facility', 18)->assertJsonPath('data.settings.effective.site', 0)
         ->assertJsonPath('data.settings.sources.facility', 'country')->assertJsonPath('data.settings.sources.site', 'city');
@@ -211,7 +217,7 @@ it('round trips global country and city settings with explicit zero and false va
 it('keeps listing overrides and already quoted fees independent of default changes', function () {
     $quote = CommissionPolicy::quote($this->listing->fresh('venue'), 'marketplace', 10000, 'QAR', 'deposit');
     saveMarket('global', 0, array_replace(MarketSettings::DEFAULTS, ['facility' => 30]))->assertOk();
-    expect($quote['fee_minor'])->toBe(1500);
+    expect($quote['fee_minor'])->toBe(1000);
     $this->listing->update(['commission_rate' => 7]);
     expect(CommissionPolicy::standardRatePct($this->listing->fresh('venue')))->toBe(7.0);
 });

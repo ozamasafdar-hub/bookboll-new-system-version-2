@@ -7,14 +7,31 @@ const props = defineProps({ business: Object, venue: Object })
 const emit = defineEmits(['close', 'saved'])
 const state = ref(null), error = ref(''), busy = ref(false), reason = ref(''), review = ref(null), confirmed = ref(false)
 const rates = ref({ marketplace: null, website: null, offline: null }), enabled = ref([]), scope = ref('default')
-const venueIds = ref([]), listingIds = ref([]), search = ref(''), reviewedPayload = ref(null)
+const venueIds = ref([]), listingIds = ref([]), membershipIds = ref([]), search = ref(''), reviewedPayload = ref(null)
 const isVenue = computed(() => !!props.venue)
 const targetName = computed(() => props.venue?.name || props.business?.business_name || props.business?.full_name)
 const endpoint = computed(() => isVenue.value ? `/admin/venues/${props.venue.id}/booking-fees` : `/admin/businesses/${props.business.business_id}/booking-fees`)
-const channels = [{ key: 'marketplace', label: 'Bookboll marketplace' }, { key: 'website', label: 'Own website', detail: 'Same rate for Free and Premium' }, { key: 'offline', label: 'Staff-created offline bookings', detail: 'Default 3%. Set 0 for an exemption. Charged once; no reversal after cancellation.' }]
+const channels = [
+  { key: 'marketplace', label: 'Bookboll marketplace', detail: 'Bookings and memberships sold on Bookboll.' },
+  { key: 'website', label: 'Provider website & online membership links', detail: 'Includes membership payments made through a dashboard QR code or Stripe link.' },
+  { key: 'offline', label: 'Offline system fee', detail: 'Applies when provider staff create a booking or collect a membership payment. Set 0 for an exemption.' },
+]
 const activeChannels = computed(() => channels.filter(c => enabled.value.includes(c.key)))
-const visibleVenues = computed(() => (state.value?.venues || []).map(v => ({ ...v, listings: v.name.toLowerCase().includes(search.value.toLowerCase()) ? v.listings : v.listings.filter(l => l.name.toLowerCase().includes(search.value.toLowerCase())) })).filter(v => v.listings.length || v.name.toLowerCase().includes(search.value.toLowerCase())))
-const canReview = computed(() => !!(state.value && enabled.value.length && reason.value.trim().length >= 5 && (scope.value !== 'selected' || venueIds.value.length || listingIds.value.length)))
+const visibleVenues = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  const matches = item => item.name.toLowerCase().includes(query)
+  return (state.value?.venues || []).map(venue => {
+    const children = [
+      ...venue.listings.map(row => ({ ...row, kind: 'listing' })),
+      ...(venue.memberships || []).map(row => ({ ...row, kind: 'membership' })),
+    ]
+    return { ...venue, total: children.length, children: matches(venue) ? children : children.filter(matches) }
+  }).filter(venue => venue.children.length || matches(venue))
+})
+function individualIds(ids, collection) {
+  return ids.filter(id => !state.value.venues.some(v => venueSelected(v.id) && (v[collection] || []).some(child => child.id === id)))
+}
+const canReview = computed(() => !!(state.value && enabled.value.length && reason.value.trim().length >= 5 && (scope.value !== 'selected' || venueIds.value.length || listingIds.value.length || membershipIds.value.length)))
 const scopeText = computed(() => scope.value === 'selected' ? 'Only selected items. The parent default stays unchanged.' : scope.value === 'all' ? 'Replace percentage overrides for the selected channels across all children. Fixed deposits stay unchanged.' : 'Change the default. Existing venue and listing overrides stay in place.')
 async function load() {
   busy.value = true; error.value = ''
@@ -22,20 +39,27 @@ async function load() {
     const r = await managementRequest(endpoint.value)
     if (!r.ok) throw new Error(r.message)
     state.value = r.data; rates.value = { ...r.data.overrides }; review.value = null; confirmed.value = false
-  } catch (e) { error.value = e.message || 'Could not load booking fees.' } finally { busy.value = false }
+  } catch (e) { error.value = e.message || 'Could not load transaction fees.' } finally { busy.value = false }
 }
 onMounted(load)
 function close() { if (!busy.value) emit('close') }
 function setMode(key, custom) {
-  const v = state.value.venues[0]
-  rates.value[key] = custom ? (v?.overrides?.[key] ?? v?.business_rates?.[key] ?? v?.geography?.[key]?.rate ?? (key === 'offline' ? 3 : 10)) : null
+  const venue = isVenue.value ? state.value.venues[0] : null
+  rates.value[key] = custom ? (state.value.overrides[key] ?? venue?.business_rates?.[key] ?? venue?.geography?.[key]?.rate ?? (key === 'offline' ? 4 : 10)) : null
 }
 function venueSelected(id) { return venueIds.value.includes(id) }
+function listingCounts(bookings = 0, memberships = 0) {
+  const counts = []
+  if (bookings > 0) counts.push(`${bookings} booking listing${Number(bookings) === 1 ? '' : 's'}`)
+  if (memberships > 0) counts.push(`${memberships} membership${Number(memberships) === 1 ? '' : 's'}`)
+  return counts.join(' and ') || '0 listings'
+}
 function fixedText(listing) { return channels.filter(c => listing.fixed?.[c.key] > 0).map(c => `${c.label}: ${listing.currency} ${listing.fixed[c.key]} fixed deposit`).join(' · ') }
 function payload() {
   return { ...rates.value, channels: [...enabled.value], scope: scope.value,
     venue_ids: scope.value === 'selected' ? [...venueIds.value] : [],
-    listing_ids: scope.value === 'selected' ? listingIds.value.filter(id => !state.value.venues.some(v => venueSelected(v.id) && v.listings.some(l => l.id === id))) : [],
+    listing_ids: scope.value === 'selected' ? individualIds(listingIds.value, 'listings') : [],
+    membership_ids: scope.value === 'selected' ? individualIds(membershipIds.value, 'memberships') : [],
     revision: state.value.revision, reason: reason.value.trim() }
 }
 async function preview() {
@@ -54,16 +78,16 @@ async function save() {
     const r = await managementRequest(endpoint.value, { method: 'PUT', body: { ...reviewedPayload.value, confirmed: true, review_token: review.value.review_token } })
     if (!r.ok) throw new Error(r.message)
     pushToast(r.message, 'success'); emit('saved'); emit('close')
-  } catch (e) { error.value = e.message || 'Could not save booking fees.' } finally { busy.value = false }
+  } catch (e) { error.value = e.message || 'Could not save transaction fees.' } finally { busy.value = false }
 }
 function history(item) { try { const d = JSON.parse(item.details); return `${d.scope === 'selected' ? 'Selected items' : d.scope === 'all' ? 'All children' : 'Default'} · ${d.reason}` } catch { return '' } }
 </script>
 <template>
   <div class="modal-backdrop" style="z-index:3400" @click.self="close"><form class="modal management-dialog fee-dialog" v-dialog="close" @submit.prevent="review ? save() : preview()">
-    <header class="modal-header"><div><h2>{{ review ? 'Confirm fee changes' : 'Booking fees' }}</h2><p>{{ targetName }}</p></div><button type="button" class="btn-icon" aria-label="Close booking fees" @click="close"><X :size="19" /></button></header>
+    <header class="modal-header"><div><h2>{{ review ? 'Confirm fee changes' : 'Booking & membership fees' }}</h2><p>{{ targetName }}</p></div><button type="button" class="btn-icon" aria-label="Close transaction fees" @click="close"><X :size="19" /></button></header>
     <div :key="review ? 'review' : 'settings'" class="modal-body">
       <template v-if="state && !review">
-        <p class="fee-intro">Choose which fees to change, then choose where they apply. You’ll review the affected venues and listings before saving.</p>
+        <p class="fee-intro">Select the rates to change. These apply to booking and membership listings. Providers also pay actual Stripe fees on full online payments. Bookboll covers Stripe fees on booking deposits.</p>
         <fieldset v-for="channel in channels" :key="channel.key" class="fee-channel">
           <legend><label class="fee-check"><input v-model="enabled" type="checkbox" :value="channel.key" :aria-label="'Change ' + channel.label + ' fee'"/>{{ channel.label }}</label></legend>
           <small v-if="channel.detail">{{ channel.detail }}</small>
@@ -79,28 +103,32 @@ function history(item) { try { const d = JSON.parse(item.details); return `${d.s
           <label class="fee-search"><Search :size="16"/><input v-model="search" type="search" aria-label="Find venues or listings" placeholder="Find a venue or listing…" /></label>
           <p v-if="!isVenue" class="management-note">Selecting a venue includes all its listings and replaces their percentage overrides. Select individual listings to keep the venue default.</p>
           <div class="fee-tree">
-            <section v-for="v in visibleVenues" :key="v.id"><label v-if="!isVenue" class="fee-tree-venue"><input v-model="venueIds" type="checkbox" :value="v.id" :aria-label="'Select venue ' + v.name"/><span><strong>{{ v.name }}</strong><small>All {{ state.venues.find(original => original.id === v.id).listings.length }} listings</small></span></label><h3 v-else>{{ v.name }}</h3>
-              <label v-for="listing in v.listings" :key="listing.id" class="fee-tree-listing"><input v-model="listingIds" type="checkbox" :value="listing.id" :disabled="venueSelected(v.id)" :aria-label="'Select listing ' + listing.name"/><Check v-if="venueSelected(v.id)" :size="14"/><span>{{ listing.name }}<small v-if="fixedText(listing)">{{ fixedText(listing) }} · retained</small></span></label>
-              <p v-if="!v.listings.length" class="management-note">No listings yet.</p>
+            <section v-for="v in visibleVenues" :key="v.id"><label v-if="!isVenue" class="fee-tree-venue"><input v-model="venueIds" type="checkbox" :value="v.id" :aria-label="'Select venue ' + v.name"/><span><strong>{{ v.name }}</strong><small>All {{ v.total }} listings</small></span></label><h3 v-else>{{ v.name }}</h3>
+              <label v-for="child in v.children" :key="child.kind + child.id" class="fee-tree-listing">
+                <input v-if="child.kind === 'membership'" v-model="membershipIds" type="checkbox" :value="child.id" :disabled="venueSelected(v.id)" :aria-label="'Select membership ' + child.name"/>
+                <input v-else v-model="listingIds" type="checkbox" :value="child.id" :disabled="venueSelected(v.id)" :aria-label="'Select booking listing ' + child.name"/>
+                <Check v-if="venueSelected(v.id)" :size="14"/><span>{{ child.name }}<small>{{ child.kind === 'membership' ? 'Membership' : 'Booking listing' }}</small><small v-if="fixedText(child)">{{ fixedText(child) }} · retained</small></span>
+              </label>
+              <p v-if="!v.children.length" class="management-note">No listings yet.</p>
             </section>
             <p v-if="!visibleVenues.length">No matching items.</p>
           </div>
-          <p class="management-note">{{ venueIds.length }} venues and {{ listingIds.filter(id => !state.venues.some(v => venueSelected(v.id) && v.listings.some(l => l.id === id))).length }} individual listings selected.</p>
+          <p class="management-note">{{ venueIds.length }} venues and {{ individualIds(listingIds, 'listings').length + individualIds(membershipIds, 'memberships').length }} individual listings selected.</p>
         </section>
         <label class="management-field">Reason for the change<textarea v-model="reason" rows="2" minlength="5" maxlength="500" required placeholder="For example: agreed rate for this venue" /></label>
-        <p class="management-note">New bookings only. Existing booking splits and fixed deposit amounts stay unchanged. Inheritance: listing → venue → business → city → country → global.</p>
+        <p class="management-note">Rates are taken from the listing, venue, business, city, country or global default, in that order. Existing payments keep their recorded fees.</p>
         <details class="management-history"><summary>Recent fee changes</summary><p v-if="!state.history.length">No custom fee changes yet.</p><article v-for="item in state.history" :key="item.id"><strong>{{ history(item) }}</strong><small>{{ item.actor_email }} · {{ new Date(item.timestamp).toLocaleString() }}</small></article></details>
       </template>
       <template v-else-if="review">
-        <div class="fee-review-summary"><strong>{{ review.listing_count }} listings included</strong><span>{{ review.unchanged_listings }} listings unchanged</span><p>{{ scopeText }}</p></div>
+        <div class="fee-review-summary"><strong>{{ listingCounts(review.listing_count, review.membership_count) }} included</strong><span>{{ listingCounts(review.unchanged_listings, review.unchanged_memberships) }} unchanged</span><p>{{ scopeText }}</p></div>
         <dl class="fee-defaults"><template v-for="channel in activeChannels" :key="channel.key"><dt>{{ channel.label }} {{ isVenue ? 'venue' : 'business' }} default</dt><dd>{{ review.before[channel.key] === null ? 'Inherited' : review.before[channel.key] + '%' }} → <strong>{{ review.after[channel.key] === null ? 'Inherited' : review.after[channel.key] + '%' }}</strong></dd></template></dl>
-        <div class="fee-table-wrap"><table><caption>Effective percentage fees before and after</caption><thead><tr><th>Venue / listing</th><th v-for="channel in activeChannels" :key="channel.key">{{ channel.label }}</th></tr></thead><tbody><tr v-for="row in review.rows" :key="row.type + row.id"><td><strong>{{ row.name }}</strong><small>{{ row.type === 'venue' ? 'Venue default' : row.venue_name }}</small></td><td v-for="channel in activeChannels" :key="channel.key"><span>{{ row.before[channel.key].rate }}% → <strong>{{ row.after[channel.key].rate }}%</strong></span><small>{{ row.after[channel.key].source }} rate</small><small v-if="row.fixed[channel.key] > 0" class="fee-fixed">Deposit stays {{ row.currency }} {{ row.fixed[channel.key] }} per slot</small></td></tr></tbody></table></div>
-        <p v-if="!review.rows.length" class="management-note">No existing listing rates change. The new default will apply to future items that inherit it.</p>
-        <p class="management-note">Fixed deposits still take priority for deposit bookings; the percentage applies to full online payments. Historical bookings and payment records are not recalculated.</p>
+        <div class="fee-table-wrap"><table><caption>Effective percentage fees before and after</caption><thead><tr><th>Venue / listing</th><th v-for="channel in activeChannels" :key="channel.key">{{ channel.label }}</th></tr></thead><tbody><tr v-for="row in review.rows" :key="row.type + row.id"><td><strong>{{ row.name }}</strong><small>{{ row.type === 'venue' ? 'Venue default' : (row.type === 'membership' ? 'Membership' : 'Booking listing') + ' · ' + row.venue_name }}</small></td><td v-for="channel in activeChannels" :key="channel.key"><span>{{ row.before[channel.key].rate }}% → <strong>{{ row.after[channel.key].rate }}%</strong></span><small>{{ row.after[channel.key].source }} rate</small><small v-if="row.fixed?.[channel.key] > 0" class="fee-fixed">Deposit stays {{ row.currency }} {{ row.fixed[channel.key] }} per slot</small></td></tr></tbody></table></div>
+        <p v-if="!review.rows.length" class="management-note">No existing listing changes its effective rate.</p>
+        <p class="management-note">Fixed deposits take priority for deposit bookings. Full online payments use the percentage. Completed payments keep the fee recorded at the time.</p>
         <p class="management-note"><strong>Reason:</strong> {{ reason }}</p>
         <label class="fee-confirm"><input v-model="confirmed" type="checkbox"/>I reviewed the selection and confirm these fee changes.</label>
       </template>
-      <p v-else-if="!error">Loading booking fees…</p><div v-if="error" class="form-error" role="alert">{{ error }} <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="load">Reload settings</button></div>
+      <p v-else-if="!error">Loading transaction fees…</p><div v-if="error" class="form-error" role="alert">{{ error }} <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="load">Reload settings</button></div>
     </div>
     <footer class="modal-footer"><button type="button" class="btn btn-secondary" :disabled="busy" @click="close">Cancel</button><button v-if="review" type="button" class="btn btn-secondary" :disabled="busy" @click="review=null; confirmed=false"><ArrowLeft :size="14"/> Back to settings</button><button class="btn btn-primary" :disabled="busy || (review ? !confirmed : !canReview)">{{ busy ? 'Please wait…' : review ? 'Confirm and apply fees' : 'Review changes' }}</button></footer>
   </form></div>

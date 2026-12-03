@@ -23,7 +23,7 @@ class ProviderMemberController extends Controller {
         $limit = $m->access_terms['session_count'] ?? null;
         return array_merge($m->toArray(), $money, ['trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),
             'sessions_remaining'=>$limit ? max(0, $limit - $m->presentVisits()) : null,
-            'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
+            'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name], \App\Support\CommissionPolicy::membershipRates($m->program));
     }
     public function index(Request $r) {
         $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
@@ -57,7 +57,7 @@ class ProviderMemberController extends Controller {
         $page=$q->latest('id')->paginate(30);
         return sendSuccess('Member register loaded',['members'=>$page->getCollection()->map(fn($m)=>$this->map($m)), 'total'=>$page->total(),'page'=>$page->currentPage(),'last_page'=>$page->lastPage(),
             'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)] +
-                $this->programTerms($p)),
+                $this->programTerms($p) + \App\Support\CommissionPolicy::membershipRates($p)),
             'plans'=>ProviderMemberPlan::whereIn('program_id',$this->programs($r)->select('id'))->orderBy('name')->get()]);
     }
     private function filterStatus($rows, string $status, string $today, bool $prepaid): void {
@@ -193,8 +193,9 @@ class ProviderMemberController extends Controller {
         });
     }
     public function payment(Request $r, int $id) {
+        $expected = $r->validate(['expected_offline_fee_rate'=>'sometimes|numeric|between:0,100|decimal:0,2'])['expected_offline_fee_rate'] ?? null;
         $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
-        return DB::transaction(function() use($r,$id,$d){
+        return DB::transaction(function() use($r,$id,$d,$expected){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if($m->automatic_contract_id, 409, 'This membership bills the saved card through Stripe.');
             $m=app(ProviderMemberLedger::class)->sync($m);
@@ -209,7 +210,7 @@ class ProviderMemberController extends Controller {
                 abort_if(\App\Models\MembershipCollection::where('charge_id',$charge->id)->where('status','open')->exists(),409,'An online link is open for this period. Close the link before collecting offline.');
                 $d['charge_id']=$charge->id;
                 $receipt=$m->payments()->create($d+['recorded_by'=>$r->user()->id]);
-                app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt);
+                app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt,$expected);
                 $this->audit($r,$m,'Offline payment recorded',$d);
             }
             return sendSuccess('Offline payment recorded.');

@@ -224,3 +224,33 @@ it('applies offline fee overrides to all or selected children only after review'
  feeScopeCommit($this,$url,$body);expect(\App\Services\BusinessWalletLedger::offlineRate($a->fresh())['rate'])->toBe(2.0)->and(\App\Services\BusinessWalletLedger::offlineRate($b->fresh())['rate'])->toBe($scope==='all'?2.0:5.0);
  expect((float)$a->fresh()->commission_rate)->toBe(22.0)->and((float)$a->fresh()->website_commission_rate)->toBe(8.0);
 })->with([['business','all'],['business','selected'],['venue','all'],['venue','selected']]);
+
+it('reviews membership children separately from booking listings and applies only the confirmed scope', function ($level, $scope) {
+    $program = \App\Models\ClassProgram::create(['venue_id'=>$this->venue->id, 'name'=>'Junior club', 'offline_commission_rate'=>8, 'website_commission_rate'=>9]);
+    $sibling = $program->replicate();
+    $sibling->forceFill(['name'=>'Senior club', 'uuid'=>(string) \Illuminate\Support\Str::uuid()])->save();
+    $this->listing->forceFill(['offline_commission_rate'=>6])->save();
+    $url = $level==='business' ? '/api/admin/businesses/'.$this->business->id.'/booking-fees' : '/api/admin/venues/'.$this->venue->id.'/booking-fees';
+    $this->actingAs($this->superadmin);
+    $payload = feeScopePayload($this, $url, ['channels'=>['offline'], 'offline'=>0, 'scope'=>$scope, 'membership_ids'=>$scope==='selected'?[$program->id]:[]]);
+    $preview = feeScopeCommit($this, $url, $payload);
+    $all = $scope==='all';
+    expect($preview['membership_count'])->toBe($all ? 2 : 1)
+        ->and(CommissionPolicy::membershipRate($program->fresh(), 'offline'))->toBe(['rate'=>0.0, 'source'=>$all ? $level : 'listing'])
+        ->and(CommissionPolicy::membershipRate($sibling->fresh(), 'offline')['rate'])->toBe($all ? 0.0 : 8.0)
+        ->and(CommissionPolicy::resolve($this->listing->fresh(), 'offline')['rate'])->toBe($all ? 0.0 : 6.0)
+        ->and(CommissionPolicy::membershipRate($program->fresh(), 'dashboard')['rate'])->toBe(9.0);
+})->with([['business','all'],['business','selected'],['venue','all'],['venue','selected']]);
+
+it('protects direct membership listing fees and rejects selecting a membership from another venue', function () {
+    $body = ['name'=>'Junior club', 'location_id'=>$this->venue->id, 'is_draft'=>true, 'marketplace_commission_rate'=>12.75, 'website_commission_rate'=>0];
+    $base = '/api/admin/subscriptions/programs';
+    $program = $this->actingAs($this->superadmin)->postJson($base, $body)->assertOk()->json('data.program');
+    $this->actingAs($this->owner)->putJson($base.'/'.$program['id'], $body + ['offline_commission_rate'=>0])->assertForbidden();
+    $this->putJson($base.'/'.$program['id'], \Illuminate\Support\Arr::except($body,['marketplace_commission_rate','website_commission_rate']))->assertOk();
+    $this->assertDatabaseHas('class_programs',['id'=>$program['id'],'marketplace_commission_rate'=>12.75,'website_commission_rate'=>0,'offline_commission_rate'=>null]);
+    [$other] = feeScopeSecondVenue($this);
+    $url = '/api/admin/venues/'.$other->id.'/booking-fees';
+    $this->actingAs($this->superadmin);
+    $this->postJson($url.'/preview', feeScopePayload($this,$url,['scope'=>'selected','membership_ids'=>[$program['id']]]))->assertUnprocessable();
+});

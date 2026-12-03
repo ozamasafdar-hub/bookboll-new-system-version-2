@@ -12,7 +12,7 @@ final class ListingPaymentMethods
         if (! BusinessWalletLedger::enabled()) {
             return $options;
         }
-        $enabled = (bool) ($options['deposit_enabled'] ?? $options['deposit']['enabled'] ?? true);
+        $enabled = (bool) ($options['deposit_enabled'] ?? $options['deposit']['enabled'] ?? $options['site_deposit_enabled'] ?? true);
         $options['deposit_enabled'] = $enabled;
         $options['deposit'] = array_merge($options['deposit'] ?? [], ['enabled' => $enabled]);
         $options['site_deposit_enabled'] = $enabled;

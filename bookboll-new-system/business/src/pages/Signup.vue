@@ -346,7 +346,7 @@ async function goDashboard() {
       <router-link to="/" class="ob-back"><ArrowLeft :size="16" /> Bookboll for Business</router-link>
       <div><h2>Let's get your<br />business ready.</h2><p>Your booking website and business tools, together in one account.</p></div>
       <ol aria-label="Signup progress"><li v-for="(label,i) in signupSteps" :key="label" :class="{ current: progressStep === i + 1, complete: progressStep > i + 1 }" :aria-current="progressStep === i + 1 ? 'step' : undefined"><span><Check v-if="progressStep > i + 1" :size="16" /><template v-else>{{ i + 1 }}</template></span><div><strong>{{ label }}</strong><small>{{ ['Business type, country and web address', 'Your details and verified email', 'Logo and colours; you can do this later', 'Add listings from your dashboard'][i] }}</small></div></li></ol>
-      <div class="ob-sidebar-note"><ShieldCheck :size="20" /><p>No setup or monthly fee on Free.<br />Booking commissions apply.</p></div>
+      <div class="ob-sidebar-note"><ShieldCheck :size="20" /><p>No setup or monthly fee on Free.<br />Booking and membership transaction fees apply.</p></div>
     </aside>
     <div class="auth-card" :class="{ wide: step === 2 }">
       <!-- Brand -->
@@ -430,7 +430,7 @@ async function goDashboard() {
 
           <p v-if="accountPanel === 2" class="auth-terms">By creating your account you agree to the <router-link to="/terms" class="auth-link">Provider Terms &amp; Conditions</router-link>.</p>
 
-          <section v-if="accountPanel !== 1" style="margin:24px 0"><h3>Bank account for monthly payouts</h3><p class="auth-hint">Your online booking earnings are held for 14 days, then included in monthly payout requests. Only business owners can change this account.</p><BusinessBankFields :form="bank" :countries="countries"/></section>
+          <section v-if="accountPanel !== 1" style="margin:24px 0"><h3>Bank account for monthly payouts</h3><p class="auth-hint">Your online booking and membership earnings are held for 14 days, then included in monthly payout requests. Only business owners can change this account.</p><BusinessBankFields :form="bank" :countries="countries"/></section>
           <button type="submit" class="auth-btn" :disabled="creating">
             <Loader v-if="creating" :size="16" class="auth-spin" />
             {{ creating ? 'Creating account…' : accountPanel === 1 ? 'Continue to your account' : 'Create account' }}
@@ -556,7 +556,7 @@ async function goDashboard() {
           <h1 class="success-title">Your account is ready.</h1>
           <p class="success-body">
             Your business account is ready. Your dashboard will walk you through the rest:
-            add your <b>location &amp; first listing</b>, connect a <b>payout method</b>, and go live.
+            add your <b>location &amp; first listing</b>, review your <b>payment settings</b>, and go live.
           </p>
 
           <ol class="ob-next-steps"><li><MapPin :size="19" /><span><strong>Add your location</strong><small>Show customers where to find you.</small></span></li><li><CalendarCheck :size="19" /><span><strong>Create a listing or membership</strong><small>Set up venue bookings or sell memberships online.</small></span></li><li><Globe :size="19" /><span><strong>Review and publish</strong><small>Your dashboard guides you through the remaining setup.</small></span></li></ol>

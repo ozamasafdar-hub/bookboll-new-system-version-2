@@ -443,6 +443,8 @@ class ListingDashboardService
             unset($payload['commission_rate'], $payload['website_commission_rate'], $payload['offline_commission_rate']);
             $payload['payment']['deposit_amount'] = 0;
             $payload['payment']['site_deposit_amount'] = 0;
+            $payload['payment']['cash_on_arrival'] = false;
+            $payload['payment']['site_cash_enabled'] = false;
         }
 
         $created = $this->store(new \Illuminate\Http\Request($payload));
@@ -1174,7 +1176,7 @@ class ListingDashboardService
 
     protected function mapPaymentOut(Listing $l): array
     {
-        $po = is_array($l->payment_options) ? $l->payment_options : [];
+        $po = \App\Support\ListingPaymentMethods::options($l->payment_options ?? []);
         $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
 
         // Blank, zero and missing all mean the same thing: no override. The
@@ -1239,9 +1241,7 @@ class ListingDashboardService
                 // commission percentages as authority."
                 'site_deposit_percentage' => (float) ($pay['site_deposit_percentage'] ?? 0),
                 'site_online_enabled'     => $wallet || (bool) ($pay['site_online_enabled'] ?? false),
-                // Retired. Full payment on arrival is no longer an own-site
-                // method, so the flag is never stored true again — a legacy row
-                // keeps its value but is ignored everywhere that matters.
+                // Superadmin grants each channel's fee-exempt cash option explicitly.
                 'site_cash_enabled'       => (bool) ($pay['site_cash_enabled'] ?? false),
             ],
         ];

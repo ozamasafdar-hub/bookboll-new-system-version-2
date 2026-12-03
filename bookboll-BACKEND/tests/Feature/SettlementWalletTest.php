@@ -186,12 +186,27 @@ it('handles zero-decimal booking and settlement currencies', function ($bookingC
     $this->fees->record(settlementCharge([$p], $gross, $fee, $settlementCurrency));
     expect(BusinessWallet::first()->currency)->toBe($settlementCurrency)->and($this->ledger->balances(BusinessWallet::first())['balance_minor'])->toBe($expected);
 })->with([['JPY', 'AUD', 1000, 640, 30, 546], ['QAR', 'JPY', 100, 4000, 200, 3400]]);
+
+it('keeps the actual full-payment gateway cost when a booking has zero platform commission', function ($channel, $field) {
+    $this->listing->forceFill([$field=>0])->save();
+    $quote = \App\Support\CommissionPolicy::quote($this->listing->fresh(), $channel, 10000, 'QAR', 'online');
+    expect($quote['fee_minor'])->toBe(0);
+    $b = settlementBooking($this,['commission_channel'=>$channel,'commission_effective_pct'=>$quote['effective_rate_pct'],'commission_fee_minor'=>$quote['fee_minor']]);
+    $p = settlementReceipt($b);
+    $stripe = settlementCharge([$p], 4125, 257);
+    $this->fees->record($stripe);
+    $this->fees->record($stripe);
+    $wallet = BusinessWallet::sole();
+    expect((int)$wallet->entries()->where('type','platform_fee')->sum('amount_minor'))->toBe(0)
+        ->and((int)$wallet->entries()->where('type','processing_fee')->sum('amount_minor'))->toBe(-257)
+        ->and((int)$wallet->entries()->sum('amount_minor'))->toBe(3868);
+})->with([['marketplace','commission_rate'],['site','website_commission_rate']]);
 it('converts offline debts only once using the next actual matching Stripe exchange rate', function () {
     $old = settlementReceipt(settlementBooking($this));
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
     $b = settlementBooking($this, ['origin' => 'manual_admin']);
-    expect(BusinessWallet::count())->toBe(0)->and(BusinessWalletDebt::first()->amount_minor)->toBe(300);
+    expect(BusinessWallet::count())->toBe(0)->and(BusinessWalletDebt::first()->amount_minor)->toBe(400);
     $this->fees->record(settlementCharge([$old]));
     expect(BusinessWalletDebt::first()->wallet_entry_id)->toBeNull();
     $new = settlementReceipt(settlementBooking($this));
@@ -201,7 +216,7 @@ it('converts offline debts only once using the next actual matching Stripe excha
     $this->fees->record($charge);
     $d = BusinessWalletDebt::first();
     $w = BusinessWallet::first();
-    expect((int) $w->entries()->where('type', 'offline_fee')->sum('amount_minor'))->toBe(-124)->and($d->conversion['source_payment_id'])->toBe($new->id)
+    expect((int) $w->entries()->where('type', 'offline_fee')->sum('amount_minor'))->toBe(-165)->and($d->conversion['source_payment_id'])->toBe($new->id)
         ->and($d->conversion['exchange_rate'])->toEqual(0.41334);
     $b->update(['status' => 'cancelled', 'total_price' => 20]);
     $this->ledger->offline($b->fresh());
@@ -230,7 +245,7 @@ it('uses a deposit rate for offline conversion without charging its processing f
     $p = settlementReceipt(settlementBooking($this, ['payment_method' => 'deposit_remaining_on_arrival']), 10, 'deposit');
     $this->fees->record(settlementCharge([$p], 413, 52));
     $w = BusinessWallet::first();
-    expect($w->currency)->toBe('AUD')->and($w->entries()->count())->toBe(1)->and($this->ledger->balances($w)['balance_minor'])->toBe(-124);
+    expect($w->currency)->toBe('AUD')->and($w->entries()->count())->toBe(1)->and($this->ledger->balances($w)['balance_minor'])->toBe(-165);
 });
 it('leaves normal deposits outside the provider wallet', function () {
     $p = settlementReceipt(settlementBooking($this, ['payment_method' => 'deposit_remaining_on_arrival']), 10, 'deposit');
@@ -368,7 +383,7 @@ it('uses Stripe minor-unit exchange multipliers for zero-decimal offline fees', 
     $charge['balance_transaction']['exchange_rate'] = $rate;
     $this->fees->record($charge);
     expect(BusinessWalletDebt::firstOrFail()->conversion['amount_minor'])->toBe($expected);
-})->with([['JPY', 'AUD', 1000, 640, 0.64, 19], ['QAR', 'JPY', 100, 4000, 0.4, 120]]);
+})->with([['JPY', 'AUD', 1000, 640, 0.64, 26], ['QAR', 'JPY', 100, 4000, 0.4, 160]]);
 it('blocks monthly payout until pending offline fees are converted, then snapshots the receiving bank', function () {
     $p = settlementReceipt(settlementBooking($this));
     $this->fees->record(settlementCharge([$p]));
@@ -383,7 +398,7 @@ it('blocks monthly payout until pending offline fees are converted, then snapsho
     $next = settlementReceipt(settlementBooking($this), 10, 'deposit');
     $this->fees->record(settlementCharge([$next], 413, 52));
     $payout = $this->ledger->requestMonthEnd($w);
-    expect($payout->amount_minor)->toBe(3331)->and($payout->bank_snapshot['account'])->toBe('12345678');
+    expect($payout->amount_minor)->toBe(3290)->and($payout->bank_snapshot['account'])->toBe('12345678');
     $w->update(['bank_details' => ['country' => 'AU', 'account' => '87654321']]);
     expect($payout->fresh()->bank_snapshot['account'])->toBe('12345678');
 });

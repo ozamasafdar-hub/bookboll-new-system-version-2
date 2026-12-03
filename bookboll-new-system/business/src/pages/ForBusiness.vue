@@ -13,7 +13,7 @@
  * /signup) above the footer. Colours are FIXED to the recruit-banner teal theme — do NOT
  * swap for --brand vars.
  *
- * Copy stays audited-accurate: loyalty is marketplace-only, deposits and Stripe payouts and the
+ * Copy stays audited-accurate: loyalty is marketplace-only, deposits, wallet payouts and
  * online memberships are disclosed, steps mirror the real funnel,
  * and CTAs are auth-aware (signed-in providers see "Open my dashboard").
  */
@@ -23,6 +23,7 @@ import { BRAND_APEX } from '../lib/brand.js'
 import { authUser } from '../lib/auth.js'
 import { adminLoginUrl, adminDashboardUrl } from '../lib/crossApp.js'
 import { webBaseUrl } from '../lib/appBase.js'
+import { formatFee } from '../lib/publicFeeTypes.js'
 import { useBookingFees } from '../lib/bookingFees.js'
 import BusinessHeader from '../components/BusinessHeader.vue'
 import ListingHomes from '../components/ListingHomes.vue'
@@ -34,12 +35,12 @@ import {
 // Country/city rates can differ. Premium $588/year (lib/premium.js PREMIUM_YEARLY_TOTAL),
 // custom domain = one-time fee (Brand.vue DOMAIN_FEE; price not quoted here).
 // Never promise refunds; commission applies to marketplace and own-website bookings.
-const { feeRates, feeLoading, feeError, loadFees, rateLabel } = useBookingFees()
+const { feeRates, feeLoading, feeError, loadFees } = useBookingFees()
 const FAQS = [
   { q: 'How much does Bookboll cost for a sports facility?',
-    a: 'Getting started is free, with no setup fee or monthly subscription on Free. Booking commissions apply on your website and the Bookboll marketplace, and can differ by country and city. The percentages on this page are global defaults. Premium costs $588/year, billed annually with no free trial, and unlocks additional tools; booking rates are the same on both plans. A custom domain has a separate one-time fee.' },
+    a: 'Free has no setup or monthly subscription fee. Premium costs $588 per year and adds marketing and website tools. Both plans use the same transaction fee schedule for bookings and membership sales. A custom domain has a separate one-time fee.' },
   { q: 'Are booking fees the same in every country?',
-    a: 'No. Countries and cities can have different rates for marketplace bookings and own-website bookings, on every plan. For each fee, a city rate takes priority over the country rate. If neither has its own rate, the global default applies. The country and city fees page shows the current rates and where each comes from. Marketplace listing-specific fees or fixed deposits may differ; your dashboard shows your venue and listing settings.', link: '/booking-fees', linkLabel: 'Check your country & city rates' },
+    a: 'Your venue’s city or country may have its own rate. Your dashboard shows any agreed business, venue or listing override. The public fee guide shows geographic rates for online and offline transactions.', link: '/booking-fees', linkLabel: 'Check your country & city rates' },
   { q: 'What is the Bookboll 2-in-1?',
     a: 'One free account gives you two sales channels: your own branded booking website (yourclub.bookboll.com) where you can welcome your own customers, plus a listing on the Bookboll marketplace where players searching near you can discover and book your facility. Both channels share one dashboard, one calendar and shared payment records.' },
   { q: 'Do I need my own website to use Bookboll?',
@@ -47,9 +48,9 @@ const FAQS = [
   { q: 'Can I use my own custom domain?',
     a: 'Yes. Your free site lives at yourbrand.bookboll.com, and you can connect a custom domain like yourclub.com at any time for a one-time fee — your logo, colours and languages stay yours either way.' },
   { q: 'How do payouts work?',
-    a: 'Full online sales settle to your online wallet after fees. For deposit bookings, collect the remaining balance at your venue. Membership customers choose a plan and pay online.' },
+    a: 'Full online booking and membership payments credit your online wallet after Bookboll’s fee and the actual Stripe processing fee. Earnings that complete the 14-day hold are eligible for a month-end payout to your bank account.' },
   { q: 'How do online deposits work?',
-    a: 'A deposit is part of the price, not an extra charge: the customer pays the deposit online to confirm the booking, it counts toward their total, and they pay only the remaining balance when they arrive. On both your website and the marketplace, Bookboll keeps the online deposit as its fee and you collect the remaining balance on arrival. This works with or without connected payouts. Full payment online needs connected payouts: Bookboll takes its platform fee and Stripe sends your share to your connected account. Your country or city rate and booking channel determine the fee; the same website rate applies on Free and Premium. Check your listing’s payment settings for any marketplace-specific fee or fixed deposit.' },
+    a: 'The customer pays the deposit online as part of the booking price. Bookboll keeps that deposit as its fee and covers the Stripe charge. You collect the remaining balance at the venue. Your listing settings show the percentage or fixed deposit for each channel.' },
   { q: 'What can I list on Bookboll?',
     a: 'Courts and pitches for hourly rental (padel, football, tennis, basketball, badminton, volleyball and more), full venues, gyms, classes and academy memberships, activity venues like escape rooms, billiards and bowling — plus games, hangouts and tournaments hosted at your venue.' },
   { q: 'Does Bookboll support gym memberships and subscriptions?',
@@ -78,7 +79,7 @@ const APP_LD = {
     '@type': 'Offer',
     price: '0',
     priceCurrency: 'USD',
-    description: 'No monthly subscription on Free. Booking commissions vary by country and city. Website bookings use one rate on every plan; marketplace bookings have a separate rate.',
+    description: 'No monthly subscription on Free. Booking commissions vary by country and city. The same transaction rates apply on Free and Premium.',
   },
   publisher: { '@type': 'Organization', name: 'Bookboll', url: `https://${BRAND_APEX}/` },
 }
@@ -105,7 +106,7 @@ const siteTheme = ref(siteThemes[0])
 const activeWorkflow = ref('bookings')
 const workflows = [
   { key: 'bookings', icon: CalendarCheck, title: 'Run your bookings', description: 'See availability, add walk-ins and keep every court or room on the same calendar.', items: ['Set opening hours and booking lengths', 'Offer peak-time prices and session extensions', 'Give your team access to the right locations'] },
-  { key: 'payments', icon: CreditCard, title: 'Keep payments clear', description: 'Let customers pay online or pay a deposit and settle the rest when they arrive.', items: ['Show the full price before confirmation', 'Track payment status beside each booking', 'Connect payouts for full online payments'] },
+  { key: 'payments', icon: CreditCard, title: 'Keep payments clear', description: 'Let customers pay online or pay a deposit and settle the rest when they arrive.', items: ['Show the full price before confirmation', 'Track payment status beside each booking', 'Track net earnings and monthly payouts in your online wallet'] },
   { key: 'memberships', icon: Repeat, title: 'Sell memberships online', description: 'Customers choose a subscription, pass or class pack on the marketplace or your website.', items: ['Offer free trials, introductory prices or a fixed-term package', 'Show members their payment schedule before they join', 'Track attendance and payments in your dashboard', 'Collect online by link or QR code, or record a payment collected in person'] },
 ]
 function moveWorkflow(event,key) {
@@ -131,7 +132,7 @@ const workflow = computed(() => workflows.find(w => w.key === activeWorkflow.val
             <h1>Your brand.<br />Your own<br />booking website.</h1>
             <p class="biz-lead">Give your business a place to call its own. Your logo, your colours and your web address — with venue bookings and payments built in.</p>
             <div class="biz-hero-actions"><a v-if="authUser" :href="adminDashboardUrl()" class="biz-button">Open dashboard <ArrowRight :size="17" /></a><router-link v-else to="/signup" class="biz-button">Create your website <ArrowRight :size="17" /></router-link><a href="#your-website" class="biz-text-link">See what you can make</a></div>
-            <p class="biz-fee-note"><Check :size="15" /><span>No setup or monthly fee on Free. Booking fees vary by country and city. <router-link to="/booking-fees">Check local fees</router-link></span></p>
+            <p class="biz-fee-note"><Check :size="15" /><span>No setup or monthly fee on Free. Find your local transaction fees. <router-link to="/booking-fees">Check local fees</router-link></span></p>
             <div class="biz-hero-benefits"><span><Globe :size="17" /> Your own website</span><span><Search :size="17" /> Marketplace reach</span><span><CalendarCheck :size="17" /> One dashboard</span></div>
           </div>
           <div class="biz-website-stage" :style="{'--site-accent':siteTheme.color,'--site-pale':siteTheme.pale}">
@@ -165,13 +166,13 @@ const workflow = computed(() => workflows.find(w => w.key === activeWorkflow.val
 
       <section class="biz-plan-section"><div class="biz-container">
         <div class="biz-section-head"><div><p class="biz-section-kicker"><CreditCard :size="18" /> Simple plans. Clear fees.</p><h2>Start with Free.<br />Grow on your terms.</h2></div><p>Your website, marketplace presence and booking dashboard come together. Choose the plan that fits your business.</p></div>
-        <aside class="biz-local-rates" aria-labelledby="local-rates-heading"><MapPin :size="24" /><div><h3 id="local-rates-heading">Booking fees vary by country and city</h3><p>The same booking fees apply on Free and Premium. Check the rates for your venue’s country and city.</p></div><router-link to="/booking-fees">Find your local rates <ArrowRight :size="17" /></router-link></aside>
+        <aside class="biz-local-rates" aria-labelledby="local-rates-heading"><MapPin :size="24" /><div><h3 id="local-rates-heading">Booking fees vary by country and city</h3><p>Check the booking, membership and offline rates for your venue’s country and city. The same rates apply on Free and Premium.</p></div><router-link to="/booking-fees">Find your local rates <ArrowRight :size="17" /></router-link></aside>
         <p v-if="feeLoading" role="status">Loading current fees…</p><p v-if="feeError" role="alert">{{ feeError }} <button class="biz-text-link" @click="loadFees">Retry rates</button></p><div class="biz-plan-grid">
           <article class="biz-plan-card"><div class="biz-plan-top"><span class="biz-plan-label">FREE</span><span class="biz-plan-audience">For getting started</span></div><h3>$0 <small>/ month</small></h3><p class="biz-plan-description">The essentials to get online and start taking bookings.</p><ul><li><Check :size="17" />Your branded booking website</li><li><Check :size="17" />Venue bookings &amp; a shared calendar</li><li><Check :size="17" />A presence on the Bookboll marketplace</li></ul><a v-if="authUser" :href="adminDashboardUrl()" class="biz-button">Open dashboard <ArrowRight :size="17" /></a><router-link v-else to="/signup" class="biz-button">Start with Free <ArrowRight :size="17" /></router-link><small class="biz-plan-billing">No setup fee. Booking commissions apply.</small></article>
           <article class="biz-plan-card biz-plan-premium"><div class="biz-plan-top"><span class="biz-plan-label">PREMIUM</span><span class="biz-plan-audience">For your next stage</span></div><h3>$588 <small>USD / year</small></h3><p class="biz-plan-description">More tools for growing relationships and repeat bookings.</p><ul><li><Check :size="17" />Everything in Free</li><li><Check :size="17" />Website blog, exports &amp; branding tools</li><li><Check :size="17" />Promo codes, campaigns &amp; website banners</li></ul><router-link to="/pricing" class="biz-button">Explore Premium <ArrowRight :size="17" /></router-link><small class="biz-plan-billing">Billed annually. No free trial.</small></article>
         </div>
-        <div class="biz-pricing-footnote"><p>Your dashboard shows the rates for each venue. Marketplace listing-specific fees or fixed deposits may differ. A custom domain has a separate one-time fee.</p><router-link to="/booking-fees" class="biz-text-link">Country &amp; city fees <ArrowRight :size="16" /></router-link><router-link to="/pricing" class="biz-text-link">Compare all features <ArrowRight :size="16" /></router-link></div>
-        <details class="biz-payment-explainer"><summary><span><Wallet :size="19" /> How deposits and payouts work</span><ChevronDown :size="18" /></summary><p>A deposit is part of the booking price. Bookboll keeps the online deposit as its fee; you collect the remaining balance on arrival. Full online payments credit your online wallet after Bookboll and payment processing fees. Eligible earnings go into your month-end payout. Customers can also join memberships online on either storefront.</p><p>Booking fees vary by country, city and booking channel. <router-link to="/booking-fees">Check your local rates</router-link> and your listing’s payment settings before choosing your payment options.</p></details>
+        <div class="biz-pricing-footnote"><p>Your dashboard shows any agreed business, venue or listing rates and fixed booking deposits. A custom domain has a separate one-time fee.</p><router-link to="/booking-fees" class="biz-text-link">Country &amp; city fees <ArrowRight :size="16" /></router-link><router-link to="/pricing" class="biz-text-link">Compare all features <ArrowRight :size="16" /></router-link></div>
+        <details class="biz-payment-explainer"><summary><span><Wallet :size="19" /> How deposits and payouts work</span><ChevronDown :size="18" /></summary><p>Bookboll keeps the online deposit and covers its Stripe fee. You collect the rest at the venue. Full online bookings and memberships credit your wallet after Bookboll and Stripe fees.</p><p>The standard offline fee<span v-if="feeRates"> of {{ formatFee(feeRates.booking_offline) }}</span> applies when staff create an offline booking or record a membership collection. <router-link to="/booking-fees">See the transaction fee guide</router-link>.</p></details>
       </div></section>
 
       <section class="biz-launch-section"><div class="biz-container biz-launch-layout">

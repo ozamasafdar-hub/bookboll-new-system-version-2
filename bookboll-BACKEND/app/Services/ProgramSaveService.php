@@ -186,7 +186,9 @@ class ProgramSaveService
         if (!$isDraft) $this->validateTerms($data, $settings);
         if (!$isDraft && !empty($settings['duration_unit'])) abort_unless(!empty($settings['duration_count']), 422, 'Enter the access duration.');
         $data['show_on_provider_site'] ??= $existing?->show_on_provider_site ?? true;
-        $base = $this->buildAttributes($data, $ownerId);
+        $feeOverrides = array_intersect_key($data, array_flip(['marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate']));
+        abort_if($feeOverrides && !\App\Support\AccountAdministration::isSuperAdmin($user), 403, 'Only superadmins can set membership listing fee overrides.');
+        $base = $this->buildAttributes($data, $ownerId) + $feeOverrides;
 
         // A draft is never live and no money can move, so it skips review entirely.
         if ($isDraft) {
@@ -471,6 +473,7 @@ class ProgramSaveService
         $timeRequired = $request->boolean('is_draft') ? 'nullable' : 'required';
         return $request->validate([
             'name' => 'required|string|max:150', 'location_id' => 'nullable|integer|exists:venues,id',
+            ...array_fill_keys(['marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate'], 'sometimes|nullable|numeric|between:0,100|decimal:0,2'),
             'description' => 'nullable|string|max:10000', 'contact_phone' => 'nullable|string|max:40',
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',

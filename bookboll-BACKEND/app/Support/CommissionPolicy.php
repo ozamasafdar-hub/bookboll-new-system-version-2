@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Business;
+use App\Models\ClassProgram;
 use App\Models\Listing;
 use App\Models\Venue;
 use App\Services\BookingWalletService;
@@ -68,25 +69,46 @@ class CommissionPolicy
     /** The same resolution is used by checkout and authenticated fee previews. */
     public static function resolve(?Listing $listing, string $channel, ?Business $business = null): array
     {
-        $site = $channel === self::CHANNEL_SITE;
-        $field = $site ? 'website_commission_rate' : 'commission_rate';
-        if ($listing?->$field !== null && $listing?->$field !== '') {
-            return ['rate' => (float) $listing->$field, 'source' => 'listing'];
+        $slot = match ($channel) { 'site' => 'website', 'offline' => 'offline', default => 'marketplace' };
+        return self::resolvedRate($listing, $slot, $business);
+    }
+
+    public static function membershipRate(ClassProgram $program, string $channel, ?Business $business = null): array
+    {
+        $slot = match ($channel) {
+            'marketplace' => 'marketplace',
+            'provider_site', 'dashboard', 'website' => 'website',
+            'offline' => 'offline',
+        };
+        return self::resolvedRate($program, $slot, $business);
+    }
+
+    public static function membershipRates(ClassProgram $program, ?Business $business = null): array
+    {
+        $business ??= MembershipListingPolicy::business($program);
+        $rates = $sources = [];
+        foreach (['marketplace', 'website', 'offline'] as $slot) {
+            $result = self::membershipRate($program, $slot, $business);
+            $rates[$slot] = $result['rate'];
+            $sources[$slot] = $result['source'];
         }
-        $field = $site ? 'website_commission_rate' : 'marketplace_commission_rate';
-        if ($listing?->venue?->$field !== null && $listing?->venue?->$field !== '') {
-            return ['rate' => (float) $listing->venue->$field, 'source' => 'venue'];
-        }
-        $business ??= self::businessFor($listing);
-        if ($business?->$field !== null && $business?->$field !== '') {
-            return ['rate' => (float) $business->$field, 'source' => 'business'];
-        }
-        $venue = $listing?->venue;
+        return ['fee_rates' => $rates, 'fee_sources' => $sources];
+    }
+
+    private static function resolvedRate(Listing|ClassProgram|null $item, string $slot, ?Business $business): array
+    {
+        $field = $slot.'_commission_rate';
+        $listingField = $slot === 'marketplace' && $item instanceof Listing ? 'commission_rate' : $field;
+        if ($item?->$listingField !== null) return ['rate' => (float) $item->$listingField, 'source' => 'listing'];
+        $venue = $item?->venue;
+        if ($venue?->$field !== null) return ['rate' => (float) $venue->$field, 'source' => 'venue'];
+        $business ??= $item instanceof ClassProgram ? MembershipListingPolicy::business($item) : self::businessFor($item);
+        if ($business?->$field !== null) return ['rate' => (float) $business->$field, 'source' => 'business'];
         $config = app(MarketSettings::class)->config(
-            app(BookingWalletService::class)->countryIdForVenue($venue),
-            $venue?->city_id ? \Nnjeim\World\Models\City::find($venue->city_id) : null
+            app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id,
+            $venue?->city_id ? $venue->city : null
         );
-        $key = $site ? 'site' : 'facility';
+        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', default => $item instanceof ClassProgram ? 'program' : 'facility' };
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 

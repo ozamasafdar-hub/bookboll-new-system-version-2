@@ -79,6 +79,19 @@ it('copies a listing into another venue of the same business', function () {
     expect(Listing::where('venue_id', $this->venueA->id)->count())->toBe(1);
 });
 
+it('copies a cash-approved listing for a provider with both cash grants scoped to the original', function () {
+    $this->listing->update(['payment_options'=>['deposit_enabled'=>true,'cash_on_arrival'=>true,'site_cash_enabled'=>true,
+        'deposit_amount'=>60,'site_deposit_amount'=>40], 'website_commission_rate'=>0]);
+    duplicateInto($this->owner,$this->listing,$this->venueB->id)->assertOk();
+    $copy = Listing::where('venue_id',$this->venueB->id)->sole();
+    expect($copy->payment_options['cash_on_arrival'])->toBeFalse()->and($copy->payment_options['site_cash_enabled'])->toBeFalse()
+        ->and($copy->website_commission_rate)->toBeNull()->and((float)$copy->payment_options['deposit_amount'])->toBe(0.0)
+        ->and((float)$copy->payment_options['site_deposit_amount'])->toBe(0.0);
+    $source = $this->listing->fresh();
+    expect($source->payment_options['cash_on_arrival'])->toBeTrue()->and($source->payment_options['site_cash_enabled'])->toBeTrue()
+        ->and((float)$source->website_commission_rate)->toBe(0.0)->and((float)$source->payment_options['site_deposit_amount'])->toBe(40.0);
+});
+
 it('copies into the same venue when that is what was asked', function () {
     duplicateInto($this->owner, $this->listing, $this->venueA->id)->assertOk();
 

@@ -1,172 +1,155 @@
 <script setup>
 import { computed } from 'vue'
-import { Store, Globe, Wallet, Check, ArrowRight, AlertCircle } from 'lucide-vue-next'
-import PaymentExample from './PaymentExample.vue'
-import { useToast } from '../lib/toast.js'
+import { Check, Globe, Store } from 'lucide-vue-next'
 
 const props = defineProps({
-  form: Object, payment: Object, example: Object, currency: String,
-  channel: String, role: String, onlineAllowed: Boolean, bookbollOwned: Boolean,
-  payoutStatus: String,
-  showErrors: Boolean, canManageFees: Boolean,
+  form: Object,
+  payment: Object,
+  example: Object,
+  currency: String,
+  bookbollOwned: Boolean,
+  canManageFees: Boolean,
 })
-const emit = defineEmits(['channel', 'placement', 'method', 'commission', 'website-commission', 'fixed-deposit', 'site-fixed-deposit', 'connect', 'retry', 'choose-venue'])
-const isSite = computed(() => props.channel === 'site')
-const fixedDeposit = computed(() => isSite.value ? props.example.siteFixedDeposit : props.example.fixedDeposit)
-const visible = computed(() => isSite.value ? props.form.show_on_provider_site : props.form.show_on_marketplace)
-const noMethod = computed(() => isSite.value
-  ? !props.payment.site_deposit_enabled && !props.payment.site_online_enabled
-  : !props.payment.deposit_enabled && !props.payment.online_payment_enabled && !props.payment.cash_on_arrival)
-const statusUncertain = computed(() => false)
-const money = (label, detail, amount) => ({ label, detail, amount })
-const depositRows = computed(() => isSite.value ? [
-  money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.siteDep),
-  money('Customer pays on arrival', 'You collect and keep this amount', props.example.siteRest),
-] : [
-  money('Customer pays online', 'Bookboll keeps this as its platform fee', props.example.marketplaceDeposit),
-  money('Customer pays on arrival', props.bookbollOwned ? 'Collected by Bookboll' : 'You collect and keep this amount', props.example.marketplaceArrival),
+const emit = defineEmits(['placement', 'method', 'commission', 'website-commission', 'offline-commission', 'fixed-deposit', 'site-fixed-deposit'])
+const channels = computed(() => [
+  {
+    id: 'marketplace', label: 'Bookboll marketplace', icon: Store,
+    visible: props.form.show_on_marketplace, cashKey: 'cash_on_arrival',
+    rate: props.example.feePct, source: props.example.marketplaceSource,
+    percentage: props.form.commission_rate, percentageEvent: 'commission',
+    fixed: props.payment.deposit_amount, fixedEvent: 'fixed-deposit',
+    deposit: props.example.marketplaceDeposit, arrival: props.example.marketplaceArrival,
+    fee: props.example.fee, share: props.example.share,
+  },
+  {
+    id: 'site', label: 'Your website', icon: Globe,
+    visible: props.form.show_on_provider_site, cashKey: 'site_cash_enabled',
+    rate: props.example.sitePct, source: props.example.websiteSource,
+    percentage: props.form.website_commission_rate, percentageEvent: 'website-commission',
+    fixed: props.payment.site_deposit_amount, fixedEvent: 'site-fixed-deposit',
+    deposit: props.example.siteDep, arrival: props.example.siteRest,
+    fee: props.example.siteFee, share: props.example.siteShare,
+  },
 ])
-const onlineRows = computed(() => isSite.value ? [
-  money(props.bookbollOwned ? 'Own venue revenue' : 'Your share', props.bookbollOwned ? 'After the internal website fee' : 'To your online wallet · held for 14 days', props.example.siteShare),
-  money('Bookboll platform fee', 'Deducted from the online payment', props.example.siteFee),
-] : props.bookbollOwned ? [money('Own venue revenue', 'After the internal platform fee', props.example.share), money('Bookboll platform fee', 'Included in the booking price', props.example.fee)] : [
-  money('Your share', 'To your online wallet · held for 14 days', props.example.share),
-  money('Bookboll platform fee', 'Deducted from the online payment', props.example.fee),
-])
-const depositKey = computed(() => 'deposit_enabled')
-const onlineKey = computed(() => isSite.value ? 'site_online_enabled' : 'online_payment_enabled')
-const cashKey = computed(() => isSite.value ? 'site_cash_enabled' : 'cash_on_arrival')
-const depositOn = computed(() => props.payment[depositKey.value])
-const onlineOn = computed(() => true)
-const cashOn = computed(() => props.payment[cashKey.value])
-const canChooseCash = computed(() => props.canManageFees)
-const methodError = computed(() => props.showErrors && noMethod.value)
-
-// A disabled checkbox fires no click, so the reason it is disabled never reaches
-// the user. The card itself listens and says it out loud.
-const toast = useToast()
-const onlineBlockedReason = computed(() => props.role === 'provider'
-  ? 'Full payment online needs an active payout method. Use “Connect payouts” in this card to set one up.'
-  : 'This provider has no active payout method yet, so full payment online cannot be enabled.')
-const cashBlockedReason = 'Bookboll controls full payment on arrival for this listing. Contact Bookboll to change it.'
-function methodClick(kind, e) {
-  if (e.target.closest('button')) return   // the Connect payouts action
-  const reason = kind === 'online'
-    ? (props.onlineAllowed ? '' : onlineBlockedReason.value)
-    : (canChooseCash.value ? '' : cashBlockedReason)
-  if (!reason) return
-  e.preventDefault()
-  toast.info(reason)
+const grantedCash = computed(() => channels.value.filter(channel => props.payment[channel.cashKey]))
+function amount(value) {
+  const number = Number(value).toLocaleString(undefined, { maximumFractionDigits: 3 })
+  return props.currency ? props.currency + ' ' + number : number
 }
 </script>
 
 <template>
   <div class="listing-payments">
-    <div class="lp-channels" role="group" aria-label="Booking channel">
-      <button type="button" :aria-pressed="!isSite" :class="{ active: !isSite }" @click="emit('channel', 'marketplace')">
-        <Store :size="19" /><span><strong>Bookboll marketplace</strong><small>{{ form.show_on_marketplace ? 'Shown on Bookboll' : 'Not shown on Bookboll' }}</small></span>
-      </button>
-      <button type="button" :aria-pressed="isSite" :class="{ active: isSite }" @click="emit('channel', 'site')">
-        <Globe :size="19" /><span><strong>Your own website</strong><small>{{ !form.show_on_provider_site ? 'Not shown on your site' : 'Shown on your site' }}</small></span>
-      </button>
-    </div>
+    <section class="lp-section" aria-labelledby="lp-visibility">
+      <h3 id="lp-visibility">Where can customers book?</h3>
+      <div class="lp-channels">
+        <label v-for="channel in channels" :key="channel.id" class="lp-placement">
+          <component :is="channel.icon" :size="18" aria-hidden="true" />
+          <span>{{ channel.label }}</span>
+          <input type="checkbox" :checked="channel.visible" @change="emit('placement', channel.id, $event.target.checked)" />
+        </label>
+      </div>
+    </section>
 
-    <section class="lp-panel" :aria-label="isSite ? 'Your website payment settings' : 'Marketplace payment settings'">
-      <label class="lp-placement"><span><strong>{{ isSite ? 'Show on your website' : 'Show on Bookboll marketplace' }}</strong><small>{{ isSite ? 'Bookings made through your own business website.' : 'Reach customers browsing Bookboll. New listings need approval.' }}</small></span>
-        <input type="checkbox" :checked="visible" @change="emit('placement', channel, $event.target.checked)" />
-      </label>
-      <p v-if="!visible" class="lp-muted">This channel is off. Turn it on to offer this listing here.</p>
-      <template v-else>
-        <div v-if="statusUncertain" class="lp-status lp-error" role="status"><AlertCircle :size="18" /><span>{{ payoutStatus === 'idle' ? 'Choose a venue to load the available payment methods.' : payoutStatus === 'loading' ? 'Checking your payout connection…' : 'We couldn’t check your payouts. Retry before choosing or saving payment options.' }}</span><button v-if="payoutStatus === 'idle'" type="button" @click="emit('choose-venue')">Choose venue</button><button v-else-if="payoutStatus === 'error'" type="button" @click="emit('retry')">Retry</button></div>
-        <p class="lp-fee-rule" v-if="!isSite"><strong>Marketplace percentage fee: {{ example.feePct }}%.</strong> {{ example.marketplaceSource }} rate. <template v-if="example.fixedDeposit">Deposit bookings use the fixed {{ currency }} {{ example.fixedDeposit }} override per booked slot. Full online payments use {{ example.feePct }}%.</template><template v-else>Applies to deposit and full online bookings. The fee is included in the booking price.</template></p>
-        <aside v-else-if="isSite && !statusUncertain" class="lp-commission" aria-label="Your website commission">
-          <div><strong>Your website percentage fee: {{ example.sitePct }}%</strong><p>{{ example.websiteSource }} rate, shared by Free and Premium. <template v-if="example.siteFixedDeposit">Deposit bookings use the fixed {{ currency }} {{ example.siteFixedDeposit }} override per booked slot. Full online payments use {{ example.sitePct }}%.</template><template v-else>Applies to deposit and full online payments.</template></p></div>
-        </aside>
-
-        <details v-if="canManageFees" class="lp-admin"><summary>{{ isSite ? 'Website fee override' : 'Marketplace fee overrides' }}</summary>
-          <label>Percentage fee<input type="number" min="0" max="100" step="0.01" :value="isSite ? form.website_commission_rate : form.commission_rate" placeholder="Leave blank to inherit" @input="emit(isSite ? 'website-commission' : 'commission', $event.target.value)" /></label>
-          <p class="lp-muted">Leave blank to inherit the venue rate, then business, city, country or global default. Enter 0 for no fee.</p>
-          <label>Fixed deposit per booked slot ({{ currency }})<input type="number" min="0" max="99999999.99" step="0.01" :value="isSite ? payment.site_deposit_amount : payment.deposit_amount" @input="emit(isSite ? 'site-fixed-deposit' : 'fixed-deposit', $event.target.value)" /></label><p class="lp-muted">0 uses the percentage above. This fixed amount applies only to {{ isSite ? 'your website' : 'marketplace' }} deposit bookings and cannot exceed the slot price. Full online payments keep the percentage fee.</p>
-        </details>
-        <details v-if="canManageFees" class="lp-admin"><summary>Staff-created offline booking fee</summary><label>Percentage override<input v-model.number="form.offline_commission_rate" type="number" min="0" max="100" step="0.01" placeholder="Inherit"/></label><p class="lp-muted">Default 3%. Leave blank to inherit venue or business terms. Enter 0 for an exemption. Charged once, even if later cancelled.</p></details><fieldset class="lp-methods" :disabled="statusUncertain">
-          <legend>How can customers pay?</legend>
-          <p class="lp-muted">These payment methods apply to both marketplace and own-website bookings.</p>
-          <article class="lp-method" :class="{ selected: depositOn, invalid: methodError }">
-            <label class="lp-method-choice"><input type="checkbox" :checked="depositOn" :class="{ 'input-invalid': methodError }" @change="emit('method', depositKey, $event.target.checked)" /><span><strong>Deposit + on arrival <span class="lp-tag">Recommended — customers love this</span></strong><small>Bookboll keeps the online deposit fee. You collect the remaining balance on arrival.</small></span></label>
-            <div v-if="depositOn" class="lp-method-details">
-              <p v-if="fixedDeposit" class="lp-explanation">The fixed deposit is {{ currency }} {{ fixedDeposit }} per booked slot, capped at the booking price. Bookboll keeps this deposit; collect the balance shown below on arrival. No payout connection is needed for this method.</p>
-              <p v-else-if="isSite" class="lp-explanation">The online deposit covers the {{ example.sitePct }}% Bookboll commission and is included in the booking price. The resolved rate includes any business, venue or listing override. No payout connection is needed for this method.</p>
-              <p v-else class="lp-explanation">The {{ example.feePct }}% deposit is included in the booking price. It is Bookboll’s fee, not money owed to your business. Collect only the remaining {{ +(100 - example.feePct).toFixed(2) }}% when the customer arrives.</p>
-              <PaymentExample :currency="currency" :total="example.total" :rows="depositRows" />
-            </div>
-          </article>
-
-          <article class="lp-method selected"><div class="lp-method-choice"><Check :size="18"/><span><strong>Full payment online</strong><small>{{bookbollOwned?'Always available. Bookboll collects the payment; the report separates venue revenue and platform fees.':'Always available. Your share, less the Bookboll fee and actual Stripe processing costs, goes to your wallet. Funds are held for 14 days from payment, with monthly bank payout requests.'}}</small></span><span class="lp-tag">Always on</span></div><div class="lp-method-details"><PaymentExample :currency="currency" :total="example.total" :rows="onlineRows" /><p class="lp-note">Actual Stripe processing costs are confirmed after payment. For external businesses, these reduce the provider share shown above and remain if Stripe does not return them after a refund. Bookboll covers processing costs for deposit + on-arrival payments.</p></div></article>
-
-          <article v-if="canChooseCash" class="lp-method" :class="{ selected: cashOn, invalid: methodError, blocked: !canChooseCash }" @click="methodClick('cash', $event)">
-            <label class="lp-method-choice" :title="canChooseCash ? null : cashBlockedReason"><input type="checkbox" :checked="cashOn" :disabled="!canChooseCash" @change="emit('method', cashKey, $event.target.checked)" /><span><strong>Full payment on arrival</strong><small>{{ canChooseCash ? 'Fee-exempt customer checkout on this channel only. Staff-created bookings still carry their offline fee.' : 'Enabled by Bookboll for this listing.' }}</small></span></label>
-            <div v-if="cashOn" class="lp-method-details"><p class="lp-explanation">No money is collected if the customer does not show up.</p><PaymentExample :currency="currency" :total="example.total" :rows="[money('You collect on arrival', 'The full booking price', example.total)]" /></div>
-          </article>
-          <p v-if="methodError" class="lp-error-text" role="alert">Enable at least one payment method for this channel.</p>
+    <section class="lp-section" aria-labelledby="lp-methods">
+      <h3 id="lp-methods">How can customers pay?</h3>
+      <p class="lp-help">Full online payment and your deposit setting apply wherever customers can book this listing.</p>
+      <div class="lp-method">
+        <div class="lp-method-title"><Check :size="18" aria-hidden="true" /><strong>Full payment online</strong><span class="lp-tag lp-always">Always on</span></div>
+        <p>{{ bookbollOwned ? 'Bookboll collects the full booking price. Reports show venue revenue and the platform fee separately.' : 'The customer pays in full at checkout. Your share goes to your online wallet after Bookboll’s fee and the actual Stripe processing fee.' }}</p>
+        <span class="lp-tag lp-cost">Stripe online payment gateway fees + platform fee</span>
+      </div>
+      <div class="lp-method">
+        <label class="lp-method-title">
+          <input type="checkbox" :checked="payment.deposit_enabled" @change="emit('method', 'deposit_enabled', $event.target.checked)" />
+          <strong>Deposit + on arrival</strong><span class="lp-tag lp-recommended">Recommended — customers love this</span>
+        </label>
+        <p>Bookboll keeps the online deposit as its fee and covers Stripe’s processing cost. The venue collects the balance on arrival.</p>
+        <span class="lp-tag lp-cost">Platform fees only</span>
+      </div>
+      <div v-if="canManageFees || grantedCash.length" class="lp-method">
+        <strong>Full payment on arrival</strong>
+        <p>The customer pays the venue directly. These customer bookings are fee-exempt.</p>
+        <fieldset v-if="canManageFees" class="lp-cash"><legend>Allow full payment on arrival on</legend>
+          <label v-for="channel in channels" :key="channel.id">
+            <input type="checkbox" :checked="payment[channel.cashKey]" @change="emit('method', channel.cashKey, $event.target.checked)" />
+            {{ channel.label }}
+          </label>
         </fieldset>
-        <p class="lp-footnote">{{ example.isReal ? 'Examples use your base booking price.' : 'Examples use a sample booking price of ' + currency + ' 100.' }} The split uses the actual booking total at checkout.</p>
-      </template>
+        <div v-else class="lp-grants"><span>Enabled by Bookboll</span><span v-for="channel in grantedCash" :key="channel.id" class="lp-tag lp-always">{{ channel.label }}</span></div>
+      </div>
+    </section>
+
+    <section class="lp-section" aria-labelledby="lp-fees">
+      <h3 id="lp-fees">Booking fees by channel</h3>
+      <p class="lp-help">Examples use {{ example.isReal ? 'your base price of' : 'a sample price of' }} {{ amount(example.total) }} for one slot.</p>
+      <div class="lp-examples">
+        <article v-for="channel in channels" :key="channel.id" class="lp-example">
+          <h4><component :is="channel.icon" :size="16" aria-hidden="true" />{{ channel.label }}</h4>
+          <p class="lp-rate"><strong>{{ channel.rate }}% platform fee</strong><span v-if="channel.source">{{ channel.source }} rate</span></p>
+          <strong class="lp-subhead">Full payment online</strong>
+          <dl><div><dt>Bookboll fee</dt><dd>{{ amount(channel.fee) }}</dd></div><div><dt>{{ bookbollOwned ? 'Venue share' : 'Your share' }} before Stripe fees</dt><dd>{{ amount(channel.share) }}</dd></div></dl>
+          <template v-if="payment.deposit_enabled">
+            <strong class="lp-subhead">Deposit + on arrival</strong>
+            <small v-if="Number(channel.fixed) > 0">Fixed deposit of {{ amount(channel.fixed) }} per slot, capped at the slot price.</small>
+            <dl><div><dt>Online deposit to Bookboll</dt><dd>{{ amount(channel.deposit) }}</dd></div><div><dt>Collected by the venue</dt><dd>{{ amount(channel.arrival) }}</dd></div></dl>
+          </template>
+          <details v-if="canManageFees" class="lp-overrides">
+            <summary>{{ channel.id === 'site' ? 'Website fee overrides' : 'Marketplace fee overrides' }}</summary>
+            <label>Percentage fee (%)<input type="number" min="0" max="100" step="0.01" :value="channel.percentage" placeholder="Inherit rate" @input="emit(channel.percentageEvent, $event.target.value)" /></label>
+            <small>Leave blank to inherit the rate. Enter 0 for no fee.</small>
+            <label>Fixed deposit per booked slot<span v-if="currency"> ({{ currency }})</span><input type="number" min="0" max="99999999.99" step="0.01" :value="channel.fixed" @input="emit(channel.fixedEvent, $event.target.value)" /></label>
+            <small>Enter 0 to use the percentage for deposits.</small>
+          </details>
+        </article>
+      </div>
+      <div v-if="!bookbollOwned" class="lp-offline">
+        <strong>Staff-created offline bookings · {{ example.offlinePct }}%</strong>
+        <p v-if="Number(example.offlinePct) > 0">Your online wallet is charged once when your team creates the booking. The fee stays on the wallet if the booking is cancelled.</p>
+        <p v-else>Staff-created offline bookings for this listing are exempt from the booking fee.</p>
+        <details v-if="canManageFees" class="lp-overrides"><summary>Offline booking fee override</summary>
+          <label>Percentage fee (%)<input type="number" min="0" max="100" step="0.01" :value="form.offline_commission_rate" placeholder="Inherit rate" @input="emit('offline-commission', $event.target.value)" /></label>
+          <small>The global default is 4%. Leave blank to inherit the rate or enter 0 for an exemption.</small>
+        </details>
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
-.listing-payments { min-width: 0; }
-.lp-muted { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin: 6px 0 14px; }
-.lp-channels { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 20px 0 16px; }
-.lp-channels button { display: flex; gap: 10px; align-items: center; text-align: left; border: 1px solid var(--border); border-radius: 10px; padding: 14px; color: var(--text-secondary); background: var(--surface); }
-.lp-channels button.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-ink); box-shadow: inset 0 -2px var(--primary); }
-.lp-channels svg { flex-shrink: 0; }
-.lp-channels strong { font-size: 13px; display: block; line-height: 1.5; }
-.lp-channels small { display: block; font-size: 11.5px; margin-top: 3px; line-height: 1.4; color: var(--text-muted); }
-.lp-panel { border: 1px solid var(--border); border-radius: 12px; padding: 22px; background: var(--surface); }
-.lp-placement { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); cursor: pointer; }
-.lp-placement strong { font-size: 15px; display: block; }
-.lp-placement small { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.6; margin-top: 5px; }
-.listing-payments input[type=checkbox] { accent-color: var(--primary); width: 18px; height: 18px; flex: 0 0 18px; margin: 3px 0; cursor: pointer; }
-.lp-status { display: flex; align-items: flex-start; gap: 10px; padding: 16px 0 4px; font-size: 13px; line-height: 1.5; }
-.lp-status > svg { flex-shrink: 0; color: var(--text-muted); margin-top: 2px; }
-.lp-status > span { flex: 1; }
-.lp-status strong { display: block; font-size: 13px; font-weight: 600; }
-.lp-status small { display: block; font-size: 12px; color: var(--text-muted); margin-top: 3px; max-width: 54ch; }
-.lp-status button { color: var(--primary-ink); background: var(--primary-soft); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; font-size: 12px; padding: 10px 12px; border-radius: 8px; min-height: 42px; }
-.lp-fee-rule { color: var(--text-secondary); background: var(--bg); font-size: 13px; line-height: 1.7; padding: 14px; border-radius: 8px; margin: 14px 0 22px; }
-.lp-fee-rule strong { color: var(--text); }
-.lp-commission { margin: 18px 0 24px; padding: 18px; border: 1px solid var(--warning-border); border-inline-start: 4px solid var(--warning-ink); background: var(--warning-bg); border-radius: 10px; }
-.lp-commission strong { color: var(--warning-ink); font-size: 16px; }
-.lp-commission p { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.7; max-width: 70ch; }
-.lp-commission-upgrade { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--warning-border); font-size: 13px; color: var(--text); }
-.lp-commission-upgrade button { display: inline-flex; align-items: center; gap: 8px; background: var(--text); color: var(--surface); border-radius: 8px; padding: 11px 14px; font-weight: 650; min-height: 44px; }
-.lp-methods { border: 0; min-width: 0; padding: 0; margin: 22px 0 0; }
-.lp-methods legend { font-size: 16px; font-weight: 650; margin-bottom: 4px; }
-.lp-method { border: 1px solid var(--border); border-radius: 10px; margin-top: 10px; overflow: hidden; }
-.lp-method.selected { border-color: var(--primary-border); }
-.lp-method-choice { display: flex; align-items: flex-start; gap: 12px; padding: 16px; cursor: pointer; }
-.lp-method-choice > span:not(.lp-tag) { flex: 1; min-width: 0; }
-.lp-method-choice strong { display: block; font-size: 14px; color: var(--text); line-height: 1.5; }
-.lp-method-choice small { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.6; margin-top: 4px; max-width: 65ch; }
-.lp-method.selected .lp-method-choice { background: var(--primary-soft); }
-.lp-method-details { padding: 0 16px 16px; }
-.lp-method-payout { padding: 13px 16px; border-top: 1px solid var(--border); align-items: center; gap: 12px; }
-.lp-method.selected .lp-method-payout { border-top-color: var(--primary-border); }
-.lp-explanation { color: var(--text-secondary); font-size: 13px; line-height: 1.7; margin: 14px 0 0; max-width: 70ch; }
-.lp-tag { font-size: 11px; color: var(--text-muted); background: var(--bg); padding: 4px 7px; border-radius: 5px; white-space: nowrap; }
-.lp-method.blocked .lp-method-choice { cursor: help; }
-.lp-footnote { font-size: 11.5px; color: var(--text-muted); line-height: 1.6; margin-top: 16px; }
-.lp-admin { padding: 12px 0; font-size: 13px; }.lp-admin summary { cursor: pointer; }.lp-admin label { display: block; margin-top: 10px; }.lp-admin input { max-width: 150px; margin-left: 10px; }
-.lp-error-text, .lp-error { color: var(--danger-ink); font-size: 12px; line-height: 1.6; margin-top: 10px; }.invalid { border-color: var(--danger-border); }
-.listing-payments :is(button,input):focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
-.listing-payments input:disabled { cursor: not-allowed; opacity: .55; }
-@media(max-width:760px) {
-  .lp-panel { padding: 16px; }.lp-channels { gap: 8px; }.lp-channels button { align-items: flex-start; padding: 12px 10px; gap: 6px; }.lp-channels svg { display: none; }
-  .lp-status { flex-wrap: wrap; }.lp-status button { margin-left: 28px; }.lp-status > span { flex-basis: calc(100% - 30px); }
-  .lp-method-choice { padding: 14px 12px; gap: 9px; flex-wrap: wrap; }.lp-method-details { padding: 0 12px 14px; }.lp-tag { margin-left: 27px; }
-  .lp-method-choice > span:not(.lp-tag) { flex-basis: calc(100% - 27px); }
-  .lp-placement { align-items: flex-start; }
-}
+.listing-payments { min-width: 0; color: var(--text); }
+.lp-section { margin: 0 0 22px; }
+.lp-section h3 { margin: 0 0 9px; font-size: 16px; }
+.lp-channels,.lp-examples { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.lp-placement,.lp-method,.lp-example,.lp-offline { border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 14px; }
+.lp-placement,.lp-method-title,.lp-cash label,.lp-grants,.lp-example h4 { display: flex; align-items: center; gap: 8px; }
+.lp-placement { cursor: pointer; font-weight: 600; font-size: 13px; }
+.lp-placement input { margin-inline-start: auto; }
+input[type=checkbox] { width: 17px; height: 17px; flex: 0 0 17px; accent-color: var(--primary); cursor: pointer; }
+.lp-method { margin-top: 8px; }
+.lp-method-title,.lp-grants { flex-wrap: wrap; }
+label.lp-method-title,.lp-cash label,summary { cursor: pointer; }
+.lp-method p,.lp-offline p,.lp-help,small { margin: 5px 0 8px; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
+.lp-tag { display: inline-block; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 650; line-height: 1.5; }
+.lp-always { color: #123e85; background: #e3efff; }
+.lp-recommended { color: #14543e; background: #d8f4e5; }
+.lp-cost { color: var(--text-secondary); background: var(--bg); border: 1px solid var(--border); }
+.lp-cash { display: flex; gap: 10px 18px; flex-wrap: wrap; margin: 0; border: 0; padding: 0; min-width: 0; font-size: 13px; }
+.lp-cash legend,.lp-grants { font-size: 12px; color: var(--text-secondary); margin: 3px 0; }
+.lp-example { min-width: 0; }
+.lp-example h4 { margin: 0 0 8px; font-size: 14px; }
+.lp-rate { margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px; }
+.lp-rate span { font-size: 11px; color: var(--text-muted); }
+.lp-subhead { display: block; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 8px; font-size: 12px; }
+dl { margin: 3px 0 0; font-size: 12px; }
+dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+dt { color: var(--text-secondary); }
+dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 650; }
+.lp-overrides { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; font-size: 12px; }
+.lp-overrides summary { color: var(--primary-ink); font-weight: 650; }
+.lp-overrides label { display: block; margin: 12px 0 4px; }
+.lp-overrides input { display: block; width: 100%; margin-top: 4px; max-width: 200px; }
+.lp-offline { margin-top: 10px; }
+:where(input,summary):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+@media (max-width:720px) { .lp-examples,.lp-channels { grid-template-columns: 1fr; } }
 </style>

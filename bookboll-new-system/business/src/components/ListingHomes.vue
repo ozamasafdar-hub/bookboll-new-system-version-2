@@ -2,12 +2,13 @@
 import { ArrowDown, ArrowRight, Globe, UsersRound } from 'lucide-vue-next'
 import { authUser } from '../lib/auth.js'
 import { adminDashboardUrl } from '../lib/crossApp.js'
+import { formatFee } from '../lib/publicFeeTypes.js'
 import BrandMark from './BrandMark.vue'
 import SharedCalendarPreview from './SharedCalendarPreview.vue'
 
 const props = defineProps({ rates: Object, loading: Boolean, error: String })
 const emit = defineEmits(['retry'])
-const fee = key => props.rates?.[key] == null ? '—' : `${Number(props.rates[key])}%`
+const fee = key => formatFee(props.rates?.[key])
 const homes = [
   { key: 'marketplace', rate: 'facility', audience: 'Bookboll’s customers', journey: 'Discover you on Bookboll', title: 'Bookboll marketplace', address: 'bookboll.com', description: 'Reach Bookboll’s customer base.', note: 'On Free and Premium' },
   { key: 'website', rate: 'site', audience: 'Your customers', journey: 'Use the link you share', title: 'Your standalone website', address: 'yourclub.bookboll.com', description: 'Your brand. Powered by Bookboll.', note: 'No upgrade needed' },
@@ -73,7 +74,7 @@ const homes = [
       </div>
       <SharedCalendarPreview />
       <div class="homes-footer">
-        <p>Global default fees · country and city rates may differ.<br>Full online payments: actual Stripe processing costs are additional. Bookboll covers processing on deposit + on-arrival bookings. Marketplace approval and agreed fee overrides may apply. <router-link to="/booking-fees">Check your local rates</router-link></p>
+        <p>These are global booking rates. Full online payments also carry the actual Stripe fee. Bookboll covers Stripe’s fee on booking deposits. Your venue or listing may have a different rate. <router-link to="/booking-fees">See booking and membership fees</router-link></p>
         <a v-if="authUser" :href="adminDashboardUrl()" class="homes-cta">Open your dashboard <ArrowRight :size="16"/></a>
         <router-link v-else to="/signup" class="homes-cta">Create your free business account <ArrowRight :size="16"/></router-link>
       </div>

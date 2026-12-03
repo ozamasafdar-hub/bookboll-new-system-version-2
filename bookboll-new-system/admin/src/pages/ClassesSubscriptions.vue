@@ -10,7 +10,7 @@ import { CAP } from '../lib/permissions.js'
 import MembershipListingEditor from '../components/MembershipListingEditor.vue'
 import { planIntervals } from '../lib/membershipPlanEditor.js'
 const props = defineProps({ embedded: Boolean }), emit = defineEmits(['saved'])
-const { can } = useCurrentUser(), manage = computed(() => can(CAP.MANAGE_LISTINGS))
+const { can, isSuperAdmin } = useCurrentUser(), manage = computed(() => can(CAP.MANAGE_LISTINGS))
 const countries = ref([]), cities = ref([])
 const rows = ref([]), venues = ref([]), loading = ref(true), error = ref(''), message = ref('')
 const route = useRoute()
@@ -26,7 +26,7 @@ async function load() {
 onMounted(async () => { await load(); if (route.query.new === '1' && manage.value) openNewProgram() })
 function openEditProgram(program) {form.value=program; editor.value=true; error.value=''}
 function openNewProgram(locationId) {openEditProgram({location_id:locationId || ''})}
-function openDuplicateProgram(p) {openEditProgram({...p,id:null,uuid:null,name:p.name+' (copy)',is_draft:true,show_on_provider_site:true,listing_subscription:null,listing_invoices:[]})}
+function openDuplicateProgram(p) {openEditProgram({...p,id:null,uuid:null,marketplace_commission_rate:null,website_commission_rate:null,offline_commission_rate:null,name:p.name+' (copy)',is_draft:true,show_on_provider_site:true,listing_subscription:null,listing_invoices:[]})}
 defineExpose({openNewProgram,openEditProgram,openDuplicateProgram})
 async function saved(draft) {
   editor.value=false
@@ -38,7 +38,7 @@ async function saved(draft) {
 <template>
   <div v-if="!embedded" class="page ml-page">
     <header class="ml-header"><div><h1>Membership listings</h1><p>Sell memberships online and manage your members and collections.</p></div><button v-if="manage" class="btn btn-primary" @click="openNewProgram()"><Plus :size="16"/> Add membership listing</button></header>
-    <p class="ml-notice">Online payments carry a 10% Bookboll fee plus gateway fees. Recorded offline payments carry a 4% fee. <router-link to="/subscriptions">Open member register</router-link></p>
+    <p class="ml-notice">Open a listing to see its online and offline rates. Use the member register to record a collection or share a payment link. <router-link to="/subscriptions">Open member register</router-link></p>
     <div class="ml-toolbar"><input v-model="query" type="search" aria-label="Search membership listings" placeholder="Search listing, venue or business…"/><select v-model="placement" aria-label="Listing placement"><option value="all">All placements</option><option value="marketplace">Live on marketplace</option><option value="website">Live on own website</option><option value="hidden">Not visible</option></select><button class="btn btn-secondary" :disabled="loading" @click="load"><RefreshCw :size="15"/> Refresh</button></div>
     <p v-if="message" class="ml-notice" role="status">{{ message }}</p><p v-if="error && !editor" class="ml-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="ml-empty">Loading membership listings…</p>
@@ -53,7 +53,7 @@ async function saved(draft) {
     </template>
 
   </div>
-  <MembershipListingEditor v-if="editor" :program="form" :venues="venues" :cities="cities" :countries="countries" @saved="saved" @close="editor=false"/>
+  <MembershipListingEditor v-if="editor" :program="form" :can-manage-fees="isSuperAdmin" :venues="venues" :cities="cities" :countries="countries" @saved="saved" @close="editor=false"/>
 </template>
 <style scoped>
 .ml-page{max-width:1500px}.ml-header,.ml-toolbar,.ml-actions{display:flex;align-items:center;gap:12px}

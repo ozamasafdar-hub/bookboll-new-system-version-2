@@ -5148,8 +5148,8 @@ class BookingService
             ], 201);
         } catch (Exception $e) {
             DB::rollBack();
+            if ($e instanceof \Illuminate\Validation\ValidationException || $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) throw $e;
             Log::error('Dashboard booking create failed: ' . $e->getMessage(), ['Exception' => $e]);
-            if ($e instanceof \Illuminate\Validation\ValidationException) throw $e;
 
             return sendError('Failed to create booking: ' . $e->getMessage());
         }

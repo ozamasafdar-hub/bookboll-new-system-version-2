@@ -13,7 +13,7 @@ class BookingFeeController extends Controller
     private function rates(?int $countryId = null, ?City $city = null): array
     {
         $config = app(MarketSettings::class)->config($countryId, $city);
-        $keys = array_flip(['facility', 'site']);
+        $keys = array_flip(['facility', 'program', 'site', 'booking_offline']);
         return ['rates' => array_intersect_key($config['effective'], $keys),
             'sources' => array_intersect_key($config['sources'], $keys)];
     }
@@ -28,7 +28,7 @@ class BookingFeeController extends Controller
     public function countries()
     {
         $customCityIds = MarketSetting::where('scope', 'city')->get()->filter(fn ($row) =>
-            collect($row->values ?? [])->only(['facility', 'site'])->filter(fn ($v) => $v !== null)->isNotEmpty()
+            collect($row->values ?? [])->only(['facility', 'program', 'site', 'booking_offline'])->filter(fn ($v) => $v !== null)->isNotEmpty()
         )->pluck('scope_id');
         $customCounts = City::where('status', 1)->whereIn('id', $customCityIds)->selectRaw('country_id, COUNT(*) as total')->groupBy('country_id')->pluck('total', 'country_id');
         $countries = Country::where('status', 1)->orderBy('name')->get()->map(fn ($country) => [
@@ -47,7 +47,7 @@ class BookingFeeController extends Controller
         if ($search = trim($data['search'] ?? '')) $query->where('name', 'like', '%'.addcslashes($search, '%_\\').'%');
         if ($request->boolean('custom_only')) {
             $ids = MarketSetting::where('scope', 'city')->get()->filter(fn ($row) =>
-                collect($row->values ?? [])->only(['facility', 'site'])->filter(fn ($v) => $v !== null)->isNotEmpty()
+                collect($row->values ?? [])->only(['facility', 'program', 'site', 'booking_offline'])->filter(fn ($v) => $v !== null)->isNotEmpty()
             )->pluck('scope_id');
             $query->whereIn('id', $ids);
         }
@@ -63,8 +63,11 @@ class BookingFeeController extends Controller
         $listing = (new \App\Models\Listing())->setRelation('venue', $venue);
         $marketplace = \App\Support\CommissionPolicy::resolve($listing, 'marketplace');
         $website = \App\Support\CommissionPolicy::resolve($listing, 'site');
-        return ['rates' => ['facility' => $marketplace['rate'], 'site' => $website['rate']],
-            'sources' => ['facility' => $marketplace['source'], 'site' => $website['source']]];
+        $program = (new \App\Models\ClassProgram())->setRelation('venue', $venue);
+        $membership = \App\Support\CommissionPolicy::membershipRate($program, 'marketplace');
+        $offline = \App\Support\CommissionPolicy::resolve($listing, 'offline');
+        $fees = ['facility' => $marketplace, 'site' => $website, 'program' => $membership, 'booking_offline' => $offline];
+        return ['rates' => array_map(fn ($f) => $f['rate'], $fees), 'sources' => array_map(fn ($f) => $f['source'], $fees)];
     }
 
     public function provider(Request $request)
