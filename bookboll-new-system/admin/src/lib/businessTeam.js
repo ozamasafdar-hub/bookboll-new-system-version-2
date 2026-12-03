@@ -26,8 +26,8 @@ export function orderBusinessTeam(users = []) {
 
 export function ownerAccessWarning(member, members = [], currentUserId) {
   if (!member) return ''
-  if (String(member.id) === String(currentUserId)) return 'Ask another owner or superadmin to change your own access.'
   if (member.role === 'provider_admin' && member.status === 'active' && !members.some(u => String(u.id) !== String(member.id) && u.role === 'provider_admin' && u.status === 'active')) return 'Add or reactivate another owner before removing this owner’s access.'
+  if (String(member.id) === String(currentUserId)) return 'Ask another authorised administrator to change your own access.'
   return ''
 }
 

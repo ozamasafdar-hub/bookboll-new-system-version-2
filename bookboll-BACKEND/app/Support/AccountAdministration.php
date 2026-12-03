@@ -40,7 +40,23 @@ class AccountAdministration
     {
         abort_if($request->has('password'), 422, 'Use Account security to change a password.');
         if ($target->id === $request->user()->id) {
-            abort_if(($request->filled('role') && !$target->hasRole($request->role)) || ($request->filled('status') && $request->status !== User::ACTIVE), 422, 'You cannot remove your own access. Ask another superadmin.');
+            abort_if(($request->filled('role') && $request->role !== RoleGrantGuard::primaryTeamRole($target)) || ($request->filled('status') && $request->status !== User::ACTIVE), 422, 'Ask another authorised administrator to change your own access.');
+            foreach (['custom_permissions', 'assigned_country_ids', 'assigned_location_ids', 'venues', 'country_id'] as $field) {
+                if (!$request->has($field)) continue;
+                $before = match ($field) {
+                    'venues', 'assigned_location_ids' => AccessScope::pinnedVenueIds($target),
+                    default => $target->getAttribute($field),
+                };
+                // Forms may send empty lists in place of a null override.
+                $normalise = static fn ($values) => collect((array) $values)->map(fn ($v) => (string) $v)->unique()->sort()->values()->all();
+                if ($field === 'custom_permissions') {
+                    foreach (['grant', 'revoke'] as $key) {
+                        abort_if($normalise($before[$key] ?? []) !== $normalise($request->input("custom_permissions.$key", [])), 422, 'Ask another administrator to change your permissions.');
+                    }
+                } else {
+                    abort_if($normalise($before) !== $normalise($request->input($field)), 422, 'Ask another administrator to change your access scope.');
+                }
+            }
         }
         if ($target->hasRole('super_admin') && (($request->filled('role') && $request->role !== 'super_admin') || ($request->filled('status') && $request->status !== User::ACTIVE))) {
             abort_unless(User::role('super_admin')->where('status', User::ACTIVE)->where('id', '!=', $target->id)->exists(), 422, 'Keep at least one active superadmin.');

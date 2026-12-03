@@ -12,11 +12,12 @@ async function render(props) {
   app.component('RouterLink',{props:['to'],setup:(p,{slots})=>()=>h('a',{href:p.to},slots.default?.())})
   return renderToString(app)
 }
-test('both roles show all their totals and both expanded breakdowns on entry',async()=>{
+test('both roles see totals on entry and platform breakdowns start closed',async()=>{
   for(const [platform,count] of [[false,4],[true,6]]) {
     const html=await render({platform})
     assert.equal((html.match(/<article\b/g)||[]).length,count)
-    assert.equal((html.match(/<details\b[^>]* open\b/g)||[]).length,2)
+    assert.equal((html.match(/<details\b/g)||[]).length,2)
+    assert.equal((html.match(/<details\b[^>]* open\b/g)||[]).length,platform ? 0 : 2)
     assert.ok(html.indexOf('<article')<html.indexOf('<details'))
     assert.match(html,/Payment totals &amp; breakdowns/)
     assert.match(html,/href="#ledger-heading"/)

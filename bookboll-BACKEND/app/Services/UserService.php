@@ -855,6 +855,7 @@ class UserService
             })
             ->when($scope === 'platform' || $scope === null || $scope === '', function ($query) use ($platformRoles, $legacyStaff, $providerTeamRoles) {
                 // Platform team: platform roles, OR provider-team roles with no owner (orphans / HQ), OR legacy staff without owner.
+                $query->whereNull('owner_user_id')->whereDoesntHave('activeBusinessMembership')->whereDoesntHave('ownedBusiness');
                 $query->where(function ($outer) use ($platformRoles, $legacyStaff, $providerTeamRoles) {
                     $outer->whereHas('roles', fn ($q) => $q->whereIn('name', $platformRoles))
                         ->orWhere(function ($q) use ($legacyStaff) {
@@ -931,14 +932,7 @@ class UserService
     {
         $user->loadMissing(['ownedBusiness', 'venues', 'activeBusinessMembership.business']);
         $roles = $user->getRoleNames()->values()->all();
-        $role  = $roles[0] ?? null;
-
-        foreach (['super_admin', 'country_admin', 'platform_staff', 'admin', 'provider_admin', 'facility_admin', 'provider_supervisor', 'staff', 'provider_viewer', 'senior_employee', 'junior_employee', 'guard'] as $preferred) {
-            if (in_array($preferred, $roles, true)) {
-                $role = $preferred;
-                break;
-            }
-        }
+        $role = RoleGrantGuard::primaryTeamRole($user);
 
         /*
          * An assigned account belongs to its business through a membership, not
@@ -1306,7 +1300,7 @@ class UserService
         }
 
         // Never edit an account that outranks you, and never promote past yourself.
-        if (! RoleGrantGuard::mayTouch(auth()->user(), $user)) {
+        if (! RoleGrantGuard::mayAdministerAccount(auth()->user(), $user)) {
             return RoleGrantGuard::denied('edit that user');
         }
         if ($request->filled('role') && ! RoleGrantGuard::mayGrant(auth()->user(), (string) $request->input('role'))) {
@@ -1338,7 +1332,7 @@ class UserService
             'business_name'          => 'nullable|string|max:150',
         ]);
 
-        $formData += $this->validatedPermissionOverrides($request, $formData['role'] ?? ($user->hasRole('provider_admin') ? 'provider_admin' : $user->getRoleNames()->first() ?? 'staff'));
+        $formData += $this->validatedPermissionOverrides($request, $formData['role'] ?? RoleGrantGuard::primaryTeamRole($user) ?? 'staff');
         \App\Support\TeamDirectory::validateVenueGrant($request, $user);
 
         try {
@@ -1377,10 +1371,10 @@ class UserService
                 $user->update($updateData);
             }
 
-            if (isset($formData['role'])) {
+            if (isset($formData['role']) && $formData['role'] !== RoleGrantGuard::primaryTeamRole($user)) {
                 $roleName = $formData['role'];
-                $user->syncRoles([]);
-                $user->assignRole($roleName);
+                $roles = $user->hasRole('customer') ? ['customer', $roleName] : [$roleName];
+                $user->syncRoles($roles);
 
                 if (in_array($roleName, $providerTeamRoles, true)) {
                     // keep owner_user_id
@@ -1472,7 +1466,7 @@ class UserService
             return sendError('You cannot remove your own account access.', [], 422);
         }
         // A junior could delete an administrator here — rank now decides.
-        if (! RoleGrantGuard::mayTouch(auth()->user(), $user)) {
+        if (! RoleGrantGuard::mayAdministerAccount(auth()->user(), $user)) {
             return RoleGrantGuard::denied('delete that user');
         }
 
@@ -2477,10 +2471,13 @@ class UserService
 
             $isSuperAdminOrAdmin = in_array($roleName, ['super_admin', 'admin']);
 
-            $existingUser = $this->userModel->where('email', $registrationRequest->email)->first();
+            $existingUser = $this->userModel->where('email', $registrationRequest->email)->lockForUpdate()->first();
 
             if ($existingUser) {
-                $existingUser->syncRoles([]);
+                if ($existingUser->getRoleNames()->diff(['customer'])->isNotEmpty() || AccessScope::businessId($existingUser) || $existingUser->status !== User::ACTIVE) {
+                    DB::rollBack();
+                    return sendError('This account already has team access or is inactive. Review it in the account directory.', [], 409);
+                }
                 $existingUser->assignRole($roleName);
 
                 if (! empty($formData['venues'])) {

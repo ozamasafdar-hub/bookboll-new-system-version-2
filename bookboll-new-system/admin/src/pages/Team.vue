@@ -16,6 +16,7 @@ import AccountPicker from '../components/AccountPicker.vue'
 import { financeRequest } from '../lib/financeApi.js'
 import { newRequestKey } from '../lib/finance.js'
 import { businessTeam, businessFormErrors, orderBusinessTeam, ownerAccessWarning } from '../lib/businessTeam.js'
+import { useRoute } from 'vue-router'
 import { ref, onMounted, computed, watch } from 'vue'
 import { apiFetch } from '../lib/api.js'
 import { askConfirm } from '../lib/confirm.js'
@@ -55,10 +56,12 @@ function apiErr(res, fallback = 'Request failed.') {
 
 // Roles a super admin can assign (platform + provider) and a provider can assign
 // to their own team (everything below Owner).
-const ASSIGNABLE_ADMIN_ROLES = [...PLATFORM_ROLES, ...PROVIDER_ROLES]
 const ASSIGNABLE_TEAM_ROLES = PROVIDER_ROLES.filter(r => r !== 'provider_admin')
 
-const { loadUserContext, isSuperAdmin, isCountryAdmin, role: actorRole, currentUser, currentOwnerUserId, currentUsername, assignedCountryIds, assignedLocationIds } = useCurrentUser()
+const { loadUserContext, isCountryAdmin, role: actorRole, currentUser, currentOwnerUserId, currentUsername, assignedCountryIds, assignedLocationIds } = useCurrentUser()
+
+const isSuperAdmin = computed(() => actorRole.value === 'super_admin')
+const globalTeamAdmin = computed(() => isSuperAdmin.value || actorRole.value === 'admin')
 
 // Platform-side roles (Bookboll) all get the management view; provider roles get
 // the "My Team" view. Country Admin / Platform Staff are platform-side.
@@ -75,9 +78,12 @@ const providerVenueLimited = computed(() => !isPlatformSide.value && actorRole.v
 // Staff & providers → provider roles only.
 const assignableRoles = computed(() => {
   if (isSuperAdmin.value) return [...PLATFORM_ROLES, ...PROVIDER_ROLES]
-  if (isCountryAdmin.value) return ['platform_staff', ...ASSIGNABLE_TEAM_ROLES]
+  if (actorRole.value === 'admin') return [...PLATFORM_ROLES.filter(r => r !== 'super_admin'), ...ASSIGNABLE_TEAM_ROLES]
   if (actorRole.value === 'provider_admin') return [...PROVIDER_ROLES]
-  return [...ASSIGNABLE_TEAM_ROLES]   // platform_staff + provider admins → provider roles only
+  if (isPlatformSide.value) return [...ASSIGNABLE_TEAM_ROLES]
+  const tier = {senior_employee:'staff', junior_employee:'provider_viewer', guard:'provider_viewer'}[actorRole.value] || actorRole.value
+  const index = ASSIGNABLE_TEAM_ROLES.indexOf(tier)
+  return index < 0 ? [] : ASSIGNABLE_TEAM_ROLES.slice(index)
 })
 
 // ── Jurisdiction (which businesses a platform user may manage) ────────────────
@@ -98,7 +104,7 @@ function businessCountryIds(ownerId) {
 }
 // The current platform user's country jurisdiction (null = global/unrestricted).
 const jurisdictionCountryIds = computed(() => {
-  if (isSuperAdmin.value) return null
+  if (globalTeamAdmin.value) return null
   const ids = assignedCountryIds.value
   if (isCountryAdmin.value) {
     // Pre-migration fallback: a Country Admin with no assigned list uses their country_id.
@@ -111,7 +117,7 @@ const jurisdictionCountryIds = computed(() => {
 const jurisdictionLocationSet = computed(() => new Set(assignedLocationIds.value))
 // May the current platform user manage the business owned by `ownerId`?
 function businessInJurisdiction(ownerId) {
-  if (isSuperAdmin.value) return true
+  if (globalTeamAdmin.value) return true
   // Platform Staff pinned to specific venues → only businesses that own one of them.
   if (actorRole.value === 'platform_staff' && jurisdictionLocationSet.value.size) {
     return locations.value.some(l => l.owner_user_id === ownerId && jurisdictionLocationSet.value.has(Number(l.id)))
@@ -132,7 +138,8 @@ const businesses      = ref([])   // Laravel /admin/businesses
 const SCOPED_ROLES = ['facility_admin', 'provider_supervisor', 'staff', 'provider_viewer', 'platform_staff']
 const isScopedRole = (r) => SCOPED_ROLES.includes(r)
 const commissionRates = ref({})
-const teamView = ref('businesses')
+const route = useRoute()
+const teamView = computed(() => route?.path === '/team/platform' ? 'platform' : 'businesses')
 const businessReview = ref(false)
 const securityAccount = ref(null), planBusiness = ref(null), feeBusiness = ref(null)
 const directoryStatus = ref(''), directoryRole = ref(''), directoryLogin = ref('')
@@ -237,10 +244,12 @@ const inviteBusiness = ref(null)
 const supportBusiness = ref(null)
 const inviteRoles = computed(() => {
   const inBusiness = adminForm.value.owner_user_id || editing.value?.business_id || editing.value?.role === 'provider_admin'
-  return assignableRoles.value.filter(r => inBusiness ? PROVIDER_ROLES.includes(r) : PLATFORM_ROLES.includes(r) || (editing.value && r === editing.value.role))
+  const roles = [...assignableRoles.value]
+  if (editing.value && mayEditAccount(editing.value) && ['senior_employee','junior_employee','guard'].includes(editing.value.role)) roles.push(editing.value.role)
+  return roles.filter(r => inBusiness ? PROVIDER_ROLES.includes(r) || r === editing.value?.role : PLATFORM_ROLES.includes(r) || (editing.value && r === editing.value.role))
 })
 function openBusinessNew() { showBusinessSetup.value = true }
-function createdBusiness(b) { teamView.value = 'businesses'; search.value = b.username; load() }
+function createdBusiness(b) { search.value = b.username; load() }
 function assignNewBusiness(b) { assignmentBusiness.value = { ...b, business_id: b.id, id: b.owner_user_id } }
 async function reviewBusiness() {
   triedSave.value = true
@@ -328,7 +337,12 @@ function openAdminNew() {
   clearDirty()
   showModal.value = true
 }
+function mayEditAccount(u) {
+  if (u.business_id || u.owner_user_id) return u.role !== 'provider_admin' || isSuperAdmin.value
+  return globalTeamAdmin.value && (u.role !== 'super_admin' || isSuperAdmin.value)
+}
 function openAdminEdit(u) {
+  if (!mayEditAccount(u)) return
   businessReview.value = false
   editing.value = u
   formError.value = ''
@@ -368,14 +382,16 @@ async function persistAdminUser(payload) {
     ...(isScopedRole(payload.role)
       ? { assigned_location_ids: payload.assigned_location_ids || [] }
       : {}),
-    business_name: payload.business_name || payload.full_name || null,
+    ...(payload.business_name ? { business_name: payload.business_name } : {}),
     username: payload.username || null,
     business_types: payload.business_types || null,
   }
   if (payload.password) body.password = payload.password
 
+  const selfEdit = editing.value && String(editing.value.id) === String(currentUser.value?.id)
+  const changes = selfEdit ? { name: body.name, email: body.email, phone: body.phone } : body
   const res = editing.value
-    ? await apiFetch(`/admin/users/${editing.value.id}`, { method: 'PUT', body })
+    ? await apiFetch(`/admin/users/${editing.value.id}`, { method: 'PUT', body: changes })
     : await apiFetch('/admin/users', { method: 'POST', body })
 
   if (!res.success) return { message: apiErr(res, 'Could not save user.') }
@@ -385,7 +401,7 @@ async function persistAdminUser(payload) {
 async function saveAdmin() {
   formError.value = ''
   triedSave.value = true
-  if (!assignableRoles.value.includes(adminForm.value.role)) {
+  if (newBusiness.value ? !isSuperAdmin.value : !inviteRoles.value.includes(adminForm.value.role)) {
     formError.value = "You don't have permission to assign that role."
     return
   }
@@ -542,7 +558,7 @@ const editorOwnerId = computed(() =>
 //   • The <select> yields a STRING while the API sends a number, so a strict
 //     === between them never matched even for a real business.
 const editorLocations = computed(() => {
-  if (!isSuperAdmin.value) return locations.value
+  if (!globalTeamAdmin.value) return locations.value
 
   const owner = editorOwnerId.value
   const businessId = editing.value?.business_id
@@ -592,6 +608,7 @@ function openTeamNew() {
   formError.value = ''
   editing.value = null
   teamForm.value = defaultTeamForm()
+  if (!assignableRoles.value.includes(teamForm.value.role)) teamForm.value.role = assignableRoles.value[0] || ''
   if (providerVenueLimited.value) teamForm.value.assigned_location_ids = [...assignedLocationIds.value]
   triedSave.value = false
   clearDirty()
@@ -618,7 +635,8 @@ async function saveTeam() {
   if (!teamForm.value.full_name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teamForm.value.email?.trim() || '') || !teamForm.value.role) {
     formError.value = 'Enter a name and a valid email address, then choose a role.'; return
   }
-  if (providerVenueLimited.value && !teamForm.value.assigned_location_ids.length) {
+  const selfEdit = editing.value && String(editing.value.id) === String(currentUser.value?.id)
+  if (!selfEdit && providerVenueLimited.value && !teamForm.value.assigned_location_ids.length) {
     formError.value = 'Choose at least one venue within your access.'; return
   }
   saving.value = true
@@ -635,8 +653,9 @@ async function saveTeam() {
       ? { assigned_location_ids: teamForm.value.assigned_location_ids || [] }
       : {}),
   }
+  const changes = selfEdit ? { name: body.name, email: body.email, phone: body.phone } : body
   const res = editing.value
-    ? await apiFetch(`/business/team/${editing.value.id}`, { method: 'PUT', body })
+    ? await apiFetch(`/business/team/${editing.value.id}`, { method: 'PUT', body: changes })
     : await apiFetch('/business/team', { method: 'POST', body })
   saving.value = false
   if (!res.success) { formError.value = apiErr(res, 'Could not save team member. Your changes are still here.'); return }
@@ -664,11 +683,14 @@ async function removeTeam(u) {
 async function load() {
   loadingDirectory.value = true; loadError.value = ''
   try {
+  if (!currentUser.value) return
   if (isPlatformSide.value) {
+    const platformPage = teamView.value === 'platform'
+    const empty = { data: {} }
     const [platformRes, staffRes, bizRes, countriesRes] = await Promise.all([
-      allPages('/admin/users', 'users', { scope: 'platform' }),
-      allPages('/admin/users', 'users', { scope: 'provider_staff' }),
-      allPages('/admin/businesses', 'businesses'),
+      platformPage ? allPages('/admin/users', 'users', { scope: 'platform' }) : empty,
+      platformPage ? empty : allPages('/admin/users', 'users', { scope: 'provider_staff' }),
+      platformPage ? empty : allPages('/admin/businesses', 'businesses'),
       apiFetch('/admin/locations/countries'),
     ])
     const platformUsers = unwrapPage(platformRes.data?.users)
@@ -711,7 +733,7 @@ async function load() {
     commissionRates.value = {}
   } else {
     const ownerId = currentOwnerUserId.value
-    if (!ownerId) return
+    if (!ownerId && !currentUser.value?.business_id) return
     const teamRes = await apiFetch('/business/team')
     if (!teamRes.success) throw new Error(apiErr(teamRes, 'Could not load this business team.'))
     team.value = teamRes.data?.users || []
@@ -732,9 +754,7 @@ const platformTeam = computed(() =>
   allUsers.value.filter(u => {
     const isPlatformMember = ['super_admin', 'country_admin', 'platform_staff', 'admin'].includes(u.role) ||
       (isProviderScopedRole(u.role) && !u.owner_user_id)
-    if (!isPlatformMember || u.business_id || u.owner_user_id) return false
-    if (isSuperAdmin.value) return true
-    return String(u.id) === String(currentUser.value?.id) || assignableRoles.value.includes(u.role)
+    return isPlatformMember && !u.business_id && !u.owner_user_id
   })
 )
 
@@ -845,6 +865,12 @@ const filteredProviderGroups = computed(() => {
 })
 const businessAttention = computed(() => ({ no_owner: providerGroups.value.filter(g => !g.provider.active_owner_count).length, no_phone: providerGroups.value.filter(g => !g.provider.contact).length }))
 const { page: businessPage, perPage: businessPerPage, totalPages: businessTotalPages, paginated: paginatedBusinesses, visiblePages: businessVisiblePages, goTo: businessGoTo } = usePagination(filteredProviderGroups, [search, businessQuickFilter, businessSort, filterCountry, filterCity, filterPlan, filterBizTypes, directoryRole, directoryStatus, directoryLogin], 10)
+const adminAccessWarning = computed(() => {
+  const u = editing.value
+  if (!u) return ''
+  const members = providerGroups.value.find(g => String(g.provider.business_id) === String(u.business_id))?.staff || []
+  return ownerAccessWarning(u, members, currentUser.value?.id)
+})
 const teamAccessWarning = computed(() => ownerAccessWarning(editing.value, team.value, currentUser.value?.id))
 function clearBusinessFilters() {
   search.value = ''; filterCountry.value = []; filterCity.value = []; filterBizTypes.value = []; filterPlan.value = ''; directoryStatus.value = ''; directoryRole.value = ''; directoryLogin.value = ''; businessQuickFilter.value = 'all'
@@ -896,6 +922,12 @@ const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); re
 // most specific answer, and reading past them reported "Global" for someone
 // restricted to a single venue.
 const GLOBAL_ROLES = ['super_admin', 'admin']
+function refundAccessText(role, business) {
+  if (business) return 'Bookboll processes online refunds requested by this business. Business accounts cannot issue refunds directly.'
+  return GLOBAL_ROLES.includes(role)
+    ? 'Can issue online refunds for Bookboll and process provider-requested refunds.'
+    : 'Only Platform Admins and Super Admins can issue online refunds. This permission is set by role.'
+}
 function scopeText(u) {
   if (GLOBAL_ROLES.includes(u.role)) return 'Global'
   if (u.role === 'provider_admin') return u.username ? `@${u.username}` : '—'
@@ -946,24 +978,24 @@ function avatarColor(id) {
 
     <!-- ── PLATFORM VIEW (Super / Country Admin / Platform Staff) ──────── -->
     <template v-if="isPlatformSide">
-      <div class="page-header">
+      <header class="page-header directory-header">
         <div>
-          <h1 class="page-title">Team &amp; Users</h1>
-          <div class="page-subtitle">{{ isSuperAdmin ? 'Manage business accounts, team access and sign-in security.' : 'Bookboll staff and the provider businesses in your jurisdiction.' }}</div>
+          <h1 class="page-title">{{ teamView === 'platform' ? 'Platform team' : 'Provider businesses' }}</h1>
+          <p class="page-subtitle">{{ teamView === 'platform' ? 'Manage Bookboll staff accounts, roles and access.' : 'Manage business owners, team members and venue access.' }}</p>
         </div>
-        <div class="workspace-actions"><button class="btn btn-secondary" :disabled="loadingDirectory" @click="load"><RefreshCw :size="15" />Refresh</button><button class="btn btn-secondary" @click="openAdminNew"><Plus :size="16" />Add platform account</button><button v-if="assignableRoles.includes('provider_admin')" class="btn btn-primary" @click="openBusinessNew"><Building2 :size="16" />Add business</button></div>
-      </div>
-
-      <div class="workspace-switcher" aria-label="Team directory">
-        <button :aria-pressed="teamView === 'businesses'" @click="teamView = 'businesses'"><Building2 :size="22" /><span><strong>Provider businesses <b>{{ providerGroups.length }}</b></strong><small>Owners, teams and business accounts</small></span></button>
-        <button :aria-pressed="teamView === 'platform'" @click="teamView = 'platform'"><Shield :size="22" /><span><strong>Platform team <b>{{ platformTeam.length }}</b></strong><small>Bookboll access and responsibilities</small></span></button>
-      </div>
+        <div class="workspace-actions">
+          <button class="btn btn-secondary" :disabled="loadingDirectory" @click="load"><RefreshCw :size="15" />Refresh</button>
+          <button v-if="teamView === 'platform' && globalTeamAdmin" class="btn btn-primary" @click="openAdminNew"><Plus :size="16" />Add platform account</button>
+          <button v-if="teamView === 'businesses' && isSuperAdmin" class="btn btn-primary" @click="openBusinessNew"><Plus :size="16" />Add business</button>
+        </div>
+      </header>
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
       <details class="team-role-guide"><summary>Understand roles &amp; access</summary>
         <p>{{ teamView === 'platform' ? 'Platform accounts work for Bookboll. Country and venue assignments limit where they work.' : 'Business roles only work within their assigned business and venues. They never gain platform access.' }}</p>
-        <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Country admin</dt><dd>Administration within assigned countries.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
-        <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. They share full access; at least one must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
+        <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages Bookboll staff across countries and issues online refunds, including refunds requested by providers.</dd><dt>Country admin</dt><dd>Administration within assigned countries.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
+        <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
         <p>Use Edit access for venue assignments and advanced permissions. Deactivate an account to stop sign-in without deleting its history.</p>
+        <p v-if="teamView === 'businesses'">Bookboll processes provider-requested online refunds. Business roles cannot issue a Stripe refund directly.</p>
       </details>
       <!-- Search -->
       <FilterBar
@@ -973,7 +1005,7 @@ function avatarColor(id) {
         :countries="countries"
         :cities="cities"
         :extra-count="(filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
-        search-placeholder="Search business, person, email or phone…"
+        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Search business, person, email or phone…'"
         @clear="businessQuickFilter = 'all'; filterBizTypes = []; filterPlan = ''; directoryStatus = ''; directoryRole = ''; directoryLogin = ''"
       >
         <div class="lf-selects">
@@ -996,27 +1028,26 @@ function avatarColor(id) {
 
       <!-- ── Platform Team ───────────────────────────────────────────── -->
       <div v-if="teamView === 'platform'" class="section-block">
-        <div class="section-label"><Shield :size="13" />Platform Team <span class="section-count">{{ filteredPlatformTeam.length }}</span></div>
+        <p class="directory-results" role="status">{{ loadingDirectory ? 'Loading platform accounts…' : filteredPlatformTeam.length + ' of ' + platformTeam.length + ' accounts' }}</p>
         <div class="card" style="padding:0;overflow:hidden;">
           <div class="table-wrap">
-            <table>
+            <table class="platform-directory">
               <thead>
-                <tr><th>Name</th><th>Email</th><th>Role</th><th>Scope</th><th>Status</th><th>Last Login</th><th></th></tr>
+                <tr><th>Account</th><th>Role</th><th>Scope</th><th>Status</th><th>Last Login</th><th></th></tr>
               </thead>
               <tbody>
                 <tr v-for="u in paginatedPlatform" :key="u.id">
                   <td>
                     <div class="cell-main">
                       <div class="avatar-sm" :style="`background:${avatarColor(u.id)}`">{{ avatarInitials(u.full_name) }}</div>
-                      <div style="font-weight:500;">{{ u.full_name }}</div>
+                      <div class="account-identity"><strong>{{ u.full_name }}</strong><small>{{ u.email }}</small></div>
                     </div>
                   </td>
-                  <td style="color:var(--text-muted);">{{ u.email }}</td>
-                  <td><span class="badge" :class="roleBadge(u.role)"><Shield :size="11" />{{ roleLabel(u.role) }}</span></td>
-                  <td style="color:var(--text-muted);">{{ scopeText(u) }}</td>
-                  <td><span class="badge" :class="u.status==='active'?'badge-success':'badge-neutral'">{{ u.status }}</span></td>
-                  <td style="color:var(--text-muted);">{{ timeAgo(u.last_login) }}</td>
-                  <td><div class="row-actions"><button class="btn btn-sm btn-secondary" @click="openAdminEdit(u)"><Edit2 :size="14" />Edit access</button><button v-if="isSuperAdmin && String(u.id)!==String(currentUser?.id)" class="btn btn-sm btn-secondary" @click="securityAccount=u"><KeyRound :size="14" />Account security</button><button v-if="String(u.id)!==String(currentUser?.id)" class="btn-icon danger" :aria-label="'Delete account for ' + u.full_name" @click="removeAdmin(u)"><Trash2 :size="15" /></button></div></td>
+                  <td data-label="Role"><span class="badge" :class="roleBadge(u.role)"><Shield :size="11" />{{ roleLabel(u.role) }}</span></td>
+                  <td data-label="Scope" style="color:var(--text-muted);">{{ scopeText(u) }}</td>
+                  <td data-label="Status"><span class="badge" :class="u.status==='active'?'badge-success':'badge-neutral'">{{ u.status }}</span></td>
+                  <td data-label="Last login" style="color:var(--text-muted);">{{ timeAgo(u.last_login) }}</td>
+                  <td><div v-if="mayEditAccount(u)" class="row-actions"><button class="btn btn-sm btn-secondary" @click="openAdminEdit(u)"><Edit2 :size="14" />Edit access</button><button v-if="isSuperAdmin && String(u.id)!==String(currentUser?.id)" class="btn btn-sm btn-secondary" @click="securityAccount=u"><KeyRound :size="14" />Account security</button><button v-if="String(u.id)!==String(currentUser?.id)" class="btn-icon danger" :aria-label="'Delete account for ' + u.full_name" @click="removeAdmin(u)"><Trash2 :size="15" /></button></div></td>
                 </tr>
               </tbody>
             </table>
@@ -1087,7 +1118,8 @@ function avatarColor(id) {
             </div>
             <p v-if="!editing && !newBusiness" class="workspace-note">New team members set their password through an invitation email. Existing accounts keep their password.</p><div v-if="!newBusiness" class="tm-section-title">Role &amp; access</div>
             <div v-if="!newBusiness" class="form-group"><label class="form-label">Role</label>
-              <RoleSelect v-model="adminForm.role" :roles="inviteRoles" inline />
+              <RoleSelect v-model="adminForm.role" :roles="inviteRoles" :disabled="!!adminAccessWarning" inline />
+              <p v-if="adminAccessWarning" class="access-guidance">{{ adminAccessWarning }}</p>
             </div>
             <div v-if="adminForm.role === 'provider_admin'" class="inline-business">
               <div class="inline-business-header"><Building2 :size="14" />Business details</div>
@@ -1147,7 +1179,7 @@ function avatarColor(id) {
               </div>
               <div class="form-group">
                 <label class="form-label" for="team-status">Status</label>
-                <select id="team-status" v-model="adminForm.status"><option value="active">Active</option><option value="inactive">Inactive</option></select>
+                <select id="team-status" v-model="adminForm.status" :disabled="!!adminAccessWarning"><option value="active">Active</option><option value="inactive">Inactive</option></select>
                 <div class="field-hint">Inactive users can’t sign in.</div>
               </div>
             </div>
@@ -1163,16 +1195,17 @@ function avatarColor(id) {
                 <select v-model="adminForm.country_id"><option value="">—</option><option v-for="c in countries" :key="c.id" :value="c.id">{{ c.name }}</option></select>
               </div>
               <div class="form-group"><label class="form-label">Status</label>
-                <select v-model="adminForm.status"><option>active</option><option>inactive</option></select>
+                <select v-model="adminForm.status" :disabled="!!adminAccessWarning"><option>active</option><option>inactive</option></select>
               </div>
             </div>
             <!-- Status for provider_admin (provider-scoped roles show it next to Company) -->
             <div class="form-group" v-else-if="!isProviderScopedRole(adminForm.role)">
               <label class="form-label">Status</label>
-              <select v-model="adminForm.status"><option>active</option><option>inactive</option></select>
+              <select v-model="adminForm.status" :disabled="!!adminAccessWarning"><option>active</option><option>inactive</option></select>
             </div>
+            <p v-if="!newBusiness" class="refund-access"><strong>Online refunds</strong>{{ refundAccessText(adminForm.role, !!editing?.business_id || !!adminForm.owner_user_id) }}</p>
             <!-- Per-user permissions + location/listing/program scope -->
-            <div v-if="isScopedRole(adminForm.role)" class="perm-editor-wrap">
+            <div v-if="isScopedRole(adminForm.role) && !adminAccessWarning" class="perm-editor-wrap">
               <PermissionScopeEditor
                 :role="adminForm.role"
                 :platform-scope="!adminForm.owner_user_id && !editing?.business_id"
@@ -1260,8 +1293,8 @@ function avatarColor(id) {
                 <div class="team-email">{{ u.email }}</div>
               </div>
               <div class="team-card-menu">
-                <button v-if="u.role !== 'provider_admin' || actorRole === 'provider_admin'" class="btn-icon" @click="openTeamEdit(u)" :aria-label="'Edit access for ' + u.full_name" title="Edit"><Edit2 :size="15" /></button>
-                <button v-if="String(u.id)!==String(currentUser?.id) && (u.role !== 'provider_admin' || actorRole === 'provider_admin')" class="btn-icon danger" :disabled="!!ownerAccessWarning(u, team, currentUser?.id)" @click="removeTeam(u)" :aria-label="'Remove access for ' + u.full_name"  :title="ownerAccessWarning(u, team, currentUser?.id) || 'Remove team access'"><Trash2 :size="15" /></button>
+                <button v-if="assignableRoles.includes(u.role) || (['senior_employee','junior_employee','guard'].includes(u.role) && ['provider_admin','facility_admin'].includes(actorRole))" class="btn-icon" @click="openTeamEdit(u)" :aria-label="'Edit access for ' + u.full_name" title="Edit"><Edit2 :size="15" /></button>
+                <button v-if="String(u.id)!==String(currentUser?.id) && (assignableRoles.includes(u.role) || (['senior_employee','junior_employee','guard'].includes(u.role) && ['provider_admin','facility_admin'].includes(actorRole)))" class="btn-icon danger" :disabled="!!ownerAccessWarning(u, team, currentUser?.id)" @click="removeTeam(u)" :aria-label="'Remove access for ' + u.full_name"  :title="ownerAccessWarning(u, team, currentUser?.id) || 'Remove team access'"><Trash2 :size="15" /></button>
               </div>
             </div>
             <div class="team-card-body">
@@ -1304,8 +1337,9 @@ function avatarColor(id) {
             <div class="form-group team-role-field"><label class="form-label">Business role</label><RoleSelect v-model="teamForm.role" :roles="assignableRoles" :disabled="!!teamAccessWarning" inline /></div>
             <p v-if="teamAccessWarning" class="team-help access-guidance">{{ teamAccessWarning }} Contact details remain editable.</p>
             <!-- Per-user permissions + location/listing/program scope -->
+            <p class="refund-access"><strong>Online refunds</strong>{{ refundAccessText(teamForm.role, true) }}</p>
             <p v-if="teamForm.role === 'provider_admin'" class="team-help">Owners have full access to all venues, website settings, payments and the team. At least one owner must stay active.</p>
-            <PermissionScopeEditor v-else
+            <PermissionScopeEditor v-else-if="!teamAccessWarning"
               :role="teamForm.role"
               :allow-whole-business="!providerVenueLimited"
               v-model:permissions="teamForm.custom_permissions"
@@ -1330,6 +1364,19 @@ function avatarColor(id) {
 </template>
 
 <style scoped>
+.directory-header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
+.directory-header p { margin-bottom:0; }
+.account-identity { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.account-identity small { font-size:12px; color:var(--text-muted); }
+.refund-access { display:grid; gap:4px; padding:12px 14px; background:var(--surface-hover); border-left:3px solid var(--primary); font-size:13px; line-height:1.5; }
+@media(max-width:760px) {
+  .platform-directory, .platform-directory tbody, .platform-directory tr { display:block; width:100%; }
+  .platform-directory thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .platform-directory tr { padding:14px 16px; border-bottom:1px solid var(--border); box-sizing:border-box; }
+  .platform-directory td { display:flex; align-items:baseline; gap:12px; justify-content:space-between; border:0; padding:4px 0; white-space:normal; }
+  .platform-directory td[data-label]::before { content:attr(data-label); font-size:12px; color:var(--text-muted); }
+  .platform-directory td:last-child { margin-top:8px; }
+}
 .team-workspace .workspace-switcher{display:flex;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:0}.team-workspace .workspace-switcher button{flex:0 1 auto;padding:12px 16px;gap:9px;border-radius:8px;border:1px solid transparent;background:transparent;box-shadow:none}.team-workspace .workspace-switcher button[aria-pressed="true"]{border-color:var(--primary-border);background:var(--primary-soft)}.team-workspace .workspace-switcher small{display:none}.team-workspace .workspace-switcher svg{width:17px;height:17px}.directory-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:16px 0}.directory-quick-filters{display:flex;gap:8px;flex-wrap:wrap}.directory-quick-filters button{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text-muted);padding:8px 11px;font-size:12px;cursor:pointer}.directory-quick-filters button[aria-pressed="true"]{color:var(--primary-ink);background:var(--primary-soft);border-color:var(--primary-border)}.directory-quick-filters b{font-size:11px;font-weight:600}.directory-sort{display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:12px}.directory-sort select{width:auto;padding:8px;min-height:34px}.directory-results{font-size:12px;color:var(--text-muted);margin:12px 0}.directory-loading{display:flex;align-items:center;justify-content:center;gap:12px;min-height:180px;color:var(--text-muted);font-size:14px}.provider-role-filters{margin:20px 0}.team-role-field{margin:18px 0 12px}.access-guidance{border-left:3px solid var(--primary);padding:8px 12px;background:var(--primary-soft)}.team-card-menu button:disabled{opacity:.35;cursor:not-allowed}.team-workspace button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 @media(max-width:650px){.team-workspace .workspace-switcher{gap:4px}.team-workspace .workspace-switcher button{padding:10px 8px;font-size:12px;min-width:0}.team-workspace .workspace-switcher strong{font-size:12px}.team-role-guide dl{grid-template-columns:1fr!important;gap:6px!important}.team-role-guide dd{margin-bottom:8px!important}.form-row{grid-template-columns:1fr!important}}
 .primary-owner-label{display:block;font-size:11px;color:var(--text-muted);margin-top:5px}

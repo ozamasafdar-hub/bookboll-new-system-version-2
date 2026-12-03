@@ -154,3 +154,16 @@ test('provider invitation errors stay inline and preserve the draft',async t=>{
   s.teamForm.value.email='co@example.test';await s.saveTeam()
   assert.match(s.formError.value,/Email already exists/);assert.equal(s.teamForm.value.full_name,'Co-owner');assert.equal(s.showModal.value,true);assert.equal(s.saving.value,false)
 })
+
+test('platform admins see the two team pages and can edit platform staff within their role', t => {
+  const {state: s} = mount(t, {role:'admin'})
+  assert.equal(permissions.canAccessPage('/team/platform', 'admin'),true)
+  assert.equal(permissions.canAccessPage('/team/businesses', 'super_admin'),true)
+  assert.equal(permissions.canAccessPage('/team/platform', 'provider_admin'),false)
+  assert.equal(permissions.canAccessPage('/team/businesses', 'facility_admin'),false)
+  s.openAdminEdit({id:2, role:'admin', status:'active'})
+  assert.equal(s.adminForm.value.role,'admin')
+  assert.ok(s.inviteRoles.value.includes('admin'))
+  assert.ok(!s.inviteRoles.value.includes('super_admin'))
+  assert.equal(s.mayEditAccount({id:3, role:'super_admin'}), false)
+})

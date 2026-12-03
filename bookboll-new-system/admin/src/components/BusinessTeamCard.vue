@@ -19,7 +19,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
       <div class="business-actions">
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('support')">Log in as business</button>
         <a v-if="website" :href="website" target="_blank" rel="noopener" class="btn btn-sm btn-secondary"><ExternalLink :size="14" />{{ group.provider.brand_enabled?'Website':'Preview site' }}</a>
-        <button v-if="!group.provider.owner_count" class="btn btn-sm btn-primary" @click="$emit('invite')"><Plus :size="14" />Add owner</button>
+        <button v-if="superadmin && !group.provider.owner_count" class="btn btn-sm btn-primary" @click="$emit('invite')"><Plus :size="14" />Add owner</button>
         <button class="btn btn-sm" :class="expanded?'btn-secondary':'btn-primary'" :aria-expanded="expanded" :aria-controls="`business-team-${group.provider.business_id}`" :aria-label="`${expanded?'Close':'Manage'} team for ${group.provider.business_name}`" @click="$emit('toggle')">{{ expanded?'Close team':'Manage team' }}<ChevronDown :size="14" :class="{rotated:expanded}" /></button>
       </div>
     </div>
@@ -36,7 +36,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
       <span v-else class="website-state">Business phone missing</span>
     </div>
     <section v-if="expanded" :id="`business-team-${group.provider.business_id}`" class="business-team-panel">
-      <div class="business-team-toolbar"><div><h3>Owners &amp; staff</h3><p>Owners share full access. Staff follow their assigned permissions.</p></div><button class="btn btn-sm btn-primary" @click="$emit('invite')"><Plus :size="14" />Add owner or staff</button></div>
+      <div class="business-team-toolbar"><div><h3>Owners &amp; staff</h3><p>Owners share full access. Staff follow their assigned permissions.</p></div><button v-if="superadmin || group.provider.owner_count" class="btn btn-sm btn-primary" @click="$emit('invite')"><Plus :size="14" />{{ superadmin ? 'Add owner or staff' : 'Add staff' }}</button></div>
       <div v-if="!group.provider.active_owner_count" class="owner-attention">This business needs an active owner to manage its team and website.</div>
       <table v-if="group.staff.length" class="business-members">
         <thead><tr><th>Person</th><th>Venue access</th><th>Sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -44,7 +44,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
           <td><div class="member-person"><span class="member-avatar" :class="{owner:member.role==='provider_admin'}">{{ initials(member.full_name) }}</span><div><strong>{{ member.full_name }}<small v-if="String(member.id)===String(currentUserId)" class="you-label">You</small></strong><span class="member-email">{{ member.email }}</span><div class="member-labels"><span class="badge" :class="member.role==='provider_admin'?'badge-info':'badge-neutral'">{{ roleLabel(member.role) }}</span><small v-if="member.is_primary_owner" title="Contact label only. Every owner has the same access.">Primary contact</small></div></div></div></td>
           <td class="member-scope" data-label="Venue access">{{ scopeLabel(member) }}</td>
           <td data-label="Sign-in"><span class="badge" :class="member.status==='active'?'badge-success':'badge-neutral'">{{member.status==='active'?'Active':member.status==='blocked'?'Blocked':'Inactive'}}</span><small class="member-last-seen">{{ member.last_login ? lastSeen(member.last_login) : 'Never signed in' }}</small></td>
-          <td class="member-actions"><button class="btn btn-sm btn-secondary" :aria-label="'Edit access for '+member.full_name" @click="$emit('edit',member)"><Pencil :size="13" />Edit access</button>
+          <td class="member-actions"><button v-if="member.role !== 'provider_admin' || superadmin" class="btn btn-sm btn-secondary" :aria-label="'Edit access for '+member.full_name" @click="$emit('edit',member)"><Pencil :size="13" />Edit access</button>
             <details class="member-more"><summary :aria-label="'More actions for '+member.full_name">More<ChevronDown :size="13" /></summary><div>
               <button v-if="superadmin && String(member.id)!==String(currentUserId)" @click="$emit('security',member)"><KeyRound :size="14" />Password &amp; security</button>
               <button v-if="member.role!=='provider_admin' || superadmin" :disabled="!!blocked(member)" :title="blocked(member)" @click="$emit('remove',member)"><Trash2 :size="14" />Remove team access</button>
@@ -61,7 +61,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
         <button v-if="website" class="btn btn-sm btn-secondary" @click="$emit('copyWebsite')"><Copy :size="14" />Copy website link</button>
         <button v-if="group.provider.contact" class="btn btn-sm btn-secondary" @click="$emit('copyPhone')"><Copy :size="14" />Copy phone</button>
         <button class="btn btn-sm btn-secondary" @click="$emit('assign')"><UsersRound :size="14" />Move platform account here</button>
-        <button v-if="group.provider.id" class="btn btn-sm btn-secondary" @click="$emit('edit',group.provider)"><Pencil :size="14" />Business details</button>
+        <button v-if="superadmin && group.provider.id" class="btn btn-sm btn-secondary" @click="$emit('edit',group.provider)"><Pencil :size="14" />Business details</button>
       </div><p>Moving an existing platform account requires a review of its new business access.</p></details>
     </section>
   </article>

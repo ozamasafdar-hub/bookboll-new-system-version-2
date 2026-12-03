@@ -81,7 +81,7 @@ function jumpToRecords(event) {
       <span>Totals include confirmed Stripe fees. Fee records awaiting confirmation<span v-for="(row,i) in pendingCosts" :key="row.currency || i">{{ i ? ', ' : ' — ' }}{{ row.currency || 'Currency unknown' }} ({{ row.processing_costs_pending }})</span>.</span>
     </p>
     <div class="pt-panels">
-      <details v-for="panel in panels" :key="panel.title" class="pt-panel" open>
+      <details v-for="panel in panels" :key="panel.title" class="pt-panel" :open="!platform">
         <summary>
           <h3>{{ panel.title }}</h3><span v-if="panel.note">{{ panel.note }}</span>
           <ChevronDown :size="16" aria-hidden="true" />

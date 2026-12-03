@@ -123,7 +123,7 @@ const ROLE_CAPS = {
 }
 
 // Ordered role lists for the role dropdown.
-export const PLATFORM_ROLES = ['super_admin', 'country_admin', 'platform_staff']
+export const PLATFORM_ROLES = ['super_admin', 'admin', 'country_admin', 'platform_staff']
 export const PROVIDER_ROLES = ['provider_admin', 'facility_admin', 'provider_supervisor', 'staff', 'provider_viewer']
 
 /**
@@ -202,6 +202,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
+  if (path === '/team/platform' || path === '/team/businesses') return PLATFORM_ROLES.includes(role) && can(CAP.MANAGE_TEAM, role, overrides)
   if (path === '/payout-requests' || path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return role === 'super_admin'
   let cap = PAGE_CAP[path]
   // Sub-routes (e.g. /wallet/subscription) inherit their base section's cap so they can't
@@ -292,6 +293,13 @@ export function dependentsOf(cap, acc = new Set()) {
 
 // ── Human-facing role metadata (role dropdown + throughout the UI) ────────────
 export const ROLE_INFO = {
+  admin: {
+    label: 'Platform Admin', side: 'platform',
+    tagline: 'Platform operations across all countries',
+    color: '#3949ab', bg: '#eef2ff',
+    can: ['Manage platform staff and issue online refunds'],
+    cannot: ['Assign the Super Admin role or manage business owners'],
+  },
   super_admin: {
     label: 'Super Admin', side: 'platform',
     tagline: 'Full platform control',
@@ -308,7 +316,7 @@ export const ROLE_INFO = {
   },
   platform_staff: {
     label: 'Platform Staff', side: 'platform',
-    tagline: 'Bookboll operations & platform admin',
+    tagline: 'Bookboll operations in assigned locations',
     color: '#0d9488', bg: '#f0fdfa',
     can:    ['Countries, loyalty, platform site & blog, promocodes, listings & approvals (in scope)', 'Bookings, customers, members & payments'],
     cannot: ['Manage provider Stripe connections, teams or audit logs'],

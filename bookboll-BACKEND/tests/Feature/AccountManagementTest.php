@@ -20,6 +20,46 @@ function managementBusiness(): Business {
     $owner = managementUser('provider_admin');
     return Business::forceCreate(['name'=>'QA managed business', 'username'=>'qa-'.uniqid(), 'owner_id'=>$owner->id, 'plan'=>'free', 'status'=>'active']);
 }
+
+it('preserves both the displayed platform admin role and customer access on a routine account edit', function () {
+    $target = managementUser('admin');
+    $target->assignRole(['customer', 'platform_staff']);
+    $this->actingAs(managementUser())->putJson("/api/admin/users/$target->id", [
+        'name' => 'Updated account', 'role' => 'admin',
+    ])->assertOk()->assertJsonPath('data.user.role', 'admin');
+    expect($target->fresh()->hasAllRoles(['admin', 'customer', 'platform_staff']))->toBeTrue();
+    $this->putJson("/api/admin/users/$target->id", ['role' => 'platform_staff'])->assertOk();
+    expect($target->fresh()->hasRole('admin'))->toBeFalse()
+        ->and($target->fresh()->hasAllRoles(['platform_staff', 'customer']))->toBeTrue();
+});
+
+it('keeps self-service profile edits separate from changing personal access', function () {
+    $manager = managementUser('facility_admin');
+    $business = managementBusiness();
+    $manager->update(['owner_user_id'=>$business->owner_id]);
+    $this->actingAs($manager)->putJson("/api/business/team/$manager->id", ['name'=>'Updated manager'])->assertOk();
+    $this->putJson("/api/business/team/$manager->id", ['custom_permissions'=>['revoke'=>['manage_team']]])->assertUnprocessable();
+    expect($manager->fresh()->hasCapability('manage_team'))->toBeTrue();
+});
+
+it('orders business roles consistently when a team member has delegated team management', function () {
+    Role::findOrCreate('provider_supervisor', 'web');
+    $supervisor = managementUser('provider_supervisor');
+    expect(\App\Support\RoleGrantGuard::mayGrant($supervisor, 'staff'))->toBeTrue()
+        ->and(\App\Support\RoleGrantGuard::mayGrant($supervisor, 'facility_admin'))->toBeFalse()
+        ->and(\App\Support\RoleGrantGuard::mayTouch($supervisor, managementUser('facility_admin')))->toBeFalse();
+});
+
+it('keeps an existing business owner intact when reviewing an old registration for the same email', function () {
+    $business = managementBusiness();
+    $owner = User::findOrFail($business->owner_id);
+    $registration = \App\Models\RegistrationRequest::create([
+        'name'=>'Pending account', 'email'=>$owner->email, 'phone'=>'+97455500001', 'password'=>'test-password-12345',
+    ]);
+    $this->actingAs(managementUser())->postJson("/api/admin/registrations/$registration->id/approve", ['role'=>'platform_staff'])->assertConflict();
+    expect($owner->fresh()->hasRole('provider_admin'))->toBeTrue()
+        ->and($business->fresh()->owner_id)->toBe($owner->id);
+});
 function managementPlanPayload(array $data = []): array {
     return array_merge(['plan'=>'premium','expected_plan'=>'free','expected_override'=>null,'reason'=>'Complimentary account requested'], $data);
 }

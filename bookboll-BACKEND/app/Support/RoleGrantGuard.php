@@ -31,8 +31,12 @@ class RoleGrantGuard
             'admin'                            => 90,
             'country_admin', 'platform_staff'  => 70,
             'provider_admin'                   => 50,
-            'facility_admin', 'provider_supervisor' => 40,
-            default                            => 10,
+            'facility_admin'                   => 40,
+            'provider_supervisor'              => 35,
+            'staff', 'senior_employee'         => 30,
+            'junior_employee'                  => 20,
+            'provider_viewer', 'guard'         => 10,
+            default                            => 0,
         };
     }
 
@@ -46,7 +50,16 @@ class RoleGrantGuard
         return $user->roles->reduce(fn ($carry, $r) => max($carry, self::rank($r->name)), 0);
     }
 
-    /** May $actor grant $role to someone? */
+    /** Use the same displayed team role when checking an access edit. */
+    public static function primaryTeamRole(User $user): ?string
+    {
+        $roles = $user->getRoleNames()->all();
+        foreach (array_merge(Capabilities::platformRoles(), Capabilities::providerRoles()) as $role) {
+            if (in_array($role, $roles, true)) return $role;
+        }
+        return $roles[0] ?? null;
+    }
+
     public static function mayGrant(?User $actor, string $role): bool
     {
         if (! $actor) {
@@ -54,11 +67,11 @@ class RoleGrantGuard
         }
 
         if ($role === 'super_admin') return AccountAdministration::isSuperAdmin($actor);
-        $isGlobal = $actor->hasAnyRole(Capabilities::globalRoles());
+        $isGlobal = AccessScope::isGlobal($actor) && !AccessScope::isProviderScoped($actor) && !AccessScope::businessId($actor) && !$actor->owner_user_id;
 
         // Only a global admin creates global or platform-side accounts.
         if (in_array($role, Capabilities::platformRoles(), true)) {
-            return $isGlobal && !AccessScope::businessId($actor);
+            return $isGlobal;
         }
 
         if ($role === 'provider_admin') {
@@ -71,7 +84,7 @@ class RoleGrantGuard
         }
 
         // Unknown / customer-side roles are not team roles.
-        return $isGlobal;
+        return false;
     }
 
     /** May $actor modify or delete $target? */
@@ -82,6 +95,8 @@ class RoleGrantGuard
         }
         if ($businessId = AccessScope::businessId($actor)) {
             if (AccessScope::businessId($target) !== $businessId) return false;
+        } elseif (AccessScope::isProviderScoped($actor)) {
+            return false;
         }
         if ($target->hasRole('super_admin')) return AccountAdministration::isSuperAdmin($actor);
         if (AccountAdministration::isSuperAdmin($actor)) return true;
@@ -89,7 +104,15 @@ class RoleGrantGuard
         return self::rankOf($actor) >= self::rankOf($target);
     }
 
-    /** Standard refusal, shaped like every other API error. */
+    /** Direct account edits and removals have the directory's jurisdiction. */
+    public static function mayAdministerAccount(User $actor, User $target): bool
+    {
+        if (!self::mayTouch($actor, $target)) return false;
+        if (AccessScope::businessId($actor) || AccessScope::isGlobal($actor)) return true;
+        if ($target->hasAnyRole(Capabilities::platformRoles()) || !AccessScope::businessId($target)) return false;
+        return TeamDirectory::scope(User::query(), $actor)->whereKey($target->id)->exists();
+    }
+
     public static function denied(string $what = 'do that')
     {
         return sendError("You do not have permission to {$what}.", [], 403);

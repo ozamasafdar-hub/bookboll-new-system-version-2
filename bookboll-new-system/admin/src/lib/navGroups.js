@@ -87,6 +87,10 @@ export const NAV_GROUPS = [
     { path: '/blog-posts', label: 'Blogs', icon: Newspaper, desc: 'Marketplace & For Business posts' },
   ]},
   { key: 'team', label: 'My Team', icon: UsersRound, to: '/team' },
+  { key: 'accounts', label: 'Teams & accounts', icon: UsersRound, items: [
+    { path: '/team/businesses', label: 'Provider businesses', icon: UsersRound, desc: 'Business owners, staff and venue access' },
+    { path: '/team/platform', label: 'Platform team', icon: ShieldCheck, desc: 'Bookboll staff, roles and sign-in access' },
+  ]},
   { key: 'admin', label: 'Admin', icon: ShieldCheck,
     blurb: 'Platform controls for the Bookboll team — what goes live, where we operate, and who did what.',
     tips: [

@@ -5,9 +5,9 @@ const STORAGE_KEY = 'bb_active_user'
 
 const STAFF_ROLE_PRIORITY = [
   'super_admin',
+  'admin',
   'country_admin',
   'platform_staff',
-  'admin',
   'senior_employee',
   'junior_employee',
   'guard',
@@ -31,9 +31,6 @@ export const realAuthEmail = ref('')
 /** Pick the best Spatie role name for the admin shell. */
 export function pickPrimaryRole(roles = []) {
   const list = (Array.isArray(roles) ? roles : []).map(String)
-  // Spatie legacy `admin` = full platform owner (same powers as Supabase `super_admin`).
-  // Without this, admin@bookboll.com gets an empty provider Wallet/Approvals view.
-  if (list.includes('super_admin') || list.includes('admin')) return 'super_admin'
   for (const r of STAFF_ROLE_PRIORITY) {
     if (list.includes(r)) return r
   }
@@ -156,7 +153,9 @@ export function setActiveUser(id) {
 }
 
 export const role = computed(() => currentUser.value?.role || 'super_admin')
-export const isSuperAdmin = computed(() => role.value === 'super_admin')
+// Existing operational pages use this flag for global country and venue access.
+// Superadmin-only account actions check the exact role.
+export const isSuperAdmin = computed(() => ['super_admin', 'admin'].includes(role.value))
 export const isCountryAdmin = computed(() => role.value === 'country_admin')
 export const isProviderScoped = computed(() =>
   ['provider_admin', 'facility_admin', 'provider_supervisor', 'provider_viewer', 'senior_employee', 'junior_employee', 'guard', 'staff'].includes(role.value)

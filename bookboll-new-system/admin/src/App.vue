@@ -105,6 +105,8 @@ async function handleSignOut() {
 
 const roleLabel = {
   super_admin: 'Super Admin',
+  admin: 'Platform Admin',
+  platform_staff: 'Platform Staff',
   country_admin: 'Country Admin',
   provider_admin: 'Provider Admin',
   facility_admin: 'Facility Admin',
@@ -140,6 +142,7 @@ provide('adminAppDownload', {
 // isn't accessible; grouped ones keep only accessible pages and drop if empty.
 const groups = computed(() =>
   NAV_GROUPS
+    .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
     .map(g => g.to ? g : { ...g, items: g.items.filter(i => canAccessPage(i.path, role.value, currentOverrides.value)) })
     .filter(g => g.to ? (g.key === 'home' || canAccessPage(g.to, role.value, currentOverrides.value)) : (g.items && g.items.length))
 )
@@ -170,7 +173,10 @@ watch([role, () => route.path, currentUser], () => {
   // MUST pass the per-user overrides (like the nav filter above does) — without
   // them a revoked page stays reachable by direct URL and a granted page
   // redirects away the moment it's opened.
-  if (area.value === 'admin' && currentUser.value && !canAccessPage(route.path, role.value, currentOverrides.value)) router.replace('/admin')
+  if (area.value !== 'admin' || !currentUser.value) return
+  if (route.path === '/team' && canAccessPage('/team/businesses', role.value, currentOverrides.value)) {
+    router.replace({path:'/team/businesses', query:route.query, hash:route.hash})
+  } else if (!canAccessPage(route.path, role.value, currentOverrides.value)) router.replace('/admin')
 }, { immediate: true })
 
 const currentTitle = computed(() => allItems.value.find(i => i.path === route.path)?.label || 'Bookboll')
@@ -322,7 +328,7 @@ const initials = computed(() => {
       </header>
       <main class="content">
         <PublishNag />
-        <router-view />
+        <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
         <AppDownloadCard ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
       </main>
       <!-- Floating setup guide (providers): one step at a time, bottom-right -->

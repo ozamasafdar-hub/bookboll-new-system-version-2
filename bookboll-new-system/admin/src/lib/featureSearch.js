@@ -29,6 +29,8 @@ export const FEATURE_DESTINATIONS = [
   entry('whatsapp', 'WhatsApp', 'Set up your WhatsApp sender.', 'Marketing', '/whatsapp', 'whatsapp chat messages phone sender'),
   entry('notifications', 'Notification templates', 'Manage automated messages to customers.', 'Settings', '/notifications', 'email sms whatsapp confirmation reminder message notification template chat mention tagging alerts'),
   entry('team', 'Team & users', 'Manage staff roles and access to your business.', 'Administration', '/team', 'invite employee staff permissions access owner add user business'),
+  entry('platform-team', 'Platform team', 'Manage Bookboll staff accounts and roles.', 'Administration', '/team/platform', 'platform admin employee account refund access'),
+  entry('business-directory', 'Provider businesses', 'Manage business owners and teams.', 'Administration', '/team/businesses', 'provider directory business owner staff venue access'),
   entry('settings', 'Settings', 'Manage account and business preferences.', 'Settings', '/settings', 'account business profile policies preferences'),
   entry('analytics', 'Business analytics', 'Explore bookings, revenue and customer activity.', 'Reports', '/dashboard', 'reports statistics revenue sales commission performance'),
   entry('countries', 'Countries & cities', 'Manage supported locations, commission and rewards.', 'Platform admin', '/countries', 'country city currency loyalty rewards points earn redeem rates commission'),

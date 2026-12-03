@@ -55,3 +55,7 @@ test('co-owners use the canonical business key for owner-scoped pages',async()=>
   assert.equal(currentOwnerUserId.value,'5');assert.equal(currentUsername.value,'shared-club')
   clearLaravelUser()
 })
+test('a platform admin keeps the actual role when other operational roles are present', () => {
+  const admin = mapLaravelUserToAdmin({id: 70}, ['platform_staff', 'admin'])
+  assert.equal(admin.role, 'admin')
+})
