@@ -16,8 +16,12 @@ import { MEMBERSHIP_CATEGORIES, MEMBERSHIP_CATEGORY_BY_KEY } from './membershipC
 export { priceRange }
 
 // SEO-friendly hub heading + generic noun per membership category.
-export const MEMBERSHIP_HEADING = { gym: 'Gyms', class: 'Fitness classes', academy: 'Sports academies' }
-export const MEMBERSHIP_NOUN = { gym: 'gyms', class: 'classes', academy: 'academies' }
+export const MEMBERSHIP_HEADING = {
+  gym:'Gyms', class:'Fitness classes', academy:'Sports academies', club:'Clubs', camp:'Camps', coaching:'Coaching',
+  fitness:'Fitness studios', wellness:'Wellness memberships', arts:'Arts & dance memberships',
+  education:'Learning & enrichment memberships', community:'Community memberships', other:'Other memberships',
+}
+export const MEMBERSHIP_NOUN = Object.fromEntries(Object.entries(MEMBERSHIP_HEADING).map(([key, label]) => [key, label.toLowerCase()]))
 export const membershipCatLabel = (key) => MEMBERSHIP_CATEGORY_BY_KEY[key]?.label || 'Academy'
 
 /** Match a slug to a membership main category (gym/class/academy), or null. */

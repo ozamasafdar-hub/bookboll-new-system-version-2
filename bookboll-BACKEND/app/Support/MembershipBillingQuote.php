@@ -8,7 +8,7 @@ use Carbon\CarbonImmutable;
 
 final class MembershipBillingQuote
 {
-    public static function for(ClassProgram $program, ?ProviderMemberPlan $plan, bool $startTrial): array
+    public static function for(ClassProgram $program, ?ProviderMemberPlan $plan, bool $startTrial, ?string $paymentOption = null): array
     {
         $terms = $program->listing_details ?? [];
         $interval = $plan?->interval ?: ($program->billing_interval ?: 'once');
@@ -16,11 +16,34 @@ final class MembershipBillingQuote
         $automatic = $recurring && ($terms['billing_mode'] ?? '') === 'automatic';
         $promotion = $plan ? 'none' : ($terms['promotion'] ?? 'none');
         $currency = strtoupper($plan?->currency ?: $program->currency);
+        $package = [];
+        if ($promotion === 'package') {
+            $allowed = match ($terms['package_payments'] ?? null) {
+                'both' => ['monthly','upfront'], 'monthly' => ['monthly'], 'upfront' => ['upfront'], default => [],
+            };
+            $paymentOption ??= $allowed[0] ?? null;
+            abort_unless($paymentOption && in_array($paymentOption, $allowed, true), 422, 'Choose an available package payment option.');
+            $months = (int) ($terms['package_months'] ?? 0);
+            abort_unless($months >= 2 && $months <= 24 && in_array($terms['package_cancel'] ?? null, ['term_end','period_end'], true), 422, 'Set a valid package term and cancellation policy.');
+            $automatic = $paymentOption === 'monthly';
+            $interval = $automatic ? 'monthly' : 'once';
+            $package = ['payment_option' => $paymentOption, 'package_months' => $months, 'package_cancel' => $terms['package_cancel']];
+        } else {
+            abort_if($paymentOption !== null, 422, 'This membership has no package payment options.');
+        }
         $regular = Money::toMinor($plan?->amount ?? $program->monthly_price, $currency);
+        if ($package) $regular = Money::toMinor($terms[$automatic ? 'package_monthly_price' : 'package_upfront_price'] ?? 0, $currency);
         $first = $promotion === 'offer' ? Money::toMinor($terms['offer_price'] ?? 0, $currency) : $regular;
         abort_unless($regular > 0 && $first > 0 && $first <= $regular, 422, 'Set a valid membership price before starting checkout.');
         $zone = $program->venue?->timezone_override ?: config('app.timezone');
         $today = CarbonImmutable::today($zone);
+        if ($package) {
+            $package['package_total'] = Money::toMajor($regular * ($automatic ? $months : 1), $currency);
+            // Stripe monthly anchors are UTC timestamps. Upfront access uses the venue's calendar.
+            $package['package_ends_on'] = $automatic
+                ? CarbonImmutable::now('UTC')->addMonthsNoOverflow($months)->timezone($zone)->toDateString()
+                : $today->addMonthsNoOverflow($months)->toDateString();
+        }
         $trialPolicy = $terms['trial_policy'] ?? 'expires';
         $trialEnd = null;
         if ($startTrial) {
@@ -30,14 +53,14 @@ final class MembershipBillingQuote
             abort_if($trialPolicy === 'auto_charge' && !$automatic, 422, 'Automatic trial conversion requires recurring billing.');
         }
         $firstPaid = $trialEnd ?? $today;
-        $commitment = $automatic ? (int) ($terms['commitment_months'] ?? 0) : 0;
+        $commitment = $package ? 0 : ($automatic ? (int) ($terms['commitment_months'] ?? 0) : 0);
         $cycles = $automatic && $promotion === 'offer' ? (int) ($terms['offer_cycles'] ?? 1) : null;
         abort_if($commitment > 0 && $interval !== 'monthly', 422, 'A minimum term in months needs a monthly plan.');
-        abort_if($automatic && (!empty($terms['duration_unit']) || !empty($terms['session_count']) || ($terms['pause_mode'] ?? 'disabled') === 'allowed'), 422,
+        abort_if(!$package && $automatic && (!empty($terms['duration_unit']) || !empty($terms['session_count']) || ($terms['pause_mode'] ?? 'disabled') === 'allowed'), 422,
             'Automatic renewals require rolling access without a session cap or pauses.');
         abort_if($cycles !== null && ($cycles < 1 || ($interval === 'weekly' && $cycles > 1)), 422, 'Choose a supported introductory offer duration.');
         $discounted = min($cycles ?? 0, $commitment);
-        $quote = [
+        $quote = $package + [
             'program' => $program->uuid, 'plan_id' => $plan?->id, 'automatic' => $automatic, 'interval' => $interval,
             'currency' => $currency, 'timezone' => $zone, 'regular_amount' => Money::toMajor($regular, $currency), 'first_amount' => Money::toMajor($first, $currency),
             'offer_cycles' => $cycles, 'trial_policy' => $trialPolicy, 'start_trial' => $startTrial,

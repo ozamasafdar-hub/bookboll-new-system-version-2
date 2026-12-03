@@ -16,6 +16,48 @@ class AutomaticMembershipBilling
 {
     public function __construct(private MembershipCheckoutGateway $gateway) {}
 
+    public function packageInvoice(MembershipCollection $contract): string
+    {
+        $observed = $this->observation();
+        $sub = $this->gateway->fixedSubscription($contract);
+        $contract = $this->sync($contract, $sub, $observed);
+        abort_if(in_array($contract->billing_state['status'], ['canceled','incomplete_expired'], true), 409, 'This payment link has expired. Start a new enrolment.');
+        $invoice = $this->gateway->invoice($sub['latest_invoice']);
+        $url = $this->hostedInvoice($invoice);
+        abort_unless($url && ($invoice['subscription'] ?? null) === $sub['id'] && in_array($invoice['status'], ['open','paid'], true), 409,
+            'Stripe is preparing your first instalment. Please try again.');
+        if ($invoice['status'] === 'open' && $sub['status'] === 'incomplete') {
+            MembershipCollection::whereKey($contract->id)->where('status','open')->update([
+                'billing_state->invoice_url' => $url, 'billing_state->invoice_due' => $invoice['amount_due'],
+            ]);
+        }
+        if ($invoice['status'] === 'paid') $this->invoice($invoice['id']);
+        return $url;
+    }
+
+    public function refreshPackage(MembershipCollection $contract): string
+    {
+        $observed = $this->observation();
+        $sub = $this->gateway->subscription($contract->stripe_subscription_id);
+        $contract = $this->sync($contract, $sub, $observed);
+        $status = $contract->billing_state['status'];
+        if (in_array($status, ['incomplete','incomplete_expired','canceled'], true)) return $status;
+        return isset($sub['latest_invoice']) ? $this->invoice($sub['latest_invoice']) : $status;
+    }
+
+    public function expireInitialInvoice(MembershipCollection $contract): void
+    {
+        $sub = $this->gateway->subscription($contract->stripe_subscription_id);
+        abort_unless($sub['status'] === 'incomplete' && !empty($sub['latest_invoice']), 409, 'This subscription has already started. Check My memberships.');
+        $invoice = $this->gateway->invoice($sub['latest_invoice']);
+        // Stripe refuses to void a paid invoice, including when a payment wins this race.
+        if ($invoice['status'] === 'open') $this->gateway->voidInvoice($invoice['id']);
+        $invoice = $this->gateway->invoice($sub['latest_invoice']);
+        abort_unless($invoice['status'] === 'void', 409, 'Stripe has already processed this invoice. Check My memberships.');
+        $sub = $this->gateway->subscription($sub['id']);
+        if ($sub['status'] === 'incomplete') $this->gateway->cancelSubscription($sub['id'], null, false, 'expire-package:'.$contract->reference);
+    }
+
     public function checkout(MembershipCollection $contract, array $session): string
     {
         abort_unless($session['id'] === $contract->session_id && ($session['mode'] ?? null) === 'subscription'
@@ -42,13 +84,22 @@ class AutomaticMembershipBilling
             && ($contract->stripe_subscription_id === null || $sub['id'] === $contract->stripe_subscription_id)
             && strtoupper($price['currency'] ?? '') === $contract->currency
             && ($price['unit_amount'] ?? null) === Money::toMinor($quote['regular_amount'], $contract->currency), 409, 'Stripe subscription terms do not match the enrolment.');
+        $packageEnd = null;
+        if (isset($quote['package_months'])) {
+            $packageEnd = $contract->billing_state['package_end'] ?? CarbonImmutable::createFromTimestamp((int) ($sub['billing_cycle_anchor'] ?? $sub['start_date']), 'UTC')
+                ->addMonthsNoOverflow($quote['package_months'])->timestamp;
+            if ($sub['status'] === 'active' && (!$sub['cancel_at'] || $sub['cancel_at'] > $packageEnd
+                || ($sub['cancel_at'] === ($contract->billing_state['package_cutoff'] ?? null) && $sub['cancel_at'] < $packageEnd))) {
+                $sub = $this->gateway->cancelSubscription($sub['id'], $packageEnd, false, 'end-package:'.$contract->reference);
+            }
+        }
         // A trialing subscription alone can precede confirmation of the card setup in Checkout.
         if (!$contract->member_id && $sub['status'] === 'trialing' && !$checkoutComplete && empty($sub['default_payment_method']) && $contract->session_id) {
             $session = $this->gateway->retrieve($contract->session_id);
             $checkoutComplete = ($session['status'] ?? '') === 'complete' && ($session['subscription'] ?? '') === $sub['id']
                 && ($session['metadata']['reference'] ?? '') === $contract->reference;
         }
-        return DB::transaction(function () use ($contract, $sub, $quote, $observed, $checkoutComplete) {
+        return DB::transaction(function () use ($contract, $sub, $quote, $observed, $checkoutComplete, $packageEnd) {
             $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
             $state = $contract->billing_state ?? [];
             $status = $sub['status'];
@@ -63,6 +114,11 @@ class AutomaticMembershipBilling
                 $termEnd = CarbonImmutable::createFromTimestamp($trialEnd ?: $start, 'UTC')->addMonthsNoOverflow($quote['commitment_months'])->timestamp;
             }
             $cancelAt = (int) ($sub['cancel_at'] ?? 0) ?: (!empty($sub['cancel_at_period_end']) ? $periodEnd : 0);
+            if ($packageEnd) {
+                $state['package_end'] = $packageEnd;
+                $state['package_completed'] = $status === 'canceled' && ($sub['ended_at'] ?? 0) >= $packageEnd;
+                if (!$cancelAt && $status === 'canceled') $cancelAt = (int) ($sub['ended_at'] ?? $state['cancel_at'] ?? $packageEnd);
+            }
             $invoice = $sub['latest_invoice'] ?? null;
             if ($invoice !== ($state['latest_invoice'] ?? null) || !in_array($status, ['past_due','unpaid','incomplete'], true)) {
                 unset($state['invoice_url'], $state['invoice_due']);
@@ -72,7 +128,7 @@ class AutomaticMembershipBilling
                 'next_sync' => array_key_exists('next_sync', $state) ? $state['next_sync'] : now()->addHours(6)->timestamp]);
             $contract->stripe_subscription_id = $sub['id'];
             $contract->billing_state = $state;
-            if (!$contract->member_id && (in_array($status, ['incomplete','incomplete_expired','canceled'], true)
+            if (!$contract->member_id && (in_array($status, ['incomplete_expired','canceled'], true) || ($status === 'incomplete' && !$packageEnd)
                 || ($status === 'trialing' && !$checkoutComplete && empty($sub['default_payment_method'])))) {
                 if (in_array($status, ['incomplete_expired','canceled'], true)) $contract->status = 'expired';
                 $contract->save();
@@ -87,10 +143,14 @@ class AutomaticMembershipBilling
                     'billing_interval' => $contract->interval, 'billing_initialized' => true, 'automatic_contract_id' => $contract->id]);
             }
             $member->status = match ($status) {
-                'active','trialing' => 'active', 'canceled','incomplete_expired' => 'cancelled', default => 'paused',
+                'active','trialing' => 'active', 'canceled','incomplete_expired' => !empty($state['package_completed']) ? 'active' : 'cancelled', default => 'paused',
             };
             $member->next_due_on = $member->status === 'active' && (!$cancelAt || $cancelAt > $periodEnd) ? self::date($periodEnd, $zone) : null;
-            $member->ends_on = $cancelAt ? self::date($cancelAt - 1, $zone) : null;
+            $accessEnd = $packageEnd && (!$cancelAt || $cancelAt === ($state['package_cutoff'] ?? null)) ? $packageEnd : $cancelAt;
+            $member->ends_on = $packageEnd ? CarbonImmutable::createFromTimestamp($accessEnd, $zone)->subDay()->toDateString()
+                : ($cancelAt ? self::date($cancelAt - 1, $zone) : null);
+            if ($packageEnd) $member->package_terms = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_cancel','package_total']) +
+                ['package_ends_on' => self::date($packageEnd, $zone)];
             $member->save();
             if (!$contract->member_id) {
                 $trial = MembershipCollection::where('program_id', $contract->program_id)->where('customer_id', $contract->customer_id)
@@ -101,7 +161,7 @@ class AutomaticMembershipBilling
                 }
             }
             $contract->member_id = $member->id;
-            $contract->status = 'subscribed';
+            $contract->status = $packageEnd && $status === 'incomplete' ? 'open' : 'subscribed';
             $contract->save();
             return $contract;
         }, 3);
@@ -145,6 +205,10 @@ class AutomaticMembershipBilling
         $period = collect($invoice['lines']['data'] ?? [])->first(fn ($l) => empty($l['proration']) && ($l['type'] ?? '') === 'subscription')['period'] ?? null;
         abort_unless($period && $sum <= Money::toMinor($contract->terms['sale_quote']['regular_amount'], $contract->currency), 409,
             'Check the Stripe invoice amount and service period against the accepted membership.');
+        if (isset($contract->billing_state['package_end'])) {
+            abort_unless($period['start'] < $contract->billing_state['package_end'] && $sum === $contract->amount_minor, 409,
+                'This instalment differs from the accepted fixed-term package. Check its Stripe invoice.');
+        }
         $order = DB::transaction(function () use ($contract, $invoice, $period, $sum, $paid) {
             $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
             $member = ProviderMember::whereKey($contract->member_id)->lockForUpdate()->firstOrFail();
@@ -191,7 +255,15 @@ class AutomaticMembershipBilling
         $sub = $this->gateway->subscription($contract->stripe_subscription_id);
         $contract = $this->sync($contract, $sub, $observed);
         $state = $contract->billing_state;
-        if (in_array($state['status'], ['canceled','incomplete_expired'], true) || $state['cancel_at']) return;
+        if (in_array($state['status'], ['canceled','incomplete_expired'], true)) return;
+        if (isset($state['package_end'])) {
+            if ($contract->terms['sale_quote']['package_cancel'] !== 'period_end' || $state['cancel_at'] <= $state['period_end']) return;
+            $observed = $this->observation();
+            $sub = $this->gateway->cancelSubscription($sub['id'], $state['period_end'], false, 'early-end-package:'.$contract->reference);
+            $this->sync($contract, $sub, $observed);
+            return;
+        }
+        if ($state['cancel_at']) return;
         $trial = $state['status'] === 'trialing';
         $current = !empty($sub['test_clock']) && empty($sub['livemode']) ? $this->gateway->testClockTime($sub['test_clock']) : now()->timestamp;
         $termEnd = !$trial && $state['term_end'] > $current ? $state['term_end'] : null;
@@ -226,7 +298,17 @@ class AutomaticMembershipBilling
         $next = in_array($s['status'], ['active','trialing'], true) && (!$s['cancel_at'] || $s['cancel_at'] > $s['period_end']) ? self::date($s['period_end'], $zone) : null;
         $cycles = $quote['offer_cycles'] ?? 0;
         $discounted = $cycles && MembershipCollection::where('contract_id', $contract->id)->whereIn('status', ['paid','settling'])->count() < $cycles;
-        return ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
+        $package = [];
+        if (isset($quote['package_months'])) {
+            $early = $s['cancel_at'] && $s['cancel_at'] < $s['package_end'] && $s['cancel_at'] !== ($s['package_cutoff'] ?? null);
+            $package = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_total','package_cancel']) + [
+                'package_ends_on' => self::date($s['package_end'], $zone), 'cancel_scheduled_for' => $early ? self::date($s['cancel_at'], $zone) : null,
+                'can_cancel' => $quote['package_cancel'] === 'period_end' && !$early && $s['cancel_at'] > $s['period_end']
+                    && in_array($s['status'], ['active','past_due','unpaid'], true),
+            ];
+            if (!empty($s['package_completed'])) $package['status'] = 'expired';
+        }
+        return $package + ['billing_mode' => 'automatic', 'auto_status' => $s['status'], 'trial' => $trial, 'can_pause' => false,
             'trial_ends_on' => self::date($s['trial_end'], $zone), 'commitment_ends_on' => self::date($s['term_end'], $zone),
             'cancel_scheduled_for' => self::date($s['cancel_at'], $zone), 'next_due_on' => $next,
             'next_amount' => $next ? ($discounted ? $quote['first_amount'] : $quote['regular_amount']) : null,

@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { selectedCity } from '../../lib/customerSession.js'
 import { loadPrograms } from '../../customer/data.js'
-import { audienceFilterOptions, membershipAudience } from '../../lib/membershipCategories.js'
+import { audienceFilterOptions, membershipAudience, membershipCategoryLabel } from '../../lib/membershipCategories.js'
 import ProgramCard from '../components/ProgramCard.vue'
 import RecruitBanner from '../components/RecruitBanner.vue'
 import { Search, Dumbbell, SlidersHorizontal } from 'lucide-vue-next'
@@ -25,10 +25,9 @@ const audChips = computed(() => audienceFilterOptions(all.value))
 const showFilters = ref(false)
 const fCat = ref('all')
 const fSub = ref('all')
-const CAT_LABELS = { gym: 'Gym', class: 'Classes', academy: 'Academy' }
 const availCategories = computed(() =>
   [...new Set(all.value.map(p => p.category).filter(Boolean))]
-    .map(k => ({ key: k, label: CAT_LABELS[k] || (k.charAt(0).toUpperCase() + k.slice(1)) })))
+    .map(k => ({ key: k, label: membershipCategoryLabel(k) })))
 const availTypes = computed(() => {
   const pool = fCat.value === 'all' ? all.value : all.value.filter(p => p.category === fCat.value)
   return [...new Set(pool.map(p => p.sport).filter(Boolean))].sort()

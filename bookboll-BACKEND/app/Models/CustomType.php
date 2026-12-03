@@ -35,6 +35,25 @@ class CustomType extends Model
         'approved_at' => 'datetime',
     ];
 
+    public static function approveForListing(string $domain, ?string $name, ?string $category): void
+    {
+        $clean = trim((string) $name);
+        $cat = trim((string) $category);
+        if ($clean === '' || $cat === '') {
+            return;
+        }
+
+        self::query()
+            ->where('domain', $domain)
+            ->where('category', $cat)
+            ->where('status', CustomType::STATUS_PENDING)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($clean)])
+            ->update([
+                'status'      => CustomType::STATUS_APPROVED,
+                'approved_at' => now(),
+            ]);
+    }
+
     protected function activityLogName(): string
     {
         return 'custom_type';

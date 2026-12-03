@@ -17,6 +17,9 @@ const props = defineProps({
   options:    { type: Array, default: () => [] },   // [{ value, label, sub, right, disabled }]
   placeholder:{ type: String, default: 'Select…' },
   createLabel:{ type: String, default: '' },
+  ariaLabel:  { type: String, default: '' },
+  searchable: { type: Boolean, default: false },
+  createFromQuery: { type: Boolean, default: false },
   emptyText:  { type: String, default: 'Nothing here yet' },
   editable:   { type: Boolean, default: false },    // show a pencil to edit each option
   deletable:  { type: Boolean, default: false },    // show a trash to delete each option
@@ -39,11 +42,11 @@ const selected = computed(() => props.options.find(o => sameValue(o.value, props
 async function toggle() {
   open.value = !open.value
   query.value = ''
-  if (open.value && props.options.length > 5) { await nextTick(); searchInput.value?.focus() }
+  if (open.value && (props.searchable || props.options.length > 5)) { await nextTick(); searchInput.value?.focus() }
 }
 function close() { open.value = false; trigger.value?.focus() }
 function pick(o) { if (o.disabled) return; emit('update:modelValue', o.value); close() }
-function onCreate() { close(); emit('create') }
+function onCreate() { close(); if (props.createFromQuery) emit('create', query.value.trim()); else emit('create') }
 function onEdit(o) { close(); emit('edit', o.value) }
 function onDelete(o) { close(); emit('delete', o.value) }
 function onDoc(e) { if (open.value && root.value && !root.value.contains(e.target)) open.value = false }
@@ -54,13 +57,13 @@ onUnmounted(() => document.removeEventListener('click', onDoc, true))
 
 <template>
   <div class="psel" ref="root" @keydown="onKey">
-    <button ref="trigger" type="button" class="psel-trigger" :aria-expanded="open" :class="{ open, empty: !selected }" @click.stop="toggle">
+    <button ref="trigger" type="button" class="psel-trigger" :aria-expanded="open" :aria-label="ariaLabel || undefined" :class="{ open, empty: !selected }" @click.stop="toggle">
       <span class="psel-value">{{ selected ? selected.label : placeholder }}</span>
       <ChevronDown :size="16" class="psel-caret" :class="{ rot: open }" />
     </button>
 
     <div v-if="open" class="psel-menu">
-      <label v-if="options.length > 5" class="psel-search"><Search :size="16" /><input ref="searchInput" v-model="query" type="search" aria-label="Search available options" placeholder="Search options…" /></label>
+      <label v-if="searchable || options.length > 5" class="psel-search"><Search :size="16" /><input ref="searchInput" v-model="query" type="search" aria-label="Search available options" placeholder="Search options…" /></label>
       <div class="psel-scroll">
         <div
           v-for="o in filtered" :key="o.value"

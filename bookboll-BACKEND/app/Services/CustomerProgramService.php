@@ -593,12 +593,20 @@ class CustomerProgramService
         $settings = $p->listing_details ?? [];
         $promotion = $settings['promotion'] ?? 'none';
         $freePeriod = !empty($settings['trial_months']) ? $settings['trial_months'].'-month' : ($settings['trial_days'] ?? 0).'-day';
-        $offerBadge = match ($promotion) { 'trial' => $freePeriod.' free trial', 'offer' => 'Membership offer', default => '' };
+        $offerBadge = match ($promotion) { 'trial' => $freePeriod.' free trial', 'offer' => 'Membership offer', 'package' => ($settings['package_months'] ?? '').'-month package', default => '' };
         $memberCount = 0;
         $price = (float) ($promotion === 'offer' ? $settings['offer_price'] : $p->monthly_price);
+        $package = [];
+        if ($promotion === 'package') {
+            $package = array_intersect_key($settings, array_flip(['package_months', 'package_payments', 'package_monthly_price', 'package_upfront_price']));
+            $price = (float) (($settings['package_payments'] ?? '') === 'upfront' ? $settings['package_upfront_price'] : $settings['package_monthly_price']);
+        }
         $venue = $p->venue;
 
         return [
+            ...$package,
+            'promotion' => $promotion,
+            'standard_monthly_price' => (float) $p->monthly_price,
             'id'           => $p->uuid,
 
             'name'         => $p->name,

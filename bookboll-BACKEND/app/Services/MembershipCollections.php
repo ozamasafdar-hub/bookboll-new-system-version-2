@@ -31,8 +31,9 @@ class MembershipCollections
             $channel = $brand ? 'provider_site' : 'marketplace';
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
             $terms = $program->listing_details ?? [];
-            $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false));
-            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic']) {
+            $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false), $consent['payment_option'] ?? null);
+            if (isset($quote['package_months']) && $terms['package_payments'] === 'both') abort_unless(isset($consent['payment_option']), 422, 'Choose monthly instalments or a single upfront payment.');
+            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months'])) {
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
@@ -62,6 +63,7 @@ class MembershipCollections
             }
             $last = (clone $previous)->whereIn('status', ['paid', 'settling'])->whereNotNull('member_id')->latest('id')->first();
             $member = $last ? ProviderMember::find($last->member_id) : null;
+            abort_if($member?->effectiveStatus() === 'active' && isset($last->terms['sale_quote']['package_months']), 409, 'Your package is already active. Check My memberships for its end date.');
             if ($member && $member->billing_interval !== 'once' && $member->effectiveStatus() === 'active') {
                 $member = $this->dues->sync($member);
                 $due = $this->dues->firstDue($this->dues->summary($member));
@@ -71,8 +73,7 @@ class MembershipCollections
             }
 
             abort_if($member?->status === 'paused', 409, 'Resume your membership before paying for another period.');
-            $amount = $plan?->amount ?? (($terms['promotion'] ?? '') === 'offer' ? $terms['offer_price'] : $program->monthly_price);
-            return $this->order($program, $amount, $plan?->currency ?? ($program->currency ?: 'AED'), $plan?->interval ?? ($program->billing_interval ?: 'once'),
+            return $this->order($program, $quote['first_amount'], $quote['currency'], $quote['interval'],
                 ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
         };
         for ($attempt = 0; $attempt < 3; ++$attempt) {
@@ -80,9 +81,14 @@ class MembershipCollections
             $order = DB::transaction($reserve, 3);
             if (!$stale) return $this->link($order);
             // Finish any interrupted session creation with its original idempotency key before expiring it.
-            if (!$order->session_id) $this->link($order);
+            if (!$order->session_id && !$order->stripe_subscription_id) $this->link($order);
             $status = $this->refresh($order->refresh());
-            if ($status === 'open') {
+            if ($order->stripe_subscription_id && in_array($status, ['canceled','incomplete_expired'], true)) $status = 'expired';
+            if (in_array($status, ['open','incomplete'], true) && $order->stripe_subscription_id) {
+                app(AutomaticMembershipBilling::class)->expireInitialInvoice($order);
+                $status = $this->refresh($order);
+                if (in_array($status, ['canceled','incomplete_expired'], true)) $status = 'expired';
+            } elseif ($status === 'open') {
                 try {
                     $this->gateway->expire($order->session_id);
                 } catch (InvalidRequestException $e) {
@@ -164,6 +170,9 @@ class MembershipCollections
     public function link(MembershipCollection $order): string
     {
         abort_unless($order->status === 'open', 409, 'This checkout is closed. Refresh the membership to continue.');
+        if (($order->terms['sale_quote']['payment_option'] ?? '') === 'monthly') {
+            return app(AutomaticMembershipBilling::class)->packageInvoice($order);
+        }
         if ($order->session_id) {
             $session = $this->refresh($order);
             abort_unless($session === 'open', 409, $session === 'expired' ? 'The link expired. Request a new link.' : 'This payment was already received.');
@@ -185,6 +194,9 @@ class MembershipCollections
     public function refresh(MembershipCollection $order): string
     {
         if ($order->stripe_invoice_id) return app(AutomaticMembershipBilling::class)->invoice($order->stripe_invoice_id);
+        if (($order->terms['sale_quote']['payment_option'] ?? '') === 'monthly' && $order->stripe_subscription_id) {
+            return app(AutomaticMembershipBilling::class)->refreshPackage($order);
+        }
         if (! $order->session_id) {
             return $order->status;
         }
@@ -229,8 +241,9 @@ class MembershipCollections
                 $amount = Money::toMajor($order->amount_minor, $order->currency);
                 if (! $member) {
                     $start = $paidAt->copy()->timezone(ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'))->toDateString();
-                    $duration = $order->terms['duration_count'] ?? null;
-                    $end = $duration ? match ($order->terms['duration_unit'] ?? null) {
+                    $packageMonths = $order->terms['sale_quote']['package_months'] ?? null;
+                    $duration = $packageMonths ?: ($order->terms['duration_count'] ?? null);
+                    $end = $duration ? match ($packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null)) {
                         'days' => Carbon::parse($start)->addDays($duration)->subDay(),
                         'weeks' => Carbon::parse($start)->addWeeks($duration)->subDay(),
                         'months' => Carbon::parse($start)->addMonthsNoOverflow($duration)->subDay(),
@@ -238,6 +251,8 @@ class MembershipCollections
                     } : null;
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
                         'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end?->toDateString(), 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
+                        'package_terms' => $packageMonths ? \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_cancel','package_total']) +
+                            ['package_ends_on' => $end->copy()->addDay()->toDateString()] : null,
                         'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
                     $trial = MembershipCollection::where('program_id', $order->program_id)->where('customer_id', $customer->id)
                         ->where('status', 'trial')->lockForUpdate()->first();

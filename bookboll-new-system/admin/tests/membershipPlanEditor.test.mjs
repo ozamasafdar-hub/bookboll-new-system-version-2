@@ -1,6 +1,14 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {editMembership, membershipPayload, venueCurrency, scheduleIssue, stepIssue} from '../src/lib/membershipPlanEditor.js'
+import {packageEndsOn} from '../src/lib/memberSuite.js'
+
+test('manual package dates use calendar months and include the final paid day',()=>{
+  assert.equal(packageEndsOn('2026-12-03',6),'2027-06-02')
+  assert.equal(packageEndsOn('2027-01-31',1),'2027-02-27')
+  assert.equal(packageEndsOn('2028-01-31',1),'2028-02-28')
+  assert.equal(packageEndsOn('',6),'')
+})
 test('source currency comes from the chosen venue or its country and never defaults to a previous venue', () => {
   const countries=[{id:1,currency_code:'QAR'},{id:2,currency_code:'AUD'}],cities=[{id:8,country_id:2,currency_override:'NZD'}]
   assert.equal(venueCurrency({currency_override:'JPY',country_id:1},countries,cities),'JPY')
@@ -53,4 +61,49 @@ test('seven structured audiences continue to populate the existing age and gende
  const p=membershipPayload(f,'GBP',false)
  assert.equal(p.audience,'adults')
  assert.equal(p.gender_policy,'men')
+})
+
+test('new listings start with automatic renewal and All levels, while existing manual plans keep their terms',()=>{
+  assert.equal(editMembership({location_id:24}).listing_details.billing_mode,'automatic')
+  assert.equal(editMembership().listing_details.level,'All levels')
+  assert.equal(editMembership({id:10,billing_interval:'monthly'}).listing_details.billing_mode,'manual')
+  assert.equal(editMembership({id:11,listing_details:{level:'Advanced'}}).listing_details.level,'Advanced')
+})
+
+test('coach profiles and reordered cover photos preserve existing data, while an explicit off clears the profile',()=>{
+  const f=editMembership({id:7,coach_name:'Amal',photo_url:'cover',images:[{url:'pool'},{url:'cover'},'pool',null,{}],listing_details:{coach_photo_url:'portrait',coach_message:'Welcome'}})
+  assert.equal(f.listing_details.coach_enabled,true)
+  assert.deepEqual(f.images,['cover','pool'])
+  assert.equal(membershipPayload(f,'QAR',true).coach_name,'Amal')
+  f.listing_details.coach_enabled=false
+  const hidden=membershipPayload(f,'QAR',false)
+  assert.equal(hidden.coach_name,'')
+  assert.equal(hidden.listing_details.coach_photo_url,null)
+  assert.equal(hidden.listing_details.coach_message,null)
+})
+
+test('fixed-term package validates each payable price, end policy and active payment choices',()=>{
+ const f=editMembership({id:3,billing_interval:'monthly',monthly_price:100,listing_details:{
+    billing_mode:'automatic',promotion:'package',package_payments:'both',package_months:4,package_monthly_price:85,package_upfront_price:300,package_cancel:'period_end',commitment_months:6}})
+ const terms=f.listing_details
+ const body=()=>membershipPayload(f,'QAR',false)
+ const issue=()=>stepIssue('offers',body(),'QAR')
+ assert.equal(issue(),'')
+ assert.equal(body().listing_details.commitment_months,null)
+ terms.package_monthly_price=100
+ assert.match(issue(),/discounted monthly payment/)
+ terms.package_monthly_price=85
+ terms.package_upfront_price=399.995
+ assert.match(issue(),/upfront price/)
+ terms.package_upfront_price=400
+ assert.match(issue(),/upfront price/)
+ terms.package_payments='monthly'
+ assert.equal(issue(),'')
+ assert.equal(body().listing_details.package_upfront_price,null)
+ terms.package_upfront_price=320
+ terms.package_payments='upfront'
+ assert.equal(body().listing_details.package_cancel,'term_end')
+ assert.equal(body().listing_details.package_monthly_price,null)
+ terms.promotion='none'
+ assert.ok(!Object.hasOwn(body().listing_details,'package_months'))
 })

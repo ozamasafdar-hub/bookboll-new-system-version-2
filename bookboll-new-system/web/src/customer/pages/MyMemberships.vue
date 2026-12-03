@@ -56,6 +56,8 @@ async function manageOnline(m, action) {
     let message = 'Cancel this membership and end access now?'
     if (m.billing_mode === 'automatic' && m.auto_status === 'trialing') {
       message = 'Cancel your free trial now? Your access ends and your card will not be charged.'
+    } else if (m.package_months && m.package_cancel === 'period_end') {
+      message = 'End this package after your current paid month? Future instalments will stop.'
     } else if (m.billing_mode === 'automatic' && m.commitment_ends_on) {
       message = 'Schedule cancellation on the first date allowed by your plan? Your minimum paid term ends ' + billingDate(m.commitment_ends_on) + '.'
     } else if (!m.trial && m.cancel_mode === 'period_end') {

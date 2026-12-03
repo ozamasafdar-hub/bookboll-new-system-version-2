@@ -159,7 +159,7 @@ class ApprovalsDashboardService
             'admin_note'         => '',
             'previous_snapshot'  => null,
         ]);
-        $this->promoteType(CustomType::DOMAIN_VENUE, $li->sport_category ?: ($li->sportsCategory?->name ?? ''), $li->category);
+        CustomType::approveForListing(CustomType::DOMAIN_VENUE, $li->sport_category ?: ($li->sportsCategory?->name ?? ''), $li->category);
     }
 
     protected function requestListingChanges(string $id, string $note)
@@ -237,6 +237,7 @@ class ApprovalsDashboardService
         DB::transaction(function () use ($pg) {
             $locked = ClassProgram::whereKey($pg->id)->lockForUpdate()->firstOrFail();
             $this->publishProgram($locked);
+            CustomType::approveForListing(CustomType::DOMAIN_PROGRAM, $locked->sport_category, $locked->category);
             app(MembershipListingSchedule::class)->sync($locked, auth()->id());
         });
     }
@@ -266,7 +267,6 @@ class ApprovalsDashboardService
             'admin_note'         => '',
             'previous_snapshot'  => null,
         ]);
-        $this->promoteType(CustomType::DOMAIN_PROGRAM, $pg->sport_category ?? '', $pg->category);
     }
 
     protected function requestProgramChanges(string $id, string $note)
@@ -489,25 +489,6 @@ class ApprovalsDashboardService
         }
 
         return true;
-    }
-
-    protected function promoteType(string $domain, ?string $name, ?string $category): void
-    {
-        $clean = trim((string) $name);
-        $cat = trim((string) $category);
-        if ($clean === '' || $cat === '') {
-            return;
-        }
-
-        CustomType::query()
-            ->where('domain', $domain)
-            ->where('category', $cat)
-            ->where('status', CustomType::STATUS_PENDING)
-            ->whereRaw('LOWER(name) = ?', [mb_strtolower($clean)])
-            ->update([
-                'status'      => CustomType::STATUS_APPROVED,
-                'approved_at' => now(),
-            ]);
     }
 
     /**

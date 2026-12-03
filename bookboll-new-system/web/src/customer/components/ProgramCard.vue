@@ -4,8 +4,9 @@ import { MapPin, Dumbbell, ChevronRight } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
 import { haversineKm, formatDistance } from '../../lib/distance.js'
 import { membershipPriceUnit } from '../../lib/membershipBilling.js'
-import { membershipAudienceLabel } from '../../lib/membershipCategories.js'
+import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
 const props = defineProps({ program: { type: Object, required: true } })
+const packageTerms = computed(() => props.program.promotion === 'package' ? props.program : null)
 const img = computed(() => props.program.image || '')
 const color = computed(() => props.program.color || '#7c3aed')
 const audience = computed(() => membershipAudienceLabel(props.program))
@@ -27,10 +28,14 @@ const distance = computed(() => {
       <span v-if="distance" class="pc-dist"><MapPin :size="11" /> {{ distance }}</span>
     </div>
     <div class="pc-body">
-      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">View membership options</small>
+      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">{{ membershipCategoryLabel(program.category) }}<template v-if="packageTerms"> · {{ packageTerms.package_months }}-month package</template></small>
       <div class="pc-foot">
-        <span v-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ membershipPriceUnit(program.billing_interval || program.interval, program.session_count) }}</span></span>
-        <span v-if="!Number(program.price)" class="pc-price">View plans</span>
+        <div v-if="packageTerms" class="pc-package-prices">
+          <span v-if="['monthly','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_monthly_price).toLocaleString() }} <span class="pc-per">/ month</span></span>
+          <span v-if="['upfront','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_upfront_price).toLocaleString() }} <span class="pc-per">upfront</span></span>
+        </div>
+        <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ membershipPriceUnit(program.billing_interval || program.interval, program.session_count) }}</span></span>
+        <span v-else class="pc-price">View plans</span>
         <span class="pc-foot-r"><span v-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
       </div>
     </div>
@@ -97,4 +102,5 @@ const distance = computed(() => {
      blue/rose on phones — they're the "who can join" tag users scan for. */
   .pc-aud.aud-kids, .pc-aud.aud-adults, .pc-aud.aud-both, .pc-aud.aud-ladies, .pc-aud.aud-men { background: rgba(15,23,42,.72); }
 }
+.pc-package-prices{display:grid;gap:3px}
 </style>

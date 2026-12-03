@@ -13,6 +13,8 @@ const failed = computed(() => automatic.value && (['past_due', 'unpaid', 'incomp
 const invoice = computed(() => action.value?.kind === 'resolve_invoice' ? safeInvoiceUrl(action.value.url) : '')
 const trialing = computed(() => automatic.value && member.value.auto_status === 'trialing')
 const canConvert = computed(() => action.value?.kind === 'convert_trial')
+const fixedPackage = computed(() => Number(member.value.package_months) > 0)
+const firstInvoice = computed(() => fixedPackage.value && member.value.auto_status === 'incomplete' && invoice.value)
 const canManage = computed(() => automatic.value
   ? !member.value.cancel_scheduled_for && ['trialing','active','past_due','unpaid','paused'].includes(member.value.auto_status)
   : ['active', 'paused'].includes(member.value.status))
@@ -22,6 +24,7 @@ const listing = computed(() => ({
 }))
 
 const status = computed(() => {
+  if (firstInvoice.value) return 'First payment due'
   if (failed.value) return 'Payment needs attention'
   if (member.value.cancel_scheduled_for && member.value.status !== 'cancelled') return 'Cancellation scheduled'
   if (automatic.value && ['canceled','incomplete_expired'].includes(member.value.auto_status)) return 'Ended'
@@ -44,7 +47,8 @@ const status = computed(() => {
       <strong class="plan-state" :class="{ due: renewal || failed }">{{ status }}</strong>
     </header>
     <div v-if="failed" class="plan-billing">
-      <strong>Your automatic payment is outstanding.</strong>
+      <strong v-if="firstInvoice">Pay {{ money(action.amount, action.currency) }} to start your package.</strong>
+      <strong v-else>Your automatic payment is outstanding.</strong>
       <p v-if="invoice">Review your invoice in Stripe to complete the payment.</p>
       <p v-else>Refresh My memberships for the latest invoice status.</p>
     </div>
@@ -64,18 +68,23 @@ const status = computed(() => {
     <div v-else-if="member.next_due_on" class="plan-billing">
       <p>{{ automatic ? 'Next automatic payment' : 'Next payment' }}<span v-if="member.next_amount != null && member.currency"> of <b>{{ money(member.next_amount, member.currency) }}</b></span> due <time :datetime="member.next_due_on">{{ date(member.next_due_on) }}</time>.</p>
     </div>
+    <div v-if="fixedPackage" class="plan-billing">
+      <strong>{{ member.package_months }}-month package · {{ member.payment_option === 'upfront' ? 'Paid upfront' : 'Monthly instalments' }}</strong>
+      <p v-if="member.package_ends_on && !member.cancel_scheduled_for">Package {{ ['cancelled','expired'].includes(member.status) ? 'ended' : 'ends automatically' }} on <time :datetime="member.package_ends_on">{{ date(member.package_ends_on) }}</time>.</p>
+      <p v-if="member.payment_option === 'monthly' && member.package_cancel === 'term_end' && member.status === 'active'">Your instalments run through the full package term.</p>
+    </div>
     <p v-if="member.cancel_scheduled_for && member.status !== 'cancelled'" class="access-end">Cancellation takes effect on <time :datetime="member.cancel_scheduled_for">{{ date(member.cancel_scheduled_for) }}</time>.</p>
-    <p v-else-if="automatic && member.commitment_ends_on && canManage && !trialing" class="access-end">Minimum paid term ends <time :datetime="member.commitment_ends_on">{{ date(member.commitment_ends_on) }}</time>.</p>
-    <p v-if="member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
+    <p v-else-if="!fixedPackage && automatic && member.commitment_ends_on && canManage && !trialing" class="access-end">Minimum paid term ends <time :datetime="member.commitment_ends_on">{{ date(member.commitment_ends_on) }}</time>.</p>
+    <p v-if="!fixedPackage && member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
     <footer>
-      <a v-if="invoice" :href="invoice" class="personal-button primary">Resolve payment in Stripe</a>
+      <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Resolve payment in Stripe' }}</a>
       <button v-if="renewal" type="button" class="personal-button primary" :disabled="busy" @click="$emit('pay', member)">{{ opening ? 'Opening checkout…' : 'Pay ' + money(action.amount, action.currency) }}</button>
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
       <router-link v-else-if="member.listing_visible !== false" :to="listing" class="plan-link">View plan</router-link>
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
-      <button v-if="canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing ? 'Cancel free trial' : 'Cancel membership' }}</button>
+      <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing ? 'Cancel free trial' : 'Cancel membership' }}</button>
     </footer>
   </article>
 </template>

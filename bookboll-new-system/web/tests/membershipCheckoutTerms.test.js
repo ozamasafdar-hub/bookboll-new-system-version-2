@@ -38,3 +38,14 @@ test('four included visits are priced once for the whole pack', () => {
   assert.equal(membershipPriceUnit('monthly', 4), '/month')
   assert.equal(schedule({...plan, interval:'session', regular_amount:120, first_amount:120, offer_cycles:null, commitment_months:0, session_count:4})['One-time pack price'], 'QAR 120.00 for 4 sessions')
 })
+
+
+test('fixed packages show the agreed total and expiry for both payment choices', () => {
+  const fixed = { currency:'QAR', package_months:3, first_amount:80, package_total:240, package_ends_on:'2027-03-03', payment_option:'monthly' }
+  assert.equal(schedule(fixed)['Payment schedule'], '3 monthly payments of QAR 80.00')
+  assert.equal(schedule(fixed)['Full-term total'], 'QAR 240.00')
+  assert.equal(schedule(fixed)['Package ends'], billingDate(fixed.package_ends_on))
+  const upfront = schedule({...fixed, payment_option:'upfront', first_amount:225, package_total:225})
+  assert.equal(upfront['Payment schedule'], 'One payment for the full 3-month package')
+  assert.equal(upfront['Recurring price'], undefined)
+})

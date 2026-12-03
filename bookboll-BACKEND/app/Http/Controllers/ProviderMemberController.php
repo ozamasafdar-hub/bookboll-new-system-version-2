@@ -42,7 +42,8 @@ class ProviderMemberController extends Controller {
         }
         $page=$q->latest('id')->paginate(30);
         return sendSuccess('Member register loaded',['members'=>$page->getCollection()->map(fn($m)=>$this->map($m)), 'total'=>$page->total(),'page'=>$page->currentPage(),'last_page'=>$page->lastPage(),
-            'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)]),
+            'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)] +
+                (($p->listing_details['promotion'] ?? '') === 'package' ? \Illuminate\Support\Arr::only($p->listing_details, ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']) : [])),
             'plans'=>ProviderMemberPlan::whereIn('program_id',$this->programs($r)->select('id'))->orderBy('name')->get()]);
     }
     public function show(Request $r, int $id) {
@@ -54,7 +55,7 @@ class ProviderMemberController extends Controller {
     }
     private function validated(Request $r): array {
         $d=$r->validate(['program_id'=>'required|integer','name'=>'required|string|max:150','phone'=>'nullable|string|max:40','email'=>'nullable|email|max:190','guardian_name'=>'nullable|string|max:150','emergency_phone'=>'nullable|string|max:40','starts_on'=>'required|date_format:Y-m-d','ends_on'=>'nullable|date_format:Y-m-d|after_or_equal:starts_on','notes'=>'nullable|string|max:3000','agreed_fee'=>'required|numeric|min:0|max:1000000','currency'=>'required|regex:/^[A-Z]{3}$/']);
-        $this->programs($r)->findOrFail($d['program_id']);
+        $program = $this->programs($r)->findOrFail($d['program_id']);
         $terms=$r->validate(['plan_id'=>'nullable|integer','billing_interval'=>'sometimes|in:once,weekly,monthly,yearly']);
         $d=array_merge($d,$terms);
         foreach (['phone','emergency_phone'] as $field) if (!empty($d[$field])) {
@@ -68,6 +69,17 @@ class ProviderMemberController extends Controller {
                 $d=array_merge($d,['agreed_fee'=>$plan->amount,'currency'=>$plan->currency,'billing_interval'=>$plan->interval,'plan_name'=>$plan->name]);
             }
         }
+        if (!$r->route('id') && empty($d['plan_id']) && ($program->listing_details['promotion'] ?? null) === 'package') {
+            $option = $r->validate(['payment_option'=>'nullable|in:monthly,upfront'])['payment_option'] ?? null;
+            abort_if($program->listing_details['package_payments'] === 'both' && !$option, 422, 'Choose how this member will pay for the package.');
+            $quote = \App\Support\MembershipBillingQuote::for($program, null, false, $option);
+            $end = \Carbon\CarbonImmutable::parse($d['starts_on'])->addMonthsNoOverflow($quote['package_months']);
+            $d['package_terms'] = \Illuminate\Support\Arr::only($quote, ['package_months','payment_option','package_cancel','package_total']) + ['package_ends_on'=>$end->toDateString()];
+            $d['ends_on'] = $end->subDay()->toDateString();
+            $d['agreed_fee'] = $quote['first_amount'];
+            $d['currency'] = $quote['currency'];
+            $d['billing_interval'] = $quote['interval'];
+        }
         return $d;
     }
     public function store(Request $r) {
@@ -80,7 +92,7 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
-            if ($m->automatic_contract_id && ($d['ends_on'] ?? null) != $m->ends_on) {
+            if (($m->automatic_contract_id || $m->package_terms) && ($d['ends_on'] ?? null) != $m->ends_on) {
                 abort(422, 'Access dates follow the member’s online subscription.');
             }
             if ($m->automatic_contract_id || $m->billing_initialized) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
@@ -94,6 +106,17 @@ class ProviderMemberController extends Controller {
         $d=$r->validate(['status'=>'required|in:active,paused,cancelled','reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
+            if ($terms = $m->package_terms) {
+                abort_unless($d['status'] === 'cancelled' && $m->status === 'active', 422, 'A fixed-term package cannot be paused or restarted.');
+                if ($terms['payment_option'] === 'monthly' && $terms['package_cancel'] === 'period_end') {
+                    $currentEnd = $m->charges()->where('period_start','<=',$ledger->today($m))->max('period_end');
+                    if ($currentEnd) $m->ends_on = min($m->ends_on, $currentEnd);
+                    else $m->status = 'cancelled';
+                    $m->save();
+                }
+                $this->audit($r,$m,'Package cancellation recorded',['access_through'=>$m->ends_on,'reason'=>$d['reason']]);
+                return sendSuccess('The package ends on its recorded access date.');
+            }
             if ($old!=='active' && $d['status']==='active' && $m->billing_interval!=='once' && $m->next_due_on && $m->next_due_on<$ledger->today($m)) {
                 $m->next_due_on=$ledger->today($m); $m->billing_anchor=$m->next_due_on;
             }

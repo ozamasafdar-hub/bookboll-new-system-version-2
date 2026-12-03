@@ -41,19 +41,9 @@ class MembershipCheckoutGateway
                 'success_url' => $return, 'cancel_url' => $return.'?cancelled=1',
             ];
             $user = User::findOrFail($order->customer_id);
-            $prior = MembershipCollection::where('customer_id', $user->id)->whereNotNull('stripe_subscription_id')
-                ->whereNotNull('billing_state->stripe_customer')->latest('id')->first();
-            if ($known = ($prior?->billing_state['stripe_customer'] ?? $user->stripe_id)) {
-                try {
-                    $customer = $client->customers->retrieve($known);
-                    if (empty($customer->deleted) && ($prior || (string) ($customer->metadata['bookboll_user_id'] ?? '') === (string) $user->id)) {
-                        $params['customer'] = $customer->id;
-                    }
-                } catch (\Stripe\Exception\InvalidRequestException $e) {
-                    if ($e->getStripeCode() !== 'resource_missing') throw $e;
-                }
-            }
-            if (!isset($params['customer'])) $params['customer_email'] = $user->email;
+            $customer = $this->knownCustomer($client, $user);
+            if ($customer) $params['customer'] = $customer->id;
+            else $params['customer_email'] = $user->email;
             if ($quote['start_trial']) {
                 // Respect the date shown before consent even when a checkout is completed on a later day.
                 $trialEnd = \Carbon\CarbonImmutable::parse($quote['trial_end'], $quote['timezone'])->startOfDay()->timestamp;
@@ -103,6 +93,64 @@ class MembershipCheckoutGateway
     public function subscription(string $id): array
     {
         return $this->client()->subscriptions->retrieve($id)->toArray();
+    }
+
+    private function knownCustomer(StripeClient $client, User $user): ?\Stripe\Customer
+    {
+        $prior = MembershipCollection::where('customer_id', $user->id)->whereNotNull('stripe_subscription_id')
+            ->whereNotNull('billing_state->stripe_customer')->latest('id')->first();
+        $known = $prior?->billing_state['stripe_customer'] ?? $user->stripe_id;
+        if (!$known) return null;
+        try {
+            $customer = $client->customers->retrieve($known);
+            if (empty($customer->deleted) && ($prior || (string) ($customer->metadata['bookboll_user_id'] ?? '') === (string) $user->id)) return $customer;
+        } catch (\Stripe\Exception\InvalidRequestException $e) {
+            if ($e->getStripeCode() !== 'resource_missing') throw $e;
+        }
+        return null;
+    }
+
+    /** Create an already-bounded subscription. The hosted first invoice collects and saves the card. */
+    public function fixedSubscription(MembershipCollection $order): array
+    {
+        if ($order->stripe_subscription_id) return $this->subscription($order->stripe_subscription_id);
+        $client = $this->client();
+        $state = $order->billing_state ?? [];
+        $quote = $order->terms['sale_quote'];
+        if (empty($state['package_customer'])) {
+            $user = User::findOrFail($order->customer_id);
+            $customer = $this->knownCustomer($client, $user) ?? $client->customers->create([
+                'email' => $user->email, 'metadata' => ['bookboll_user_id' => $user->id],
+            ], ['idempotency_key' => 'package-customer:'.$order->reference]);
+            $anchor = !empty($customer->test_clock) ? $this->testClockTime($customer->test_clock) : now()->timestamp;
+            $cutoff = \Carbon\CarbonImmutable::createFromTimestamp($anchor, 'UTC')->addMonthsNoOverflow($quote['package_months'])->timestamp;
+            // Start with a conservative cap before Stripe confirms its actual billing anchor. The first paid
+            // invoice sync aligns the exact end. An interrupted write can never leave a fourth period open.
+            if (empty($customer->test_clock)) $cutoff -= 300;
+            // Keep the parameters repeatable across connection errors and concurrent buyer requests.
+            MembershipCollection::whereKey($order->id)->whereNull('billing_state->package_customer')
+                ->update(['billing_state' => json_encode($state + ['package_customer' => $customer->id, 'package_cutoff' => $cutoff], JSON_THROW_ON_ERROR)]);
+            $state = $order->fresh()->billing_state;
+        }
+        $customerId = $state['package_customer'];
+        foreach ($client->subscriptions->all(['customer' => $customerId, 'status' => 'all', 'limit' => 100])->autoPagingIterator() as $existing) {
+            if (($existing->metadata['reference'] ?? '') === $order->reference) return $existing->toArray();
+        }
+        $metadata = ['reference' => $order->reference, 'source' => 'member_subscription', 'terms_fingerprint' => $quote['fingerprint']];
+        $price = $client->prices->create(['currency' => strtolower($order->currency), 'unit_amount' => $order->amount_minor,
+            'recurring' => ['interval' => 'month'], 'product_data' => ['name' => $order->title]], ['idempotency_key' => 'package-price:'.$order->reference]);
+        $subscription = $client->subscriptions->create([
+            'customer' => $customerId, 'items' => [['price' => $price->id, 'quantity' => 1]],
+            'cancel_at' => (int) $state['package_cutoff'], 'proration_behavior' => 'none', 'payment_behavior' => 'default_incomplete',
+            'payment_settings' => ['payment_method_types' => ['card'], 'save_default_payment_method' => 'on_subscription'],
+            'metadata' => $metadata, 'description' => $order->title.' · '.$quote['package_months'].' monthly instalments',
+        ], ['idempotency_key' => 'fixed-membership:'.$order->reference]);
+        return $subscription->toArray();
+    }
+
+    public function voidInvoice(string $id): void
+    {
+        $this->client()->invoices->voidInvoice($id, []);
     }
 
     public function invoice(string $id): array

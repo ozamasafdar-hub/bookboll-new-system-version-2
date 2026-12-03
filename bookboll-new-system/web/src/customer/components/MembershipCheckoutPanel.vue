@@ -2,17 +2,30 @@
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { billingDate, billingMoney, paymentSchedule } from '../../lib/membershipBilling.js'
+import { billingDate, billingMoney, paymentSchedule, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
 const props = defineProps({
   programId: { type: String, required: true },
   planId: { type: [String, Number], default: null },
+  packageTerms: { type: Object, default: null }, standardMonthlyPrice: Number, currency: { type: String, default: '' },
   hasTrial: Boolean, checkingMemberships: Boolean, previousTrial: Boolean,
 })
 const router = useRouter()
 const mode = ref('paid'), quote = ref(null), checked = ref(false), quoting = ref(false)
 const busy = ref(false), error = ref(''), quoteError = ref('')
+const paymentOption = ref(null)
+const options = computed(() => {
+  const terms = props.packageTerms
+  if (!terms) return []
+  const choices = []
+  if (['monthly','both'].includes(terms.package_payments)) choices.push({ key:'monthly', label:'Monthly instalments', price:billingMoney(terms.package_monthly_price, props.currency) + ' / month' })
+  if (['upfront','both'].includes(terms.package_payments)) choices.push({ key:'upfront', label:'Pay in full', price:billingMoney(terms.package_upfront_price, props.currency) + ' once' })
+  return choices
+})
+watch([() => props.programId, options], () => { paymentOption.value = options.value.length === 1 ? options.value[0].key : null }, { immediate: true })
+const packageQuote = computed(() => Number(quote.value?.package_months) > 0)
+const packageMonthly = computed(() => packageQuote.value && quote.value.payment_option === 'monthly')
 const startTrial = computed(() => mode.value === 'trial' && props.hasTrial)
 const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
 const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy === 'auto_charge')
@@ -30,9 +43,10 @@ async function refreshQuote() {
   quoteError.value = ''
   quote.value = null
   attempt = crypto.randomUUID()
+  if (props.packageTerms && !paymentOption.value) { quoting.value = false; return }
   quoting.value = true
   try {
-    const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value)
+    const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value, paymentOption.value)
     if (version !== sequence) return
     if (!result.success || !result.data?.fingerprint) throw Error(result.message || 'Could not load the membership terms.')
     quote.value = result.data
@@ -42,7 +56,7 @@ async function refreshQuote() {
     if (version === sequence) quoting.value = false
   }
 }
-watch([() => props.programId, () => props.planId, startTrial], refreshQuote, { immediate: true })
+watch([() => props.programId, () => props.planId, startTrial, paymentOption], refreshQuote, { immediate: true })
 
 async function submit() {
   if (!checked.value || !quote.value || props.checkingMemberships || busy.value) return
@@ -54,7 +68,7 @@ async function submit() {
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     const result = expires.value
       ? await startMembershipTrial(props.programId, fingerprint)
-      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint)
+      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value)
     if (!result.success) {
       const message = result.message || 'Could not start the membership. Please try again.'
       if ([409, 422].includes(result.status)) await refreshQuote()
@@ -65,7 +79,11 @@ async function submit() {
       return
     }
     const url = new URL(result.data?.url)
-    if (url.origin !== 'https://checkout.stripe.com') throw Error('Could not open Stripe checkout. Please try again.')
+    if (packageMonthly.value && safeInvoiceUrl(url.href)) {
+      await router.push('/my-memberships')
+    } else if (url.origin !== 'https://checkout.stripe.com') {
+      throw Error('Could not open Stripe checkout. Please try again.')
+    }
     window.location.assign(url.href)
   } catch (e) { error.value = e.message }
   finally { busy.value = false }
@@ -80,6 +98,14 @@ async function submit() {
       <label><input type="radio" value="trial" v-model="mode"> Free trial</label>
       <label><input type="radio" value="paid" v-model="mode"> Start paid access today</label>
     </fieldset>
+    <p v-if="packageTerms && standardMonthlyPrice" class="package-standard">{{ packageTerms.package_months }}-month package · Standard rate {{ billingMoney(standardMonthlyPrice, currency) }} / month</p>
+    <fieldset v-if="options.length > 1" class="package-options" :disabled="busy">
+      <legend>How would you like to pay?</legend>
+      <label v-for="option in options" :key="option.key" :class="{ chosen: paymentOption === option.key }">
+        <input v-model="paymentOption" type="radio" name="package-payment" :value="option.key">
+        <span><strong>{{ option.label }}</strong><small>{{ option.price }}</small></span>
+      </label>
+    </fieldset>
     <p v-if="quoting" role="status">Loading your payment schedule…</p>
     <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
     <template v-else-if="quote">
@@ -87,25 +113,31 @@ async function submit() {
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>
-      <p v-if="expires">Your trial ends<span v-if="trialEnd"> on {{ trialEnd }}</span>. No card is required.</p>
+      <p v-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
+      <p v-else-if="expires">Your trial ends<span v-if="trialEnd"> on {{ trialEnd }}</span>. No card is required.</p>
       <p v-else-if="automatic">Your saved card is charged automatically until cancellation takes effect.</p>
       <p v-else-if="['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
       <details class="checkout-policies" open>
         <summary>Cancellation and pauses</summary>
         <p v-if="cardTrial">You can cancel during the free trial to avoid the first charge.</p>
-        <p v-if="automatic && Number(quote.commitment_months) > 0">Once paid access starts, your minimum term runs<span v-if="quote.commitment_ends_on"> until {{ billingDate(quote.commitment_ends_on) }}</span>. You can schedule a cancellation in My memberships.</p>
+        <p v-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
+        <p v-else-if="packageMonthly && quote.package_cancel === 'term_end'">You commit to all {{ quote.package_months }} instalments. Payments stop at the end of the package.</p>
+        <p v-else-if="packageMonthly">You can cancel in My memberships before the next instalment. Access ends after the month you have paid for.</p>
+        <p v-else-if="automatic && Number(quote.commitment_months) > 0">Once paid access starts, your minimum term runs<span v-if="quote.commitment_ends_on"> until {{ billingDate(quote.commitment_ends_on) }}</span>. You can schedule a cancellation in My memberships.</p>
         <p v-else-if="quote.cancel_mode === 'period_end'">Cancelling paid access keeps your membership active through the paid period.</p>
         <p v-else>Cancellation ends paid access immediately.</p>
         <p>{{ quote.pause_mode === 'allowed' && !automatic ? 'You can pause and resume in My memberships.' : 'This plan does not allow pauses.' }}</p>
       </details>
       <label class="accept-terms">
         <input v-model="checked" type="checkbox" :disabled="busy">
-        <span v-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
+        <span v-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
+        <span v-else-if="packageQuote">I agree to the package terms and the one-time price shown above.</span>
+        <span v-else-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
         <span v-else-if="expires">I agree to the free trial dates and cancellation terms.</span>
         <span v-else>I agree to the price, payment schedule and cancellation terms.</span>
       </label>
       <button type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
-        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
+        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : packageQuote ? 'Pay for package' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
       </button>
       <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     </template>
@@ -134,4 +166,5 @@ async function submit() {
 .pay-action:disabled { opacity: .55; cursor: default; }
 .membership-checkout .checkout-error { color: var(--danger-ink, #9e2838); }
 .membership-checkout :focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.package-options{border:0;padding:0;margin:14px 0;display:grid;gap:8px}.package-options legend{font-weight:650;margin-bottom:8px}.package-options label{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;cursor:pointer}.package-options label.chosen{border-color:var(--brand,#2563eb)}.package-options label small{display:block;margin-top:4px;color:var(--text-muted)}
 </style>

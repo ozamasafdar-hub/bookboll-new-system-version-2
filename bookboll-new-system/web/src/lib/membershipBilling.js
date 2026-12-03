@@ -28,6 +28,18 @@ export function billingDate(value) {
 
 export function paymentSchedule(quote, startTrial) {
   const rows = []
+  if (Number(quote.package_months) > 0) {
+    const months = Number(quote.package_months)
+    const total = billingMoney(quote.package_total, quote.currency)
+    if (quote.payment_option === 'monthly') {
+      rows.push({ label: 'Payment schedule', value: months + (months === 1 ? ' payment of ' : ' monthly payments of ') + billingMoney(quote.first_amount, quote.currency) })
+      rows.push({ label: 'Full-term total', value: total })
+    } else {
+      rows.push({ label: 'Payment schedule', value: 'One payment for the full ' + months + '-month package' })
+    }
+    if (quote.package_ends_on) rows.push({ label: 'Package ends', value: billingDate(quote.package_ends_on) })
+    return rows
+  }
   const expiring = startTrial && quote.trial_policy === 'expires'
   const cadence = intervalNoun(quote.interval)
   const recurring = ['weekly', 'monthly', 'yearly'].includes(quote.interval)

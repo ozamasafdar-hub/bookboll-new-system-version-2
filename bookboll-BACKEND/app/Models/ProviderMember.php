@@ -3,7 +3,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 class ProviderMember extends Model {
     protected $guarded = ['id'];
-    protected $casts = ['agreed_fee'=>'decimal:2'];
+    protected $casts = ['agreed_fee'=>'decimal:2', 'package_terms'=>'array'];
     public function program() { return $this->belongsTo(ClassProgram::class, 'program_id'); }
     public function attendance() { return $this->hasMany(ProviderMemberAttendance::class, 'member_id'); }
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }

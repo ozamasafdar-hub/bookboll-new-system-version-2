@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ClassProgram;
+use App\Models\CustomType;
 use Illuminate\Support\Facades\Log;
 use App\Support\AdminAlerts;
 use App\Models\ProviderTrialAgreement;
@@ -153,6 +154,24 @@ class ProgramSaveService
             abort_if(StripeMinimumCharge::isBelowFloor((float) $data['monthly_price'], $data['currency']), 422, 'The membership price is below the minimum for card payments in this currency.');
         }
         $settings = $data['listing_details'] ?? [];
+        if (array_key_exists('coach_enabled', $settings)) {
+            $settings['coach_enabled'] = (bool) $settings['coach_enabled'];
+            if (!$settings['coach_enabled']) {
+                $data['coach_name'] = '';
+                unset($settings['coach_photo_url'], $settings['coach_message']);
+            } elseif (!$isDraft) {
+                abort_if(trim($data['coach_name'] ?? '') === '', 422, 'Enter the coach or instructor’s name.');
+            }
+        }
+        if (($settings['promotion'] ?? '') === 'package') {
+            if (($settings['package_payments'] ?? '') === 'upfront') {
+                $settings['package_cancel'] = 'term_end';
+                unset($settings['package_monthly_price']);
+            } elseif (($settings['package_payments'] ?? '') === 'monthly') {
+                unset($settings['package_upfront_price']);
+            }
+        }
+        $data['listing_details'] = $settings;
         if (!$isDraft && ($settings['promotion'] ?? '') === 'offer') {
             abort_unless(\App\Support\Money::toMinor($settings['offer_price'] ?? 0, $data['currency'] ?? null) > 0 && \App\Support\Money::toMinor($settings['offer_price'], $data['currency'] ?? null) < \App\Support\Money::toMinor($data['monthly_price'] ?? 0, $data['currency'] ?? null), 422, 'The offer price must be above zero and below the standard price.');
         }
@@ -191,6 +210,9 @@ class ProgramSaveService
             ])->save();
 
             app(MembershipListingSchedule::class)->sync($program, $request->user()->id);
+            if ($stageMode === 'admin') {
+                CustomType::approveForListing(CustomType::DOMAIN_PROGRAM, $program->sport_category, $program->category);
+            }
 
             // Submission stamp — only when something actually entered the queue.
             if (! $isAdmin && in_array($stageMode, ['full', 'content'], true)) {
@@ -389,6 +411,24 @@ class ProgramSaveService
         if (!empty($settings['commitment_months'])) {
             abort_unless($automatic && $interval === 'monthly', 422, 'A minimum term needs monthly instalments paid automatically.');
         }
+        if ($promotion === 'package') {
+            abort_unless($automatic && $interval === 'monthly', 422, 'Choose monthly billing for a fixed-term package.');
+            abort_if(!empty($settings['commitment_months']), 422, 'Use the package cancellation policy to set the commitment.');
+            $months = (int) ($settings['package_months'] ?? 0);
+            $method = $settings['package_payments'] ?? null;
+            abort_unless($months >= 2 && $method && !empty($settings['package_cancel']), 422, 'Choose a package length, payment options and cancellation policy.');
+            $currency = $data['currency'];
+            $regular = Money::toMinor($data['monthly_price'], $currency);
+            foreach (['monthly' => $regular, 'upfront' => $regular * $months] as $option => $standard) {
+                if ($method !== 'both' && $method !== $option) {
+                    continue;
+                }
+                $price = (float) ($settings['package_'.$option.'_price'] ?? 0);
+                $minor = Money::toMinor($price, $currency);
+                abort_if($minor <= 0 || $minor >= $standard || Money::toMajor($minor, $currency) !== $price, 422, "Enter a discounted $option price in $currency.");
+                abort_if(StripeMinimumCharge::isBelowFloor($price, $currency), 422, "The $option price is below the minimum for card payments.");
+            }
+        }
         if ($promotion === 'trial') {
             abort_unless((bool) ($settings['trial_days'] ?? 0) !== (bool) ($settings['trial_months'] ?? 0), 422, 'Choose a trial length in days or calendar months.');
             abort_if(!$automatic && ($settings['trial_policy'] ?? 'expires') === 'auto_charge', 422, 'Choose what happens to the membership when its trial ends.');
@@ -418,7 +458,15 @@ class ProgramSaveService
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',
             'currency' => 'nullable|string|alpha:ascii|size:3', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
-            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule',
+            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule,package_months,package_payments,package_cancel,package_monthly_price,package_upfront_price,coach_enabled,coach_photo_url,coach_message',
+            'listing_details.package_months' => 'nullable|integer|between:2,24',
+            'listing_details.package_payments' => 'nullable|in:monthly,upfront,both',
+            'listing_details.package_cancel' => 'nullable|in:period_end,term_end',
+            'listing_details.package_monthly_price' => 'nullable|numeric|decimal:0,2|min:0|max:1000000',
+            'listing_details.package_upfront_price' => 'nullable|numeric|decimal:0,2|min:0|max:24000000',
+            'listing_details.coach_enabled' => 'nullable|boolean',
+            'listing_details.coach_message' => 'nullable|string|max:1000',
+            'listing_details.coach_photo_url' => 'nullable|url:http,https|max:2048',
             'listing_details.billing_mode' => 'nullable|in:manual,automatic',
             'listing_details.trial_policy' => 'nullable|in:expires,auto_charge',
             'listing_details.trial_months' => 'nullable|integer|between:1,3',
@@ -434,7 +482,7 @@ class ProgramSaveService
             ...array_fill_keys(array_map(fn ($key) => 'listing_details.'.$key, ['inclusions','age_group','level','duration','access','requirements','cancellation_policy','enrolment','pricing_note']), 'nullable|string|max:2000'),
             'listing_details.session_count' => 'nullable|integer|min:1|max:10000',
             'listing_details.duration_count' => 'nullable|integer|min:1|max:3650', 'listing_details.duration_unit' => 'nullable|in:days,weeks,months',
-            'listing_details.promotion' => 'nullable|in:none,offer,trial', 'listing_details.offer_price' => 'nullable|numeric|min:0|max:1000000',
+            'listing_details.promotion' => 'nullable|in:none,offer,trial,package', 'listing_details.offer_price' => 'nullable|numeric|min:0|max:1000000',
             'listing_details.trial_days' => 'nullable|integer|min:1|max:90', 'listing_details.cancel_mode' => 'nullable|in:immediate,period_end',
             'listing_details.pause_mode' => 'nullable|in:allowed,disabled',
             'photo_url' => 'nullable|url:http,https|max:2048', 'images' => 'nullable|array|max:12', 'images.*' => 'url:http,https|max:2048',

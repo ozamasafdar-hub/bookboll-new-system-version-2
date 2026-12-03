@@ -14,6 +14,60 @@ beforeEach(function () {
     $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
+it('publishes a discounted package with the same cover and payable options on both storefronts', function () {
+    $terms = [
+        'promotion' => 'package', 'billing_mode' => 'automatic', 'package_months' => 3,
+        'package_payments' => 'both', 'package_monthly_price' => 80, 'package_upfront_price' => 225,
+        'package_cancel' => 'period_end', 'coach_enabled' => true,
+        'coach_photo_url' => 'https://example.org/coach.jpg', 'coach_message' => 'See you at the pool.',
+    ];
+    $draft = [
+        'name' => 'Winter swimming', 'location_id' => $this->venue->id, 'monthly_price' => 100,
+        'category' => 'fitness', 'sport_category' => 'Swim training', 'coach_name' => 'Dana',
+        'images' => ['https://example.org/pool.jpg', 'https://example.org/lane.jpg'],
+    ];
+    $post = fn (array $settings) => $this->postJson('/api/admin/subscriptions/programs', $draft + ['listing_details' => $settings]);
+    foreach ([
+        ['package_months' => 1], ['package_payments' => null], ['package_upfront_price' => 300],
+        ['package_monthly_price' => null], ['package_cancel' => 'immediate'], ['package_upfront_price' => 224.999],
+        ['billing_mode' => 'manual'], ['commitment_months' => 4],
+    ] as $invalid) {
+        $post(array_replace($terms, $invalid))->assertUnprocessable();
+    }
+    $saved = $post($terms)->assertOk()->json('data.program');
+    $public = '/api/marketplace/programs/'.$saved['uuid'];
+    foreach (['', '?brand_owner='.$this->owner->id] as $channel) {
+        $this->getJson($public.$channel)->assertOk()->assertJsonPath('data.photos', $draft['images'])
+            ->assertJsonPath('data.program.listing_details.coach_message', 'See you at the pool.')
+            ->assertJsonPath('data.program.listing_details.package_upfront_price', 225);
+    }
+    $this->getJson('/api/marketplace/programs?brand_owner='.$this->owner->id)->assertOk()->assertJsonFragment([
+        'price' => 80, 'standard_monthly_price' => 100, 'package_payments' => 'both', 'package_months' => 3,
+    ]);
+    $terms['coach_enabled'] = false;
+    $terms['package_payments'] = 'upfront';
+    $this->putJson('/api/admin/subscriptions/programs/'.$saved['id'], $draft + ['listing_details' => $terms])->assertOk();
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.coach_name', '')
+        ->assertJsonMissingPath('data.program.listing_details.coach_photo_url')->assertJsonMissingPath('data.program.listing_details.coach_message');
+    $this->getJson('/api/marketplace/programs?brand_owner='.$this->owner->id)->assertOk()->assertJsonFragment([
+        'price' => 225, 'package_payments' => 'upfront',
+    ]);
+});
+
+it('adds a suggested activity to the public catalogue only when the listing change is approved', function () {
+    $url = '/api/admin/subscriptions/programs/'.$this->program->id;
+    $type = ['domain' => 'program', 'name' => 'Pilates circuit', 'category' => 'fitness'];
+    $data = ['name' => 'Winter circuit', 'sport_category' => $type['name'], 'category' => $type['category'],
+        'monthly_price' => 100, 'location_id' => $this->venue->id];
+    $this->actingAs($this->owner);
+    $this->postJson('/api/admin/custom-types', $type)->assertOk();
+    $this->putJson($url, $data)->assertOk()->assertJsonPath('data.stage_mode', 'content');
+    $this->assertDatabaseHas('custom_types', $type + ['status' => 'pending']);
+    $this->actingAs($this->admin);
+    $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve')->assertOk();
+    $this->assertDatabaseHas('custom_types', $type + ['status' => 'approved']);
+});
+
 function listingSub($test, array $extra=[]): MembershipListingSubscription {
  return MembershipListingSubscription::create(array_merge(['program_id'=>$test->program->id,'business_id'=>$test->business->id,'payer_id'=>$test->owner->id,'amount'=>20,'currency'=>'USD','status'=>'active','stripe_subscription_id'=>'sub_listing_qa'], $extra));
 }

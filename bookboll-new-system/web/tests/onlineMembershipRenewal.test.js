@@ -61,3 +61,22 @@ test('a failed renewal links to its Stripe invoice and a scheduled cancellation 
   assert.match(scheduled, /Cancellation takes effect/)
   assert.doesNotMatch(scheduled, /Cancel membership/)
 })
+
+
+test('fixed packages stop at their end date and only show a cancellation the plan offers', async () => {
+  const shared = {package_months:3,package_ends_on:'2027-03-03',status:'active',currency:'QAR'}
+  const prepaid=await card({...shared,payment_option:'upfront',billing_mode:'manual',can_cancel:false})
+  assert.match(prepaid,/Paid upfront/);assert.match(prepaid,/ends automatically/);assert.doesNotMatch(prepaid,/Cancel membership|Next payment/)
+  const monthly=await card({...shared,payment_option:'monthly',billing_mode:'automatic',auto_status:'active',package_cancel:'term_end',can_cancel:false})
+  assert.match(monthly,/full package term/);assert.doesNotMatch(monthly,/Cancel membership/)
+  const flexible=await card({...shared,payment_option:'monthly',billing_mode:'automatic',auto_status:'active',package_cancel:'period_end',can_cancel:true})
+  assert.match(flexible,/Cancel membership/)
+})
+
+
+test('an unpaid first package invoice can be resumed before any access is purchased', async () => {
+  const pending=await card({ package_months:3, payment_option:'monthly', billing_mode:'automatic', auto_status:'incomplete', can_cancel:false,
+    payment_action:{kind:'resolve_invoice',url:'https://invoice.stripe.com/test',amount:80,currency:'QAR'} })
+  assert.match(pending,/First payment due/);assert.match(pending,/Pay QAR 80.00 to start your package/)
+  assert.match(pending,/Pay first instalment in Stripe/);assert.doesNotMatch(pending,/Cancel membership/)
+})

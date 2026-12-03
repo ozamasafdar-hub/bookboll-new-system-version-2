@@ -55,7 +55,8 @@ class OnlineMembershipController extends Controller
     private function orders(Request $request)
     {
         return MembershipCollection::where('customer_id',$request->user()->id)->whereNotNull('member_id')
-            ->whereIn('status',['paid','settling','trial','subscribed'])->orderBy('id');
+            ->where(fn($q) => $q->whereIn('status',['paid','settling','trial','subscribed'])
+                ->orWhere(fn($w) => $w->where('status','open')->where('terms->sale_quote->payment_option','monthly')->whereNotNull('stripe_subscription_id')))->orderBy('id');
     }
 
     public function index(Request $request, ProviderMemberLedger $ledger)
@@ -65,6 +66,15 @@ class OnlineMembershipController extends Controller
         $query = $this->orders($request);
         if (!empty($filters['program'])) {
             $query->whereIn('program_id', ClassProgram::select('id')->where('uuid', $filters['program']));
+        }
+        $pending = (clone $query)->where('status','open')->whereNotNull('stripe_subscription_id')->limit(8)->get();
+        foreach ($pending as $contract) {
+            $program = ClassProgram::find($contract->program_id);
+            if (!$program || !MembershipListingPolicy::matchesBrand($program, $brand)) continue;
+            if (\Illuminate\Support\Facades\Cache::add('membership-invoice-refresh:'.$contract->id, true, 10)) {
+                try { app(AutomaticMembershipBilling::class)->refreshPackage($contract); }
+                catch (\Throwable $exception) { report($exception); }
+            }
         }
         $orders = $query->get()->unique('member_id');
         $members = ProviderMember::with('program.venue')->whereIn('id',$orders->pluck('member_id'))->get()->keyBy('id');
@@ -97,6 +107,11 @@ class OnlineMembershipController extends Controller
                 }
             }
             $automatic = $member->automatic_contract_id ? AutomaticMembershipBilling::presentation($order) : [];
+            if (($order->terms['sale_quote']['payment_option'] ?? null) === 'upfront') {
+                $automatic = \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_total','package_cancel']) + [
+                    'package_ends_on' => \Carbon\CarbonImmutable::parse($member->ends_on)->addDay()->toDateString(), 'can_cancel' => false, 'can_pause' => false,
+                ];
+            }
             $rows[] = $automatic + [
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
                 'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
@@ -124,6 +139,7 @@ class OnlineMembershipController extends Controller
     {
         $action = $request->validate(['action'=>'required|in:cancel,pause,resume'])['action'];
         $order = $this->orders($request)->where('member_id',$id)->firstOrFail();
+        abort_if(($order->terms['sale_quote']['payment_option'] ?? null) === 'upfront', 422, 'Prepaid access ends automatically at the end of your package.');
         if ($order->stripe_subscription_id) {
             abort_unless($action === 'cancel', 422, 'This automatically billed plan does not offer pauses.');
             app(AutomaticMembershipBilling::class)->cancel($order);

@@ -43,7 +43,7 @@ Artisan::command('business-wallets:month-end', function () {
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
 Artisan::command('memberships:sync-payments', function () {
     \App\Models\MembershipCollection::whereIn('status',['open','settling','invoice_due'])
-        ->where(fn ($q) => $q->whereNotNull('session_id')->orWhereNotNull('stripe_invoice_id'))
+        ->where(fn ($q) => $q->whereNotNull('session_id')->orWhereNotNull('stripe_invoice_id')->orWhereNotNull('stripe_subscription_id'))
         ->chunkById(100,function ($orders) {
             foreach ($orders as $order) {
                 try { app(\App\Services\MembershipCollections::class)->refresh($order); }

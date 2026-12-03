@@ -12,6 +12,11 @@ export const MEMBERSHIP_CATEGORIES = [
   { key: 'club', label: 'Club', blurb: 'Sports clubs and association memberships', subcategories: ['Football','Padel','Cricket','Badminton','Tennis','Other'] },
   { key: 'camp', label: 'Camp', blurb: 'Holiday camps and seasonal programmes', subcategories: ['Multi-sport','Football','Swimming','Cricket','Other'] },
   { key: 'coaching', label: 'Coaching', blurb: 'Personal coaching and lesson packs', subcategories: ['Padel','Tennis','Badminton','Fitness','Other'] },
+  { key: 'fitness', label: 'Fitness studio', blurb: 'Studio training and group workouts', subcategories: ['Barre','HIIT','Pilates','Spinning','Strength training','Yoga'] },
+  { key: 'wellness', label: 'Wellness', blurb: 'Wellbeing and recovery programmes', subcategories: ['Breathwork','Meditation','Mobility','Recovery'] },
+  { key: 'arts', label: 'Arts & dance', blurb: 'Creative and performing arts', subcategories: ['Art','Dance','Drama','Music','Pottery'] },
+  { key: 'education', label: 'Learning & enrichment', blurb: 'Courses and educational activities', subcategories: ['Chess','Coding / STEM','Languages','Tutoring'] },
+  { key: 'community', label: 'Community', blurb: 'Local groups and community activities', subcategories: ['Recreation','Social club','Youth club'] },
   { key: 'other', label: 'Other', blurb: 'Other memberships and activity programmes', subcategories: ['Other'] },
   {
     key: 'gym',
