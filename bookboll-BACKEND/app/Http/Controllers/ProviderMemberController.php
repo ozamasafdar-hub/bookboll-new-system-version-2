@@ -3,6 +3,9 @@ namespace App\Http\Controllers;
 use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment, ProviderMemberPlan};
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
+use App\Support\MembershipBillingQuote;
+use App\Support\PrepaidMembershipAccess;
+use App\Support\Money;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -17,20 +20,30 @@ class ProviderMemberController extends Controller {
     private function map(ProviderMember $m): array {
         $trial = $m->trialEnrollment;
         $ledger=app(ProviderMemberLedger::class); $m=$ledger->sync($m); $money=$ledger->summary($m);
-        return array_merge($m->toArray(), $money, ['trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
+        $limit = $m->access_terms['session_count'] ?? null;
+        return array_merge($m->toArray(), $money, ['trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),
+            'sessions_remaining'=>$limit ? max(0, $limit - $m->presentVisits()) : null,
+            'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name]);
     }
     public function index(Request $r) {
-        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
+        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
         $q=$this->members($r)->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],'amount')->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
-        $today=now()->toDateString();
         if ($s=$d['status']??null) {
-            if (in_array($s,['paused','cancelled'])) $q->where('status',$s);
-            else { $q->where('status','active');
-                if ($s==='upcoming') $q->where('starts_on','>',$today);
-                elseif ($s==='expired') $q->where('starts_on','<=',$today)->where('ends_on','<',$today);
-                else $q->where('starts_on','<=',$today)->where(fn($w)=>$w->whereNull('ends_on')->orWhere('ends_on','>=',$today));
+            if ($s === 'cancelled') $q->where('status','cancelled');
+            else {
+                $zone = 'access_terms->timezone';
+                $dates = (clone $q)->toBase()->whereNotNull($zone)->select($zone.' as pass_zone')->distinct()->get()
+                    ->pluck('pass_zone')->groupBy(fn ($value) => now($value)->toDateString());
+                $q->where(function ($groups) use ($s, $dates, $zone) {
+                    $groups->where(function ($rows) use ($s, $zone) {
+                        $this->filterStatus($rows->whereNull($zone), $s, now()->toDateString(), false);
+                    });
+                    foreach ($dates as $day=>$zones) $groups->orWhere(function ($rows) use ($zone, $zones, $s, $day) {
+                        $this->filterStatus($rows->whereIn($zone,$zones), $s, $day, true);
+                    });
+                });
             }
         }
         // Materialize due periods before filtering so collections include every matching member.
@@ -44,8 +57,32 @@ class ProviderMemberController extends Controller {
         $page=$q->latest('id')->paginate(30);
         return sendSuccess('Member register loaded',['members'=>$page->getCollection()->map(fn($m)=>$this->map($m)), 'total'=>$page->total(),'page'=>$page->currentPage(),'last_page'=>$page->lastPage(),
             'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)] +
-                (($p->listing_details['promotion'] ?? '') === 'package' ? \Illuminate\Support\Arr::only($p->listing_details, ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']) : [])),
+                $this->programTerms($p)),
             'plans'=>ProviderMemberPlan::whereIn('program_id',$this->programs($r)->select('id'))->orderBy('name')->get()]);
+    }
+    private function filterStatus($rows, string $status, string $today, bool $prepaid): void {
+        if ($status === 'paused') {
+            $rows->where('status','paused');
+            if ($prepaid) $rows->where(fn ($w) => $w->whereNull('ends_on')->orWhere('ends_on','>=',$today));
+        } elseif ($status === 'expired') {
+            $rows->whereIn('status', $prepaid ? ['active','paused'] : ['active'])->where('ends_on','<',$today);
+        } else {
+            $rows->where('status','active');
+            if ($status === 'upcoming') $rows->where('starts_on','>',$today);
+            else $rows->where('starts_on','<=',$today)->where(fn ($w) => $w->whereNull('ends_on')->orWhere('ends_on','>=',$today))
+                ->visitBalance($status === 'exhausted');
+        }
+    }
+    private function programTerms(ClassProgram $program): array {
+        $terms = $program->listing_details ?? [];
+        if (($terms['promotion'] ?? '') === 'package') return \Illuminate\Support\Arr::only($terms, ['package_months','package_payments','package_monthly_price','package_upfront_price','package_cancel']);
+        $type = PrepaidMembershipAccess::type($terms, $program->billing_interval);
+        if (!$type) return [];
+        $regular = Money::toMinor($program->monthly_price, $program->currency);
+        $price = ($terms['promotion'] ?? null) === 'offer' ? MembershipBillingQuote::offerMinor($regular, $program->currency, $terms) : $regular;
+        return \Illuminate\Support\Arr::only($terms, ['duration_count','duration_unit','session_count']) + [
+            'access_type'=>$type, 'price'=>Money::toMajor($price, $program->currency), 'cancel_mode'=>$terms['cancel_mode'] ?? 'immediate',
+        ];
     }
     public function show(Request $r, int $id) {
         $m=$this->member($r,$id); $m->load('program.venue');
@@ -80,6 +117,13 @@ class ProviderMemberController extends Controller {
             $d['agreed_fee'] = $quote['first_amount'];
             $d['currency'] = $quote['currency'];
             $d['billing_interval'] = $quote['interval'];
+        } elseif (!$r->route('id') && empty($d['plan_id']) && PrepaidMembershipAccess::type($program->listing_details ?? [], $program->billing_interval)) {
+            $quote = MembershipBillingQuote::for($program, null, false);
+            $d['access_terms'] = PrepaidMembershipAccess::snapshot($quote);
+            $d['ends_on'] = PrepaidMembershipAccess::endOn($d['starts_on'], $quote['duration_unit'], $quote['duration_count'], $quote['timezone']);
+            $d['agreed_fee'] = $quote['first_amount'];
+            $d['currency'] = $quote['currency'];
+            $d['billing_interval'] = 'once';
         }
         return $d;
     }
@@ -94,10 +138,10 @@ class ProviderMemberController extends Controller {
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
             $trial = $m->trialEnrollment()->exists();
-            if (($m->automatic_contract_id || $m->package_terms || $trial) && array_key_exists('ends_on', $d) && $d['ends_on'] != $m->ends_on) {
+            if (($m->automatic_contract_id || $m->package_terms || $m->access_terms || $trial) && array_key_exists('ends_on', $d) && $d['ends_on'] != $m->ends_on) {
                 abort(422, 'Access dates follow the member’s online subscription.');
             }
-            if ($m->automatic_contract_id || $m->billing_initialized || $trial) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
+            if ($m->automatic_contract_id || $m->billing_initialized || $m->access_terms || $trial) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
                 abort_if(array_key_exists($key,$d) && $d[$key]!=$m->$key,422,'Billing terms are already recorded. Add a new membership for a new plan or price; existing periods keep their amounts.');
             }
             $before=$m->only(array_keys($d)); $m->update($d); $this->audit($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
@@ -110,6 +154,15 @@ class ProviderMemberController extends Controller {
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
             if ($d['status'] !== 'cancelled') {
                 abort_if($m->trialEnrollment()->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
+            }
+            if ($m->access_terms) {
+                $status = $m->effectiveStatus();
+                $allowed = match ($d['status']) {
+                    'cancelled' => in_array($status, ['active','paused'], true) && $m->access_terms['cancel_mode'] === 'immediate',
+                    'paused' => $status === 'active' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
+                    'active' => $status === 'paused' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
+                };
+                abort_unless($allowed, 422, 'This prepaid pass follows the access dates and policy agreed at enrolment.');
             }
             if ($terms = $m->package_terms) {
                 abort_unless($d['status'] === 'cancelled' && $m->status === 'active', 422, 'A fixed-term package cannot be paused or restarted.');

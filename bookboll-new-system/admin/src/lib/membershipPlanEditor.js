@@ -5,8 +5,69 @@ export const audiences = {
 }
 export const ageGroups = ['All ages', 'Under 6', '6–8', '9–12', '13–17', '18+', '18–34', '35–54', '55+']
 export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+export const membershipFormats = {
+  ongoing: {label:'Recurring membership', hint:'Sell access by the week, month or year.'},
+  time_pass: {label:'Prepaid time pass', hint:'One payment buys a set number of days, weeks or calendar months.'},
+  drop_in: {label:'Single visit', hint:'One payment buys admission to one visit.'},
+  pack: {label:'Multi-visit pack', hint:'Set a single price for a bundle of visits.'},
+  course: {label:'Course or academy term', hint:'Offer a course for one payment or collect fees by the period.'},
+  camp: {label:'Camp or seasonal programme', hint:'Offer a camp for one payment or collect fees by the period.'},
+  fixed_package: {label:'Fixed-term package', hint:'Offer a discounted term with monthly instalments, upfront payment, or both.'},
+}
+export const prepaidFormats = ['time_pass','drop_in','pack']
+const recurringIntervals = ['weekly','monthly','yearly']
+export function currentMembershipFormat(form) {
+  const t = form.listing_details
+  if (t.promotion === 'package') return 'fixed_package'
+  if (!t.type) return ''
+  if (t.type === 'ongoing' && !recurringIntervals.includes(form.billing_interval)) return 'custom'
+  if (['drop_in','pack'].includes(t.type) && form.billing_interval !== 'session') return 'custom'
+  if (t.type === 'time_pass' && form.billing_interval !== 'term') return 'custom'
+  return membershipFormats[t.type] ? t.type : 'custom'
+}
+const planFields = ['type','duration_unit','duration_count','session_count','billing_mode','promotion','trial_days','trial_months','trial_policy',
+  'offer_price','offer_percent','offer_cycles','package_months','package_payments','package_cancel','package_monthly_price','package_upfront_price',
+  'commitment_months','cancel_mode','pause_mode']
+export function captureMembershipTerms(form) {
+  return {monthly_price:form.monthly_price, billing_interval:form.billing_interval,
+    terms:Object.fromEntries(planFields.map(key=>[key,form.listing_details[key]]))}
+}
+export function changeMembershipFormat(form, format, previous) {
+  if (!membershipFormats[format] && !previous) return
+  const base = { type:format, billing_mode:'manual', promotion:'none', trial_policy:'auto_charge', cancel_mode:'period_end', pause_mode:'disabled' }
+  let interval = 'term'
+  if (format === 'ongoing' || format === 'fixed_package') {
+    interval = 'monthly'
+    base.billing_mode = 'automatic'
+    if (format === 'fixed_package') Object.assign(base,{type:'ongoing',promotion:'package',package_months:3,package_payments:'both',package_cancel:'period_end'})
+  } else if (['pack','drop_in'].includes(format)) {
+    interval = 'session'
+    base.session_count = format === 'pack' ? 5 : 1
+  } else {
+    base.duration_unit = format === 'time_pass' ? 'days' : 'weeks'
+    base.duration_count = format === 'course' ? 8 : 1
+  }
+  const state = previous || {monthly_price:'',billing_interval:interval,terms:base}
+  form.monthly_price = state.monthly_price
+  form.billing_interval = state.billing_interval
+  for (const key of planFields) form.listing_details[key] = state.terms[key] ?? null
+}
+// Match App\Support\Money, including currencies where Intl uses a different exponent.
+export function currencyDigits(currency) {
+  if (['BIF','CLP','DJF','GNF','JPY','KMF','KRW','MGA','PYG','RWF','UGX','VND','VUV','XAF','XOF','XPF'].includes(currency)) return 0
+  if (['BHD','IQD','JOD','KWD','LYD','OMR','TND'].includes(currency)) return 3
+  return 2
+}
+export function percentagePrice(price, percent, currency) {
+  if (!currency || !/^\d+(?:\.\d{1,2})?$/.test(String(percent)) || !(Number(percent)>0 && Number(percent)<100) || !(Number(price)>0)) return null
+  // Membership prices and customer dues store at most two major-unit decimals.
+  const factor = 10 ** Math.min(2,currencyDigits(currency))
+  const regular = Math.round((Number(price)+Number.EPSILON) * factor)
+  const basisPoints = Math.round(Number(percent)*100)
+  return (regular - Math.round(regular*basisPoints/10000)) / factor
+}
 export const steps = [
-  { id: 'details', title: 'Listing details', hint: 'Venue, sport and photos' },
+  { id: 'details', title: 'Listing details', hint: 'Format, venue and photos' },
   { id: 'pricing', title: 'Pricing & policies', hint: 'Price, offers and payment terms' },
   { id: 'access', title: 'Member access', hint: 'Audience and visits' },
   { id: 'schedule', title: 'Class schedule', hint: 'Optional weekly timetable' },
@@ -35,7 +96,7 @@ export function editMembership(program = {}) {
     billing_interval: form.billing_interval || 'monthly', images: photos, photo_url: photos[0] || '',
     show_on_marketplace: Boolean(form.show_on_marketplace ?? true), show_on_provider_site: Boolean(form.show_on_provider_site ?? true),
     listing_details: {
-      type: 'ongoing', duration_unit: null, age_group: 'All ages', audience_group: audienceFor(form),
+      type: newListing ? null : 'ongoing', duration_unit: null, age_group: 'All ages', audience_group: audienceFor(form),
       billing_mode: newListing ? 'automatic' : 'manual', promotion: 'none', coach_enabled: Boolean(form.coach_name),
       pause_mode:'disabled', cancel_mode: 'immediate', ...terms,
       commitment_months: Number(terms.commitment_months) === 0 ? null : terms.commitment_months ?? null,
@@ -77,7 +138,8 @@ export function membershipPayload(form, currency, draft) {
     terms.trial_days = null
   }
   if (!automatic || terms.promotion !== 'trial') terms.trial_policy = 'expires'
-  if (terms.promotion !== 'offer') terms.offer_price = null
+  if (terms.promotion !== 'offer') { terms.offer_price = null; terms.offer_percent = null }
+  else if (terms.offer_percent != null) terms.offer_price = percentagePrice(form.monthly_price,terms.offer_percent,currency)
   if (terms.promotion !== 'offer' || !automatic) terms.offer_cycles = null
   if (!automatic || form.billing_interval !== 'monthly') terms.commitment_months = null
   if (terms.promotion === 'package') {
@@ -118,9 +180,17 @@ const validPackagePrice = (amount, regular) =>
 export function stepIssue(step, form, currency) {
   const t = form.listing_details
   if (step === 'details') {
+    if (!t.type) return 'Choose the membership format.'
     if (!form.name?.trim()) return 'Enter a membership name.'
     if (!form.location_id) return 'Choose the venue for this membership.'
     if (!form.sport_category) return 'Choose a sport or activity.'
+    const format=currentMembershipFormat(form)
+    if (format==='time_pass' && (!['days','weeks','months'].includes(t.duration_unit) || !whole(t.duration_count,1,3650))) return 'Set the access length and unit for this prepaid pass.'
+    if (prepaidFormats.includes(format)) {
+      if (format==='pack' && !whole(t.session_count,1,10000)) return 'Enter between 1 and 10,000 visits for this pack.'
+      if (format==='drop_in' && !whole(t.session_count,1,1)) return 'A single visit includes one admission.'
+      if (t.duration_unit && !whole(t.duration_count,1,3650)) return 'Enter the length of access before the pass expires.'
+    }
   }
   if (step === 'access' && t.billing_mode !== 'automatic') {
     if (t.duration_unit && !whole(t.duration_count, 1, 3650)) return 'Enter the number of days, weeks or months of access.'
@@ -142,6 +212,8 @@ export function stepIssue(step, form, currency) {
       return ''
     }
     if (t.promotion === 'offer') {
+      if (t.offer_percent != null && percentagePrice(regular,t.offer_percent,currency)==null) return 'Enter a discount from 0.01% to 99.99%, with up to two decimal places.'
+      if (t.offer_percent != null && (Math.round(regular*100)/100!==regular || currencyDigits(currency)===0 && !Number.isInteger(regular))) return 'Enter a regular price in payable units for the venue currency.'
       if (!(Number(t.offer_price)>0 && Number(t.offer_price)<regular)) return 'Enter an offer price above zero and below the standard price.'
       if (t.billing_mode === 'automatic' && !whole(t.offer_cycles, 1, form.billing_interval==='weekly' ? 1 : 12)) return 'Choose how many payments receive the offer.'
     }

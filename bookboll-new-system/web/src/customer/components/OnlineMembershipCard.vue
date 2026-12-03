@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { billingDate as date, billingMoney as money, billingTime, intervalNoun, safeInvoiceUrl } from '../../lib/membershipBilling.js'
+import { billingDate as date, billingMoney as money, billingTime, intervalNoun, membershipFormat, prepaidAccess, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 
 const props = defineProps({ membership: { type: Object, required: true }, busy: Boolean, opening: Boolean })
 defineEmits(['pay', 'manage'])
@@ -16,6 +16,7 @@ const trialCadence = computed(() => ['monthly', 'weekly', 'yearly'].includes(mem
 const trialing = computed(() => automatic.value && member.value.auto_status === 'trialing')
 const canConvert = computed(() => action.value?.kind === 'convert_trial')
 const fixedPackage = computed(() => Number(member.value.package_months) > 0)
+const prepaid = computed(() => !member.value.trial && prepaidAccess(member.value))
 const firstInvoice = computed(() => fixedPackage.value && member.value.auto_status === 'incomplete' && invoice.value)
 const canManage = computed(() => automatic.value
   ? !member.value.cancel_scheduled_for && ['trialing','active','past_due','unpaid','paused'].includes(member.value.auto_status)
@@ -37,7 +38,7 @@ const status = computed(() => {
     if (member.value.status === 'converted') return 'Converted to paid'
     if (member.value.status === 'active') return 'Free trial'
   }
-  return { active: 'Active', upcoming: 'Upcoming', expired: 'Expired', cancelled: 'Cancelled', paused: 'Paused' }[member.value.status] || member.value.status
+  return { active: 'Active', upcoming: 'Upcoming', expired: 'Expired', exhausted: 'All visits used', cancelled: 'Cancelled', paused: 'Paused' }[member.value.status] || member.value.status
 })
 
 </script>
@@ -70,6 +71,11 @@ const status = computed(() => {
     <div v-else-if="member.next_due_on" class="plan-billing">
       <p>{{ automatic ? 'Next automatic payment' : 'Next payment' }}<span v-if="member.next_amount != null && member.currency"> of <b>{{ money(member.next_amount, member.currency) }}</b></span> due <time :datetime="member.next_due_on">{{ date(member.next_due_on) }}</time>.</p>
     </div>
+    <div v-if="prepaid" class="plan-billing">
+      <strong>{{ membershipFormat(member) }} · Paid once</strong>
+      <p v-if="member.session_count > 0 && member.sessions_remaining != null">{{ member.sessions_remaining }} of {{ member.session_count }} {{ Number(member.session_count)===1?'visit':'visits' }} remaining.</p>
+    </div>
+    <p v-if="prepaid && member.status==='active'" class="access-end">Give the venue team the name on your membership when you check in.</p>
     <div v-if="fixedPackage" class="plan-billing">
       <strong>{{ member.package_months }}-month package · {{ member.payment_option === 'upfront' ? 'Paid upfront' : 'Monthly instalments' }}</strong>
       <p v-if="member.package_ends_on && !member.cancel_scheduled_for">Package {{ ['cancelled','expired'].includes(member.status) ? 'ended' : 'ends automatically' }} on <time :datetime="member.package_ends_on">{{ date(member.package_ends_on) }}</time>.</p>
@@ -84,9 +90,10 @@ const status = computed(() => {
       <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Resolve payment in Stripe' }}</a>
       <button v-if="renewal" type="button" class="personal-button primary" :disabled="busy" @click="$emit('pay', member)">{{ opening ? 'Opening checkout…' : 'Pay ' + money(action.amount, action.currency) }}</button>
       <router-link v-if="canConvert" :to="listing" class="personal-button primary">Choose a paid plan</router-link>
+      <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>
       <router-link v-else-if="member.listing_visible !== false" :to="listing" class="plan-link">View plan</router-link>
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
-      <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : 'Cancel membership' }}</button>
+      <button v-if="canManage && member.can_cancel !== false" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : prepaid ? 'End pass early' : 'Cancel membership' }}</button>
     </footer>
   </article>
 </template>

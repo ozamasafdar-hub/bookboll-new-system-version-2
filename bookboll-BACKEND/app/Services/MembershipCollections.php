@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Support\MembershipListingPolicy as Policy;
 use App\Support\MembershipBillingQuote;
 use App\Support\Money;
+use App\Support\PrepaidMembershipAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,8 +35,11 @@ class MembershipCollections
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
             $terms = $program->listing_details ?? [];
             $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false), $consent['payment_option'] ?? null);
+            if ($plan && PrepaidMembershipAccess::type($terms, $program->billing_interval)) {
+                unset($terms['session_count'], $terms['duration_unit'], $terms['duration_count']);
+            }
             if (isset($quote['package_months']) && $terms['package_payments'] === 'both') abort_unless(isset($consent['payment_option']), 422, 'Choose monthly instalments or a single upfront payment.');
-            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months']) || (!$plan && ($terms['promotion'] ?? '') === 'trial')) {
+            if (isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months']) || isset($quote['access_type']) || (!$plan && ($terms['promotion'] ?? '') === 'trial')) {
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
@@ -65,6 +69,11 @@ class MembershipCollections
             }
             $last = (clone $previous)->whereIn('status', ['paid', 'settling'])->whereNotNull('member_id')->latest('id')->first();
             $member = $last ? ProviderMember::find($last->member_id) : null;
+            $held = ProviderMember::whereIn('id', (clone $previous)->whereIn('status',['paid','settling'])->select('member_id'))
+                ->whereNotNull('access_terms')->whereIn('status',['active','paused'])
+                ->withCount(['attendance as present_visits'=>fn ($q) => $q->where('status','present')])->get();
+            abort_if($held->contains(fn ($pass) => in_array($pass->effectiveStatus(), ['active','upcoming','paused'], true)), 409,
+                'You have a pass for this membership. Check your access dates and remaining visits in My memberships.');
             abort_if($member?->effectiveStatus() === 'active' && isset($last->terms['sale_quote']['package_months']), 409, 'Your package is already active. Check My memberships for its end date.');
             if ($member && $member->billing_interval !== 'once' && $member->effectiveStatus() === 'active') {
                 $member = $this->dues->sync($member);
@@ -74,7 +83,7 @@ class MembershipCollections
                 return $this->periodOrder($member, $due['id'], $customer->id, $channel, $reference);
             }
 
-            abort_if($member?->status === 'paused', 409, 'Resume your membership before paying for another period.');
+            abort_if($member?->effectiveStatus() === 'paused', 409, 'Resume your membership before paying for another period.');
             return $this->order($program, $quote['first_amount'], $quote['currency'], $quote['interval'],
                 ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
         };
@@ -243,19 +252,16 @@ class MembershipCollections
                 $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
                 $amount = Money::toMajor($order->amount_minor, $order->currency);
                 if (! $member) {
-                    $start = $paidAt->copy()->timezone(ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'))->toDateString();
+                    $access = PrepaidMembershipAccess::snapshot($order->terms['sale_quote'] ?? []);
+                    $zone = $access['timezone'] ?? (ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'));
+                    $start = $paidAt->copy()->timezone($zone)->toDateString();
                     $packageMonths = $order->terms['sale_quote']['package_months'] ?? null;
                     $duration = $packageMonths ?: ($order->terms['duration_count'] ?? null);
-                    $end = $duration ? match ($packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null)) {
-                        'days' => Carbon::parse($start)->addDays($duration)->subDay(),
-                        'weeks' => Carbon::parse($start)->addWeeks($duration)->subDay(),
-                        'months' => Carbon::parse($start)->addMonthsNoOverflow($duration)->subDay(),
-                        default => null,
-                    } : null;
+                    $end = PrepaidMembershipAccess::endOn($start, $packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null), $duration, $zone);
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
-                        'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end?->toDateString(), 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
+                        'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end, 'access_terms'=>$access, 'status' => 'active', 'created_by' => $customer->id, 'agreed_fee' => $amount, 'currency' => $order->currency,
                         'package_terms' => $packageMonths ? \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_cancel','package_total']) +
-                            ['package_ends_on' => $end->copy()->addDay()->toDateString()] : null,
+                            ['package_ends_on' => Carbon::parse($end,$zone)->addDay()->toDateString()] : null,
                         'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
                     $trial = MembershipCollection::where('program_id', $order->program_id)->where('customer_id', $customer->id)
                         ->where('status', 'trial')->lockForUpdate()->first();

@@ -8,7 +8,7 @@ beforeEach(function(){
     foreach(['super_admin','provider_admin','provider_viewer','staff'] as $r) Role::findOrCreate($r,'web');
     $this->owner=User::factory()->create(['status'=>'active']);$this->owner->assignRole('provider_admin');
     $this->business=Business::create(['name'=>'Manual QA','username'=>'manual-qa','owner_id'=>$this->owner->id,'plan'=>'free']);
-    $this->venue=Venue::create(['name'=>'Manual QA venue','business_id'=>$this->business->id,'owner_user_id'=>$this->owner->id,'status'=>'active','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
+    $this->venue=Venue::create(['name'=>'Manual QA venue','business_id'=>$this->business->id,'owner_user_id'=>$this->owner->id,'currency_override'=>'QAR','status'=>'active','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
     $this->program=ClassProgram::create(['name'=>'Gym access','venue_id'=>$this->venue->id,'mapped_owner_user_id'=>$this->owner->id,'owner_user_id'=>(string)$this->owner->id,'status'=>'inactive','is_draft'=>true,'currency'=>'QAR']);
     $this->data=['program_id'=>$this->program->id,'name'=>'QA Offline Member','starts_on'=>now()->subDay()->toDateString(),'ends_on'=>now()->addMonth()->toDateString(),'agreed_fee'=>250,'currency'=>'QAR'];
     $this->actingAs($this->owner)->withHeader('from','admin-web');
@@ -75,12 +75,13 @@ it('rejects date inversions currency changes after receipts and programme moves'
 });
 it('saves different membership formats and exposes only approved public listing information',function(){
     $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);
-    $d=['name'=>'Ten badminton lessons','location_id'=>$this->venue->id,'contact_phone'=>'+97400000000','category'=>'coaching','billing_interval'=>'package','listing_details'=>['type'=>'pack','inclusions'=>'Ten lessons with a coach','age_group'=>'Adults','level'=>'Beginner','duration'=>'10 sessions','cancellation_policy'=>'Contact the provider'],'show_on_marketplace'=>false,'show_on_provider_site'=>false];
+    $d=['name'=>'Ten badminton lessons','location_id'=>$this->venue->id,'monthly_price'=>100,'contact_phone'=>'+97400000000','category'=>'coaching','billing_interval'=>'package','listing_details'=>['type'=>'pack','inclusions'=>'Ten lessons with a coach','age_group'=>'Adults','level'=>'Beginner','session_count'=>10,'duration'=>'10 sessions','cancellation_policy'=>'Contact the provider'],'show_on_marketplace'=>false,'show_on_provider_site'=>false];
     $r=$this->postJson('/api/admin/subscriptions/programs',$d)->assertOk()->assertJsonPath('data.program.listing_details.type','pack');
     $p=ClassProgram::find($r->json('data.program.id'));
     $p->update(['show_on_marketplace'=>true]);
     \App\Models\MembershipListingSubscription::create(['program_id'=>$p->id,'business_id'=>$this->business->id,'payer_id'=>$this->owner->id,'amount'=>20,'currency'=>'USD','status'=>'active','paid_until'=>now()->addMonth()]);
-    $this->getJson('/api/marketplace/programs/'.$p->uuid)->assertOk()->assertJsonPath('data.program.listing_details.duration','10 sessions');
+    $this->getJson('/api/marketplace/programs/'.$p->uuid)->assertOk()->assertJsonPath('data.program.listing_details.session_count',10)
+        ->assertJsonPath('data.program.listing_details.inclusions','Ten lessons with a coach')->assertJsonMissingPath('data.program.listing_details.duration');
 });
 it('lets scoped provider staff manage members and limits viewers to reads',function(){
     $staff=User::factory()->create(['status'=>'active']);$staff->assignRole('staff');
@@ -95,7 +96,7 @@ it('lets scoped provider staff manage members and limits viewers to reads',funct
 });
 it('stages membership information changes and publishes them only on approval',function(){
     $this->program->update(['status'=>'active','is_draft'=>false,'approval_status'=>'approved','contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Ten lessons']]);
-    $d=['name'=>$this->program->name,'location_id'=>$this->venue->id,'contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Twelve lessons']];
+    $d=['name'=>$this->program->name,'location_id'=>$this->venue->id,'monthly_price'=>100,'contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Twelve lessons']];
     $this->putJson('/api/admin/subscriptions/programs/'.$this->program->id,$d)->assertOk()->assertJsonPath('data.stage_mode','content');
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Ten lessons');
     $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);

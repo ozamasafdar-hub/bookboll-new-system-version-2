@@ -74,7 +74,10 @@ class OnlineMembershipController extends Controller
             }
         }
         $orders = $query->get()->unique('member_id');
-        $members = ProviderMember::with('program.venue')->whereIn('id',$orders->pluck('member_id'))->get()->keyBy('id');
+        $members = ProviderMember::with('program.venue')->withCount(['attendance as present_visits'=>fn ($q) => $q->where('status','present')])
+            ->whereIn('id',$orders->pluck('member_id'))->get()->keyBy('id');
+        $activePasses = $members->filter(fn ($member) => $member->access_terms && in_array($member->effectiveStatus(), ['active','paused','upcoming'], true))
+            ->keyBy(fn ($member) => $member->program_id.':'.$member->plan_id);
         $rows = [];
         foreach ($orders as $order) {
             $member = $members->get($order->member_id);
@@ -105,6 +108,15 @@ class OnlineMembershipController extends Controller
                 }
             }
             $automatic = $member->automatic_contract_id ? AutomaticMembershipBilling::presentation($order) : [];
+            if ($access = $member->access_terms) {
+                $limit = $access['session_count'] ?? null;
+                $ended = in_array($status, ['expired','exhausted','cancelled'], true);
+                $automatic = $access + ['sessions_used'=>$limit ? $member->presentVisits() : null,
+                    'sessions_remaining'=>$limit ? max(0, $limit - $member->presentVisits()) : null,
+                    'can_repurchase'=>$visible && $ended && !$activePasses->has($member->program_id.':'.$member->plan_id),
+                    'can_pause'=>!$ended && ($access['pause_mode'] ?? 'disabled') === 'allowed',
+                    'can_cancel'=>!$ended && $access['cancel_mode'] === 'immediate'];
+            }
             if ($trial && $member->ends_on) {
                 // Older no-card enrolments have their original member dates without a quote snapshot.
                 $zone = $savedZone ?: ($member->program->venue?->timezone_override ?: config('app.timezone'));
@@ -154,6 +166,10 @@ class OnlineMembershipController extends Controller
         }
         return DB::transaction(function () use ($order, $action, $id, $ledger) {
             $member = ProviderMember::whereKey($id)->lockForUpdate()->firstOrFail();
+            if ($member->access_terms) {
+                abort_unless($action === 'cancel' ? $member->access_terms['cancel_mode'] === 'immediate' : ($member->access_terms['pause_mode'] ?? null) === 'allowed', 422,
+                    'Your prepaid access continues through its included dates or visits. There are no future payments to cancel.');
+            }
             abort_if(MembershipCollection::where('member_id',$id)->where('status','open')->exists(), 409, 'Finish or close the outstanding payment link before changing this membership.');
             $today = $ledger->today($member);
             abort_unless(in_array($member->effectiveStatus($order->terms['sale_quote']['timezone'] ?? null), ['active','paused'], true), 409, 'This membership has ended.');

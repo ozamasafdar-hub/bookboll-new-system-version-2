@@ -72,6 +72,25 @@ it('limits class rosters to the selected plan and membership dates',function(){
     $p=suitePlan($this);$c=suiteClass($this,['plan_id'=>$p->id]);suiteMember($this);suiteMember($this,['plan_id'=>$p->id,'starts_on'=>'2026-02-01']);$expected=suiteMember($this,['plan_id'=>$p->id]);
     $this->getJson('/api/admin/membership-classes/'.$c->id.'/2026-01-31')->assertOk()->assertJsonCount(1,'data.members')->assertJsonPath('data.members.0.id',$expected->id);
 });
+it('counts each class visit once across attendance entry points and filters exhausted passes separately',function(){
+    $m=suiteMember($this,['billing_interval'=>'once','access_terms'=>['access_type'=>'drop_in','session_count'=>1,'timezone'=>'Asia/Qatar','cancel_mode'=>'period_end']]);
+    $c=suiteClass($this);
+    $date='2026-01-31';
+    $label='Class #'.$c->id.' '.$c->name;
+    $register='/api/admin/provider-members';
+    $staff=fn ($status)=>$this->postJson($register.'/'.$m->id.'/attendance',['attended_on'=>$date,'session'=>$label,'status'=>$status]);
+    $calendar=fn ($status)=>$this->postJson('/api/admin/membership-classes/'.$c->id.'/'.$date.'/attendance',['member_id'=>$m->id,'status'=>$status]);
+    $staff('present')->assertOk();
+    $calendar('present')->assertOk();
+    $calendar('present')->assertOk();
+    $this->getJson($register.'?status=active')->assertOk()->assertJsonCount(0,'data.members');
+    $this->getJson($register.'?status=exhausted')->assertOk()->assertJsonCount(1,'data.members')->assertJsonPath('data.members.0.sessions_remaining',0);
+    $calendar('absent')->assertOk();
+    $this->getJson($register.'?status=active')->assertOk()->assertJsonCount(1,'data.members');
+    $calendar('present')->assertOk();
+    $staff('present')->assertOk();
+    $this->assertDatabaseCount('provider_member_attendance',1);
+});
 it('enforces tenant and viewer scope for plans schedules rosters attendance and cancellations',function(){
     $p=suitePlan($this);$c=suiteClass($this);$m=suiteMember($this);$foreign=User::factory()->create(['status'=>'active']);$foreign->assignRole('provider_admin');Business::create(['name'=>'Foreign','username'=>'foreign-suite','owner_id'=>$foreign->id]);$this->actingAs($foreign);
     $this->getJson('/api/admin/membership-suite')->assertOk()->assertJsonCount(0,'data.plans')->assertJsonCount(0,'data.classes');

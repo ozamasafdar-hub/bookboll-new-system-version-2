@@ -3,21 +3,35 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 class ProviderMember extends Model {
     protected $guarded = ['id'];
-    protected $casts = ['agreed_fee'=>'decimal:2', 'package_terms'=>'array'];
+    protected $casts = ['agreed_fee'=>'decimal:2', 'package_terms'=>'array', 'access_terms'=>'array'];
     public function program() { return $this->belongsTo(ClassProgram::class, 'program_id'); }
     public function attendance() { return $this->hasMany(ProviderMemberAttendance::class, 'member_id'); }
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
     public function trialEnrollment() { return $this->hasOne(MembershipCollection::class, 'member_id')->where('status','trial'); }
     public function checkSessionLimit(array $session): void {
-        $limit = MembershipCollection::where('member_id', $this->id)->whereNotNull('terms->session_count')->oldest('id')->first(['terms'])?->terms['session_count'] ?? null;
+        $limit = $this->access_terms['session_count'] ?? MembershipCollection::where('member_id', $this->id)->whereNotNull('terms->session_count')->oldest('id')->first(['terms'])?->terms['session_count'] ?? null;
         if (!$limit || $this->attendance()->where($session)->where('status','present')->exists()) return;
         abort_if($this->attendance()->where('status','present')->count() >= (int) $limit, 422, 'All included sessions have been used.');
     }
+    public function presentVisits(): int {
+        return $this->present_visits ?? $this->attendance()->where('status','present')->count();
+    }
+    public function scopeVisitBalance($query, bool $exhausted) {
+        $limit = 'access_terms->session_count';
+        $grammar = $query->getQuery()->getGrammar();
+        $limitValue = \Illuminate\Support\Facades\DB::raw($grammar->wrap($limit));
+        $used = ProviderMemberAttendance::selectRaw('COUNT(*)')->whereColumn('member_id','provider_members.id')->where('status','present');
+        return $exhausted ? $query->whereNotNull($limit)->where($used, '>=', $limitValue)
+            : $query->where(fn ($q) => $q->whereNull($limit)->orWhere($used, '<', $limitValue));
+    }
     public function effectiveStatus(?string $timezone = null): string {
-        if ($this->status !== 'active') return $this->status;
-        $today = now($timezone ?: ($this->program?->venue?->timezone_override ?: config('app.timezone')))->toDateString();
+        if ($this->status !== 'active' && !($this->access_terms && $this->status === 'paused')) return $this->status;
+        $today = now($timezone ?: ($this->access_terms['timezone'] ?? ($this->program?->venue?->timezone_override ?: config('app.timezone'))))->toDateString();
         if ($this->starts_on > $today) return 'upcoming';
-        return $this->ends_on && $this->ends_on < $today ? 'expired' : 'active';
+        if ($this->ends_on && $this->ends_on < $today) return 'expired';
+        if ($this->status === 'paused') return 'paused';
+        $limit = $this->access_terms['session_count'] ?? null;
+        return $limit && $this->presentVisits() >= $limit ? 'exhausted' : 'active';
     }
 }

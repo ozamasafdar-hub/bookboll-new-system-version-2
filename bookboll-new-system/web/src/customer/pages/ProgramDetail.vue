@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
+import { accessDuration, hasCurrentAccess, membershipFormat, prepaidAccess } from '../../lib/membershipBilling.js'
 import MembershipCheckoutPanel from '../components/MembershipCheckoutPanel.vue'
 import { customer } from '../../lib/customerSession.js'
 import { loadProgram, loadOnlineMemberships } from '../data.js'
@@ -12,7 +13,10 @@ const route = useRoute(), data = ref(null), loading = ref(true), error = ref('')
 const program = computed(() => data.value?.program)
 const photos = computed(() => data.value?.photos?.length ? data.value.photos : data.value?.image ? [data.value.image] : [])
 const details = computed(() => program.value?.listing_details || {})
-const formatLabel = computed(() => ({ongoing:'Ongoing membership',course:'Course / term',pack:'Class or lesson pack',camp:'Camp / seasonal programme',drop_in:'Drop-in session'}[details.value.type] || 'Membership'))
+const formatLabel = computed(() => {
+  if (plan.value) return ['weekly','monthly','yearly'].includes(plan.value.interval) ? 'Recurring membership' : 'One-time membership'
+  return membershipFormat(details.value) || 'Membership'
+})
 const coach = computed(() => {
   const settings = details.value
   const name = program.value?.coach_name
@@ -28,31 +32,53 @@ const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 const classSchedule = computed(() => [...(details.value.schedule || [])].sort((a, b) =>
   a.weekday - b.weekday || a.start_time.localeCompare(b.start_time)))
 const audience = computed(() => membershipAudienceLabel(program.value || {}))
-const memberships = ref([]), checkingMemberships = ref(false)
+const memberships = ref([]), checkingMemberships = ref(false), membershipError = ref(false)
 let membershipRead = 0
-watch([() => program.value?.id, () => customer.value?.id], async ([programId, userId]) => {
-  const read = ++membershipRead
+async function readMemberships() {
+  const version = ++membershipRead
+  const programId = program.value?.id
+  const signedIn = Boolean(customer.value?.id)
   memberships.value = []
-  checkingMemberships.value = Boolean(programId && userId)
+  membershipError.value = false
+  checkingMemberships.value = Boolean(programId && signedIn)
   if (!checkingMemberships.value) return
   try {
     const result = await loadOnlineMemberships(programId)
-    if (read === membershipRead) memberships.value = (result.data?.memberships || []).filter(m => m.program === programId)
+    if (version !== membershipRead) return
+    if (!result.success) throw Error('Memberships unavailable')
+    memberships.value = (result.data?.memberships || []).filter(m => m.program === programId)
+  } catch {
+    if (version === membershipRead) membershipError.value = true
   } finally {
-    if (read === membershipRead) checkingMemberships.value = false
+    if (version === membershipRead) checkingMemberships.value = false
   }
-}, { immediate: true })
+}
+watch([() => program.value?.id, () => customer.value?.id], readMemberships, { immediate:true })
 const usedTrial = computed(() => memberships.value.length > 0)
 const previousTrial = computed(() => memberships.value.find(m => m.trial && m.status === 'expired'))
-const currentMembership = computed(() => memberships.value.find(m =>
-  String(m.plan_id ?? '') === String(planId.value ?? '') &&
-  (m.billing_mode === 'automatic'
-    ? ['trialing','active','past_due','unpaid','incomplete','paused'].includes(m.auto_status)
-    : !m.trial && (m.payment_action?.kind === 'renew' || (['active','paused','upcoming'].includes(m.status) && (m.payment_option === 'upfront' || ['weekly','monthly','yearly'].includes(m.billing_interval)))))
-))
+const currentMembership = computed(() => memberships.value.find(m => hasCurrentAccess(m, planId.value)))
 const canStartTrial = computed(() => !plan.value && details.value.promotion === 'trial' && !usedTrial.value && !checkingMemberships.value)
-async function load() { loading.value = true; error.value = ''; photo.value = 0; try { data.value = await loadProgram(route.params.id); planId.value=data.value?.plans?.find(p=>String(p.id)===route.query.plan)?.id ?? (Number(data.value?.program?.monthly_price)>0?null:(data.value?.plans?.[0]?.id??null)); if (data.value?.program) trackStorefrontEvent('ViewContent', { kind: 'membership' }) } catch(e) { error.value = 'This listing could not be loaded. Please try again.' } finally { loading.value = false } }
-onMounted(load); watch(() => route.params.id, load)
+let listingRead = 0
+async function load() {
+  const version = ++listingRead
+  data.value = null
+  loading.value = true
+  error.value = ''
+  photo.value = 0
+  try {
+    const result = await loadProgram(route.params.id)
+    if (version !== listingRead) return
+    data.value = result
+    planId.value = result?.plans?.find(p => String(p.id) === route.query.plan)?.id ??
+      (Number(result?.program?.monthly_price) > 0 ? null : result?.plans?.[0]?.id ?? null)
+    if (result?.program) trackStorefrontEvent('ViewContent', { kind:'membership' })
+  } catch {
+    if (version === listingRead) error.value = 'This listing could not be loaded. Please try again.'
+  } finally {
+    if (version === listingRead) loading.value = false
+  }
+}
+watch(() => route.params.id, load, { immediate:true })
 useSeo(() => ({ title: program.value?.name || 'Membership listing', description: program.value?.description?.slice(0,160) || 'Explore membership plans and join online.', path: `/programs/${route.params.id}` }))
 </script>
 <template>
@@ -87,8 +113,8 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
           <dl class="academy-facts">
             <div><dt>Format</dt><dd>{{ packageTerms ? 'Fixed-term package' : formatLabel }}</dd></div>
             <div v-if="audience"><dt>Who can join</dt><dd>{{ audience }}</dd></div>
-            <div v-if="details.duration_unit"><dt>Access duration</dt><dd>{{ details.duration_count }} {{ details.duration_unit }}</dd></div>
-            <div v-if="details.session_count"><dt>Included sessions</dt><dd>{{ details.session_count }}</dd></div>
+            <div v-if="!plan && details.duration_unit"><dt>Access duration</dt><dd>{{ accessDuration(details.duration_count, details.duration_unit) }}</dd></div>
+            <div v-if="!plan && details.session_count"><dt>Included sessions</dt><dd>{{ details.session_count }}</dd></div>
             <div v-if="details.age_group"><dt>Age group</dt><dd>{{ details.age_group }}</dd></div>
             <div v-if="details.level"><dt>Level</dt><dd>{{ details.level }}</dd></div>
             <div v-if="packageTerms"><dt>Package length</dt><dd>{{ packageTerms.package_months }} months</dd></div>
@@ -102,17 +128,20 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
         <section v-if="data.location?.address"><h2>Location</h2><p>{{ data.location.address }}</p></section>
       </article>
       <aside>
-        <h2>{{ currentMembership ? 'Your membership' : 'Join this programme' }}</h2>
+        <h2>{{ currentMembership ? 'Your membership' : 'Choose your membership' }}</h2>
         <label v-if="data.plans?.length">Choose a plan
           <select v-model="planId"><option v-if="Number(program.monthly_price)>0" :value="null">Standard</option><option v-for="p in data.plans" :key="p.id" :value="p.id">{{p.name}}</option></select>
         </label>
-        <template v-if="currentMembership">
+        <p v-if="checkingMemberships" role="status">Checking your membership…</p>
+        <div v-else-if="membershipError" role="alert"><p>We couldn’t check whether you already have this plan.</p><button type="button" class="academy-trial" @click="readMemberships">Try again</button></div>
+        <template v-else-if="currentMembership">
           <p v-if="currentMembership.payment_action?.kind === 'renew'">Your next instalment is due. Review the amount and pay in My memberships.</p>
           <p v-else-if="currentMembership.payment_action?.kind === 'resolve_invoice'">Your payment needs attention. Open My memberships to review the outstanding invoice.</p>
+          <p v-else-if="prepaidAccess(currentMembership)">You already have this pass.<template v-if="currentMembership.sessions_remaining != null"> You have {{currentMembership.sessions_remaining}} {{Number(currentMembership.sessions_remaining)===1?'visit':'visits'}} remaining.</template> View your access in My memberships.</p>
           <p v-else>Your plan is {{ currentMembership.auto_status === 'trialing' ? 'in its free trial' : currentMembership.status }}. You can check payment dates and manage access in My memberships.</p>
           <router-link class="academy-call" to="/my-memberships">{{ currentMembership.payment_action?.kind === 'renew' ? 'View renewal payment' : 'Manage membership' }}</router-link>
         </template>
-        <MembershipCheckoutPanel v-else-if="Number(plan?.amount ?? program.monthly_price) > 0" :program-id="program.id" :plan-id="planId" :package-terms="packageTerms" :standard-monthly-price="Number(program.monthly_price)" :currency="program.currency" :has-trial="canStartTrial" :previous-trial="Boolean(previousTrial)" :checking-memberships="checkingMemberships"/>
+        <MembershipCheckoutPanel v-else-if="Number(plan?.amount ?? program.monthly_price) > 0" :program-id="program.id" :plan-id="planId" :package-terms="packageTerms" :standard-monthly-price="Number(program.monthly_price)" :currency="program.currency" :has-trial="canStartTrial" :previous-trial="!plan && Boolean(previousTrial)" :checking-memberships="checkingMemberships"/>
         <p v-else>Online enrolment is currently unavailable.</p>
       </aside></div>
     </template>

@@ -7,12 +7,22 @@ import { addPendingType, approvedTypesFor, loadApprovedTypes } from '../lib/cust
 import PickerSelect from './PickerSelect.vue'
 import MembershipPhotos from './MembershipPhotos.vue'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
-import { ageGroups, audiences, editMembership, membershipPayload, planIntervals, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
+import { ageGroups, audiences, captureMembershipTerms, changeMembershipFormat, currencyDigits, currentMembershipFormat, editMembership, membershipFormats, membershipPayload, percentagePrice, planIntervals, prepaidFormats, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
 
 const props = defineProps({ program: Object, venues: Array, cities: Array, countries: Array })
 const emit = defineEmits(['close','saved'])
 const form = ref(editMembership(props.program))
 const terms = computed(() => form.value.listing_details)
+const format = ref(currentMembershipFormat(form.value))
+const originalFormat = format.value
+const prepaid = computed(() => prepaidFormats.includes(format.value))
+const visitPass = computed(() => ['pack','drop_in'].includes(format.value))
+const datedCourse = computed(() => ['course','camp'].includes(format.value) && form.value.billing_interval==='term' && Boolean(terms.value.duration_unit))
+const formatLabel = computed(() => membershipFormats[format.value]?.label || 'Existing custom arrangement')
+const formatPending = ref('')
+const formatCache = new Map()
+const discountMethod = ref(terms.value.offer_percent != null ? 'percent' : 'amount')
+let percentDraft = terms.value.offer_percent ?? ''
 const venue = computed(() => props.venues.find(v => String(v.id) === form.value.location_id))
 const currency = computed(() => venueCurrency(venue.value, props.countries, props.cities))
 const timezone = computed(() => venue.value?.timezone_override || '')
@@ -52,15 +62,16 @@ const sportOptions = computed(() => [...new Set([...catalogActivities.value,prop
 const venueOptions = computed(() => props.venues.map(v=>({value:String(v.id), label:v.name})))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
 const intervalLabel = computed(() => planIntervals[form.value.billing_interval]?.toLowerCase() || form.value.billing_interval)
-const priceUnit = computed(() => recurring.value ? 'per '+intervalLabel.value : form.value.billing_interval==='session' ? 'for the pack' : 'for the membership')
+const priceUnit = computed(() => recurring.value ? 'per '+intervalLabel.value : format.value==='time_pass' ? 'for the pass' : format.value==='drop_in' ? 'for one visit' : form.value.billing_interval==='session' ? 'for the pack' : 'for the full term')
 const priceLabel = computed(() => {
   if (isPackage.value) return 'Standard monthly price'
   if (terms.value.promotion==='offer') return 'Regular price '+priceUnit.value
-  const base = recurring.value ? 'Price '+priceUnit.value : form.value.billing_interval==='session' ? 'Session pack price' : 'Membership price'
+  const base = recurring.value ? 'Price '+priceUnit.value : format.value==='time_pass' ? 'Pass price' : format.value==='drop_in' ? 'Single visit price' : form.value.billing_interval==='session' ? 'Session pack price' : 'Full term price'
   return terms.value.promotion==='trial' ? base+' after trial' : base
 })
 const offerPriceLabel = computed(() => (automatic.value && recurring.value ? 'Introductory price ' : 'Offer price ')+priceUnit.value)
-const firstCharge = computed(() => terms.value.promotion==='offer' ? terms.value.offer_price : form.value.monthly_price)
+const offerPrice = computed(() => discountMethod.value==='percent' ? percentagePrice(form.value.monthly_price,terms.value.offer_percent,currency.value) : terms.value.offer_price)
+const firstCharge = computed(() => terms.value.promotion==='offer' ? offerPrice.value : form.value.monthly_price)
 const trialLabel = computed(() => trialLength.value + ' ' + (Number(trialLength.value)===1 ? trialUnit.value.slice(0,-1) : trialUnit.value))
 const visitAllowed = computed(() => !automatic.value && (form.value.billing_interval==='session' || Boolean(terms.value.duration_unit) || Boolean(props.program.listing_details?.session_count)))
 const billingHint = computed(() => {
@@ -69,7 +80,21 @@ const billingHint = computed(() => {
   return 'The customer makes one payment for this membership.'
 })
 const publishedIn = computed(() => [form.value.show_on_marketplace && 'Bookboll marketplace',form.value.show_on_provider_site && 'your business website'].filter(Boolean).join(' and ') || 'Private member register only')
-const cancellationText = computed(() => automatic.value || terms.value.cancel_mode==='period_end' ? 'Access continues through the paid period.' : 'Access ends immediately.')
+const prepaidWindow = computed(()=>{
+  const t=terms.value
+  const length=t.duration_count && t.duration_unit ? t.duration_count+' '+(Number(t.duration_count)===1?t.duration_unit.slice(0,-1):t.duration_unit) : ''
+  if(format.value==='time_pass' || datedCourse.value) return length ? 'Access lasts '+length+' from the start date.' : 'Set the duration for this pass.'
+  const visits=Number(t.session_count)
+  return (visits===1?'One visit':visits+' visits')+(length?' to use within '+length+' of the start date.':' with no calendar expiry.')
+})
+const cancellationText = computed(() => {
+  if(prepaid.value) {
+    if(terms.value.cancel_mode==='immediate') return 'Cancellation ends access immediately.'+(visitPass.value?' Unused visits are forfeited.':'')
+    if(visitPass.value) return 'Members can use remaining visits'+(terms.value.duration_unit?' until the pass expires.':'.')
+    return 'Members retain access until the pass expires.'
+  }
+  return automatic.value || terms.value.cancel_mode==='period_end' ? 'Access continues through the paid period.' : 'Access ends immediately.'
+})
 const eligibleForAutoTrial = computed(() => automatic.value && recurring.value)
 const chargesAfterTrial = computed(() => eligibleForAutoTrial.value && terms.value.trial_policy === 'auto_charge')
 const trialPayment = computed(() => amount(form.value.monthly_price)+' per '+intervalLabel.value)
@@ -86,7 +111,8 @@ const paidCommitment = computed(() => {
 })
 function amount(value) {
   if (!currency.value || value == null || value === '') return 'Set price'
-  return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.value,currencyDisplay:'code'}).format(Number(value))
+  const digits=currencyDigits(currency.value)
+  return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.value,currencyDisplay:'code',minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(value))
 }
 onMounted(loadApprovedTypes)
 watch(() => form.value.billing_interval, value => {
@@ -105,36 +131,56 @@ watch(() => [terms.value.promotion,automatic.value], ([promotion,auto]) => {
 })
 // Keep a yearly or session-pack price from becoming a monthly rate when switching plan types.
 const intervalPrices = new Map()
-let beforePackage = null
 let recurringMethod = terms.value.billing_mode
 function setInterval(interval) {
   const previous = form.value.billing_interval
   if (previous === interval) return
   if (recurring.value) recurringMethod = terms.value.billing_mode
-  intervalPrices.set(previous, { regular: form.value.monthly_price, offer: terms.value.offer_price, cycles: terms.value.offer_cycles })
+  intervalPrices.set(previous, { regular: form.value.monthly_price, offer: terms.value.offer_price, percent:terms.value.offer_percent, method:discountMethod.value, cycles: terms.value.offer_cycles })
   const saved = intervalPrices.get(interval)
   form.value.billing_interval = interval
   form.value.monthly_price = saved?.regular ?? ''
   terms.value.offer_price = saved?.offer ?? null
+  terms.value.offer_percent = saved?.percent ?? null
+  discountMethod.value = saved?.method || 'amount'
+  percentDraft = saved?.percent ?? ''
   terms.value.offer_cycles = interval==='weekly' ? 1 : saved?.cycles ?? 1
   terms.value.billing_mode = recurring.value ? recurringMethod : 'manual'
   error.value = ''
 }
-function useMonthlyPackage() {
-  beforePackage = { interval: form.value.billing_interval, method: terms.value.billing_mode }
-  setInterval('monthly')
-  terms.value.billing_mode = 'automatic'
+function requestFormat(value) {
+  if (!value || value===format.value) return
+  if (format.value && (form.value.monthly_price>0 || format.value===originalFormat && props.program.id)) {
+    formatPending.value=value
+    return
+  }
+  applyFormat(value)
+}
+function applyFormat(value) {
+  const old=format.value
+  if(old) formatCache.set(old,{state:captureMembershipTerms(form.value), discounts:discountMethod.value, percent:percentDraft, prices:new Map(intervalPrices),trialUnit:trialUnit.value,limitedVisits:limitedVisits.value,commitment:hasCommitment.value})
+  const saved=formatCache.get(value)
+  changeMembershipFormat(form.value,value,saved?.state)
+  format.value=value
+  formatPending.value=''
+  intervalPrices.clear()
+  for (const [k,v] of saved?.prices || []) intervalPrices.set(k,v)
+  recurringMethod = terms.value.billing_mode
+  discountMethod.value=saved?.discounts || (terms.value.offer_percent!=null?'percent':'amount')
+  percentDraft=saved?.percent ?? ''
+  limitedVisits.value=saved?.limitedVisits ?? Boolean(terms.value.session_count)
+  hasCommitment.value=saved?.commitment ?? Boolean(terms.value.commitment_months)
+  trialUnit.value=saved?.trialUnit || 'days'
+  error.value=''
 }
 function setPromotion(value) {
-  if (value==='package') useMonthlyPackage()
-  else if (isPackage.value && beforePackage) {
-    setInterval(beforePackage.interval)
-    terms.value.billing_mode = beforePackage.method
-    if (recurring.value) recurringMethod = beforePackage.method
-    beforePackage = null
-  }
   terms.value.promotion = value
   error.value = ''
+}
+function setDiscountMethod(value) {
+  if (value==='amount') { percentDraft=terms.value.offer_percent; terms.value.offer_percent=null }
+  else terms.value.offer_percent=percentDraft ?? ''
+  discountMethod.value=value
 }
 function addActivity() {
   const name = String(newActivity.value || '').trim()
@@ -159,6 +205,7 @@ function payload(draft) {
   return result
 }
 function go(index) {
+  if (index && (!format.value || formatPending.value)) {go(0);showIssue(formatPending.value?'Confirm the format change or keep the current format.':'Choose the membership format before setting up pricing.');return}
   active.value=index; error.value=''; discard.value=false
   nextTick(()=>{ if(heading.value){heading.value.closest('.me-body').scrollTop=0;heading.value.focus({preventScroll:true})} if(progress.value && progress.value.scrollWidth>progress.value.clientWidth) progress.value.querySelector('[aria-current=step]')?.scrollIntoView({block:'nearest',inline:'nearest'}) })
 }
@@ -189,6 +236,7 @@ function setSchedule(enabled) {
 }
 async function save(draft) {
   if (busy.value) return
+  if (formatPending.value) {go(0);showIssue('Confirm the format change or keep the current format.');return}
   const body=payload(draft)
   if (!draft) {
     for(const [index,item] of steps.entries()) {
@@ -222,6 +270,21 @@ async function save(draft) {
           <form id="membership-form" class="me-body" novalidate @submit.prevent="next">
             <h3 ref="heading" tabindex="-1">{{ step.title }}</h3>
             <div v-if="step.id==='details'" class="me-fields">
+              <section class="wide me-format" aria-label="Membership format and access">
+                <label>Membership format<select aria-label="Membership format" :value="formatPending || format" required @change="requestFormat($event.target.value)">
+                  <option value="" disabled>Choose what you want to sell</option>
+                  <option v-if="originalFormat==='custom'" value="custom">Existing custom arrangement</option>
+                  <option v-for="(item,id) in membershipFormats" :key="id" :value="id">{{item.label}}</option>
+                </select><small v-if="membershipFormats[format]">{{membershipFormats[format].hint}}</small><small v-else-if="format==='custom'">This listing uses previously saved billing and access terms.</small></label>
+                <div v-if="formatPending" class="me-format-confirm" role="group" aria-label="Confirm membership format change"><p>Switch to {{membershipFormats[formatPending]?.label || 'your previous arrangement'}}? Review the price and access terms for this format before saving. You can switch back to recover your entries.</p><button type="button" class="btn btn-primary btn-sm" @click="applyFormat(formatPending)">Change format</button><button type="button" class="btn btn-secondary btn-sm" @click="formatPending=''">Keep current format</button></div>
+                <div v-else-if="prepaid" class="me-fields">
+                  <label v-if="format==='pack'">Visits in the pack<input v-model.number="terms.session_count" type="number" min="1" max="10000" step="1" required/></label>
+                  <label v-if="visitPass">Visit expiry<select v-model="terms.duration_unit" @change="terms.duration_unit && (terms.duration_count ||= 1)"><option :value="null">No calendar expiry</option><option value="days">After a number of days</option><option value="weeks">After a number of weeks</option><option value="months">After a number of calendar months</option></select></label>
+                  <label v-if="format==='time_pass' || terms.duration_unit">Access length<input aria-label="Access length" v-model.number="terms.duration_count" type="number" min="1" max="3650" required step="1"/><small v-if="visitPass">In {{terms.duration_unit}} from the start date.</small></label>
+                  <label v-if="format==='time_pass'">Access unit<select v-model="terms.duration_unit"><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Calendar months</option></select></label>
+                  <p class="wide me-help">{{prepaidWindow}} The customer pays once.</p>
+                </div>
+              </section>
               <label>Membership name<input v-model.trim="form.name" required maxlength="150" placeholder="e.g. Junior tennis academy"/></label>
               <div class="me-field"><span>Venue</span><PickerSelect aria-label="Venue" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue"/></div>
               <div class="me-field"><span>Sport or activity</span><PickerSelect aria-label="Sport or activity" v-model="form.sport_category" :options="sportOptions" searchable create-from-query placeholder="Search activities" create-label="Add a new activity" @create="newActivity=$event"/>
@@ -232,18 +295,20 @@ async function save(draft) {
               <div class="wide me-field"><span>Listing photos</span><small v-if="!form.images.length">Choose a cover photo and any additional images.</small><MembershipPhotos :model-value="form.images" @update:model-value="setPhotos" @busy="busy=$event"/></div>
             </div>
             <div v-else-if="step.id==='pricing'" class="me-pricing">
+              <div class="me-format-line"><b>{{formatLabel}}</b><button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Change format</button></div>
               <div class="me-fields">
-                <label>Pricing type<select aria-label="Pricing type" :value="terms.promotion" @change="setPromotion($event.target.value)">
-                  <option value="none">Standard price</option><option value="trial">Free trial</option><option value="offer">{{ recurring && automatic ? 'Introductory price' : 'Discounted price' }}</option><option value="package">Discounted fixed-term package</option>
+                <label v-if="!isPackage">Pricing type<select aria-label="Pricing type" :value="terms.promotion" @change="setPromotion($event.target.value)">
+                  <option value="none">Standard price</option><option v-if="!prepaid || terms.promotion==='trial'" value="trial">Free trial</option><option value="offer">{{ recurring && automatic ? 'Introductory price' : 'Discounted price' }}</option>
                 </select></label>
                 <label v-if="isPackage">Package length in months<input v-model.number="terms.package_months" type="number" min="2" max="24" step="1" required/></label>
-                <label v-else>Billing period<select aria-label="Billing period" :value="form.billing_interval" @change="setInterval($event.target.value)">
-                  <option v-if="!planIntervals[form.billing_interval]" :value="form.billing_interval">Current plan · {{ form.billing_interval }}</option>
-                  <option v-for="(label,key) in planIntervals" :key="key" :value="key">{{ {Week:'Weekly',Month:'Monthly',Year:'Yearly',Session:'Session-based'}[label] }}</option>
+                <label v-else-if="!prepaid">Billing period<select aria-label="Billing period" :value="form.billing_interval" @change="setInterval($event.target.value)">
+                  <option v-if="['course','camp','custom'].includes(format)" value="term">Once for the full term</option>
+                  <option v-if="!planIntervals[form.billing_interval] && !(['course','camp','custom'].includes(format) && form.billing_interval==='term')" :value="form.billing_interval">Current plan · {{ form.billing_interval }}</option>
+                  <option v-for="(label,key) in planIntervals" v-show="key!=='session' || format!=='ongoing'" :key="key" :disabled="key==='session' && format==='ongoing'" :value="key">{{ {Week:'Weekly',Month:'Monthly',Year:'Yearly',Session:'Session-based'}[label] }}</option>
                 </select></label>
 
-                <p v-if="isPackage && !supportsPackage" class="wide me-note">This draft needs a monthly reference price for its package discount. <button type="button" class="btn btn-secondary btn-sm" @click="useMonthlyPackage">Set up monthly pricing</button></p>
-                <label>{{ priceLabel }}<div class="me-money"><span>{{ currency || '—' }}</span><input :aria-label="priceLabel" v-model.number="form.monthly_price" type="number" min="0" step="any" required placeholder="0.00"/></div>
+                <p v-if="isPackage && !supportsPackage" class="wide me-note">This draft needs a monthly reference price for its package discount. <button type="button" class="btn btn-secondary btn-sm" @click="setInterval('monthly');terms.billing_mode='automatic'">Set up monthly pricing</button></p>
+                <label>{{ priceLabel }}<div class="me-money"><span>{{ currency || '—' }}</span><input :aria-label="priceLabel" v-model.number="form.monthly_price" type="number" min="0" :step="discountMethod==='percent' && terms.promotion==='offer' ? currencyDigits(currency)===0 ? 1 : 0.01 : 'any'" required placeholder="0.00"/></div>
                   <small v-if="!currency">Choose a venue in Listing details to set the currency.</small>
                   <small v-else-if="isPackage">Used to calculate the package discount.</small>
                   <small v-else-if="terms.promotion==='trial'">Members pay {{amount(0)}} during the trial.</small>
@@ -251,7 +316,11 @@ async function save(draft) {
                 <label v-if="isPackage">Payment options<select aria-label="Package payment options" v-model="terms.package_payments"><option value="both">Monthly instalments or upfront</option><option value="monthly">Monthly instalments only</option><option value="upfront">Upfront only</option></select></label>
                 <label v-if="isPackage && monthlyOption">Discounted monthly payment<div class="me-money"><span>{{currency || '—'}}</span><input aria-label="Discounted monthly payment" v-model.number="terms.package_monthly_price" type="number" min="0.01" step="0.01" required placeholder="0.00"/></div><small v-if="terms.package_monthly_price>0 && terms.package_months>0">{{terms.package_months}} monthly payments · {{amount(monthlyTotal)}} in total</small></label>
                 <label v-if="isPackage && upfrontOption">Upfront price for the whole package<div class="me-money"><span>{{currency || '—'}}</span><input aria-label="Upfront package price" v-model.number="terms.package_upfront_price" type="number" min="0.01" step="0.01" required placeholder="0.00"/></div><small v-if="standardTotal>0">Regular price for the full term · {{amount(standardTotal)}}</small></label>
-                <label v-if="terms.promotion==='offer'">{{ offerPriceLabel }}<div class="me-money"><span>{{currency || '—'}}</span><input :aria-label="offerPriceLabel" v-model.number="terms.offer_price" type="number" min="0" step="any" required placeholder="0.00"/></div></label>
+                <template v-if="terms.promotion==='offer'">
+                  <label>Discount method<select aria-label="Discount method" :value="discountMethod" @change="setDiscountMethod($event.target.value)"><option value="amount">Set an offer price</option><option value="percent">Percentage off</option></select></label>
+                  <label v-if="discountMethod==='percent'">Discount percentage<div class="me-money"><span>%</span><input aria-label="Discount percentage" v-model.number="terms.offer_percent" type="number" min="0.01" max="99.99" step="0.01" required/></div><small v-if="offerPrice!=null">{{offerPriceLabel}} · {{amount(offerPrice)}}</small></label>
+                  <label v-else>{{ offerPriceLabel }}<div class="me-money"><span>{{currency || '—'}}</span><input :aria-label="offerPriceLabel" v-model.number="terms.offer_price" type="number" min="0" step="any" required placeholder="0.00"/></div></label>
+                </template>
                 <fieldset v-if="!isPackage && recurring" class="wide me-choice me-billing"><legend>How customers pay each period</legend>
                   <label :class="{chosen:automatic}"><input v-model="terms.billing_mode" name="billing-mode" type="radio" value="automatic"/><span><b>Automatic card payments</b><small>Stripe charges the saved card each {{ intervalLabel }}.</small></span></label>
                   <label :class="{chosen:!automatic}"><input v-model="terms.billing_mode" name="billing-mode" type="radio" value="manual"/><span><b>Customer pays each renewal</b><small>Members pay from My memberships when each payment is due.</small></span></label>
@@ -289,20 +358,25 @@ async function save(draft) {
                     <label v-if="form.billing_interval==='monthly' && hasCommitment">Committed monthly payments<input v-model.number="terms.commitment_months" type="number" min="1" max="24" step="1" required/></label>
                     <p class="wide me-help">{{form.billing_interval==='monthly' && hasCommitment?'Cancellation takes effect at the end of the minimum paid term or the current paid period, whichever is later.':'Cancellation takes effect at the end of the current paid period.'}} Members cannot pause automatic payments.</p>
                   </template>
+                  <template v-else-if="prepaid">
+                    <label class="wide">When a member cancels<select v-model="terms.cancel_mode"><option value="period_end">{{visitPass?'Keep remaining paid visits':'Keep access until the pass expires'}}</option><option value="immediate">End access immediately</option></select><small>{{cancellationText}} Refund requests are handled separately.</small></label>
+                  <p v-if="terms.pause_mode==='allowed'" class="wide me-help">Pass validity and unused visits follow the purchase terms.</p>
+                  </template>
                   <template v-else>
                     <label>When a member cancels<select v-model="terms.cancel_mode"><option value="immediate">End access immediately</option><option value="period_end">Keep access through the paid period</option></select></label>
                     <label>Pauses<select v-model="terms.pause_mode"><option value="disabled">No member pauses</option><option value="allowed">Allow pause and resume</option></select></label>
+                    <p v-if="datedCourse" class="wide me-help">{{prepaidWindow}}<template v-if="terms.pause_mode==='allowed'"> A pause keeps the original last access day.</template> Refund requests are handled separately.</p>
                   </template>
                 </div>
               </section>
               <p class="me-note">Bookboll charges 10% plus gateway fees on online payments and 4% on payments collected offline.</p>
             </div>
             <div v-else-if="step.id==='access'" class="me-fields">
-              <label>Membership format<select v-model="terms.type"><option value="ongoing">Ongoing access</option><option value="course">Course or academy term</option><option value="pack">Class or lesson pack</option><option value="camp">Camp or seasonal programme</option><option value="drop_in">Single session</option></select></label>
               <label>Who can join<select aria-label="Who can join" v-model="terms.audience_group"><option v-for="(label,key) in audiences" :value="key" :key="key">{{ label }}</option></select></label>
               <label>Age group<select aria-label="Age group" v-model="terms.age_group"><option v-for="age in knownAgeOptions" :key="age">{{age}}</option></select></label>
               <label>Skill level<select aria-label="Skill level" v-model="terms.level"><option>All levels</option><option v-if="terms.level && !['All levels','Beginner','Intermediate','Advanced'].includes(terms.level)">{{terms.level}}</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label>
-              <template v-if="!automatic">
+              <p v-if="prepaid" class="wide me-help">{{prepaidWindow}} <button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Edit pass access</button></p>
+              <template v-else-if="!automatic">
                 <label>Access duration<select v-model="terms.duration_unit"><option :value="null">Open-ended</option><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Calendar months</option></select></label>
                 <label v-if="terms.duration_unit">Number of {{terms.duration_unit}}<input v-model.number="terms.duration_count" type="number" min="1" max="3650" step="1"/></label>
                 <template v-if="visitAllowed"><label v-if="form.billing_interval!=='session'" class="wide me-toggle"><input v-model="limitedVisits" type="checkbox"/> Limit included visits</label><label v-if="limitedVisits">Included visits<input v-model.number="terms.session_count" type="number" min="1" max="10000" step="1"/><small>Attendance counts towards this allowance.</small></label></template>
@@ -329,7 +403,7 @@ async function save(draft) {
               <label v-if="form.schedule_description" class="wide">Existing schedule notes<textarea v-model.trim="form.schedule_description" rows="2"/></label>
             </div>
             <div v-else class="me-review">
-              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b v-if="isPackage">{{terms.package_months}}-month package</b><b v-else>{{ amount(form.monthly_price) }} <small>{{form.billing_interval==='session'?'for the pack':'/ '+intervalLabel}}</small></b></div></div>
+              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{formatLabel}}</b></div></div>
               <h4>Customer payment terms</h4>
               <dl><template v-if="isPackage">
                   <div><dt>Standard price</dt><dd>{{amount(form.monthly_price)}} per month · {{amount(standardTotal)}} over {{terms.package_months}} months</dd></div>
@@ -343,10 +417,11 @@ async function save(draft) {
                   <div><dt>If the member doesn't cancel</dt><dd>{{trialOutcome}}</dd></div>
                   <div v-if="paidCommitment"><dt>Minimum paid term</dt><dd>{{paidCommitment}}</dd></div>
                 </template>
-                <div v-if="terms.promotion==='offer'"><dt>Offer</dt><dd>{{automatic?amount(terms.offer_price)+' for '+terms.offer_cycles+(Number(terms.offer_cycles)===1?' payment, then ':' payments, then ')+amount(form.monthly_price):amount(terms.offer_price)+(form.billing_interval==='session'?' for the pack':' per '+intervalLabel)}}</dd></div>
+                <div v-if="terms.promotion==='offer'"><dt>Offer</dt><dd><span v-if="discountMethod==='percent'">{{terms.offer_percent}}% off · </span>{{automatic?amount(offerPrice)+' for '+terms.offer_cycles+(Number(terms.offer_cycles)===1?' payment, then ':' payments, then ')+amount(form.monthly_price)+' per '+intervalLabel:amount(offerPrice)+' '+priceUnit}}<span v-if="!automatic"> (regular {{amount(form.monthly_price)}})</span></dd></div>
+                <div v-if="prepaid || datedCourse"><dt>Paid access</dt><dd>{{prepaidWindow}} There is no automatic renewal.</dd></div>
                 <div v-if="!isPackage && terms.promotion!=='trial'"><dt>Renewal</dt><dd>{{billingHint}}</dd></div><div v-if="!isPackage && terms.promotion!=='trial' && automatic && hasCommitment && form.billing_interval==='monthly'"><dt>Minimum commitment</dt><dd>{{terms.commitment_months}} monthly payments</dd></div>
                 <div v-if="!isPackage"><dt>{{terms.promotion==='trial'?'Cancel a paid membership':'Cancellation'}}</dt><dd>{{cancellationText}}{{ automatic && hasCommitment && form.billing_interval==='monthly' ? ' The minimum commitment applies.' : '' }}</dd></div>
-                <div><dt>Pauses</dt><dd>{{ !automatic && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}</dd></div>
+                <div><dt>Pauses</dt><dd>{{ !automatic && !prepaid && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}<template v-if="datedCourse && terms.pause_mode==='allowed'"> The last access day stays the same.</template></dd></div>
                 <div><dt>Provider fees</dt><dd>10% plus gateway fees on online payments. 4% on collections recorded offline.</dd></div>
               </dl>
               <h4>Access & schedule</h4><dl><div><dt>Audience</dt><dd>{{audiences[terms.audience_group]}} · {{terms.age_group}}</dd></div><div><dt>Duration</dt><dd>{{isPackage?terms.package_months+' calendar months':!automatic && terms.duration_unit?terms.duration_count+' '+terms.duration_unit:'Open-ended'}}<span v-if="visitAllowed && limitedVisits"> · {{terms.session_count}} visits</span></dd></div><div><dt>Skill level</dt><dd>{{terms.level}}</dd></div><div v-if="terms.coach_enabled"><dt>Coach</dt><dd>{{form.coach_name}}<span v-if="terms.coach_message" class="me-line">{{terms.coach_message}}</span></dd></div><div><dt>Class times</dt><dd><template v-if="includeSchedule && terms.schedule.length"><span v-for="(s,i) in terms.schedule" :key="i" class="me-line">{{weekdays[s.weekday-1]}} {{s.start_time}}–{{s.end_time}}</span>{{timezone || 'Bookboll calendar timezone'}}</template><template v-else>Flexible attendance</template></dd></div></dl>
@@ -382,6 +457,10 @@ async function save(draft) {
 .me-money span { padding-inline:10px; color:var(--text-muted); font-size:12px; }.me-body .me-money input { border:0; border-inline-start:1px solid var(--border); border-radius:0; outline:none; box-shadow:none; }
 .me-body small,.me-help,.me-note { font-size:12px; line-height:1.6; color:var(--text-muted); font-weight:400; }.me-note,.me-help { margin:0; }.me-note { padding:12px 15px; border-inline-start:3px solid var(--primary); background:var(--bg); }
 .me-pricing {display:grid;gap:24px}
+.me-format {display:grid;gap:15px;padding-bottom:20px;border-bottom:1px solid var(--border)}
+.me-format>label {max-width:28rem}.me-format-line {display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.me-format-confirm {padding:12px 14px;border-inline-start:3px solid var(--primary);background:var(--bg)}
+.me-format-confirm p {font-size:13px;margin:0 0 10px}.me-format-confirm button+button {margin-inline-start:7px}
 .me-price-section {border-top:1px solid var(--border);padding-top:20px;min-width:0}
 .me-price-section h4 {margin:0 0 16px;font-size:15px}
 .me-billing {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:8px;min-width:0}

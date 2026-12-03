@@ -609,6 +609,137 @@ it('sends the agreed amount and repeat-safe membership reference through the ins
     }
 });
 
+it('preserves the paid pass duration and settled percentage price until its last local day on either storefront', function (string $channel) {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-30 23:00:00','UTC'));
+    $this->program->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $terms=['type'=>'time_pass','billing_mode'=>'manual','duration_unit'=>'months','duration_count'=>1,'cancel_mode'=>'period_end',
+        'promotion'=>'offer','offer_percent'=>12.5,'offer_price'=>1];
+    $this->program->update(['billing_interval'=>'term','listing_details'=>$terms]);
+    $brand=$channel==='marketplace'?[]:['brand_owner'=>(string)$this->owner->id];
+    $prefix='/api/marketplace/programs/'.$this->program->uuid;
+    $this->actingAs($this->buyer);
+    $quote=$this->getJson($prefix.'/billing-quote?'.http_build_query($brand))->assertOk()->json('data');
+    expect($quote['first_amount'])->toEqual(87.5)->and($quote['access_type'])->toBe('time_pass')->and($quote['access_last_on_if_paid_today'])->toBe('2027-02-27');
+    $body=['terms_fingerprint'=>$quote['fingerprint'],'accepted_terms'=>true];
+    membershipOpen($this);
+    $this->postJson($this->publicPath,$body+$brand+['request_id'=>(string)Str::uuid()])->assertOk();
+    $order=MembershipCollection::sole();
+    $session=membershipSession($order);
+    $this->program->update(['listing_details'=>array_merge($terms,['duration_count'=>2])]);
+    $this->program->venue->update(['timezone_override'=>'America/Los_Angeles']);
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    foreach ([1,2] as $repeat) expect(app(MembershipCollections::class)->refresh($order))->toBe('paid');
+    $m=ProviderMember::sole();
+    expect($m->starts_on)->toBe('2027-01-31')->and($m->ends_on)->toBe('2027-02-27')->and($m->billing_interval)->toBe('once')
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(875)->and(BusinessWalletEntry::count())->toBe(3);
+    $account='/api/marketplace/my-online-memberships';
+    $fresh=$this->getJson($prefix.'/billing-quote')->assertOk()->json('data.fingerprint');
+    $this->postJson($this->publicPath,['request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$fresh])->assertConflict();
+    $this->postJson($account.'/'.$m->id.'/state',['action'=>'cancel'])->assertUnprocessable();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-27 23:59:59','Asia/Qatar'));
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','active')->assertJsonPath('data.memberships.0.can_cancel',false)
+        ->assertJsonPath('data.memberships.0.can_repurchase',false);
+    $this->travel(1)->seconds();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired')->assertJsonPath('data.memberships.0.can_repurchase',true);
+    $this->program->update(['show_on_marketplace'=>false]);
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.can_repurchase',false);
+})->with(['marketplace','provider_site']);
+
+it('releases a new session pass only after all the original visits are used', function (string $type, int $limit) {
+    $this->program->update(['billing_interval'=>'session','listing_details'=>['type'=>$type,'session_count'=>$limit,'cancel_mode'=>'period_end','billing_mode'=>'manual']]);
+    $this->actingAs($this->buyer);
+    $base='/api/marketplace/programs/'.$this->program->uuid;
+    $quote=$this->getJson($base.'/billing-quote')->assertOk()->json('data');
+    $body=['terms_fingerprint'=>$quote['fingerprint'],'accepted_terms'=>true];
+    $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order)=>['id'=>'cs_'.$order->id,'url'=>'https://checkout.stripe.com/pay']);
+    $this->postJson($this->publicPath,$body+['request_id'=>(string)Str::uuid()])->assertOk();
+    $order=MembershipCollection::sole();
+    $active=membershipSession($order);
+    $this->gateway->shouldReceive('retrieve')->with($order->session_id)->andReturn($active);
+    app(MembershipCollections::class)->refresh($order);
+    $provider=['brand_owner'=>(string)$this->owner->id];
+    $this->postJson($this->publicPath,$body+$provider+['request_id'=>(string)Str::uuid()])->assertConflict();
+    $m=ProviderMember::sole();
+    $account='/api/marketplace/my-online-memberships';
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.sessions_remaining',$limit)->assertJsonPath('data.memberships.0.can_repurchase',false);
+    $this->actingAs($this->owner);
+    $attend=fn ($label,$status='present')=>$this->postJson('/api/admin/provider-members/'.$m->id.'/attendance',
+        ['attended_on'=>now()->toDateString(),'session'=>$label,'status'=>$status]);
+    $attend('Orientation','absent')->assertOk();
+    foreach (range(1,$limit) as $n) $attend('Visit '.$n)->assertOk();
+    $attend('Visit 1')->assertOk();
+    $attend('Extra')->assertUnprocessable();
+    $this->actingAs($this->buyer)->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.sessions_remaining',0)
+        ->assertJsonPath('data.memberships.0.status','exhausted')->assertJsonPath('data.memberships.0.can_repurchase',true);
+    $this->postJson($this->publicPath,$body+$provider+['request_id'=>(string)Str::uuid()])->assertOk();
+    $second=MembershipCollection::where('status','open')->sole();
+    expect($second->channel)->toBe('provider_site');
+    $session=membershipSession($second);
+    $session['payment_intent']['id']='pi_next_pack';
+    $session['payment_intent']['latest_charge']['id']='ch_next_pack';
+    $session['payment_intent']['latest_charge']['balance_transaction']['id']='txn_next_pack';
+    $this->gateway->shouldReceive('retrieve')->with($second->session_id)->andReturn($session);
+    app(MembershipCollections::class)->refresh($second);
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.can_repurchase',false);
+    // This later attendance correction restores a visit on the older purchase.
+    $this->actingAs($this->owner);
+    $attend('Visit 1','absent')->assertOk();
+    $secondMember=$second->fresh()->member_id;
+    foreach (range(1,$limit) as $n) $this->postJson('/api/admin/provider-members/'.$secondMember.'/attendance',
+        ['attended_on'=>now()->toDateString(),'session'=>'Visit '.$n,'status'=>'present'])->assertOk();
+    $this->actingAs($this->buyer)->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','active')->assertJsonPath('data.memberships.1.can_repurchase',false);
+    $this->postJson($this->publicPath,$body+['request_id'=>(string)Str::uuid()])->assertConflict();
+    $alt=ProviderMemberPlan::create(['program_id'=>$this->program->id,'name'=>'Independent monthly','amount'=>60,'interval'=>'monthly','currency'=>'QAR','created_by'=>$this->owner->id,'public_sale'=>true,'active'=>true]);
+    $altQuote=$this->getJson($base.'/billing-quote?plan_id='.$alt->id)->assertOk()->json('data');
+    expect($altQuote['access_type']??null)->toBeNull()->and($altQuote['session_count'])->toBeNull()->and($altQuote['first_amount'])->toEqual(60);
+})->with([['pack',2],['drop_in',1]]);
+
+it('keeps a prepaid course or camp end date fixed across a pause and protects the paid period until expiry', function (string $type) {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-13 18:00:00','America/New_York'));
+    $this->program->venue->update(['timezone_override'=>'America/New_York']);
+    $terms=['type'=>$type,'duration_unit'=>'days','duration_count'=>2,'pause_mode'=>'allowed','cancel_mode'=>'period_end'];
+    $this->program->update(['billing_interval'=>'term','listing_details'=>$terms]);
+    $base='/api/marketplace/programs/'.$this->program->uuid;
+    $quote=$this->actingAs($this->buyer)->getJson($base.'/billing-quote')->assertOk()->json('data');
+    expect($quote['access_type'])->toBe($type.'_pass')->and($quote['pause_mode'])->toBe('allowed');
+    membershipOpen($this);
+    $this->postJson($this->publicPath,['request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']])->assertOk();
+    $order=MembershipCollection::sole();
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    app(MembershipCollections::class)->refresh($order);
+    $m=ProviderMember::sole();
+    $account='/api/marketplace/my-online-memberships'; $state=$account.'/'.$m->id.'/state';
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.can_pause',true)->assertJsonPath('data.memberships.0.can_cancel',false);
+    $this->postJson($state,['action'=>'pause'])->assertOk();
+    $this->postJson($state,['action'=>'resume'])->assertOk();
+    $this->postJson($state,['action'=>'pause'])->assertOk();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-14 23:59:59','America/New_York'));
+    $this->actingAs($this->owner)->getJson('/api/admin/provider-members?status=paused')->assertOk()->assertJsonCount(1,'data.members');
+    $this->travel(1)->seconds();
+    $this->getJson('/api/admin/provider-members?status=expired')->assertOk()->assertJsonCount(1,'data.members');
+    $this->getJson('/api/admin/provider-members?status=paused')->assertOk()->assertJsonCount(0,'data.members');
+    $this->postJson('/api/admin/provider-members/'.$m->id.'/state',['status'=>'active','reason'=>'Resume'])->assertUnprocessable();
+    $this->actingAs($this->buyer)->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.status','expired')
+        ->assertJsonPath('data.memberships.0.ends_on','2027-03-14')->assertJsonPath('data.memberships.0.can_repurchase',true);
+    $this->postJson($state,['action'=>'resume'])->assertConflict();
+})->with(['course','camp']);
+
+it('uses the pass snapshot and charges the offline system fee only for collected payments in the staff register', function () {
+    $this->program->update(['billing_interval'=>'session','listing_details'=>['type'=>'drop_in','session_count'=>1,'cancel_mode'=>'period_end',
+        'promotion'=>'offer','offer_percent'=>25,'billing_mode'=>'manual']]);
+    $this->actingAs($this->owner);
+    $base='/api/admin/provider-members';
+    $this->getJson($base)->assertOk()->assertJsonPath('data.programs.0.access_type','drop_in')->assertJsonPath('data.programs.0.price',75);
+    $this->postJson($base,['name'=>'Walk-in','program_id'=>$this->program->id,'starts_on'=>now()->toDateString(),'agreed_fee'=>1,'currency'=>'USD','billing_interval'=>'weekly'])
+        ->assertOk()->assertJsonPath('data.member.billing_interval','once')->assertJsonPath('data.member.access_terms.session_count',1);
+    $m=ProviderMember::sole();
+    expect($m->agreed_fee)->toEqual(75)->and($m->currency)->toBe('QAR')->and(BusinessWalletDebt::count())->toBe(0);
+    $body=['request_id'=>(string)Str::uuid(),'amount'=>75,'method'=>'cash','paid_on'=>now()->toDateString()];
+    foreach ([1,2] as $repeat) $this->postJson($base.'/'.$m->id.'/payments',$body)->assertOk();
+    expect(ProviderMemberPayment::count())->toBe(1)->and(BusinessWalletDebt::sole()->amount_minor)->toEqual(300);
+    $this->postJson($base.'/'.$m->id.'/state',['status'=>'cancelled','reason'=>'Test'])->assertUnprocessable();
+});
+
 function membershipPackage($test, string $cancel = 'term_end'): void
 {
     $test->program->update(['billing_interval'=>'monthly', 'monthly_price'=>100, 'listing_details'=>[

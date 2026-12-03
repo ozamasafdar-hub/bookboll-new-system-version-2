@@ -12,6 +12,7 @@ use App\Support\AccessScope;
 use App\Support\CityModules;
 use App\Support\CommissionPolicy;
 use App\Support\Money;
+use App\Support\MembershipBillingQuote;
 use App\Support\StripeMinimumCharge;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -170,6 +171,13 @@ class ProgramSaveService
             } elseif (($settings['package_payments'] ?? '') === 'monthly') {
                 unset($settings['package_upfront_price']);
             }
+        }
+        if (($settings['promotion'] ?? '') === 'offer' && isset($settings['offer_percent'])) {
+            abort_if(isset($data['monthly_price']) && round((float) $data['monthly_price'], 2) != (float) $data['monthly_price'], 422, 'Enter a regular membership price with up to two decimal places.');
+            $regular = Money::toMinor($data['monthly_price'] ?? 0, $data['currency']);
+            $settings['offer_price'] = Money::toMajor(MembershipBillingQuote::offerMinor($regular, $data['currency'], $settings), $data['currency']);
+        } else {
+            unset($settings['offer_percent']);
         }
         $data['listing_details'] = $settings;
         if (!$isDraft && ($settings['promotion'] ?? '') === 'offer') {
@@ -403,6 +411,15 @@ class ProgramSaveService
         $interval = $data['billing_interval'] ?? 'monthly';
         $automatic = ($settings['billing_mode'] ?? 'manual') === 'automatic';
         $promotion = $settings['promotion'] ?? 'none';
+        $type = $settings['type'] ?? null;
+        if ($type === 'time_pass') {
+            abort_unless($interval === 'term' && !$automatic && !empty($settings['duration_count']) && !empty($settings['duration_unit']), 422, 'Choose a prepaid access period for the time pass.');
+            abort_if(!empty($settings['session_count']), 422, 'Use a session pack to limit the number of visits.');
+        }
+        if ($interval === 'session' && in_array($type, ['pack','drop_in'], true)) {
+            abort_unless(!empty($settings['session_count']), 422, 'Choose the number of included visits.');
+            abort_if($type === 'drop_in' && (int) $settings['session_count'] !== 1, 422, 'A drop-in includes one visit.');
+        }
         if ($automatic) {
             abort_unless(in_array($interval, ['weekly', 'monthly', 'yearly'], true), 422, 'Choose a recurring billing period for automatic payments.');
             abort_if(!empty($settings['duration_unit']) || !empty($settings['session_count']), 422, 'Choose a rolling membership for automatic payments.');
@@ -458,7 +475,8 @@ class ProgramSaveService
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',
             'currency' => 'nullable|string|alpha:ascii|size:3', 'billing_interval' => 'nullable|in:monthly,weekly,yearly,session,term,package,day',
-            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule,package_months,package_payments,package_cancel,package_monthly_price,package_upfront_price,coach_enabled,coach_photo_url,coach_message',
+            'listing_details' => 'nullable|array:type,inclusions,age_group,level,duration,access,requirements,cancellation_policy,enrolment,pricing_note,duration_count,duration_unit,session_count,promotion,offer_price,offer_percent,trial_days,cancel_mode,pause_mode,billing_mode,trial_policy,trial_months,commitment_months,offer_cycles,audience_group,schedule,package_months,package_payments,package_cancel,package_monthly_price,package_upfront_price,coach_enabled,coach_photo_url,coach_message',
+            'listing_details.offer_percent' => 'nullable|numeric|decimal:0,2|between:0.01,99.99',
             'listing_details.package_months' => 'nullable|integer|between:2,24',
             'listing_details.package_payments' => 'nullable|in:monthly,upfront,both',
             'listing_details.package_cancel' => 'nullable|in:period_end,term_end',
@@ -478,7 +496,7 @@ class ProgramSaveService
             'listing_details.schedule.*.weekday' => $timeRequired.'|integer|between:1,7',
             'listing_details.schedule.*.start_time' => $timeRequired.'|date_format:H:i',
             'listing_details.schedule.*.end_time' => $timeRequired.'|date_format:H:i',
-            'listing_details.type' => 'nullable|in:ongoing,course,pack,camp,drop_in',
+            'listing_details.type' => 'nullable|in:ongoing,course,pack,camp,drop_in,time_pass',
             ...array_fill_keys(array_map(fn ($key) => 'listing_details.'.$key, ['inclusions','age_group','level','duration','access','requirements','cancellation_policy','enrolment','pricing_note']), 'nullable|string|max:2000'),
             'listing_details.session_count' => 'nullable|integer|min:1|max:10000',
             'listing_details.duration_count' => 'nullable|integer|min:1|max:3650', 'listing_details.duration_unit' => 'nullable|in:days,weeks,months',

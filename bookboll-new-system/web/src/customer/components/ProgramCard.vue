@@ -3,10 +3,20 @@ import { computed } from 'vue'
 import { MapPin, Dumbbell, ChevronRight } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
 import { haversineKm, formatDistance } from '../../lib/distance.js'
-import { membershipPriceUnit } from '../../lib/membershipBilling.js'
+import { accessDuration, membershipFormat, membershipPriceUnit } from '../../lib/membershipBilling.js'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
 const props = defineProps({ program: { type: Object, required: true } })
 const packageTerms = computed(() => props.program.promotion === 'package' ? props.program : null)
+const format = computed(() => membershipFormat(props.program))
+const priceUnit = computed(() => {
+  const p = props.program
+  if (['time_pass','course_pass','camp_pass'].includes(p.access_type)) {
+    const duration = accessDuration(p.duration_count, p.duration_unit)
+    return duration ? 'for ' + duration : 'once'
+  }
+  if (p.access_type === 'drop_in') return 'for one visit'
+  return membershipPriceUnit(p.billing_interval || p.interval, p.session_count)
+})
 const img = computed(() => props.program.image || '')
 const color = computed(() => props.program.color || '#7c3aed')
 const audience = computed(() => membershipAudienceLabel(props.program))
@@ -22,22 +32,23 @@ const distance = computed(() => {
   <router-link :to="`/programs/${program.id}`" class="pc">
     <div class="pc-img" :style="img ? { backgroundImage: `url(${img})` } : { background: color }">
       <div v-if="!img" class="pc-img-fallback"><Dumbbell :size="34" /></div>
-      <span v-if="program.offerBadge" class="pc-trial">{{ program.offerBadge }}</span>
+      <span v-if="program.offerBadge" class="pc-trial">{{ program.promotion==='offer' && Number(program.offer_percent)>0 ? Number(program.offer_percent)+'% off' : program.offerBadge }}</span>
       <div v-if="audience" class="pc-chips"><span class="pc-aud">{{ audience }}</span></div>
       <!-- Proximity pill (only when the visitor has shared their location). -->
       <span v-if="distance" class="pc-dist"><MapPin :size="11" /> {{ distance }}</span>
     </div>
     <div class="pc-body">
-      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">{{ membershipCategoryLabel(program.category) }}<template v-if="packageTerms"> · {{ packageTerms.package_months }}-month package</template></small>
+      <div class="pc-name">{{ program.name }}</div><small class="pc-sport">{{ membershipCategoryLabel(program.category) }}<template v-if="packageTerms"> · {{ packageTerms.package_months }}-month package</template><template v-else-if="format"> · {{ format }}</template></small>
       <div class="pc-foot">
         <div v-if="packageTerms" class="pc-package-prices">
           <span v-if="['monthly','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_monthly_price).toLocaleString() }} <span class="pc-per">/ month</span></span>
           <span v-if="['upfront','both'].includes(packageTerms.package_payments)" class="pc-price">{{ program.currency }} {{ Number(packageTerms.package_upfront_price).toLocaleString() }} <span class="pc-per">upfront</span></span>
         </div>
-        <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ membershipPriceUnit(program.billing_interval || program.interval, program.session_count) }}</span></span>
+        <span v-else-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ priceUnit }}</span></span>
         <span v-else class="pc-price">View plans</span>
         <span class="pc-foot-r"><span v-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
       </div>
+      <small v-if="program.promotion==='offer' && program.billing_mode==='automatic' && program.offer_cycles > 0" class="pc-offer-terms">First {{program.offer_cycles===1?'payment':program.offer_cycles+' payments'}}, then {{program.currency}} {{Number(program.standard_monthly_price).toLocaleString()}}{{membershipPriceUnit(program.billing_interval)}}</small>
     </div>
   </router-link>
 </template>
@@ -65,6 +76,7 @@ const distance = computed(() => {
 .pc-aud.gp-mixed { background: rgba(15,23,42,.72); }
 .pc-dist { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; color: #fff; background: rgba(15,23,42,.72); backdrop-filter: blur(4px); border-radius: 999px; padding: 4px 9px; }
 .pc-dist svg { flex-shrink: 0; }
+.pc-offer-terms { display:block; color:var(--text-muted); font-size:12px; line-height:1.5; margin-top:5px; }
 .pc-body { padding: 13px 14px 15px; }
 .pc-name { font-size: 14.5px; font-weight: 800; color: var(--text, #0f172a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
@@ -89,7 +101,8 @@ const distance = computed(() => {
      tiles (~308px at 344px viewport) cap at 160px — a deliberate banner crop,
      same as FacilityCard. (.pc-img width:100% keeps the crop spanning the card.) */
   .pc-img { height: auto; aspect-ratio: 16 / 9; min-height: 96px; max-height: 160px; }
-  .pc-body { padding: 11px 13px 12px; }
+  .pc-offer-terms { display:block; color:var(--text-muted); font-size:12px; line-height:1.5; margin-top:5px; }
+.pc-body { padding: 11px 13px 12px; }
   .pc-name { margin: 0; font-size: 15.5px; }
   .pc-foot { margin-top: 8px; gap: 6px; }
   /* Keep overlay pills legible on the shorter image at phone DPI. */

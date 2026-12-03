@@ -6,7 +6,7 @@
  * cancel. The old /pass page redirects here.
  */
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
-import { billingDate } from '../../lib/membershipBilling.js'
+import { billingDate, prepaidAccess } from '../../lib/membershipBilling.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal } from '../../customer/data.js'
@@ -21,7 +21,7 @@ const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
 const paying = ref(null)
 const attempts = new Map()
 const displayOnline = computed(() => {
-  const priority = member => ['renew', 'resolve_invoice'].includes(member.payment_action?.kind) ? 0 : member.status === 'converted' || member.status === 'cancelled' ? 2 : 1
+  const priority = member => ['renew', 'resolve_invoice'].includes(member.payment_action?.kind) ? 0 : ['converted','cancelled','exhausted','expired'].includes(member.status) ? 2 : 1
   return [...online.value].sort((a, b) => priority(a) - priority(b))
 })
 async function payOnline(member) {
@@ -56,6 +56,8 @@ async function manageOnline(m, action) {
     let message = 'Cancel this membership and end access now?'
     if (m.auto_status === 'trialing' || (m.trial && m.status === 'active')) {
       message = 'Cancel your free trial now? Access ends immediately and you will pay nothing.'
+    } else if (prepaidAccess(m)) {
+      message = 'End this pass now? You will lose any remaining access and visits.'
     } else if (m.package_months && m.package_cancel === 'period_end') {
       message = 'End this package after your current paid month? Future instalments will stop.'
     } else if (m.billing_mode === 'automatic' && m.commitment_ends_on) {
@@ -185,7 +187,7 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
       </section>
       <div v-if="!onlineError && !online.length && !subs.length && !hasPass" class="personal-empty">
         <Dumbbell :size="40" />
-        <h2>A regular place to play</h2><p>Find a plan that fits your routine. Once you join, your membership details and entry pass will be ready here.</p>
+        <h2>A regular place to play</h2><p>Choose a membership to see your access, payments and renewal options here.</p>
         <router-link to="/programs" class="personal-button primary">Explore membership plans</router-link>
       </div>
 

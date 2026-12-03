@@ -1,8 +1,9 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
+import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { billingDate, billingMoney, paymentSchedule, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
+import { billingDate, billingMoney, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
 const props = defineProps({
@@ -27,6 +28,7 @@ watch([() => props.programId, options], () => { paymentOption.value = options.va
 const packageQuote = computed(() => Number(quote.value?.package_months) > 0)
 const packageMonthly = computed(() => packageQuote.value && quote.value.payment_option === 'monthly')
 const startTrial = computed(() => mode.value === 'trial' && props.hasTrial)
+const prepaid = computed(() => !startTrial.value && prepaidAccess(quote.value))
 const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
 const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy === 'auto_charge')
 const trialTerms = computed(() => trialDisclosure(quote.value))
@@ -59,6 +61,7 @@ async function refreshQuote() {
 }
 watch([() => props.programId, () => props.planId, startTrial, paymentOption], refreshQuote, { immediate: true })
 
+onBeforeUnmount(() => { sequence++; checked.value = false })
 async function submit() {
   if (!checked.value || !quote.value || props.checkingMemberships || busy.value) return
   const fingerprint = quote.value.fingerprint
@@ -70,6 +73,7 @@ async function submit() {
     const result = expires.value
       ? await startMembershipTrial(props.programId, fingerprint, checked.value)
       : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value)
+    if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     if (!result.success) {
       const message = result.message || 'Could not start the membership. Please try again.'
       if ([409, 422].includes(result.status)) await refreshQuote()
@@ -121,6 +125,7 @@ async function submit() {
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>
       <p v-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
+      <p v-else-if="prepaid">Pay once. Access starts when your payment is confirmed and does not renew.</p>
       <p v-else-if="!startTrial && automatic">Your saved card is charged automatically until cancellation takes effect.</p>
       <p v-else-if="!startTrial && ['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
       <details v-if="!expires" class="checkout-policies" open>
@@ -128,21 +133,26 @@ async function submit() {
         <p v-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
         <p v-else-if="packageMonthly && quote.package_cancel === 'term_end'">You commit to all {{ quote.package_months }} instalments. Payments stop at the end of the package.</p>
         <p v-else-if="packageMonthly">You can cancel in My memberships before the next instalment. Access ends after the month you have paid for.</p>
+        <p v-else-if="prepaid && quote.cancel_mode === 'period_end'">Your payment covers the full access shown above. There are no future payments to cancel.</p>
+        <p v-else-if="prepaid">You can end your pass early from My memberships. Any remaining access ends immediately.</p>
         <p v-else-if="automatic && Number(quote.commitment_months) > 0">Once paid access starts, your minimum term runs<span v-if="quote.commitment_ends_on"> until {{ billingDate(quote.commitment_ends_on) }}</span>. You can schedule a cancellation in My memberships.</p>
         <p v-else-if="quote.cancel_mode === 'period_end'">Cancelling paid access keeps your membership active through the paid period.</p>
         <p v-else>Cancellation ends paid access immediately.</p>
-        <p>{{ quote.pause_mode === 'allowed' && !automatic ? 'You can pause and resume in My memberships.' : 'This plan does not allow pauses.' }}</p>
+        <p v-if="quote.pause_mode === 'allowed' && !automatic">You can pause and resume in My memberships.<template v-if="prepaid"> The original expiry date still applies while access is paused.</template></p>
+        <p v-else>This plan does not allow pauses.</p>
       </details>
-      <label class="accept-terms">
+      <label v-if="isCustomer" class="accept-terms">
         <input v-model="checked" type="checkbox" :disabled="busy">
         <span v-if="trialTerms">{{ trialTerms.consent }}</span>
         <span v-else-if="packageMonthly">I agree to the package terms and authorise the monthly card charges shown above.</span>
         <span v-else-if="packageQuote">I agree to the package terms and the one-time price shown above.</span>
+        <span v-else-if="prepaid">I agree to pay {{ due }} once for the access and terms shown above.</span>
         <span v-else-if="automatic">I agree to the payment schedule and cancellation terms and authorise recurring card charges.</span>
         <span v-else>I agree to the price, payment schedule and cancellation terms.</span>
       </label>
-      <button type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
-        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : packageQuote ? 'Pay for package' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
+      <button v-if="!isCustomer" type="button" class="pay-action" @click="ensureSignedIn">Sign in to continue</button>
+      <button v-else type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
+        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : packageQuote ? 'Pay for package' : prepaid ? 'Pay '+due+' once' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
       </button>
       <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     </template>

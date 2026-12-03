@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { selectedCity } from '../../lib/customerSession.js'
 import { loadPrograms } from '../../customer/data.js'
 import { audienceFilterOptions, membershipAudience, membershipCategoryLabel } from '../../lib/membershipCategories.js'
+import { membershipFormat } from '../../lib/membershipBilling.js'
 import ProgramCard from '../components/ProgramCard.vue'
 import RecruitBanner from '../components/RecruitBanner.vue'
 import { Search, Dumbbell, SlidersHorizontal } from 'lucide-vue-next'
@@ -25,6 +26,9 @@ const audChips = computed(() => audienceFilterOptions(all.value))
 const showFilters = ref(false)
 const fCat = ref('all')
 const fSub = ref('all')
+const fFormat = ref('all')
+const availFormats = computed(() => [...new Set(all.value.map(membershipFormat).filter(Boolean))].sort())
+watch(availFormats, formats => { if (!formats.includes(fFormat.value)) fFormat.value = 'all' })
 const availCategories = computed(() =>
   [...new Set(all.value.map(p => p.category).filter(Boolean))]
     .map(k => ({ key: k, label: membershipCategoryLabel(k) })))
@@ -34,15 +38,14 @@ const availTypes = computed(() => {
 })
 watch(fCat, () => { fSub.value = 'all' })
 watch(availCategories, (cats) => { if (fCat.value !== 'all' && !cats.some(c => c.key === fCat.value)) fCat.value = 'all' })
-const activeFilters = computed(() => (fCat.value !== 'all' ? 1 : 0) + (fSub.value !== 'all' ? 1 : 0) + (aud.value !== 'all' ? 1 : 0))
-function clearFilters() { fCat.value = 'all'; fSub.value = 'all'; aud.value = 'all' }
+const activeFilters = computed(() => (fCat.value !== 'all' ? 1 : 0) + (fSub.value !== 'all' ? 1 : 0) + (aud.value !== 'all' ? 1 : 0) + (fFormat.value !== 'all' ? 1 : 0))
+function clearFilters() { fCat.value = 'all'; fSub.value = 'all'; fFormat.value = 'all'; aud.value = 'all' }
 // Tapping anywhere outside the search+filter cluster closes the floating panel.
 function onDocClick(e) { if (showFilters.value && !e.target.closest('.fac-search-wrap')) showFilters.value = false }
 onMounted(() => document.addEventListener('click', onDocClick))
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 // Membership FAQ — apex marketplace only, mirrored as FAQPage JSON-LD below.
-// Contact-listing guidance matches the public detail page.
 const faqs = computed(() => {
   if (isWhiteLabel.value) return []
   const city = selectedCity.value?.name
@@ -70,6 +73,7 @@ const filtered = computed(() => {
   return all.value.filter(p => {
     if (!(aud.value === 'all' || membershipAudience(p) === aud.value)) return false
     if (fCat.value !== 'all' && p.category !== fCat.value) return false
+    if (fFormat.value !== 'all' && membershipFormat(p) !== fFormat.value) return false
     if (fSub.value !== 'all' && p.sport !== fSub.value) return false
     if (s && !(p.name.toLowerCase().includes(s) || (p.sport || '').toLowerCase().includes(s))) return false
     return true
@@ -82,7 +86,7 @@ const filtered = computed(() => {
     <header class="discover-head"><div><h1><Dumbbell :size="29" /> Memberships{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }}</h1><p>Build a routine you enjoy. Explore gym access, guided classes and academy programs.</p></div></header>
     <div class="discover-tools"><label class="discover-search"><Search :size="21" /><input v-model="q" type="search" aria-label="Search memberships" placeholder="Search by membership, activity or sport" /></label>
       <div v-if="availCategories.length" class="discover-filters" aria-label="Membership category"><button class="discover-filter" :class="{on:fCat==='all'}" :aria-pressed="fCat==='all'" @click="fCat='all'">All memberships</button><button v-for="category in availCategories" :key="category.key" class="discover-filter" :class="{on:fCat===category.key}" :aria-pressed="fCat===category.key" @click="fCat=category.key">{{ category.label }}</button></div>
-      <div v-if="all.length" class="membership-filters"><label>Audience<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
+      <div v-if="all.length" class="membership-filters"><label v-if="availFormats.length">Membership format<select v-model="fFormat"><option value="all">All formats</option><option v-for="format in availFormats" :key="format">{{format}}</option></select></label><label>Audience<select v-model="aud"><option v-for="option in audChips" :key="option.key" :value="option.key">{{ option.label }}</option></select></label><label v-if="availTypes.length">Activity<select v-model="fSub"><option value="all">All activities</option><option v-for="sport in availTypes" :key="sport">{{ sport }}</option></select></label><button v-if="activeFilters || q" class="discover-text-button" @click="q='';clearFilters()">Reset filters</button></div>
     </div>
     <div v-if="loading" class="discover-loading" role="status">Finding memberships…</div>
     <template v-else><div v-if="filtered.length" class="discover-result-head"><h2>{{ filtered.length }} memberships to explore</h2><p>Choose a plan that fits your routine</p></div><div v-if="filtered.length" class="cgrid"><ProgramCard v-for="p in filtered" :key="p.id" :program="{ ...p, cityName: selectedCity?.name }" /></div>

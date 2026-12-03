@@ -14,6 +14,29 @@ beforeEach(function () {
     $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
+it('publishes the computed percentage price and fixed access on both storefronts', function () {
+    $url='/api/admin/subscriptions/programs';
+    $this->postJson($url,['name'=>'Unpriced discount draft','is_draft'=>true,'listing_details'=>['type'=>null,'promotion'=>'offer','offer_percent'=>null]])->assertOk();
+    $this->postJson($url,['name'=>'Percentage draft','is_draft'=>true,'listing_details'=>['promotion'=>'offer','offer_percent'=>15]])->assertOk();
+    $body=['name'=>'Summer pass','location_id'=>$this->venue->id,'monthly_price'=>120,'billing_interval'=>'term'];
+    $terms=['type'=>'time_pass','promotion'=>'offer','offer_percent'=>12.5,'offer_price'=>1,'duration_count'=>2,'duration_unit'=>'weeks','cancel_mode'=>'period_end'];
+    foreach ([['duration_unit'=>null],['session_count'=>5],['offer_percent'=>100],['offer_percent'=>1.111]] as $bad) {
+        $this->postJson($url,$body+['listing_details'=>array_replace($terms,$bad)])->assertUnprocessable();
+    }
+    $saved=$this->postJson($url,$body+['listing_details'=>$terms])->assertOk()->json('data.program');
+    expect($saved['listing_details']['offer_price'])->toEqual(105);
+    $body['monthly_price']=80;
+    $this->putJson($url.'/'.$saved['id'],$body+['listing_details'=>$terms])->assertOk();
+    $public='/api/marketplace/programs/'.$saved['uuid'];
+    foreach (['','?brand_owner='.$this->owner->id] as $channel) {
+        $this->getJson($public.$channel)->assertOk()->assertJsonPath('data.program.access_type','time_pass')
+            ->assertJsonPath('data.program.duration_count',2)->assertJsonPath('data.program.offer_percent',12.5)->assertJsonPath('data.program.offer_price',70);
+    }
+    $this->getJson('/api/marketplace/programs?brand_owner='.$this->owner->id)->assertOk()->assertJsonFragment(['price'=>70,'offer_price'=>70,'offer_percent'=>12.5,'type'=>'time_pass']);
+    expect(\App\Support\MembershipBillingQuote::offerMinor(1010,'KWD',['offer_percent'=>50]))->toBe(500)
+        ->and(\App\Support\MembershipBillingQuote::offerMinor(101,'JPY',['offer_percent'=>50]))->toBe(50);
+});
+
 it('publishes a discounted package with the same cover and payable options on both storefronts', function () {
     $terms = [
         'promotion' => 'package', 'billing_mode' => 'automatic', 'package_months' => 3,

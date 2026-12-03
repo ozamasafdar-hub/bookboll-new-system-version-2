@@ -1,12 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { billingDate, billingTime, membershipPriceUnit, paymentSchedule, trialDisclosure } from '../src/lib/membershipBilling.js'
+import { billingDate, billingTime, hasCurrentAccess, membershipFormat, membershipPriceUnit, paymentSchedule, trialDisclosure } from '../src/lib/membershipBilling.js'
 import { membershipAudience, audienceFilterOptions } from '../src/lib/membershipCategories.js'
 
 const plan = { interval:'monthly', currency:'QAR', regular_amount:100, first_amount:80, offer_cycles:3, commitment_months:3, minimum_total:240 }
 function schedule(quote, trial = false) {
   return Object.fromEntries(paymentSchedule(quote, trial).map(({label, value}) => [label, value.replaceAll('\u00a0',' ')]))
 }
+
+test('a one-time pass shows the inclusive last day, exact discount and no renewal schedule', () => {
+  const quote = {interval:'term', currency:'QAR', regular_amount:120, first_amount:90, offer_percent:25,
+    access_type:'time_pass', duration_count:2, duration_unit:'weeks', access_last_on_if_paid_today:'2027-01-04'}
+  const rows = schedule(quote)
+  assert.equal(rows['Access period'], '2 weeks from the day of payment')
+  assert.equal(rows['Last day if paid today'], billingDate('2027-01-04'))
+  assert.equal(rows.Offer, '25% off the regular price of QAR 120.00')
+  assert.equal(rows['Recurring price'], undefined)
+  assert.equal(schedule({...quote, access_type:'session_pack', duration_unit:null, session_count:5})['Valid until'], 'All included visits have been used')
+  assert.equal(membershipFormat(quote), 'Prepaid time pass')
+})
+
+test('active access follows the purchased plan and lets an exhausted or expired pass be purchased again', () => {
+  const pass={plan_id:null, access_type:'drop_in', billing_mode:'manual', billing_interval:'once', status:'active'}
+  assert.equal(hasCurrentAccess(pass,null),true)
+  assert.equal(hasCurrentAccess(pass,2),false)
+  for(const status of ['expired','exhausted','cancelled']) assert.equal(hasCurrentAccess({...pass,status},null),false)
+  assert.equal(hasCurrentAccess({...pass,access_type:null},null),false)
+  assert.equal(hasCurrentAccess({...pass,access_type:null,payment_action:{kind:'renew'}},null),true)
+})
 
 test('finite offers show both instalment amounts and the minimum paid term', () => {
   const labels = schedule(plan)

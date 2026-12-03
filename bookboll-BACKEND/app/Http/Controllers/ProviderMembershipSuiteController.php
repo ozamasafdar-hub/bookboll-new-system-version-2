@@ -104,8 +104,12 @@ class ProviderMembershipSuiteController extends Controller {
             $m=$this->rosterQuery($c,$date)->lockForUpdate()->findOrFail($d['member_id']);
             abort_if($m->status!=='active' && $d['status']==='present',422,'Resume the membership before marking the member present.');
             $dayId=$day?->id ?? DB::table('provider_member_class_dates')->insertGetId(['class_id'=>$id,'held_on'=>$date,'created_at'=>now(),'updated_at'=>now()]);
-            if ($d['status']==='present') $m->checkSessionLimit(['class_date_id'=>$dayId]);
-            $a=$m->attendance()->updateOrCreate(['class_date_id'=>$dayId],['attended_on'=>$date,'session'=>mb_substr('Class #'.$id.' '.$c->name,0,100),'status'=>$d['status'],'note'=>$d['note']??null,'recorded_by'=>$r->user()->id]);
+            $label = mb_substr('Class #'.$id.' '.$c->name,0,100);
+            $existing = $m->attendance()->where('class_date_id',$dayId)->first()
+                ?? $m->attendance()->whereNull('class_date_id')->where('attended_on',$date)->where('session',$label)->first();
+            if ($d['status']==='present' && $existing?->status !== 'present') $m->checkSessionLimit(['class_date_id'=>$dayId]);
+            $a = $existing ?? $m->attendance()->make();
+            $a->fill(['class_date_id'=>$dayId,'attended_on'=>$date,'session'=>$label,'status'=>$d['status'],'note'=>$d['note']??null,'recorded_by'=>$r->user()->id])->save();
             DB::table('provider_member_activity')->insert(['member_id'=>$m->id,'actor_id'=>$r->user()->id,'action'=>'Class attendance recorded','details'=>json_encode(['class_id'=>$id,'date'=>$date]+$d),'created_at'=>now()]);
             return sendSuccess('Class attendance saved',['attendance'=>$a]);
         });

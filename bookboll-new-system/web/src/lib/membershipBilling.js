@@ -14,6 +14,33 @@ export function membershipPriceUnit(interval, sessions) {
   return '/' + (intervalNouns[interval] || interval || 'membership')
 }
 
+const accessNames = { time_pass:'Prepaid time pass', session_pack:'Multi-visit pack', drop_in:'Single visit', course_pass:'Course or academy term', camp_pass:'Camp or seasonal programme' }
+const formatNames = { ongoing:'Ongoing membership', course:'Course or academy term', pack:'Class or lesson pack', camp:'Camp or seasonal programme', drop_in:'Drop-in session', time_pass:'Prepaid time pass' }
+
+export function membershipFormat(record) {
+  if (record.promotion === 'package') return 'Fixed-term package'
+  return accessNames[record.access_type] || formatNames[record.type] || ''
+}
+
+export function accessDuration(count, unit) {
+  const singular = { days:'day', weeks:'week', months:'calendar month' }[unit]
+  if (!singular || !Number.isInteger(Number(count)) || Number(count) < 1) return ''
+  return count + ' ' + singular + (Number(count) === 1 ? '' : 's')
+}
+
+export function prepaidAccess(record) {
+  return Object.hasOwn(accessNames, record?.access_type)
+}
+
+export function hasCurrentAccess(member, planId) {
+  if (String(member.plan_id ?? '') !== String(planId ?? '')) return false
+  if (member.billing_mode === 'automatic') return ['trialing','active','past_due','unpaid','incomplete','paused'].includes(member.auto_status)
+  if (member.trial) return false
+  if (member.payment_action?.kind === 'renew') return true
+  return ['active','paused','upcoming'].includes(member.status) && (prepaidAccess(member) ||
+    member.payment_option === 'upfront' || ['weekly','monthly','yearly'].includes(member.billing_interval))
+}
+
 export function billingMoney(amount, currency) {
   if (amount == null || !currency) return ''
   return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' }).format(amount)
@@ -75,6 +102,17 @@ export function paymentSchedule(quote, startTrial) {
     if (quote.package_ends_on) rows.push({ label: 'Package ends', value: billingDate(quote.package_ends_on) })
     return rows
   }
+  if (!startTrial && prepaidAccess(quote)) {
+    const visits = Number(quote.session_count)
+    if (visits > 0) rows.push({ label:'Visits included', value:String(visits) })
+    const duration = accessDuration(quote.duration_count, quote.duration_unit)
+    if (duration) rows.push({ label:'Access period', value:duration + ' from the day of payment' })
+    if (duration && quote.access_last_on_if_paid_today) rows.push({ label:'Last day if paid today', value:billingDate(quote.access_last_on_if_paid_today) })
+    if (!duration && visits > 0) rows.push({ label:'Valid until', value:'All included visits have been used' })
+  }
+  if (!startTrial && Number(quote.offer_percent) > 0 && Number(quote.first_amount) < Number(quote.regular_amount)) {
+    rows.push({ label:'Offer', value:Number(quote.offer_percent) + '% off the regular price of ' + billingMoney(quote.regular_amount, quote.currency) })
+  }
   const cadence = intervalNoun(quote.interval)
   const recurring = ['weekly', 'monthly', 'yearly'].includes(quote.interval)
   const regular = billingMoney(quote.regular_amount, quote.currency)
@@ -87,7 +125,7 @@ export function paymentSchedule(quote, startTrial) {
   } else if (!startTrial && recurring) {
     rows.push({ label: 'Recurring price', value: first + ' per ' + cadence })
   }
-  if (!startTrial && !recurring && Number(quote.session_count) > 0) {
+  if (!startTrial && !recurring && !prepaidAccess(quote) && Number(quote.session_count) > 0) {
     rows.push({ label: 'One-time pack price', value: first + ' ' + membershipPriceUnit('session', quote.session_count) })
   }
   if (Number(quote.commitment_months) > 0) {

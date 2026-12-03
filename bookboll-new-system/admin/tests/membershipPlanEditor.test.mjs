@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {editMembership, membershipPayload, venueCurrency, scheduleIssue, stepIssue, steps} from '../src/lib/membershipPlanEditor.js'
-import {packageEndsOn} from '../src/lib/memberSuite.js'
+import {captureMembershipTerms, changeMembershipFormat, currentMembershipFormat, editMembership, membershipPayload, percentagePrice, venueCurrency, scheduleIssue, stepIssue, steps} from '../src/lib/membershipPlanEditor.js'
+import {packageEndsOn, passActions, passCancellation, passEndsOn} from '../src/lib/memberSuite.js'
 
 test('manual package dates use calendar months and include the final paid day',()=>{
   assert.equal(packageEndsOn('2026-12-03',6),'2027-06-02')
@@ -61,6 +61,129 @@ test('seven structured audiences continue to populate the existing age and gende
  const p=membershipPayload(f,'GBP',false)
  assert.equal(p.audience,'adults')
  assert.equal(p.gender_policy,'men')
+})
+test('new listings choose the product before pricing and may save an unselected draft',()=>{
+  const f=editMembership({location_id:24})
+  assert.equal(currentMembershipFormat(f),'')
+  assert.match(stepIssue('details',f,'QAR'),/format/)
+  const draft=membershipPayload(f,'QAR',true)
+  assert.equal(currentMembershipFormat(editMembership({...draft,id:1})), '')
+  const examples=[
+    ['time_pass','term','manual','days',1,null],
+    ['drop_in','session','manual',null,null,1],
+    ['pack','session','manual',null,null,5],
+    ['course','term','manual','weeks',8,null],
+    ['camp','term','manual','weeks',1,null],
+    ['ongoing','monthly','automatic',null,null,null],
+    ['fixed_package','monthly','automatic',null,null,null],
+  ]
+  for (const [format,interval,mode,unit,length,visits] of examples) {
+    changeMembershipFormat(f,format)
+    const t=f.listing_details
+    assert.equal(currentMembershipFormat(f),format)
+    assert.deepEqual([f.billing_interval,t.billing_mode,t.duration_unit,t.duration_count,t.session_count],
+      [interval,mode,unit,length,visits])
+    assert.equal(t.cancel_mode,'period_end')
+    assert.equal(t.pause_mode,'disabled')
+    assert.equal(t.promotion,format==='fixed_package'?'package':'none')
+  }
+})
+test('changing product never reuses a recurring price and restoring recovers all prior payment terms',()=>{
+  const f=editMembership({id:4,monthly_price:1199,billing_interval:'yearly',listing_details:{
+    type:'course',billing_mode:'automatic',promotion:'trial',trial_days:14,trial_policy:'expires',audience_group:'adults_female'}})
+  const snapshot=captureMembershipTerms(f)
+  changeMembershipFormat(f,'time_pass')
+  assert.equal(f.monthly_price,'')
+  assert.equal(f.listing_details.promotion,'none')
+  f.monthly_price=35
+  f.listing_details.duration_count=14
+  const pass=captureMembershipTerms(f)
+  changeMembershipFormat(f,'course',snapshot)
+  assert.equal(f.monthly_price,1199)
+  assert.equal(f.billing_interval,'yearly')
+  assert.equal(f.listing_details.trial_days,14)
+  assert.equal(f.listing_details.trial_policy,'expires')
+  assert.equal(f.listing_details.audience_group,'adults_female')
+  changeMembershipFormat(f,'time_pass',pass)
+  assert.equal(f.monthly_price,35)
+  assert.equal(f.listing_details.duration_count,14)
+  f.listing_details.cancel_mode='immediate'
+  assert.equal(membershipPayload(f,'QAR',false).listing_details.cancel_mode,'immediate')
+})
+test('each prepaid pass has valid access, old descriptive types preserve their intervals and fees',()=>{
+  const f=editMembership({id:8,location_id:24,name:'Court',sport_category:'Padel',billing_interval:'monthly',monthly_price:80,listing_details:{type:'pack',billing_mode:'manual'}})
+  assert.equal(currentMembershipFormat(f),'custom')
+  assert.equal(stepIssue('details',f,'QAR'),'')
+  assert.equal(membershipPayload(f,'QAR',false).billing_interval,'monthly')
+  changeMembershipFormat(f,'time_pass')
+  for(const unit of ['days','weeks','months']) {
+    Object.assign(f.listing_details,{duration_unit:unit,duration_count:14})
+    assert.equal(stepIssue('details',f,'QAR'),'')
+  }
+  f.listing_details.duration_count=null
+  assert.match(stepIssue('details',f,'QAR'),/access length/)
+  changeMembershipFormat(f,'drop_in')
+  f.listing_details.session_count=2
+  assert.match(stepIssue('details',f,'QAR'),/one admission/)
+  changeMembershipFormat(f,'pack')
+  f.listing_details.session_count=0
+  assert.match(stepIssue('details',f,'QAR'),/visits/)
+})
+test('percentage offers derive each checkout price in collectible units and survive reopening',()=>{
+  assert.equal(percentagePrice(20.02,25,'QAR'),15.01)
+  assert.equal(percentagePrice(101,50,'JPY'),50)
+  assert.equal(percentagePrice(1.01,50,'KWD'),0.50)
+  for(const pct of [0,100,-1,12.345,'']) assert.equal(percentagePrice(100,pct,'AUD'),null)
+  const f=editMembership({monthly_price:200,billing_interval:'monthly',listing_details:{
+    billing_mode:'automatic',promotion:'offer',offer_percent:25,offer_price:5,offer_cycles:2}})
+  const body=()=>membershipPayload(f,'QAR',false)
+  assert.equal(body().listing_details.offer_price,150)
+  assert.equal(stepIssue('pricing',body(),'QAR'),'')
+  f.monthly_price=120
+  assert.equal(body().listing_details.offer_price,90)
+  assert.equal(editMembership(body()).listing_details.offer_percent,25)
+  f.listing_details.offer_percent=null
+  assert.equal(body().listing_details.offer_price,5)
+  f.listing_details.offer_percent=110
+  assert.match(stepIssue('pricing',body(),'QAR'),/discount/)
+  f.listing_details.promotion='none'
+  assert.equal(body().listing_details.offer_percent,null)
+})
+test('the staff register calculates the inclusive access date and keeps open-ended visits available',()=>{
+  const end=(start,count,unit)=>passEndsOn(start,{duration_count:count,duration_unit:unit})
+  assert.equal(end('2026-12-03',1,'days'),'2026-12-03')
+  assert.equal(end('2026-12-03',14,'days'),'2026-12-16')
+  assert.equal(end('2026-12-03',2,'weeks'),'2026-12-16')
+  assert.equal(end('2028-01-31',1,'months'),'2028-02-28')
+  assert.equal(end('2026-12-03',null,null),'')
+  assert.equal(end('',1,'months'),'')
+  assert.match(passCancellation({cancel_mode:'immediate',session_count:3}),/forfeits unused visits/)
+  assert.match(passCancellation({cancel_mode:'period_end',session_count:3}),/keep all unused visits/)
+  assert.match(passCancellation({cancel_mode:'period_end',session_count:3,duration_unit:'days'}),/until the pass expires/)
+})
+test('a draft may retain the specified discount before the venue and base price are chosen',()=>{
+  const f=editMembership({name:'Unfinished'})
+  changeMembershipFormat(f,'ongoing')
+  Object.assign(f.listing_details,{promotion:'offer',offer_percent:25})
+  const draft=membershipPayload(f,'',true)
+  assert.equal(draft.monthly_price,0)
+  assert.equal(draft.listing_details.offer_price,null)
+  assert.equal(draft.listing_details.offer_percent,25)
+  assert.equal(draft.currency,'')
+})
+test('staff actions preserve the access and pause policies that were sold for a fixed course or pass',()=>{
+  const m={status:'active',effective_status:'active',ends_on:'2027-01-31',access_terms:{access_type:'course_pass',pause_mode:'allowed',cancel_mode:'immediate'}}
+  const day='2027-01-15'
+  assert.deepEqual(passActions(m,day),{pause:true,resume:false,cancel:true})
+  m.status=m.effective_status='paused'
+  assert.deepEqual(passActions(m,day),{pause:false,resume:true,cancel:true})
+  assert.deepEqual(passActions(m,'2027-02-01'),{})
+  m.status=m.effective_status='active'
+  m.access_terms.access_type='session_pack'
+  m.access_terms.cancel_mode='period_end'
+  assert.deepEqual(passActions(m,day),{pause:false,resume:false,cancel:false})
+  m.effective_status='exhausted'
+  assert.deepEqual(passActions(m,day),{})
 })
 
 test('new listings start with automatic renewal and All levels, while existing manual plans keep their terms',()=>{

@@ -16,6 +16,9 @@ use App\Models\User;
 use App\Models\Schedule;
 use App\Models\WalletTransaction;
 use App\Support\QatarMarketGeo;
+use App\Support\MembershipBillingQuote;
+use App\Support\Money;
+use App\Support\PrepaidMembershipAccess;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -595,7 +598,10 @@ class CustomerProgramService
         $freePeriod = !empty($settings['trial_months']) ? $settings['trial_months'].'-month' : ($settings['trial_days'] ?? 0).'-day';
         $offerBadge = match ($promotion) { 'trial' => $freePeriod.' free trial', 'offer' => 'Membership offer', 'package' => ($settings['package_months'] ?? '').'-month package', default => '' };
         $memberCount = 0;
-        $price = (float) ($promotion === 'offer' ? $settings['offer_price'] : $p->monthly_price);
+        $regular = (float) $p->monthly_price;
+        $currency = $p->currency ?: 'AED';
+        $offer = $promotion === 'offer' ? Money::toMajor(MembershipBillingQuote::offerMinor(Money::toMinor($regular,$currency), $currency, $settings), $currency) : null;
+        $price = $offer ?? $regular;
         $package = [];
         if ($promotion === 'package') {
             $package = array_intersect_key($settings, array_flip(['package_months', 'package_payments', 'package_monthly_price', 'package_upfront_price']));
@@ -606,6 +612,11 @@ class CustomerProgramService
         return [
             ...$package,
             'promotion' => $promotion,
+            'type'=>$settings['type'] ?? null, 'access_type'=>PrepaidMembershipAccess::type($settings, $p->billing_interval),
+            'duration_unit'=>$settings['duration_unit'] ?? null, 'duration_count'=>$settings['duration_count'] ?? null,
+            'offer_price'=>$offer, 'offer_percent'=>$promotion === 'offer' ? ($settings['offer_percent'] ?? null) : null,
+            'offer_cycles'=>$promotion === 'offer' && ($settings['billing_mode'] ?? null) === 'automatic' ? ($settings['offer_cycles'] ?? 1) : null,
+            'billing_mode'=>$settings['billing_mode'] ?? 'manual',
             'standard_monthly_price' => (float) $p->monthly_price,
             'id'           => $p->uuid,
 
@@ -633,7 +644,9 @@ class CustomerProgramService
 
     protected function mapProgramRow(ClassProgram $p): array
     {
-        return [
+        return \Illuminate\Support\Arr::only($this->mapCard($p, 0), [
+            'type','access_type','duration_count','duration_unit','session_count','offer_price','offer_percent','offer_cycles','billing_mode','price',
+        ]) + [
             'id'                       => $p->uuid,
 
             'schedule_description' => $p->schedule_description,

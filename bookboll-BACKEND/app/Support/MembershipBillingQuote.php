@@ -8,10 +8,23 @@ use Carbon\CarbonImmutable;
 
 final class MembershipBillingQuote
 {
+    public static function offerMinor(int $regular, string $currency, array $terms): int
+    {
+        if (isset($terms['offer_percent'])) {
+            // Membership dues and receipts store two major-unit decimals, including dinar currencies.
+            $quantum = 10 ** max(0, Money::exponent($currency) - 2);
+            return $regular - $quantum * Money::percentOf((int) round($regular / $quantum), (float) $terms['offer_percent']);
+        }
+        return Money::toMinor($terms['offer_price'] ?? 0, $currency);
+    }
+
     public static function for(ClassProgram $program, ?ProviderMemberPlan $plan, bool $startTrial, ?string $paymentOption = null): array
     {
         $terms = $program->listing_details ?? [];
         $interval = $plan?->interval ?: ($program->billing_interval ?: 'once');
+        $listingAccess = PrepaidMembershipAccess::type($terms, $program->billing_interval);
+        // Named plans have their own price and interval and do not buy the listing's prepaid pass.
+        if ($plan && $listingAccess) unset($terms['duration_unit'], $terms['duration_count'], $terms['session_count']);
         $recurring = in_array($interval, ['weekly', 'monthly', 'yearly'], true);
         $automatic = $recurring && ($terms['billing_mode'] ?? '') === 'automatic';
         $promotion = $plan ? 'none' : ($terms['promotion'] ?? 'none');
@@ -33,7 +46,7 @@ final class MembershipBillingQuote
         }
         $regular = Money::toMinor($plan?->amount ?? $program->monthly_price, $currency);
         if ($package) $regular = Money::toMinor($terms[$automatic ? 'package_monthly_price' : 'package_upfront_price'] ?? 0, $currency);
-        $first = $promotion === 'offer' ? Money::toMinor($terms['offer_price'] ?? 0, $currency) : $regular;
+        $first = $promotion === 'offer' ? self::offerMinor($regular, $currency, $terms) : $regular;
         abort_unless($regular > 0 && $first > 0 && $first <= $regular, 422, 'Set a valid membership price before starting checkout.');
         $zone = $program->venue?->timezone_override ?: config('app.timezone');
         $today = CarbonImmutable::today($zone);
@@ -73,7 +86,11 @@ final class MembershipBillingQuote
         if ($startTrial && $commitment) {
             $commitmentEnd = $relative ? null : $firstPaid->utc()->addMonthsNoOverflow($commitment)->timezone($zone)->toDateString();
         }
-        $quote = $trial + $package + [
+        $access = !$plan && $listingAccess ? ['access_type'=>$listingAccess, 'access_last_on_if_paid_today'=>PrepaidMembershipAccess::endOn(
+            $today->toDateString(), $terms['duration_unit'] ?? null, $terms['duration_count'] ?? null, $zone)] : [];
+        $fixedWithoutPauses = in_array($access['access_type'] ?? null, ['time_pass','session_pack','drop_in'], true);
+        if ($promotion === 'offer' && isset($terms['offer_percent'])) $access['offer_percent'] = (float) $terms['offer_percent'];
+        $quote = $trial + $package + $access + [
             'program' => $program->uuid, 'plan_id' => $plan?->id, 'automatic' => $automatic, 'interval' => $interval,
             'currency' => $currency, 'timezone' => $zone, 'regular_amount' => Money::toMajor($regular, $currency), 'first_amount' => Money::toMajor($first, $currency),
             'offer_cycles' => $cycles, 'trial_policy' => $trialPolicy, 'start_trial' => $startTrial,
@@ -83,7 +100,7 @@ final class MembershipBillingQuote
             'first_charge_on' => $startTrial && $trialPolicy === 'expires' ? null : $firstPaid->toDateString(),
             'commitment_months' => $commitment, 'commitment_ends_on' => $commitmentEnd,
             'minimum_total' => $commitment ? Money::toMajor($discounted * $first + ($commitment - $discounted) * $regular, $currency) : null,
-            'cancel_mode' => $automatic ? 'period_end' : ($terms['cancel_mode'] ?? 'immediate'), 'pause_mode' => $automatic ? 'disabled' : ($terms['pause_mode'] ?? 'disabled'),
+            'cancel_mode' => $automatic ? 'period_end' : ($terms['cancel_mode'] ?? 'immediate'), 'pause_mode' => $automatic || $fixedWithoutPauses ? 'disabled' : ($terms['pause_mode'] ?? 'disabled'),
             'duration_unit' => $terms['duration_unit'] ?? null, 'duration_count' => $terms['duration_count'] ?? null,
             'session_count' => $terms['session_count'] ?? null,
         ];

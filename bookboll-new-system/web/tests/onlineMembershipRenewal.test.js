@@ -81,6 +81,18 @@ test('an unpaid first package invoice can be resumed before any access is purcha
   assert.match(pending,/Pay first instalment in Stripe/);assert.doesNotMatch(pending,/Cancel membership/)
 })
 
+test('a single visit shows the balance, repurchase option and public visibility of the listing', async () => {
+  const dropIn = { access_type:'drop_in', session_count:1, sessions_remaining:1, can_cancel:false }
+  const active = await card(dropIn)
+  assert.match(active,/1 of 1 visit remaining/)
+  assert.match(active,/Single visit · Paid once/)
+  assert.doesNotMatch(active,/Buy another visit|End pass early|Next payment/)
+  const used = {...dropIn,status:'exhausted',sessions_remaining:0,can_repurchase:true}
+  assert.match(await card(used),/Buy another visit/)
+  assert.match(await card(used),/All visits used/)
+  assert.doesNotMatch(await card({...used,listing_visible:false}),/Buy another visit|View plan/)
+})
+
 test('My memberships uses the confirmed trial cutoff in the venue timezone', async () => {
   const trial={trial:true, trial_ends_at:'2027-01-07T11:25:00+03:00', timezone:'Asia/Qatar', billing_interval:'monthly', currency:'QAR'}
   const automatic=await card({...trial, billing_mode:'automatic', auto_status:'trialing', next_amount:80})
