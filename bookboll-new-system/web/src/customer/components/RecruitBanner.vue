@@ -20,7 +20,7 @@ const COPY = {
   sports:  { heading: 'Own a court, pitch or venue?', audience: 'players', cta: 'List your venue' },
   hangout: { heading: 'Run an entertainment or hangout venue?', audience: 'guests', cta: 'List your venue' },
   work:    { heading: 'Own a studio or workspace?', audience: 'people', cta: 'List your space' },
-  membership: { heading: 'Run a gym, academy or class?', audience: 'customers', cta: 'Advertise your academy', body: 'Show your academy on Bookboll and let interested customers call you directly. You manage enrolment, attendance and academy payments.' },
+  membership: { heading: 'Run a gym, academy or class?', audience: 'customers', cta: 'List a membership', body: 'Sell passes, class packs and recurring memberships on Bookboll. Customers choose their plan and pay online.' },
   business: { heading: 'Do you own a business?', audience: 'customers', cta: 'Try Bookboll for businesses',
               body: "Create your own website and list your services on Bookboll's platform as well — take venue bookings and help customers discover your academy." },
   '':      { heading: 'Own a venue or space?', audience: 'customers', cta: 'List your space' },
@@ -36,8 +36,8 @@ const c = computed(() => COPY[props.category] || COPY[''])
       <p>{{ c.body || `List on Bookboll and get discovered by ${c.audience} near you — manage venue bookings and help customers discover your services.` }}</p>
       <ul class="recruit-perks">
         <li><Check :size="15" /> Reach {{ c.audience }} searching in {{ where }}</li>
-        <li><Check :size="15" /> {{ category === 'membership' ? 'Customers contact you directly' : 'Take venue bookings online' }}</li>
-        <li><Check :size="15" /> {{ category === 'membership' ? 'Free membership listings and member management' : 'Free website and membership listings' }}</li>
+        <li><Check :size="15" /> {{ category === 'membership' ? 'Offer free trials and introductory prices' : 'Take venue bookings online' }}</li>
+        <li><Check :size="15" /> {{ category === 'membership' ? 'Track payments and visits in your dashboard' : 'Free website and membership listings' }}</li>
       </ul>
     </div>
     <div class="recruit-cta">

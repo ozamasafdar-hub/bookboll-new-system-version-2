@@ -260,7 +260,7 @@ async function approvePayoutSetup(entry) {
   if (!entry?.ownerId) return
   if (!(await askConfirm({
     title: `Approve payout method for ${entry.business}?`,
-    message: `Bank: ${entry.template?.payout_bank_name || '—'} · ${entry.template?.payout_iban || entry.template?.payout_account_number || 'no account'}. Their payouts go ACTIVE — online membership money starts flowing to this account.`,
+    message: `Approve the payout details for ${entry.template?.payout_bank_name || 'this bank'} · ${entry.template?.payout_iban || entry.template?.payout_account_number || 'no account'}?`,
     danger: false, confirmText: 'Approve — activate payouts',
   }))) return
   await runAction(`payout:${entry.ownerId}`, async () => {
@@ -421,7 +421,7 @@ async function approveItem(item) {
   if (!(await askConfirm({
     title: contentOnly ? `Approve updated content for “${item.name}”?` : `Approve “${item.name}”?`,
     message: contentOnly
-      ? `The new title, description and photos replace the current live ones, and ${providerName(ownerOfItem(item))} gets a notification.`
+      ? `The reviewed changes replace the current listing details, and ${providerName(ownerOfItem(item))} gets a notification.`
       : `It goes live on the Bookboll marketplace immediately, and ${providerName(ownerOfItem(item))} gets a notification.`,
     danger: false, confirmText: contentOnly ? 'Approve content' : 'Approve & publish', cancelText: 'Not yet',
   }))) return
@@ -672,7 +672,7 @@ const PROGRAM_FIELDS = [
   { key: 'sport_category', label: 'Type' },
   { key: 'coach_name', label: 'Coach' },
   { key: 'description', label: 'Description' },
-  { key: 'monthly_price', label: 'Price' },
+  { key: 'monthly_price', label: 'Regular membership price' },
   { key: 'currency', label: 'Currency' },
   { key: 'billing_interval', label: 'Billing interval' },
   { key: 'joining_fee', label: 'Joining fee' },
@@ -718,7 +718,24 @@ function isContentUpdate(row) {
 }
 
 // Content fields staged for review — diffed live (approved) → pending_content.
-const membershipInformation = v => Object.entries(v || {}).filter(([,value]) => value).map(([key,value]) => `${key.replaceAll('_',' ')}: ${value}`).join('\n') || '—'
+function membershipInformation(terms) {
+  const legacyNotes = ['enrolment','pricing_note','cancellation_policy','duration']
+  return Object.entries(terms || {})
+    .filter(([key,value]) => !legacyNotes.includes(key) && value != null && value !== '' && !(Array.isArray(value) && !value.length))
+    .map(([key,value]) => {
+      if (key==='schedule' && Array.isArray(value)) return 'Schedule: '+value.map(s=>`${DOW_SHORT[Number(s.weekday)%7]} ${s.start_time}–${s.end_time}`).join(', ')
+      const text = typeof value === 'boolean' ? F.bool(value) : String(value)
+      return key.replaceAll('_',' ')+': '+text
+    }).join('\n') || '—'
+}
+function programPriceSummary(item) {
+  const proposed = item.pending_content || {}
+  const price = Number(proposed.monthly_price ?? item.monthly_price)
+  const currency = proposed.currency || item.currency || ''
+  if (!(price>0)) return 'Price needed for online enrolment'
+  const label = proposed.monthly_price != null || proposed.currency ? 'Proposed regular price' : 'Regular price'
+  return label+' · '+[currency,price.toLocaleString()].filter(Boolean).join(' ')
+}
 const CONTENT_DIFF = {
   listing: [
     { key: 'name', label: 'Name' },
@@ -727,7 +744,9 @@ const CONTENT_DIFF = {
     { key: 'photos', label: 'Gallery', fmt: F.photos },
   ],
   program: [
-    { key: 'contact_phone', label: 'Contact phone' },
+    { key: 'monthly_price', label: 'Regular membership price' },
+    { key: 'currency', label: 'Currency' },
+    { key: 'billing_interval', label: 'Billing interval' },
     { key: 'schedule_description', label: 'Schedule information' },
     { key: 'listing_details', label: 'Membership information', fmt: membershipInformation },
     { key: 'name', label: 'Name' },
@@ -790,8 +809,7 @@ const PREVIEW_PROGRAM_FIELDS = [
   { key: 'name', label: 'Name' },
   { key: 'sport_category', label: 'Sport' },
   { key: 'coach_name', label: 'Coach' },
-  { key: 'monthly_price', label: 'Advertised academy price' },
-  { key: 'contact_phone', label: 'Contact phone' },
+  { key: 'monthly_price', label: 'Regular membership price' },
   { key: 'schedule_description', label: 'Schedule information' },
   { key: 'listing_details', label: 'Membership information', fmt: membershipInformation },
   { key: 'currency', label: 'Currency' },
@@ -931,7 +949,7 @@ function livePhotos(item) { return previewPhotos(item).filter(u => !brokenPhotos
             <div class="approve-meta">
               <span class="meta-pill">{{ item.sport_category }}</span>
               <span v-if="item._type === 'listing'">{{ item.base_price }}/hr &middot; Cap {{ item.capacity }}</span>
-              <span v-else>Academy contact listing &middot; {{ item.contact_phone || 'Contact phone needed' }}</span>
+              <span v-else>{{ programPriceSummary(item) }}</span>
             </div>
 
             <div class="approve-provider-row">
@@ -1164,7 +1182,7 @@ function livePhotos(item) { return previewPhotos(item).filter(u => !brokenPhotos
             </div>
             <div v-else class="pv-nophoto">No photos submitted</div>
 
-            <div class="pv-section-title">{{ previewItem._type === 'listing' ? 'Listing' : 'Program' }} Details</div>
+            <div class="pv-section-title">{{ isContentUpdate(previewItem) ? 'Current ' : '' }}{{ previewItem._type === 'listing' ? 'Listing details' : 'Membership details' }}</div>
             <div class="preview-fields">
               <div v-for="f in previewFields(previewItem)" :key="f.key" class="preview-field">
                 <div class="preview-field-label">{{ f.label }}</div>

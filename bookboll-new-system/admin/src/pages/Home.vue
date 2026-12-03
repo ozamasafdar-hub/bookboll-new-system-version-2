@@ -58,11 +58,11 @@ function openSite() {
 
 // Guidance cards — filtered by what the current role can actually open.
 const ALL_CARDS = [
-  { to: '/listings', icon: Building2, title: 'Listings & programs', desc: 'Manage your locations, listings, prices and membership programs.' },
+  { to: '/listings', icon: Building2, title: 'Venue booking listings', desc: 'Manage your venues, bookable spaces and prices.' },
   { to: '/calendar', icon: Calendar, title: 'Calendar', desc: 'See every booking across your venues at a glance.' },
   { to: '/bookings', icon: BookOpen, title: 'Bookings', desc: 'Review, edit and manage incoming reservations.' },
   { to: '/customers', icon: Users, title: 'Customers', desc: 'Your customer CRM — profiles, history and loyalty.' },
-  { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Showcase your academy for free on the marketplace and your website.' },
+  { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Sell memberships and prepaid passes on the marketplace and your website.' },
   { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and monthly payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
   { to: '/payments', icon: LayoutDashboard, title: 'Payments', desc: 'Collect and reconcile payments.' },
@@ -97,8 +97,7 @@ const siteLive = computed(() => currentUser.value?.brand_enabled === true)
 
 // Payout is deliberately LAST: let providers build their catalogue and website
 // first (no upfront money-setup friction), then connect how they get paid when
-// they're ready to go live. Online payments & memberships are still gated on it
-// at the point of enabling — this is just the guidance order.
+// they're ready to receive monthly payouts.
 const checklist = computed(() => [
   { key: 'listing', to: '/listings', icon: Building2,
     label: 'Add your location & first listing',

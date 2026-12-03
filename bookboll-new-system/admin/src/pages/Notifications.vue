@@ -191,7 +191,12 @@ async function save() {
 
     <div class="nt-models">
       <section class="nt-model-card"><span class="nt-model-tag">Marketplace retention</span><h2>Comeback offer</h2><p>A personal code after the customer's first completed marketplace booking at each venue. Valid for 7 days at the same venue.</p><p>Email and WhatsApp follow customer consent. The discount is capped at Bookboll's fee, protecting the provider's share.</p><router-link v-if="isSuperAdmin || isCountryAdmin" class="btn btn-primary" to="/countries?section=comeback">Manage comeback offer</router-link><p v-else class="nt-help">Managed by Bookboll under Countries &amp; cities → Comeback offer.</p><small>Global default → country override → city override</small></section>
-      <section class="nt-model-card"><span class="nt-model-tag">Manual membership management</span><h2>Members contact the provider</h2><p>Providers add members, record offline payments, manage attendance and cancellations in Members. Customer memberships have no automatic charges, trial conversions or payment retries.</p><p>Automated member messages are not sent by the manual member register. Contact members directly using their saved details.</p><router-link class="btn btn-secondary" to="/subscriptions">Manage members</router-link><small>Membership listings and the member register are free on every plan.</small></section>
+      <section class="nt-model-card">
+        <h2>Membership enrolment and payments</h2>
+        <p>Customers join on the marketplace or your website. For recurring plans, the terms at signup tell members whether their card will be charged automatically or they need to pay each renewal.</p>
+        <p>In the member register, your team can add members, record offline collections and share a QR code or payment link.</p>
+        <router-link class="btn btn-secondary" to="/subscriptions">Manage members</router-link>
+      </section>
     </div>
     <div class="nt-tools">
       <label class="nt-search">Find a notification<input v-model="search" type="search" placeholder="Search confirmations, reminders, payments…" /></label>

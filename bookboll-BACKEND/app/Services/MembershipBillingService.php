@@ -92,7 +92,7 @@ class MembershipBillingService
     /** Build the Checkout session for a membership sign-up. */
     public function createCheckoutSession(User $user, ClassProgram $program, array $payload): array
     {
-        abort(410, 'Memberships are contact listings. Contact the academy directly.');
+        abort(410, 'Open the membership listing to review the current price and terms, then join online.');
         $secret = trim((string) config('services.stripe.secret'));
         if ($secret === '') {
             return ['error' => 'Payments are not configured. Please try again later.'];
