@@ -7,6 +7,13 @@ export function intervalNoun(interval) {
   return intervalNouns[interval] || 'membership'
 }
 
+export function membershipPriceUnit(interval, sessions) {
+  if (['session','pack','package','once'].includes(interval) && Number(sessions) > 0) {
+    return Number(sessions) === 1 ? 'for 1 session' : 'for ' + Number(sessions) + ' sessions'
+  }
+  return '/' + (intervalNouns[interval] || interval || 'membership')
+}
+
 export function billingMoney(amount, currency) {
   if (amount == null || !currency) return ''
   return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' }).format(amount)
@@ -45,6 +52,9 @@ export function paymentSchedule(quote, startTrial) {
     rows.push({ label: 'Payment ' + (cycles + 1) + ' onwards', value: regular + ' per ' + cadence })
   } else if (recurring) {
     rows.push({ label: expiring ? 'Paid membership' : 'Recurring price', value: first + ' per ' + cadence })
+  }
+  if (!recurring && Number(quote.session_count) > 0) {
+    rows.push({ label: 'One-time pack price', value: first + ' ' + membershipPriceUnit('session', quote.session_count) })
   }
   if (Number(quote.commitment_months) > 0) {
     let value = quote.commitment_months + (Number(quote.commitment_months) === 1 ? ' month' : ' months')

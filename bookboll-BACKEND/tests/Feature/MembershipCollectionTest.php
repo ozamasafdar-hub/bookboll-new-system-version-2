@@ -302,14 +302,15 @@ it('renews the exact oldest instalment on each storefront at its remaining agree
         ->assertJsonPath('data.memberships.0.payment_action.amount', 80);
 })->with(['marketplace', 'provider_site']);
 
-it('requires current accepted terms before starting a saved card trial and reconciles failed and paid renewal invoices without duplicate wallet entries', function () {
+it('requires current accepted terms before starting a saved card trial and reconciles failed and paid renewal invoices without duplicate wallet entries', function (string $channel) {
     $this->program->update(['listing_details' => ['billing_mode'=>'automatic','promotion'=>'trial','trial_policy'=>'auto_charge',
         'trial_months'=>3,'commitment_months'=>3,'cancel_mode'=>'period_end']]);
     $prefix = '/api/marketplace/programs/'.$this->program->uuid;
     $this->actingAs($this->buyer);
-    $q = $this->getJson($prefix.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    $brand = $channel === 'provider_site' ? ['brand_owner'=>(string) $this->owner->id] : [];
+    $q = $this->getJson($prefix.'/billing-quote?'.http_build_query(['start_trial'=>1]+$brand))->assertOk()->json('data');
     expect($q['first_charge_on'])->toBe(now()->addMonthsNoOverflow(3)->toDateString())->and($q['amount_due_today'])->toBe(0);
-    $body = ['request_id'=>(string) Str::uuid(),'start_trial'=>true];
+    $body = ['request_id'=>(string) Str::uuid(),'start_trial'=>true] + $brand;
     $this->postJson($prefix.'/trial')->assertUnprocessable();
     $this->postJson($this->publicPath, $body)->assertConflict();
     $this->postJson($this->publicPath, $body+['terms_fingerprint'=>str_repeat('a',64),'accepted_terms'=>true])->assertConflict();
@@ -319,7 +320,7 @@ it('requires current accepted terms before starting a saved card trial and recon
     $time = now()->timestamp;
     $end = now()->addMonthsNoOverflow(3)->timestamp;
     $sub = ['id'=>'sub_enrol','status'=>'trialing','start_date'=>$time,'trial_end'=>$end,'current_period_end'=>$end,'latest_invoice'=>'in_trial',
-        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference],'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
+        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference,'terms_fingerprint'=>$q['fingerprint']],'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
     $this->gateway->shouldReceive('subscription')->with('sub_enrol')->andReturnUsing(function () use (&$sub) {return $sub;});
     $this->gateway->shouldReceive('retrieve')->with('cs_test_member')->andReturn(['id'=>'cs_test_member','status'=>'complete','mode'=>'subscription',
         'metadata'=>$sub['metadata'],'subscription'=>'sub_enrol']);
@@ -346,13 +347,32 @@ it('requires current accepted terms before starting a saved card trial and recon
     app(StripeService::class)->handleWebhookEvent($event('invoice.payment_succeeded'));
     $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.auto_status','active')->assertJsonPath('data.memberships.0.payment_action',null);
     expect(Payment::count())->toBe(1)->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(1000)
-        ->and(BusinessWalletEntry::count())->toBe(3)->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567);
+        ->and(BusinessWalletEntry::count())->toBe(3)->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567)
+        ->and(BusinessWalletEntry::where('type','online_payment')->sole()->channel)->toBe($channel === 'provider_site' ? 'site' : 'marketplace');
+    $next = $sub['current_period_end'];
+    $sub['current_period_end'] = \Carbon\CarbonImmutable::createFromTimestamp($next)->addMonthNoOverflow()->timestamp;
+    $sub['latest_invoice'] = 'in_second_period';
+    $second = $invoice;
+    $second['id'] = 'in_second_period';
+    $second['lines']['data'][0]['period'] = ['start'=>$next, 'end'=>$sub['current_period_end']];
+    $second['payment_intent']['id']='pi_second';
+    $second['payment_intent']['latest_charge']['id']='ch_second';
+    $second['payment_intent']['latest_charge']['created']=$next;
+    $second['payment_intent']['latest_charge']['balance_transaction']=['id'=>'txn_second','currency'=>'aud','amount'=>4200,'fee'=>197,'net'=>4003];
+    $this->gateway->shouldReceive('invoice')->with('in_second_period')->andReturn($second);
+    $this->travelTo(\Illuminate\Support\Carbon::createFromTimestamp($next)->addMinute());
+    app(\App\Services\AutomaticMembershipBilling::class)->invoice('in_second_period');
+    app(\App\Services\AutomaticMembershipBilling::class)->invoice('in_second_period');
+    expect(ProviderMember::count())->toBe(1)->and(Payment::count())->toBe(2)
+        ->and((int) BusinessWalletEntry::where('type','platform_fee')->sum('amount_minor'))->toBe(-840)
+        ->and((int) BusinessWalletEntry::where('type','processing_fee')->sum('amount_minor'))->toBe(-410)
+        ->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(7150);
     $minimum=\Carbon\CarbonImmutable::createFromTimestamp($end,'UTC')->addMonthsNoOverflow(3)->timestamp;
     $this->gateway->shouldReceive('cancelSubscription')->once()->with('sub_enrol',$minimum,true,'cancel-membership:'.$contract->reference)
         ->andReturn(array_merge($sub,['cancel_at'=>$minimum]));
     $this->postJson($account.'/'.$m->id.'/state',['action'=>'cancel'])->assertOk();
     $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.cancel_scheduled_for',\Carbon\CarbonImmutable::createFromTimestamp($minimum,config('app.timezone'))->toDateString());
-});
+})->with(['marketplace','provider_site']);
 
 it('quotes an introductory monthly commitment and preserves a calendar month trial without a card', function () {
     $this->program->update(['listing_details'=>['billing_mode'=>'automatic','promotion'=>'offer','offer_price'=>70,'offer_cycles'=>3,'commitment_months'=>6]]);
@@ -365,6 +385,79 @@ it('quotes an introductory monthly commitment and preserves a calendar month tri
     expect($trial['trial_end'])->toBe('2027-02-28')->and($trial['first_charge_on'])->toBeNull();
     $this->actingAs($this->buyer)->postJson($prefix.'/trial',['accepted_terms'=>true,'terms_fingerprint'=>$trial['fingerprint']])->assertOk();
     expect(ProviderMember::sole()->ends_on)->toBe('2027-02-27');
+});
+
+it('closes the previous hosted checkout before replacing accepted manual or automated terms', function (string $mode) {
+    $this->program->update(['listing_details' => ['billing_mode' => $mode]]);
+    $this->actingAs($this->buyer);
+    $quoteUrl = '/api/marketplace/programs/'.$this->program->uuid.'/billing-quote';
+    $oldTerms = $this->getJson($quoteUrl)->assertOk()->json('data.fingerprint');
+    $this->gateway->shouldReceive('create')->twice()->andReturn(
+        ['id' => 'cs_old', 'url' => 'https://checkout.stripe.com/old'],
+        ['id' => 'cs_new', 'url' => 'https://checkout.stripe.com/new'],
+    );
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'accepted_terms' => true, 'terms_fingerprint' => $oldTerms])->assertOk();
+    $old = MembershipCollection::sole();
+    $this->program->update(['monthly_price' => 120]);
+    $newTerms = $this->getJson($quoteUrl)->assertOk()->json('data.fingerprint');
+    $session = ['id' => 'cs_old', 'status' => 'open', 'mode' => $mode === 'automatic' ? 'subscription' : 'payment',
+        'metadata' => ['reference' => $old->reference, 'source' => $mode === 'automatic' ? 'member_subscription' : 'member_dues']];
+    $this->gateway->shouldReceive('retrieve')->with('cs_old')->twice()->andReturn($session, array_merge($session, ['status' => 'expired']));
+    $this->gateway->shouldReceive('expire')->with('cs_old')->once();
+    $this->postJson($this->publicPath, ['request_id' => (string) Str::uuid(), 'accepted_terms' => true, 'terms_fingerprint' => $newTerms])
+        ->assertOk()->assertJsonPath('data.url', 'https://checkout.stripe.com/new');
+    expect($old->fresh()->status)->toBe('expired')->and(MembershipCollection::where('status','open')->sole()->amount_minor)->toBe(12000);
+})->with(['manual','automatic']);
+
+it('settles existing accepted checkouts created before Stripe metadata carried the terms fingerprint', function (string $mode) {
+    $this->program->update(['listing_details'=>['billing_mode'=>$mode]]);
+    $quote = \App\Support\MembershipBillingQuote::for($this->program, null, false);
+    $order = MembershipCollection::create(['program_id'=>$this->program->id,'customer_id'=>$this->buyer->id,'business_id'=>$this->business->id,
+        'channel'=>'marketplace','currency'=>'QAR','amount_minor'=>10000,'interval'=>'monthly','title'=>'Club','status'=>'open',
+        'terms'=>['sale_quote'=>$quote], 'reference'=>(string) Str::uuid(),'session_id'=>'cs_existing']);
+    $session = membershipSession($order);
+    if ($mode === 'automatic') {
+        $metadata = ['source'=>'member_subscription','reference'=>$order->reference];
+        $session = ['id'=>'cs_existing','status'=>'complete','mode'=>'subscription','subscription'=>'sub_existing','metadata'=>$metadata];
+        $period = ['start'=>now()->timestamp,'end'=>now()->addMonthNoOverflow()->timestamp];
+        $this->gateway->shouldReceive('subscription')->with('sub_existing')->andReturn(['id'=>'sub_existing','status'=>'active','start_date'=>$period['start'],
+            'current_period_end'=>$period['end'],'latest_invoice'=>'in_existing','metadata'=>$metadata,
+            'items'=>['data'=>[['quantity'=>1,'price'=>['currency'=>'qar','unit_amount'=>10000,'recurring'=>['interval'=>'month']]]]]]);
+        $this->gateway->shouldReceive('invoice')->with('in_existing')->andReturn(['id'=>'in_existing','subscription'=>'sub_existing','currency'=>'qar',
+            'amount_due'=>10000,'amount_paid'=>10000,'status'=>'paid','lines'=>['data'=>[['type'=>'subscription','period'=>$period]]],
+            'payment_intent'=>membershipSession($order)['payment_intent']]);
+    }
+    $this->gateway->shouldReceive('retrieve')->with('cs_existing')->andReturn($session);
+    expect(app(MembershipCollections::class)->refresh($order))->toBe('paid')->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567);
+})->with(['manual','automatic']);
+
+it('configures a three-installment Stripe coupon against the regular recurring price through the installed SDK', function () {
+    config(['preview.enabled' => false, 'preview.workspace' => false, 'services.stripe.secret' => 'sk_test_fixture']);
+    $this->program->update(['listing_details' => ['billing_mode'=>'automatic','promotion'=>'offer','offer_cycles'=>3,'offer_price'=>70,'commitment_months'=>3]]);
+    $quote = \App\Support\MembershipBillingQuote::for($this->program, null, false);
+    $order = new MembershipCollection(['customer_id'=>$this->buyer->id, 'reference'=>(string) Str::uuid(),'currency'=>'QAR',
+        'amount_minor'=>7000,'interval'=>'monthly','title'=>'Club membership','terms'=>['sale_quote'=>$quote]]);
+    $oldClient = ApiRequestor::httpClient();
+    $transport = Mockery::mock(ClientInterface::class);
+    $transport->shouldReceive('request')->twice()->andReturnUsing(function ($method, $url, $headers, $params) use ($order) {
+        if (str_ends_with($url, '/v1/coupons')) {
+            expect($params['amount_off'])->toBe(3000)->and($params['duration'])->toBe('repeating')->and($params['duration_in_months'])->toBe(3)
+                ->and($headers)->toContain('Idempotency-Key: member-offer:'.$order->reference);
+            return [json_encode(['object'=>'coupon','id'=>'coupon_three']),200,[]];
+        }
+        expect($url)->toEndWith('/v1/checkout/sessions')->and($params['mode'])->toBe('subscription')
+            ->and($params['line_items'][0]['price_data']['unit_amount'])->toBe(10000)
+            ->and($params['line_items'][0]['price_data']['recurring']['interval'])->toBe('month')
+            ->and($params['discounts'][0]['coupon'])->toBe('coupon_three')
+            ->and($params['payment_method_collection'])->toBe('always')->and($params['subscription_data']['metadata'])->toBe($params['metadata']);
+        return [json_encode(['object'=>'checkout.session','id'=>'cs_auto_offer','url'=>'https://checkout.stripe.com/test']),200,[]];
+    });
+    ApiRequestor::setHttpClient($transport);
+    try {
+        expect((new MembershipCheckoutGateway)->create($order)['id'])->toBe('cs_auto_offer');
+    } finally {
+        ApiRequestor::setHttpClient($oldClient);
+    }
 });
 
 it('closes an unused Stripe link before accepting an offline payment', function () {

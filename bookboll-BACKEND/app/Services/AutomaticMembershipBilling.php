@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\MembershipCollection;
 use App\Models\ProviderMember;
+use App\Models\ProviderMemberCharge;
 use App\Models\User;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
@@ -37,6 +38,7 @@ class AutomaticMembershipBilling
         $quote = $contract->terms['sale_quote'];
         $price = $sub['items']['data'][0]['price'] ?? [];
         abort_unless(($sub['metadata']['source'] ?? null) === 'member_subscription' && ($sub['metadata']['reference'] ?? null) === $contract->reference
+            && (($contract->terms['stripe_terms_version'] ?? 0) < 1 || ($sub['metadata']['terms_fingerprint'] ?? null) === $quote['fingerprint'])
             && ($contract->stripe_subscription_id === null || $sub['id'] === $contract->stripe_subscription_id)
             && strtoupper($price['currency'] ?? '') === $contract->currency
             && ($price['unit_amount'] ?? null) === Money::toMinor($quote['regular_amount'], $contract->currency), 409, 'Stripe subscription terms do not match the enrolment.');
@@ -121,11 +123,19 @@ class AutomaticMembershipBilling
         if (!$contract->member_id || (int) $invoice['amount_due'] === 0) return $subscription['status'];
         if ($invoice['status'] === 'draft') return 'draft';
         if (in_array($invoice['status'], ['void','uncollectible'], true)) {
-            DB::transaction(function () use ($invoice) {
+            DB::transaction(function () use ($invoice, $contract) {
+                $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
+                $state = $contract->billing_state;
+                if (($state['latest_invoice'] ?? null) === $invoice['id']) {
+                    unset($state['invoice_url'], $state['invoice_due']);
+                    $contract->update(['billing_state' => $state]);
+                }
                 $order = MembershipCollection::where('stripe_invoice_id', $invoice['id'])->where('status','invoice_due')->lockForUpdate()->first();
                 if (!$order) return;
-                $order->update(['status' => 'expired']);
-                \App\Models\ProviderMemberCharge::whereKey($order->charge_id)->whereDoesntHave('payments')->update(['amount' => 0]);
+                $order->update(['status' => $invoice['status']]);
+                if ($invoice['status'] === 'void') {
+                    ProviderMemberCharge::whereKey($order->charge_id)->whereDoesntHave('payments')->update(['amount' => 0]);
+                }
             });
             return $invoice['status'];
         }
@@ -153,8 +163,7 @@ class AutomaticMembershipBilling
             abort_unless((int)$order->contract_id === $contract->id && (int)$order->amount_minor === $sum, 409, 'Subscription invoice amount changed.');
             if (!$paid && $invoice['status'] === 'open' && in_array($contract->billing_state['status'], ['past_due','unpaid','incomplete'], true)
                 && ($contract->billing_state['latest_invoice'] ?? '') === $invoice['id']) {
-                $url = $invoice['hosted_invoice_url'] ?? '';
-                if (parse_url($url, PHP_URL_SCHEME) === 'https' && parse_url($url, PHP_URL_HOST) === 'invoice.stripe.com') {
+                if ($url = $this->hostedInvoice($invoice)) {
                     $contract->update(['billing_state' => array_merge($contract->billing_state, ['invoice_url' => $url, 'invoice_due' => $sum])]);
                 }
             }
@@ -164,11 +173,16 @@ class AutomaticMembershipBilling
         abort_unless(is_array($invoice['payment_intent'] ?? null) && !($invoice['paid_out_of_band'] ?? false)
             && is_array($invoice['payment_intent']['latest_charge'] ?? null), 409, 'Waiting for Stripe to confirm the invoice card charge.');
         $result = app(MembershipCollections::class)->settle($order, $invoice['payment_intent']);
-        $url = $invoice['hosted_invoice_url'] ?? '';
-        if ($url && parse_url($url, PHP_URL_SCHEME) === 'https' && parse_url($url, PHP_URL_HOST) === 'invoice.stripe.com') {
+        if ($url = $this->hostedInvoice($invoice)) {
             \App\Models\Payment::whereKey($order->fresh()->payment_id)->whereNull('stripe_invoice_url')->update(['stripe_invoice_url' => $url]);
         }
         return $result;
+    }
+
+    private function hostedInvoice(array $invoice): ?string
+    {
+        $url = $invoice['hosted_invoice_url'] ?? '';
+        return parse_url($url, PHP_URL_SCHEME) === 'https' && in_array(parse_url($url, PHP_URL_HOST), ['invoice.stripe.com', 'pay.stripe.com'], true) ? $url : null;
     }
 
     public function cancel(MembershipCollection $contract): void

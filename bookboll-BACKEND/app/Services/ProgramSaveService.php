@@ -19,8 +19,7 @@ use Illuminate\Support\Facades\DB;
  * Creating and editing membership programmes, including the approval staging the
  * dashboard relies on.
  *
- * Public content (including contact phone and schedule information) needs approval.
- * Placement and advertised pricing changes are validated separately. So a content
+ * Pricing, access terms, and weekly class hours are reviewed together. A content
  * change to a programme that is already live is STAGED in `pending_content` while
  * the approved content keeps serving, and only that goes into the review queue.
  *
@@ -63,7 +62,7 @@ class ProgramSaveService
      * Lifecycle changes that are not content edits: activate / archive (status),
      * and Bookboll pausing or resuming a programme (eligibility).
      *
-     * Pausing removes public visibility. Contact listings never reserve calendar slots.
+     * Pausing removes public visibility. Membership classes have their own calendar.
      */
     public function setState(Request $request, $id)
     {

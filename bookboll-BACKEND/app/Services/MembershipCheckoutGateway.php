@@ -30,7 +30,7 @@ class MembershipCheckoutGateway
         if (!empty($order->terms['sale_quote']['automatic'])) {
             $quote = $order->terms['sale_quote'];
             $client = $this->client();
-            $metadata = ['source' => 'member_subscription', 'reference' => $order->reference];
+            $metadata = ['source' => 'member_subscription', 'reference' => $order->reference, 'terms_fingerprint' => $quote['fingerprint']];
             $interval = ['weekly' => 'week', 'monthly' => 'month', 'yearly' => 'year'][$order->interval];
             $regular = Money::toMinor($quote['regular_amount'], $order->currency);
             $params = [
@@ -55,7 +55,14 @@ class MembershipCheckoutGateway
             }
             if (!isset($params['customer'])) $params['customer_email'] = $user->email;
             if ($quote['start_trial']) {
-                $params['subscription_data']['trial_period_days'] = $quote['trial_days'];
+                // Respect the date shown before consent even when a checkout is completed on a later day.
+                $trialEnd = \Carbon\CarbonImmutable::parse($quote['trial_end'], $quote['timezone'])->startOfDay()->timestamp;
+                if ($trialEnd > now()->addHours(48)->timestamp) {
+                    $params['subscription_data']['trial_end'] = $trialEnd;
+                } else {
+                    // Stripe permits a one-day trial with a relative duration; absolute ends require 48 hours.
+                    $params['subscription_data']['trial_period_days'] = $quote['trial_days'];
+                }
                 $params['subscription_data']['trial_settings'] = ['end_behavior' => ['missing_payment_method' => 'cancel']];
             }
             if ($quote['offer_cycles']) {
@@ -69,12 +76,14 @@ class MembershipCheckoutGateway
             return $client->checkout->sessions->create($params, ['idempotency_key' => 'membership:'.$order->reference])->toArray();
         }
 
+        $metadata = ['source' => 'member_dues', 'reference' => $order->reference];
+        if (!empty($order->terms['sale_quote']['fingerprint'])) $metadata['terms_fingerprint'] = $order->terms['sale_quote']['fingerprint'];
         return $this->client()->checkout->sessions->create([
             'mode' => 'payment', 'payment_method_types' => ['card'],
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($order->currency),
                 'unit_amount' => $order->amount_minor, 'product_data' => ['name' => $order->title]]]],
-            'metadata' => ['source' => 'member_dues', 'reference' => $order->reference],
-            'payment_intent_data' => ['metadata' => ['source' => 'member_dues', 'reference' => $order->reference]],
+            'metadata' => $metadata,
+            'payment_intent_data' => ['metadata' => $metadata],
             'success_url' => $return, 'cancel_url' => $return.'?cancelled=1',
         ], ['idempotency_key' => 'membership:'.$order->reference])->toArray();
     }

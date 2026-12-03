@@ -39,6 +39,7 @@ class MembershipCollections
             if (!empty($consent['accepted_terms'])) {
                 $terms['sale_quote'] = $quote;
                 $terms['accepted_at'] = now()->toIso8601String();
+                $terms['stripe_terms_version'] = 1;
             }
             $previous = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)->where('plan_id', $planId);
             $retry = (clone $previous)->where('reference', $reference)->first();
@@ -201,6 +202,10 @@ class MembershipCollections
             return $order->refresh()->status;
         }
         $pi = $session['payment_intent'];
+        if (($order->terms['stripe_terms_version'] ?? 0) >= 1) {
+            $fingerprint = $order->terms['sale_quote']['fingerprint'];
+            abort_unless(($session['metadata']['terms_fingerprint'] ?? null) === $fingerprint, 409, 'Stripe payment terms do not match this membership.');
+        }
         abort_unless((int) $session['amount_total'] === $order->amount_minor && strtoupper($session['currency']) === $order->currency,
             409, 'Stripe checkout does not match this membership fee.');
         return $this->settle($order, $pi);

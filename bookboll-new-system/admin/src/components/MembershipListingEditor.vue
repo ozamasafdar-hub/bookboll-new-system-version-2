@@ -36,6 +36,7 @@ const trialMaximum = computed(() => ({days:90,weeks:12,months:3})[trialUnit.valu
 const sports = computed(() => [...new Set([...SPORTS, ...subcategoriesFor('sports'), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name), props.program.sport_category].filter(Boolean))].sort((a,b)=>a.localeCompare(b)))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
 const intervalLabel = computed(() => planIntervals[form.value.billing_interval]?.toLowerCase() || form.value.billing_interval)
+const priceLabel = computed(() => form.value.billing_interval === 'session' ? 'Session pack price' : 'Price per '+intervalLabel.value)
 const firstCharge = computed(() => terms.value.promotion==='offer' ? terms.value.offer_price : form.value.monthly_price)
 const trialLabel = computed(() => trialLength.value + ' ' + (Number(trialLength.value)===1 ? trialUnit.value.slice(0,-1) : trialUnit.value))
 const visitAllowed = computed(() => !automatic.value && (form.value.billing_interval==='session' || Boolean(terms.value.duration_unit) || Boolean(props.program.listing_details?.session_count)))
@@ -148,7 +149,7 @@ async function save(draft) {
             </div>
             <div v-else-if="step.id==='pricing'" class="me-fields">
               <label>Billing period<select aria-label="Billing period" v-model="form.billing_interval"><option v-if="!planIntervals[form.billing_interval]" :value="form.billing_interval">Current plan · {{ form.billing_interval }}</option><option v-for="(label,key) in planIntervals" :key="key" :value="key">{{ {Week:'Weekly',Month:'Monthly',Year:'Yearly',Session:'Session-based'}[label] }}</option></select></label>
-              <label>Price per {{ intervalLabel }}<div class="me-money"><span>{{ currency || '—' }}</span><input :aria-label="'Price per '+intervalLabel" v-model.number="form.monthly_price" type="number" min="0" step="any" required placeholder="0.00"/></div><small>{{ currency ? 'Currency set by '+venue.name+'.' : 'Set the venue location to price this membership.' }}</small></label>
+              <label>{{ priceLabel }}<div class="me-money"><span>{{ currency || '—' }}</span><input :aria-label="priceLabel" v-model.number="form.monthly_price" type="number" min="0" step="any" required placeholder="0.00"/></div><small>{{ currency ? 'Currency set by '+venue.name+'.' : 'Set the venue location to price this membership.' }}</small></label>
               <fieldset v-if="recurring" class="wide me-choice"><legend>How customers pay each period</legend>
                 <label :class="{chosen:!automatic}"><input v-model="terms.billing_mode" type="radio" value="manual"/><span><b>Customer pays each renewal</b><small>Members pay the next instalment from their account.</small></span></label>
                 <label :class="{chosen:automatic}"><input v-model="terms.billing_mode" type="radio" value="automatic"/><span><b>Automatic card payments</b><small>Members authorise Stripe to charge their card each {{ intervalLabel }} at checkout.</small></span></label>
@@ -189,7 +190,7 @@ async function save(draft) {
                 <p class="wide me-note">{{ rawTrial ? 'Stripe collects a payment method and consent at signup. The first '+amount(form.monthly_price)+' charge is due after '+trialLabel+'.' : 'The trial ends with no charge. To continue, the member must sign up for a paid plan'+(automatic ? ' and authorise future card payments.' : '.') }}</p>
               </template>
               <template v-if="terms.promotion==='offer'">
-                <label>Offer price per {{ intervalLabel }}<div class="me-money"><span>{{ currency || '—' }}</span><input v-model.number="terms.offer_price" type="number" min="0" step="any"/></div></label>
+                <label>{{form.billing_interval==='session'?'Offer price for the pack':'Offer price per '+intervalLabel}}<div class="me-money"><span>{{ currency || '—' }}</span><input v-model.number="terms.offer_price" type="number" min="0" step="any"/></div></label>
                 <label v-if="automatic">Discounted payments<input v-model.number="terms.offer_cycles" type="number" min="1" :max="form.billing_interval==='weekly'?1:12" step="1" :readonly="form.billing_interval==='weekly'"/></label>
                 <p class="wide me-note">{{ automatic ? 'After the introductory payments, Stripe charges '+amount(form.monthly_price)+' each '+intervalLabel+'.' : 'Customers who join during the offer keep this price for each period of this membership.' }}</p>
               </template>
@@ -198,11 +199,11 @@ async function save(draft) {
               <p v-else class="wide me-note">Automatic memberships end at a paid-period boundary after any minimum commitment. Pauses are unavailable.</p>
             </div>
             <div v-else class="me-review">
-              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{ amount(form.monthly_price) }} <small>/ {{ intervalLabel }}</small></b></div></div>
+              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{ amount(form.monthly_price) }} <small>{{form.billing_interval==='session'?'for the pack':'/ '+intervalLabel}}</small></b></div></div>
               <h4>Customer payment terms</h4>
               <dl><div><dt>Payment today</dt><dd>{{ terms.promotion==='trial'?'Free for '+trialLabel:amount(firstCharge) }}</dd></div>
                 <div v-if="terms.promotion==='trial'"><dt>After the trial</dt><dd>{{ rawTrial ? 'Automatic first payment of '+amount(form.monthly_price) : 'No charge. A separate paid signup is required'+(automatic ? ', with consent to future card payments.' : '.') }}</dd></div>
-                <div v-if="terms.promotion==='offer'"><dt>Offer</dt><dd>{{automatic?amount(terms.offer_price)+' for '+terms.offer_cycles+(Number(terms.offer_cycles)===1?' payment, then ':' payments, then ')+amount(form.monthly_price):amount(terms.offer_price)+' per '+intervalLabel}}</dd></div>
+                <div v-if="terms.promotion==='offer'"><dt>Offer</dt><dd>{{automatic?amount(terms.offer_price)+' for '+terms.offer_cycles+(Number(terms.offer_cycles)===1?' payment, then ':' payments, then ')+amount(form.monthly_price):amount(terms.offer_price)+(form.billing_interval==='session'?' for the pack':' per '+intervalLabel)}}</dd></div>
                 <div><dt>Renewal</dt><dd>{{billingHint}}</dd></div><div v-if="automatic && hasCommitment && form.billing_interval==='monthly'"><dt>Minimum commitment</dt><dd>{{terms.commitment_months}} monthly payments</dd></div>
                 <div><dt>Cancellation</dt><dd>{{cancellationText}}{{ automatic && hasCommitment && form.billing_interval==='monthly' ? ' The minimum commitment applies.' : '' }}</dd></div>
                 <div><dt>Pauses</dt><dd>{{ !automatic && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}</dd></div>

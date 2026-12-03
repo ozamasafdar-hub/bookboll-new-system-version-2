@@ -616,6 +616,8 @@ class CustomerProgramService
             'price'        => $price,
             'currency'     => $p->currency ?: 'AED',
             'interval'     => $this->intervalLabel($p->billing_interval),
+            'billing_interval' => $p->billing_interval,
+            'session_count' => $settings['session_count'] ?? null,
             'offerBadge'   => $offerBadge,
             'memberCount'  => $memberCount,
         ];

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { billingDate, paymentSchedule } from '../src/lib/membershipBilling.js'
+import { billingDate, membershipPriceUnit, paymentSchedule } from '../src/lib/membershipBilling.js'
 import { membershipAudience, audienceFilterOptions } from '../src/lib/membershipCategories.js'
 
 const plan = { interval:'monthly', currency:'QAR', regular_amount:100, first_amount:80, offer_cycles:3, commitment_months:3, minimum_total:240 }
@@ -30,4 +30,11 @@ test('new groups and historical age-unspecified audiences remain independently f
   const options = audienceFilterOptions(records)
   assert.ok(options.some(o => o.key === 'legacy_women'))
   assert.ok(!options.some(o => o.key === 'legacy_men'))
+})
+
+
+test('four included visits are priced once for the whole pack', () => {
+  assert.equal(membershipPriceUnit('session', 4), 'for 4 sessions')
+  assert.equal(membershipPriceUnit('monthly', 4), '/month')
+  assert.equal(schedule({...plan, interval:'session', regular_amount:120, first_amount:120, offer_cycles:null, commitment_months:0, session_count:4})['One-time pack price'], 'QAR 120.00 for 4 sessions')
 })

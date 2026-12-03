@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { MapPin, Dumbbell, ChevronRight } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
 import { haversineKm, formatDistance } from '../../lib/distance.js'
+import { membershipPriceUnit } from '../../lib/membershipBilling.js'
 import { membershipAudienceLabel } from '../../lib/membershipCategories.js'
 const props = defineProps({ program: { type: Object, required: true } })
 const img = computed(() => props.program.image || '')
@@ -28,7 +29,7 @@ const distance = computed(() => {
     <div class="pc-body">
       <div class="pc-name">{{ program.name }}</div><small class="pc-sport">View membership options</small>
       <div class="pc-foot">
-        <span v-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per">/{{ program.interval || 'month' }}</span></span>
+        <span v-if="Number(program.price)>0" class="pc-price">{{ program.currency }} {{ Number(program.price || 0).toLocaleString() }}<span class="pc-per"> {{ membershipPriceUnit(program.billing_interval || program.interval, program.session_count) }}</span></span>
         <span v-if="!Number(program.price)" class="pc-price">View plans</span>
         <span class="pc-foot-r"><span v-if="program.sport" class="pc-sport">{{ program.sport }}</span><ChevronRight :size="16" class="pc-arrow" /></span>
       </div>
