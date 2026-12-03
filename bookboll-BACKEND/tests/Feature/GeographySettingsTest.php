@@ -40,6 +40,31 @@ beforeEach(function () {
 function marketValues(array $overrides = []): array { return array_replace(array_fill_keys(array_keys(MarketSettings::DEFAULTS), null), $overrides); }
 function saveMarket(string $scope, int $id, array $values) { return test()->putJson("/api/admin/geography/settings/$scope/$id", ['values' => $values]); }
 
+it('resets only the four global transaction rates once and preserves subsequent admin edits', function () {
+    $db = \Illuminate\Support\Facades\DB::class;
+    $db::table('settings')->where('key','global_transaction_fee_defaults_20261210')->delete();
+    $original = ['facility'=>17,'program'=>20,'site'=>0,'booking_offline'=>3,'event'=>6,'module_classes'=>false];
+    saveMarket('global',0,array_replace(MarketSettings::DEFAULTS, $original))->assertOk();
+    saveMarket('country',$this->country->id,marketValues(['program'=>0,'site'=>7]))->assertOk();
+    saveMarket('city',$this->city->id,marketValues(['booking_offline'=>2]))->assertOk();
+    $this->listing->forceFill(['commission_rate'=>12])->save();
+    $rollout = require database_path('migrations/2026_12_10_000002_set_global_transaction_fee_defaults.php');
+    $rollout->up();
+    app(MarketSettings::class)->clear();
+    $global = app(MarketSettings::class)->config()['effective'];
+    expect(\Illuminate\Support\Arr::only($global, array_keys($original)))->toEqual(['facility'=>10,'program'=>10,'site'=>10,'booking_offline'=>4,'event'=>6,'module_classes'=>false]);
+    $local = app(MarketSettings::class)->config($this->country->id,$this->city)['effective'];
+    expect((float)$local['program'])->toBe(0.0)->and((float)$local['site'])->toBe(7.0)->and((float)$local['booking_offline'])->toBe(2.0)
+        ->and((float)$this->listing->fresh()->commission_rate)->toBe(12.0);
+    $audit = json_decode($db::table('settings')->where('key','global_transaction_fee_defaults_20261210')->value('value'), true);
+    expect($audit['previous'])->toEqual(\Illuminate\Support\Arr::only($original,['facility','program','site','booking_offline']));
+    saveMarket('global',0,array_replace(MarketSettings::DEFAULTS,['program'=>12.5]))->assertOk();
+    $rollout->down();
+    $rollout->up();
+    app(MarketSettings::class)->clear();
+    expect(app(MarketSettings::class)->config()['effective']['program'])->toEqual(12.5);
+});
+
 it('inherits online and offline booking and membership fees independently by geography', function () {
     $this->getJson('/api/admin/geography/settings/global/0')->assertOk()
         ->assertJsonPath('data.settings.effective.facility', 10)->assertJsonPath('data.settings.effective.site', 10)
