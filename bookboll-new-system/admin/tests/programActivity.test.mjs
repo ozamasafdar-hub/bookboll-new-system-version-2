@@ -28,3 +28,13 @@ test('cancelled events stay visible and contribute no seats or registrations to 
   assert.deepEqual(eventActivity(data,{...f,status:'cancelled'}).kpis.map(([,v])=>v),[1,0,0,'—'])
   assert.equal(eventActivity(data,{...f,sport:'Football'}).rows.length,0)
 })
+
+test('cancellation keeps the published record and removes its roster from demand and seat utilisation',() => {
+  const filter={...filtersForActivity(),search:'Friday doubles'}
+  const before=eventActivity(data,filter)
+  assert.deepEqual([before.occupied,before.capacity,before.cancelled],[3,10,0])
+  const after=eventActivity({...data,events:data.events.map(event=>({...event,status:'cancelled'}))},filter)
+  assert.deepEqual([after.occupied,after.capacity,after.cancelled],[0,0,1])
+  assert.deepEqual(after.registrations.map(r=>r.value),[0,0,0])
+  assert.equal(after.rows[0].accepted,3)
+})

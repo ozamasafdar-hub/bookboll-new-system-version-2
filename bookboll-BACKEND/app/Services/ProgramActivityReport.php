@@ -14,24 +14,24 @@ use Nnjeim\World\Models\Country;
 
 final class ProgramActivityReport
 {
-    public function forUser(User $actor): array
+    public function forUser(User $actor, ?string $section = null): array
     {
         $venueIds = AccessScope::allowedVenueIds($actor);
-        $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor)
+        $programs = $section === 'events' ? null : MembershipListingPolicy::scope(ClassProgram::query(), $actor)
             ->when(AccessScope::pinnedProgramIds($actor), fn ($q, $ids) => $q->whereIn('id', $ids))
             ->orderBy('name')->get(['id', 'name', 'venue_id']);
         $venues = Venue::query()->when($venueIds !== null, fn ($q) => $q->whereIn('id', $venueIds))
             ->orderBy('name')->get(['id', 'name', 'country_id', 'city_id']);
-        $events = $this->events($actor, $venueIds);
+        $events = $section === 'programs' ? collect() : $this->events($actor, $venueIds);
         $countryIds = $venues->pluck('country_id')->merge($events->pluck('country_id'))->filter()->unique();
         $cityIds = $venues->pluck('city_id')->merge($events->pluck('city_id'))->filter()->unique();
 
         return [
-            'programs' => $programs,
+            'programs' => $programs ?? [],
             'venues' => $venues,
             'countries' => Country::whereIn('id', $countryIds)->orderBy('name')->get(['id','name']),
             'cities' => City::whereIn('id', $cityIds)->orderBy('name')->get(['id','name','country_id']),
-            'enrolments' => $this->enrolments($programs->modelKeys()),
+            'enrolments' => $programs ? $this->enrolments($programs->modelKeys()) : [],
             'events' => $events,
         ];
     }

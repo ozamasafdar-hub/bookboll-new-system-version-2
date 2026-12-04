@@ -17,7 +17,8 @@ class AnalyticsController extends Controller
 
     public function programs(Request $request, \App\Services\ProgramActivityReport $report)
     {
-        return sendSuccess('Membership and event activity', $report->forUser($request->user()));
+        $section = $request->validate(['section'=>'sometimes|in:programs,events'])['section'] ?? null;
+        return sendSuccess('Membership and event activity', $report->forUser($request->user(), $section));
     }
 
     public function index(Request $request)

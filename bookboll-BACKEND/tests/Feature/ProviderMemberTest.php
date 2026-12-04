@@ -304,5 +304,10 @@ it('reports current register enrolments and scoped published event registrations
         ->and($report['enrolments'][0]['visits'])->toBe(1)
         ->and($report['events'])->toHaveCount(1);
     foreach (['accepted','pending','waitlisted'] as $key) expect((int)$report['events'][0][$key])->toBe(1);
+    $this->getJson('/api/admin/dashboard/analytics/programs?section=events')->assertOk()
+        ->assertJsonCount(0,'data.enrolments')->assertJsonCount(1,'data.events');
+    $this->getJson('/api/admin/dashboard/analytics/programs?section=programs')->assertOk()
+        ->assertJsonCount(1,'data.enrolments')->assertJsonCount(0,'data.events');
+    $this->getJson('/api/admin/dashboard/analytics/programs?section=unknown')->assertUnprocessable();
     expect(json_encode($report))->not->toContain($member->name);
 });

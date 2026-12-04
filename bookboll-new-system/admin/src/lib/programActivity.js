@@ -62,7 +62,15 @@ export function eventActivity(data, f) {
   const operating = rows.filter(row => row.status !== 'cancelled')
   const capped = operating.filter(row => row.max_players > 0)
   const capacity = total(capped,'max_players')
-  return {rows,trend:months(trend),states:ranked(states),kpis:[
-    ['Published events',rows.length],['Accepted players',total(operating,'accepted')],['Waitlisted',total(operating,'waitlisted')],
-    ['Seats filled',capacity ? Math.round(total(capped,'accepted')/capacity*100)+'%' : '—']]}
+  const occupied = total(capped,'accepted')
+  const accepted = total(operating,'accepted'), waiting = total(operating,'waitlisted')
+  const registrations = [
+    {label:'Accepted', value:accepted},
+    {label:'Pending approval', value:total(operating,'pending')},
+    {label:'Waitlisted', value:waiting},
+  ]
+  const cancelled = rows.length - operating.length
+  return {rows,trend:months(trend),states:ranked(states),registrations,cancelled,capacity,occupied,kpis:[
+    ['Published events',rows.length],['Accepted players',accepted],['Waitlisted',waiting],
+    ['Seats filled',capacity ? Math.round(occupied/capacity*100)+'%' : '—']]}
 }
