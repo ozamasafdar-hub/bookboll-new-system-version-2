@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Models\BookbollTreasuryTransfer;
+use App\Models\ProviderWiseTransfer;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -67,12 +68,20 @@ class WiseTreasuryGateway
         if ($seek !== null) $query['seekPosition'] = $seek;
         $r = $this->request('GET','accounts?'.http_build_query($query),setup:true);
         abort_unless(is_array($r['content'] ?? null),502,'Wise did not return a recipient list.');
+        $providerRecipients = $this->providerRecipients($query['profileId'], array_column($r['content'], 'id'));
         return ['profile_id'=>$query['profileId'], 'recipients'=>collect($r['content'])->filter(fn($a)=>
+            isset($a['id']) && !in_array((int)$a['id'], $providerRecipients, true) &&
             ($a['profileId'] ?? null) === $query['profileId'] && ($a['currency'] ?? '') === 'AUD'
             && ($a['active'] ?? false) && !($a['isInternal'] ?? true))->map(fn($a)=>[
                 'id'=>$a['id'],'holder'=>data_get($a,'name.fullName'), 'currency'=>'AUD',
                 'last4'=>substr((string)data_get($a,'details.accountNumber',''),-4),
             ])->values()->all(), 'next'=>$r['seekPositionForNext'] ?? null];
+    }
+
+    private function providerRecipients(int $profileId, array $recipientIds): array
+    {
+        return ProviderWiseTransfer::where('profile_id', $profileId)->whereIn('recipient_id', $recipientIds)
+            ->distinct()->pluck('recipient_id')->map(fn ($id) => (int) $id)->all();
     }
 
     public function quote(int $targetMinor, ?int $recipientId = null): array
@@ -106,6 +115,8 @@ class WiseTreasuryGateway
         $balanceId = (int)config('bookboll_balance.sandbox_balance_id');
         $recipientId = $selectedRecipient ?? (int)config('bookboll_balance.sandbox_recipient_id');
         abort_unless($this->configured() && $recipientId > 0, 409, 'Connect Wise sandbox and select an AUD test bank.');
+        abort_if($this->providerRecipients($profile, [$recipientId]) !== [], 409,
+            'This bank is used for provider payouts. Select a company test bank.');
         $balance = $this->request('GET',"profiles/$profile/balances/$balanceId");
         $recipient = $this->request('GET',"accounts/$recipientId");
         abort_unless(($balance['id'] ?? null) === $balanceId && ($balance['currency'] ?? '') === 'AUD'

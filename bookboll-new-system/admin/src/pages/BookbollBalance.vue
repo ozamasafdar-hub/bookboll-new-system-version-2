@@ -75,7 +75,30 @@ async function quote(){await action(async()=>{
  if(!/^\d+(\.\d{1,2})?$/.test(amount.value))throw Error('Enter an amount with up to two decimal places.')
  transfer.value=await call('/quotes',{method:'POST',body:{mode:mode.value,amount_minor:Math.round(Number(amount.value)*100),notes:notes.value}});formOpen.value=false;confirmed.value=false
 })}
-async function submit(){await action(async()=>{transfer.value=await call(`/transfers/${transfer.value.transfer.id}/submit`,{method:'POST',body:{fingerprint:transfer.value.fingerprint,confirmed:confirmed.value}});message.value='Test transfer reserved. No real money was sent.';await load()})}
+async function submit() {
+  await action(async () => {
+    const id = transfer.value.transfer.id
+    try {
+      transfer.value = await call('/transfers/' + id + '/submit', {method:'POST',body:{
+        fingerprint:transfer.value.fingerprint, confirmed:confirmed.value,
+      }})
+    } catch (submissionError) {
+      confirmed.value = false
+      // Wise can create the transfer before funding requires additional authorization.
+      try {
+        transfer.value = await call('/transfers/' + id)
+      } catch {
+        transfer.value = null
+        tab.value = 'transfers'
+        filters.value.page = 1
+      }
+      await load()
+      throw submissionError
+    }
+    message.value = 'Test transfer reserved.'
+    await load()
+  })
+}
 async function openTransfer(id){if(loading.value)return;await action(async()=>{transfer.value=await call('/transfers/'+id);selected.value=null;confirmed.value=false;cancelReason.value='';cancelConfirmed.value=false;returnAmount.value=(transfer.value.transfer.target_minor/100).toFixed(2)})}
 async function simulateStatus(value){await action(async()=>{
  const payload={status:value};if(value==='refunded'){if(!/^\d+(\.\d{1,2})?$/.test(returnAmount.value))throw Error('Enter the returned amount.');payload.returned_minor=Math.round(Number(returnAmount.value)*100)}

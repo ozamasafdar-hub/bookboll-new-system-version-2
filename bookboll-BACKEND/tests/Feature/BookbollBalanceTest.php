@@ -591,3 +591,16 @@ it('uses the selected Wise sandbox recipient for the quote and transfer and keep
     expect(Http::recorded(fn ($r)=>str_ends_with($r->url(),'/payments'))->count())->toBe(1);
     $this->getJson($url)->assertOk()->assertJsonPath('data.bank',null)->assertJsonPath('data.real_transfers_enabled',false);
 });
+
+it('excludes known provider payout banks from the company picker and rejects direct selection', function () {
+    $business = \App\Models\Business::create(['name'=>'Test provider','username'=>'qa-recipient','owner_id'=>$this->actor->id,'status'=>'active']);
+    $wallet = app(\App\Services\BusinessWalletLedger::class)->wallet($business->id,'AUD');
+    $payout = $wallet->payouts()->create(['cycle'=>'2026-12','amount_minor'=>1000,'bank_snapshot'=>['holder'=>'Test provider'],'sandbox_only'=>true]);
+    \App\Models\ProviderWiseTransfer::create(['payout_id'=>$payout->id,'request_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'profile_id'=>1,'balance_id'=>2,'recipient_id'=>4,'bank_snapshot'=>['holder'=>'Test provider'],'debit_minor'=>1000,'created_by'=>$this->actor->id]);
+    $recipient = ['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'Test company']];
+    treasuryWiseFixtures(overrides:['*/accounts?*'=>Http::response(['content'=>[$recipient,array_replace($recipient,['id'=>4])]])]);
+    $this->getJson('/api/admin/bookboll-balance/sandbox-recipients')->assertOk()->assertJsonCount(1,'data.recipients')->assertJsonPath('data.recipients.0.id',3);
+    $this->postJson('/api/admin/bookboll-balance/sandbox',['recipient_id'=>4])->assertConflict();
+    Http::assertNotSent(fn ($r)=>str_ends_with($r->url(),'/accounts/4'));
+});
