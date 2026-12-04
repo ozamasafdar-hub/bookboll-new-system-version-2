@@ -68,6 +68,22 @@ it('shows eligible class members and records distinct idempotent attendance with
     $this->postJson('/api/admin/membership-classes/'.$c->id.'/2026-02-07/attendance',['member_id'=>$m->id,'status'=>'cancelled'])->assertOk();
     $this->assertDatabaseCount('class_sessions',0);$this->assertDatabaseCount('payments',0);
 });
+it('uses the calendar register for scheduled members and retains the marking account and visit note',function(){
+    $member=suiteMember($this);
+    $profile='/api/admin/provider-members/'.$member->id;
+    $this->getJson($profile)->assertOk()->assertJsonPath('data.member.allows_drop_in',true);
+    $class=suiteClass($this);
+    $path='/api/admin/membership-classes/'.$class->id.'/2026-01-31/attendance';
+    $this->postJson($path,['member_id'=>$member->id,'status'=>'absent','note'=>'Called ahead'])->assertOk();
+    $this->postJson($path,['member_id'=>$member->id,'status'=>'excused'])->assertOk();
+    $detail=$this->getJson($profile)->assertOk()->assertJsonPath('data.member.allows_drop_in',false)
+        ->assertJsonCount(1,'data.attendance')->assertJsonPath('data.attendance.0.note','Called ahead');
+    $event=$detail->json('data.activity.0');
+    expect((int)$event['actor_id'])->toBe($this->owner->id)
+        ->and(json_decode($event['details'],true)['attribution'])->toMatchArray([
+            'role'=>'provider_admin','channel'=>'provider_dashboard','name'=>$this->owner->name,
+        ]);
+});
 it('limits class rosters to the selected plan and membership dates',function(){
     $p=suitePlan($this);$c=suiteClass($this,['plan_id'=>$p->id]);suiteMember($this);suiteMember($this,['plan_id'=>$p->id,'starts_on'=>'2026-02-01']);$expected=suiteMember($this,['plan_id'=>$p->id]);
     $this->getJson('/api/admin/membership-classes/'.$c->id.'/2026-01-31')->assertOk()->assertJsonCount(1,'data.members')->assertJsonPath('data.members.0.id',$expected->id);

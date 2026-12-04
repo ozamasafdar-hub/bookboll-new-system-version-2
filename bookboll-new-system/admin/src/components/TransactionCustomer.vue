@@ -29,26 +29,28 @@ const memberTab = (tab) => ({
     v-if="record && (record.name || record.program_name || record.member_id || email || dial)"
     class="transaction-customer"
   >
-    <header>
-      <UserRound :size="17" />
-      <h3>{{ memberProfile ? 'Member contact' : 'Customer and service' }}</h3>
-    </header>
-    <strong v-if="record.name">{{ record.name }}</strong>
-    <p v-if="record.program_name">
-      {{ record.program_name }}<template v-if="record.venue_name"> · {{ record.venue_name }}</template>
-    </p>
-    <p v-if="phone || email" class="tc-contact">{{ [phone, email].filter(Boolean).join(' · ') }}</p>
+    <div class="tc-identity">
+      <span class="tc-avatar"><UserRound :size="21" aria-hidden="true"/></span>
+      <div>
+        <h3>{{ memberProfile ? 'Member contact' : 'Customer and service' }}</h3>
+        <strong v-if="record.name">{{ record.name }}</strong>
+        <p v-if="record.program_name || record.venue_name">{{ [record.program_name,record.venue_name].filter(Boolean).join(' · ') }}</p>
+      </div>
+    </div>
+    <p v-if="phone || email" class="tc-contact"><span v-if="phone">{{ phone }}</span><span v-if="email">{{ email }}</span></p>
     <p v-if="memberProfile && !phone" class="tc-contact">No phone number on file.</p>
-    <div class="tc-actions">
-      <a v-if="dial" :href="'tel:' + dial"><Phone />Call</a>
+    <div v-if="dial || email" class="tc-actions tc-channels">
+      <a class="tc-call" v-if="dial" :href="'tel:' + dial"><Phone />Call</a>
       <a
-        v-if="international"
+        class="tc-whatsapp" v-if="international"
         :href="'https://wa.me/' + international"
         target="_blank"
         rel="noopener noreferrer"
         ><WhatsappIcon />WhatsApp</a
       >
-      <a v-if="email" :href="'mailto:' + email"><Mail />Email</a>
+      <a class="tc-email" v-if="email" :href="'mailto:' + email"><Mail />Email</a>
+    </div>
+    <div class="tc-actions tc-records">
       <router-link
         v-if="record.customer_id"
         :to="{ path: '/customers', query: { customer: String(record.customer_id), view: 'history' } }"
@@ -98,66 +100,24 @@ const memberTab = (tab) => ({
   </section>
 </template>
 <style scoped>
-.transaction-customer {
-  border-block: 1px solid var(--border);
-  padding: 16px 0;
-  min-width: 0;
-}
-.transaction-customer header,
-.tc-actions,
-.tc-actions > a {
-  display: flex;
-  align-items: center;
-}
-.transaction-customer header {
-  gap: 7px;
-  color: var(--text-secondary);
-  margin-bottom: 9px;
-}
-.transaction-customer header h3 {
-  margin: 0;
-  font-size: 13px;
-}
-.transaction-customer > strong {
-  font-size: 15px;
-  color: var(--text);
-}
-.transaction-customer p {
-  margin: 5px 0;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.tc-actions {
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-}
-.tc-actions:empty {
-  display: none;
-}
-.tc-actions > a {
-  gap: 6px;
-  min-height: 34px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
-.tc-actions svg {
-  width: 15px;
-  height: 15px;
-}
-.tc-actions > a:hover {
-  background: var(--bg);
-}
-.tc-actions > a:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
+.transaction-customer { border:1px solid var(--border); background:var(--surface); border-radius:12px; padding:17px; min-width:0; }
+.tc-identity { display:flex; align-items:flex-start; gap:12px; }
+.tc-identity > div { min-width:0; overflow-wrap:anywhere; }
+.tc-avatar { flex:none; width:38px; height:38px; display:grid; place-items:center; background:#e9efff; color:#214ec5; border-radius:10px; }
+.tc-identity h3 { margin:0 0 4px; font-size:12px; font-weight:600; color:var(--text-secondary); }
+.tc-identity strong { display:block; font-size:17px; line-height:1.3; }
+.transaction-customer p { font-size:13px; line-height:1.5; margin:4px 0 0; color:var(--text-secondary); }
+.transaction-customer .tc-contact { display:flex; flex-wrap:wrap; gap:2px 14px; margin:12px 0 0; overflow-wrap:anywhere; }
+.tc-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.tc-actions:empty { display:none; }
+.tc-actions a { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:5px 11px; border-radius:7px; font-size:13px; font-weight:600; text-decoration:none; }
+.tc-actions svg { width:15px; height:15px; flex:none; }
+.tc-channels .tc-call { background:#2355cb; color:white; }
+.tc-channels .tc-whatsapp { background:#087143; color:white; }
+.tc-channels .tc-email { color:#243c87; background:#e8edff; }
+.tc-records { border-top:1px solid var(--border); padding-top:9px; }
+.tc-records a { color:var(--primary); background:var(--bg); }
+.tc-actions a:hover { filter:brightness(.91); text-decoration:underline; }
+.tc-actions a:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
+@media(max-width:600px) { .tc-actions a { min-height:44px; } }
 </style>

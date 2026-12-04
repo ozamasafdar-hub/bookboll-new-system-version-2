@@ -8,7 +8,7 @@
  * no page appears in two menus. The mental model:
  *   run the day    → Calendar · Bookings
  *   what you sell  → Listings (listings + special days & closures)
- *   who buys       → Customers (customer list + membership subscribers)
+ *   who buys       → Customers (customer profiles)
  *   your money     → Payments & Wallets (payments + both payout wallets)
  *   your presence  → My Website
  *   growth         → Marketing (promo codes + outbound channels)
@@ -24,18 +24,23 @@ import WhatsappIcon from '../components/WhatsappIcon.vue'
 export const NAV_GROUPS = [
   { key: 'home', label: 'Home', icon: Home, to: '/admin' },
   { key: 'analytics', label: 'Analytics', icon: LayoutDashboard, to: '/dashboard' },
-  { key: 'calendar', label: 'Calendars', icon: Calendar, blurb: 'Bookings and membership classes, in separate calendars.', items: [{ path: '/calendar', label: 'Venue bookings', icon: Calendar, desc: 'Court and facility reservations' }, { path: '/membership-calendar', label: 'Membership classes', icon: GraduationCap, desc: 'Class rosters, attendance and fees due' }] },
+  { key: 'calendar', label: 'Venue calendar', icon: Calendar, to: '/calendar' },
   { key: 'bookings', label: 'Bookings', icon: BookOpen, to: '/bookings' },
+  { key: 'memberships', label: 'Memberships', icon: GraduationCap,
+    blurb: 'Manage members, membership listings and scheduled classes.',
+    items: [
+      { path: '/subscriptions', label: 'Member register', icon: UsersRound, desc: 'Member access, payments and attendance' },
+      { path: '/memberships', label: 'Membership listings', icon: GraduationCap, desc: 'Programmes, prices and schedules' },
+      { path: '/membership-calendar', label: 'Class calendar', icon: CalendarDays, desc: 'Scheduled classes and attendance registers' },
+    ]},
   { key: 'listings', label: 'Listings', icon: Building2,
-    blurb: 'What you sell — bookable courts and spaces, membership programs, plus special days and closures.',
+    blurb: 'What you sell — bookable courts and spaces, plus special days and closures.',
     tips: [
       'Venue listings carry schedule, slot length, pricing and payment options.',
-      'Memberships are on their own page — academy discovery and contact details.',
       'Special days override the weekly schedule for one date.',
     ],
     items: [
     { path: '/listings', label: 'Venue booking listings', icon: Building2, desc: 'Locations, courts, spaces & schedules' },
-    { path: '/memberships', label: 'Memberships', icon: GraduationCap, desc: 'Free academy and membership listings' },
     { path: '/special-days', label: 'Special days & closures', icon: CalendarDays, desc: 'Holiday hours, closures & special pricing' },
   ]},
   { key: 'customers', label: 'Customers', icon: Users,
@@ -45,13 +50,12 @@ export const NAV_GROUPS = [
     ],
     items: [
     { path: '/customers', label: 'All customers', icon: Users, desc: 'Profiles, history & contact details' },
-    { path: '/subscriptions', label: 'Membership management', icon: UsersRound, desc: 'Member enrolments, payments & attendance' },
   ]},
   { key: 'money', label: 'Payments', icon: Wallet,
     blurb: 'Booking payments, business earnings and bank payouts.',
     tips: [
       'Full online payments go to your online wallet. Earnings become available 14 days after payment.',
-      'Add bank details for automatic month-end payout requests. Membership payments remain offline.',
+      'Add bank details for automatic month-end payout requests.',
     ],
     items: [
     { path: '/payments', label: 'Payments', icon: ArrowLeftRight, desc: 'Every payment, in and out' },

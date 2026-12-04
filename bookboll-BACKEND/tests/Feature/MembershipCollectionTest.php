@@ -237,6 +237,10 @@ it('shares one online checkout per period and prevents duplicate cash collection
     $this->postJson($path.'/payments', ['charge_id' => $charge->id, 'request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertConflict();
     $this->get('/api/membership-receipts/'.$order->reference)->assertOk()->assertSee('Payment received');
     $this->get($scan)->assertRedirect('/api/membership-receipts/'.$order->reference);
+    $this->getJson($path)->assertOk()
+        ->assertJsonPath('data.payments.0.collection_origin.channel','provider_dashboard')
+        ->assertJsonPath('data.payments.0.collection_origin.link_creator_id',$this->owner->id)
+        ->assertJsonPath('data.payments.0.collection_origin.customer_id',null);
     expect(ProviderMember::count())->toBe(1)->and(ProviderMemberPayment::sole()->method)->toBe('stripe');
     $this->postJson($path.'/payments/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Void'])->assertUnprocessable();
 });
@@ -442,6 +446,8 @@ it('requires current accepted terms before starting a saved card trial and recon
     expect(Payment::count())->toBe(1)->and(ProviderMemberPayment::sole()->platform_fee_minor)->toEqual(1000)
         ->and(BusinessWalletEntry::count())->toBe(3)->and((int) BusinessWalletEntry::sum('amount_minor'))->toBe(3567)
         ->and(BusinessWalletEntry::where('type','online_payment')->sole()->channel)->toBe($channel === 'provider_site' ? 'site' : 'marketplace');
+    $origin = app(\App\Services\TransactionRecords::class)->receipts($this->owner,$m)->sole()['collection_origin'];
+    expect($origin)->toMatchArray(['channel'=>$channel,'customer_id'=>$contract->customer_id,'subscription_invoice'=>true,'link_creator_id'=>null]);
     $next = $sub['current_period_end'];
     $sub['current_period_end'] = \Carbon\CarbonImmutable::createFromTimestamp($next)->addMonthNoOverflow()->timestamp;
     $sub['latest_invoice'] = 'in_second_period';

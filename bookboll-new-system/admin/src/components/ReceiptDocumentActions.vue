@@ -78,24 +78,28 @@ async function documentAction(share) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 14px;
+  gap: 8px;
   margin-top: 5px;
 }
 .receipt-tools > button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 30px;
-  background: none;
+  min-height: 38px;
+  background: #2355cb;
   border: 0;
-  padding: 0;
-  color: var(--primary);
+  border-radius: 7px;
+  padding: 6px 12px;
+  color: white;
   line-height: 1.4;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
 }
+.receipt-tools > button:nth-child(2) { background:#e9efff; color:#214bb4; }
+.receipt-tools > button:hover { filter:brightness(.92); }
+.receipt-tools > button:disabled { opacity:.65; }
 .receipt-tools svg {
   width: 14px;
   height: 14px;

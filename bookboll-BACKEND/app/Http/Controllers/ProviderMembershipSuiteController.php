@@ -2,6 +2,7 @@
 namespace App\Http\Controllers;
 use App\Models\{ClassProgram,ProviderMember,ProviderMemberPlan,ProviderMemberClass};
 use App\Services\ProviderMemberLedger;
+use App\Support\MemberActivity;
 use App\Support\MembershipListingPolicy as Policy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -109,8 +110,8 @@ class ProviderMembershipSuiteController extends Controller {
                 ?? $m->attendance()->whereNull('class_date_id')->where('attended_on',$date)->where('session',$label)->first();
             if ($d['status']==='present' && $existing?->status !== 'present') $m->checkSessionLimit(['class_date_id'=>$dayId]);
             $a = $existing ?? $m->attendance()->make();
-            $a->fill(['class_date_id'=>$dayId,'attended_on'=>$date,'session'=>$label,'status'=>$d['status'],'note'=>$d['note']??null,'recorded_by'=>$r->user()->id])->save();
-            DB::table('provider_member_activity')->insert(['member_id'=>$m->id,'actor_id'=>$r->user()->id,'action'=>'Class attendance recorded','details'=>json_encode(['class_id'=>$id,'date'=>$date]+$d),'created_at'=>now()]);
+            $a->fill(['class_date_id'=>$dayId,'attended_on'=>$date,'session'=>$label,'status'=>$d['status'],'note'=>array_key_exists('note', $d) ? $d['note'] : $a->note,'recorded_by'=>$r->user()->id])->save();
+            MemberActivity::dashboard($r, $m, 'Class attendance recorded', ['class_id'=>$id,'date'=>$date,'session'=>$c->name]+$d);
             return sendSuccess('Class attendance saved',['attendance'=>$a]);
         });
     }

@@ -7,6 +7,8 @@ use App\Support\MembershipBillingQuote;
 use App\Support\PrepaidMembershipAccess;
 use App\Support\DatedMembershipPayments;
 use App\Support\Money;
+use App\Support\MemberActivity;
+use App\Models\ProviderMemberClass;
 use App\Support\StaffMembershipTerms;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,9 +18,6 @@ class ProviderMemberController extends Controller {
     private function programs(Request $r) { return Policy::scope(ClassProgram::query(), $r->user()); }
     private function members(Request $r) { return ProviderMember::whereIn('program_id', $this->programs($r)->select('id')); }
     private function member(Request $r, int $id) { return $this->members($r)->findOrFail($id); }
-    private function audit(Request $r, ProviderMember $m, string $action, array $details=[]): void {
-        DB::table('provider_member_activity')->insert(['member_id'=>$m->id,'actor_id'=>$r->user()->id,'action'=>$action,'details'=>json_encode($details),'created_at'=>now()]);
-    }
     private function map(ProviderMember $m): array {
         $trial = $m->trialEnrollment;
         $ledger=app(ProviderMemberLedger::class); $m=$ledger->sync($m); $money=$ledger->summary($m);
@@ -99,11 +98,16 @@ class ProviderMemberController extends Controller {
                 $q->whereNotNull('terms->sale_quote')->orWhere('status','trial');
                 if ($m->automatic_contract_id) $q->orWhere('id',$m->automatic_contract_id);
             })->oldest('id')->value('channel');
+        $hasTimetable = ProviderMemberClass::where('program_id', $m->program_id)
+            ->where(fn ($q) => $q->whereNull('plan_id')->orWhere('plan_id', $m->plan_id))
+            ->where(fn ($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $m->starts_on))
+            ->when($m->ends_on, fn ($q) => $q->where('starts_on', '<=', $m->ends_on))->exists();
+        $allowsVisits = !$hasTimetable && !in_array($m->program->listing_details['type'] ?? null, ['course','camp'], true);
         $records = app(\App\Services\TransactionRecords::class);
         $buyer = \App\Models\MembershipCollection::where('member_id',$id)->where('program_id',$m->program_id)
             ->whereIn('channel',['marketplace','provider_site'])->whereNotNull('customer_id')
             ->where('customer_id',$m->created_by)->value('customer_id');
-        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel],
+        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel,'allows_drop_in'=>$allowsVisits],
             'contact'=>$records->member($r->user(),$m,$buyer),
             'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(),
             'payments'=>$records->receipts($r->user(),$m),
@@ -217,7 +221,7 @@ class ProviderMemberController extends Controller {
             $d = $this->validated($r);
             if (isset($input)) $d['enrolment_reference'] = $input['enrolment_reference'];
             $m=ProviderMember::create($d+['status'=>'active','created_by'=>$r->user()->id]);
-            $this->audit($r,$m,'Member added');
+            MemberActivity::dashboard($r,$m,'Member added');
             return sendSuccess('Member added',['member'=>$this->map($m)]);
         });
     }
@@ -234,7 +238,7 @@ class ProviderMemberController extends Controller {
             if ($m->automatic_contract_id || $m->billing_initialized || $m->access_terms || $trial) foreach (['agreed_fee','currency','billing_interval','plan_id','starts_on'] as $key) {
                 abort_if(array_key_exists($key,$d) && $d[$key]!=$m->$key,422,'Billing terms are already recorded. Add a new membership for a new plan or price; existing periods keep their amounts.');
             }
-            $before=$m->only(array_keys($d)); $m->update($d); $this->audit($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
+            $before=$m->only(array_keys($d)); $m->update($d); MemberActivity::dashboard($r,$m,'Details updated',['before'=>$before,'after'=>$d]);
             return sendSuccess('Member updated',['member'=>$this->map($m)]);
         });
     }
@@ -261,7 +265,7 @@ class ProviderMemberController extends Controller {
                     if ($through && $through >= $ledger->today($m)) $m->ends_on = min($m->ends_on ?? $through, $through);
                     else $m->status = 'cancelled';
                     $m->save();
-                    $this->audit($r,$m,'Cancellation recorded',['access_through'=>$m->ends_on,'reason'=>$d['reason']]);
+                    MemberActivity::dashboard($r,$m,'Cancellation recorded',['access_through'=>$m->ends_on,'reason'=>$d['reason']]);
                     return sendSuccess('Cancellation recorded.');
                 }
             }
@@ -285,13 +289,13 @@ class ProviderMemberController extends Controller {
                     else $m->status = 'cancelled';
                     $m->save();
                 }
-                $this->audit($r,$m,'Package cancellation recorded',['access_through'=>$m->ends_on,'reason'=>$d['reason']]);
+                MemberActivity::dashboard($r,$m,'Package cancellation recorded',['access_through'=>$m->ends_on,'reason'=>$d['reason']]);
                 return sendSuccess('The package ends on its recorded access date.');
             }
             if ($old!=='active' && $d['status']==='active' && $m->billing_interval!=='once' && $m->next_due_on && $m->next_due_on<$ledger->today($m)) {
                 $m->next_due_on=$ledger->today($m); $m->billing_anchor=$m->next_due_on;
             }
-            $m->status=$d['status'];$m->save();$this->audit($r,$m,'Status changed',['from'=>$old,'to'=>$d['status'],'reason'=>$d['reason']]);return sendSuccess('Membership status updated');
+            $m->status=$d['status'];$m->save();MemberActivity::dashboard($r,$m,'Status changed',['from'=>$old,'to'=>$d['status'],'reason'=>$d['reason']]);return sendSuccess('Membership status updated');
         });
     }
     public function attendance(Request $r, int $id) {
@@ -306,7 +310,7 @@ class ProviderMemberController extends Controller {
                 $m->checkSessionLimit(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])]);
             }
             $log=$m->attendance()->updateOrCreate(['attended_on'=>$d['attended_on'],'session'=>trim($d['session'])],array_merge($d,['session'=>trim($d['session']),'recorded_by'=>$r->user()->id]));
-            $this->audit($r,$m,'Attendance recorded',$d);return sendSuccess('Attendance saved',['attendance'=>$log]);
+            MemberActivity::dashboard($r,$m,'Attendance recorded',$d);return sendSuccess('Attendance saved',['attendance'=>$log]);
         });
     }
     public function payment(Request $r, int $id) {
@@ -328,7 +332,7 @@ class ProviderMemberController extends Controller {
                 $d['charge_id']=$charge->id;
                 $receipt=$m->payments()->create($d+['recorded_by'=>$r->user()->id]);
                 app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt,$expected);
-                $this->audit($r,$m,'Offline payment recorded',$d);
+                MemberActivity::dashboard($r,$m,'Offline payment recorded',$d);
             }
             return sendSuccess('Offline payment recorded.');
         });
@@ -338,7 +342,7 @@ class ProviderMemberController extends Controller {
         return DB::transaction(function() use($r,$id,$payment,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);$p=$m->payments()->findOrFail($payment);
             abort_if($p->method==='stripe',422,'Online payments cannot be voided as offline receipts.');
-            if (!$p->voided_at) { app(\App\Services\MembershipOfflineFees::class)->void($m,$p); $p->update(['voided_at'=>now(),'void_reason'=>$d['reason']]);$this->audit($r,$m,'Offline payment voided',['payment_id'=>$payment,'reason'=>$d['reason']]); }
+            if (!$p->voided_at) { app(\App\Services\MembershipOfflineFees::class)->void($m,$p); $p->update(['voided_at'=>now(),'void_reason'=>$d['reason']]);MemberActivity::dashboard($r,$m,'Offline payment voided',['payment_id'=>$payment,'reason'=>$d['reason']]); }
             return sendSuccess('Record voided. This does not refund any money.');
         });
     }

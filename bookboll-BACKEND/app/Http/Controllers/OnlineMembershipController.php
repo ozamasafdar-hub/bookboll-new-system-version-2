@@ -186,7 +186,7 @@ class OnlineMembershipController extends Controller
             app(AutomaticMembershipBilling::class)->cancel($order);
             return sendSuccess('Stripe cancellation updated.');
         }
-        return DB::transaction(function () use ($order, $action, $id, $ledger) {
+        return DB::transaction(function () use ($order, $action, $id, $ledger, $request) {
             $member = ProviderMember::whereKey($id)->lockForUpdate()->firstOrFail();
             if ($member->access_terms) {
                 abort_unless($action === 'cancel' ? $member->access_terms['cancel_mode'] === 'immediate' : ($member->access_terms['pause_mode'] ?? null) === 'allowed', 422,
@@ -216,7 +216,7 @@ class OnlineMembershipController extends Controller
             }
             $member->save();
             DB::table('provider_member_activity')->insert(['member_id'=>$id, 'actor_id'=>$order->customer_id, 'action'=>'Customer membership '.$action,
-                'details'=>json_encode(['status'=>$member->status,'ends_on'=>$member->ends_on]), 'created_at'=>now()]);
+                'details'=>json_encode(['status'=>$member->status,'ends_on'=>$member->ends_on,'attribution'=>['name'=>$request->user()->name,'role'=>'customer','channel'=>'customer_account']]), 'created_at'=>now()]);
             return sendSuccess('Membership updated');
         }, 3);
     }

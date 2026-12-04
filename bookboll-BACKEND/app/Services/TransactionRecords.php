@@ -165,10 +165,18 @@ final class TransactionRecords
 
         $recorders = User::whereIn('id', $receipts->pluck('recorded_by')->filter()->unique())->pluck('name','id');
         return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member, $recorders) {
-            $payment = $orders->get($receipt->request_id)?->payment_id;
+            $order = $orders->get($receipt->request_id);
+            $payment = $order?->payment_id;
             $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
 
-            return $receipt->toArray() + ['recorded_by_name'=>$recorders->get($receipt->recorded_by), 'payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
+            $origin = $order ? [
+                'channel' => $order->channel === 'dashboard' ? ($order->terms['dashboard_origin'] ?? 'dashboard') : $order->channel,
+                'subscription_invoice' => (bool) ($order->contract_id && $order->stripe_invoice_id),
+                'customer_id' => $order->customer_id,
+                'link_creator_id' => $order->channel === 'dashboard' ? $order->actor_id : null,
+            ] : null;
+
+            return $receipt->toArray() + ['collection_origin'=>$origin, 'recorded_by_name'=>$recorders->get($receipt->recorded_by), 'payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
                 'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id, 'currency' => $entry->wallet->currency] : null];
         });
     }

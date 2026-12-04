@@ -1,4 +1,5 @@
 <script setup>
+import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus, Store, RefreshCw } from 'lucide-vue-next'
@@ -39,7 +40,7 @@ async function saved(draft) {
 <template>
   <div v-if="!embedded" class="page ml-page">
     <header class="ml-header"><div><h1>Membership listings</h1><p>Sell memberships online and manage your members and collections.</p></div><button v-if="manage" class="btn btn-primary" @click="openNewProgram()"><Plus :size="16"/> Add membership listing</button></header>
-    <p class="ml-notice">Open a listing to see its online and offline rates. Use the member register to record a collection or share a payment link. <router-link to="/subscriptions">Open member register</router-link></p>
+    <MembershipWorkspaceNav/>
     <div v-if="linkedListing" class="ml-toolbar"><strong>Membership listing #{{linkedListing}}</strong><router-link to="/memberships">All membership listings</router-link></div>
     <div v-else class="ml-toolbar"><input v-model="query" type="search" aria-label="Search membership listings" placeholder="Search listing, venue or business…"/><select v-model="placement" aria-label="Listing placement"><option value="all">All placements</option><option value="marketplace">Live on marketplace</option><option value="website">Live on own website</option><option value="hidden">Not visible</option></select><button class="btn btn-secondary" :disabled="loading" @click="load"><RefreshCw :size="15"/> Refresh</button></div>
     <p v-if="message" class="ml-notice" role="status">{{ message }}</p><p v-if="error && !editor" class="ml-error" role="alert">{{ error }}</p>

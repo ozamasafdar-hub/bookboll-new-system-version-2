@@ -1,4 +1,5 @@
 <script setup>
+import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal } from 'lucide-vue-next'
@@ -6,6 +7,7 @@ import TransactionCustomer from '../components/TransactionCustomer.vue'
 import MemberReceiptLinks from '../components/MemberReceiptLinks.vue'
 import MemberAcceptPayment from '../components/MemberAcceptPayment.vue'
 import QRCode from 'qrcode'
+import {staffActivity,receiptActivity} from '../lib/memberActivity.js'
 import { apiFetch } from '../lib/api.js'
 import { firstError } from '../lib/subscriptions.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -78,31 +80,39 @@ const label = s => ({active:'Active',paused:'Paused',cancelled:'Cancelled',upcom
 const billing = m => m.automatic_contract_id ? 'Automatic card payments' : m.trial_policy === 'expires' ? 'Free trial' : m.billing_interval === 'once' ? 'One-time payment' : 'Pay each period'
 const contractLabel = t => passLabels[t?.access_type] || (t?.package_months ? 'Fixed-term package' : 'Membership')
 const lockedDates = m => !!(m.package_terms || m.access_terms || m.offline_listing_terms || m.automatic_contract_id || m.trial_policy)
-const classSessions = ref([]), sessionChoice = ref('visit'), classLoading = ref(false), classError = ref('')
+const classSessions = ref([]), dropIn = ref(false), classLoading = ref(false), classError = ref('')
+const sessionMax = computed(() => [memberDay.value, member.value?.ends_on].filter(Boolean).sort()[0])
+const weekEnd = computed(() => {
+  const day = attendance.value.attended_on
+  if (!day) return ''
+  const end = new Date(day+'T12:00:00Z')
+  end.setUTCDate(end.getUTCDate()+6)
+  return [end.toISOString().slice(0,10),member.value?.ends_on].filter(Boolean).sort()[0]
+})
+const calendarLink = c => ({path:'/membership-calendar',query:{
+  program:member.value.program_id, date:c?.held_on || attendance.value.attended_on,
+  ...(c ? {class:c.id,member:member.value.id} : {}),
+}})
 let calendarSequence = 0
 async function loadClasses() {
   const sequence = ++calendarSequence
   const day = attendance.value.attended_on, m = member.value
-  classSessions.value=[]; sessionChoice.value='visit'; classError.value=''; classLoading.value=false
-  if (tab.value !== 'attendance' || !m || !manage.value || !day || day < m.starts_on || day > memberDay.value) return
-  classLoading.value = true
+  classSessions.value=[]; dropIn.value=false; classError.value=''; classLoading.value=false
+  if (tab.value !== 'attendance' || !m || !day || day < m.starts_on || (m.ends_on && day > m.ends_on)) return
+  classLoading.value=true
   try {
-    const r=await apiFetch('/admin/membership-calendar',{query:{from:day,to:day,program_id:m.program_id}})
+    const r=await apiFetch('/admin/membership-calendar',{query:{from:day,to:weekEnd.value,program_id:m.program_id}})
     if (!r.success) throw Error(firstError(r))
-    if (sequence !== calendarSequence) return
-    classSessions.value = r.data.sessions.filter(c => !c.cancelled && (!c.plan_id || c.plan_id===m.plan_id))
-    sessionChoice.value = classSessions.value.length ? String(classSessions.value[0].id) : 'visit'
-  } catch(e) {if(sequence===calendarSequence) classError.value=e.message}
-  finally {if(sequence===calendarSequence) classLoading.value=false}
+    if (sequence===calendarSequence) classSessions.value=r.data.sessions.filter(c=>!c.plan_id || String(c.plan_id)===String(m.plan_id))
+  } catch(e) { if(sequence===calendarSequence) classError.value=e.message }
+  finally { if(sequence===calendarSequence) classLoading.value=false }
 }
-watch([tab, () => member.value?.id, () => attendance.value.attended_on],loadClasses)
-const sessionMax = computed(() => [memberDay.value, member.value?.ends_on].filter(Boolean).sort()[0])
-const hasAttendanceWindow = computed(() => member.value?.starts_on <= sessionMax.value)
+watch([tab,()=>member.value?.id,()=>attendance.value.attended_on],loadClasses)
 const timeline = computed(() => {
   if (!detail.value) return []
-  const history = detail.value.activity.map(a => ({id:'a'+a.id,title:a.action,actor:a.actor_name || 'Membership system',time:a.created_at,note:activityNote(a)}))
+  const history = detail.value.activity.map(a => ({id:'a'+a.id,title:a.action,...staffActivity(a),time:a.created_at,note:activityNote(a)}))
   for (const p of detail.value.payments.filter(p => p.method === 'stripe')) {
-    history.push({id:'p'+p.id,title:'Online payment received',actor:'Stripe',time:p.created_at || p.paid_on,note:money(p.amount,member.value.currency)})
+    history.push({id:'p'+p.id,title:'Online payment received',...receiptActivity(p),receipt:p.id,time:p.created_at || p.paid_on,note:money(p.amount,member.value.currency)})
   }
   return history.sort((a,b) => String(b.time).replace('T',' ').localeCompare(String(a.time).replace('T',' ')))
 })
@@ -137,7 +147,7 @@ async function open(id) {
     if (sequence !== detailSequence) return false
     if (!r.success) throw Error(firstError(r))
     detail.value=r.data
-    attendance.value={attended_on:sessionMax.value,session:'Daily attendance',status:'present',note:''}
+    attendance.value={attended_on:[sessionMax.value,member.value.starts_on].sort().at(-1),session:'Drop-in visit',status:'present',note:''}
     resetReceipt(); state.value=null; voiding.value=null
     return true
   } catch(e) { if(sequence===detailSequence) error.value=e.message; return false }
@@ -186,11 +196,10 @@ async function save() {
 async function saveState(){const id=detail.value.member.id;if(await mutate(`/admin/provider-members/${id}/state`,{status:state.value,reason:reason.value},'Membership status updated.')){await open(id);await load()}}
 async function recordAttendance() {
   const m=member.value, a=attendance.value
-  if (classLoading.value || classError.value) return
-  const scheduled = sessionChoice.value !== 'visit'
-  const endpoint = scheduled ? `/admin/membership-classes/${sessionChoice.value}/${a.attended_on}/attendance` : `/admin/provider-members/${m.id}/attendance`
-  const body = scheduled ? {member_id:m.id,status:a.status,note:a.note} : a
-  if(await mutate(endpoint,body,'Attendance saved.')) {await open(m.id); await load()}
+  if (!m.allows_drop_in || !dropIn.value || classLoading.value || classError.value) return
+  if(await mutate('/admin/provider-members/'+m.id+'/attendance',a,'Visit recorded.')) {
+    dropIn.value=false; await open(m.id); await load()
+  }
 }
 async function paymentLink(charge) {
   clearLink()
@@ -271,12 +280,7 @@ function activityNote(a) {
       <button v-if="manage" class="btn btn-primary" @click="edit()">
         <Plus :size="16"/> Add offline member</button>
     </header>
-    <nav class="pm-nav" aria-label="Membership workspace">
-      <router-link aria-current="page" to="/subscriptions">Member register</router-link>
-      <router-link to="/membership-calendar">Class calendar</router-link>
-        <router-link v-if="catalog" to="/memberships">Membership listings <ArrowUpRight :size="14"/>
-      </router-link>
-    </nav>
+    <MembershipWorkspaceNav/>
     <p v-if="message && !detail && !editing" role="status" class="pm-success">{{ message }}</p>
     <p v-if="error && !detail && !editing" role="alert" class="pm-error">{{ error }}</p>
     <section class="pm-register">
@@ -397,12 +401,13 @@ function activityNote(a) {
             <p v-if="error" role="alert" class="pm-error">{{error}}</p>
             <p v-if="message" role="status" class="pm-success">{{message}}</p>
             <template v-if="tab==='profile'">
+              <TransactionCustomer :record="detail.contact" member-profile/>
               <div class="pm-section-title">
                 <h3>Membership details</h3>
-                <button v-if="manage" class="btn btn-secondary btn-sm" @click="edit(member)">Edit member</button>
+                <button v-if="manage" class="btn btn-primary btn-sm" @click="edit(member)">Edit member</button>
               </div>
-              <div class="pm-summary">
-                <span class="pm-status" :class="member.effective_status">{{label(member.effective_status)}}</span>
+              <div class="pm-summary pm-profile-summary">
+                <div class="pm-section-title"><h4>Access period</h4><span class="pm-status" :class="member.effective_status">{{label(member.effective_status)}}</span></div>
                 <dl class="pm-facts">
                   <div>
                     <dt>Starts</dt>
@@ -416,8 +421,11 @@ function activityNote(a) {
                     <dt>Enrolled through</dt>
                     <dd>{{ {dashboard:'Staff dashboard',marketplace:'Bookboll marketplace',provider_site:'Provider website'}[member.enrolment_channel] }}</dd>
                   </div>
+                </dl>
+                <h4 class="pm-billing-title">Billing agreement</h4>
+                <dl class="pm-facts">
                   <div>
-                    <dt>Billing</dt>
+                    <dt>Collection</dt>
                     <dd>{{billing(member)}}</dd>
                   </div>
                   <div>
@@ -440,7 +448,6 @@ function activityNote(a) {
                 <p v-if="member.package_terms">{{member.package_terms.payment_option==='upfront'?'Prepaid access lasts through the end of the term.':member.package_terms.package_cancel==='term_end'?'All monthly instalments are due through the end of the term.':'Monthly instalments may stop after the current paid month.'}}</p>
               </div>
               <section class="pm-section">
-                <TransactionCustomer :record="detail.contact" member-profile/>
                 <p v-if="!detail.contact?.phone && !detail.contact?.email">No contact details recorded.</p>
                 <dl v-if="member.guardian_name || member.emergency_phone" class="pm-facts"><div><dt>Emergency contact</dt><dd>{{member.guardian_name}}</dd><dd v-if="member.emergency_phone"><a :href="'tel:'+member.emergency_phone">{{member.emergency_phone}}</a></dd></div></dl>
                 <div v-if="member.notes">
@@ -525,16 +532,22 @@ function activityNote(a) {
               </form>
             </template>
             <template v-if="tab==='attendance'">
-              <form v-if="manage && hasAttendanceWindow" class="pm-form-block" @submit.prevent="recordAttendance()">
-                <h3>Record attendance</h3>
-                <div class="pm-fields">
-                    <label>Class date<input v-model="attendance.attended_on" required type="date" :min="member.starts_on" :max="sessionMax"/>
-                  </label>
-                    <label>Session<select v-model="sessionChoice" :disabled="classLoading || !!classError">
-                      <option v-for="c in classSessions" :key="c.id" :value="String(c.id)">{{c.name}} · {{c.starts_at.slice(0,5)}}–{{c.ends_at.slice(0,5)}}</option>
-                      <option value="visit">{{classLoading?'Loading sessions…':'Unscheduled visit'}}</option></select></label></div>
-                  <p v-if="classError" role="alert">{{classError}} <button type="button" class="pm-link" @click="loadClasses">Retry sessions</button></p>
-                  <label v-if="sessionChoice==='visit' && !classLoading && !classError">Visit name<input v-model.trim="attendance.session" required maxlength="100"/></label>
+              <section class="pm-schedule">
+                <div class="pm-section-title"><h3>Scheduled classes</h3><router-link class="pm-link" :to="calendarLink()">Class calendar <ArrowUpRight :size="14"/></router-link></div>
+                <label>Week starting<input type="date" v-model="attendance.attended_on" :min="member.starts_on" :max="member.ends_on || undefined"/></label>
+                <p v-if="classLoading" role="status">Loading classes…</p>
+                <p v-else-if="classError" role="alert">{{classError}} <button type="button" class="pm-link" @click="loadClasses">Retry</button></p>
+                <p v-else-if="!attendance.attended_on || attendance.attended_on < member.starts_on || (member.ends_on && attendance.attended_on > member.ends_on)">Choose a date within this membership.</p>
+                <p v-else-if="!classSessions.length">No classes scheduled for this member from {{date(attendance.attended_on)}} to {{date(weekEnd)}}.</p>
+                <router-link v-for="c in classSessions" :key="c.id+'-'+c.held_on" class="pm-session-link" :to="calendarLink(c)">
+                  <CalendarDays :size="18"/><span><strong>{{c.name}}</strong><small>{{date(c.held_on)}} · {{c.starts_at.slice(0,5)}}–{{c.ends_at.slice(0,5)}} {{c.timezone}}</small></span>
+                  <b>{{c.cancelled?'Cancelled':'Open register'}}</b><ChevronRight :size="16"/>
+                </router-link>
+              </section>
+              <button v-if="manage && member.allows_drop_in && !dropIn && attendance.attended_on >= member.starts_on && attendance.attended_on <= sessionMax" class="btn btn-secondary" @click="dropIn=true">Record a drop-in visit</button>
+              <form v-if="manage && dropIn && member.allows_drop_in" class="pm-form-block" @submit.prevent="recordAttendance">
+                <div class="pm-section-title"><h3>Drop-in visit · {{date(attendance.attended_on)}}</h3><button type="button" class="pm-link" @click="dropIn=false">Cancel</button></div>
+                <label>Visit name<input v-model.trim="attendance.session" required maxlength="100"/></label>
                 <fieldset class="pm-choice">
                   <legend>Attendance</legend>
                   <div>
@@ -544,9 +557,8 @@ function activityNote(a) {
                 </fieldset>
                   <label>Note (optional)<input v-model="attendance.note" maxlength="500"/>
                 </label>
-                <button class="btn btn-primary" :disabled="classLoading || !!classError || busy || (attendance.status==='present' && member.status!=='active')">Save attendance</button>
+                <button class="btn btn-primary" :disabled="classLoading || !!classError || busy || (attendance.status==='present' && member.status!=='active')">Save visit</button>
               </form>
-              <p v-else-if="manage">Attendance opens {{date(member.starts_on)}}.</p>
               <section class="pm-section">
                 <h3>Attendance history</h3>
                 <p v-if="!detail.attendance.length">No visits recorded yet.</p>
@@ -568,7 +580,8 @@ function activityNote(a) {
                 <li v-for="a in timeline" :key="a.id">
                   <strong>{{a.title}}</strong>
                   <p v-if="a.note">{{a.note}}</p>
-                  <small>{{a.actor}} · {{new Date(a.time).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}}</small>
+                  <div class="pm-event-source"><strong>{{a.actor}}</strong><span v-if="a.role">{{a.role}}</span><span>{{a.channel}}</span><span v-if="a.processor">Processed by {{a.processor}}</span></div>
+                  <small>{{new Date(a.time).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}}<template v-if="a.receipt"> · Receipt #{{a.receipt}}</template></small>
                 </li>
               </ol>
             </template>
