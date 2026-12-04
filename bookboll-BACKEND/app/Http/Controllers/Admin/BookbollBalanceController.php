@@ -79,7 +79,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r);
         $payment = $service->query()->find($id);
         abort_unless($payment, 404, 'This payment has no settlement record in Bookboll balance. Its original record is still available in Payments.');
-        return sendSuccess('Bookboll earnings detail', ['entry'=>$service->row($payment)]);
+        return sendSuccess('Bookboll earnings detail', ['entry'=>$service->row($payment)+['records'=>app(\App\Services\TransactionRecords::class)->payment($r->user(),$payment)]]);
     }
 
     public function earningLink(Request $r, int $id, BookbollEarnings $service)

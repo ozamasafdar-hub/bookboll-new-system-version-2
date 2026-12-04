@@ -99,11 +99,41 @@ class ProviderMemberController extends Controller {
                 $q->whereNotNull('terms->sale_quote')->orWhere('status','trial');
                 if ($m->automatic_contract_id) $q->orWhere('id',$m->automatic_contract_id);
             })->oldest('id')->value('channel');
-        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel],'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(), 'payments'=>$m->payments()->latest('id')->get()->map(fn($receipt)=>$receipt->toArray()+[
-                'platform_fee'=>$receipt->platform_fee_minor===null ? null : \App\Support\Money::toMajor($receipt->platform_fee_minor,$m->currency),
-            ]),
+        $records = app(\App\Services\TransactionRecords::class);
+        $buyer = \App\Models\MembershipCollection::where('member_id',$id)->where('program_id',$m->program_id)
+            ->whereIn('channel',['marketplace','provider_site'])->whereNotNull('customer_id')
+            ->where('customer_id',$m->created_by)->value('customer_id');
+        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel],
+            'contact'=>$records->member($r->user(),$m,$buyer),
+            'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(),
+            'payments'=>$records->receipts($r->user(),$m),
             'activity'=>DB::table('provider_member_activity as a')->leftJoin('users as u','u.id','=','a.actor_id')->where('a.member_id',$id)->orderByDesc('a.id')->select('a.*','u.name as actor_name')->get()]);
     }
+    public function offlineReceipts(Request $r)
+    {
+        $d = $r->validate(['search'=>'nullable|string|max:150','page'=>'nullable|integer|min:1']);
+        $rows = DB::table('provider_member_payments as p')->join('provider_members as m','m.id','=','p.member_id')
+            ->join('class_programs as program','program.id','=','m.program_id')
+            ->whereIn('m.program_id',$this->programs($r)->select('id'))->where('p.method','!=','stripe');
+        if ($search = trim($d['search'] ?? '')) {
+            $rows->where(function($query) use ($search) {
+                $query->where('m.name','like','%'.$search.'%');
+                if (ctype_digit(ltrim($search,'#'))) $query->orWhere('p.id',(int)ltrim($search,'#'));
+            });
+        }
+        return sendSuccess('Offline membership receipts',$rows->select('p.id','p.member_id','p.method','p.amount','p.paid_on','p.voided_at',
+            'm.currency','m.name as member_name','program.name as program_name')->orderByDesc('p.paid_on')->orderByDesc('p.id')->paginate(25)->toArray());
+    }
+
+    public function receipt(Request $r, int $id, int $payment)
+    {
+        $member = $this->member($r,$id);
+        $receipt = $member->payments()->findOrFail($payment);
+        $period = $member->charges()->find($receipt->charge_id);
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.member-receipt',compact('member','receipt','period'))
+            ->download('membership-receipt-'.$receipt->id.'.pdf')->header('Cache-Control','private, no-store');
+    }
+
     private function validated(Request $r): array {
         $listing = !$r->route('id') && $r->input('terms_source') === 'listing';
         $d=$r->validate(['program_id'=>'required|integer','name'=>'required|string|max:150','phone'=>'nullable|string|max:40','email'=>'nullable|email|max:190','guardian_name'=>'nullable|string|max:150','emergency_phone'=>'nullable|string|max:40','starts_on'=>'required|date_format:Y-m-d','ends_on'=>'nullable|date_format:Y-m-d|after_or_equal:starts_on','notes'=>'nullable|string|max:3000','agreed_fee'=>[$listing ? 'exclude' : 'required','numeric','min:0','max:1000000'],'currency'=>[$listing ? 'exclude' : 'required','regex:/^[A-Z]{3}$/']]);

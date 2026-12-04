@@ -637,6 +637,13 @@ const emailSender = computed(() => {
 // Marketing to your own list REQUIRES your own verified sender (a business can't email its
 // customers from Bookboll's shared address). Bookboll-side admins send as Bookboll — exempt.
 const router = useRouter()
+watch(()=>[route.query.customer,route.query.view],([id,view])=>{
+  if(view==='history' && /^\d+$/.test(String(id||'')))viewHistoryId.value=String(id)
+},{immediate:true})
+function closeHistory(){
+  viewHistoryId.value=null
+  if(route.query.view==='history'){const q={...route.query};delete q.customer;delete q.view;router.replace({query:q})}
+}
 const { smtp: senderSmtp, configured: senderReady, load: loadSender } = useProviderSmtp()
 const mustConnectSender = computed(() => emailSender.value.isProvider && !senderReady.value)
 
@@ -1921,7 +1928,7 @@ function avatarColor(id) {
     </div>
 
     <!-- ── Modals ────────────────────────────────────────────────────────────── -->
-    <CustomerHistoryModal :customerId="viewHistoryId" @close="viewHistoryId=null" @viewBooking="viewHistoryId=null; viewBookingId=$event" />
+    <CustomerHistoryModal :customerId="viewHistoryId" @close="closeHistory" @viewBooking="closeHistory(); viewBookingId=$event" />
     <BookingDetailModal   :bookingId="viewBookingId"  @close="viewBookingId=null" @viewBooking="viewBookingId=$event" />
 
     <!-- Block dialog -->

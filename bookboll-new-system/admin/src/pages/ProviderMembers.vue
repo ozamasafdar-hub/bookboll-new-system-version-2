@@ -1,7 +1,10 @@
 <script setup>
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal } from 'lucide-vue-next'
+import TransactionCustomer from '../components/TransactionCustomer.vue'
+import MemberReceiptLinks from '../components/MemberReceiptLinks.vue'
+import MemberAcceptPayment from '../components/MemberAcceptPayment.vue'
 import QRCode from 'qrcode'
 import { apiFetch } from '../lib/api.js'
 import { firstError } from '../lib/subscriptions.js'
@@ -16,13 +19,13 @@ const { can } = useCurrentUser()
 const manage = computed(() => can(CAP.MANAGE_SUBSCRIPTIONS))
 const collect = computed(() => manage.value && can(CAP.ACCEPT_PAYMENTS))
 const catalog = computed(() => can(CAP.MANAGE_LISTINGS) || can(CAP.MANAGE_PLATFORM_CATALOG))
-const route = useRoute()
+const route = useRoute(), router = useRouter()
 const rows = ref([]), programmes = ref([]), total = ref(0), page = ref(1), last = ref(1)
 const loading = ref(false), busy = ref(false), error = ref(''), message = ref('')
 const search = ref(''), programme = ref(route.query.program || ''), status = ref(''), paymentStatus = ref('')
 const detail = ref(null), tab = ref('profile'), editing = ref(false), form = ref({}), initial = ref(''), discard = ref(false)
 const state = ref(null), reason = ref(''), attendance = ref({}), receipt = ref({}), voiding = ref(null)
-const onlineLink = ref(''), qr = ref(''), linkCharge = ref(null), recording = ref(false), offlineForm = ref(null), linkPanel = ref(null)
+const onlineLink = ref(''), qr = ref(''), linkCharge = ref(null), collectingId = ref(null)
 const filtersOpen = ref(false)
 const filterCount = computed(() => [programme.value, status.value, paymentStatus.value].filter(Boolean).length)
 const paymentStep = ref('later')
@@ -55,8 +58,15 @@ const allowedChanges = computed(() => {
     cancel: open,
   }
 })
-const offlinePeriods = computed(() => member.value?.charges.filter(c => c.balance > 0 && !c.online_link_open) || [])
-const selectedCharge = computed(() => offlinePeriods.value.find(c => c.id === receipt.value.charge_id))
+const selectedCharge = computed(() => member.value?.charges.find(c => c.id === collectingId.value && c.balance>0))
+const receiptsByCharge = computed(()=>{
+  const groups=new Map()
+  for(const p of detail.value?.payments||[]){
+    if(!groups.has(p.charge_id))groups.set(p.charge_id,[])
+    groups.get(p.charge_id).push(p)
+  }
+  return groups
+})
 const showCollections = computed(() => collect.value && !member.value?.automatic_contract_id && !showingOptInTrial.value)
 const tabs = [{id:'profile', label:'Membership', icon:UserRound}, {id:'payments',label:'Payments',icon:Wallet},
   {id:'attendance',label:'Attendance',icon:ClipboardCheck}, {id:'activity',label:'Activity',icon:History}]
@@ -102,17 +112,26 @@ async function load(reset=false) {
   try {const r=await apiFetch('/admin/provider-members',{query:{search:search.value,program_id:programme.value||undefined,status:status.value||undefined,payment_status:paymentStatus.value||undefined,page:page.value}});if(!r.success)throw Error(firstError(r)); if(sequence!==loadSequence)return; rows.value=r.data.members; programmes.value=r.data.programs; total.value=r.data.total;last.value=r.data.last_page}
   catch(e){if(sequence===loadSequence)error.value=e.message}finally{if(sequence===loadSequence)loading.value=false}
 }
-onMounted(async()=>{await load();if(route.query.member){tab.value='payments';await open(route.query.member)}})
+onMounted(load)
+watch(()=>[route.query.member,route.query.tab,route.query.receipt],async ([id,section,receiptId])=>{
+  if(!/^\d+$/.test(String(id||'')))return
+  tab.value=tabs.some(t=>t.id===section)?section:'payments'
+  if(await open(id) && receiptId){
+    await nextTick()
+    document.getElementById('member-receipt-'+receiptId)?.focus()
+  }
+},{immediate:true})
+function dismissMember(){if(busy.value)return;closeMember();if(route.query.member){const q={...route.query};delete q.member;delete q.tab;delete q.receipt;router.replace({query:q})}}
 watch(()=>route.query.program,v=>{programme.value=v||'';load(true)})
 
 function clearLink() { onlineLink.value=''; qr.value=''; linkCharge.value=null }
 function resetReceipt() {
-  receipt.value={request_id:crypto.randomUUID(),charge_id:'',amount:'',method:'cash',paid_on:today(),reference:'',note:''}
+  receipt.value={request_id:crypto.randomUUID(),charge_id:'',amount:'',method:'',paid_on:memberDay.value||today(),reference:'',note:''}
 }
 function closeMember() { if (!busy.value) { ++detailSequence; detail.value=null; message.value=''; clearLink() } }
 async function open(id) {
   const sequence=++detailSequence
-  clearLink(); recording.value=false; error.value=''
+  clearLink(); collectingId.value=null; error.value=''
   try {
     const r=await apiFetch(`/admin/provider-members/${id}`)
     if (sequence !== detailSequence) return false
@@ -135,11 +154,11 @@ function edit(m) {
   paymentStep.value='later'; initial.value=JSON.stringify(form.value); discard.value=false; editing.value=true; error.value='';message.value=''
 }
 function closeEditor(){if(busy.value)return;if(initial.value!==JSON.stringify(form.value))discard.value=true;else editing.value=false}
-async function beginOffline(c) {
-  clearLink(); resetReceipt(); receipt.value.charge_id=c.id;receipt.value.amount=c.balance
-  recording.value=true
-  await nextTick();offlineForm.value?.scrollIntoView({block:'nearest'});offlineForm.value?.querySelector('input')?.focus({preventScroll:true})
+function beginCollection(c){
+  clearLink();resetReceipt();error.value='';message.value=''
+  receipt.value.charge_id=c.id;receipt.value.amount=c.balance;collectingId.value=c.id
 }
+function closeCollection(){if(!busy.value){collectingId.value=null;error.value="";clearLink()}}
 async function mutate(url,body,success,method='POST') {
   if(busy.value)return false;busy.value=true;error.value=''
   try{const r=await apiFetch(url,{method,body});if(!r.success)throw Error(firstError(r));message.value=success;return r}catch(e){error.value=e.message;return false}finally{busy.value=false}
@@ -161,8 +180,8 @@ async function save() {
   if(!opened || id || tab.value!=='payments') return
   const due=member.value.charges.find(c=>c.balance>0)
   if (!due) return
-  if (paymentStep.value==='offline' && !due.online_link_open) await beginOffline(due)
-  else if(paymentStep.value==='online') await paymentLink(due)
+  beginCollection(due)
+  if(paymentStep.value==='online') await paymentLink(due)
 }
 async function saveState(){const id=detail.value.member.id;if(await mutate(`/admin/provider-members/${id}/state`,{status:state.value,reason:reason.value},'Membership status updated.')){await open(id);await load()}}
 async function recordAttendance() {
@@ -180,22 +199,55 @@ async function paymentLink(charge) {
   if(!r || detail.value?.member.id!==member)return
   charge.online_link_open=true
   charge.online_link_fee_rate=r.data.fee_rate ?? charge.online_link_fee_rate
-  recording.value=false
   onlineLink.value=r.data.url; linkCharge.value=charge.id
   try {
     const image=await QRCode.toDataURL(r.data.qr_url || r.data.url,{scale:6,margin:4})
     if(detail.value?.member.id!==member)return
     if(linkCharge.value !== charge.id) return
     qr.value=image
-    await nextTick();linkPanel.value?.scrollIntoView({block:'nearest'})
+
   } catch {error.value='Could not create the QR code. Try again.'}
 }
+watch([() => member.value?.id, collectingId, () => selectedCharge.value?.online_link_open], ([id, chargeId, activeLink], _, onCleanup) => {
+  if (!id || !chargeId || !activeLink) return
+  let active = true, fetching = false
+  const timer = setInterval(async () => {
+    if (fetching || busy.value || document.hidden) return
+    fetching = true
+    try {
+      const result = await apiFetch('/admin/provider-members/'+id)
+      if (!active || busy.value || !result.success) return
+      const period = result.data.member.charges.find(c => c.id === chargeId)
+      if (period && !period.online_link_open) {
+        detail.value = result.data
+        closeCollection()
+        message.value = period.balance > 0 ? 'Payment link closed. Review the remaining balance.' : 'Payment received. Your receipt is ready.'
+        await load()
+      }
+    } finally { fetching = false }
+  }, 6000)
+  onCleanup(() => { active = false; clearInterval(timer) })
+})
 async function closeLink(charge) {
   const member=detail.value.member.id
-  if(await mutate(`/admin/provider-members/${member}/close-link`,{charge_id:charge.id},'Payment link closed.'))await open(member)
+  if(await mutate(`/admin/provider-members/${member}/close-link`,{charge_id:charge.id},'Payment link closed.')){
+    if(await open(member)){const due=detail.value.member.charges.find(c=>c.id===charge.id && c.balance>0);if(due)beginCollection(due)}
+  }
 }
 async function copyLink(){try{await navigator.clipboard.writeText(onlineLink.value);message.value='Link copied.'}catch{message.value='Select the payment link to copy it.'}}
-async function recordPayment(){const id=detail.value.member.id;if(await mutate(`/admin/provider-members/${id}/payments`,{...receipt.value, expected_offline_fee_rate:detail.value.member.fee_rates?.offline},'Offline payment recorded.')){await open(id);await load()}}
+async function recordPayment() {
+  const id = member.value.id, key = receipt.value.request_id
+  const result = await mutate('/admin/provider-members/'+id+'/payments',
+    {...receipt.value, expected_offline_fee_rate:member.value.fee_rates?.offline}, 'Payment received.')
+  if (!result || !await open(id)) return
+  await load()
+  const saved = detail.value?.payments.find(p => p.request_id === key)
+  if (saved) {
+    message.value = 'Payment received. Receipt #'+saved.id+' is ready.'
+    await nextTick()
+    document.getElementById('member-receipt-'+saved.id)?.focus()
+  }
+}
 async function voidPayment(){const id=detail.value.member.id;if(await mutate(`/admin/provider-members/${id}/payments/${voiding.value}/void`,{reason:reason.value},'Record voided. No refund was sent.')){await open(id);await load()}}
 
 function activityNote(a) {
@@ -326,14 +378,14 @@ function activityNote(a) {
     </section>
     <Teleport to="body">
 
-      <div v-if="detail && !editing" class="pm-overlay" @click.self="closeMember">
-        <section class="pm-drawer" role="dialog" aria-modal="true" aria-labelledby="member-title" v-dialog="closeMember">
+      <div v-if="detail && !editing" class="pm-overlay" @click.self="dismissMember">
+        <section class="pm-drawer" role="dialog" aria-modal="true" aria-labelledby="member-title" v-dialog="dismissMember">
           <header>
             <div>
               <h2 id="member-title">{{member.name}}</h2>
               <p>{{member.program_name}} · {{member.venue_name}}</p>
             </div>
-            <button class="btn btn-secondary btn-icon" aria-label="Close member" :disabled="busy" @click="closeMember">
+            <button class="btn btn-secondary btn-icon" aria-label="Close member" :disabled="busy" @click="dismissMember">
               <X :size="18"/>
             </button>
           </header>
@@ -388,26 +440,9 @@ function activityNote(a) {
                 <p v-if="member.package_terms">{{member.package_terms.payment_option==='upfront'?'Prepaid access lasts through the end of the term.':member.package_terms.package_cancel==='term_end'?'All monthly instalments are due through the end of the term.':'Monthly instalments may stop after the current paid month.'}}</p>
               </div>
               <section class="pm-section">
-                <h3>Contact details</h3>
-                <dl v-if="member.phone || member.email || member.guardian_name || member.emergency_phone" class="pm-facts">
-                  <div v-if="member.phone">
-                    <dt>Phone</dt>
-                    <dd>{{member.phone}}</dd>
-                  </div>
-                  <div v-if="member.email">
-                    <dt>Email</dt>
-                    <dd>{{member.email}}</dd>
-                  </div>
-                  <div v-if="member.guardian_name">
-                    <dt>Emergency contact</dt>
-                    <dd>{{member.guardian_name}}</dd>
-                  </div>
-                  <div v-if="member.emergency_phone">
-                    <dt>Emergency phone</dt>
-                    <dd>{{member.emergency_phone}}</dd>
-                  </div>
-                </dl>
-                <p v-else>No contact details recorded.</p>
+                <TransactionCustomer :record="detail.contact" member-profile/>
+                <p v-if="!detail.contact?.phone && !detail.contact?.email">No contact details recorded.</p>
+                <dl v-if="member.guardian_name || member.emergency_phone" class="pm-facts"><div><dt>Emergency contact</dt><dd>{{member.guardian_name}}</dd><dd v-if="member.emergency_phone"><a :href="'tel:'+member.emergency_phone">{{member.emergency_phone}}</a></dd></div></dl>
                 <div v-if="member.notes">
                   <h4>Private staff notes</h4>
                   <p class="pm-pre">{{member.notes}}</p>
@@ -458,69 +493,24 @@ function activityNote(a) {
                     <span class="pm-status" :class="c.status">{{label(c.status)}}</span>
                   </div>
                   <p v-if="c.received>0 && c.balance>0">{{money(c.received,c.currency)}} received · {{money(c.balance,c.currency)}} remaining</p>
-                  <div v-if="showCollections && c.balance>0" class="pm-pay-actions">
-                    <div>
-                      <button class="btn btn-secondary btn-sm" :disabled="busy" @click="paymentLink(c)">
-                        <CreditCard :size="15"/>{{c.online_link_open?'View payment link':'Get QR & payment link'}}</button>
-                      <small>{{c.online_link_fee_rate ?? member.fee_rates?.website}}% platform fee + gateway fee</small>
-                    </div>
-                    <div v-if="!c.online_link_open">
-                      <button class="btn btn-secondary btn-sm" :disabled="busy" @click="beginOffline(c)">
-                        <ReceiptText :size="15"/>Record offline payment</button>
-                      <small>{{member.fee_rates?.offline}}% system fee</small>
-                    </div>
-                    <button v-else class="pm-link" :disabled="busy" @click="closeLink(c)">Close link</button>
-                  </div>
+                  <MemberReceiptLinks v-for="p in receiptsByCharge.get(c.id)" :key="p.id" :receipt="p" :member="member"/>
+                  <button v-if="showCollections && c.balance>0" class="btn btn-primary btn-sm" :disabled="busy" @click="beginCollection(c)"><CreditCard :size="15"/>Accept payment</button>
                 </article>
               </section>
-              <section v-if="onlineLink" ref="linkPanel" class="pm-form-block" aria-live="polite">
-                <h3>Scan to pay</h3>
-                <img v-if="qr" :src="qr" width="240" height="240" alt="QR code for this membership payment"/>
-                  <label>Stripe payment link<input :value="onlineLink" readonly @focus="$event.target.select()"/>
-                </label>
-                <button class="btn btn-secondary" @click="copyLink">Copy link</button>
-                <button class="btn btn-secondary" :disabled="busy" @click="closeLink({id:linkCharge})">Close online link</button>
-              </section>
-              <form v-if="showCollections && recording && selectedCharge" ref="offlineForm" class="pm-form-block" @submit.prevent="recordPayment">
-                <div class="pm-section-title">
-                  <h3>Record a payment received</h3>
-                  <button type="button" class="btn btn-secondary btn-sm" @click="recording=false">Cancel</button>
-                </div>
-                <p>
-                  <template v-if="detail.member.fee_rates?.offline != null">{{ detail.member.fee_rates.offline }}% system fee on the amount collected, deducted from your online wallet.</template>
-                  <template v-else>Your listing’s offline system fee applies to the amount collected.</template>
-                </p>
-                <div class="pm-fields">
-                    <p class="pm-wide">For the period starting <strong>{{ date(selectedCharge.period_start) }}</strong> · {{money(selectedCharge.balance,member.currency)}} outstanding</p>
-                    <label>Amount ({{ detail.member.currency }}) *<input v-model="receipt.amount" type="number" min="0.01" :max="selectedCharge.balance" step="0.01" required/>
-                  </label>
-                    <label>Received on *<input v-model="receipt.paid_on" type="date" :max="today()" required/>
-                  </label>
-                    <label>Method<select v-model="receipt.method">
-                      <option value="cash">Cash</option>
-                      <option value="bank_transfer">Bank transfer to business</option>
-                      <option value="card_terminal">Business card terminal</option>
-                      <option value="other">Other offline method</option>
-                    </select>
-                  </label>
-                    <label>Reference<input v-model="receipt.reference" maxlength="150"/>
-                  </label>
-                    <label class="pm-wide">Note<input v-model="receipt.note" maxlength="500"/>
-                  </label>
-                </div>
-                <button class="btn btn-primary" :disabled="busy">Record {{ money(receipt.amount,member.currency) }}</button>
-              </form>
+              <MemberAcceptPayment v-if="showCollections && selectedCharge" :member="member" :charge="selectedCharge" :max-date="memberDay" :receipt="receipt" :busy="busy" :url="onlineLink" :qr="qr" :error="error" @close="closeCollection" @record="recordPayment" @online="paymentLink(selectedCharge)" @disable-link="closeLink(selectedCharge)" @copy="copyLink"/>
               <section class="pm-section">
                 <h3>Receipts</h3>
                 <p v-if="!detail.payments.length">Receipts appear here when a payment is recorded.</p>
-                <article class="pm-entry" v-for="p in detail.payments" :key="p.id">
+                <article class="pm-entry" v-for="p in detail.payments" :key="p.id" :id="'member-receipt-'+p.id" tabindex="-1">
                   <ReceiptText :size="18"/>
                   <div>
                     <strong>{{money(p.amount,member.currency)}} · {{paymentMethods[p.method] || p.method}}</strong>
                       <small>{{date(p.paid_on)}}<template v-if="p.reference"> · {{p.reference}}</template>
                     </small>
                     <small v-if="p.platform_fee_minor!=null">{{p.method==='stripe'?'Bookboll fee':'System fee'}}{{p.platform_fee_rate!=null?' ('+Number(p.platform_fee_rate)+'%)':''}} · {{money(p.platform_fee,member.currency)}}</small>
+                    <small>Receipt #{{p.id}}</small>
                     <small v-if="p.voided_at">Voided · {{p.void_reason}}</small>
+                    <MemberReceiptLinks :receipt="p" :member="member" documents/>
                   </div>
                   <button v-if="collect&&!p.voided_at&&p.method!=='stripe'" class="pm-link" @click="voiding=p.id;reason=''">Void record</button>
                 </article>

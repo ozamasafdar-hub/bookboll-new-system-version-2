@@ -115,6 +115,25 @@ it('keeps offline receipts idempotent separate from platform money and voidable 
     $this->postJson($url.'/payments/'.$payment->id.'/void',['reason'=>'Duplicate paper receipt'])->assertOk();
     $this->getJson($url)->assertOk()->assertJsonPath('data.member.balance',250);
 });
+it('opens the exact offline receipt and downloads a scoped PDF after a retried partial collection',function(){
+    $member=manualMember($this);
+    $other=manualMember($this,['name'=>'Second member']);
+    $path='/api/admin/provider-members/'.$member->id;
+    $body=['request_id'=>(string)Str::uuid(),'amount'=>80,'paid_on'=>now()->toDateString(),'method'=>'cash'];
+    $this->postJson($path.'/payments',$body)->assertOk();
+    $this->postJson($path.'/payments',$body)->assertOk();
+    $receipt=ProviderMemberPayment::sole();
+    $this->getJson($path)->assertOk()->assertJsonCount(1,'data.payments')->assertJsonPath('data.payments.0.id',$receipt->id)
+        ->assertJsonPath('data.payments.0.payment_id',null)->assertJsonPath('data.member.balance',170);
+    $this->getJson('/api/admin/offline-membership-receipts?search=%23'.$receipt->id)->assertOk()
+        ->assertJsonPath('data.data.0.member_id',$member->id);
+    $pdf=$this->get($path.'/payments/'.$receipt->id.'/receipt')->assertOk()->assertHeader('content-type','application/pdf');
+    expect($pdf->getContent())->toStartWith('%PDF-');
+    $this->get('/api/admin/provider-members/'.$other->id.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
+    $stranger=User::factory()->create(['status'=>'active']);$stranger->assignRole('provider_admin');
+    $this->actingAs($stranger)->getJson($path.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
+    $this->getJson('/api/admin/offline-membership-receipts')->assertOk()->assertJsonCount(0,'data.data');
+});
 it('rejects date inversions currency changes after receipts and programme moves',function(){
     $m=manualMember($this);$url='/api/admin/provider-members/'.$m->id;
     $this->putJson($url,array_merge($this->data,['ends_on'=>now()->subMonth()->toDateString()]))->assertUnprocessable();

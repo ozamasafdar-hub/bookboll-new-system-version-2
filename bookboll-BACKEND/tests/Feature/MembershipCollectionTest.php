@@ -101,6 +101,27 @@ it('settles each storefront payment once with a ten percent fee and the actual S
         ->and($report->get('provider_online')['processing_cost']['amount_minor'])->toBe(507);
 })->with(['marketplace', 'provider_site'])->with(['weekly', 'monthly', 'yearly', 'session', 'term', 'package', 'day']);
 
+it('links the wallet, payment, customer and member to the same storefront receipt', function ($channel) {
+    membershipOpen($this);
+    $input=['request_id'=>(string) Str::uuid()];
+    if ($channel==='provider_site') $input['brand_owner']=(string)$this->owner->id;
+    $this->actingAs($this->buyer)->postJson($this->publicPath,$input)->assertOk();
+    $order=MembershipCollection::sole();
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    expect(app(MembershipCollections::class)->refresh($order))->toBe('paid');
+    $order->refresh();
+    $entry=BusinessWalletEntry::where('type','online_payment')->sole();
+    $wallet='/api/admin/business-wallets/'.$entry->wallet_id;
+    $this->actingAs($this->owner)->withHeader('from','admin-web')->getJson('/api/admin/provider-members/'.$order->member_id)
+        ->assertOk()->assertJsonPath('data.contact.customer_id',$this->buyer->id)
+        ->assertJsonPath('data.payments.0.payment_id',$order->payment_id)->assertJsonPath('data.payments.0.wallet_record.id',$entry->id);
+    $this->getJson($wallet.'/entries/'.$entry->id.'/records')->assertOk()->assertJsonPath('data.member_id',$order->member_id)
+        ->assertJsonPath('data.program_id',$this->program->id)->assertJsonPath('data.customer_id',$this->buyer->id);
+    $this->getJson('/api/admin/business-wallets/for-payment/'.$order->payment_id)->assertOk()->assertJsonPath('data.wallet.entry',$entry->id);
+    $this->getJson($wallet.'/entries?statement=1&entry_id='.$entry->id)->assertOk()->assertJsonPath('data.entries.data.0.id',$entry->id);
+    $this->getJson('/api/admin/payments/'.$order->payment_id.'/details')->assertOk()->assertJsonPath('data.records.member_id',$order->member_id);
+})->with(['marketplace','provider_site']);
+
 it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {
     $this->program->update(['listing_details'=>['promotion'=>'trial','trial_days'=>7,'pause_mode'=>'disabled']]);
     $trial = '/api/marketplace/programs/'.$this->program->uuid.'/trial';

@@ -318,6 +318,13 @@ class AccessScope
             // Matched on email: the only link class_subscriptions carries.
             if ($programIds) {
                 $q->orWhereExists(function ($sub) use ($programIds) {
+                    $sub->selectRaw('1')->from('membership_collections as mc')
+                        ->join('provider_members as m','m.id','=','mc.member_id')
+                        ->whereColumn('mc.customer_id','users.id')->whereColumn('m.created_by','mc.customer_id')
+                        ->whereColumn('m.program_id','mc.program_id')->whereIn('mc.program_id',$programIds)
+                        ->whereIn('mc.channel',['marketplace','provider_site']);
+                });
+                $q->orWhereExists(function ($sub) use ($programIds) {
                     $sub->selectRaw('1')->from('class_subscriptions')
                         ->whereIn('class_subscriptions.program_id', $programIds)
                         ->whereNotNull('class_subscriptions.customer_email')

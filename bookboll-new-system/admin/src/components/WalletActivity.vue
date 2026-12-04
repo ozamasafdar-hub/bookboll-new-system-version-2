@@ -4,6 +4,9 @@ import { computed, ref, watch, onUnmounted } from 'vue'
 import { Search, SlidersHorizontal, X, ArrowUpRight, ChevronRight, Copy, Check, CalendarDays, ReceiptText } from 'lucide-vue-next'
 import BookingDetailModal from './BookingDetailModal.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
+import { useRoute, useRouter } from 'vue-router'
+import { apiFetch } from '../lib/api.js'
+import TransactionCustomer from './TransactionCustomer.vue'
 import RecordLinks from './RecordLinks.vue'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -13,6 +16,29 @@ const props = defineProps({ wallet: Object, detail: Object, filters: Object, loa
 const emit = defineEmits(['update:filters','updated','payouts'])
 const { can } = useCurrentUser()
 const selected=ref(null),bookingId=ref(null),moreFilters=ref(false),copied=ref(false)
+const route=useRoute(),router=useRouter()
+const customerRecord=ref(null), recordError=ref('')
+watch(()=>[props.wallet.id,selected.value?.id],async ([wallet,id],old,onCleanup)=>{
+  let active=true
+  onCleanup(()=>{active=false})
+  customerRecord.value=null;recordError.value=''
+  if(!id || !(selected.value.payment_id || selected.value.booking_id || selected.value.metadata?.member_payment_id))return
+  const r=await apiFetch('/admin/business-wallets/'+wallet+'/entries/'+id+'/records')
+  if(active){if(r.success)customerRecord.value=r.data;else recordError.value=r.message}
+})
+watch(()=>[props.wallet.id,route.query.wallet,route.query.entry],async ([wallet,requested,entry],old,onCleanup)=>{
+  let active=true
+  onCleanup(()=>{active=false})
+  if(String(wallet)!==String(requested) || !/^\d+$/.test(String(entry||'')))return
+  const r=await apiFetch('/admin/business-wallets/'+wallet+'/entries',{query:{statement:1,entry_id:entry}})
+  if(!active)return
+  if(r.success && r.data.entries.data.length===1)open(r.data.entries.data[0])
+  else recordError.value='This wallet entry is unavailable.'
+},{immediate:true})
+function closeEntry(){
+  selected.value=null
+  if(route.query.entry){const query={...route.query};delete query.entry;router.replace({query})}
+}
 const search=ref(props.filters.search||'')
 let searchTimer
 onUnmounted(()=>clearTimeout(searchTimer))
@@ -65,6 +91,7 @@ function period(value){
 <template>
 <section class="wa" aria-label="Wallet transactions">
   <div class="wa-periods"><span>Transaction dates</span><button @click="period('all')">All time</button><button @click="period('month')">This month</button><button @click="period('last30')">Last 30 days</button></div>
+ <p v-if="recordError && !selected" role="alert">{{ recordError }}</p>
  <div class="wa-toolbar">
   <label class="wa-search"><Search :size="17"/><input v-model="search" @input="searchChanged" aria-label="Search wallet transactions" placeholder="Search booking or payment reference" maxlength="100"/><button v-if="search" class="wa-icon" aria-label="Clear search" @click="clearSearch"><X :size="15"/></button></label>
   <button class="btn" :aria-expanded="moreFilters" @click="moreFilters=!moreFilters"><SlidersHorizontal :size="16"/> Filters <span v-if="filterCount" class="wa-count">{{filterCount}}</span></button>
@@ -94,17 +121,20 @@ function period(value){
  </table><div v-if="!entries.length" class="wa-empty"><Search :size="26"/><h3>{{loading?'Loading transactions…':filtered?'No matching transactions':'No wallet transactions yet'}}</h3><p>{{filtered?'Try another reference or clear your filters.':'Your booking and membership earnings, fees and bank payouts will appear here.'}}</p><button v-if="filtered" class="btn" @click="clearFilters">Clear filters</button></div></div>
  <footer class="wa-pagination"><span>{{pagination.total?pagination.from+'–'+pagination.to+' of '+pagination.total:'0 transactions'}}</span><div><button class="btn btn-sm" :disabled="loading||filters.page<=1" @click="emit('update:filters',{...filters,page:filters.page-1})">Previous</button><span>{{pagination.current_page||1}} / {{pagination.last_page||1}}</span><button class="btn btn-sm" :disabled="loading||filters.page>=(pagination.last_page||1)" @click="emit('update:filters',{...filters,page:filters.page+1})">Next</button></div></footer>
 </section>
-<Teleport to="body"><div v-if="selected&&!bookingId" class="wa-backdrop" @click.self="selected=null"><section v-dialog-focus="()=>selected=null" class="wa-drawer" aria-label="Wallet transaction details">
- <header><div><span class="wa-muted">{{date(selected.created_at)}} · {{time(selected.created_at)}}</span><h2>{{title(selected)}}</h2></div><button class="wa-icon" aria-label="Close transaction details" @click="selected=null"><X :size="21"/></button></header>
+<Teleport to="body"><div v-if="selected&&!bookingId" class="wa-backdrop" @click.self="closeEntry"><section v-dialog-focus="closeEntry" class="wa-drawer" aria-label="Wallet transaction details">
+ <header><div><span class="wa-muted">{{date(selected.created_at)}} · {{time(selected.created_at)}}</span><h2>{{title(selected)}}</h2></div><button class="wa-icon" aria-label="Close transaction details" @click="closeEntry"><X :size="21"/></button></header>
  <div class="wa-drawer-body">
   <div class="wa-transaction-amount"><strong :class="{'wa-credit':selected.amount_minor>0}">{{signed(selected.amount_minor)}}</strong><span>{{selected.amount_minor>=0?'Added to':'Deducted from'}} the online wallet</span><span class="wa-state" :class="{held:held(selected)}">{{selected.statement_status}}<template v-if="held(selected)"> · Hold clears {{date(selected.available_at)}}</template></span></div>
+  <TransactionCustomer :record="customerRecord" @navigate="selected=null"/>
+  <p v-if="recordError" role="alert">{{recordError}}</p>
+  <RecordLinks v-if="!selected.booking && selected.payment_id" :payment-id="selected.payment_id" current="wallet" @navigate="selected=null"/>
   <RefundAttribution :refund="selected.refund" show-receipt/>
   <section v-if="selected.kind==='payment'" class="wa-breakdown"><h3>How this amount was calculated</h3><div><span>Payment received</span><strong>{{money(selected.gross_minor)}}</strong></div><div><span>Bookboll fee</span><strong>{{signed(selected.platform_minor)}}</strong></div><div><span>Stripe processing fee</span><strong>{{(selected.payment?.processing_cost?.status==='confirmed' || isMembership(selected) && selected.metadata?.balance_transaction_id)?signed(selected.processing_minor):selected.payment?.financial_context?.processing_fee_policy?'Awaiting confirmation':'Original terms apply'}}</strong></div><div class="wa-net"><span>Added to wallet</span><strong>{{signed(selected.amount_minor)}}</strong></div><p v-if="selected.statement_status==='Refunded'||selected.statement_status==='Refund pending'">This payment has a separate refund transaction below. The original credit stays in your history.</p></section>
   <section v-else-if="selected.kind==='refund'" class="wa-breakdown"><h3>Refund breakdown</h3><div><span>{{isMembership(selected)?'Refund deducted from wallet':'Online payment refunded'}}</span><strong>{{signed(selected.refunded_minor)}}</strong></div><div v-if="selected.returned_fee_minor"><span>Original Bookboll fee returned</span><strong>{{signed(selected.returned_fee_minor)}}</strong></div><div v-if="selected.retained_fee_minor"><span>Provider cancellation fee</span><strong>{{signed(selected.retained_fee_minor)}}</strong></div><div class="wa-net"><span>Wallet change</span><strong>{{signed(selected.amount_minor)}}</strong></div><p v-if="selected.payment?.processing_cost?.payer==='provider'">Non-returned Stripe processing fees remain in the original payment's breakdown.</p></section>
-  <section v-if="selected.booking" class="wa-booking-card"><div class="wa-card-heading"><CalendarDays :size="18"/><h3>Booking</h3><span class="wa-booking-status">{{selected.booking.status}}</span></div><strong>{{selected.booking.listing?.name||'Venue booking'}}</strong><p>{{selected.booking.venue?.name}}</p><p>{{bookingDate(selected.booking.date)}} · {{selected.booking.start_time?.slice(0,5)}}–{{selected.booking.end_time?.slice(0,5)}}</p><div class="wa-reference"><span>{{selected.booking.booking_id}}</span><button class="wa-icon" :aria-label="copied?'Reference copied':'Copy booking reference'" @click="copyReference"><Check v-if="copied" :size="15"/><Copy v-else :size="15"/></button></div><div class="wa-card-actions"><button v-if="mayOpen(selected)" class="btn btn-primary" @click="openBooking(selected)">View booking</button><button class="btn" @click="related(selected)">All booking transactions</button></div><RecordLinks :booking-id="selected.booking_id" :booking-ref="selected.booking.booking_id" :payment-id="selected.payment_id" current="wallet" :hide-booking="true" @navigate="selected=null"/></section>
+  <section v-if="selected.booking" class="wa-booking-card"><div class="wa-card-heading"><CalendarDays :size="18"/><h3>Booking</h3><span class="wa-booking-status">{{selected.booking.status}}</span></div><strong>{{selected.booking.listing?.name||'Venue booking'}}</strong><p>{{selected.booking.venue?.name}}</p><p>{{bookingDate(selected.booking.date)}} · {{selected.booking.start_time?.slice(0,5)}}–{{selected.booking.end_time?.slice(0,5)}}</p><div class="wa-reference"><span>{{selected.booking.booking_id}}</span><button class="wa-icon" :aria-label="copied?'Reference copied':'Copy booking reference'" @click="copyReference"><Check v-if="copied" :size="15"/><Copy v-else :size="15"/></button></div><div class="wa-card-actions"><button v-if="mayOpen(selected)" class="btn btn-primary" @click="openBooking(selected)">View booking</button><button class="btn" @click="related(selected)">All booking transactions</button></div><RecordLinks :booking-id="selected.booking_id" :booking-ref="selected.booking.booking_id" :payment-id="selected.payment_id || customerRecord?.payment_id" current="wallet" :hide-booking="true" @navigate="selected=null"/></section>
   <section v-if="selected.kind==='payout_return'" class="wa-breakdown"><p>The return is confirmed against Wise’s balance records. The original payout is kept separately in your history.</p><div class="wa-net"><span>Credited to your wallet</span><strong>{{money(selected.amount_minor)}}</strong></div><p>Wise transfer #{{selected.metadata?.wise_transfer_id}}</p><button class="btn" @click="selected=null;emit('payouts')">View payout history</button></section>
   <section v-if="selected.kind==='payout'" class="wa-breakdown"><p>{{selected.description}}</p><template v-if="selected.metadata?.wise_transfer_id"><div><span>Quoted bank amount</span><strong>{{money(selected.metadata.recipient_minor)}}</strong></div><div><span>Wise transfer fee</span><strong>{{money(selected.metadata.wise_fee_minor)}}</strong></div><div class="wa-net"><span>Total wallet debit</span><strong>{{money(-selected.amount_minor)}}</strong></div><p>Wise transfer #{{selected.metadata.wise_transfer_id}}</p></template><p v-if="selected.metadata?.notes">{{selected.metadata.notes}}</p><button class="btn" @click="selected=null;emit('payouts')">View payout history</button></section>
-  <dl><dt>Balance after transaction</dt><dd>{{money(selected.balance_after_minor)}}</dd><template v-if="selected.metadata?.original_currency"><dt>{{selected.kind==='offline_fee'?'Original fee':'Original payment'}}</dt><dd>{{original(selected)}}</dd></template><dt>Source</dt><dd>{{sources[selected.channel]||'Online wallet'}}</dd><template v-if="selected.payment?.payment_id"><dt>Payment reference</dt><dd>{{selected.payment.payment_id}}</dd></template></dl>
+  <dl><dt>Wallet record</dt><dd>#{{selected.id}}</dd><dt>Balance after transaction</dt><dd>{{money(selected.balance_after_minor)}}</dd><template v-if="selected.metadata?.original_currency"><dt>{{selected.kind==='offline_fee'?'Original fee':'Original payment'}}</dt><dd>{{original(selected)}}</dd></template><dt>Source</dt><dd>{{sources[selected.channel]||'Online wallet'}}</dd><template v-if="selected.payment?.payment_id"><dt>Payment reference</dt><dd>{{selected.payment.payment_id}}</dd></template></dl>
   <p v-if="selected.kind==='offline_fee'" class="wa-muted">{{isMembership(selected) ? 'This fee applies to a collected membership payment. Voiding the collection reverses its fee.' : 'This fee applies when staff create the booking. It still applies after cancellation.'}} Currency conversions use the next actual Stripe settlement rate.</p>
   <details v-if="selected.payment?.processing_cost?.payer==='provider'" class="wa-proof"><summary><ReceiptText :size="18"/> Stripe fee evidence <ChevronRight :size="16"/></summary><StripeProcessingCost :payment-id="selected.payment_id" scope="booking"/></details>
   <details v-if="selected.metadata?.balance_transaction_id" class="wa-proof"><summary>Settlement reference <ChevronRight :size="16"/></summary><dl><dt>Stripe transaction</dt><dd>{{selected.metadata.balance_transaction_id}}</dd><dt>Exchange rate</dt><dd>{{selected.metadata.exchange_rate ?? (selected.metadata.original_currency === wallet.currency ? 'Same currency' : 'Unavailable')}}</dd></dl></details>

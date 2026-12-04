@@ -15,7 +15,8 @@ const countries = ref([]), cities = ref([])
 const rows = ref([]), venues = ref([]), loading = ref(true), error = ref(''), message = ref('')
 const route = useRoute()
 const query = ref(''), placement = ref('all'), editor = ref(false), form = ref({})
-const filtered = computed(() => rows.value.filter(p => `${p.name} ${p.venue_name} ${p.business_name}`.toLowerCase().includes(query.value.toLowerCase()) && (placement.value === 'all' || placement.value === 'marketplace' && p.marketplace_live || placement.value === 'website' && p.website_live || placement.value === 'hidden' && !p.marketplace_live && !p.website_live)))
+const linkedListing = computed(() => !props.embedded && route.query.listing)
+const filtered = computed(() => rows.value.filter(p => (!linkedListing.value || String(p.id) === linkedListing.value) && `${p.name} ${p.venue_name} ${p.business_name}`.toLowerCase().includes(query.value.toLowerCase()) && (placement.value === 'all' || placement.value === 'marketplace' && p.marketplace_live || placement.value === 'website' && p.website_live || placement.value === 'hidden' && !p.marketplace_live && !p.website_live)))
 const safeLink = url => /^https?:\/\//i.test(url || '') ? url : null
 function status(p) { return p.is_draft ? 'Draft' : ['paused','ineligible'].includes(p.eligibility_status) ? 'Paused by Bookboll' : p.approval_status === 'rejected' ? 'Changes required' : p.status !== 'active' ? 'Hidden' : p.approval_status === 'pending' || p.pending_content ? 'Awaiting review' : p.marketplace_live ? 'Live' : 'Not visible' }
 async function load() {
@@ -39,7 +40,8 @@ async function saved(draft) {
   <div v-if="!embedded" class="page ml-page">
     <header class="ml-header"><div><h1>Membership listings</h1><p>Sell memberships online and manage your members and collections.</p></div><button v-if="manage" class="btn btn-primary" @click="openNewProgram()"><Plus :size="16"/> Add membership listing</button></header>
     <p class="ml-notice">Open a listing to see its online and offline rates. Use the member register to record a collection or share a payment link. <router-link to="/subscriptions">Open member register</router-link></p>
-    <div class="ml-toolbar"><input v-model="query" type="search" aria-label="Search membership listings" placeholder="Search listing, venue or business…"/><select v-model="placement" aria-label="Listing placement"><option value="all">All placements</option><option value="marketplace">Live on marketplace</option><option value="website">Live on own website</option><option value="hidden">Not visible</option></select><button class="btn btn-secondary" :disabled="loading" @click="load"><RefreshCw :size="15"/> Refresh</button></div>
+    <div v-if="linkedListing" class="ml-toolbar"><strong>Membership listing #{{linkedListing}}</strong><router-link to="/memberships">All membership listings</router-link></div>
+    <div v-else class="ml-toolbar"><input v-model="query" type="search" aria-label="Search membership listings" placeholder="Search listing, venue or business…"/><select v-model="placement" aria-label="Listing placement"><option value="all">All placements</option><option value="marketplace">Live on marketplace</option><option value="website">Live on own website</option><option value="hidden">Not visible</option></select><button class="btn btn-secondary" :disabled="loading" @click="load"><RefreshCw :size="15"/> Refresh</button></div>
     <p v-if="message" class="ml-notice" role="status">{{ message }}</p><p v-if="error && !editor" class="ml-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="ml-empty">Loading membership listings…</p>
     <template v-else>

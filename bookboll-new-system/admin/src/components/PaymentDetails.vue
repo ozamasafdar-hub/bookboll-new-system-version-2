@@ -3,6 +3,7 @@ import RefundAttribution from './RefundAttribution.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X, ArrowLeft, ArrowUpRight, Link2, ReceiptText, RotateCcw, RefreshCw, ChevronRight } from 'lucide-vue-next'
 import { fetchPaymentDetails, previewPaymentRefund, requestPaymentRefund, refreshPaymentRefund, previewCheckoutCollection, collectCheckoutPayment } from '../lib/payments.js'
+import TransactionCustomer from './TransactionCustomer.vue'
 import RecordLinks from './RecordLinks.vue'
 import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
@@ -49,7 +50,7 @@ const paymentDate = computed(() => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en', { day:'numeric', month:'short', year:'numeric' })
 })
 const facts = computed(() => [
-  ['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded'],
+  ...(!data.value?.records?.name ? [['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded']] : []),
   ['Payment method', display.value.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions, display.value.method || current.value.method)],
   ['Venue', display.value.venue_name || current.value.venue_name || 'Not recorded'],
   ['Payment for', paymentPurpose(display.value.source ? display.value : current.value)],
@@ -135,6 +136,7 @@ onBeforeUnmount(() => { request++ })
         <section v-if="!loading && !error" class="pay-overview" aria-label="Payment overview"><div class="pay-detail-hero"><div><span>{{collectingDirect?'Amount to collect':providerPayment?'Your net earnings':checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(collectingDirect?display.pending_amount:providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p v-if="providerPayment">{{paymentTitle(display)}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small>{{paymentDate}}</small></div></div><dl class="pay-overview-facts"><div v-for="[label,value] in facts" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
+        <TransactionCustomer v-if="data" :record="data.records" @navigate="emit('close',{navigating:true})"/>
         <p v-if="current.review_reason && !providerPayment" class="pay-notice">{{ current.review_reason }}</p>
         <PaymentReviewPanel v-if="!loading && !error && data?.review" :key="current.id" :payment="current" :review="data.review" @busy="reviewBusy=$event" @saved="reviewSaved"/>
         <div v-if="canRecord||(!refund&&(receiptUrl||isStripeOnlinePayment(current)))||(mayRefund&&!refundOpen)" class="pay-detail-actions">
@@ -152,9 +154,9 @@ onBeforeUnmount(() => { request++ })
         </section>
         <p v-if="data?.collection_restriction&&(providerPayment?.pending_amount||current.status==='pending')" class="pay-notice">{{data.collection_restriction}}</p>
         <section v-if="data?.collections?.length" class="pay-detail-section"><h3>Payment collection record</h3><p v-for="(record,index) in data.collections" :key="record.payment_id" class="pay-detail-note"><span v-if="data.collections.length>1">Booking payment {{index+1}} of {{data.collections.length}} · </span>Recorded by <strong>{{record.recorded_by}}</strong> · {{record.recorded_at?new Date(record.recorded_at).toLocaleString():'Time not recorded'}} · {{labelFor(methodOptions,record.method)}}</p></section>
-        <section v-if="!loading && !error && current.source==='subscription'" class="pay-detail-section"><h3>Membership</h3><p>{{current.membership_name || 'Membership name unavailable'}} · {{current.customer_name}}</p><router-link v-if="member && canViewMembers" class="pay-link" :to="member" @click="emit('close',{navigating:true})">View member #{{current.member_id}}</router-link><small v-else-if="current.subscription_id">Subscription #{{current.subscription_id}}</small></section>
+        <p v-if="!data?.records?.member_id && current.subscription_id" class="pay-detail-note">Subscription #{{current.subscription_id}}</p>
         <ProviderPaymentSummary v-if="providerPayment && !loading && !error" :payment="providerPayment" :refund="refund" @booking="row=>emit('booking',row,false)" @navigate="emit('close',{navigating:true})"/>
-        <RecordLinks @navigate="emit('close',{navigating:true})" v-if="!providerPayment && !checkout && !loading && !error" :booking-id="current.booking_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-wallet="current.method!=='online'" :hide-booking="current.can_view_booking === false" current="payment"/>
+        <RecordLinks @navigate="emit('close',{navigating:true})" v-if="(!providerPayment && !checkout || current.source==='subscription') && !loading && !error" :booking-id="current.booking_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-booking="current.can_view_booking === false" current="payment"/>
         <section v-if="refundOpen" class="pay-refund-confirm" aria-labelledby="refund-title">
           <h3 id="refund-title">Refund the original Stripe payment</h3>
           <p v-if="data.refund_disabled_reason" class="pay-notice">{{ data.refund_disabled_reason }}</p>

@@ -674,6 +674,7 @@ async function markPaid(pmtId) {
 
   const res = await collectDashboardPayment(booking.value.id, pmtId, {
     method: markMethod.value,
+    amount: pmtRow ? collectAmountFor(pmtRow) : undefined,
     discount: deskDiscount || undefined,
     promocode_id: deskDiscount > 0 ? (codeUsed?.id || null) : null,
   })
@@ -1104,7 +1105,7 @@ function sendConfirmationEmail() {
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>
                 </button>
               </div>
-              <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :payment-id="pmt.id" current="booking" :hide-wallet="true"/>
+              <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :payment-id="pmt.id" current="booking"/>
             </div>
           </section>
 
@@ -1128,6 +1129,8 @@ function sendConfirmationEmail() {
           <section class="bdm-section bdm-actions-section">
             <div class="bdm-section-header">Actions</div>
             <div class="bdm-actions-grid">
+              <router-link v-if="customer?.id && can(CAP.MANAGE_CUSTOMERS)" class="bdm-action-btn" :to="{path:'/customers',query:{customer:customer.id,view:'history'}}" @click="emit('close',{navigating:true})"><User :size="15"/>Customer history</router-link>
+              <a v-if="customer?.email" class="bdm-action-btn" :href="'mailto:'+customer.email"><Mail :size="15"/>Email customer</a>
               <button v-if="customer?.phone" class="bdm-action-btn" @click="whatsapp">
                 <WhatsappIcon :size="15" />Message customer
               </button>

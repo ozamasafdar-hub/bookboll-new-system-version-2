@@ -5292,36 +5292,44 @@ class BookingService
         if (! $payment) {
             return sendError('Payment not found', [], 404);
         }
-        if (!AccessScope::isPlatform(auth()->user())) {
-            $context = array_merge($booking->financial_context ?? [], $payment->financial_context ?? []);
-            if ((int)($context['business_id'] ?? 0) !== (int)(AccessScope::businessId(auth()->user()) ?? -1)) {
-                return sendError('This historical payment belongs to a different operator.', [], 403);
-            }
-        }
-
-        if (!in_array($payment->status, [PaymentStatus::PENDING, PaymentStatus::UNPAID], true)
-            || $payment->method === PaymentMethod::ONLINE || in_array($booking->status, ['cancelled'], true)) {
-            return sendError('Only an unpaid offline receipt on an active booking can be collected here.', [], 422);
-        }
-
         try {
             DB::beginTransaction();
 
             $booking = $this->bookingModel::whereKey($id)->lockForUpdate()->firstOrFail();
             $payment = $booking->payments()->whereKey($paymentId)->lockForUpdate()->firstOrFail();
+            $actor = User::whereKey(auth()->id())->sharedLock()->first();
+            $authorized = $actor && $actor->status === User::ACTIVE && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS)
+                && $this->mayAccessDashboardBooking($booking, $actor);
+            if ($authorized && !AccessScope::isPlatform($actor)) {
+                $context = array_merge($booking->financial_context ?? [], $payment->financial_context ?? []);
+                $memberships = $actor->businessMemberships()->sharedLock()->get(['business_id','status']);
+                $businessId = AccessScope::businessId($actor);
+                $authorized = $businessId && (int)($context['business_id'] ?? 0) === $businessId
+                    && ($memberships->isEmpty() || $memberships->contains(fn($m) => (int)$m->business_id === $businessId && $m->status === 'active'));
+            }
+            if (!$authorized) {
+                DB::rollBack();
+                return sendError('You do not have access to collect this payment.', [], 403);
+            }
+            if (!in_array($payment->type, ['full','remaining'], true) || $payment->charge_id || $payment->payment_intent_id
+                || $payment->method === PaymentMethod::ONLINE || $booking->status === 'cancelled'
+                || !in_array($payment->status,[PaymentStatus::PENDING, PaymentStatus::UNPAID],true)) {
+                DB::rollBack();
+                return sendError('Select an unpaid offline receipt for an active booking.', [], 422);
+            }
             $depositRefund = $booking->payments()->where('type','deposit')->where('method','online')
                 ->whereHas('paymentRefund', fn ($q) => $q->whereNotIn('status',['failed','canceled']))->exists();
             if ($depositRefund) {
                 DB::rollBack();
                 return sendError('The online deposit is being refunded or has been refunded. This arrival balance cannot be collected.', [], 409);
             }
-            if (!in_array($payment->status, [PaymentStatus::PENDING, PaymentStatus::UNPAID], true)
-                || $booking->status === 'cancelled' || $payment->method === PaymentMethod::ONLINE) {
-                DB::rollBack();
-                return sendError('This payment changed. Refresh the booking before collecting it.', [], 409);
-            }
-
             $discount = (float) ($data['discount'] ?? 0);
+            $currency = $payment->currency ?: $this->venueCurrency($booking->venue);
+            $remainingMinor = Money::toMinor($payment->amount,$currency) - Money::toMinor($discount,$currency);
+            if ($remainingMinor < 0 || (isset($data['amount']) && Money::toMinor($data['amount'],$currency) !== $remainingMinor)) {
+                DB::rollBack();
+                return sendError('Review the outstanding amount and discount before collecting payment.', [], 422);
+            }
             if ($discount > 0) {
                 $payment->amount = max(0, (float) $payment->amount - $discount);
                 $booking->discount_amount = (float) $booking->discount_amount + $discount;
@@ -5653,14 +5661,15 @@ class BookingService
         ];
     }
 
-    private function mayAccessDashboardBooking(Booking $booking): bool
+    private function mayAccessDashboardBooking(Booking $booking, ?User $actor = null): bool
     {
-        $allowed = AccessScope::allowedVenueIds(auth()->user());
+        $actor ??= auth()->user();
+        $allowed = AccessScope::allowedVenueIds($actor);
         if ($allowed !== null && !in_array((int)$booking->venue_id, $allowed, true)) return false;
-        if (($pins=AccessScope::pinnedListingIds(auth()->user())) && !in_array((int)$booking->listing_id,$pins,true)) return false;
-        if (!AccessScope::isPlatform(auth()->user()) && !empty($booking->financial_context)) {
+        if (($pins=AccessScope::pinnedListingIds($actor)) && !in_array((int)$booking->listing_id,$pins,true)) return false;
+        if (!AccessScope::isPlatform($actor) && !empty($booking->financial_context)) {
             return ($booking->financial_context['operator'] ?? '') === 'provider'
-                && (int)($booking->financial_context['business_id'] ?? 0) === (int)(AccessScope::businessId(auth()->user()) ?? -1);
+                && (int)($booking->financial_context['business_id'] ?? 0) === (int)(AccessScope::businessId($actor) ?? -1);
         }
         return true;
     }

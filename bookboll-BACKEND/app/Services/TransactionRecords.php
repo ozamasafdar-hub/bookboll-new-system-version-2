@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\BusinessWalletDebt;
+use App\Models\BusinessWalletEntry;
+use App\Models\ClassProgram;
+use App\Models\MembershipCollection;
+use App\Models\Payment;
+use App\Models\ProviderMember;
+use App\Models\ProviderMemberPayment;
+use App\Models\User;
+use App\Support\AccessScope;
+use App\Support\MembershipListingPolicy;
+use App\Support\Money;
+
+final class TransactionRecords
+{
+    public function member(User $actor, ProviderMember $member, ?int $customerId = null): array
+    {
+        $account = $this->customer($actor, $customerId);
+
+        return [
+            'member_id' => $member->id, 'program_id' => $member->program_id,
+            'program_name' => $member->program?->name, 'venue_name' => $member->program?->venue?->name,
+            'name' => $member->name, 'email' => $member->email ?: $account?->email,
+            'phone' => $member->phone ?: $account?->phone, 'customer_id' => $account?->id,
+        ];
+    }
+
+    private function customer(User $actor, ?int $id): ?User
+    {
+        if (! $id || ! $actor->hasAnyCapability(['manage_customers'])) {
+            return null;
+        }
+
+        return AccessScope::applyCustomerScope(User::whereHas('roles', fn ($roles) => $roles->where('name', 'customer')), $actor)->find($id, ['id', 'name', 'email', 'phone']);
+    }
+
+    public function payment(User $actor, Payment $payment): array
+    {
+        $ctx = $payment->financial_context ?? [];
+        if ($payment->source_type === 'membership') {
+            $member = $this->visibleMember($actor, $ctx['member_id'] ?? null);
+            if ($member && (int) $member->program_id === (int) ($ctx['program_id'] ?? 0)) {
+                return $this->member($actor, $member, $ctx['customer_id'] ?? null);
+            }
+
+            return ['name' => $ctx['member_name'] ?? null, 'program_name' => $ctx['membership_title'] ?? null, 'venue_name' => $ctx['venue_name'] ?? null];
+        }
+        $account = $this->customer($actor, $payment->booking?->user_id ?? $payment->subscription?->user_id ?? $payment->user_id);
+
+        return ['name' => $payment->subscription?->customer_name ?: $account?->name,
+            'email' => $account?->email, 'phone' => $account?->phone, 'customer_id' => $account?->id,
+            'program_name' => $payment->subscription?->program?->name];
+    }
+
+    private function visibleMember(User $actor, ?int $id): ?ProviderMember
+    {
+        if (! $id || ! $actor->hasAnyCapability(['view_subscriptions', 'manage_subscriptions'])) {
+            return null;
+        }
+
+        return ProviderMember::with('program.venue')->whereIn('program_id', MembershipListingPolicy::scope(ClassProgram::query(), $actor)->select('id'))->find($id);
+    }
+
+    public function walletEntry(User $actor, BusinessWalletEntry $entry): array
+    {
+        if ($entry->payment_id) {
+            $p = app(PaymentReportService::class)->authorizedQuery($actor)->find($entry->payment_id);
+
+            return $p ? $this->payment($actor, $p) : [];
+        }
+        if ($id = $entry->metadata['member_payment_id'] ?? null) {
+            $receipt = ProviderMemberPayment::find($id);
+            $member = $this->visibleMember($actor, $receipt?->member_id);
+            if ($member) {
+                return $this->member($actor, $member) + ['receipt_id' => $receipt->id];
+            }
+        }
+        $paymentId = $entry->metadata['charge_record_id'] ?? null;
+        if (! $paymentId && $entry->type === 'offline_fee' && $entry->booking_id) {
+            $paymentId = BusinessWalletDebt::where('wallet_entry_id', $entry->id)->value('charge_record_id');
+        }
+        if ($paymentId) {
+            $payment = app(PaymentReportService::class)->authorizedQuery($actor)->find($paymentId);
+            if ($payment) {
+                return $this->payment($actor, $payment) + ['payment_id' => $payment->id];
+            }
+        }
+        $u = $this->customer($actor, $entry->booking?->user_id);
+
+        return $u ? ['name' => $u->name, 'customer_id' => $u->id, 'email' => $u->email, 'phone' => $u->phone] : [];
+    }
+
+    public function receipts(User $actor, ProviderMember $member)
+    {
+        $receipts = $member->payments()->latest('id')->get();
+        $orders = MembershipCollection::where('member_id', $member->id)->where('program_id', $member->program_id)
+            ->whereIn('reference', $receipts->pluck('request_id'))->whereNotNull('payment_id')->get()->keyBy('reference');
+        $entries = collect();
+        $business = MembershipListingPolicy::business($member->program);
+        if ($business && $actor->hasAnyCapability(['view_wallet', 'manage_payouts'])) {
+            $entries = BusinessWalletEntry::with('wallet:id,business_id')->whereHas('wallet', fn ($q) => $q->where('business_id', $business->id))
+                ->where(function ($q) use ($orders, $receipts) {
+                    $q->where(fn ($online) => $online->where('type', 'online_payment')->whereIn('payment_id', $orders->pluck('payment_id')))
+                        ->orWhere(fn ($offline) => $offline->where('type', 'offline_fee')->where('amount_minor', '<', 0)->whereIn('metadata->member_payment_id', $receipts->modelKeys()));
+                })->oldest('id')->get();
+        }
+        $online = $entries->whereNotNull('payment_id')->keyBy('payment_id');
+        $offline = $entries->whereNull('payment_id')->keyBy(fn ($entry) => $entry->metadata['member_payment_id'] ?? '');
+
+        return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member) {
+            $payment = $orders->get($receipt->request_id)?->payment_id;
+            $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
+
+            return $receipt->toArray() + ['payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
+                'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id] : null];
+        });
+    }
+}

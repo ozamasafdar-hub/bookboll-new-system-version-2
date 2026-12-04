@@ -41,7 +41,7 @@ class BusinessWalletStatement
         $running = DB::query()->fromSub($groups, 'grouped')->select('*')
             ->selectRaw('SUM(net_minor) OVER (ORDER BY first_id ROWS UNBOUNDED PRECEDING) AS balance_after_minor');
         $query = DB::query()->fromSub($running, 'statement');
-        if (!empty($filters['search']) || !empty($filters['booking_id']) || !empty($filters['payment_id']) || !empty($filters['channel'])) {
+        if (!empty($filters['entry_id']) || !empty($filters['search']) || !empty($filters['booking_id']) || !empty($filters['payment_id']) || !empty($filters['channel'])) {
             $matches = (clone $matchingEntries)->reorder()->select('business_wallet_entries.id');
             if (!empty($filters['channel'])) $matches->where('channel', $filters['channel']);
             $keys = DB::query()->fromSub(clone $base, 'matching')->whereIn('id', $matches->toBase())->select('statement_key');

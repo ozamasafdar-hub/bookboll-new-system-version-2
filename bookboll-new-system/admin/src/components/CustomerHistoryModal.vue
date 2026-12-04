@@ -3,7 +3,6 @@ import { ref, watch, computed } from 'vue'
 import { fetchCustomerCrm } from '../lib/customers.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { useJurisdiction } from '../lib/jurisdiction.js'
 import { fmt12 } from '../lib/slots'
 import { X, ChevronLeft, ArrowRight, MapPin, Loader, Star, Mail, Phone, Award } from 'lucide-vue-next'
 
@@ -14,19 +13,23 @@ const emit = defineEmits(['close', 'viewBooking'])
 
 // Bookboll-side accounts see the customer's full history; providers only see
 // bookings made at their own venues.
-const { role, isSuperAdmin, isCountryAdmin, currentOwnerUserId } = useCurrentUser()
+const { role, isSuperAdmin, isCountryAdmin, } = useCurrentUser()
 // Platform roles ONLY (see CustomerDetailModal — ownerless staff must not see all).
 const isBookbollSide = computed(() => isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
 
 const customer       = ref(null)
 const bookings       = ref([])
+const memberships = ref([])
 const listings       = ref([])
 const locations      = ref([])
 const loading        = ref(false)
 const search         = ref('')
 const statusFilter   = ref('')
 
-watch(() => props.customerId, async (id) => {
+watch(() => props.customerId, async (id, previous, onCleanup) => {
+  let active=true
+  onCleanup(()=>{active=false})
+  memberships.value=[]
   if (!id) { customer.value = null; bookings.value = []; return }
   loading.value = true
   customer.value = null
@@ -35,9 +38,11 @@ watch(() => props.customerId, async (id) => {
   statusFilter.value = ''
 
   const res = await fetchCustomerCrm(id)
+  if(!active)return
   const d = res.success ? (res.data || {}) : {}
   customer.value   = d.customer || null
   bookings.value   = d.bookings || []
+  memberships.value = d.memberships || []
   listings.value   = d.listings || []
   locations.value  = d.locations || []
   loading.value = false
@@ -51,7 +56,7 @@ const bookingRef = (b) => bookingRefLabel(b)
 
 function fmtDate(d) {
   if (!d) return '—'
-  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(String(d).slice(0,10) + 'T00:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function fmtDateTime(iso) {
@@ -87,16 +92,8 @@ const tierBadgeStyle = (t) => ({
   GOAT: { bg: '#d1fae5', color: '#065f46' },
 }[t] || { bg: '#f1f5f9', color: '#64748b' })
 
-// Provider scope: only bookings made at venues this user owns.
-const { allowedLocationIds } = useJurisdiction({ locations })
-const ownedLocationIds = computed(() => {
-  if (isBookbollSide.value) return allowedLocationIds.value   // null = super; Set = jurisdiction
-  return new Set(locations.value.filter(l => l.owner_user_id === currentOwnerUserId.value).map(l => l.id))
-})
-const scopedBookings = computed(() => {
-  const owned = ownedLocationIds.value
-  return owned ? bookings.value.filter(b => owned.has(b.location_id)) : bookings.value
-})
+// The CRM response already applies venue and listing scope.
+const scopedBookings = computed(() => bookings.value)
 
 const filtered = computed(() => {
   return scopedBookings.value.filter(b => {
@@ -127,7 +124,7 @@ const stats = computed(() => ({
         <!-- Header -->
         <div class="chm-header">
           <div class="chm-header-left">
-            <div class="chm-title">Customer Booking History</div>
+            <div class="chm-title">Customer history</div>
             <div v-if="!isBookbollSide" class="chm-subtitle">Showing bookings at your business only</div>
           </div>
           <button class="chm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
@@ -136,6 +133,10 @@ const stats = computed(() => ({
         <div v-if="loading" class="chm-loading"><Loader :size="20" class="chm-spin" />Loading…</div>
 
         <template v-else-if="customer">
+          <section v-if="memberships.length" class="chm-memberships">
+            <h3>Membership history</h3>
+            <router-link v-for="m in memberships" :key="m.id" :to="{path:'/subscriptions',query:{member:m.id,program:m.program_id,tab:'profile'}}" @click="emit('close')">{{m.program?.name || 'Membership'}} · Member #{{m.id}} <span>{{fmtDate(m.starts_on)}} – {{m.ends_on?fmtDate(m.ends_on):'Ongoing'}}</span></router-link>
+          </section>
           <!-- Customer card -->
           <div class="chm-customer-card">
             <div class="chm-avatar">{{ avatarInitials(customer.full_name) }}</div>
@@ -214,6 +215,7 @@ const stats = computed(() => ({
 </template>
 
 <style>
+.chm-memberships{padding:12px 20px}.chm-memberships h3{margin:4px 0 8px}.chm-memberships a{display:block;color:var(--primary);padding:6px 0}.chm-memberships span{display:block;color:var(--text-muted);font-size:12px}
 .chm-backdrop {
   position: fixed; inset: 0; background: rgba(15,23,42,.45);
   z-index: 1100; display: flex; justify-content: flex-end;

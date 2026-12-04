@@ -462,7 +462,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('membership-calendar', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'calendar']);
             Route::get('membership-classes/{id}/{date}', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'roster']);
             Route::get('provider-members', [\App\Http\Controllers\ProviderMemberController::class, 'index']);
+            Route::get('offline-membership-receipts', [\App\Http\Controllers\ProviderMemberController::class, 'offlineReceipts'])->middleware('capability:accept_payments');
             Route::get('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'show']);
+            Route::get('provider-members/{id}/payments/{payment}/receipt', [\App\Http\Controllers\ProviderMemberController::class, 'receipt']);
         });
         Route::middleware('capability:manage_subscriptions')->group(function () {
             Route::post('membership-plans', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'savePlan']);
@@ -593,6 +595,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::put('business-wallet-banks/{id}',[$controller,'businessBank']);
             Route::post('business-wallets',[$controller,'open']);
             Route::get('business-wallets/{id}/entries',[$controller,'entries']);
+            Route::get('business-wallets/{id}/entries/{entry}/records',[$controller,'records']);
+            Route::get('business-wallets/for-payment/{id}',[$controller,'forPayment']);
             Route::put('business-wallets/{id}/bank',[$controller,'bank']);
             Route::get('business-payouts/{id}',[$controller,'payout']);
             Route::post('business-payouts/{id}/paid',[$controller,'paid']);

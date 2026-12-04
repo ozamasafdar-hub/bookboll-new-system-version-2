@@ -97,14 +97,34 @@ class BusinessWalletController extends Controller
         return sendSuccess('Booking wallet',['wallet'=>$wallet?['id'=>$wallet->id,'business_id'=>$wallet->business_id,'currency'=>$wallet->currency]:null]);
     }
 
+    public function records(Request $r, int $id, int $entry)
+    {
+        $row = $this->wallet($r,$id)->entries()->findOrFail($entry);
+        return sendSuccess('Transaction records',app(\App\Services\TransactionRecords::class)->walletEntry($r->user(),$row));
+    }
+
+    public function forPayment(Request $r, int $id)
+    {
+        $admin = PaymentRefundAccess::allows($r->user());
+        abort_unless($admin || AccessScope::isProviderScoped($r->user()),403);
+        $entry = \App\Models\BusinessWalletEntry::with('wallet:id,business_id')
+            ->when(!$admin,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',AccessScope::businessId($r->user()) ?: 0)))
+            ->where(function($q) use ($id) {
+                $q->where('payment_id',$id)->orWhere('metadata->charge_record_id',$id)
+                    ->orWhereIn('id',\App\Models\BusinessWalletDebt::where('charge_record_id',$id)->select('wallet_entry_id'));
+            })->orderByRaw("CASE WHEN type = 'online_payment' THEN 0 ELSE 1 END")->oldest('id')->first();
+        return sendSuccess('Payment wallet',['wallet'=>$entry ? ['id'=>$entry->wallet_id,'entry'=>$entry->id,'business_id'=>$entry->wallet->business_id] : null]);
+    }
+
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
     {
         $w = $this->wallet($r, $id);
-        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available,next_month', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available,next_month', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'entry_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
         $q = $w->entries()->with(['booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context', 'booking.listing:id,name', 'booking.venue:id,name', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
         if (! empty($d['booking_id'])) {
             $q->where('booking_id', $d['booking_id']);
         }
+        if (!empty($d['entry_id'])) $q->whereKey($d['entry_id']);
         if (!empty($d['payment_id'])) $q->where('payment_id', $d['payment_id']);
         if ($search = trim($d['search'] ?? '')) {
             $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';

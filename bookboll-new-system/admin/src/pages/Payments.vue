@@ -16,6 +16,7 @@ import { statusOptions, methodOptions, paymentSources, paymentPurpose, paymentTi
 import MultiSelect from '../components/MultiSelect.vue'
 import PaymentFilterControls from '../components/PaymentFilterControls.vue'
 import { appliedCriteria, filterChoices, reconcileFilterChoices, selectQuickView } from '../lib/paymentFilterControls.js'
+import OfflineMembershipReceipts from '../components/OfflineMembershipReceipts.vue'
 import PaymentDetails from '../components/PaymentDetails.vue'
 import PaymentReleaseChecks from '../components/PaymentReleaseChecks.vue'
 import BookingDetailModal from '../components/BookingDetailModal.vue'
@@ -185,6 +186,7 @@ async function exportRows(detail = 'payments') {
   } catch (e) { pushToast(e.message, 'error') }
   finally { exporting.value = false }
 }
+const offlineRegister=computed(()=>route.query.view==='offline-memberships'||!!route.query.memberReceipt)
 function applyDetailLink() {
   bookingId.value=null; collectId.value=null; selected.value=null
   if (/^\d+$/.test(String(route.query.payment || ''))) openDetails({id:String(route.query.payment),original:true})
@@ -247,9 +249,12 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
   <div class="page payments-page">
     <header class="page-header">
       <div><h1>Payments</h1><p>{{ platform ? 'Bookboll earnings, venue collections and provider sales.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
-      <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
+      <div v-if="!offlineRegister" class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
     </header>
 
+    <nav v-if="can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" class="pay-register-tabs" aria-label="Payment registers"><router-link to="/payments" :aria-current="!offlineRegister?'page':undefined">Payment records</router-link><router-link :to="{path:'/payments',query:{view:'offline-memberships'}}" :aria-current="offlineRegister?'page':undefined">Offline membership receipts</router-link></nav>
+    <OfflineMembershipReceipts v-if="offlineRegister && (can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS))"/>
+    <template v-else>
     <PaymentReleaseChecks v-if="canRefund && route.query.diagnostics==='payments'" />
 
     <section class="pay-period" aria-label="Payment reporting period">
@@ -283,5 +288,8 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
     <PaymentBulkDialog v-if="bulkAction && canBulk" :rows="[...selection.values()]" :action="bulkAction" @close="bulkAction=''" @saved="bulkSaved" />
     <PaymentDetails v-if="selected && !bookingId" :key="selected.id" :payment="selected" :can-view-members="can(CAP.VIEW_SUBSCRIPTIONS)" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
     <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" :return-label="selected?'Back to payment':''" @close="options=>{bookingId=null;collectId=null;if(options?.navigating)selected=null}" @view-booking="bookingId=String($event);collectId=null" @updated="load" />
+  </template>
   </div>
 </template>
+
+<style scoped>.pay-register-tabs{display:flex;gap:16px;border-bottom:1px solid var(--border);margin-bottom:16px}.pay-register-tabs a{padding:10px 2px;color:var(--text-secondary);font-size:13px;text-decoration:none}.pay-register-tabs a[aria-current]{border-bottom:2px solid var(--primary);color:var(--primary);font-weight:600}</style>

@@ -738,7 +738,12 @@ class CustomerService
 
         $lookups = $this->dashboardLookups();
 
+        $actor = auth()->user();
+        $venues = AccessScope::allowedVenueIds($actor);
+        $listings = AccessScope::pinnedListingIds($actor);
         $bookings = Booking::query()
+            ->when($venues !== null, fn($q)=>$q->whereIn('venue_id',$venues))
+            ->when($listings, fn($q)=>$q->whereIn('listing_id',$listings))
             ->where('user_id', $customer->id)
             ->orderByDesc('date')
             ->orderByDesc('id')
@@ -750,7 +755,15 @@ class CustomerService
             ->map(fn (CustomerLoyalty $row) => $this->mapLoyaltyRow($row))
             ->values();
 
+        $memberships = $actor->hasAnyCapability(['view_subscriptions','manage_subscriptions'])
+            ? \App\Models\ProviderMember::where('created_by',$customer->id)
+                ->whereIn('program_id',\App\Support\MembershipListingPolicy::scope(\App\Models\ClassProgram::query(),$actor)->select('id'))
+                ->whereIn('id',\App\Models\MembershipCollection::where('customer_id',$customer->id)
+                    ->whereIn('channel',['marketplace','provider_site'])->select('member_id'))
+                ->with('program:id,name')->latest('id')->get(['id','program_id','starts_on','ends_on'])
+            : [];
         return sendSuccess('Customer fetched', array_merge($lookups, [
+            'memberships' => $memberships,
             'customer'          => $this->mapDashboardCustomer($customer),
             'bookings'          => $bookings,
             'customer_loyalty'  => $loyalty,
