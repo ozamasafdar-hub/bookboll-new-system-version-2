@@ -31,7 +31,7 @@ class WiseTreasuryGateway
         $codes=collect($r->json('errors',[]))->pluck('code')->push($r->json('errorCode'),$r->json('error'))
             ->filter(fn($c)=>is_string($c) && preg_match('/^[a-z][a-z0-9._-]{1,80}$/Di',$c))->unique()->take(3)->implode(', ');
         $sca = $r->status() === 403 && strtoupper((string)$r->header('x-2fa-approval-result')) === 'REJECTED';
-        abort_if($sca, 502, 'Wise requires additional authorization before it can fund this transfer automatically. Open Wise to review this transfer. No additional transfer was created.');
+        if ($sca) throw new \App\Exceptions\WiseAuthorizationRequired();
         abort_if($method === 'POST' && $path === 'accounts' && in_array($r->status(), [400, 422], true), 422,
             'Wise could not validate this recipient. Check the legal account name, BSB and account number.'.($codes ? ' Wise code: '.$codes.'.' : ''));
         abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)

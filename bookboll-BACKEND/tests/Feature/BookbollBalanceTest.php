@@ -725,3 +725,17 @@ it('blocks confirmation when Wise returns a different BSB for the saved account'
     $this->postJson("$url/transfers/{$review['transfer']['id']}/submit", ['fingerprint'=>$review['fingerprint'],'confirmed'=>true])->assertConflict();
     Http::assertNotSent(fn ($r)=>str_ends_with($r->url(),'/transfers'));
 });
+
+it('keeps a funding challenge on the existing transfer and exposes its Wise action without retrying the debit', function () {
+    treasuryWiseFixtures(overrides:['*/transfers/765/payments'=>Http::response([],403,['x-2fa-approval-result'=>'REJECTED','x-2fa-approval'=>'secret-challenge'])]);
+    $service=$this->treasury; $account=$service->startSandbox(); $t=$service->quote($account,10000,$this->actor->id,null);
+    $url='/api/admin/bookboll-balance/transfers/'.$t->id;
+    for ($i=0; $i<2; $i++) {
+        $r=$this->postJson($url.'/submit',['confirmed'=>true,'fingerprint'=>$service->fingerprint($t)])->assertOk()
+            ->assertJsonPath('data.transfer.external_id','765')->assertJsonPath('data.transfer.funding_action','authorize')
+            ->assertJsonPath('data.transfer.status','processing');
+        expect($r->getContent())->not->toContain('secret-challenge');
+    }
+    expect($service->balances($account)['reserved_minor'])->toBe(10150)
+        ->and(Http::recorded(fn($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/payments')))->toHaveCount(1);
+});

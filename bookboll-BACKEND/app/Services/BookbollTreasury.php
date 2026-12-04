@@ -260,7 +260,17 @@ class BookbollTreasury
                 $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
                 return true;
             });
-            if ($attempt) $this->wise->fund($t->fresh());
+            if ($attempt) {
+                try {
+                    $this->wise->fund($t->fresh());
+                } catch (\App\Exceptions\WiseAuthorizationRequired $e) {
+                    // Wise created the transfer, but has yet to debit the balance.
+                    DB::transaction(function () use ($t) {
+                        $current = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
+                        $current->update(['quote'=>array_replace($current->quote, ['funding_approval_required'=>true])]);
+                    });
+                }
+            }
         }
         return $t->fresh();
     }
