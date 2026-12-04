@@ -3,15 +3,15 @@ import { onMounted, ref } from 'vue'
 import { Check, Landmark, Plus, X } from 'lucide-vue-next'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 
-const props = defineProps({ request: { type: Function, required: true } })
-const emit = defineEmits(['close', 'changed'])
+const props = defineProps({ request: { type: Function, required: true }, sandbox: Boolean })
+const emit = defineEmits(['close', 'changed', 'transfer'])
 const banks = ref(null)
 const defaultId = ref(null)
 const adding = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
-const emptyBank = () => ({ bank_name: '', holder: '', routing: '', account: '' })
+const emptyBank = () => ({ bank_name: '', holder: '', legal_type: 'PRIVATE', routing: '', account: '' })
 const form = ref(emptyBank())
 
 async function refresh(path = '', options, successMessage = '') {
@@ -39,8 +39,27 @@ async function refresh(path = '', options, successMessage = '') {
 function save() {
   refresh('', { method: 'POST', body: form.value }, 'Bank account saved.')
 }
+function remove(bank) {
+  if (window.confirm('Remove '+bank.holder+'’s saved account ending '+bank.last4+'?')) {
+    refresh('/' + bank.id, { method: 'DELETE' }, 'Payout bank removed.')
+  }
+}
 function selectBank(bank) {
   refresh('/' + bank.id + '/default', { method: 'PUT' }, bank.bank_name + ' is now the default payout bank.')
+}
+async function prepare(bank) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await props.request('/sandbox', { method: 'POST', body: { bank_id: bank.id } })
+    emit('transfer', bank.id)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
 }
 function cancelAdd() {
   form.value = emptyBank()
@@ -57,7 +76,7 @@ onMounted(() => refresh())
   <div class="modal-backdrop" @click.self="close">
     <section class="modal company-banks" v-dialog-focus="close" role="dialog" aria-modal="true" aria-labelledby="company-banks-title">
       <header class="modal-header">
-        <div><h2 id="company-banks-title">Company payout banks</h2><p>Australian bank accounts for Bookboll’s AUD transfers.</p></div>
+        <div><h2 id="company-banks-title">Payout recipients</h2><p>Send AUD to an Australian personal or business bank account.</p></div>
         <button class="btn" type="button" aria-label="Close payout bank settings" :disabled="busy" @click="close"><X :size="18"/></button>
       </header>
       <div class="modal-body">
@@ -68,18 +87,21 @@ onMounted(() => refresh())
           <li v-for="bank in banks" :key="bank.id">
             <Landmark :size="19" aria-hidden="true"/>
             <div><strong>{{bank.bank_name}}</strong><small>{{bank.holder}} · ending {{bank.last4}}</small></div>
+            <button v-if="sandbox" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">Test transfer</button>
             <span v-if="bank.id===defaultId" class="selected"><Check :size="14"/> Default</span>
             <button v-else type="button" class="btn" :disabled="busy" :aria-label="'Make '+bank.bank_name+' ending '+bank.last4+' the default'" @click="selectBank(bank)">Make default</button>
+            <button type="button" class="btn" :disabled="busy" :aria-label="'Remove account ending '+bank.last4" @click="remove(bank)">Remove</button>
           </li>
         </ul>
         <button v-if="banks && !adding" type="button" class="btn btn-primary" :disabled="busy" @click="adding=true;notice=''"><Plus :size="16"/> Add bank account</button>
         <form v-if="adding" @submit.prevent="save" autocomplete="off">
           <h3>{{banks?.length?'Add another bank':'Add your first payout bank'}}</h3>
+          <label>Recipient type<select v-model="form.legal_type"><option value="PRIVATE">Individual</option><option value="BUSINESS">Business or organisation</option></select></label>
           <label>Account holder<input v-model.trim="form.holder" required maxlength="150" placeholder="Legal name on the account"/></label>
           <label>Bank name<input v-model.trim="form.bank_name" required maxlength="150"/></label>
           <div class="numbers">
             <label>BSB<input v-model.trim="form.routing" required inputmode="numeric" pattern="[0-9]{3}-?[0-9]{3}" maxlength="7" placeholder="000-000"/></label>
-            <label>Account number<input v-model.trim="form.account" required inputmode="numeric" pattern="[0-9]{5,9}" maxlength="9" placeholder="5 to 9 digits"/></label>
+            <label>Account number<input v-model.trim="form.account" required inputmode="numeric" pattern="[0-9]{5,10}" maxlength="10" placeholder="5 to 10 digits"/></label>
           </div>
           <small v-if="!banks?.length">Your first bank account becomes the default.</small>
           <div class="bank-actions"><button class="btn btn-primary" :disabled="busy">{{busy?'Saving…':'Save bank account'}}</button>

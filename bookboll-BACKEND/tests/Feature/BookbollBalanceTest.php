@@ -686,3 +686,41 @@ it('rejects unverified Wise deposits without posting any part of the payout', fu
         ->toThrow(HttpException::class);
     expect(\Illuminate\Support\Facades\DB::table('bookboll_wise_deposits')->count())->toBe(0)->and(BookbollTreasuryEntry::count())->toBe(0);
 })->with(['reference','direction','amount','balance','incomplete','unallocated']);
+
+it('sends a reviewed sandbox transfer to a saved third-party bank and reuses its verified recipient', function (string $legalType) {
+    $url = '/api/admin/bookboll-balance';
+    $bank = ['holder'=>'Alex Test', 'bank_name'=>'External bank', 'legal_type'=>$legalType, 'routing'=>'062-000','account'=>'012345678'];
+    $remote = ['id'=>4,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,
+        'name'=>['fullName'=>'Alex Test'],'details'=>['accountNumber'=>'012345678','bsbCode'=>'062000'],'hash'=>'saved-4'];
+    treasuryWiseFixtures(overrides:['*/accounts'=>Http::response(['id'=>4]),'*/accounts/4'=>Http::response($remote),
+        '*/transfers'=>Http::response(['id'=>765,'targetAccount'=>4])]);
+    $id = $this->postJson("$url/payout-banks", $bank)->assertOk()->json('data.banks.0.id');
+    $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertOk();
+    $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertOk();
+    $this->getJson("$url?mode=wise_sandbox")->assertOk()->assertJsonPath('data.bank.saved_bank_id',$id)->assertJsonPath('data.bank.last4','5678');
+    $quote = ['mode'=>'wise_sandbox','amount_minor'=>10000,'bank_id'=>$id];
+    $this->postJson("$url/quotes", array_replace($quote, ['bank_id'=>(string)\Illuminate\Support\Str::uuid()]))->assertConflict();
+    $review = $this->postJson("$url/quotes", $quote)->assertOk()->json('data');
+    $this->postJson("$url/transfers/{$review['transfer']['id']}/submit", ['fingerprint'=>$review['fingerprint'],'confirmed'=>true])->assertOk();
+    expect(Http::recorded(fn ($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/accounts')))->toHaveCount(1);
+    Http::assertSent(fn ($r)=>str_ends_with($r->url(),'/accounts') && $r['ownedByCustomer']===false && $r['details']['legalType']===$legalType);
+    Http::assertSent(fn ($r)=>str_ends_with($r->url(),'/transfers') && $r['targetAccount']===4);
+    $this->deleteJson("$url/payout-banks/$id")->assertOk();
+    $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertNotFound();
+    $this->getJson("$url/transfers/{$review['transfer']['id']}")->assertOk()->assertJsonPath('data.bank.holder','Alex Test');
+})->with(['PRIVATE','BUSINESS']);
+
+it('blocks confirmation when Wise returns a different BSB for the saved account', function () {
+    $url='/api/admin/bookboll-balance';
+    $routing='062000';
+    treasuryWiseFixtures(overrides:['*/accounts'=>Http::response(['id'=>4]), '*/accounts/4'=>function () use (&$routing) {
+        return Http::response(['id'=>4,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,
+            'name'=>['fullName'=>'Recipient'],'details'=>['accountNumber'=>'00112345','bsbCode'=>$routing]]);
+    }]);
+    $id=$this->postJson("$url/payout-banks",['holder'=>'Recipient','bank_name'=>'Bank','routing'=>$routing,'account'=>'00112345'])->assertOk()->json('data.default_id');
+    $this->postJson("$url/sandbox",['bank_id'=>$id])->assertOk();
+    $review=$this->postJson("$url/quotes",['mode'=>'wise_sandbox','bank_id'=>$id,'amount_minor'=>10000])->assertOk()->json('data');
+    $routing='063000';
+    $this->postJson("$url/transfers/{$review['transfer']['id']}/submit", ['fingerprint'=>$review['fingerprint'],'confirmed'=>true])->assertConflict();
+    Http::assertNotSent(fn ($r)=>str_ends_with($r->url(),'/transfers'));
+});
