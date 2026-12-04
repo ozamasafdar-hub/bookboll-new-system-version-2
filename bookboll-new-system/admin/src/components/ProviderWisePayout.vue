@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { walletMoney } from '../lib/walletDirectory.js'
 import { apiFetch } from '../lib/api.js'
 const props = defineProps({ payout: Object, transfer: Object, canSend: Boolean })
 const emit = defineEmits(['updated'])
@@ -7,7 +8,7 @@ const current = ref(props.transfer), busy = ref(false), error = ref(''), confirm
 const cancelReason = ref('')
 const cancelConfirmed = ref(false)
 watch(() => props.transfer, value => { current.value = value })
-const money = value => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'AUD' }).format((value || 0) / 100)
+const money = walletMoney
 const expired = computed(() => !current.value?.expires_at || new Date(current.value.expires_at) <= new Date())
 const state = computed(() => props.payout.status === 'cancelled' ? 'Request cancelled' : ({ quoted: 'Ready for approval', awaiting_funding: 'Waiting for funding', processing: 'Processing with Wise', sent: 'Sent by Wise', needs_review: 'Needs attention in Wise', cancellation_pending:'Cancellation requested', return_pending:'Waiting for returned funds', returned:'Returned to wallet', cancelled:'Cancelled before funding' })[current.value?.status] || 'Review the transfer')
 const resolved = computed(() => ['cancelled','returned'].includes(props.payout.status) || !!current.value?.resolved_at)

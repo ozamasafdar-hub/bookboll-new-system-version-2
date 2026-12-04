@@ -12,7 +12,7 @@ watch(()=>[props.paymentId,props.scope],async ([id,scope])=>{
   try{const r=await apiFetch(`/admin/payments/${id}/processing-cost?scope=${scope}`);if(!r.success)throw Error(r.message);if(v===version)data.value=r.data}
   catch(e){if(v===version)error.value=e.message}
 },{immediate:true})
-const money=(v,c,f=100)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c}).format(v/f)
+const money=(v,c,f=100)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:c==='AUD'?'code':'symbol'}).format(v/f)
 const settled=v=>money(v,data.value.cost.settlement_currency,data.value.settlement_minor_factor)
 const canCheck=computed(()=>{
   const r=data.value?.report

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\BusinessWalletLedger;
 use App\Services\BusinessWalletStatement;
 use App\Services\ProviderWisePayouts;
+use App\Services\TransactionRecords;
 use App\Services\WiseProviderGateway;
 use App\Support\AccessScope;
 use App\Support\AccountAdministration;
@@ -55,6 +56,11 @@ class BusinessWalletController extends Controller
             ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))
             ->get(['id', 'booking_id', 'amount', 'currency', 'financial_context']);
 
+        $debts = BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')
+            ->whereNull('voided_at')->with('booking:id,booking_id')->get();
+        $receiptIds = $debts->mapWithKeys(fn ($debt) => [$debt->id => str_starts_with($debt->event_key, 'member-offline:') ? (int) substr($debt->event_key, strlen('member-offline:')) : null]);
+        $receiptMembers = app(TransactionRecords::class)->offlineReceiptMembers($r->user(), $receiptIds);
+
         return sendSuccess('Business wallets', [
             'can_manage_payouts' => $admin && ! BusinessSupport::session(),
             'pending_settlements'=>$settling->map(fn ($p) => ['payment_id'=>$p->id, 'business_id'=>$p->financial_context['business_id'],
@@ -63,7 +69,7 @@ class BusinessWalletController extends Controller
                 'bank_last4' => substr($b->wallet_bank_profile['bank']['iban'] ?? $b->wallet_bank_profile['bank']['account'] ?? '', -4),
                 'bank_country' => $b->wallet_bank_profile['bank']['country'] ?? null, 'auto_payout' => $b->wallet_bank_profile['auto_payout'] ?? true,
                 'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
-            'pending_debts' => BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')->whereNull('voided_at')->with('booking:id,booking_id')->get()->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'booking_ref'=>$d->type==='membership_fee'?'Offline membership collection':$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
+            'pending_debts' => $debts->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'member_id'=>$receiptMembers->get($receiptIds->get($d->id)), 'receipt_id'=>$receiptMembers->has($receiptIds->get($d->id)) ? $receiptIds->get($d->id) : null, 'booking_ref'=>$d->type==='membership_fee'?'Offline membership collection':$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
             'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
             'pending_payouts' => $admin ? BusinessWalletPayout::with('wiseTransfer')->whereIn('wallet_id', $wallets->modelKeys())
                 ->where(fn($q)=>$q->where('status','pending')->orWhereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review','cancellation_pending'])->whereNull('resolved_at')))
@@ -107,19 +113,19 @@ class BusinessWalletController extends Controller
     {
         $admin = PaymentRefundAccess::allows($r->user());
         abort_unless($admin || AccessScope::isProviderScoped($r->user()),403);
-        $entry = \App\Models\BusinessWalletEntry::with('wallet:id,business_id')
+        $entry = \App\Models\BusinessWalletEntry::with('wallet:id,business_id,currency')
             ->when(!$admin,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',AccessScope::businessId($r->user()) ?: 0)))
             ->where(function($q) use ($id) {
                 $q->where('payment_id',$id)->orWhere('metadata->charge_record_id',$id)
                     ->orWhereIn('id',\App\Models\BusinessWalletDebt::where('charge_record_id',$id)->select('wallet_entry_id'));
             })->orderByRaw("CASE WHEN type = 'online_payment' THEN 0 ELSE 1 END")->oldest('id')->first();
-        return sendSuccess('Payment wallet',['wallet'=>$entry ? ['id'=>$entry->wallet_id,'entry'=>$entry->id,'business_id'=>$entry->wallet->business_id] : null]);
+        return sendSuccess('Payment wallet',['wallet'=>$entry ? ['id'=>$entry->wallet_id,'entry'=>$entry->id,'business_id'=>$entry->wallet->business_id,'currency'=>$entry->wallet->currency] : null]);
     }
 
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)
     {
         $w = $this->wallet($r, $id);
-        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available,next_month', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'entry_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
+        $d = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'type' => 'nullable|string|max:40', 'channel' => 'nullable|in:marketplace,site,admin', 'state' => 'nullable|in:held,available,next_month', 'page' => 'nullable|integer|min:1', 'search' => 'nullable|string|max:100', 'booking_id' => 'nullable|integer|min:1', 'payment_id'=>'nullable|integer|min:1', 'entry_id'=>'nullable|integer|min:1', 'payout_id'=>'nullable|integer|min:1', 'statement'=>'nullable|boolean']);
         $q = $w->entries()->with(['booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context', 'booking.listing:id,name', 'booking.venue:id,name', 'payment:id,payment_id,processing_cost,financial_context,amount,currency'])->orderByDesc('id');
         if (! empty($d['booking_id'])) {
             $q->where('booking_id', $d['booking_id']);
@@ -158,12 +164,13 @@ class BusinessWalletController extends Controller
         }
         $entries = $q->paginate(50);
         }
-        $payouts = $w->payouts()->with('wiseTransfer')->latest('id')->limit(100)->get()->map(fn ($p) => $p->makeHidden('wiseTransfer')->toArray() + [
+        $payouts = $w->payouts()->with('wiseTransfer')->when($d['payout_id'] ?? null, fn ($q, $id) => $q->whereKey($id))->latest('id')->limit(100)->get()->map(fn ($p) => $p->makeHidden('wiseTransfer')->toArray() + [
             'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) ($p->receipt_path || $p->wiseTransfer?->sent_at),
             'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer),
             'replacement_id'=>BusinessWalletPayout::where('replacement_of',$p->id)->value('id')]);
 
+        app(TransactionRecords::class)->attachWalletLinks($r->user(), $entries->getCollection());
         $venues = AccessScope::allowedVenueIds($r->user());
         $listings = AccessScope::pinnedListingIds($r->user());
         $platform = AccessScope::isPlatform($r->user());

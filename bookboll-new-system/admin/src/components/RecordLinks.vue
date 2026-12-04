@@ -18,7 +18,7 @@ watch(()=>[props.bookingId,props.paymentId,mayWallet.value,props.current,props.h
  try {
    const path=props.paymentId?'/admin/business-wallets/for-payment/'+props.paymentId:'/admin/business-wallets/for-booking/'+props.bookingId
    const result=await apiFetch(path)
-   if(version===request && result.success) wallet.value=result.data.wallet
+   if(version===request && result.success && result.data.wallet?.currency==='AUD') wallet.value=result.data.wallet
  } catch { /* The record stays usable when a related wallet is unavailable. */ }
 },{immediate:true})
 const paymentTo=computed(()=>({path:'/payments',query:props.paymentId?{payment:String(props.paymentId)}:{booking:String(props.bookingId),ref:props.bookingRef||undefined}}))

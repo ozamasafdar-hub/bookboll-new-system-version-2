@@ -40,7 +40,7 @@ const payment = computed(() =>
       }}<ArrowUpRight
     /></router-link>
     <router-link
-      v-if="wallet && (can(CAP.VIEW_WALLET) || can(CAP.MANAGE_PAYOUTS))"
+      v-if="wallet?.currency === 'AUD' && (can(CAP.VIEW_WALLET) || can(CAP.MANAGE_PAYOUTS))"
       :to="{
         path: '/payment-setup',
         query: { business: wallet.business, wallet: wallet.wallet, entry: wallet.id },

@@ -118,7 +118,8 @@ it('links the wallet, payment, customer and member to the same storefront receip
     $this->getJson($wallet.'/entries/'.$entry->id.'/records')->assertOk()->assertJsonPath('data.member_id',$order->member_id)
         ->assertJsonPath('data.program_id',$this->program->id)->assertJsonPath('data.customer_id',$this->buyer->id);
     $this->getJson('/api/admin/business-wallets/for-payment/'.$order->payment_id)->assertOk()->assertJsonPath('data.wallet.entry',$entry->id);
-    $this->getJson($wallet.'/entries?statement=1&entry_id='.$entry->id)->assertOk()->assertJsonPath('data.entries.data.0.id',$entry->id);
+    $this->getJson($wallet.'/entries?statement=1&entry_id='.$entry->id)->assertOk()->assertJsonPath('data.entries.data.0.id',$entry->id)
+        ->assertJsonPath('data.entries.data.0.source_payment_id',$order->payment_id);
     $this->getJson('/api/admin/payments/'.$order->payment_id.'/details')->assertOk()->assertJsonPath('data.records.member_id',$order->member_id)
         ->assertJsonPath('data.document.receipt_id',ProviderMemberPayment::sole()->id);
 })->with(['marketplace','provider_site']);
@@ -248,6 +249,9 @@ it('collects an existing recurring member’s next period at the plan price and 
     $offline = ['request_id' => (string) Str::uuid(), 'charge_id' => $m->charges()->sole()->id, 'amount' => 25, 'method' => 'cash', 'paid_on' => now()->toDateString()];
     $path = '/api/admin/provider-members/'.$m->id.'/payments';
     $this->actingAs($this->owner)->postJson($path, $offline)->assertOk();
+    $cashReceipt = ProviderMemberPayment::where('method', 'cash')->sole();
+    $this->getJson('/api/admin/business-wallets')->assertOk()->assertJsonPath('data.pending_debts.0.member_id', $m->id)
+        ->assertJsonPath('data.pending_debts.0.receipt_id', $cashReceipt->id);
     $this->travel(5)->seconds();
     $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order) => ['id' => 'cs_test_'.$order->id, 'url' => 'https://checkout.stripe.com/example']);
     $this->actingAs($this->buyer);
@@ -268,6 +272,14 @@ it('collects an existing recurring member’s next period at the plan price and 
     $next = MembershipCollection::latest('id')->first();
     expect($next->member_id)->toBe($first->member_id)->and($next->charge_id)->not->toBe($first->charge_id)->and($next->amount_minor)->toBe(8000);
     $this->actingAs($this->owner)->postJson($path.'/'.ProviderMemberPayment::where('method', 'cash')->sole()->id.'/void', ['reason' => 'Duplicate receipt'])->assertOk();
+    $feeEntry = BusinessWalletEntry::findOrFail($debt->wallet_entry_id);
+    $feeRows = $this->getJson('/api/admin/business-wallets/'.$feeEntry->wallet_id.'/entries?statement=1&type=offline_fee')
+        ->assertOk()->json('data.entries.data');
+    expect($feeRows)->toHaveCount(2);
+    foreach ($feeRows as $row) {
+        expect((int) $row['receipt_member_id'])->toBe($m->id)
+            ->and((int) $row['metadata']['member_payment_id'])->toBe($cashReceipt->id);
+    }
     expect((int) BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toBe(0);
 });
 

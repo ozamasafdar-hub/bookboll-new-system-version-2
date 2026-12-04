@@ -1,8 +1,20 @@
+export const walletCurrency = 'AUD'
+
+export function walletMoney(minor, currency = walletCurrency, factor = 100) {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' })
+    .format(Number(minor || 0) / factor)
+}
+
+export function businessAudWallets(data, businessId) {
+  return (data?.wallets || []).filter(wallet =>
+    wallet.currency === walletCurrency && String(wallet.business_id) === String(businessId))
+}
+
 export const payoutHelp = {
-  current: 'Bookboll holds online earnings for 14 days from payment to allow for payment gateway processing. This estimate includes cleared funds and earnings due to clear by month-end, after fees, refunds and amounts reserved for payout.',
-  next: 'These are earnings from recorded payments whose 14-day hold ends next month. Any balance still owed at this month’s close is deducted. Future sales and refunds can change the amount.',
-  pending: 'These funds are already reserved for payout. The request is awaiting approval or the transfer is being processed.',
-  sent: 'Total recorded as sent to the bank across all payout periods. Cancelled, returned and unresolved return transfers are excluded. The receiving bank determines when the money arrives.',
+  current: 'What should be ready for the automatic month-end payout. It includes payments that clear by the last day of the month, after refunds and fees.',
+  next: 'These payments are still in the 14-day processing period. They are expected to clear in time for next month’s payout.',
+  pending: 'Money already set aside for a payout. The request is waiting for approval or the bank transfer is underway.',
+  sent: 'Money sent to your bank, after any returned transfers. Your bank determines when it reaches your account.',
 }
 
 // An empty business selection means all businesses for payout administrators only.
@@ -20,7 +32,7 @@ export function walletBusinessSelection(data, query = {}) {
 
 export function walletDirectoryRows(data) {
   return (data?.businesses || []).flatMap(business => {
-    const wallets = (data.wallets || []).filter(w => String(w.business_id) === String(business.id))
+    const wallets = businessAudWallets(data, business.id)
     const pendingFees = (data.pending_debts || []).filter(d => String(d.business_id) === String(business.id)).length
     const pendingSettlements = (data.pending_settlements || []).filter(p => String(p.business_id) === String(business.id)).length
     return (wallets.length ? wallets : [null]).map(wallet => ({ business, wallet, pendingFees, pendingSettlements }))

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createServer } from 'vite'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { walletBusinessSelection, walletDirectoryRows, walletCurrencyTotals } from '../src/lib/walletDirectory.js'
+import { walletBusinessSelection, walletDirectoryRows, walletCurrencyTotals, walletMoney } from '../src/lib/walletDirectory.js'
 
 const data = {
   can_manage_payouts: true,
@@ -39,38 +39,45 @@ test('providers stay in their own business even with another business in the URL
 
 test('the directory retains businesses without settled funds and shows their pending records', () => {
   const rows = walletDirectoryRows(data)
-  assert.equal(rows.length, 4)
+  assert.equal(rows.length, 3)
   const unsettled = rows.find(row => row.business.id === 3)
   assert.equal(unsettled.wallet, null)
   assert.equal(unsettled.pendingFees, 1)
   assert.equal(unsettled.pendingSettlements, 1)
 })
 
-test('totals keep currencies and minor units separate without netting business debts', () => {
+test('the AUD wallet excludes earlier currency ledgers without netting business debts', () => {
   const totals = walletCurrencyTotals(walletDirectoryRows(data))
   assert.deepEqual(totals, [
     { key: 'AUD:100', currency: 'AUD', factor: 100, monthEnd: 6000, nextMonth: 1200, inProgress: 16000 },
-    { key: 'JPY:1', currency: 'JPY', factor: 1, monthEnd: 2500, nextMonth: 150, inProgress: 0 },
   ])
   assert.deepEqual(walletCurrencyTotals(walletDirectoryRows({ businesses: [{ id: 1 }], wallets: [] })), [])
 })
 
-test('the real directory renders separate currency balances and wallet links for unsettled businesses', async () => {
+test('the directory shows AUD amounts and links for businesses awaiting their first AUD settlement', async () => {
   const vite = await createServer({ root: process.cwd(), server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' })
   try {
     const { default: WalletDirectory } = await vite.ssrLoadModule('/src/components/WalletDirectory.vue')
     const html = await renderToString(createSSRApp({ render: () => h(WalletDirectory, { data }) }))
     assert.match(html, /3 businesses/)
     assert.match(html, />AUD<\/h3>/)
-    assert.match(html, />JPY<\/h3>/)
+    assert.doesNotMatch(html, /JPY/)
     assert.match(html, /Open wallet for New Club/)
-    assert.match(html, /No settled funds yet/)
+    assert.match(html, /No AUD settlements yet/)
     assert.match(html, /1 offline fees awaiting conversion/)
     assert.match(html, /1 payments settling/)
-    assert.match(html, /balance owed/)
-    assert.match(html, /Available for next month/)
+    assert.doesNotMatch(html, /balance owed/)
+    assert.match(html, /For next month’s payout/)
     assert.match(html, /About this month’s estimate/)
     assert.match(html, /About next month’s funds/)
-    assert.match(html, /A?\$60\.00/)
+    assert.match(html, /AUD\s*60\.00/)
   } finally { await vite.close() }
+})
+
+test('a business with only an earlier currency can open its empty AUD wallet', () => {
+  const legacy = { ...data, wallets: [data.wallets[1]] }
+  assert.equal(walletDirectoryRows(legacy).find(row => row.business.id === 1).wallet, null)
+  assert.deepEqual(walletCurrencyTotals(walletDirectoryRows(legacy)), [])
+  assert.match(walletMoney(-4395), /-.*AUD\s*43\.95/)
+  assert.match(walletMoney(100, 'JPY', 1), /JPY\s*100$/)
 })

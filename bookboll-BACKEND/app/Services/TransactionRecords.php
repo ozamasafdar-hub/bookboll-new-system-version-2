@@ -87,6 +87,36 @@ final class TransactionRecords
         return ProviderMember::with('program.venue')->whereIn('program_id', MembershipListingPolicy::scope(ClassProgram::query(), $actor)->select('id'))->find($id);
     }
 
+    /** Resolve links once per statement page, including fees posted before the payment ID was stored on the entry. */
+    public function attachWalletLinks(User $actor, $entries): void
+    {
+        if ($entries->isEmpty() || ! $actor->hasCapability('accept_payments')) {
+            return;
+        }
+
+        $fees = BusinessWalletDebt::whereIn('wallet_entry_id', $entries->where('type', 'offline_fee')->pluck('id'))
+            ->whereNotNull('charge_record_id')->pluck('charge_record_id', 'wallet_entry_id');
+        $ids = $entries->mapWithKeys(fn ($entry) => [$entry->id => $entry->metadata['charge_record_id'] ?? $fees->get($entry->id) ?? $entry->payment_id]);
+        $visible = app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($ids->filter()->unique()->values()->all())->pluck('id')->flip();
+        $receipts = $this->offlineReceiptMembers($actor, $entries->pluck('metadata.member_payment_id'));
+        foreach ($entries as $entry) {
+            $id = $ids->get($entry->id);
+            $entry->setAttribute('source_payment_id', $visible->has($id) ? $id : null);
+            $entry->setAttribute('receipt_member_id', $receipts->get($entry->metadata['member_payment_id'] ?? null));
+        }
+    }
+
+    public function offlineReceiptMembers(User $actor, $receiptIds)
+    {
+        if (! $actor->hasCapability('accept_payments') || ! $actor->hasAnyCapability(['view_subscriptions', 'manage_subscriptions']) || $receiptIds->filter()->isEmpty()) {
+            return collect();
+        }
+
+        $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor)->select('id');
+        return ProviderMemberPayment::whereKey($receiptIds->filter()->unique()->values()->all())
+            ->whereIn('member_id', ProviderMember::whereIn('program_id', $programs)->select('id'))->pluck('member_id', 'id');
+    }
+
     public function walletEntry(User $actor, BusinessWalletEntry $entry): array
     {
         if ($entry->payment_id) {
@@ -124,7 +154,7 @@ final class TransactionRecords
         $entries = collect();
         $business = MembershipListingPolicy::business($member->program);
         if ($business && $actor->hasAnyCapability(['view_wallet', 'manage_payouts'])) {
-            $entries = BusinessWalletEntry::with('wallet:id,business_id')->whereHas('wallet', fn ($q) => $q->where('business_id', $business->id))
+            $entries = BusinessWalletEntry::with('wallet:id,business_id,currency')->whereHas('wallet', fn ($q) => $q->where('business_id', $business->id))
                 ->where(function ($q) use ($orders, $receipts) {
                     $q->where(fn ($online) => $online->where('type', 'online_payment')->whereIn('payment_id', $orders->pluck('payment_id')))
                         ->orWhere(fn ($offline) => $offline->where('type', 'offline_fee')->where('amount_minor', '<', 0)->whereIn('metadata->member_payment_id', $receipts->modelKeys()));
@@ -138,7 +168,7 @@ final class TransactionRecords
             $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
 
             return $receipt->toArray() + ['payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
-                'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id] : null];
+                'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id, 'currency' => $entry->wallet->currency] : null];
         });
     }
 }
