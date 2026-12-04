@@ -260,7 +260,7 @@ class BookbollTreasury
             abort_unless($t->bank_snapshot === $connection['bank'],409,'The Wise destination changed after this review. No transfer was submitted.');
             abort_unless($connection['available_minor'] >= $t->debit_minor,409,'The Wise balance changed. Review a smaller transfer.');
         }
-        $t = DB::transaction(function () use ($t) {
+        $t = DB::transaction(function () use ($t, $fingerprint) {
             $a = BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
             $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             if ($t->status !== 'quoted') return $t;
