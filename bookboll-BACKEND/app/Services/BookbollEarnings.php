@@ -38,7 +38,8 @@ class BookbollEarnings
         if (($refund && !in_array($refund->status, ['failed', 'canceled', 'cancelled'], true)) || !empty($p->processor_adjustment) || $p->status === 'refunded') {
             // A retained fee can be a provider debt, not received cash. Never make it withdrawable.
             $state = 'Refund / adjustment review';
-            if ($confirmed && $refund && $refund->status === 'succeeded' && $refund->requested_for === 'bookboll') {
+            // Reverse the earnings allocated to this receipt. Its original processing cost stays with its payer.
+            if ($confirmed && $refund && $refund->status === 'succeeded' && ($owned || !$refund->retainsBookbollFee())) {
                 $adjustment = -($owned ? $gross : $commission);
                 $earnings += $adjustment;
             }

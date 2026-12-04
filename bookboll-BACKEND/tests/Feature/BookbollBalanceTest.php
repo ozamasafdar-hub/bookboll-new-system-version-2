@@ -206,6 +206,33 @@ it('does not invent AUD from missing or foreign settlement evidence', function (
     $this->getJson('/api/admin/bookboll-balance')->assertOk()->assertJsonPath('data.balances.available_minor',0)->assertJsonPath('data.balances.awaiting_minor',0);
 })->with([[['status'=>'pending']],[['settlement_currency'=>'USD']]]);
 
+it('reverses settled booking earnings once and leaves the original Stripe cost with its payer', function ($operator, $payer, $initiator, $adjustment, $expense, $net) {
+    $payment = treasuryPayment([
+        'settlement_payment_minor' => 5212, 'settlement_bookboll_fee_minor' => 1042,
+        'settlement_fee_minor' => 316, 'payer' => $payer,
+    ], ['operator' => $operator], ['amount' => 125]);
+    $refund = PaymentRefund::create([
+        'source_payment_id' => $payment->id, 'requested_by' => $this->actor->id, 'charge_id' => $payment->charge_id,
+        'idempotency_key' => uniqid(), 'amount_minor' => 12500, 'currency' => 'QAR', 'status' => 'succeeded',
+        'requested_for' => $initiator, 'policy_version' => 2, 'reason' => 'requested_by_customer',
+        'payment_ids' => [$payment->id], 'before' => [],
+    ]);
+    $payment->forceFill(['payment_refund_id' => $refund->id, 'status' => 'refunded'])->saveQuietly();
+
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$payment->id)->assertOk()
+        ->assertJsonPath('data.entry.adjustment_minor', $adjustment)
+        ->assertJsonPath('data.entry.bookboll_processing_minor', $expense)
+        ->assertJsonPath('data.entry.amount_minor', $net);
+    $this->getJson('/api/admin/bookboll-balance/earnings')->assertOk()
+        ->assertJsonPath('data.entries.data.0.amount_minor', $net);
+    $this->getJson('/api/admin/bookboll-balance')->assertOk()
+        ->assertJsonPath('data.balances.awaiting_minor', 0)->assertJsonPath('data.balances.available_minor', 0);
+})->with([
+    ['bookboll', 'bookboll', 'customer', -5212, 316, -316],
+    ['provider', 'provider', 'customer', -1042, 0, 0],
+    ['provider', 'provider', 'provider', -1042, 0, 0],
+]);
+
 it('keeps refund liabilities and retained provider debts out of reconciliable cash', function ($by,$expected) {
     $p=treasuryPayment();
     $r=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,'idempotency_key'=>uniqid(),'amount_minor'=>10000,'currency'=>'QAR','status'=>'succeeded','requested_for'=>$by,'reason'=>'requested_by_customer','payment_ids'=>[$p->id],'before'=>[]]);
