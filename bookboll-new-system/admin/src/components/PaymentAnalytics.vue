@@ -1,5 +1,9 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
+import { paymentRegisterLocation, paymentViewScope } from '../lib/paymentViewHistory.js'
+import { supportSession } from '../lib/businessSupport.js'
 import { RefreshCw, ChevronRight, ArrowUpRight } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -14,6 +18,8 @@ import HBarChart from './viz/HBarChart.vue'
 import ExternalBusinessTotals from './ExternalBusinessTotals.vue'
 import '../pages/payments.css'
 
+const props = defineProps({ feeRegister:Boolean })
+const router = useRouter()
 const filters = reactive(defaults()), period = ref('all')
 const data = ref(null), loading = ref(true), error = ref(''), chartCurrency = ref(''), trendMetric = ref('')
 const options = computed(() => data.value?.filter_options || { currencies:[], venues:[], listings:[], programs:[], businesses:[] })
@@ -26,7 +32,7 @@ const invalid = computed(() => filterError(filters))
 const usable = computed(() => !!data.value && !loading.value && !error.value && !invalid.value)
 const currencyOptions = computed(() => options.value.currencies.map(value => ({ value, label:value })))
 const chartCurrencies = computed(() => summary.value.map(row => row.currency))
-const choices = computed(() => filterChoices(filters, options.value, platform.value))
+const choices = computed(() => filterChoices(filters, options.value, platform.value, props.feeRegister))
 const canReset = computed(() => !!(filters.from_date || filters.to_date || appliedCriteria(filters, choices.value).length))
 function changeFilter(key, value) {
   filters[key] = value
@@ -58,13 +64,21 @@ async function load(refresh = false) {
   const request = ++requestId
   if (invalid.value) { loading.value=false; return }
   loading.value=true; error.value=''
-  const result = await apiFetch('/admin/payments/analytics', {query:{...queryFilters(filters),report_version:2,presentation:platform.value ? 'receipts' : 'payments', ...(refresh === true ? {refresh:1} : {})}})
+  const result = await apiFetch('/admin/payments/analytics', {query:{...queryFilters(filters),report_version:2,presentation:props.feeRegister ? 'fees' : platform.value ? 'receipts' : 'payments', ...(refresh === true ? {refresh:1} : {})}})
   if (request !== requestId) return
   loading.value=false
   if (!result.success || !result.data?.analytics) { error.value=result.message || 'Could not load payment analytics.'; return }
   data.value=result.data
-  if (!chartCurrencies.value.includes(chartCurrency.value)) chartCurrency.value=chartCurrencies.value.includes('QAR') ? 'QAR' : chartCurrencies.value[0] || ''
+  if (!chartCurrencies.value.includes(chartCurrency.value)) {
+    chartCurrency.value = props.feeRegister
+      ? [...summary.value].sort((a,b) => b.earned_fees - a.earned_fees)[0]?.currency || ''
+      : chartCurrencies.value.includes('QAR') ? 'QAR' : chartCurrencies.value[0] || ''
+  }
   if (!metricOptions.value.some(([key]) => key === trendMetric.value)) trendMetric.value='collected_sales'
+}
+function openFeeRegister() {
+  const scope = paymentViewScope(currentUser.value, supportSession())
+  router.push(paymentRegisterLocation(scope, '/bookboll-fees', {filters, period:period.value}))
 }
 function setPeriod() { if (period.value !== 'custom') [filters.from_date,filters.to_date]=periodDates(period.value) }
 function reset() { period.value='all'; Object.assign(filters,defaults()) }
@@ -75,7 +89,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 
 <template>
   <div class="payments-page payment-analytics">
-    <div class="pa-heading"><div><h2>Payments &amp; revenue</h2><p>Same records and allocation rules as Payments. Staff-added bookings are included.</p></div><div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><router-link class="btn btn-secondary" to="/payments">Payment records <ArrowUpRight :size="15" /></router-link></div></div>
+    <div class="pa-heading"><div><h2>{{ feeRegister ? 'Bookboll fees' : 'Payments & revenue' }}</h2><p v-if="!feeRegister">Same records and allocation rules as Payments. Staff-added bookings are included.</p></div><div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="feeRegister" class="btn btn-primary" :disabled="!usable" @click="openFeeRegister">View fee transactions <ArrowUpRight :size="15" /></button><router-link v-else class="btn btn-secondary" to="/payments">Payment records <ArrowUpRight :size="15" /></router-link></div></div>
     <section class="pay-period" aria-label="Payment analytics filters">
       <label>Period<select v-model="period" aria-label="Payment analytics period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="custom">Custom dates</option></select></label>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" aria-label="Payment analytics start date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" aria-label="Payment analytics end date" /></label></template>
@@ -83,15 +97,16 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <p>Paid records use the payment date. Unpaid records use the date they were recorded.</p>
     </section>
     <div class="pa-controls">
-      <PaymentFilterControls :filters="filters" :choices="choices" :platform="platform" :ready="data?.report_version === 2" :can-reset="canReset"
+      <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="data?.report_version === 2" :can-reset="canReset"
         @change="changeFilter" @remove="removeFilter" @quick="key => selectQuickView(filters,key)" @reset="reset" />
     </div>
     <p v-if="invalid || error" class="pay-notice pay-error" role="alert">{{ invalid || error }} <button v-if="error" class="pay-link" @click="load">Try again</button></p>
-    <p v-if="usable && data.review_count" class="pay-notice">{{ data.review_count.toLocaleString() }} unresolved allocations are excluded from totals and charts. <router-link to="/payments">Review in Payments</router-link></p>
-    <p v-if="usable && data.fee_split_count" class="pay-notice">{{ data.fee_split_count.toLocaleString() }} own-venue allocations need a fee split. Confirmed receipts count once in Bookboll received; their fee and venue breakdowns remain incomplete.</p>
-    <PaymentTotalsOverview :platform="platform" :summary="summary" :loading="loading" :available="usable" />
-    <p v-if="loading" class="pa-state" role="status">Loading payment analytics…</p>
-    <template v-if="usable">
+    <p v-if="!feeRegister && usable && data.review_count" class="pay-notice">{{ data.review_count.toLocaleString() }} unresolved allocations are excluded from totals and charts. <router-link to="/payments">Review in Payments</router-link></p>
+    <p v-if="!feeRegister && usable && data.fee_split_count" class="pay-notice">{{ data.fee_split_count.toLocaleString() }} own-venue allocations need a fee split. Confirmed receipts count once in Bookboll received; their fee and venue breakdowns remain incomplete.</p>
+    <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="usable" />
+    <p v-if="loading" class="pa-state" role="status">{{ feeRegister ? 'Loading fee analytics…' : 'Loading payment analytics…' }}</p>
+    <FeeAnalyticsOverview v-if="usable && feeRegister" v-model:currency="chartCurrency" :summary="summary" :analytics="analytics" :types="choices.allocation_type" :can-reset="canReset" @reset="reset" />
+    <template v-else-if="usable">
       <p v-if="!summary.length" class="pa-state">No classified payment records match these filters.</p>
       <template v-else>
         <div class="pa-chart-toolbar"><div><h3>Revenue breakdown</h3><p>Amounts use one currency at a time. Received amounts are paid only.</p></div><label>Chart &amp; table currency<select v-model="chartCurrency" aria-label="Payment chart currency"><option v-for="currency in chartCurrencies" :key="currency">{{ currency }}</option></select></label></div>

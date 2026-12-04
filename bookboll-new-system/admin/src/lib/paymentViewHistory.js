@@ -27,16 +27,26 @@ export function readPaymentView(scope, path, history, storage) {
     return entries(storage || sessionStorage,scope).find(entry => entry.id === id && entry.path === path)?.view || null
   } catch { return null }
 }
-export function writePaymentView(scope, path, view, history, storage) {
-  if (!scope || (history?.state?.current && history.state.current !== path)) return null
+function storeView(scope, path, view, id, storage) {
+  if (!scope) return null
   try {
     const tab = storage || sessionStorage
     const previous = entries(tab,scope)
-    const id = paymentEntryId(history) || crypto.randomUUID()
-    if (!paymentEntryId(history)) history.replaceState({...history.state,[ENTRY]:id}, '')
     tab.setItem(STORE, JSON.stringify({scope,entries:[
       {id,path,view}, ...previous.filter(entry=>entry.id!==id).slice(0,MAX_ENTRIES-1),
     ]}))
+    return id
+  } catch { return null }
+}
+export function paymentRegisterLocation(scope, path, view, storage) {
+  const id = storeView(scope, path, view, crypto.randomUUID(), storage)
+  return id ? {path, state:{[ENTRY]:id}} : {path}
+}
+export function writePaymentView(scope, path, view, history, storage) {
+  if (!scope || (history?.state?.current && history.state.current !== path)) return null
+  try {
+    const id = storeView(scope, path, view, paymentEntryId(history) || crypto.randomUUID(), storage)
+    if (id && !paymentEntryId(history)) history.replaceState({...history.state,[ENTRY]:id}, '')
     return id
   } catch { return paymentEntryId(history) }
 }

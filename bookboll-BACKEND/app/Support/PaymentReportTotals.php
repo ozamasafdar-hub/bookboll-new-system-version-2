@@ -33,6 +33,13 @@ final class PaymentReportTotals
             'owned_unallocated', 'owned_unallocated_pending',
         ], 0);
         $s = &$this->currencies[$currency];
+        // The fee register supplies the posting status after resolving wallet deductions.
+        if (isset($row['fee_status'])) {
+            $s += ['fee_records'=>0, 'earned_fees'=>0, 'pending_fees'=>0];
+            $s['fee_records']++;
+            if (in_array($row['fee_status'], ['paid','posted','assessed','awaiting_conversion'], true)) $s['earned_fees'] += $amount;
+            if ($row['fee_status'] === 'pending') $s['pending_fees'] += $amount;
+        }
         $missingCost = $row['missing_gateway_cost'] ?? null;
         if ($missingCost) $this->incompleteBankCosts[$currency][$missingCost] = true;
         if (!empty($row['processing_cost'])) {
@@ -114,6 +121,7 @@ final class PaymentReportTotals
             $amounts['sales_net_revenue'] = $afterFees - $amounts['bank_charges'];
             $amounts['provider_sales_net_revenue'] = $afterFees - $amounts['provider_bank_charges'];
             $summary=['currency' => $currency] + array_map(fn ($minor) => Money::toMajor($minor, $currency), $amounts);
+            if (isset($amounts['fee_records'])) $summary['fee_records'] = $amounts['fee_records'];
             $summary['bank_charges_incomplete'] = !empty($this->incompleteBankCosts[$currency]);
             $summary['provider_bank_charges_incomplete'] = !empty($this->incompleteBankCosts[$currency]['provider']);
             if ($summary['bank_charges_incomplete'] && empty($this->confirmedBankCosts[$currency])) $summary['bank_charges'] = null;

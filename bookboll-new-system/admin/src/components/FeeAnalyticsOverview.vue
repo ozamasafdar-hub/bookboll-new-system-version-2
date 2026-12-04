@@ -1,0 +1,68 @@
+<script setup>
+import { computed } from 'vue'
+import { money, labelFor } from '../lib/paymentReport.js'
+import TrendChart from './viz/TrendChart.vue'
+
+const props = defineProps({
+  summary: { type:Array, required:true },
+  analytics: { type:Object, required:true },
+  types: { type:Array, required:true },
+  currency: { type:String, required:true },
+  canReset: Boolean,
+})
+defineEmits(['update:currency', 'reset'])
+const currencies = computed(() => [...props.summary].sort((a,b) => b.earned_fees - a.earned_fees || a.currency.localeCompare(b.currency)))
+const selected = rows => rows.find(row => row.currency === props.currency)
+const points = computed(() => props.analytics.timeline.map(group => ({
+  label:group.key, value:selected(group.summary)?.earned_fees ?? 0,
+})))
+const feeTypes = computed(() => (props.analytics.fee_types || [])
+  .map(group => ({label:labelFor(props.types,group.key), totals:selected(group.summary)}))
+  .filter(group => group.totals)
+  .sort((a,b) => b.totals.earned_fees - a.totals.earned_fees || a.label.localeCompare(b.label)))
+</script>
+
+<template>
+  <section v-if="!currencies.length" class="fee-empty" aria-live="polite">
+    <h3>No matching fee transactions</h3>
+    <button v-if="canReset" class="btn" @click="$emit('reset')">Clear filters</button>
+  </section>
+  <template v-else>
+    <section class="fee-panel">
+      <header><h3>Fee totals by currency</h3><p>Earned fees include paid commissions and assessed offline system fees. Pending and refunded fees are shown separately.</p></header>
+      <div class="fee-scroll"><table>
+        <thead><tr><th>Currency</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
+        <tbody><tr v-for="row in currencies" :key="row.currency" :class="{selected:row.currency === currency}">
+          <th scope="row"><label><input type="radio" name="fee-breakdown-currency" :checked="row.currency === currency" :aria-label="'Show breakdown for ' + row.currency" @change="$emit('update:currency',row.currency)" />{{ row.currency }}</label></th>
+          <td class="earned">{{ money(row.earned_fees,row.currency) }}</td><td>{{ money(row.pending_fees,row.currency) }}</td><td>{{ money(row.refunded,row.currency) }}</td><td>{{ row.fee_records.toLocaleString() }}</td>
+        </tr></tbody>
+      </table></div>
+    </section>
+    <section class="fee-panel">
+      <header><h3>Earned fees over time</h3><p>{{ analytics.grain === 'month' ? 'Monthly' : 'Daily' }} · {{ currency }}</p></header>
+      <div class="fee-chart"><TrendChart :points="points" mode="bars" color="var(--primary)" :height="190" :value-formatter="value => money(value,currency)" /></div>
+      <p v-if="analytics.undated_allocations" class="fee-note">Fee transactions without a recorded date appear in totals only.</p>
+    </section>
+    <section class="fee-panel">
+      <header><h3>Fees by type</h3><p>{{ currency }}</p></header>
+      <div class="fee-scroll"><table>
+        <thead><tr><th>Fee type</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
+        <tbody><tr v-for="item in feeTypes" :key="item.label"><th scope="row">{{ item.label }}</th>
+          <td class="earned">{{ money(item.totals.earned_fees,currency) }}</td><td>{{ money(item.totals.pending_fees,currency) }}</td><td>{{ money(item.totals.refunded,currency) }}</td><td>{{ item.totals.fee_records.toLocaleString() }}</td>
+        </tr></tbody>
+      </table></div>
+    </section>
+  </template>
+</template>
+
+<style scoped>
+.fee-panel,.fee-empty{min-width:0;border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden}
+.fee-panel header{padding:18px 20px 12px}.fee-panel h3,.fee-empty h3{margin:0;font-size:16px}.fee-panel p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+.fee-scroll{overflow-x:auto}.fee-panel table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.fee-panel th,.fee-panel td{padding:12px 20px;text-align:end;white-space:nowrap;border-top:1px solid var(--border)}.fee-panel th:first-child{text-align:start}
+.fee-panel thead th{background:var(--bg);color:var(--muted);font-size:12px;font-weight:600}.fee-panel tbody th{font-weight:600}
+.fee-panel .earned{font-weight:700}.selected{background:var(--primary-light,var(--bg))}.selected th:first-child{box-shadow:inset 3px 0 var(--primary)}
+.fee-panel label{display:inline-flex;align-items:center;gap:9px;cursor:pointer}.fee-panel input{accent-color:var(--primary);margin:0}
+.fee-chart{padding:0 16px 12px}.fee-panel .fee-note{padding:0 20px 12px}.fee-empty{padding:28px;text-align:center}.fee-empty button{margin-top:12px}
+@media(max-width:700px){.fee-panel td,.fee-panel th{padding:10px 12px}.fee-panel header{padding:14px 12px}.fee-chart{padding:0 4px 8px}}
+</style>

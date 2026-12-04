@@ -122,9 +122,16 @@ it('filters membership sales by purpose, program and sales channel on both dashb
     $this->getJson($receiptUrl.'&amount_max=90')->assertOk()->assertJsonPath('data.payments.total',0);
     $this->getJson($feeUrl)->assertOk()->assertJsonPath('data.payments.total',1)
         ->assertJsonPath('data.payments.data.0.category','provider_membership_fee');
+    $feeAnalytics = '/api/admin/payments/analytics?presentation=fees&program_id=17&fee_rate=10';
+    $this->getJson($feeAnalytics)->assertOk()->assertJsonPath('data.summary.0.earned_fees',10)
+        ->assertJsonPath('data.summary.0.fee_records',1)->assertJsonPath('data.summary.0.pending_fees',0)
+        ->assertJsonPath('data.analytics.fee_types.0.key','provider_membership_fee')
+        ->assertJsonPath('data.analytics.fee_types.0.summary.0.earned_fees',10);
+    $this->getJson($feeAnalytics.'&status=pending')->assertOk()->assertJsonCount(0,'data.summary');
     $this->getJson('/api/admin/payments/'.$sale->id.'/details')->assertOk()
         ->assertJsonPath('data.checkout_payment.amount',100)->assertJsonCount(2,'data.checkout_payment.allocations');
     $this->actingAs($this->provider)->getJson($feeUrl)->assertForbidden();
+    $this->getJson($feeAnalytics)->assertForbidden();
     $this->actingAs($this->platform);
     // A second instalment keeps its own receipt even with identical member, price and program.
     $next = $sale->replicate()->forceFill(['payment_id'=>'MEM-qa-next','date'=>'2026-12-10']);

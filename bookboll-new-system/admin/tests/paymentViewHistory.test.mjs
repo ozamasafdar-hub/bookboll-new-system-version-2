@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paymentViewScope, readPaymentView, writePaymentView } from '../src/lib/paymentViewHistory.js'
+import { paymentRegisterLocation, paymentViewScope, readPaymentView, writePaymentView } from '../src/lib/paymentViewHistory.js'
 
 function tab() {
   const data = new Map()
@@ -9,6 +9,14 @@ function tab() {
   return {history,storage}
 }
 const owner = {id:'1',business_id:'10',owner_user_id:'3',role:'provider_admin'}
+test('fee analytics opens the matching register without exposing search criteria in its link',()=>{
+  const {storage}=tab(), scope=paymentViewScope({id:'8',role:'admin'})
+  const view={filters:{fee_rate:['7'],search:'customer name'},period:'month'}
+  const {path,state}=paymentRegisterLocation(scope,'/bookboll-fees',view,storage)
+  assert.deepEqual(readPaymentView(scope,path,{state},storage),view)
+  assert.doesNotMatch(JSON.stringify({path,state}),/customer name|fee_rate/)
+  assert.equal(readPaymentView(paymentViewScope(owner),path,{state},storage),null)
+})
 test('history stores only an opaque pointer; Back and reload recover private tab filters for the original entry',()=>{
   const {storage,history} = tab(), scope=paymentViewScope(owner), view={filters:{search:'private customer',status:['paid']}}
   writePaymentView(scope,'/payments',view,history,storage)

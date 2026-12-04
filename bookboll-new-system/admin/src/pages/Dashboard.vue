@@ -6,17 +6,26 @@ import PaymentAnalytics from '../components/PaymentAnalytics.vue'
 import ProgramActivity from '../components/ProgramActivity.vue'
 import Bookings from './Bookings.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { CAP } from '../lib/permissions.js'
-const { can, currentOwnerUserId }=useCurrentUser()
+import { CAP, canAccessPage } from '../lib/permissions.js'
+import { supportSession } from '../lib/businessSupport.js'
+const { can, currentUser, currentOwnerUserId }=useCurrentUser()
 const route=useRoute(), router=useRouter()
-const analyticsTab=computed(()=>route.query.tab==='payments' && can(CAP.ACCEPT_PAYMENTS) ? 'payments' : ['programs','events'].includes(route.query.tab) ? route.query.tab : 'activity')
+const canViewFees = computed(() => !supportSession() && canAccessPage('/bookboll-fees', currentUser.value?.role, currentUser.value?.custom_permissions))
+const analyticsTab = computed(() => {
+  const tab = route.query.tab
+  if (tab === 'fees' && canViewFees.value) return 'fees'
+  if (tab === 'payments' && can(CAP.ACCEPT_PAYMENTS)) return 'payments'
+  return ['programs','events'].includes(tab) ? tab : 'activity'
+})
 function setAnalyticsTab(tab){ router.replace({query:{...route.query,tab:tab==='activity' ? undefined : tab}}) }
 </script>
 <template>
   <div class="page">
     <div class="page-header"><div><h1 class="page-title">Business analytics</h1><div class="page-subtitle">Bookings, payments, memberships and events across your business.</div></div><router-link to="/bookings" class="btn btn-primary"><BookOpen :size="16" />Manage bookings</router-link></div>
-    <nav class="analytics-tabs" aria-label="Analytics views"><button :aria-pressed="analyticsTab==='activity'" :class="{active:analyticsTab==='activity'}" @click="setAnalyticsTab('activity')">Bookings &amp; activity</button><button v-if="can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="analyticsTab==='payments'" :class="{active:analyticsTab==='payments'}" @click="setAnalyticsTab('payments')">Payments &amp; revenue</button><button :aria-pressed="analyticsTab==='programs'" :class="{active:analyticsTab==='programs'}" @click="setAnalyticsTab('programs')">Memberships</button><button :aria-pressed="analyticsTab==='events'" :class="{active:analyticsTab==='events'}" @click="setAnalyticsTab('events')">Events</button></nav>
-    <PaymentAnalytics v-if="analyticsTab==='payments'" :key="currentOwnerUserId || 'platform'" />
+    <nav class="analytics-tabs" aria-label="Analytics views"><button :aria-pressed="analyticsTab==='activity'" :class="{active:analyticsTab==='activity'}" @click="setAnalyticsTab('activity')">Bookings &amp; activity</button><button v-if="can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="analyticsTab==='payments'" :class="{active:analyticsTab==='payments'}" @click="setAnalyticsTab('payments')">Payments &amp; revenue</button>
+      <button v-if="canViewFees" :aria-pressed="analyticsTab==='fees'" :class="{active:analyticsTab==='fees'}" @click="setAnalyticsTab('fees')">Bookboll fees</button>
+      <button :aria-pressed="analyticsTab==='programs'" :class="{active:analyticsTab==='programs'}" @click="setAnalyticsTab('programs')">Memberships</button><button :aria-pressed="analyticsTab==='events'" :class="{active:analyticsTab==='events'}" @click="setAnalyticsTab('events')">Events</button></nav>
+    <PaymentAnalytics v-if="analyticsTab==='fees' || analyticsTab==='payments'" :key="[analyticsTab,currentUser?.id,currentOwnerUserId].join('-')" :fee-register="analyticsTab==='fees'" />
     <Bookings v-else-if="analyticsTab==='activity'" analytics :key="currentOwnerUserId || 'platform'" />
     <ProgramActivity v-else :key="[analyticsTab,currentOwnerUserId].join('-')" :section="analyticsTab" />
   </div>

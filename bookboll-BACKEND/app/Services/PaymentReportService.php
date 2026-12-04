@@ -65,7 +65,7 @@ final class PaymentReportService
         $providerView = !$platform && $request->input('presentation') === 'payments';
         $receiptView = $platform && $request->input('presentation') === 'receipts';
         $feeView = $request->input('presentation') === 'fees';
-        abort_if($feeView && !$platform, 403);
+        abort_if($feeView && (!$platform || \App\Support\BusinessSupport::session()), 403);
         $businessId = $platform ? null : AccessScope::businessId($actor);
         $query = $this->authorizedQuery($actor);
         $venueIds = AccessScope::allowedVenueIds($actor);

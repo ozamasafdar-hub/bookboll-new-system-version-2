@@ -31,7 +31,9 @@ final class PaymentReportAnalytics
     public function add(array $row): void
     {
         if ($row['row_kind'] === 'receipt' || in_array($row['category'], ['unclassified', 'cancelled_uncollected'], true)) return;
-        if (!in_array($row['status'], ['paid', 'pending', 'refunded'], true) && empty($row['processing_cost'])) return;
+        if (isset($row['fee_status'])) {
+            $this->bucket('fee_types', $row['allocation_type'], $row);
+        } elseif (!in_array($row['status'], ['paid', 'pending', 'refunded'], true) && empty($row['processing_cost'])) return;
         $date = self::date($row);
         if ($date) $this->bucket('timeline', $this->grain === 'month' ? substr($date, 0, 7) : $date, $row);
         else $this->undated++;
@@ -61,7 +63,9 @@ final class PaymentReportAnalytics
             }
         }
         $out = ['grain'=>$this->grain, 'undated_allocations'=>$this->undated];
-        foreach (['timeline', 'channels', 'methods', 'venues', 'purposes'] as $type) {
+        $types = ['timeline', 'channels', 'methods', 'venues', 'purposes'];
+        if (isset($this->groups['fee_types'])) $types[] = 'fee_types';
+        foreach ($types as $type) {
             $groups = $this->groups[$type] ?? [];
             ksort($groups);
             $out[$type] = array_values(array_map(fn ($group) => [
