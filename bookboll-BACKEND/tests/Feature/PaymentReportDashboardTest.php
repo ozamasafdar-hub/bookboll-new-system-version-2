@@ -889,6 +889,41 @@ it('includes historical aliases in direct collections with consistent filter, ro
     expect($response->json('data.filter_options.collection_kinds'))->toBe(['direct']);
 });
 
+it('keeps January partial refunds on the December payment in both outcome charts and registers', function () {
+    $booking = reportFixtureBooking($this->externalVenue, $this->provider);
+    $payment = reportFixturePayment($booking, 'full', 100, 'online', 'paid');
+    $payment->forceFill(['paid_at'=>'2026-12-21 12:00:00', 'date'=>'2026-12-21', 'charge_id'=>'ch_december_partial'])->saveQuietly();
+    foreach (['platform'=>700, 'venue'=>9300] as $bucket=>$minor) {
+        $payment->ownedAllocations()->create(['bucket'=>$bucket, 'amount_minor'=>$minor, 'currency'=>'QAR',
+            'fee_rate'=>7, 'basis'=>'provider_booking_quote']);
+    }
+    $this->travelTo(now()->parse('2027-01-08 12:00:00'));
+    $payment->forceFill(['processor_adjustment'=>['state'=>'refunded', 'loss_minor'=>2500,
+        'fee_loss_minor'=>175, 'provider_loss_minor'=>2325]])->saveQuietly();
+    foreach ([['receipts', $this->platform], ['payments', $this->provider]] as [$view, $actor]) {
+        $this->actingAs($actor);
+        $base = '?report_version=2&presentation='.$view;
+        $december = $base.'&from_date=2026-12-01&to_date=2026-12-31';
+        $january = $base.'&from_date=2027-01-01&to_date=2027-01-31';
+        $record = $this->getJson('/api/admin/payments/dashboard'.$december)->assertOk()->assertJsonPath('data.payments.total', 1)
+            ->assertJsonPath('data.payments.data.0.amount', 100)->json('data.payments.data.0');
+        $parts = $record['allocations'] ?? array_merge(...array_column($record['bookings'], 'allocations'));
+        expect(collect($parts)->where('status','paid')->sum('amount'))->toEqual(75)
+            ->and(collect($parts)->where('status','refunded')->sum('amount'))->toEqual(25);
+        $analytics = $this->getJson('/api/admin/payments/analytics'.$december)->assertOk()
+            ->assertJsonPath('data.customer_payment_outcomes.QAR.outcomes.paid.amount', 75)
+            ->assertJsonPath('data.customer_payment_outcomes.QAR.outcomes.refunded.amount', 25)
+            ->assertJsonPath('data.customer_payment_outcomes.QAR.outcomes.refunded.count', 1)->json('data.analytics');
+        foreach (['timeline'=>'2026-12-21', 'methods'=>'online'] as $group=>$key) {
+            $bucket = collect($analytics[$group])->firstWhere('key', $key)['summary'][0];
+            expect($bucket['collected_sales'])->toEqual(75)->and($bucket['customer_refunded'])->toEqual(25)
+                ->and($bucket['customer_pending'])->toEqual(0);
+        }
+        $this->getJson('/api/admin/payments/dashboard'.$january)->assertOk()->assertJsonPath('data.payments.total', 0);
+        $this->getJson('/api/admin/payments/analytics'.$january)->assertOk()->assertJsonPath('data.customer_payment_outcomes', []);
+    }
+});
+
 it('filters mixed provider payments by the actual combination of collection outcomes', function () {
     $payments = [];
     foreach ([1,2] as $i) {

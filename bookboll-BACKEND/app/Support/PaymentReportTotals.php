@@ -27,7 +27,7 @@ final class PaymentReportTotals
             'event_fees', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
             'provider_received', 'provider_online', 'provider_arrival', 'provider_manual', 'provider_pending',
             'provider_received_online', 'provider_received_offline', 'provider_received_other',
-            'provider_sales', 'provider_total_sales', 'refunded',
+            'provider_sales', 'provider_total_sales', 'refunded', 'customer_refunded',
             'owned_platform_fees', 'external_booking_fees', 'owned_venue_received', 'owned_venue_pending', 'owned_platform_pending',
             'external_marketplace_fees', 'external_site_fees', 'owned_marketplace_fees', 'owned_site_fees',
             'owned_unallocated', 'owned_unallocated_pending',
@@ -69,7 +69,11 @@ final class PaymentReportTotals
         $providerSale = $row['operator'] === 'provider' && in_array($row['channel'], ['marketplace', 'site'], true)
             && in_array($category, ['provider_booking_fee', 'provider_online', 'provider_arrival'], true);
         if (!$walletCharge && $providerSale && in_array($status, ['paid', 'pending'], true)) $s['provider_sales'] += $amount;
-        if ($status === 'refunded') { $s['refunded'] += $amount; return; }
+        if ($status === 'refunded') {
+            $s['refunded'] += $amount;
+            if (!$walletCharge) $s['customer_refunded'] += $amount;
+            return;
+        }
         if ($status === 'pending') {
             if (in_array($category, ['owned_online', 'owned_onsite', 'owned_platform_fee', 'owned_unallocated'], true)) {
                 $s['owned_pending'] += $amount;
@@ -115,6 +119,7 @@ final class PaymentReportTotals
         foreach ($this->currencies as $currency => $amounts) {
             $pending=$amounts['processing_costs_pending']??null;
             if (array_key_exists('processing_fees',$amounts)) $amounts['bookboll_net_received']=$amounts['bookboll_received']-$amounts['bookboll_processing_fees'];
+            $amounts['customer_pending'] = $amounts['total_sales'] - $amounts['collected_sales'];
             $afterFees = $amounts['collected_sales'] - $amounts['platform_fees'];
             $amounts['bank_charges'] = $amounts['processing_fees'] ?? 0;
             $amounts['provider_bank_charges'] = $amounts['provider_processing_fees'] ?? 0;

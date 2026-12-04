@@ -12,7 +12,8 @@ final class CustomerPaymentOutcomes
         $portions = [];
         $refunds = [];
         foreach ($allocations as $row) {
-            if (!empty($row['wallet_charge']) || in_array($row['category'], ['unclassified', 'cancelled_uncollected'], true)) continue;
+            if (!empty($row['wallet_charge']) || !empty($row['financial_context']['wallet_charge'])
+                || in_array($row['category'], ['unclassified', 'cancelled_uncollected'], true)) continue;
             $status = $row['status'];
             if (!in_array($status, ['paid', 'pending', 'refunded'], true)) continue;
             $currency = $row['currency'];

@@ -6,7 +6,7 @@ import { refundOrigins } from '../lib/paymentFilterControls.js'
 
 const props = defineProps({ report:{type:Object,required:true}, currency:{type:String,required:true} })
 const states = [
-  {key:'paid',label:'Paid',icon:CircleCheck,detail:'Customer payments collected before fees.'},
+  {key:'paid',label:'Paid',icon:CircleCheck,detail:'Amount kept after refunds, before fees.'},
   {key:'pending',label:'Pending',icon:Clock,detail:'Customer payments still to collect.'},
   {key:'refunded',label:'Refunded',icon:RotateCcw,detail:'Amounts marked refunded in the payment register.'},
 ]

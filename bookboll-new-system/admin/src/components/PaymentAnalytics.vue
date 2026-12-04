@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
+import PaymentOutcomeCharts from './PaymentOutcomeCharts.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
 import { paymentRegisterLocation, paymentViewScope } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
@@ -112,6 +113,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <template v-else>
         <div class="pa-chart-toolbar"><div><h3>Payments and revenue breakdown</h3></div><label>Chart &amp; table currency<select v-model="chartCurrency" aria-label="Payment chart currency"><option v-for="currency in chartCurrencies" :key="currency">{{ currency }}</option></select></label></div>
         <PaymentStatusBreakdown :report="data.customer_payment_outcomes?.[chartCurrency] || {}" :currency="chartCurrency" />
+        <PaymentOutcomeCharts :analytics="analytics" :currency="chartCurrency" />
         <section class="pay-panel pa-purpose"><h3>Memberships vs venue bookings</h3><p>Collected sales by payment purpose · {{ chartCurrency }}</p><HBarChart :rows="purposeBars" color="var(--primary)" :value-formatter="v => money(v,chartCurrency)" /></section>
         <div class="pa-grid">
           <section class="pay-panel"><div class="pa-panel-head"><div><h3>{{ trendTitle }}</h3><p>{{ analytics.grain === 'month' ? 'Monthly' : 'Daily' }} · {{ chartCurrency }}</p></div><label class="pa-metric-label">Show<select v-model="trendMetric" aria-label="Payment trend metric"><option v-for="[key,title] in metricOptions" :key="key" :value="key">{{ title }}</option></select></label></div><TrendChart :points="trendPoints" color="#0d9488" :prefix="chartCurrency + ' '" :value-formatter="v => money(v,chartCurrency)" :height="210" /><p v-if="analytics.undated_allocations" class="pa-note">{{ analytics.undated_allocations }} undated allocations are included in totals but cannot appear on the timeline.</p></section>
