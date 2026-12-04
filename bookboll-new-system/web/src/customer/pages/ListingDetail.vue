@@ -1087,6 +1087,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             <p v-else-if="!bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
             <div v-if="err" class="ld-err">{{ err }}</div>
+            <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
             <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>
             <button type="button" class="ld-map-btn" @click="step = 1"><ArrowLeft :size="16" /> Back to selection</button>
@@ -1104,7 +1105,6 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .cback-btn { background: none; border: none; cursor: pointer; padding: 0; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
 .ld-hero { height: 260px; border-radius: 20px; background-size: cover; background-position: center; background-color: var(--brand-accent); position: relative; }
-            <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
 .ld-hero.has-photo { cursor: zoom-in; }
 .ld-hero-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.85); }
 .ld-hero-expand { position: absolute; bottom: 10px; inset-inline-end: 10px; width: 32px; height: 32px; border-radius: 10px; background: rgba(8,12,20,.55); color: #fff; display: flex; align-items: center; justify-content: center; pointer-events: none; }

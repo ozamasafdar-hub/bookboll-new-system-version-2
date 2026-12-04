@@ -105,11 +105,12 @@ Artisan::command('payments:sync-processing-costs {--limit=50}', function () {
 })->purpose('Reconcile actual Stripe costs for new-policy bookings only');
 Schedule::command('payments:sync-processing-costs')->everyMinute()->withoutOverlapping();
 
-Schedule::call(function () {
+Artisan::command('payments:sync-customer-refunds', function () {
     $service = app(\App\Services\CustomerBookingCancellation::class);
     $ids = \Illuminate\Support\Facades\DB::table($service::TABLE)->where('next_attempt_at','<=',now())
         ->orderBy('next_attempt_at')->limit(50)->pluck('booking_id');
     foreach ($ids as $id) {
         try { $service->process($id); } catch (\Throwable $e) { report($e); }
     }
-})->everyMinute()->name('customer-booking-refunds')->withoutOverlapping();
+})->purpose('Reconcile outstanding customer booking refunds');
+Schedule::command('payments:sync-customer-refunds')->everyMinute()->withoutOverlapping();
