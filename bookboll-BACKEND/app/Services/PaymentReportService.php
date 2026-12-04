@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Payment;
 use App\Models\Venue;
 use App\Support\AccessScope;
+use App\Support\CustomerPaymentOutcomes;
 use App\Support\PaymentReference;
 use App\Support\PaymentReportCache;
 use App\Support\PaymentReportRules;
@@ -133,6 +134,7 @@ final class PaymentReportService
         $allocationFilters = array_diff_key($rowFilters, $receiptFilters);
         $receiptMatches = [];
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
+        $outcomes = $analyticsOnly && ($receiptView || $providerView) ? new CustomerPaymentOutcomes : null;
         foreach ($rows as &$row) {
             if ($feeView && !in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) continue;
             $row = $groups->decorate($row);
@@ -215,6 +217,7 @@ final class PaymentReportService
                     || !PaymentReportFilter::matches($entry, $receiptFilters)) continue;
                 $parts = $entry['allocations'] ?? (isset($entry['bookings'])
                     ? array_merge(...array_column($entry['bookings'], 'allocations')) : [$entry]);
+                $outcomes?->add($parts);
                 foreach ($parts as $part) {
                     if ($selectionOnly) {
                         if ($part['bulk_match']) $selection[] = ['id'=>(string)$part['id'], 'booking_id'=>$part['booking_id'], 'subscription_id'=>$part['subscription_id'] ?? null];
@@ -239,6 +242,7 @@ final class PaymentReportService
                     \App\Support\PaymentReportFilter::matches($r, ['refund_for'=>$request->input('refund_for')]))) continue;
                 if ($request->filled('search') && !collect($entry['allocations'])->contains(fn ($r) =>
                     \App\Support\PaymentReportFilter::matches($r, ['search'=>$request->input('search')]))) continue;
+                $outcomes?->add($entry['allocations']);
                 foreach ($entry['allocations'] as $allocation) {
                     $totals->add($allocation);
                     if ($analytics) $analytics->add($allocation);
@@ -300,6 +304,7 @@ final class PaymentReportService
             'payments' => ['data' => $visible, 'total' => $entryCount, 'allocation_total'=>$matched, 'current_page' => $page, 'per_page' => $perPage],
             'summary' => $totals->result(), 'review_count' => $totals->reviewCount,
             ...($analytics ? ['analytics'=>$analytics->result()] : []),
+            ...($outcomes ? ['customer_payment_outcomes'=>$outcomes->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
             'filter_options' => [
                 ...($receiptView || $feeView ? ['statuses'=>array_keys($statuses),'methods'=>array_keys($methods),

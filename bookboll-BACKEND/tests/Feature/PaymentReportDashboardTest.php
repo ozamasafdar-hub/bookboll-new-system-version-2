@@ -146,6 +146,27 @@ it('filters membership sales by purpose, program and sales channel on both dashb
     }
 });
 
+it('counts grouped customer payments by outcome within the selected business and currency', function () {
+    $deposits=sharedCheckoutFixture($this->externalVenue,$this->provider);
+    $deposits[1]->forceFill(['status'=>'refunded'])->saveQuietly();
+    $staff=reportFixtureBooking($this->externalVenue,$this->provider,'manual_admin');
+    reportFixturePayment($staff,'full',32.78,'cash','paid');
+    $own=reportFixtureBooking($this->ownVenue,$this->platform,'manual_admin');
+    reportFixturePayment($own,'full',50,'cash','paid')->forceFill(['currency'=>'AUD'])->saveQuietly();
+    $url='/api/admin/payments/analytics?presentation=';
+    $platform=$this->actingAs($this->platform)->getJson($url.'receipts')->assertOk()->json('data.customer_payment_outcomes');
+    expect($platform['QAR']['outcomes']['paid'])->toBe(['count'=>2, 'amount'=>57.78])
+        ->and($platform['QAR']['outcomes']['refunded'])->toBe(['count'=>1, 'amount'=>20])
+        ->and($platform['QAR']['outcomes']['pending'])->toBe(['count'=>2, 'amount'=>180])
+        ->and($platform['QAR']['refund_origins']['unrecorded'])->toBe(['count'=>1, 'amount'=>20])
+        ->and($platform['AUD']['outcomes']['paid'])->toBe(['count'=>1, 'amount'=>50]);
+    $scoped=$this->actingAs($this->provider)->getJson($url.'payments&method=cash')->assertOk()->json('data.customer_payment_outcomes');
+    expect($scoped)->not->toHaveKey('AUD')
+        ->and($scoped['QAR']['outcomes']['paid'])->toBe(['count'=>1, 'amount'=>32.78])
+        ->and($scoped['QAR']['outcomes']['pending'])->toBe(['count'=>2,'amount'=>180])
+        ->and($scoped['QAR']['outcomes'])->not->toHaveKey('refunded');
+});
+
 it('keeps payment analytics identical to the ledger including paid staff bookings and every breakdown', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
     $staff=reportFixtureBooking($this->externalVenue,$this->provider,'manual_admin');

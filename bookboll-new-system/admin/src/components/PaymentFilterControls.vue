@@ -28,7 +28,7 @@ function selectQuick(key) {
   emit('quick',key)
 }
 const quickOptions = computed(() => [
-  ['all',props.feeRegister?'All fees':'All payments'],['pending','Pending'],['refunded','Refunded'],['review','Needs review'],
+  ['all',props.feeRegister?'All fees':'All payments'],...(!props.feeRegister ? [['paid','Paid']] : []),['pending','Pending'],['refunded','Refunded'],['review','Needs review'],
 ].filter(([key]) => key === 'all' || (key === 'review' ? !props.feeRegister : props.choices.status.some(s => s.value === key))))
 const showRefundSource = computed(() => props.filters.refund_for.length || props.filters.status.some(s => ['refunded','partially_refunded','disputed'].includes(s)))
 const paymentFields = computed(() => props.feeRegister ? [

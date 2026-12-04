@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
 import { paymentRegisterLocation, paymentViewScope } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
@@ -76,9 +77,9 @@ async function load(refresh = false) {
   }
   if (!metricOptions.value.some(([key]) => key === trendMetric.value)) trendMetric.value='collected_sales'
 }
-function openFeeRegister() {
+function openRegister() {
   const scope = paymentViewScope(currentUser.value, supportSession())
-  router.push(paymentRegisterLocation(scope, '/bookboll-fees', {filters, period:period.value}))
+  router.push(paymentRegisterLocation(scope, props.feeRegister ? '/bookboll-fees' : '/payments', {filters, period:period.value}))
 }
 function setPeriod() { if (period.value !== 'custom') [filters.from_date,filters.to_date]=periodDates(period.value) }
 function reset() { period.value='all'; Object.assign(filters,defaults()) }
@@ -89,12 +90,12 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 
 <template>
   <div class="payments-page payment-analytics">
-    <div class="pa-heading"><div><h2>{{ feeRegister ? 'Bookboll fees' : 'Payments & revenue' }}</h2><p v-if="!feeRegister">Same records and allocation rules as Payments. Staff-added bookings are included.</p></div><div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="feeRegister" class="btn btn-primary" :disabled="!usable" @click="openFeeRegister">View fee transactions <ArrowUpRight :size="15" /></button><router-link v-else class="btn btn-secondary" to="/payments">Payment records <ArrowUpRight :size="15" /></router-link></div></div>
+    <div class="pa-heading"><div><h2>{{ feeRegister ? 'Bookboll fees' : 'Payments & revenue' }}</h2><p v-if="!feeRegister">Same records and allocation rules as Payments. Staff-added bookings are included.</p></div><div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button class="btn" :class="feeRegister ? 'btn-primary' : 'btn-secondary'" :disabled="!usable" @click="openRegister">{{ feeRegister ? 'View fee transactions' : 'Payment records' }} <ArrowUpRight :size="15" /></button></div></div>
     <section class="pay-period" aria-label="Payment analytics filters">
       <label>Period<select v-model="period" aria-label="Payment analytics period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="custom">Custom dates</option></select></label>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" aria-label="Payment analytics start date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" aria-label="Payment analytics end date" /></label></template>
       <div class="pay-filter"><span>Currency</span><MultiSelect v-model="filters.currency" :options="currencyOptions" placeholder="All currencies" /></div>
-      <p>Paid records use the payment date. Unpaid records use the date they were recorded.</p>
+      <p>{{ feeRegister ? 'Paid records use the payment date. Unpaid records use the date they were recorded.' : 'Dates follow the payment record. Refunds appear in the original payment period.' }}</p>
     </section>
     <div class="pa-controls">
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="data?.report_version === 2" :can-reset="canReset"
@@ -109,7 +110,8 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     <template v-else-if="usable">
       <p v-if="!summary.length" class="pa-state">No classified payment records match these filters.</p>
       <template v-else>
-        <div class="pa-chart-toolbar"><div><h3>Revenue breakdown</h3><p>Amounts use one currency at a time. Received amounts are paid only.</p></div><label>Chart &amp; table currency<select v-model="chartCurrency" aria-label="Payment chart currency"><option v-for="currency in chartCurrencies" :key="currency">{{ currency }}</option></select></label></div>
+        <div class="pa-chart-toolbar"><div><h3>Payments and revenue breakdown</h3></div><label>Chart &amp; table currency<select v-model="chartCurrency" aria-label="Payment chart currency"><option v-for="currency in chartCurrencies" :key="currency">{{ currency }}</option></select></label></div>
+        <PaymentStatusBreakdown :report="data.customer_payment_outcomes?.[chartCurrency] || {}" :currency="chartCurrency" />
         <section class="pay-panel pa-purpose"><h3>Memberships vs venue bookings</h3><p>Collected sales by payment purpose · {{ chartCurrency }}</p><HBarChart :rows="purposeBars" color="var(--primary)" :value-formatter="v => money(v,chartCurrency)" /></section>
         <div class="pa-grid">
           <section class="pay-panel"><div class="pa-panel-head"><div><h3>{{ trendTitle }}</h3><p>{{ analytics.grain === 'month' ? 'Monthly' : 'Daily' }} · {{ chartCurrency }}</p></div><label class="pa-metric-label">Show<select v-model="trendMetric" aria-label="Payment trend metric"><option v-for="[key,title] in metricOptions" :key="key" :value="key">{{ title }}</option></select></label></div><TrendChart :points="trendPoints" color="#0d9488" :prefix="chartCurrency + ' '" :value-formatter="v => money(v,chartCurrency)" :height="210" /><p v-if="analytics.undated_allocations" class="pa-note">{{ analytics.undated_allocations }} undated allocations are included in totals but cannot appear on the timeline.</p></section>

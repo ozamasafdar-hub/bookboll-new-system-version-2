@@ -9,7 +9,7 @@ export const collectionKinds = options([
   ['online_balance', 'Balance paid online'], ['arrival_balance', 'Balance on arrival'],
   ['direct', 'Direct payment'], ['wallet_adjustment', 'Wallet adjustment'], ['other', 'Other recorded type'],
 ])
-const refundOrigins = options([['customer', 'Customer request'], ['provider', 'Provider request'], ['bookboll', 'Bookboll decision'], ['unrecorded', 'Requester unrecorded']])
+export const refundOrigins = options([['customer', 'Customer request'], ['provider', 'Provider request'], ['bookboll', 'Bookboll decision'], ['unrecorded', 'Requester unrecorded']])
 const scopeOptions = options([
   ['all', 'All records'],
   ['fee_split', 'Missing historical split'], ['review', 'Needs review'],
@@ -111,5 +111,5 @@ export function quickView(filters) {
 
 export function selectQuickView(filters, key) {
   filters.scope = key === 'review' ? 'review' : 'all'
-  filters.status = ['pending', 'refunded'].includes(key) ? [key] : []
+  filters.status = ['paid', 'pending', 'refunded'].includes(key) ? [key] : []
 }
