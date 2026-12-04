@@ -127,21 +127,26 @@ final class PaymentReportService
         $receiptMatches = null;
         if ($receiptView) {
             $receiptMatches = [];
+            $filterGross = $request->filled('amount_min') || $request->filled('amount_max');
+            $searchReferences = $request->filled('search');
             $gross = [];
             $allocationFilters = array_diff_key($rowFilters, array_flip(['amount_min','amount_max']));
             foreach ($rows as $candidate) {
                 if (!empty($candidate['wallet_charge'])) continue;
                 $key = $groups->key($candidate) ?? 'row:'.$candidate['id'];
-                $gross[$key] = ($gross[$key] ?? 0) + \App\Support\Money::toMinor($candidate['amount'], $candidate['currency']);
-                if (!isset($receiptMatches[$key]) && \App\Support\PaymentReportFilter::matches($groups->decorate($candidate), $allocationFilters))
+                if ($filterGross) $gross[$key] = ($gross[$key] ?? 0) + \App\Support\Money::toMinor($candidate['amount'], $candidate['currency']);
+                if (!isset($receiptMatches[$key]) && \App\Support\PaymentReportFilter::matches(
+                    $searchReferences ? $groups->decorate($candidate) : $candidate, $allocationFilters))
                     $receiptMatches[$key] = $candidate['currency'];
             }
-            foreach ($receiptMatches as $key => $currency) {
-                $amount = \App\Support\Money::toMajor($gross[$key], $currency);
+            foreach ($gross as $key => $minor) {
+                if (!isset($receiptMatches[$key])) continue;
+                $amount = \App\Support\Money::toMajor($minor, $receiptMatches[$key]);
                 if (($request->filled('amount_min') && $amount < $request->input('amount_min'))
                     || ($request->filled('amount_max') && $amount > $request->input('amount_max'))) unset($receiptMatches[$key]);
             }
         }
+        unset($gross, $candidate);
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         foreach ($rows as &$row) {
             if ($feeView && !in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) continue;
@@ -220,10 +225,14 @@ final class PaymentReportService
                 $entryCount++;
             }
         } elseif ($grouped) {
-            $entries = $groups->entries($matching, $platform);
-            $entryCount = count($entries);
-            foreach ($entries as $entry) $pageRows->add($entry);
+            $entryCount = 0;
+            unset($rows, $receiptMatches);
+            foreach ($groups->statementEntries($matching, $platform) as $entry) {
+                $pageRows->add($entry);
+                $entryCount++;
+            }
         }
+        unset($rows, $matching, $entries, $groups);
         $visible = $pageRows->rows();
         $documentRows = [];
         foreach ($visible as $entry) {

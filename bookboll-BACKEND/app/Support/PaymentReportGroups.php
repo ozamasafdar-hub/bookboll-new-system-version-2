@@ -92,13 +92,20 @@ final class PaymentReportGroups
         return $r;
     }
 
-    public function entries(array $matching, bool $platform): array
+    public function entries(array $rows, bool $platform): array
     {
-        $groups = []; $entries = [];
-        foreach ($matching as $r) {
-            $r = $this->decorate($r); $key = $this->key($r);
+        $decorated = array_map($this->decorate(...), $rows);
+        return iterator_to_array($this->statementEntries($decorated, $platform), false);
+    }
+
+    /** Yield statement entries from rows already decorated for this access scope. */
+    public function statementEntries(array $decoratedRows, bool $platform): \Generator
+    {
+        $groups = [];
+        foreach ($decoratedRows as $r) {
+            $key = $this->key($r);
             if ($key && ($this->counts[$key] > 1 || $this->kinds[$key] === 'remaining')) $groups[$key][] = $r;
-            else $entries[] = $r;
+            else yield $r;
         }
         foreach ($groups as $key => $children) {
             $first = $children[0]; $kind = $this->kinds[$key];
@@ -114,7 +121,7 @@ final class PaymentReportGroups
             }
             $unique = fn ($field,$fallback) => count(array_unique(array_column($children,$field))) === 1 ? ($first[$field] ?? $fallback) : $fallback;
             $partial = count($children) !== $this->counts[$key];
-            $entries[] = [
+            yield [
                 'id'=>$key, 'row_kind'=>$kind.'_group', 'kind'=>$kind,
                 'payment_id'=>$first['checkout_payment_reference'] ?? $first['payment_id'],'checkout_reference'=>$first['checkout_reference'] ?? null,
                 'display_reference'=>$first['display_reference'],
@@ -137,6 +144,5 @@ final class PaymentReportGroups
                 'can_request_refund'=>$kind === 'online' && !$partial && $platform && collect($children)->every(fn ($r)=>!empty($r['can_request_refund'])),
             ];
         }
-        return $entries;
     }
 }

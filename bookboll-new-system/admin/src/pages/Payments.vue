@@ -137,7 +137,8 @@ async function load(refresh = false) {
     options.value = { currencies:[], venues:[], listings:[], programs:[], businesses:[], ...data.filter_options }
   } catch (e) {
     if (id !== requestId) return
-    error.value = e.message || 'Could not load payments. Please try again.'
+    error.value = !e.message || e.message === 'Server Error' ? 'The payment report could not be loaded.' : e.message
+    ready.value = null
     rows.value = []; summary.value = []; total.value = 0
   } finally { if (id === requestId) loading.value = false }
 }
@@ -294,7 +295,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
     <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" />
 
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2><p>{{ feeRegister ? 'Select a fee to see the original payment and how it was split.' : ready ? 'Open a payment to see its fees and the booking or membership it belongs to.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2><p v-if="ready !== null && !invalid">{{ feeRegister ? 'Select a fee to see the original payment and how it was split.' : ready ? 'Open a payment to see its fees and the booking or membership it belongs to.' : 'Existing records · allocation verification pending' }}</p></div><span v-if="!loading && !invalid && !error && ready !== null">{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="!!ready" :can-reset="canResetFilters"
         @change="changeFilter" @remove="removeFilter" @quick="applyQuickView" @reset="reset" />
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
@@ -303,7 +304,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
         <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="!platform || canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
           <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :fee-register="feeRegister" :provider="!platform" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
         </tbody></table></div>
-      <footer class="pay-pagination"><label>Rows<select v-model.number="perPage" @change="goTo(1)"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><div><button class="btn" :disabled="loading || page <= 1" @click="goTo(page-1)">Previous</button><span>Page {{ page }} of {{ lastPage }}</span><button class="btn" :disabled="loading || page >= lastPage" @click="goTo(page+1)">Next</button></div></footer>
+      <footer v-if="!error && !invalid" class="pay-pagination"><label>Rows<select v-model.number="perPage" @change="goTo(1)"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><div><button class="btn" :disabled="loading || page <= 1" @click="goTo(page-1)">Previous</button><span>Page {{ page }} of {{ lastPage }}</span><button class="btn" :disabled="loading || page >= lastPage" @click="goTo(page+1)">Next</button></div></footer>
     </section>
 
     <PaymentBulkDialog v-if="bulkAction && canBulk" :rows="[...selection.values()]" :action="bulkAction" @close="bulkAction=''" @saved="bulkSaved" />
