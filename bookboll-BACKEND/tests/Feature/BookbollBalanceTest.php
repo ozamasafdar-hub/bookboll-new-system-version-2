@@ -751,8 +751,8 @@ it('quotes the AUD debit and records only AUD principal in the transfer total fo
     $quote = app(WiseTreasuryGateway::class)->quote(10000,3,$currency);
     expect($quote['target_minor'])->toBe($expectedMinor)->and($quote['fee_minor'])->toBe(1000)
         ->and($quote['debit_minor'])->toBe(10000)->and($quote['target_currency'])->toBe($currency);
-    Http::assertSent(fn ($r) => $r['targetCurrency'] === $currency && $r['sourceAmount'] == 100 && !isset($r['targetAmount']));
-    Http::assertSent(fn ($r) => $r['targetCurrency'] === $currency && $r['targetAmount'] == $receives && !isset($r['sourceAmount']));
+    Http::assertSent(fn ($r) => $r['targetCurrency'] === $currency && ($r['sourceAmount'] ?? null) == 100 && !isset($r['targetAmount']));
+    Http::assertSent(fn ($r) => $r['targetCurrency'] === $currency && ($r['targetAmount'] ?? null) == $receives && !isset($r['sourceAmount']));
     $account = $this->treasury->startSimulation();
     $transfer = $account->transfers()->create($quote+['status'=>'processing','request_key'=>(string) \Illuminate\Support\Str::uuid(),
         'bank_snapshot'=>$account->bank, 'created_by'=>$this->actor->id]);
