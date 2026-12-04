@@ -20,8 +20,12 @@
 .pay-detail.pay-detail-expanded .btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
 .pay-detail.pay-detail-expanded .btn:hover{filter:brightness(.97)}
 .pay-detail.pay-detail-expanded .btn:disabled{cursor:default;opacity:.55}
+.pay-detail.pay-detail-expanded .btn.pay-refund-button { background:#b42335; color:white; border-color:#b42335; }
+.pay-detail.pay-detail-expanded .btn.pay-stripe-receipt { background:#5845ce; color:white; border-color:#5845ce; }
+.pay-detail.pay-detail-expanded .btn:is(.pay-refund-button,.pay-stripe-receipt):hover { filter:brightness(.9); }
+.pay-detail.pay-detail-expanded .btn:is(.pay-refund-button,.pay-stripe-receipt):focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .pay-detail.pay-detail-expanded :is(a,button,summary,select):focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-.pay-detail.pay-detail-expanded .pay-detail-actions{margin:0 0 24px;gap:10px}
+.pay-detail.pay-detail-expanded .pay-detail-actions{margin:10px 0 24px;gap:10px}
 .pay-detail .pay-refund-summary{background:var(--bg);border-left:3px solid var(--primary);border-radius:0 8px 8px 0;padding:18px 20px;margin:0 0 24px}
 .pay-detail .pay-refund-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .pay-detail .pay-refund-heading h3{display:flex;align-items:center;gap:8px;margin:0;font-size:15px}

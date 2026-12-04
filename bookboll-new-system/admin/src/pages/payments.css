@@ -30,10 +30,6 @@
 .pay-collapsible>summary:focus-visible{outline:2px solid var(--primary);outline-offset:6px}
 .pay-row-actions{display:flex;gap:6px;align-items:center}
 .pay-icon:disabled{opacity:.4;cursor:not-allowed}
-.pay-detail .btn.pay-refund-button { background:#b42335; color:white; border-color:#b42335; }
-.pay-detail .btn.pay-stripe-receipt { background:#5845ce; color:white; border-color:#5845ce; }
-.pay-detail .btn:is(.pay-refund-button,.pay-stripe-receipt):hover { filter:brightness(.9); }
-.pay-detail .btn:is(.pay-refund-button,.pay-stripe-receipt):focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .pay-overlay{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
 .pay-detail-expanded{width:min(760px,100%);padding:0;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
 .pay-detail-header{padding:24px 28px;border-bottom:1px solid var(--border);flex-shrink:0;gap:16px}

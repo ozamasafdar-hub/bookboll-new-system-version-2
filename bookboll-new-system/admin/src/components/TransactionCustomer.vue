@@ -116,7 +116,7 @@ const memberTab = (tab) => ({
 .tc-channels .tc-whatsapp { background:#087143; color:white; }
 .tc-channels .tc-email { color:#243c87; background:#e8edff; }
 .tc-records { border-top:1px solid var(--border); padding-top:9px; }
-.tc-records a { color:var(--primary); background:var(--bg); }
+.tc-records a { color:var(--info-ink); background:var(--info-bg); }
 .tc-actions a:hover { filter:brightness(.91); text-decoration:underline; }
 .tc-actions a:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 @media(max-width:600px) { .tc-actions a { min-height:44px; } }

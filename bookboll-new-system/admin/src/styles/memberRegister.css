@@ -145,4 +145,4 @@
 .pm-schedule > label { display:grid; gap:6px; width:fit-content; font-size:13px; font-weight:600; }
 .pm-schedule input { padding:8px 10px; font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:7px; }
 .pm-session-link { display:flex; align-items:center; gap:9px; padding:14px 10px; border-bottom:1px solid var(--border); text-decoration:none; color:var(--text); }
-.pm-session-link span { flex:1; min-width:0; }.pm-session-link small { display:block; margin-top:4px; }.pm-session-link b { color:var(--primary); font-size:12px; }
+.pm-session-link span { flex:1; min-width:0; }.pm-session-link small { display:block; margin-top:4px; }.pm-session-link b { color:var(--info-ink); font-size:12px; }

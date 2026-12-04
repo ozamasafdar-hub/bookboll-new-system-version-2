@@ -18,7 +18,7 @@ const links = computed(() => workspace.items.filter(item => canAccessPage(item.p
 <style scoped>
 .membership-workspace { display:flex; gap:6px; margin:20px 0; border-bottom:1px solid var(--border); }
 .membership-workspace a { display:flex; align-items:center; justify-content:center; gap:7px; min-height:44px; padding:0 12px; color:var(--text-secondary); font-weight:600; font-size:13px; text-decoration:none; text-align:center; border-bottom:3px solid transparent; }
-.membership-workspace a[aria-current=page] { color:var(--brand-primary,var(--primary)); border-color:currentColor; }
+.membership-workspace a[aria-current=page] { color:var(--info-ink); border-color:currentColor; }
 .membership-workspace a:hover { background:var(--bg); }
 @media(max-width:560px) { .membership-workspace { gap:0; } .membership-workspace a { flex:1; padding:5px; font-size:12px; } .membership-workspace svg { display:none; } }
 </style>
