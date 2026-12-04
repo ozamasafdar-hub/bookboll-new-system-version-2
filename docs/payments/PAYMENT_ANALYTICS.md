@@ -1,12 +1,18 @@
 # Payments and Analytics must agree
 
-Updated 11 November 2026. Required rule: **P21_PAYMENT_ANALYTICS_PARITY**.
+Updated 4 December 2026. Rules P21 and P29 cover the shared reporting dataset and the Payments overview.
+
+## Payments overview
+
+Both dashboards show four cards with a separate amount for each checkout currency. Total Sales counts collected payments after recorded reversals. Bookboll Fees includes online commissions, applicable deposits and event fees, and assessed offline or retained fees. Bank Charges uses confirmed Stripe fees in checkout currency, including retained costs after refunds. Providers see the charges they bear. Your Revenue subtracts both fee totals from collected sales. For platform admins this represents net sales across the selected businesses. Missing fee evidence marks revenue provisional. Wallet balances and payout eligibility use the separate AUD ledger.
+
+The historical GMV measure in the Analytics breakdowns still includes pending sales.
 
 ## Implementation
 
 `GET /api/admin/payments/analytics` uses `PaymentReportService::dashboard(analyticsOnly: true)`. It shares the authorized, cached, classified allocation dataset, `PaymentReportFilter`, and `PaymentReportTotals` with Payments. `PaymentReportAnalytics` accumulates the same totals for each time period, channel, method and venue. It does not recalculate fees from current rates, sum booking totals, use the 5,000-booking activity sample, fetch Stripe, or change records.
 
-The Analytics page keeps **Bookings & activity** as its default. **Payments & revenue** uses the new endpoint; opening `/dashboard?tab=payments` avoids the older activity dataset request. Both views have independent filters. The Payments link opens the full payment records page with its own filters. Monetary cards and recipient definitions are shared in `paymentMetrics.js`. The old provider Wallet Available card is removed from booking activity; booked value is explicitly distinct from received revenue.
+The Analytics page keeps **Bookings & activity** as its default. **Payments & revenue** uses the new endpoint; opening `/dashboard?tab=payments` avoids the older activity dataset request. Both views have independent filters. The Payments link opens the full payment records page with its own filters. The Payments overview reads collected-sales fields from the same server-side accumulator. The old provider Wallet Available card is removed from booking activity; booked value is explicitly distinct from received revenue.
 
 ## External businesses: three different measures
 

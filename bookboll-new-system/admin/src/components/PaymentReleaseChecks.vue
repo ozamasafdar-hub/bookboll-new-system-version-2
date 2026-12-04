@@ -24,7 +24,7 @@ onMounted(load)
       <div><h2>{{ status?.mode === 'workspace' ? 'Test workspace · live payments locked' : status?.production_ready ? 'Payment release verified' : 'Production launch checks required' }}</h2>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-else-if="loading && !status">Checking the deployed code and database…</p>
-        <p v-else-if="status?.mode === 'workspace'">Verify Stripe checkout, membership fees, wallet settlement and refunds here. Rehearse month-end payouts and returns in Wise sandbox.</p>
+        <p v-else-if="status?.mode === 'workspace'">Verify booking and membership receipts against the four payment totals. Trace Stripe test settlements into the AUD wallets and rehearse payouts in the Wise sandbox.</p>
         <p v-else-if="!status?.production_ready">This environment is read-only until the release owner verifies the historical data and payment rules.</p>
         <p v-else>{{ status?.refunds_ready ? 'Release evidence and refund prerequisites match this deployment.' : 'Payments are verified. Online refunds remain locked until their separate checks pass.' }}</p>
       </div>
@@ -32,7 +32,7 @@ onMounted(load)
     </div>
     <details v-if="status" class="pay-release-details">
       <summary>{{ blocked.length ? `${blocked.length} checks required before live use` : 'View verified release checks' }}</summary>
-      <p class="pay-release-note">Match each Stripe charge to its payment and wallet entries. Verify the 14-day hold, monthly payout reservation, Wise status and transfer receipt before signing release evidence.</p>
+      <p class="pay-release-note">Reconcile each business’s wallet and Bookboll’s cash to the pooled AUD balance. Verify that a late December charge clears its 14-day hold in January and that a payout retry produces one Wise transfer. Attach the transfer and return evidence to the release.</p>
       <ul><li v-for="check in status.checks" :key="check.id" :class="{ passed:check.passed }">
         <Check v-if="check.passed" :size="16" /><CircleAlert v-else :size="16" />
         <div><strong>{{ check.label }} <small v-if="check.scope === 'refunds'">Refunds</small></strong><p>{{ check.detail }}</p></div>

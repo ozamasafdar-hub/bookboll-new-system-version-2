@@ -1,8 +1,12 @@
+## Payment and payout handoff — 4 December 2026
+
+Use the [developer release checks](docs/payments/ENFORCED_RELEASE_CHECKS.md) and [production rollout](docs/payments/PRODUCTION_ROLLOUT.md) for the current go-live procedure. Payments reports collected booking and membership sales once per checkout currency, including offline receipts. Provider wallet settlement and payout accounting use AUD. Verify the Stripe settlement evidence, month-end hold cutoff and Wise transfer replay before approving the release.
+
 ## Free membership listings and management suite — 28 November 2026
 
 Membership listings are now free on the marketplace and business websites, on Free and Premium. Remove the old paid-listing/Premium-membership assumptions when copying this environment. [Current membership contract and checks](docs/memberships/FREE_MEMBERSHIP_SUITE.md) supersede earlier membership notes. Apply MySQL migration `2026_11_28_000002_add_membership_management_suite`.
 
-Providers manage plans, recurring fee periods, offline collections, cancellations and class attendance. Recurring fees become due automatically until pause, cancellation or end date; existing fees remain due. Plan edits never reprice existing members. All membership money stays outside Bookboll's booking/payment analytics. The separate class calendar and period-based receipts have tenant/viewer checks in required CI. The release gate now requires free-membership evidence and checks that old paid listing renewals have ended.
+Providers manage plans, recurring fee periods, offline collections, cancellations and class attendance. Recurring fees become due automatically until pause, cancellation or end date; existing fees remain due. Plan edits never reprice existing members. The current payment register includes online and offline membership receipts. The separate class calendar and period-based receipts have tenant/viewer checks in required CI. The release gate now requires free-membership evidence and checks that old paid listing renewals have ended.
 
 ## Completed Railway Stripe and Meta tests — 28 November 2026
 

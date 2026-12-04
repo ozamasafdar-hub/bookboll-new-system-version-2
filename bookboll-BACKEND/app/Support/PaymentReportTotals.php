@@ -5,6 +5,8 @@ namespace App\Support;
 final class PaymentReportTotals
 {
     private array $currencies = [];
+    private array $incompleteBankCosts = [];
+    private array $confirmedBankCosts = [];
     public int $reviewCount = 0;
     public int $feeSplitCount = 0;
     public array $feeSplitStatuses = [];
@@ -21,7 +23,7 @@ final class PaymentReportTotals
         $currency = $row['currency'];
         $amount = Money::toMinor($row['amount'], $currency);
         $this->currencies[$currency] ??= array_fill_keys([
-            'total_sales', 'bookboll_received', 'platform_fees', 'marketplace_fees', 'site_fees', 'other_channel_fees',
+            'total_sales', 'collected_sales', 'bookboll_received', 'platform_fees', 'marketplace_fees', 'site_fees', 'other_channel_fees',
             'event_fees', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
             'provider_received', 'provider_online', 'provider_arrival', 'provider_manual', 'provider_pending',
             'provider_received_online', 'provider_received_offline', 'provider_received_other',
@@ -31,15 +33,21 @@ final class PaymentReportTotals
             'owned_unallocated', 'owned_unallocated_pending',
         ], 0);
         $s = &$this->currencies[$currency];
+        $missingCost = $row['missing_gateway_cost'] ?? null;
+        if ($missingCost) $this->incompleteBankCosts[$currency][$missingCost] = true;
         if (!empty($row['processing_cost'])) {
             $cost=$row['processing_cost'];
             $s += array_fill_keys(['processing_fees','provider_processing_fees','bookboll_processing_fees','processing_costs_pending'],0);
             if ($cost['status']==='confirmed') {
+                $this->confirmedBankCosts[$currency][$cost['payer']] = true;
                 $fee=(int)$cost['amount_minor'];
                 $s['processing_fees'] += $fee;
                 $s[$cost['payer']==='provider'?'provider_processing_fees':'bookboll_processing_fees'] += $fee;
                 if ($cost['payer']==='provider') { $s['provider_received'] -= $fee; $s['provider_received_online'] -= $fee; }
-            } else $s['processing_costs_pending']++;
+            } else {
+                $s['processing_costs_pending']++;
+                $this->incompleteBankCosts[$currency][$cost['payer']] = true;
+            }
         }
         $category = $row['category'];
         $status = $row['status'];
@@ -64,6 +72,7 @@ final class PaymentReportTotals
             return;
         }
         if ($status !== 'paid') return;
+        if (!$walletCharge) $s['collected_sales'] += $amount;
         if ($walletCharge) { $s['provider_received'] -= $amount; $s['provider_received_other'] -= $amount; }
         // An assessed system fee is earned immediately. Its wallet deduction can post later.
         if ($row['recipient_kind'] === 'bookboll' && ($row['fee_posting'] ?? null) !== 'awaiting_conversion')
@@ -99,7 +108,16 @@ final class PaymentReportTotals
         foreach ($this->currencies as $currency => $amounts) {
             $pending=$amounts['processing_costs_pending']??null;
             if (array_key_exists('processing_fees',$amounts)) $amounts['bookboll_net_received']=$amounts['bookboll_received']-$amounts['bookboll_processing_fees'];
+            $afterFees = $amounts['collected_sales'] - $amounts['platform_fees'];
+            $amounts['bank_charges'] = $amounts['processing_fees'] ?? 0;
+            $amounts['provider_bank_charges'] = $amounts['provider_processing_fees'] ?? 0;
+            $amounts['sales_net_revenue'] = $afterFees - $amounts['bank_charges'];
+            $amounts['provider_sales_net_revenue'] = $afterFees - $amounts['provider_bank_charges'];
             $summary=['currency' => $currency] + array_map(fn ($minor) => Money::toMajor($minor, $currency), $amounts);
+            $summary['bank_charges_incomplete'] = !empty($this->incompleteBankCosts[$currency]);
+            $summary['provider_bank_charges_incomplete'] = !empty($this->incompleteBankCosts[$currency]['provider']);
+            if ($summary['bank_charges_incomplete'] && empty($this->confirmedBankCosts[$currency])) $summary['bank_charges'] = null;
+            if ($summary['provider_bank_charges_incomplete'] && empty($this->confirmedBankCosts[$currency]['provider'])) $summary['provider_bank_charges'] = null;
             if ($pending!==null) $summary['processing_costs_pending']=$pending;
             $out[]=$summary;
         }

@@ -25,7 +25,13 @@ if (!feePolicy?.implementation?.includes(unifiedMigration) || !feePolicy?.tests?
   || !readFileSync(resolve(root, '.github/workflows/payment-release-checks.yml'), 'utf8').includes('tests/Feature/UnifiedWebsiteFeeMigrationTest.php')) {
   throw new Error('The unified website fee migration and MySQL regression test are mandatory release checks.')
 }
-if (ids.length < 28 || !ids.includes('P28_INDEPENDENT_MARKET_FEES') || !ids.includes('P27_PROVIDER_WALLET_SETTLEMENT') || !ids.includes('P17_SHARED_ONLINE_PAYMENTS') || !ids.includes('P18_CHECKOUT_BALANCES') || !ids.includes('P19_PAYMENT_REVIEW_ACTIONS') || !ids.includes('P20_SUPERADMIN_BULK_ACTIONS') || !ids.includes('P21_PAYMENT_ANALYTICS_PARITY') || !ids.includes('P22_BOOKING_ACTIVITY_PARITY') || !ids.includes('P24_MANUAL_PROVIDER_MEMBERS') || !ids.includes('P23_ONLINE_MEMBERSHIP_LISTINGS') || !ids.includes('P25_PROMOTION_FUNDING') || !ids.includes('P26_FIRST_VISIT_COMEBACK') || new Set(ids).size !== ids.length) throw new Error('Payment policy rules are missing or duplicated, including payment analytics parity.')
+for (const id of ['P29_COLLECTED_PAYMENT_TOTALS','P30_AUD_POOLED_PAYOUTS']) {
+  const rule = policy.rules.find(rule => rule.id === id)
+  if (!rule || !rule.tests.every(file => releaseWorkflow.includes(file.slice(file.indexOf('tests/'))))) {
+    throw new Error('Missing required CI coverage for '+id)
+  }
+}
+if (ids.length < 30 || !ids.includes('P28_INDEPENDENT_MARKET_FEES') || !ids.includes('P27_PROVIDER_WALLET_SETTLEMENT') || !ids.includes('P17_SHARED_ONLINE_PAYMENTS') || !ids.includes('P18_CHECKOUT_BALANCES') || !ids.includes('P19_PAYMENT_REVIEW_ACTIONS') || !ids.includes('P20_SUPERADMIN_BULK_ACTIONS') || !ids.includes('P21_PAYMENT_ANALYTICS_PARITY') || !ids.includes('P22_BOOKING_ACTIVITY_PARITY') || !ids.includes('P24_MANUAL_PROVIDER_MEMBERS') || !ids.includes('P23_ONLINE_MEMBERSHIP_LISTINGS') || !ids.includes('P25_PROMOTION_FUNDING') || !ids.includes('P26_FIRST_VISIT_COMEBACK') || new Set(ids).size !== ids.length) throw new Error('Payment policy rules are missing or duplicated, including payment analytics parity.')
 for (const rule of policy.rules) {
   if (!rule.rule || !rule.production_acceptance || !rule.implementation?.length || !rule.tests?.length) throw new Error(`Incomplete rule: ${rule.id}`)
   for (const file of [...rule.implementation, ...rule.tests]) {

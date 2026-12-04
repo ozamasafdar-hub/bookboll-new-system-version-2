@@ -1,13 +1,23 @@
 # Enforced payment release checks
 
-Implemented 11 November 2026. This is an executable release gate, not a checklist that a dashboard user can dismiss. **The actual production migration runner and production rehearsal remain unfinished.** Their checks deliberately fail until implemented and evidenced.
+Updated 4 December 2026. The release owner supplies evidence for the target build and database. The production reconciliation runner, fresh-copy rehearsal and live Wise adapter still require implementation or verification before launch.
 
-## What is enforced
+## What the developer must verify
 
-The policy now requires **19 rules**, including `P17_SHARED_ONLINE_PAYMENTS` and `P18_CHECKOUT_BALANCES`. Signed regression evidence that omits checkout-balance acceptance is rejected even if the previous 18 rules passed. The schema check also requires the booking checkout reference and collection audit table. See [checkout-payment acceptance](SHARED_ONLINE_PAYMENTS.md). Changed code, schema and policy invalidate approval for the previous build.
+The gate requires all 30 rule IDs from the [payment policy](rules-v1.json). P29 covers the Payments cards. P30 covers pooled AUD wallets and Wise payouts. The historical reconciliation rules continue to govern legacy receipts.
 
-- `PaymentReleaseGate` reads the approved rule inventory. Missing policy, migrations or database identity fail closed.
-- It independently checks persisted internal allocations against their original receipts: same currency, exact minor-unit total, valid/nonduplicate buckets, and zero platform allocation on confirmed staff bookings. This arithmetic check does not by itself prove all historical ownership, cash assertions or unallocated receipts are correct; the full reconciliation evidence is still mandatory.
+| Evidence | What to reconcile |
+| --- | --- |
+| Customer receipts | In both dashboards, open a booking and a membership payment. Trace each checkout to one payment, its saved split and its fee entry. Include an offline collection and replay it. Its system fee is assessed once at the saved rate. Check unpaid dues, voids and refunds against collected sales. |
+| Payment analytics | For each checkout currency and role, compare the filtered receipts with Total Sales, Bookboll Fees, Bank Charges and Your Revenue. Use actual Stripe cost evidence and its recorded checkout equivalent. Check a confirmed zero, an unknown fee, and a refund with a retained gateway cost. Net sales equal collected sales less the two charges. |
+| Wallet and pooled cash | Trace the charge and Stripe balance transaction to the provider’s net AUD wallet entry. Verify the fee payer on deposits, offline fee conversion and refund debits. Reconcile provider liabilities and Bookboll’s own cash separately to the AUD pool. See [treasury reconciliation](BOOKBOLL_BALANCE.md). |
+| Month-end and Wise | Use a Stripe test payment late in December whose 336-hour hold clears in January. Capture eligibility on both dashboards, the January reservation and Wise sandbox reference. Repeat month-end generation, funding retries and status sync. Verify one transfer and one wallet debit. Reconcile a return against actual returned funds. |
+| Live payout readiness | Review incoming Stripe-to-Wise statement reconciliation, opening cash and provider liabilities. Verify the live adapter and operational sign-off described in the treasury handoff. Retain external sandbox transfer evidence alongside automated test results. |
+
+## Runtime checks
+
+- The gate verifies required migrations, wallet and treasury tables and database identity.
+- It verifies receipt currency, exact minor-unit conservation and distinct allocation buckets. Historical manual booking splits must preserve the operator’s portion. Allocated online membership receipts must match the saved collection and its assessed fee.
 - A release approval must be signed with an **operations-owned RSA private key held outside the application/server**. Only the public key is installed on the app. There is no signing endpoint, dashboard approval checkbox or `PAYMENTS_ENABLED=true` bypass.
 - Approval binds the normalized backend source tree and composer lock, payment-policy hash, applied migration history, and actual database name/host/port plus a database UUID. A copied database on another host/name or a changed release invalidates old evidence. Protect database identity and migrations from manual edits; migrations alone cannot detect every arbitrary DDL edit.
 - Each required check has a signed artifact checksum and a nonempty supporting `.evidence` file whose checksum is also verified. Editing, deleting, substituting or mismatching these files locks the release. A `passed: true` file without signed, matching supporting evidence cannot pass.
@@ -21,7 +31,7 @@ The policy now requires **19 rules**, including `P17_SHARED_ONLINE_PAYMENTS` and
 3. **Workers:** queue looping pauses before reserving the next job while locked; a before-job check protects sync and already-reserved work. Restart long-running workers when replacing approval/evidence. Monitor retries/failures during cutover; the gate is not a durable event inbox.
 4. **Scheduled financial commands:** wallet hold release, unpaid booking cancellation and unpaid game cleanup refuse to run while production is locked. Existing historical correction commands retain their separate workspace-only guards. New financial commands must use the gate too.
 5. **Startup/release command:** `php artisan payments:release-check` returns exit code **1** when payment launch is blocked; `--scope=refunds` also requires refund evidence/configuration. Railway's existing startup uses `--allow-workspace`, which succeeds only with the real isolated `bookboll_preview` database, import marker and installed schema. It never enables processor writes.
-6. **Admin visibility:** platform admin/superadmin Payments shows the server check results and a Recheck action. No dismiss, approve or override action exists. Providers cannot read release evidence/status or unlock refunds.
+6. **Admin visibility:** the platform admin/superadmin diagnostics view at `/payments?diagnostics=payments` shows the server check results and a Recheck action. No dismiss, approve or override action exists. Providers cannot read release evidence/status or unlock refunds.
 
 Signed Stripe webhooks received while production is locked get a retryable **503**, never a fake success. Use the rollout guide's durable event/retry strategy and a bounded maintenance window; Stripe retry retention is not unlimited. There is no endpoint that claims to migrate production or complete the gate automatically.
 
@@ -41,7 +51,7 @@ It prints the identity even while blocked and exits nonzero. That is expected un
 
 Required history artifact IDs:
 
-`backup_restore`, `reconciliation_plan`, `plan_approval`, `reconciliation_apply`, `ledger_verification`, `reversal_rehearsal`, `financial_regression`, `writer_acceptance`.
+`backup_restore`, `reconciliation_plan`, `plan_approval`, `reconciliation_apply`, `ledger_verification`, `reversal_rehearsal`, `financial_regression`, `writer_acceptance`, `membership_management`, `legacy_membership_retirement`, `promotion_funding`, `provider_wallet_settlement`, `wallet_payout_reconciliation`, `comeback_delivery`.
 
 Additional refund artifact IDs:
 
@@ -65,6 +75,16 @@ For each ID, store `<id>.json` and `<id>.evidence` beside `approval.json`. The e
 
 `financial_regression.json` must additionally include `passed_rule_ids` containing **every exact rule ID** in the inventory, with no omissions or extra unknown IDs. Refund artifacts must contain `stripe_mode: "test"` and supporting processor/test evidence, never a live charge rehearsal. Production refund readiness also verifies live-key and webhook-secret configuration, without exposing the secrets. Partial refunds, separate-transfer reversals and old wallet credits remain blocked/unsupported as described in the refund workflow; evidence must not certify them as supported.
 
+Three signed artifacts also require the following entries in their JSON `passed_cases` array. Attach the test output and record references in each matching evidence file.
+
+| Artifact | Required case IDs | Processor mode |
+| --- | --- | --- |
+| `financial_regression` | `collected_receipts_once`, `all_bookboll_fees`, `checkout_currency_gateway_costs`, `net_sales_by_role` | Include all policy IDs under `passed_rule_ids` |
+| `provider_wallet_settlement` | `aud_settlement_reconciled`, `offline_fee_debit_once`, `provider_and_company_funds_separated` | `stripe_mode` = `test` |
+| `wallet_payout_reconciliation` | `december_hold_clears_in_january`, `approved_transfer_once_on_replay`, `returned_funds_reconciled` | `stripe_mode` = `test` and `wise_mode` = `sandbox` |
+
+The `membership_management` artifact also requires Stripe test mode. Exercise online and offline enrolment, finite instalments, failed-payment recovery and single-credit replay on both checkout surfaces.
+
 The release owner reviews those outputs and signs these exact UTF-8 payload bytes with RSA/SHA-256:
 
 ```json
@@ -74,7 +94,7 @@ The release owner reviews those outputs and signs these exact UTF-8 payload byte
   "approved_at": "ISO-8601 timestamp",
   "identity": {"code_sha256": "…", "policy_sha256": "…", "schema_sha256": "…", "database_sha256": "…"},
   "plan_sha256": "…",
-  "artifacts": {"backup_restore": "SHA256 of backup_restore.json", "reconciliation_plan": "…", "plan_approval": "…", "reconciliation_apply": "…", "ledger_verification": "…", "reversal_rehearsal": "…", "financial_regression": "…", "writer_acceptance": "…", "stripe_test_mode": "…", "refund_webhooks": "…", "refund_recovery": "…"}
+  "artifacts": {"backup_restore": "SHA256 of backup_restore.json", "reconciliation_plan": "…", "plan_approval": "…", "reconciliation_apply": "…", "ledger_verification": "…", "reversal_rehearsal": "…", "financial_regression": "…", "writer_acceptance": "…", "membership_management": "…", "legacy_membership_retirement": "…", "promotion_funding": "…", "provider_wallet_settlement": "…", "wallet_payout_reconciliation": "…", "comeback_delivery": "…", "stripe_test_mode": "…", "refund_webhooks": "…", "refund_recovery": "…"}
 }
 ```
 
@@ -88,4 +108,9 @@ The GitHub workflow alone is **not** a required branch-protection rule. Reposito
 
 Application checks prevent accidental omission and ordinary UI/API bypass. A person with unrestricted source, server, database and signing-key access can deliberately remove controls; no code inside a system can make itself unremovable by that system's owner. Keep approval keys and production deployment authority separate from routine development access if enforcement against deliberate changes is required.
 
-Payment review actions also require **P19_PAYMENT_REVIEW_ACTIONS** and the review audit migration. See [mandatory review acceptance](PAYMENT_REVIEWS.md). Previous 18-rule evidence is insufficient.
+Run both strict checks against the target and retain their results with the release.
+
+```sh
+php artisan payments:release-check
+php artisan payments:release-check --scope=refunds
+```

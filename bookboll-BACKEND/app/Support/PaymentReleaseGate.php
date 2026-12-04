@@ -7,6 +7,24 @@ use Illuminate\Support\Facades\Schema;
 /** Fail-closed production release verification. Never writes or approves evidence. */
 class PaymentReleaseGate
 {
+    private const REQUIRED_RULE_IDS = [
+        'P01_CREATOR_EVIDENCE', 'P02_EXTERNAL_CUSTOMER_DEPOSIT',
+        'P03_EXTERNAL_FULL_ONLINE', 'P04_OWN_CUSTOMER_INTERNAL_SPLIT',
+        'P05_MANUAL_ZERO_FEE', 'P06_SKIPPED_PAYMENT',
+        'P07_EVENTS_AND_MEMBERSHIPS', 'P08_OWNERSHIP_AND_TRANSFER',
+        'P09_PROVIDER_DIRECT_CASH_ASSERTION', 'P10_MISSING_HISTORICAL_OWN_FEE',
+        'P11_SAVED_QUOTE_RESTORATION', 'P12_EXACT_RETAINED_DEPOSITS',
+        'P13_RECEIPT_CONSERVATION', 'P14_REVIEW_AND_ACCESS',
+        'P15_FILTERS_AND_CACHES', 'P16_LANDLORD_COSTS',
+        'P17_SHARED_ONLINE_PAYMENTS', 'P18_CHECKOUT_BALANCES',
+        'P19_PAYMENT_REVIEW_ACTIONS', 'P20_SUPERADMIN_BULK_ACTIONS',
+        'P21_PAYMENT_ANALYTICS_PARITY', 'P22_BOOKING_ACTIVITY_PARITY',
+        'P23_ONLINE_MEMBERSHIP_LISTINGS', 'P24_MANUAL_PROVIDER_MEMBERS',
+        'P25_PROMOTION_FUNDING', 'P26_FIRST_VISIT_COMEBACK',
+        'P27_PROVIDER_WALLET_SETTLEMENT', 'P28_INDEPENDENT_MARKET_FEES',
+        'P29_COLLECTED_PAYMENT_TOTALS', 'P30_AUD_POOLED_PAYOUTS',
+    ];
+
     public const HISTORY = [
         'backup_restore'=>'Backup restored successfully',
         'reconciliation_plan'=>'Historical reconciliation plan',
@@ -14,14 +32,19 @@ class PaymentReleaseGate
         'reconciliation_apply'=>'Audited historical reconciliation',
         'ledger_verification'=>'Receipt and allocation totals verified',
         'reversal_rehearsal'=>'Recovery and replay tested',
-        'financial_regression'=>'All payment rules tested',
+        'financial_regression'=>'Collected sales, Bookboll fees, Stripe charges and net revenue verified',
         'writer_acceptance'=>'Booking and payment entry points tested',
         'membership_management'=>'Membership pricing, online enrolment, trials, attendance and offline collections verified',
         'legacy_membership_retirement'=>'Legacy customer membership renewals ended and verified',
         'promotion_funding'=>'Provider, platform and fixed-deposit promo allocations verified',
-        'provider_wallet_settlement'=>'Stripe settlements, gateway fees, refunds and wallet holds verified',
-        'wallet_payout_reconciliation'=>'Month-end payout, Wise transfer, return and receipt verified',
+        'provider_wallet_settlement'=>'Pooled AUD, provider wallets and offline fees reconciled',
+        'wallet_payout_reconciliation'=>'January hold cutoff, single Wise transfer and returned funds verified',
         'comeback_delivery'=>'Comeback timing, consent and duplicate prevention verified',
+    ];
+    public const REQUIRED_CASES = [
+        'financial_regression' => ['collected_receipts_once', 'all_bookboll_fees', 'checkout_currency_gateway_costs', 'net_sales_by_role'],
+        'provider_wallet_settlement' => ['aud_settlement_reconciled', 'offline_fee_debit_once', 'provider_and_company_funds_separated'],
+        'wallet_payout_reconciliation' => ['december_hold_clears_in_january', 'approved_transfer_once_on_replay', 'returned_funds_reconciled'],
     ];
     public const REFUNDS = [
         'stripe_test_mode'=>'Stripe refunds tested in test mode',
@@ -77,14 +100,17 @@ class PaymentReleaseGate
         try {
             $policy = json_decode(file_get_contents(config('payment_release.policy_file')), true, 512, JSON_THROW_ON_ERROR);
             $rules = array_column($policy['rules'], 'id');
-            $add('policy', 'Approved business rules available', count($rules) >= 28 && in_array('P17_SHARED_ONLINE_PAYMENTS', $rules, true) && in_array('P18_CHECKOUT_BALANCES', $rules, true) && in_array('P19_PAYMENT_REVIEW_ACTIONS',$rules,true) && in_array('P20_SUPERADMIN_BULK_ACTIONS',$rules,true) && in_array('P21_PAYMENT_ANALYTICS_PARITY',$rules,true) && in_array('P22_BOOKING_ACTIVITY_PARITY',$rules,true) && in_array('P23_ONLINE_MEMBERSHIP_LISTINGS',$rules,true) && in_array('P24_MANUAL_PROVIDER_MEMBERS',$rules,true) && in_array('P25_PROMOTION_FUNDING',$rules,true) && in_array('P26_FIRST_VISIT_COMEBACK',$rules,true) && in_array('P27_PROVIDER_WALLET_SETTLEMENT',$rules,true) && in_array('P28_INDEPENDENT_MARKET_FEES',$rules,true) && count($rules) === count(array_unique($rules)), 'The release must cover every rule, including payment analytics parity, in the versioned payment policy.');
+            $completePolicy = !array_diff(self::REQUIRED_RULE_IDS, $rules) && count($rules) === count(array_unique($rules));
+            $add('policy', 'Approved business rules available', $completePolicy,
+                'The release must cover the historical receipt rules, current payment analytics and pooled AUD payouts.');
             $missing = array_diff(array_map(fn ($p) => basename($p, '.php'), glob(database_path('migrations/*.php'))),
                 Schema::hasTable('migrations') ? DB::table('migrations')->pluck('migration')->all() : []);
             $schemaReady = !$missing && Schema::hasTable('payment_refunds') && Schema::hasColumn('payments', 'payment_refund_id')
                 && Schema::hasTable('payment_allocations') && Schema::hasTable('payment_release_identity')
                 && Schema::hasColumn('bookings','checkout_reference') && Schema::hasTable('checkout_payment_collections') && Schema::hasTable('payment_review_decisions')
-                && Schema::hasTable('payment_bulk_actions') && Schema::hasTable('payment_bulk_action_items') && Schema::hasTable('business_payment_connections')
-                && Schema::hasTable('business_connect_states') && Schema::hasColumn('stripe_sessions','settlement')
+                && Schema::hasTable('payment_bulk_actions') && Schema::hasTable('payment_bulk_action_items') && Schema::hasTable('business_wallets')
+                && Schema::hasTable('business_wallet_debts') && Schema::hasTable('bookboll_treasury_entries')
+                && Schema::hasColumn('provider_wise_transfers','returned_minor') && Schema::hasColumn('business_wallet_payouts','replacement_of') && Schema::hasColumn('stripe_sessions','settlement')
                 && Schema::hasColumn('membership_collections','terms') && Schema::hasTable('business_wallet_entries')
                 && Schema::hasTable('business_wallet_payouts') && Schema::hasTable('provider_wise_transfers')
                 && Schema::hasTable('provider_member_charges') && Schema::hasTable('provider_member_classes');
@@ -94,7 +120,7 @@ class PaymentReleaseGate
             if ($schemaReady) {
                 $ledger = StoredPaymentAllocationCheck::inspect();
                 $add('stored_allocations', 'Stored fee splits conserve their receipts', $ledger['invalid_receipts'] === 0,
-                    $ledger['checked_receipts'].' receipts checked; '.$ledger['invalid_receipts'].' invalid. Checks totals, currency, duplicate buckets and zero fees on staff bookings.');
+                    $ledger['checked_receipts'].' receipts checked; '.$ledger['invalid_receipts'].' invalid. Checks totals, currencies, allocation buckets, manual booking splits and online membership fees against collection receipts.');
             }
             $add('environment', 'Production database selected', !config('preview.enabled') && DB::connection()->getDatabaseName() !== 'bookboll_preview',
                 $workspace ? 'This is the isolated Railway workspace. Real Stripe payments remain disabled.' : 'A workspace database or preview flag cannot be used as a production release.');
@@ -121,12 +147,16 @@ class PaymentReleaseGate
                     $tested = $artifact['passed_rule_ids'] ?? [];
                     $passed = !array_diff($rules, $tested) && !array_diff($tested, $rules);
                 }
+                if ($passed && isset(self::REQUIRED_CASES[$id])) {
+                    $cases = $artifact['passed_cases'] ?? null;
+                    $passed = is_array($cases) && !array_diff(self::REQUIRED_CASES[$id], $cases);
+                }
                 if ($passed && $id === 'ledger_verification') {
                     $passed = ($artifact['original_receipts_preserved'] ?? false) === true
                         && ($artifact['allocations_conserve'] ?? false) === true
                         && ($artifact['unexpected_changes'] ?? null) === 0;
                 }
-                if ($passed && ($scope === 'refunds' || in_array($id,['provider_wallet_settlement','membership_management'],true))) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
+                if ($passed && ($scope === 'refunds' || in_array($id,['provider_wallet_settlement','membership_management','wallet_payout_reconciliation'],true))) $passed = ($artifact['stripe_mode'] ?? '') === 'test';
                 if ($passed && $id === 'wallet_payout_reconciliation') $passed = ($artifact['wise_mode'] ?? '') === 'sandbox';
                 $add($id, $label, $passed, $passed ? 'Verified evidence matches this release.' : 'Missing, failed, changed or mismatched release evidence.', $scope);
             }

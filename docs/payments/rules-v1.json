@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "policy_version": "bookboll-payments-historical-v1",
-  "updated_on": "2026-11-11",
+  "policy_version": "bookboll-payments-pooled-aud-v2",
+  "updated_on": "2026-12-04",
   "purpose": "Versioned inventory of approved policy, implementation references and production acceptance obligations. Consumed by the release gate for identity and required rule coverage; does not mutate historical data.",
   "status": {
     "application_reads_this_file": true,
@@ -24,7 +24,7 @@
     "Preserve original facts and resolve creator evidence before historical provider collection assertions.",
     "Resolve operator and frozen historical ownership independently of the creator's employer or current venue assignment.",
     "Exclude skipped/cancelled/refunded/failed/disputed records from historical cash assertions; keep unpaid staff bookings pending.",
-    "Staff-entered court bookings have no platform fee; separately charged hosted-event fees remain independent.",
+    "Historical manual court receipts keep their original operator allocation. Current offline system fees are assessed separately at the saved rate.",
     "Preserve saved quotes, explicit receipt links and actual deposit arrangements before considering a fallback.",
     "Apply approved missing-fee fallback only to its mapped historical cohort; exact payment exceptions cannot become blanket rules.",
     "Verify each receipt's disjoint allocations and classify unresolved evidence honestly."
@@ -68,7 +68,7 @@
         "bookboll-BACKEND/tests/Feature/CommissionSnapshotAndLedgerTest.php",
         "bookboll-BACKEND/tests/payment-report-rules.php"
       ],
-      "production_acceptance": "Verify Stripe Connect fees/transfers and replay in test mode. Unknown original splits need evidence or review; never infer provider-owned gross as Bookboll revenue."
+      "production_acceptance": "Trace a platform Stripe test charge to its balance transaction, AUD wallet credit and approved Wise sandbox payout. Replay each stage and reconcile the single receipt, credit and transfer."
     },
     {
       "id": "P04_OWN_CUSTOMER_INTERNAL_SPLIT",
@@ -86,7 +86,7 @@
     },
     {
       "id": "P05_MANUAL_ZERO_FEE",
-      "rule": "Staff-entered court bookings have zero platform fee. Own venue: 100% venue revenue. External venue: 100% provider revenue. Operator identity, not creator employer, selects recipient. Unpaid remains pending.",
+      "rule": "Historical staff-entered court receipts allocate the full collected amount to the operator. Preserve the receipt split. Current provider offline system fees are separately assessed under P28 and P29. Unpaid receipts remain pending.",
       "owner_confirmation": "Keep manual bookings entirely as venue revenue",
       "implementation": [
         "bookboll-BACKEND/app/Services/BookingCreatorReconciliation.php",
@@ -315,7 +315,7 @@
     },
     {
       "id": "P21_PAYMENT_ANALYTICS_PARITY",
-      "rule": "Payment analytics and Payments must share the full authorized classified allocation dataset, filter predicate and minor-unit totals. Every currency/channel/method/venue/time breakdown must reconcile without receipt duplication or sampling. External businesses received includes paid staff-added bookings; external total sales includes paid and pending staff sales; sales sent through marketplace/site remains a separately labelled subset. Staff venue bookings never gain fees. No cross-currency summing, current-rate recalculation or bank-payout/profit claims.",
+      "rule": "Payment analytics and Payments must share the full authorized classified allocation dataset, filter predicate and minor-unit totals. Every currency/channel/method/venue/time breakdown must reconcile without receipt duplication or sampling. External businesses received includes paid staff-added bookings; external total sales includes paid and pending staff sales; sales sent through marketplace/site remains a separately labelled subset. Show separately assessed offline system fees once. P29 defines the collected sales cards on Payments. No cross-currency summing, current-rate recalculation or bank-payout/profit claims.",
       "implementation": [
         "bookboll-BACKEND/app/Support/PaymentReportAnalytics.php",
         "bookboll-BACKEND/app/Services/PaymentReportService.php",
@@ -361,7 +361,7 @@
     },
     {
       "id": "P24_MANUAL_PROVIDER_MEMBERS",
-      "rule": "Authorised staff can enrol members and record collections privately. Each collected offline membership payment carries a 4% system fee. Online QR and payment links carry 10% plus confirmed Stripe costs.",
+      "rule": "Authorised staff can enrol members and record collections. Use the saved channel rate for the booking or membership. Defaults are 4% for offline collections and 10% plus confirmed Stripe costs for online QR and payment links. Preserve explicit overrides, including zero.",
       "production_acceptance": "Test role and business scope, recurring dues, partial collections, duplicate receipts, voids, currency conversion and each wallet effect.",
       "implementation": [
         "bookboll-BACKEND/app/Http/Controllers/ProviderMemberController.php",
@@ -374,7 +374,7 @@
     },
     {
       "id": "P25_PROMOTION_FUNDING",
-      "rule": "Provider promotions reduce the booking price before percentage commission. Configured marketplace fixed deposits stay fixed; provider discounts cannot consume them. Bookboll promotions and rewards are capped at the remaining platform share and preserve venue revenue. Per-slot rounding, saved funding snapshots and charge/ledger conservation apply to both surfaces and both payment methods. Manual bookings retain zero fee.",
+      "rule": "Provider promotions reduce the booking price before percentage commission. Configured marketplace fixed deposits stay fixed; provider discounts cannot consume them. Bookboll promotions and rewards are capped at the remaining platform share and preserve venue revenue. Per-slot rounding, saved funding snapshots and charge/ledger conservation apply to both surfaces and both payment methods. Manual court receipts preserve their operator allocation. Record any agreed offline fee separately.",
       "implementation": [
         "bookboll-BACKEND/app/Support/BookingPromotion.php",
         "bookboll-BACKEND/app/Services/BookingService.php",
@@ -385,7 +385,7 @@
         "bookboll-BACKEND/tests/Feature/BookingPromotionFundingTest.php",
         "bookboll-BACKEND/tests/Feature/LoyaltyVenueBookingFundingTest.php"
       ],
-      "production_acceptance": "Test percentage/fixed fees, provider/platform discounts, rewards, multiple unequal slots, zero-fee deposits and Stripe test-mode external connected settlement. Actual transfer evidence is mandatory; a provider ledger credit does not prove a payout."
+      "production_acceptance": "Test percentage/fixed fees, provider/platform discounts, rewards, multiple unequal slots, zero-fee deposits and platform Stripe test-mode settlement into the pooled AUD wallet and Wise sandbox disbursement. Actual transfer evidence is mandatory; a provider ledger credit does not prove a payout."
     },
     {
       "id": "P26_FIRST_VISIT_COMEBACK",
@@ -417,7 +417,7 @@
     },
     {
       "id": "P28_INDEPENDENT_MARKET_FEES",
-      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, default 3%.",
+      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, current default 4%.",
       "production_acceptance": "Run the MySQL unified website fee migration after previous migrations. Conflicting legacy local rates must be reviewed into an explicit site value before migration; never guess. Run migration, geography, checkout, promotion and snapshot suites. Verify plan independence, country/city inheritance, provider isolation, deposit/full-online parity and idempotent rollout. Public pricing and upgrade screens expose two current rates with geographic sources.",
       "implementation": [
         "bookboll-BACKEND/app/Support/MarketSettings.php",
@@ -447,6 +447,40 @@
         "bookboll-BACKEND/tests/Feature/BookingFeeReportingFlowTest.php",
         "bookboll-BACKEND/tests/Feature/ProviderOnlineAllocationTest.php"
       ]
+    },
+    {
+      "id": "P29_COLLECTED_PAYMENT_TOTALS",
+      "rule": "For each checkout currency, report collected customer sales once across bookings and memberships. Exclude unpaid, cancelled, refunded and unresolved amounts. Include assessed online commissions and offline system fees once. Deduct confirmed gateway costs in checkout currency using recorded settlement evidence. Scope gateway costs to the fee payer for providers. Net sales equal collected sales less Bookboll fees and gateway charges. Identify incomplete costs and provisional totals.",
+      "implementation": [
+        "bookboll-BACKEND/app/Services/PaymentReportService.php",
+        "bookboll-BACKEND/app/Support/ProcessingCostReport.php",
+        "bookboll-BACKEND/app/Support/PaymentReportTotals.php",
+        "bookboll-new-system/admin/src/components/PaymentTotalsOverview.vue"
+      ],
+      "tests": [
+        "bookboll-BACKEND/tests/Unit/PaymentOverviewTest.php",
+        "bookboll-BACKEND/tests/Feature/PaymentReportDashboardTest.php",
+        "bookboll-BACKEND/tests/Feature/MembershipCollectionTest.php",
+        "bookboll-new-system/admin/tests/paymentTotalsOverview.test.mjs"
+      ],
+      "production_acceptance": "Reconcile both roles and the fee register to customer receipts. Cover refunds, zero or missing costs, partial collections, offline fee debt and original checkout currencies. Record the financial_regression cases in the signed release evidence."
+    },
+    {
+      "id": "P30_AUD_POOLED_PAYOUTS",
+      "rule": "Reconcile pooled AUD settlement to separate provider wallet liabilities and Bookboll treasury. Net provider funds clear the 336-hour hold before month-end eligibility. Reserve eligible funds once, approve and fund a Wise transfer, then reconcile its final outcome and any evidenced return.",
+      "implementation": [
+        "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
+        "bookboll-BACKEND/app/Services/ProviderWisePayouts.php",
+        "bookboll-BACKEND/app/Services/BookbollTreasury.php"
+      ],
+      "tests": [
+        "bookboll-BACKEND/tests/Feature/SettlementWalletTest.php",
+        "bookboll-BACKEND/tests/Feature/BusinessWalletTest.php",
+        "bookboll-BACKEND/tests/Feature/ProviderPayoutMatrixTest.php",
+        "bookboll-BACKEND/tests/Feature/ProviderWisePayoutTest.php",
+        "bookboll-BACKEND/tests/Feature/BookbollBalanceTest.php"
+      ],
+      "production_acceptance": "Record the test charge, Stripe balance transaction, wallet event, payout period and Wise sandbox transfer reference. Verify a late December payment appears only in January payout eligibility on both dashboards. Replay reservation, transfer and status sync. Verify one debit and one external transfer. Reconcile returned funds and separate company cash."
     }
   ],
   "analytics_acceptance": {
@@ -580,7 +614,9 @@
       "Passing tests for production runner, financial rules, permissions, all enabled writers and test-mode integrations",
       "Audited transactional apply with exclusive lock, unique operation keys, checkpoints and tested replay",
       "Independent persisted-data verification and compensating reversal rehearsal",
-      "Cutover write pause, durable processor-event handling and safe reopening record"
+      "Cutover write pause, durable processor-event handling and safe reopening record",
+      "Confirmed platform Stripe test settlements and checkout-currency payment analytics for both roles",
+      "AUD pool reconciliation, 336-hour cutoff across year-end, one Wise sandbox transfer on replay, and evidenced returns"
     ]
   }
 }

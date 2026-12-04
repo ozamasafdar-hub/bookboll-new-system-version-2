@@ -51,6 +51,7 @@ function signReleaseFixture(array $overrides = []): array
         file_put_contents(test()->evidencePath.'/'.$id.'.evidence', $proof);
         $artifact = ['schema_version'=>1,'check'=>$id,'passed'=>true,'identity'=>$identity,'plan_sha256'=>$plan,
             'evidence_sha256'=>hash('sha256',$proof),
+            'passed_cases'=>PaymentReleaseGate::REQUIRED_CASES[$id] ?? [],
             'passed_rule_ids'=>array_column($policy['rules'],'id'),'original_receipts_preserved'=>true,
             'allocations_conserve'=>true,'unexpected_changes'=>0,'stripe_mode'=>'test','wise_mode'=>'sandbox'];
         $json = json_encode(array_replace($artifact, $overrides[$id] ?? []));
@@ -121,7 +122,22 @@ it('blocks previous acceptance without required payment workflow checks', functi
     $status = (new CompletedRunnerFixtureGate)->status();
     expect($status['production_ready'])->toBeFalse()
         ->and(collect($status['checks'])->keyBy('id')['financial_regression']['passed'])->toBeFalse();
-})->with(['P20_SUPERADMIN_BULK_ACTIONS', 'P21_PAYMENT_ANALYTICS_PARITY','P22_BOOKING_ACTIVITY_PARITY','P23_ONLINE_MEMBERSHIP_LISTINGS','P24_MANUAL_PROVIDER_MEMBERS','P25_PROMOTION_FUNDING','P26_FIRST_VISIT_COMEBACK','P27_PROVIDER_WALLET_SETTLEMENT','P28_INDEPENDENT_MARKET_FEES']);
+})->with(['P20_SUPERADMIN_BULK_ACTIONS', 'P21_PAYMENT_ANALYTICS_PARITY','P22_BOOKING_ACTIVITY_PARITY','P23_ONLINE_MEMBERSHIP_LISTINGS','P24_MANUAL_PROVIDER_MEMBERS','P25_PROMOTION_FUNDING','P26_FIRST_VISIT_COMEBACK','P27_PROVIDER_WALLET_SETTLEMENT','P28_INDEPENDENT_MARKET_FEES','P29_COLLECTED_PAYMENT_TOTALS','P30_AUD_POOLED_PAYOUTS']);
+
+it('requires signed evidence for each current cashflow scenario', function ($id) {
+    $cases = PaymentReleaseGate::REQUIRED_CASES[$id];
+    array_pop($cases);
+    signReleaseFixture([$id => ['passed_cases' => $cases]]);
+    $status = (new CompletedRunnerFixtureGate)->status();
+    expect(collect($status['checks'])->keyBy('id')[$id]['passed'])->toBeFalse()
+        ->and($status['production_ready'])->toBeFalse();
+})->with(['financial_regression', 'provider_wallet_settlement', 'wallet_payout_reconciliation']);
+
+it('requires test processors for the month-end payout evidence', function ($mode) {
+    signReleaseFixture(['wallet_payout_reconciliation' => [$mode => 'live']]);
+    $status = (new CompletedRunnerFixtureGate)->status();
+    expect(collect($status['checks'])->keyBy('id')['wallet_payout_reconciliation']['passed'])->toBeFalse();
+})->with(['stripe_mode','wise_mode']);
 
 it('rejects a tampered signature or artifact without trusting checked boxes', function () {
     signReleaseFixture();

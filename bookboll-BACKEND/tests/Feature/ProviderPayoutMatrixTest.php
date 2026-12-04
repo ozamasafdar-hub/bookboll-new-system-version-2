@@ -17,13 +17,15 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         'preview.admin_password'=>str_repeat('qa-test-only-',3), 'business_wallet.enabled'=>true, 'business_wallet.settlement_currency'=>true, 'business_wallet.processing_fees'=>true]);
     $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-30 03:00:00','UTC'));
     expect(Artisan::call('preview:seed-provider-payout-qa'))->toBe(0);
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-30 03:00:00','UTC'));
     $report = json_decode(Storage::disk('local')->get('qa/provider-payout-20261130.json'), true);
     expect($report['providers'])->toHaveCount(2);
     $ledger = app(BusinessWalletLedger::class);
     Role::findOrCreate('super_admin','web');
     $admin = User::factory()->create(['status'=>'active']); $admin->assignRole('super_admin');
     foreach ($report['providers'] as $i => $fixture) {
-        $amount = $i === 0 ? 2680 : 5680;
+        // The assessed offline charge on QAR 100 is QAR 4, or AUD 1.60 at the fixture's 0.40 settlement rate.
+        $amount = ($i === 0 ? 2800 : 5800) - 160;
         expect($fixture['before_request']['available_minor'])->toBe($amount)
             ->and($fixture['before_request']['on_hold_minor'])->toBe(3400)
             ->and($fixture['after_request']['awaiting_payout_minor'])->toBe($amount)
@@ -41,8 +43,8 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         $summary = $this->getJson('/api/admin/payments/dashboard'.$query)->assertOk()->json('data.summary');
         expect($this->getJson('/api/admin/payments/analytics'.$query)->assertOk()->json('data.summary'))->toBe($summary);
         $totals = collect($summary)->firstWhere('currency','QAR');
-        expect((float)$totals['platform_fees'])->toBe($i === 0 ? 33.0 : 53.0)
-            ->and((float)$totals['provider_received'])->toBe($i === 0 ? 152.0 : 227.0);
+        expect((float)$totals['platform_fees'])->toBe($i === 0 ? 34.0 : 54.0)
+            ->and((float)$totals['provider_received'])->toBe($i === 0 ? 151.0 : 226.0);
         foreach (Payment::where('financial_context->business_id',$fixture['business_id'])->where('source_type','wallet_fee')->get() as $charge) {
             foreach ([$owner,$admin] as $actor) {
                 $detail=$this->actingAs($actor)->getJson('/api/admin/payments/'.$charge->id.'/details')->assertOk()->json('data');

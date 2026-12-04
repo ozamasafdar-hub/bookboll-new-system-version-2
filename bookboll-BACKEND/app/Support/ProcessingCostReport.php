@@ -8,7 +8,7 @@ final class ProcessingCostReport
     public static function apply(array $rows, array $payments): array
     {
         foreach ($rows as &$row) {
-            unset($row['processing_cost']);
+            unset($row['processing_cost'], $row['missing_gateway_cost']);
         }
         unset($row);
         foreach ($payments as $p) {
@@ -16,7 +16,7 @@ final class ProcessingCostReport
             if (is_string($cost)) {
                 $cost = json_decode($cost, true);
             }
-            if (! $cost) {
+            if (!is_array($cost) || !in_array($cost['payer'] ?? null, ['provider','bookboll'], true)) {
                 continue;
             }
             $eligible = array_keys(array_filter($rows, fn ($r) => (string) ($r['source_payment_id'] ?? $r['id']) === (string) $p['id']
@@ -32,9 +32,37 @@ final class ProcessingCostReport
             if ($i === null) {
                 continue;
             }
+            // Only the recorded checkout-currency amount can enter receipt analytics.
+            $cost['status'] ??= 'pending';
+            if ($cost['status'] === 'confirmed' && (($cost['currency'] ?? null) !== $rows[$i]['currency']
+                || !isset($cost['amount_minor']) || !ctype_digit((string) $cost['amount_minor']))) {
+                $cost['status'] = 'pending';
+                unset($cost['amount_minor']);
+            }
             $rows[$i]['processing_cost'] = array_intersect_key($cost, array_flip(['status', 'payer', 'currency', 'amount_minor', 'balance_transaction_id']));
         }
 
+        // A missing historic cost is different from a confirmed zero. One
+        // receipt can have several fee/share rows, including a reversed part.
+        $unconfirmed = [];
+        $confirmed = [];
+        foreach ($rows as $i => $row) {
+            if (($row['method'] ?? '') !== 'online' || $row['row_kind'] === 'receipt'
+                || !in_array($row['status'], ['paid','refunded','disputed','chargeback'], true)
+                || in_array($row['category'], ['unclassified','cancelled_uncollected'], true)
+                || !empty($row['financial_context']['wallet_charge'])) continue;
+            $sources = $row['source_receipt_ids'] ?? [];
+            $key = $sources ? implode(',', $sources) : ($row['source_payment_id'] ?? $row['id']);
+            if (isset($row['processing_cost'])) {
+                $confirmed[$key] = true;
+            } elseif (!isset($unconfirmed[$key]) || $row['recipient_kind'] === 'provider') {
+                $unconfirmed[$key] = $i;
+            }
+        }
+        foreach (array_diff_key($unconfirmed, $confirmed) as $i) {
+            $rows[$i]['missing_gateway_cost'] = ($rows[$i]['operator'] ?? null) === 'provider'
+                && ($rows[$i]['payment_type'] ?? '') !== 'deposit' && $rows[$i]['category'] !== 'event_fee' ? 'provider' : 'bookboll';
+        }
         return $rows;
     }
 }
