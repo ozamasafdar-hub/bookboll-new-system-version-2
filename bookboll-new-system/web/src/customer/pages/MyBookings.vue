@@ -46,7 +46,9 @@ async function reviewCancellation(b) {
 }
 
 function refundMoney(amount) {
-  return new Intl.NumberFormat(undefined, { style:'currency', currency:estimate.value.currency, currencyDisplay:'code' }).format(amount)
+  const currency = estimate.value.currency
+  if (!/^[A-Z]{3}$/.test(currency)) return amount === 0 ? '0' : 'Amount unavailable'
+  return new Intl.NumberFormat(undefined, { style:'currency', currency, currencyDisplay:'code' }).format(amount)
 }
 
 async function confirmCancellation() {
@@ -115,7 +117,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <dl><div><dt>Bank charges / online payment gateway fees</dt><dd>{{ refundMoney(estimate.gateway_fee) }}</dd></div><div><dt>Online refund{{ estimate.review ? ' confirmed' : '' }}</dt><dd>{{ refundMoney(estimate.refund_amount) }}</dd></div></dl>
         <p v-if="estimate.state === 'refunded'">Your refund was issued to the original payment method.</p>
         <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
-        <a href="/terms#refunds" target="_blank" rel="noopener">Read the cancellation terms</a>
+        <RouterLink :to="{ path: '/terms', query: $route.query, hash: '#refunds' }" target="_blank" rel="noopener">Read the cancellation terms</RouterLink>
         <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>
       </template>
       <p v-if="cancelError" role="alert">{{ cancelError }}</p>

@@ -43,14 +43,16 @@ final class CustomerBookingCancellation
     {
         abort_unless(in_array($booking->status, ['pending', 'confirmed'], true), 409, 'This booking has already ended or been cancelled.');
         $timing = self::timing($booking);
-        $currency = strtoupper($booking->currency ?: $booking->commission_currency);
         $receipts = $booking->payments()->where('method', 'online')->where('status', 'paid')
             ->whereIn('type', ['deposit','remaining','full'])->orderBy('id')->get();
+        $receiptCurrencies = $receipts->pluck('currency')->filter()->unique();
+        $currency = strtoupper((string) ($booking->currency ?: $booking->commission_currency
+            ?: ($receiptCurrencies->count() === 1 ? $receiptCurrencies->first() : '')));
         $groups = [];
         $deposit = 0;
         $review = false;
         foreach ($receipts as $p) {
-            if ($p->currency !== $currency) { $review = true; continue; }
+            if (!$currency || strtoupper((string) $p->currency) !== $currency) { $review = true; continue; }
             $minor = Money::toMinor($p->amount, $currency);
             if ($p->type === 'deposit') { $deposit += $minor; continue; }
             if (!$timing['early'] || $p->payment_refund_id || $minor <= 0) continue;
@@ -117,7 +119,9 @@ final class CustomerBookingCancellation
         }
         $this->process($id);
         $row = DB::table(self::TABLE)->where('booking_id', $id)->first();
-        return sendSuccess('Booking cancelled', ['cancellation' => $this->display(json_decode($row->decision, true), $row->state)]);
+        $booking = Booking::with(['venue:id,name,maps_url', 'payments', 'history.user:id,name'])->findOrFail($id);
+        return sendSuccess('Booking cancelled', ['booking' => $booking,
+            'cancellation' => $this->display(json_decode($row->decision, true), $row->state)]);
     }
 
     public function process(int $id): void

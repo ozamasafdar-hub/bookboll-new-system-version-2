@@ -346,8 +346,9 @@ it('applies the venue-local refundable window at its exact boundary and retains 
         ->assertOk()->assertJsonPath('data.refund_minor', $expected)->json('data');
     $request['fingerprint'] = $estimate['fingerprint'];
     $state = $expected ? 'refunded' : 'none';
-    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()->assertJsonPath('data.cancellation.state', $state);
-    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk();
+    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()
+        ->assertJsonPath('data.cancellation.state', $state)->assertJsonPath('data.booking.id', $this->booking->id);
+    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()->assertJsonPath('data.booking.status', 'cancelled');
     expect($this->booking->fresh()->status)->toBe('cancelled')->and($this->gateway->data['amount_refunded'])->toBe($expected)
         ->and($this->gateway->calls)->toBe($expected ? 1 : 0)
         ->and($this->payment->fresh()->status)->toBe($expected ? 'refunded' : 'paid');

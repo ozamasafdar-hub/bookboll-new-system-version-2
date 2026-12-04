@@ -285,7 +285,7 @@ export async function cancelCustomerBooking(id, reason, fingerprint) {
     body: { booking_id: id, cancel_reason: reason || undefined, fingerprint },
   })
   if (!res.success) return { error: res.message || 'Sorry — the booking could not be cancelled. Please try again.' }
-  return { ok: true, cancellation: res.data?.cancellation }
+  return { ok: true, booking: res.data?.booking, cancellation: res.data?.cancellation }
 }
 
 /**
