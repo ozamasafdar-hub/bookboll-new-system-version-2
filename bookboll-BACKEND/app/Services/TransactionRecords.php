@@ -38,6 +38,13 @@ final class TransactionRecords
         return AccessScope::applyCustomerScope(User::whereHas('roles', fn ($roles) => $roles->where('name', 'customer')), $actor)->find($id, ['id', 'name', 'email', 'phone']);
     }
 
+    public function paymentBooking(Payment $payment): ?Booking
+    {
+        if ($payment->booking || $payment->source_type !== 'wallet_fee') return $payment->booking;
+        $id = $payment->financial_context['wallet_booking_id'] ?? null;
+        return $id ? Booking::with(['user','listing','venue'])->find($id) : null;
+    }
+
     public function booking(User $actor, Booking $booking): array
     {
         if (!$actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
@@ -65,7 +72,8 @@ final class TransactionRecords
 
             return ['name' => $ctx['member_name'] ?? null, 'program_name' => $ctx['membership_title'] ?? null, 'venue_name' => $ctx['venue_name'] ?? null];
         }
-        if ($payment->booking) return $this->booking($actor, $payment->booking);
+        if ($booking = $this->paymentBooking($payment)) return $this->booking($actor, $booking);
+        if ($payment->source_type === 'wallet_fee') return [];
         $account = $this->customer($actor, $payment->subscription?->user_id ?? $payment->user_id);
 
         return ['name' => $payment->subscription?->customer_name ?: $account?->name,

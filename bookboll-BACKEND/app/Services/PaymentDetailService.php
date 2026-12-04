@@ -64,10 +64,12 @@ final class PaymentDetailService
         }
         $rows = [];
         $venueIds = AccessScope::allowedVenueIds($actor);
+        $records = app(TransactionRecords::class);
         foreach ($related->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
             $booking = $group->first()->booking;
-            $canOpenBooking = $booking && $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
-                && AccessScope::canAccessBooking($actor, $booking);
+            $linkedBooking = $booking ?: $records->paymentBooking($group->first());
+            $canOpenBooking = $linkedBooking && $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
+                && AccessScope::canAccessBooking($actor, $linkedBooking);
             // Classification may need excluded siblings, but they are not returned.
             $siblings = $booking ? Payment::where('booking_id', $booking->id)->with('ownedAllocations')->get()
                 : ($group->first()->subscription_id ? Payment::where('subscription_id', $group->first()->subscription_id)->get() : $group);
@@ -96,8 +98,7 @@ final class PaymentDetailService
                         $row['gateway_fee']['net_share'] = Money::toMajor($net, $row['currency']);
                     }
                 }
-                $row['can_view_booking'] = $booking
-                    ? $canOpenBooking
+                $row['can_view_booking'] = !empty($row['booking_id']) ? $canOpenBooking
                     : $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
                 $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
                 $row['relationship'] = $payment->id === $selected->id ? 'Same payment'
@@ -155,7 +156,6 @@ final class PaymentDetailService
         $showProcessingCost = ($current['method'] ?? null) === 'online'
             && $source->method === 'online' && in_array($source->type, ['full', 'remaining'], true)
             && (AccessScope::isPlatform($actor) || ($source->processing_cost['payer'] ?? null) === 'provider');
-        $records = app(TransactionRecords::class);
         $customer = $records->payment($actor,$selected);
         $bookings = $related->whereNotNull('booking_id')->pluck('booking','booking_id');
         $contacts = [];

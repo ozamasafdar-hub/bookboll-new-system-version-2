@@ -388,6 +388,25 @@ it('uses the referenced receipt creation time and booking contact across payment
     }
 });
 
+it('links a wallet booking fee to the booked customer even when the fee is charged to the owner', function () {
+    $guest = User::factory()->create(['status'=>User::ACTIVE,'loyalty_tier_id'=>$this->provider->loyalty_tier_id]);
+    $booking = reportFixtureBooking($this->externalVenue,$guest,'manual_admin');
+    $fee = Payment::withoutEvents(fn () => Payment::create([
+        'user_id'=>$this->provider->id,'source_type'=>'wallet_fee','type'=>'offline_fee','amount'=>4,
+        'method'=>'wallet','status'=>'paid','currency'=>'QAR','date'=>'2026-11-10','payment_id'=>'wallet-source-booking',
+        'financial_context'=>['operator'=>'provider','business_id'=>$this->business->id,'venue_id'=>$booking->venue_id,
+            'wallet_charge'=>true,'wallet_booking_id'=>$booking->id,'booking_ref'=>$booking->booking_id],
+    ]));
+    $this->actingAs($this->provider)->getJson('/api/admin/payments/'.$fee->id.'/details')->assertOk()
+        ->assertJsonPath('data.payment.can_view_booking',true)
+        ->assertJsonPath('data.records.booking_customer_id',$guest->id)
+        ->assertJsonPath('data.records.email',$guest->email);
+    $this->externalVenue->forceFill(['operator_type'=>'bookboll','owner_user_id'=>null,'business_id'=>null])->save();
+    $this->getJson('/api/admin/payments/'.$fee->id.'/details')->assertOk()
+        ->assertJsonPath('data.payment.can_view_booking',false)
+        ->assertJsonPath('data.records',[]);
+});
+
 it('keeps shared payments in the same-day order of their original receipt ids', function () {
     $older=reportFixturePayment(reportFixtureBooking($this->externalVenue,$this->provider),'deposit',12,'online','cancelled');
     sharedCheckoutFixture($this->externalVenue,$this->provider);
