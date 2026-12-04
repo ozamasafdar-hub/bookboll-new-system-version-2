@@ -21,13 +21,70 @@ class BookbollTreasury
         abort_unless(config('preview.workspace') || app()->environment('testing'), 403, 'Transfer testing is only available in the isolated preview workspace.');
     }
 
+    private function bankSummary(array $bank): array
+    {
+        return [
+            'id'=>$bank['id'], 'holder'=>$bank['holder'], 'bank_name'=>$bank['bank_name'],
+            'country'=>'AU', 'currency'=>'AUD', 'last4'=>substr($bank['account'], -4),
+        ];
+    }
+
+    public function payoutBanks(BookbollTreasuryAccount $account): array
+    {
+        return [
+            'banks'=>array_map(fn ($bank) => $this->bankSummary($bank), $account->payout_banks ?? []),
+            'default_id'=>$account->bank['id'] ?? null,
+        ];
+    }
+
+    public function addPayoutBank(BookbollTreasuryAccount $account, array $input): array
+    {
+        return DB::transaction(function () use ($account, $input) {
+            $account = BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
+            $banks = $account->payout_banks ?? [];
+            $input['routing'] = str_replace('-', '', $input['routing']);
+            foreach ($banks as $bank) {
+                abort_if($bank['routing'] === $input['routing'] && $bank['account'] === $input['account'],
+                    422, 'This bank account has already been saved.');
+            }
+            $bank = $input + ['id'=>(string) Str::uuid()];
+            $banks[] = $bank;
+            $account->payout_banks = $banks;
+            if (count($banks) === 1) $this->useBank($account, $bank);
+            $account->save();
+
+            return $this->bankSummary($bank);
+        });
+    }
+
+    public function selectPayoutBank(BookbollTreasuryAccount $account, string $id): void
+    {
+        DB::transaction(function () use ($account, $id) {
+            $account = BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
+            $bank = collect($account->payout_banks)->firstWhere('id', $id);
+            abort_unless($bank, 404, 'This company bank account could not be found.');
+            $this->useBank($account, $bank);
+            $account->save();
+        });
+    }
+
+    private function useBank(BookbollTreasuryAccount $account, array $bank): void
+    {
+        $account->bank = $this->bankSummary($bank);
+        $simulation = BookbollTreasuryAccount::where('mode', 'simulation')->lockForUpdate()->first();
+        if ($simulation) $simulation->update(['bank'=>$account->bank]);
+    }
+
     public function startSimulation(): BookbollTreasuryAccount
     {
         $this->testOnly();
+        $recorded = $this->account('recorded');
         $a = $this->account('simulation');
-        return DB::transaction(function () use ($a) {
+        return DB::transaction(function () use ($recorded, $a) {
+            $recorded = BookbollTreasuryAccount::whereKey($recorded->id)->lockForUpdate()->firstOrFail();
             $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
-            if (!$a->bank) $a->update(['bank'=>['holder'=>'Bookboll QA company', 'bank_name'=>'Simulated destination bank', 'country'=>'AU', 'currency'=>'AUD', 'last4'=>'0000'], 'synced_at'=>now()]);
+            if ($recorded->bank) $a->update(['bank'=>$recorded->bank]);
+            elseif (!$a->bank) $a->update(['bank'=>['holder'=>'Bookboll QA company', 'bank_name'=>'Simulated destination bank', 'country'=>'AU', 'currency'=>'AUD', 'last4'=>'0000'], 'synced_at'=>now()]);
             $a->entries()->firstOrCreate(['event_key'=>'simulation-opening'], ['type'=>'opening', 'amount_minor'=>100000, 'description'=>'Simulated opening balance — no real money']);
             return $a;
         });
@@ -55,19 +112,32 @@ class BookbollTreasury
             'transfer_fees_minor'=>-(int)$a->entries()->where('type','transfer_fee')->sum('amount_minor')];
     }
 
-    public function startSandbox(): BookbollTreasuryAccount
+    public function startSandbox(?int $recipientId = null): BookbollTreasuryAccount
     {
         $this->testOnly();
-        $snapshot = $this->wise->connection();
         $a = $this->account('wise_sandbox');
-        return DB::transaction(function () use ($a, $snapshot) {
+        $previous = $a->bank;
+        $selected = $recipientId ?? $this->selectedSandboxRecipient($previous);
+        $snapshot = $this->wise->connection($selected);
+        return DB::transaction(function () use ($a, $snapshot, $previous, $recipientId) {
             $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
-            abort_if($a->bank && $a->bank !== $snapshot['bank'], 409, 'The configured sandbox account changed. Existing transfers retain their original destination.');
+            abort_unless($a->bank === $previous, 409, 'The test destination changed. Review the bank again.');
+            if ($previous) {
+                $sameSource = $previous['profile_id'] === $snapshot['bank']['profile_id']
+                    && $previous['balance_id'] === $snapshot['bank']['balance_id'];
+                abort_unless($sameSource && ($recipientId !== null || $previous === $snapshot['bank']), 409,
+                    'The configured sandbox account changed. Existing transfers retain their original destination.');
+            }
             $a->update(['bank'=>$snapshot['bank'],'synced_at'=>now()]);
             $a->entries()->firstOrCreate(['event_key'=>'wise-sandbox-opening'], ['type'=>'opening','amount_minor'=>$snapshot['available_minor'],
                 'description'=>'Wise sandbox opening balance — test funds only', 'metadata'=>['balance_id'=>$snapshot['bank']['balance_id']]]);
             return $a;
         });
+    }
+
+    private function selectedSandboxRecipient(?array $bank): ?int
+    {
+        return ($bank['selected_in_dashboard'] ?? false) ? $bank['recipient_id'] : null;
     }
 
     public function quote(BookbollTreasuryAccount $a, int $amount, int $actor, ?string $notes): BookbollTreasuryTransfer
@@ -77,7 +147,7 @@ class BookbollTreasury
         abort_unless($a->bank, 409, 'Add a test destination before reviewing a transfer.');
         if ($a->mode === 'wise_sandbox') {
             $this->wise->guardSnapshot($a->bank);
-            $connection = $this->wise->connection();
+            $connection = $this->wise->connection($this->selectedSandboxRecipient($a->bank));
             abort_unless($a->bank === $connection['bank'],409,'The Wise destination changed. Reconnect and review the destination before transferring.');
             abort_unless($amount <= $connection['available_minor'],422,'The Wise sandbox balance is too low.');
         }
@@ -85,7 +155,7 @@ class BookbollTreasury
         $quote = $a->mode === 'simulation'
             ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
-            : $this->wise->quote($amount);
+            : $this->wise->quote($amount, $a->bank['recipient_id']);
         if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
@@ -105,7 +175,7 @@ class BookbollTreasury
         abort_unless(hash_equals($this->fingerprint($t),$fingerprint), 409, 'The reviewed transfer changed. Request a fresh quote.');
         if ($t->status === 'quoted' && $t->account->mode === 'wise_sandbox') {
             $this->wise->guardSnapshot($t->bank_snapshot);
-            $connection = $this->wise->connection();
+            $connection = $this->wise->connection($this->selectedSandboxRecipient($t->bank_snapshot));
             abort_unless($t->bank_snapshot === $connection['bank'],409,'The Wise destination changed after this review. No transfer was submitted.');
             abort_unless($connection['available_minor'] >= $t->debit_minor,409,'The Wise balance changed. Review a smaller transfer.');
         }

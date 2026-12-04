@@ -16,7 +16,13 @@ const metrics = computed(() => [
     tip:'Stripe online payment gateway fees '+(props.platform ? 'across the selected payments' : 'charged to your business')+', including recorded processing and conversion fees. Each fee uses its recorded checkout-currency equivalent.' },
   { key:props.platform ? 'sales_net_revenue' : 'provider_sales_net_revenue', title:'Your Revenue', icon:Wallet, tone:'revenue',
     tip:'Total Sales minus Bookboll Fees minus Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
-])
+].map(metric => ({ ...metric, rows: rankedRows(metric.key) })))
+function rankedRows(key) {
+  return [...rows.value].sort((a, b) => {
+    if ((a[key] == null) !== (b[key] == null)) return a[key] == null ? 1 : -1
+    return Number(b[key] ?? 0) - Number(a[key] ?? 0) || a.currency.localeCompare(b.currency)
+  })
+}
 function qualification(row, metric) {
   const incomplete = props.platform ? row.bank_charges_incomplete : row.provider_bank_charges_incomplete
   if (metric.tone === 'bank' && incomplete) return row[metric.key] == null ? 'Awaiting fee evidence' : 'Confirmed fees only'
@@ -36,7 +42,7 @@ function qualification(row, metric) {
           <h2>{{ metric.title }}</h2>
           <InfoTip :label="'About '+metric.title" :text="metric.tip" :width="290"/>
         </div>
-        <div v-for="row in rows" :key="row.currency" class="pt-amount">
+        <div v-for="row in metric.rows" :key="row.currency" class="pt-amount">
           <strong>{{ row[metric.key] == null ? row.currency+' · —' : money(row[metric.key],row.currency).replaceAll('\u00a0',' ') }}</strong>
           <small v-if="qualification(row,metric)">{{ qualification(row,metric) }}</small>
         </div>

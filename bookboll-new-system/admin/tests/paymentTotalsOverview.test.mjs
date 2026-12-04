@@ -58,3 +58,21 @@ test('loading, unavailable and empty states never present stale totals',async()=
     assert.doesNotMatch(html,/QAR 123|QAR 0\.00/)
   }
 })
+
+test('ranks each card by its own displayed amounts with unknown values last', async () => {
+  const summary = Object.freeze([
+    {currency:'PKR',collected_sales:7885,platform_fees:0,bank_charges:null,provider_bank_charges:null,sales_net_revenue:-5,provider_sales_net_revenue:-5},
+    {currency:'AUD',collected_sales:100,platform_fees:10,bank_charges:3.8,provider_bank_charges:3.8,sales_net_revenue:86,provider_sales_net_revenue:86},
+    {currency:'QAR',collected_sales:12000,platform_fees:10,bank_charges:10,provider_bank_charges:0,sales_net_revenue:null,provider_sales_net_revenue:10000},
+  ])
+  for (const platform of [true,false]) {
+    const html = await render({platform,summary})
+    const cards = [...html.matchAll(/<article\b[\s\S]*?<\/article>/g)]
+    const codes = cards.map(([card]) => [...card.matchAll(/<strong\b[^>]*>-?(AUD|QAR|PKR)/g)].map(match => match[1]))
+    assert.deepEqual(codes, [
+      ['QAR','PKR','AUD'], ['AUD','QAR','PKR'],
+      platform ? ['QAR','AUD','PKR'] : ['AUD','QAR','PKR'],
+      platform ? ['AUD','PKR','QAR'] : ['QAR','AUD','PKR'],
+    ])
+  }
+})

@@ -87,8 +87,9 @@ it('restricts all company balance operations to superadmins regardless of permis
     $u=User::factory()->create(['status'=>'active']); $u->assignRole($role);
     $t=treasuryTransfer();
     $this->actingAs($u);
-    foreach (['','/sandbox-recipients','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt','/transfers/'.$t->id.'/wise-evidence','/transfers/'.$t->id.'/wise-reviews'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
-    foreach (['/simulation','/sandbox','/quotes','/send-live','/transfers/'.$t->id.'/submit','/transfers/'.$t->id.'/simulate','/transfers/'.$t->id.'/refresh','/transfers/'.$t->id.'/wise-test'] as $path) $this->postJson('/api/admin/bookboll-balance'.$path,[])->assertForbidden();
+    foreach (['','/payout-banks','/sandbox-recipients','/earnings','/activity','/transfers','/transfers/'.$t->id,'/transfers/'.$t->id.'/receipt','/transfers/'.$t->id.'/wise-evidence','/transfers/'.$t->id.'/wise-reviews'] as $path) $this->getJson('/api/admin/bookboll-balance'.$path)->assertForbidden();
+    foreach (['/payout-banks','/simulation','/sandbox','/quotes','/send-live','/transfers/'.$t->id.'/submit','/transfers/'.$t->id.'/simulate','/transfers/'.$t->id.'/refresh','/transfers/'.$t->id.'/wise-test'] as $path) $this->postJson('/api/admin/bookboll-balance'.$path,[])->assertForbidden();
+    $this->putJson('/api/admin/bookboll-balance/payout-banks/'.\Illuminate\Support\Str::uuid().'/default')->assertForbidden();
 })->with(['provider_admin','platform_staff','customer']);
 
 it('blocks support sessions even when the actor is a superadmin', function () {
@@ -532,4 +533,61 @@ it('refuses verification of sandbox reviews still waiting for user information',
     $base='https://api.wise-sandbox.com/2026Q4/simulation/profiles/';
     expect(\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request('POST',$base.'1/kyc-reviews/'.$id.'/verify',$auth)))->toBeTrue()
         ->and(\App\Support\WorkspaceIntegrations::allowsWiseSandboxRequest(new \GuzzleHttp\Psr7\Request('POST',$base.'2/kyc-reviews/'.$id.'/verify',$auth)))->toBeFalse();
+});
+
+it('saves masked company banks and pins reviewed test transfers to the selected destination', function () {
+    $url = '/api/admin/bookboll-balance';
+    $first = ['holder'=>'Bookboll QA', 'bank_name'=>'First test bank', 'routing'=>'001-234', 'account'=>'001123456'];
+    $second = array_replace($first, ['bank_name'=>'Second test bank', 'account'=>'009876543']);
+    $this->getJson("$url/payout-banks")->assertOk()->assertJsonCount(0,'data.banks');
+    $saved = $this->postJson("$url/payout-banks", $first)->assertOk()->assertJsonPath('data.banks.0.last4','3456');
+    $firstId = $saved->json('data.banks.0.id');
+    $saved->assertJsonPath('data.default_id', $firstId);
+    $this->postJson("$url/payout-banks", array_replace($first,['routing'=>'001234']))->assertUnprocessable();
+    $this->postJson("$url/payout-banks", array_replace($second,['account'=>'1234','routing'=>'oops']))->assertUnprocessable();
+    $secondId = $this->postJson("$url/payout-banks", $second)->assertOk()->assertJsonPath('data.default_id',$firstId)->json('data.banks.1.id');
+    $account = $this->treasury->account('recorded');
+    foreach ([$account->getRawOriginal('payout_banks'), $account->toJson(), $saved->getContent(), $this->getJson($url)->getContent()] as $value) {
+        expect($value)->not->toContain($first['account'])->not->toContain('001234');
+    }
+    expect($account->payout_banks[0]['account'])->toBe($first['account']);
+    $issued = treasuryTransfer(1000);
+    $pending = treasuryTransfer(1500);
+    expect($issued->bank_snapshot['id'])->toBe($firstId);
+    $submitted = submitTreasury($issued);
+    $this->putJson("$url/payout-banks/$secondId/default")->assertOk()->assertJsonPath('data.default_id',$secondId);
+    $this->putJson("$url/payout-banks/".\Illuminate\Support\Str::uuid().'/default')->assertNotFound();
+    $this->postJson("$url/transfers/$pending->id/submit", ['confirmed'=>true,'fingerprint'=>$this->treasury->fingerprint($pending)])->assertConflict();
+    $this->treasury->transition($submitted,'sent');
+    $this->treasury->transition($submitted,'sent');
+    expect($submitted->fresh()->bank_snapshot['id'])->toBe($firstId)
+        ->and($this->treasury->balances($submitted->account)['cash_minor'])->toBe(98800)
+        ->and($account->fresh()->entries()->count())->toBe(0)
+        ->and(treasuryTransfer(1000)->bank_snapshot['id'])->toBe($secondId);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.bank.id',$secondId)->assertJsonPath('data.real_transfers_enabled',false);
+    Http::assertNothingSent();
+});
+
+it('uses the selected Wise sandbox recipient for the quote and transfer and keeps earlier reviews pinned', function () {
+    $testBank = ['id'=>4,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,
+        'name'=>['fullName'=>'Second test account'],'details'=>['accountNumber'=>'001234567'],'hash'=>'second-bank'];
+    treasuryWiseFixtures(overrides:[
+        '*/accounts/4'=>Http::response($testBank),
+        '*/transfers'=>Http::response(['id'=>765,'targetAccount'=>4]),
+    ]);
+    $url = '/api/admin/bookboll-balance';
+    $old = $this->treasury->quote($this->treasury->startSandbox(), 10000, $this->actor->id, null);
+    $this->postJson("$url/sandbox", ['recipient_id'=>4])->assertOk();
+    config(['bookboll_balance.sandbox_recipient_id'=>null]);
+    $this->postJson("$url/transfers/$old->id/submit", ['confirmed'=>true,'fingerprint'=>$this->treasury->fingerprint($old)])->assertConflict();
+    $current = $this->treasury->startSandbox();
+    expect($current->bank['recipient_id'])->toBe(4)->and($current->entries()->count())->toBe(1);
+    $review = $this->treasury->quote($current, 10000, $this->actor->id, null);
+    $sent = submitTreasury($review);
+    submitTreasury($review->fresh());
+    expect($sent->bank_snapshot['last4'])->toBe('4567')->and($sent->external_id)->toBe('765');
+    Http::assertSent(fn ($r)=>str_ends_with($r->url(),'/quotes') && $r['targetAccount'] === 4);
+    expect(Http::recorded(fn ($r)=>str_ends_with($r->url(),'/transfers') && $r['targetAccount'] === 4)->count())->toBe(1);
+    expect(Http::recorded(fn ($r)=>str_ends_with($r->url(),'/payments'))->count())->toBe(1);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.bank',null)->assertJsonPath('data.real_transfers_enabled',false);
 });

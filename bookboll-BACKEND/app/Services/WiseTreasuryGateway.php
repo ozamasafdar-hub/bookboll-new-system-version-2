@@ -14,7 +14,7 @@ class WiseTreasuryGateway
     public function configured(): bool
     {
         return (bool) config('bookboll_balance.sandbox_token') && (int) config('bookboll_balance.sandbox_profile_id') > 0
-            && (int) config('bookboll_balance.sandbox_balance_id') > 0 && (int) config('bookboll_balance.sandbox_recipient_id') > 0;
+            && (int) config('bookboll_balance.sandbox_balance_id') > 0;
     }
 
     protected function request(string $method, string $path, array $body = [], bool $pdf = false, bool $setup = false, bool $empty = false)
@@ -75,11 +75,11 @@ class WiseTreasuryGateway
             ])->values()->all(), 'next'=>$r['seekPositionForNext'] ?? null];
     }
 
-    public function quote(int $targetMinor): array
+    public function quote(int $targetMinor, ?int $recipientId = null): array
     {
         $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
             'sourceCurrency'=>'AUD', 'targetCurrency'=>'AUD', 'targetAmount'=>$targetMinor/100,
-            'targetAccount'=>(int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE', 'payOut'=>'BANK_TRANSFER',
+            'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE', 'payOut'=>'BANK_TRANSFER',
         ]);
         $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
@@ -100,11 +100,12 @@ class WiseTreasuryGateway
             'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$expires->setTimezone(config('app.timezone'))->toIso8601String(), 'quote'=>$q];
     }
 
-    public function connection(): array
+    public function connection(?int $selectedRecipient = null): array
     {
         $profile = (int)config('bookboll_balance.sandbox_profile_id');
         $balanceId = (int)config('bookboll_balance.sandbox_balance_id');
-        $recipientId = (int)config('bookboll_balance.sandbox_recipient_id');
+        $recipientId = $selectedRecipient ?? (int)config('bookboll_balance.sandbox_recipient_id');
+        abort_unless($this->configured() && $recipientId > 0, 409, 'Connect Wise sandbox and select an AUD test bank.');
         $balance = $this->request('GET',"profiles/$profile/balances/$balanceId");
         $recipient = $this->request('GET',"accounts/$recipientId");
         abort_unless(($balance['id'] ?? null) === $balanceId && ($balance['currency'] ?? '') === 'AUD'
@@ -118,14 +119,15 @@ class WiseTreasuryGateway
             'bank_name'=>data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>'AUD',
             'country'=>$recipient['country'] ?? 'AU','last4'=>$number ? substr($number,-4) : 'Not supplied',
             'recipient_hash'=>$recipient['hash'] ?? null,
-        ]];
+        ] + ($selectedRecipient === null ? [] : ['selected_in_dashboard'=>true])];
     }
 
     public function guardSnapshot(array $bank): void
     {
         abort_unless(($bank['profile_id'] ?? null) === (int)config('bookboll_balance.sandbox_profile_id')
             && ($bank['balance_id'] ?? null) === (int)config('bookboll_balance.sandbox_balance_id')
-            && ($bank['recipient_id'] ?? null) === (int)config('bookboll_balance.sandbox_recipient_id'),409,'The sandbox configuration changed. This transfer remains tied to its original account.');
+            && ($bank['recipient_id'] ?? 0) > 0
+            && (($bank['selected_in_dashboard'] ?? false) || $bank['recipient_id'] === (int)config('bookboll_balance.sandbox_recipient_id')),409,'The sandbox configuration changed. This transfer remains tied to its original account.');
     }
 
     public function create(BookbollTreasuryTransfer $t): string

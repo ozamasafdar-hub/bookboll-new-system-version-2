@@ -31,11 +31,46 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Bookboll balance', [
             'account'=>$a, 'bank'=>$a->bank, 'real_transfers_enabled'=>false,
             'can_simulate'=>(bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
+            'wise_sandbox_has_destination'=>(bool) config('bookboll_balance.sandbox_recipient_id')
+                || ((bool) config('preview.workspace') && BookbollTreasuryAccount::where('mode','wise_sandbox')->whereNotNull('bank')->exists()),
             'balances'=>$service->balances($a) + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
                 'pending_evidence_count'=>$rows->where('state','Awaiting Stripe evidence')->count(), 'review_count'=>$rows->where('state','Refund / adjustment review')->count(),
                 'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::whereNull('voided_at')->count() : 0],
             'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
         ]);
+    }
+
+    public function payoutBanks(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        return sendSuccess('Company payout banks', $service->payoutBanks($service->account('recorded')));
+    }
+
+    public function addPayoutBank(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        $data = $r->validate([
+            'bank_name'=>'required|string|max:150', 'holder'=>'required|string|max:150',
+            'routing'=>['required','string','regex:/^[0-9]{3}-?[0-9]{3}$/D'],
+            'account'=>['required','string','regex:/^[0-9]{5,9}$/D'],
+        ], ['routing.regex'=>'Enter a six-digit BSB.', 'account.regex'=>'Enter a bank account number with 5 to 9 digits.']);
+        $account = $service->account('recorded');
+        \Illuminate\Support\Facades\DB::transaction(function () use ($r, $service, $account, $data) {
+            $bank = $service->addPayoutBank($account, $data);
+            AccountAdministration::audit($r, 'treasury.bank_added', 'treasury', $account->id, ['bank_id'=>$bank['id']]);
+        });
+        return sendSuccess('Company payout bank saved', $service->payoutBanks($account->refresh()));
+    }
+
+    public function selectPayoutBank(Request $r, string $bank, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        $account = $service->account('recorded');
+        \Illuminate\Support\Facades\DB::transaction(function () use ($r, $service, $account, $bank) {
+            $service->selectPayoutBank($account, $bank);
+            AccountAdministration::audit($r, 'treasury.default_bank_changed', 'treasury', $account->id, ['bank_id'=>$bank]);
+        });
+        return sendSuccess('Default payout bank saved', $service->payoutBanks($account->refresh()));
     }
 
     public function sandboxRecipients(Request $r, WiseTreasuryGateway $wise)
@@ -118,8 +153,9 @@ class BookbollBalanceController extends Controller
     public function sandbox(Request $r, BookbollTreasury $service)
     {
         $this->authorizeActor($r);
-        $a=$service->startSandbox();
-        AccountAdministration::audit($r,'treasury.sandbox_opened','treasury',$a->id,[]);
+        $data = $r->validate(['recipient_id'=>'nullable|integer|min:1']);
+        $a=$service->startSandbox(isset($data['recipient_id']) ? (int)$data['recipient_id'] : null);
+        AccountAdministration::audit($r,'treasury.sandbox_opened','treasury',$a->id,['recipient_id'=>$a->bank['recipient_id']]);
         return sendSuccess('Wise sandbox ready',['account'=>$a]);
     }
 

@@ -1,4 +1,5 @@
 <script setup>
+import CompanyPayoutBanks from '../components/CompanyPayoutBanks.vue'
 import EstimatedAmount from '../components/EstimatedAmount.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,6 +16,9 @@ const mode=ref('recorded'), tab=ref('earnings'), data=ref(null), result=ref(null
 const filters=ref({search:'',from:'',to:'',channel:'',status:'',page:1})
 const selected=ref(null), transfer=ref(null), formOpen=ref(false), amount=ref(''), notes=ref(''), confirmed=ref(false), returnAmount=ref('')
 const simulation=computed(()=>mode.value==='simulation'), testing=computed(()=>mode.value!=='recorded'), balances=computed(()=>data.value?.balances||{}), rows=computed(()=>result.value?.data||[])
+const banksOpen = ref(false)
+const recipientPicker = ref(false), recipients = ref([]), nextRecipientPage = ref(null)
+const recipientId = ref(null), recipientError = ref('')
 const selectedQuote = computed(() => earningsQuote(selected.value))
 const cancelReason=ref(''),cancelConfirmed=ref(false)
 const transferSimulation=computed(()=>transfer.value?.mode==='simulation')
@@ -30,8 +34,36 @@ async function load(){const seq=++request;loading.value=true;try{
  if(seq===request){data.value=summary;result.value=list.entries;error.value=''}
 }catch(e){if(seq===request)error.value=e.message}finally{if(seq===request)loading.value=false}}
 async function action(fn){if(busy.value)return;busy.value=true;error.value='';message.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
-async function startSimulation(){await action(async()=>{await call('/simulation',{method:'POST'});mode.value='simulation';tab.value='cash';selected.value=null;transfer.value=null;filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};await router.replace({query:{}});await load()})}
-async function startSandbox(){await action(async()=>{await call('/sandbox',{method:'POST'});mode.value='wise_sandbox';tab.value='cash';clearFilters()})}
+async function startSimulation(){await action(async()=>{await call('/simulation',{method:'POST'});data.value=null;result.value=null;mode.value='simulation';tab.value='cash';selected.value=null;transfer.value=null;filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};await router.replace({query:{}});await load()})}
+async function startSandbox(id = null) {
+  await action(async () => {
+    try {
+      await call('/sandbox', { method:'POST', body:id ? { recipient_id:id } : {} })
+    } catch (e) {
+      if (!recipientPicker.value) throw e
+      recipientError.value = e.message
+      return
+    }
+    recipientPicker.value=false
+    data.value=null; result.value=null; mode.value='wise_sandbox'; tab.value='cash'
+    filters.value={search:'',from:'',to:'',channel:'',status:'',page:1}
+    await load()
+  })
+}
+async function listRecipients(more = false) {
+  if (busy.value) return
+  if (!more) {
+    recipients.value=[]; recipientId.value=null; nextRecipientPage.value=null
+  }
+  recipientPicker.value=true; recipientError.value=''; busy.value=true
+  try {
+    const page=await call('/sandbox-recipients',{query:more?{seek:nextRecipientPage.value}:{}})
+    recipients.value=[...recipients.value,...page.recipients]
+    nextRecipientPage.value=page.next
+  } catch(e) { recipientError.value=e.message }
+  finally { busy.value=false }
+}
+function closeRecipients() { if(!busy.value) recipientPicker.value=false }
 async function cancelTransfer(){await action(async()=>{transfer.value=await call(`/transfers/${transfer.value.transfer.id}/cancel`,{method:'POST',body:{notes:cancelReason.value,confirmed:cancelConfirmed.value}});cancelConfirmed.value=false;await load()})}
 async function refreshTransfer(){await action(async()=>{transfer.value=await call(`/transfers/${transfer.value.transfer.id}/refresh`,{method:'POST'});await load()})}
 async function recorded(){mode.value='recorded';tab.value='earnings';selected.value=null;transfer.value=null;result.value=null;data.value=null;filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};await load()}
@@ -68,13 +100,13 @@ async function openLinked() {
 }
 watch(()=>route.query.payment,openLinked)
 let timer
-onMounted(async()=>{await load();await openLinked();timer=setInterval(()=>{if(!document.hidden&&!busy.value&&!transfer.value&&!formOpen.value)load()},30000)})
+onMounted(async()=>{await load();await openLinked();timer=setInterval(()=>{if(!document.hidden&&!busy.value&&!transfer.value&&!formOpen.value&&!banksOpen.value&&!recipientPicker.value)load()},30000)})
 onUnmounted(()=>clearInterval(timer))
 </script>
 
 <template><div class="page treasury-page">
  <header class="treasury-heading"><div><h1>Bookboll balance</h1><p>Company earnings and transfers to your bank. All balances in AUD.</p></div><div class="treasury-actions"><router-link class="btn" to="/payment-setup">Provider wallets <ArrowUpRight :size="15"/></router-link><button class="btn" :disabled="loading||busy" @click="load"><RefreshCw :size="15"/> Refresh</button></div></header>
- <div v-if="data?.can_simulate && (testing || route.query.diagnostics==='transfers')" class="treasury-lock"><FlaskConical :size="17"/><span>Transfer testing · no money will be sent.</span><button v-if="data?.can_simulate&&!testing" class="btn" @click="startSimulation" :disabled="busy"><FlaskConical :size="15"/> Open transfer simulation</button><button v-if="data?.wise_sandbox_configured&&!testing" class="btn" @click="startSandbox" :disabled="busy">Open transfer preview</button><button v-if="testing" class="btn" @click="recorded" :disabled="busy">Back to recorded payments</button></div>
+ <div v-if="data?.can_simulate && (testing || tab==='transfers' || route.query.diagnostics==='transfers')" class="treasury-lock"><FlaskConical :size="17"/><span>Transfer testing · no money will be sent.</span><button v-if="data?.can_simulate&&!testing" class="btn" @click="startSimulation" :disabled="busy"><FlaskConical :size="15"/> Open transfer simulation</button><button v-if="data?.wise_sandbox_configured&&data?.wise_sandbox_has_destination&&!testing" class="btn" @click="startSandbox()" :disabled="busy">Open transfer preview</button><button v-if="data?.wise_sandbox_configured&&!simulation" class="btn" :disabled="busy" @click="listRecipients()">Choose Wise test bank</button><button v-if="testing" class="btn" @click="recorded" :disabled="busy">Back to recorded payments</button></div>
  <p v-if="error" role="alert" class="treasury-error">{{error}}</p><p v-if="message" role="status" class="treasury-message">{{message}}</p>
  <template v-if="data">
  <section class="treasury-summary" aria-label="Bookboll balance summary">
@@ -83,7 +115,15 @@ onUnmounted(()=>clearInterval(timer))
   <div class="treasury-metric"><span>Transfers in progress</span><strong>{{money(balances.reserved_minor)}}</strong><small>Reserved and unavailable for another transfer</small></div>
   <div class="treasury-metric"><span>{{simulation?'Simulated transfers sent':'Transferred to bank'}}</span><strong>{{money(balances.sent_minor)}}</strong><small>Bank receipt is confirmed separately</small></div>
  </section>
- <div class="treasury-context"><Landmark :size="16"/><span v-if="data.bank">{{data.bank.holder}} · {{data.bank.bank_name}} · ending {{data.bank.last4}}</span><span v-else>Company bank destination will be available when Wise is connected.</span><small>Updated {{date(data.checked_at)}}</small></div>
+ <section class="treasury-context treasury-bank" aria-label="Company payout bank">
+  <Landmark :size="20" aria-hidden="true"/>
+  <div><strong>{{ testing ? 'Test transfer destination' : 'Company payout bank' }}</strong>
+   <span v-if="data.bank">{{data.bank.bank_name}} · ending {{data.bank.last4}} · {{data.bank.holder}}</span>
+   <span v-else>Add the company’s AUD bank account for payouts.</span>
+  </div>
+  <button v-if="!testing" class="btn" :class="{'btn-primary':!data.bank}" @click="banksOpen=true">{{data.bank?'Manage payout banks':'Add payout bank'}}</button>
+  <small>Updated {{date(data.checked_at)}}</small>
+ </section>
  <div v-if="!testing&&(balances.pending_evidence_count||balances.review_count||balances.offline_debt_count)" class="treasury-attention"><Info :size="16"/><span><template v-if="balances.pending_evidence_count">{{balances.pending_evidence_count}} payments await Stripe evidence. </template><template v-if="balances.review_count">{{balances.review_count}} refunds or adjustments need reconciliation. </template><template v-if="balances.offline_debt_count">Offline wallet fees are excluded from available cash until collected. </template><router-link to="/payments">View payments</router-link></span></div>
  <nav class="treasury-tabs" aria-label="Balance sections"><button v-if="!testing" :disabled="loading||busy" :aria-current="tab==='earnings'?'page':undefined" @click="changeTab('earnings')">Earnings</button><button :disabled="loading||busy" :aria-current="tab==='cash'?'page':undefined" @click="changeTab('cash')">Cash activity</button><button :disabled="loading||busy" :aria-current="tab==='transfers'?'page':undefined" @click="changeTab('transfers')">Bank transfers</button></nav>
  <section class="treasury-statement">
@@ -96,6 +136,19 @@ onUnmounted(()=>clearInterval(timer))
  </section><p class="treasury-footnote">Provider funds and company funds are separate records. Bank transfers reduce cash; they do not reduce the earnings already recorded.</p>
  </template><p v-else-if="loading" role="status">Loading Bookboll balance…</p>
 
+ <div v-if="recipientPicker" class="modal-backdrop" @click.self="closeRecipients">
+  <section class="modal treasury-dialog" v-dialog-focus="closeRecipients" role="dialog" aria-modal="true" aria-labelledby="wise-recipient-title">
+   <header class="modal-header"><div><h2 id="wise-recipient-title">Choose a Wise test bank</h2><p>External AUD recipients in the connected Wise sandbox.</p></div><button class="btn" aria-label="Close" :disabled="busy" @click="closeRecipients"><X :size="18"/></button></header>
+   <div class="modal-body">
+    <p v-if="recipientError" role="alert">{{recipientError}} <button class="btn" :disabled="busy" @click="listRecipients(!!nextRecipientPage)">Retry</button></p>
+    <label v-if="recipients.length">Test bank<select v-model="recipientId" :disabled="busy"><option :value="null" disabled>Choose a recipient</option><option v-for="r in recipients" :key="r.id" :value="r.id">{{r.holder}} · {{r.last4?'ending '+r.last4:'Recipient #'+r.id}}</option></select></label>
+    <p v-else-if="!recipientError" role="status">{{busy?'Loading Wise recipients…':'No eligible bank accounts on this page.'}}</p>
+    <button v-if="nextRecipientPage" class="btn" :disabled="busy" @click="listRecipients(true)">Load more banks</button>
+   </div>
+   <footer class="modal-footer"><button class="btn" :disabled="busy" @click="closeRecipients">Cancel</button><button class="btn btn-primary" :disabled="busy||!recipientId" @click="startSandbox(recipientId)">Use test bank</button></footer>
+  </section>
+ </div>
+ <CompanyPayoutBanks v-if="banksOpen" :request="call" @close="banksOpen=false" @changed="load"/>
  <div v-if="selected" class="modal-backdrop" @click.self="close"><section class="modal treasury-dialog" v-dialog-focus="close" role="dialog" aria-modal="true" aria-labelledby="treasury-detail-title"><header class="modal-header"><div><h2 id="treasury-detail-title">{{selected.description}}</h2><p>{{selected.booking_ref||'Company cash record'}}</p></div><button class="btn" aria-label="Close details" @click="close"><X :size="18"/></button></header><div class="modal-body">
  <div class="treasury-detail-amount"><span>{{tab==='earnings'?'Bookboll net earnings':'Cash movement'}}</span><strong>{{signed(selected.amount_minor)}}<EstimatedAmount :minor="selected.amount_minor" :quote="selectedQuote" :recorded-minor="selected.original_earnings_minor"/></strong><small>{{selected.state||'Recorded'}}</small></div>
  <dl v-if="selected.payment_id" class="treasury-breakdown"><dt>Customer payment settled</dt><dd>{{money(selected.gross_minor)}}<EstimatedAmount :minor="selected.gross_minor" :quote="selectedQuote" :recorded-minor="selected.original_minor"/></dd><dt>Bookboll commission</dt><dd>{{money(selected.commission_minor)}}<EstimatedAmount :minor="selected.commission_minor" :quote="selectedQuote" :recorded-minor="selected.original_commission_minor"/></dd><dt>Stripe processing cost</dt><dd>{{money(selected.stripe_fee_minor)}}<EstimatedAmount :minor="selected.stripe_fee_minor" :quote="selectedQuote" :allocated-minor="selected.original_processing_minor"/><small>Paid by {{selected.fee_payer==='provider'?'provider':'Bookboll'}}</small></dd><dt>Provider online share before refunds</dt><dd>{{money(selected.provider_share_minor)}}<EstimatedAmount :minor="selected.provider_share_minor" :quote="selectedQuote" :allocated-minor="selected.original_provider_share_minor"/></dd><template v-if="selected.adjustment_minor"><dt>Bookboll refund adjustment</dt><dd>{{signed(selected.adjustment_minor)}}<EstimatedAmount :minor="selected.adjustment_minor" :quote="selectedQuote"/></dd></template><dt>Original payment</dt><dd>{{walletMoney(selected.original_minor,selected.original_currency,selected.original_factor)}}</dd><dt>Stripe conversion rate</dt><dd>{{selected.exchange_rate??(selected.original_currency==='AUD'?'Same currency':'Awaiting Stripe evidence')}}</dd><dt>Stripe balance transaction</dt><dd class="treasury-reference">{{selected.stripe_transaction||'Awaiting evidence'}}</dd><dt>Payment reference</dt><dd>{{selected.payment_ref}}</dd></dl>
