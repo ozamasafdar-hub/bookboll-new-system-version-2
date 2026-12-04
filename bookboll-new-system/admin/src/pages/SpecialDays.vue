@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
@@ -225,8 +225,12 @@ const today = fmtDate(new Date())
 function locationName(id) { return locations.value.find(l => l.id === id)?.name || 'Venue unavailable' }
 function listingName(id)  { return id ? (listings.value.find(l => l.id === id)?.name || '—') : null }
 const period = ref('month'), focusDate = ref(today)
+const agendaHeading = ref(null)
 const venueFilter = ref(''), listingFilter = ref(''), kindFilter = ref('')
 const visibleListings = computed(() => listings.value.filter(l => !venueFilter.value || l.location_id === venueFilter.value))
+const listingOverrideDates = computed(() => new Set(listingFilter.value
+  ? days.value.filter(d => d.listing_id === listingFilter.value).map(d => d.date)
+  : []))
 const filteredDays = computed(() => days.value.filter(d =>
   (!venueFilter.value || d.location_id === venueFilter.value) &&
   (!listingFilter.value || (d.location_id === listings.value.find(l => l.id === listingFilter.value)?.location_id && (!d.listing_id || d.listing_id === listingFilter.value))) &&
@@ -238,11 +242,20 @@ const agendaDates = computed(() => Object.keys(eventsByDate.value).filter(date =
   if (period.value === 'month') return date.startsWith(monthKey.value)
   return period.value === 'past' ? date < today : date >= today
 }).sort((a,b) => period.value === 'past' ? b.localeCompare(a) : a.localeCompare(b)))
+const agendaCount = computed(() => agendaDates.value.reduce((total,date) => total + eventsOn(date).length, 0))
 watch([period, monthKey, venueFilter, listingFilter, kindFilter], () => { dateLimit.value = 10 })
 function changeVenue() { listingFilter.value = '' }
 function focusDay(date) {
   const dt = parseDateLocal(date)
   focusDate.value = date; calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth(); period.value = 'day'
+}
+async function openCalendarDate(date) {
+  focusDay(date)
+  if (window.matchMedia('(max-width:820px)').matches) {
+    await nextTick()
+    agendaHeading.value?.focus({ preventScroll:true })
+    agendaHeading.value?.scrollIntoView({ block:'start' })
+  }
 }
 function changeMonth(offset) {
   const dt = new Date(calYear.value, calMonth.value + offset, 1)
@@ -298,7 +311,8 @@ const existingMatches = computed(() => modalMode.value === 'create' ? days.value
   (selListingIds.value.length ? selListingIds.value.includes(d.listing_id) : targetLocIds.value.includes(d.location_id) && !d.listing_id)) : [])
 const priceInvalid = computed(() => {
   if (form.value.type !== 'custom') return false
-  if (form.value.priceMode === 'flat') return !(Number(form.value.custom_price) > 0)
+  if (form.value.priceMode === 'flat') return form.value.custom_price === '' ||
+    !Number.isFinite(Number(form.value.custom_price)) || Number(form.value.custom_price) < 0
   if (form.value.priceMode === 'percent') {
     const p = Number(form.value.pct)
     return !Number.isFinite(p) || p === 0 || p <= -100
@@ -463,25 +477,27 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
           <div class="month-grid"><span v-for="dow in DOW_SHORT" :key="dow" class="weekday">{{dow}}</span>
             <button v-for="cell in calDays" :key="cell.date" class="day-cell" :class="{outside:!cell.inMonth,current:cell.date===today}"
               :aria-label="displayDate(cell.date) + ', ' + eventsOn(cell.date).length + ' changes'"
-              :aria-current="cell.date===today?'date':undefined" :aria-pressed="period==='day' && focusDate===cell.date" @click="focusDay(cell.date)">
+              :aria-current="cell.date===today?'date':undefined" :aria-pressed="period==='day' && focusDate===cell.date" @click="openCalendarDate(cell.date)">
               <span>{{parseDateLocal(cell.date).getDate()}}</span>
               <span class="markers" aria-hidden="true"><i v-if="countKind(cell.date,true)" class="closure-dot"></i><i v-if="countKind(cell.date,false)" class="hours-dot"></i></span>
             </button>
           </div>
-          <footer><span><i class="closure-dot"></i>Closure</span><span><i class="hours-dot"></i>Custom hours</span><button class="sd-link" @click="focusDay(today)">Today</button></footer>
+          <footer><span><i class="closure-dot"></i>Closure</span><span><i class="hours-dot"></i>Custom hours</span><button class="sd-link" @click="openCalendarDate(today)">Today</button></footer>
         </section>
         <section class="schedule-agenda" aria-label="Schedule changes">
-          <header class="agenda-head"><div><h2>{{period === 'day' ? displayDate(focusDate) : period === 'month' ? MONTH_NAMES[calMonth] + ' schedule' : period === 'past' ? 'Past changes' : 'Upcoming changes'}}</h2>
-            <span>{{agendaDates.reduce((n,date)=>n+eventsOn(date).length,0)}} schedule changes</span></div>
-            <label><span class="sr-only">Dates to show</span><select v-model="period"><option v-if="period === 'day'" value="day">Selected date</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></label>
+          <header class="agenda-head"><div><h2 ref="agendaHeading" tabindex="-1">{{period === 'day' ? displayDate(focusDate) : period === 'month' ? MONTH_NAMES[calMonth] + ' schedule' : period === 'past' ? 'Past changes' : 'Upcoming changes'}}</h2>
+            <span>{{agendaCount}} schedule change{{agendaCount === 1 ? '' : 's'}}</span></div>
+            <div class="agenda-controls"><button v-if="period==='day' && agendaDates.length" class="sd-link" @click="openConfigure('holiday',focusDate)"><Plus :size="14"/> Add change</button>
+              <select v-model="period" aria-label="Dates to show"><option v-if="period === 'day'" value="day">Selected date</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></div>
           </header>
           <section v-for="date in agendaDates.slice(0,dateLimit)" :key="date" class="agenda-day" :aria-label="displayDate(date)">
-            <header><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
+            <header v-if="period!=='day'"><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
               <button class="sd-link" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
             <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row">
               <div class="kind-icon" :class="{closed:d.is_closed}"><component :is="d.is_closed ? CalendarX : CalendarClock" :size="18"/></div>
               <div class="entry-main"><strong>{{d.name}}</strong><span class="entry-place"><MapPin :size="13"/>{{locationName(d.location_id)}}</span>
-                <span class="entry-place"><Layers :size="13"/>{{listingName(d.listing_id) || 'Entire venue'}}</span></div>
+                <span class="entry-place"><Layers :size="13"/>{{listingName(d.listing_id) || 'Entire venue'}}</span>
+                <small v-if="!d.listing_id && listingOverrideDates.has(date)" class="entry-precedence">The selected listing has its own schedule on this date.</small></div>
               <div class="entry-hours"><span class="kind-tag" :class="{closed:d.is_closed}">{{d.is_closed ? 'Closed all day' : 'Custom hours'}}</span>
                 <span v-for="(w,index) in d.windows" :key="index">{{fmtRange12(w.open_time,w.close_time)}}</span><small v-if="priceBadge(d)">{{priceBadge(d)}}</small></div>
               <div class="row-actions"><button class="edit-change" :aria-label="'Edit ' + d.name + ' at ' + (listingName(d.listing_id)||locationName(d.location_id))" @click="openEdit(d)"><Edit2 :size="13"/> Edit</button>
@@ -506,7 +522,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 
         <div class="modal-body sd-modal-body">
           <div v-if="triedSave && modalMode === 'create' && !selDates.length" class="form-error-banner">
-            <AlertTriangle :size="15" />Please pick at least one date on the calendar.
+            <AlertTriangle :size="15" />Select at least one date.
           </div>
           <div v-if="editing" class="sd-dates-summary"><CalendarDays :size="15"/> {{ displayDate(selDates[0]) }}</div>
           <section v-else class="field-section date-editor">
@@ -618,7 +634,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
               <label class="form-label">Price per slot</label>
               <input type="number" min="0" step="0.01" v-model="form.custom_price" placeholder="e.g. 250"
                 :class="{ 'input-invalid': triedSave && priceInvalid }" />
-              <div v-if="triedSave && priceInvalid" class="field-error-text"><AlertTriangle :size="12" />Enter a price above 0</div>
+              <div v-if="triedSave && priceInvalid" class="field-error-text"><AlertTriangle :size="12" />Enter a price of zero or more</div>
             </div>
             <div v-else-if="form.priceMode === 'percent'" class="sd-price-input">
               <label class="form-label">Adjustment % <span class="opt">positive = surcharge, negative = discount</span></label>
@@ -628,8 +644,8 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
             </div>
             <div class="price-keep-note">
               <Info :size="13" />
-              <span v-if="form.priceMode === 'none'">Slot availability follows these hours; <strong>prices stay exactly as set on the listing</strong>.</span>
-              <span v-else-if="form.priceMode === 'flat'">Every slot on these dates will cost <strong>{{ form.custom_price || '—' }}</strong>, overriding base &amp; dynamic pricing.</span>
+              <span v-if="form.priceMode === 'none'">Each slot uses the listing’s usual price.</span>
+              <span v-else-if="form.priceMode === 'flat'">Every slot on these dates will cost <strong>{{ form.custom_price === '' ? '—' : form.custom_price }}</strong>.</span>
               <span v-else-if="form.priceMode === 'percent'">Adjust listing prices by <strong>{{ form.pct || '—' }}%</strong> on these dates.</span>
               <span v-else>Each existing window keeps its pricing.</span>
             </div>
@@ -755,6 +771,10 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .schedule-calendar footer { border-top:1px solid var(--border); padding-top:10px; flex-wrap:wrap; }
 .schedule-calendar footer span { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); }
 .agenda-head { padding:16px 20px; }
+.agenda-head h2 { scroll-margin-top:90px; }
+.agenda-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.agenda-day > article:first-child { border-top:1px solid var(--border); }
+.entry-precedence { color:var(--text-muted); font-size:12px; line-height:1.4; }
 .agenda-head span, .entry-place, .entry-hours small, .scope-note, .agenda-empty p, .date-editor small { color:var(--text-muted); font-size:12px; }
 .agenda-head select { max-width:100%; }
 .agenda-day > header { padding:7px 18px; background:var(--bg); border-block:1px solid var(--border); }
@@ -774,7 +794,6 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .agenda-footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 .agenda-footer:not(:empty) { border-top:1px solid var(--border); padding:8px 18px; }
 .manage-clear { margin-inline-start:auto; color:var(--text-muted); }
-.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .page button:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .date-tabs, .dow-buttons, .chosen-dates > div, .sd-qs-range { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .date-tabs button, .dow-buttons button, .chosen-dates > div button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; }
