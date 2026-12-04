@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Payment;
 use App\Models\Venue;
 use App\Support\AccessScope;
+use App\Support\PaymentReference;
 use App\Support\PaymentReportCache;
 use App\Support\PaymentReportRules;
 use App\Support\PaymentReportFilter;
@@ -308,16 +309,17 @@ final class PaymentReportService
     /** Use the timestamp and processor references of the receipt identified on the statement. */
     public function withProcessorIdentity($actor, array $rows): array
     {
-        $ids = collect($rows)->flatMap(fn ($r) => count($r['source_receipt_ids'] ?? []) === 1 ? $r['source_receipt_ids'] : [])->unique();
+        $ids = collect($rows)->filter(fn ($row) => !empty($row['source_receipt_ids']))
+            ->map(fn ($row) => PaymentReference::sourceId($row))->filter()->unique();
         if ($ids->isEmpty()) return $rows;
         $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->with('paymentRefund')->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];
-            $source = count($links) === 1 ? $sources->get((int)$links[0]) : null;
-            if (count($links) !== 1) continue;
+            if (!$links) continue;
+            $source = $sources->get(PaymentReference::sourceId($row));
             $row['created_at'] = $source?->created_at?->toIso8601String();
-            if (!$source) continue;
-            if (($row['method'] ?? '') !== 'online') continue;
+            // A shared reference identifies the displayed receipt, but cannot identify one charge for all receipts.
+            if (!$source || count($links) !== 1 || ($row['method'] ?? '') !== 'online') continue;
             $row['charge_id'] ??= $source->charge_id;
             if ($source->paymentRefund && empty($row['refund_status'])) {
                 $row['refund_status'] = $source->paymentRefund->status;

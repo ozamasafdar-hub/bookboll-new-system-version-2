@@ -407,6 +407,15 @@ it('links a wallet booking fee to the booked customer even when the fee is charg
         ->assertJsonPath('data.records',[]);
 });
 
+it('timestamps a legacy split with multiple receipts from its displayed reference without inheriting a charge', function () {
+    [$first,$second] = sharedCheckoutFixture($this->externalVenue,$this->provider);
+    $first->forceFill(['created_at'=>'2026-10-30 10:30:45'])->saveQuietly();
+    $row = ['id'=>123456,'method'=>'online','source_receipt_ids'=>[$second->id,$first->id]];
+    [$result] = app(\App\Services\PaymentReportService::class)->withProcessorIdentity($this->platform, [$row]);
+    expect($result['created_at'])->toBe('2026-10-30T10:30:45+03:00')
+        ->and($result)->not->toHaveKey('charge_id');
+});
+
 it('keeps shared payments in the same-day order of their original receipt ids', function () {
     $older=reportFixturePayment(reportFixtureBooking($this->externalVenue,$this->provider),'deposit',12,'online','cancelled');
     sharedCheckoutFixture($this->externalVenue,$this->provider);
