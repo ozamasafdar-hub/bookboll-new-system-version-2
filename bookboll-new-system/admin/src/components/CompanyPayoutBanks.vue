@@ -170,7 +170,7 @@ onMounted(() => refresh())
             <p v-if="gettingFields" role="status">Checking Wise’s bank requirements…</p>
             <p v-if="routeError" role="alert">{{routeError}} <button type="button" class="btn" @click="loadRoutes(!!routeType)">Retry</button></p>
             <label v-if="routes.length">Bank transfer route<select v-model="routeType" :disabled="gettingFields" @change="answers={}"><option v-for="route in routes" :key="route.type" :value="route.type">{{route.title || route.type}}</option></select></label>
-            <label v-for="field in routeFields" :key="routeType + field.key">{{field.name}}{{field.required ? '' : ' (optional)'}}
+            <label v-for="field in routeFields" :key="routeType + field.key">{{field.name}}{{field.required || /optional/i.test(field.name) ? '' : ' (optional)'}}
               <select v-if="field.valuesAllowed?.length" :required="field.required" :disabled="gettingFields" :value="answers[field.key] || ''" @change="updateField(field, $event.target.value)">
                 <option value="">Select…</option><option v-for="choice in field.valuesAllowed" :key="choice.key" :value="choice.key">{{choice.name}}</option>
               </select>

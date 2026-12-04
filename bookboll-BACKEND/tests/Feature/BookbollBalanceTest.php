@@ -739,3 +739,25 @@ it('keeps a funding challenge on the existing transfer and exposes its Wise acti
     expect($service->balances($account)['reserved_minor'])->toBe(10150)
         ->and(Http::recorded(fn($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/payments')))->toHaveCount(1);
 });
+
+it('quotes the AUD debit and records only AUD principal in the transfer total for an overseas bank', function ($currency, $receives, $expectedMinor) {
+    $id = '778fe549-d6da-447a-aea5-9e202434c853';
+    treasuryWiseFixtures(overrides: ['*/profiles/1/quotes'=>Http::response([
+        'id'=>$id,'sourceCurrency'=>'AUD','targetCurrency'=>$currency,'targetAccount'=>3,'rate'=>$receives/90,
+        'payOut'=>'SWIFT','expirationTime'=>now()->addMinutes(20)->toIso8601String(),
+        'paymentOptions'=>[['payIn'=>'BALANCE','payOut'=>'SWIFT','disabled'=>false,'sourceAmount'=>100,'targetAmount'=>$receives,
+            'price'=>['total'=>['value'=>['currency'=>'AUD','amount'=>10]]]]],
+    ])]);
+    $quote = app(WiseTreasuryGateway::class)->quote(10000,3,$currency);
+    expect($quote['target_minor'])->toBe($expectedMinor)->and($quote['fee_minor'])->toBe(1000)
+        ->and($quote['debit_minor'])->toBe(10000)->and($quote['target_currency'])->toBe($currency);
+    Http::assertSent(fn ($r) => $r['targetCurrency'] === $currency && $r['sourceAmount'] == 100 && !isset($r['targetAmount']));
+    $account = $this->treasury->startSimulation();
+    $transfer = $account->transfers()->create($quote+['status'=>'processing','request_key'=>(string) \\Illuminate\\Support\\Str::uuid(),
+        'bank_snapshot'=>$account->bank, 'created_by'=>$this->actor->id]);
+    expect($this->treasury->fingerprint($transfer))->toBe($this->treasury->fingerprint($transfer->fresh()));
+    $this->treasury->transition($transfer, 'sent');
+    $balances = $this->treasury->balances($account);
+    expect($balances['sent_minor'])->toBe(9000)->and($balances['transfer_fees_minor'])->toBe(1000)
+        ->and($balances['available_minor'])->toBe(90000);
+})->with([['QAR',207,20700], ['JPY',9105,9105], ['KWD',18.351,18351]]);

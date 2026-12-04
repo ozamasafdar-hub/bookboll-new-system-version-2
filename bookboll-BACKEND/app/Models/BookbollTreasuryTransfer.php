@@ -7,7 +7,7 @@ class BookbollTreasuryTransfer extends Model
 {
     protected $guarded = [];
     protected $hidden = ['bank_snapshot', 'quote'];
-    protected $casts = ['bank_snapshot'=>'encrypted:array', 'quote'=>'array', 'history'=>'array', 'expires_at'=>'datetime', 'sent_at'=>'datetime', 'debit_minor'=>'integer', 'fee_minor'=>'integer', 'target_minor'=>'integer', 'returned_minor'=>'integer'];
+    protected $casts = ['bank_snapshot'=>'encrypted:array', 'quote'=>'array', 'history'=>'array', 'exchange_rate'=>'decimal:10', 'expires_at'=>'datetime', 'sent_at'=>'datetime', 'debit_minor'=>'integer', 'fee_minor'=>'integer', 'target_minor'=>'integer', 'returned_minor'=>'integer'];
     protected $appends = ['funding_action'];
 
     public function getFundingActionAttribute(): ?string
