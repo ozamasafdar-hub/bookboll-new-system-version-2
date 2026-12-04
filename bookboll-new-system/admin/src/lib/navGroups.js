@@ -7,7 +7,7 @@
  * Nav IA (redesigned 2026-07-05): task-based groups, ONE canonical home per page —
  * no page appears in two menus. The mental model:
  *   run the day    → Calendar · Bookings
- *   what you sell  → Listings (listings + special days & closures)
+ *   what you sell  → Listings · Special days & closures
  *   who buys       → Customers (customer profiles)
  *   your money     → Payments & Wallets (payments + both payout wallets)
  *   your presence  → My Website
@@ -27,22 +27,13 @@ export const NAV_GROUPS = [
   { key: 'calendar', label: 'Venue calendar', icon: Calendar, to: '/calendar' },
   { key: 'bookings', label: 'Bookings', icon: BookOpen, to: '/bookings' },
   { key: 'memberships', label: 'Memberships', icon: GraduationCap,
-    blurb: 'Manage members, membership listings and scheduled classes.',
+    blurb: 'Manage members, attendance and scheduled classes.',
     items: [
       { path: '/subscriptions', label: 'Member register', icon: UsersRound, desc: 'Member access, payments and attendance' },
-      { path: '/memberships', label: 'Membership listings', icon: GraduationCap, desc: 'Programmes, prices and schedules' },
       { path: '/membership-calendar', label: 'Class calendar', icon: CalendarDays, desc: 'Scheduled classes and attendance registers' },
     ]},
-  { key: 'listings', label: 'Listings', icon: Building2,
-    blurb: 'What you sell — bookable courts and spaces, plus special days and closures.',
-    tips: [
-      'Venue listings carry schedule, slot length, pricing and payment options.',
-      'Special days override the weekly schedule for one date.',
-    ],
-    items: [
-    { path: '/listings', label: 'Venue booking listings', icon: Building2, desc: 'Locations, courts, spaces & schedules' },
-    { path: '/special-days', label: 'Special days & closures', icon: CalendarDays, desc: 'Holiday hours, closures & special pricing' },
-  ]},
+  { key: 'listings', label: 'Listings', icon: Building2, to: '/listings' },
+  { key: 'special-days', label: 'Special days & closures', icon: CalendarDays, to: '/special-days' },
   { key: 'customers', label: 'Customers', icon: Users,
     blurb: 'The people who book with you and join your programs — profiles, contact details and booking history.',
     tips: [

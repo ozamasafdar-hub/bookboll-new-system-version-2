@@ -18,7 +18,7 @@ import {
   firstError as listingFirstError,
 } from '../lib/listings.js'
 import { appBaseUrl } from '../lib/appBase.js'
-import { Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
+import { Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, CalendarDays, GraduationCap, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
 import { useRouter, useRoute } from 'vue-router'
 import { VENUE_CATEGORIES, SPORTS, subcategoriesFor, normCategory, categoryLabel } from '../lib/venueCategories.js'
 import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/customTypes.js'
@@ -40,6 +40,9 @@ import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creation
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 const router = useRouter()
+const route = useRoute()
+const membershipTab = computed(() => route.query.type === 'membership')
+const membershipCount = ref(null)
 const feeVenue = ref(null)
 async function refreshVenueFees() {
   await loadList()
@@ -63,6 +66,7 @@ import EmptyState from '../components/EmptyState.vue'
 import PricingGrid from '../components/PricingGrid.vue'
 import PaginationBar from '../components/PaginationBar.vue'
 import AddMenu from '../components/AddMenu.vue'
+import MembershipListings from './ClassesSubscriptions.vue'
 import PickerSelect from '../components/PickerSelect.vue'
 import InfoTip from '../components/InfoTip.vue'
 import { createTouchReorder } from '../lib/touchReorder.js'
@@ -158,18 +162,21 @@ function saveListingDraftNow() {
 // not the provider-side MANAGE_LISTINGS) — either cap unlocks this page's editing.
 const canManageListings = computed(() => can(CAP.MANAGE_LISTINGS) || can(CAP.MANAGE_PLATFORM_CATALOG))
 
-// "Add" dropdown options (single button → polished menu, instead of crowded buttons).
-const pageAddItems = computed(() => {
-  const items = []
-  if (canManageListings.value) {
-    items.push({ key: 'location', label: 'Location', desc: 'A venue or site that holds your listings', icon: Landmark })
-    items.push({ key: 'listing', label: 'Booking Listing', desc: 'Any space people can book by the hour — court, studio, hall, room or desk', icon: Boxes })
+const listingChoices = computed(() => {
+  const choices = [{ key: 'listing', label: 'Venue booking', desc: 'Book a court, room or space by time slot.', icon: CalendarDays }]
+  if (can(CAP.MANAGE_LISTINGS)) {
+    choices.push({ key: 'membership', label: 'Membership', desc: 'Offer a membership plan or scheduled classes.', icon: GraduationCap })
   }
-  return items
+  return choices
 })
-function onPageAdd(key) {
-  if (key === 'location') openNewLoc()
-  else openNewListing(null)
+function startListing(kind, venueId) {
+  if (kind === 'membership') {
+    return router.push({ path: '/listings', query: { type: 'membership', new: '1', venue: venueId || undefined } })
+  }
+  if (membershipTab.value || (!venueId && (listLoading.value || !listSeq))) {
+    return router.push({ path: '/listings', query: { add: 'listing' } })
+  }
+  return openNewListing(venueId)
 }
 // Listings live inside a location — block creating one until a location
 // exists, with a friendly prompt instead of an empty form.
@@ -219,12 +226,6 @@ const extensionPreview = computed(() => {
   }
 })
 
-const locAddItems = computed(() => {
-  const items = []
-  if (canManageListings.value) items.push({ key: 'listing', label: 'Booking Listing', desc: 'Any space people can book by the hour — court, studio, hall, room or desk', icon: Boxes })
-  return items
-})
-function onLocAdd(key, locId) { if (key === 'listing') openNewListing(locId) }
 
 /* view = 'list' | 'editor' */
 const view = ref('list')
@@ -520,7 +521,11 @@ async function loadList() {
     if (seq === listSeq) listLoading.value = false
   }
 }
-onMounted(loadList)
+function loadBookingTab() {
+  if (!membershipTab.value && !route.query.add && !route.query.schedule) loadList()
+}
+onMounted(loadBookingTab)
+watch(membershipTab, loadBookingTab)
 onMounted(() => loadApprovedTypes())
 
 // Deep-link into a creation form: /listings?add=location|listing|program
@@ -528,16 +533,16 @@ onMounted(() => loadApprovedTypes())
 // not just on this page). Waits for the list load so the location gate
 // (openNewListing needs a usable location) evaluates real data. Watched, not
 // just mounted — the coach can fire it while already on this page.
-// Memberships live at /memberships — add=program redirects there.
-const route = useRoute()
 async function handleAddQuery(a) {
-  if (!a) return
+  if (!a || !canManageListings.value) return
   if (a === 'program') {
-    router.replace({ path: '/memberships', query: { new: '1' } })
+    router.replace({ path: '/listings', query: { type: 'membership', new: '1', venue: route.query.venue } })
     return
   }
   await loadList()
-  router.replace({ query: { ...route.query, add: undefined } })
+  if (route.path !== '/listings' || route.query.add !== a) return
+  await router.replace({ query: { ...route.query, add: undefined } })
+  if (listError.value) return
   if (a === 'location') openNewLoc()
   else if (a === 'listing') openNewListing(null)
 }
@@ -2253,20 +2258,37 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <template v-if="view === 'list' || view === 'editor'">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Listings &amp; venues</h1>
-          <div class="page-subtitle">Manage what customers can book and the venues where it happens.</div>
+          <h1 class="page-title">Listings</h1>
+          <div class="page-subtitle">Manage venue booking and membership listings.</div>
         </div>
         <div v-if="canManageListings" class="cf-catalog-actions">
-          <button class="btn btn-secondary" @click="openNewLoc"><BldIcon :size="16" />Add venue</button>
-          <button class="btn btn-primary" :disabled="listingOpening" @click="openNewListing(null)"><Plus :size="16" />{{ listingOpening ? 'Loading…' : 'Create listing' }}</button>
+          <button class="btn btn-secondary" @click="membershipTab ? router.push('/listings?add=location') : openNewLoc()"><BldIcon :size="16" />Add venue</button>
+          <AddMenu label="Create listing" variant="primary" align="right" :disabled="listingOpening" :items="listingChoices" @select="key => startListing(key)" />
         </div>
       </div>
 
+      <nav class="catalog-tabs" aria-label="Listing type">
+        <RouterLink to="/listings" custom v-slot="{ href, navigate }">
+          <a :href="href" @click="navigate" :aria-current="!membershipTab ? 'page' : undefined">
+            <CalendarDays :size="17" aria-hidden="true" />Venue booking listings
+            <span v-if="listSeq && !listLoading && !listError" class="catalog-count">{{ scopeTotal }}</span>
+          </a>
+        </RouterLink>
+        <RouterLink to="/listings?type=membership" custom v-slot="{ href, navigate }">
+          <a :href="href" @click="navigate" :aria-current="membershipTab ? 'page' : undefined">
+            <GraduationCap :size="18" aria-hidden="true" />Membership listings
+            <span v-if="membershipCount !== null" class="catalog-count">{{ membershipCount }}</span>
+          </a>
+        </RouterLink>
+      </nav>
+
+      <MembershipListings v-if="membershipTab" @count="membershipCount = $event" />
+      <template v-else>
       <!-- Own-site listings that can no longer take bookings. Self-contained:
            it loads its own queue and hides itself when there is nothing to do. -->
       <OwnSiteReviewPanel v-if="canManageListings" ref="ownSiteReview" @resolved="loadList" />
 
-      <div v-if="createdVenue" class="cf-created" role="status"><CircleCheck :size="20" /><div><strong>{{ createdVenue.name }} is ready</strong><p>Next, add a listing customers can book at this venue.</p></div><button class="btn btn-primary" @click="openNewListing(createdVenue.id); createdVenue = null">Create first listing</button><button aria-label="Dismiss venue confirmation" @click="createdVenue = null"><X :size="16" /></button></div>
+      <div v-if="createdVenue" class="cf-created" role="status"><CircleCheck :size="20" /><div><strong>{{ createdVenue.name }} is ready</strong><p>Next, add a listing customers can book at this venue.</p></div><AddMenu label="Create first listing" variant="primary" align="right" :items="listingChoices" @select="key => startListing(key, createdVenue.id)" /><button aria-label="Dismiss venue confirmation" @click="createdVenue = null"><X :size="16" /></button></div>
       <div class="toolbar lf-bar">
         <div class="lf-search-wrap">
           <div class="search lf-search">
@@ -2366,7 +2388,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       <template v-if="layout === 'flat'">
         <!-- VENUE LISTINGS TABLE -->
         <div class="flat-section">
-          <div class="flat-section-head"><Boxes :size="15" /><span>Listings</span><span class="flat-section-count">{{ flatTotal }}</span></div>
           <div class="flat-list">
             <div class="flat-header">
               <span class="flat-col-grip"></span>
@@ -2461,7 +2482,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
             <div class="loc-actions">
               <button v-if="isSuperAdmin" class="btn btn-secondary btn-sm" :aria-label="'Booking fees for ' + loc.name" @click="feeVenue=loc"><DollarSign :size="14"/> Fees</button>
-              <AddMenu v-if="locAddItems.length" label="Add" size="sm" :items="locAddItems" @select="key => onLocAdd(key, loc.id)" />
+              <AddMenu v-if="canManageListings" label="Add" size="sm" align="right" :items="listingChoices" @select="key => startListing(key, loc.id)" />
               <template v-if="userRole === 'admin'">
                 <button v-if="loc.eligibility_status !== 'paused'" class="btn-icon" title="Pause eligibility" @click="openPause('locations', loc)">
                   <PauseCircle :size="16" />
@@ -2569,7 +2590,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
             <div v-if="!listingsByLocation(loc.id).length" class="empty-sub">
               <span>No listings at this venue yet.</span>
-              <AddMenu v-if="canManageListings" size="sm" label="Add" align="left" :items="locAddItems" @select="k => onLocAdd(k, loc.id)" />
+              <AddMenu v-if="canManageListings" size="sm" label="Add" align="left" :items="listingChoices" @select="k => startListing(k, loc.id)" />
             </div>
           </div>
         </div>
@@ -2589,6 +2610,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           :totalPages="groupedTotalPages" :total="venueTotal" :visiblePages="groupedVisiblePages"
           @update:perPage="venuePerPage = $event" @goTo="groupedGoTo" />
 
+      </template>
     </template>
 
     <!-- EDITOR DRAWER (slides in from the right) -->
@@ -4154,9 +4176,16 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 /* Flat view: a section (title + table) per entity type */
 .flat-section { margin-bottom: 22px; }
 .flat-section:last-child { margin-bottom: 0; }
-.flat-section-head { display: flex; align-items: center; gap: 8px; margin: 0 2px 10px; font-size: 14px; font-weight: 700; color: var(--text); }
-.flat-section-head svg { color: var(--text-muted); }
-.flat-section-count { background: var(--bg); color: var(--text-muted); font-size: 12px; font-weight: 600; padding: 1px 9px; border-radius: 999px; }
+.catalog-tabs { display:flex; align-items:stretch; gap:6px; margin:0 0 20px; border-bottom:1px solid var(--border); }
+.catalog-tabs a { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:12px 14px; border-bottom:3px solid transparent; color:var(--text-muted); font-size:14px; font-weight:600; text-decoration:none; }
+.catalog-tabs a:hover { background:var(--bg); color:var(--text); }
+.catalog-tabs a[aria-current] { color:var(--primary-ink); border-color:var(--primary); }
+.catalog-count { border-radius:12px; background:var(--bg); padding:1px 7px; font-size:12px; font-variant-numeric:tabular-nums; }
+@media(max-width:600px) {
+  .catalog-tabs { gap:0; }
+  .catalog-tabs a { flex:1; gap:5px; padding:10px 4px; font-size:12px; text-align:center; }
+  .catalog-tabs svg { display:none; }
+}
 .flat-empty { padding: 26px; text-align: center; color: var(--text-muted); font-size: 13px; }
 .flat-th-sort { cursor:pointer; display:flex; align-items:center; gap:4px; user-select:none; }
 .flat-th-sort:hover { color:var(--text); }

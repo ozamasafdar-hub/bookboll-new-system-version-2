@@ -1,16 +1,20 @@
 <script setup>
 import { computed } from 'vue'
+import { GraduationCap } from 'lucide-vue-next'
 import { NAV_GROUPS } from '../lib/navGroups.js'
 import { canAccessPage } from '../lib/permissions.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 
 const { role, currentOverrides } = useCurrentUser()
 const workspace = NAV_GROUPS.find(group => group.key === 'memberships')
-const links = computed(() => workspace.items.filter(item => canAccessPage(item.path, role.value, currentOverrides.value)))
+const links = computed(() => [
+  ...workspace.items,
+  { path: '/listings', to: '/listings?type=membership', label: 'Membership listings', icon: GraduationCap },
+].filter(item => canAccessPage(item.path, role.value, currentOverrides.value)))
 </script>
 <template>
   <nav class="membership-workspace" aria-label="Membership workspace">
-    <router-link v-for="item in links" :key="item.path" :to="item.path">
+    <router-link v-for="item in links" :key="item.path" :to="item.to || item.path">
       <component :is="item.icon" :size="16" aria-hidden="true" />{{ item.label }}
     </router-link>
   </nav>

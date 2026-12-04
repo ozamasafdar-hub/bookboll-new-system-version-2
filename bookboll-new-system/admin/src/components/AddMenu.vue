@@ -12,6 +12,7 @@ import { Plus, ChevronDown } from 'lucide-vue-next'
 
 const props = defineProps({
   label:   { type: String, default: 'Add' },
+  disabled: Boolean,
   items:   { type: Array,  default: () => [] },   // [{ key, label, desc, icon }]
   variant: { type: String, default: 'secondary' },// 'secondary' | 'primary'
   size:    { type: String, default: '' },          // '' | 'sm'
@@ -24,7 +25,12 @@ const root = ref(null)
 function toggle() { open.value = !open.value }
 function pick(key) { open.value = false; emit('select', key) }
 function onDoc(e) { if (open.value && root.value && !root.value.contains(e.target)) open.value = false }
-function onKey(e) { if (e.key === 'Escape') open.value = false }
+function onKey(e) {
+  if (e.key === 'Escape' && open.value) {
+    open.value = false
+    root.value?.querySelector('.am-trigger')?.focus()
+  }
+}
 onMounted(() => { document.addEventListener('click', onDoc, true); document.addEventListener('keydown', onKey) })
 onUnmounted(() => { document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey) })
 </script>
@@ -35,6 +41,8 @@ onUnmounted(() => { document.removeEventListener('click', onDoc, true); document
       type="button"
       class="am-trigger btn"
       :class="[variant === 'primary' ? 'btn-primary' : 'btn-secondary', { 'btn-sm': size === 'sm', on: open }]"
+      :disabled="disabled"
+      :aria-expanded="open"
       @click.stop="toggle"
     >
       <Plus :size="size === 'sm' ? 14 : 16" />
@@ -77,7 +85,7 @@ onUnmounted(() => { document.removeEventListener('click', onDoc, true); document
   padding: 11px 12px; border-radius: 10px; text-align: left; cursor: pointer;
   background: none; border: none; transition: background .12s;
 }
-.am-item:hover { background: var(--bg); }
+.am-item:hover, .am-item:focus-visible { background: var(--bg); }
 .am-ico {
   width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
   background: var(--positive-bg, #ecfdf5); color: var(--primary-ink);

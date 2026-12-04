@@ -17,7 +17,6 @@ import Dashboard from './pages/Dashboard.vue'
 import Bookings from './pages/Bookings.vue'
 import Calendar from './pages/Calendar.vue'
 import Listings from './pages/Listings.vue'
-import ClassesSubscriptions from './pages/ClassesSubscriptions.vue'
 import Customers from './pages/Customers.vue'
 import Payments from './pages/Payments.vue'
 import BookbollFees from './pages/BookbollFees.vue'
@@ -73,7 +72,8 @@ const router = createRouter({
     { path: '/checkin', redirect: '/subscriptions' },
     admin('/calendar', Calendar),
     admin('/listings', Listings),
-    admin('/memberships', ClassesSubscriptions),
+    { path: '/nav/listings', redirect: '/listings' },
+    { path: '/memberships', redirect: to => ({ path: '/listings', query: { ...to.query, type: 'membership' }, hash: to.hash }) },
     admin('/membership-calendar', MembershipCalendar),
     admin('/customers', Customers),
     { ...admin('/payments', Payments), beforeEnter: to => {
