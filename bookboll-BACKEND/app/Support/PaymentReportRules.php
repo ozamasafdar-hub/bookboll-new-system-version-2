@@ -5,6 +5,8 @@ namespace App\Support;
 /** Pure reporting rules. Never moves money or resolves today's commission rate. */
 final class PaymentReportRules
 {
+    public const FEE_CATEGORIES = ['provider_booking_fee','owned_platform_fee','provider_membership_fee','event_fee'];
+
     public const CATEGORIES = [
         'provider_booking_fee', 'owned_platform_fee', 'provider_membership_fee', 'event_fee',
         'owned_online', 'owned_onsite', 'owned_unallocated', 'provider_online', 'provider_arrival',

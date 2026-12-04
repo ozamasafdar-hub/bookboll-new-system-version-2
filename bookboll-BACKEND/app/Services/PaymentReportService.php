@@ -55,11 +55,14 @@ final class PaymentReportService
             'collection_kind' => ['nullable', 'string', 'max:180', 'regex:/^(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other)(,(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other))*$/D'],
             'refund_for' => ['nullable', 'string', 'max:80', 'regex:/^(provider|bookboll|unrecorded)(,(provider|bookboll|unrecorded))*$/D'],
             'group_by' => 'nullable|in:stripe,allocation',
-            'presentation' => 'nullable|in:payments',
+            'presentation' => 'nullable|in:payments,receipts,fees',
         ]);
         $actor = $request->user();
         $platform = AccessScope::isPlatform($actor);
         $providerView = !$platform && $request->input('presentation') === 'payments';
+        $receiptView = $platform && $request->input('presentation') === 'receipts';
+        $feeView = $request->input('presentation') === 'fees';
+        abort_if($feeView && !$platform, 403);
         $businessId = $platform ? null : AccessScope::businessId($actor);
         $query = $this->authorizedQuery($actor);
         $venueIds = AccessScope::allowedVenueIds($actor);
@@ -113,13 +116,34 @@ final class PaymentReportService
         $availableCollections = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
-        $grouped = !$analyticsOnly && $request->input('group_by') === 'stripe';
-        $groups = new PaymentReportGroups($rows);
+        $grouped = !$analyticsOnly && !$feeView && $request->input('group_by', $receiptView ? 'stripe' : null) === 'stripe';
+        $groups = new PaymentReportGroups($rows, $receiptView);
         $matching = []; $selection = [];
         $rowFilters = $request->query();
         if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope','collection_kind','refund_for'] as $field) unset($rowFilters[$field]);
+        // Match a receipt by its gross amount and any of its visible allocations.
+        // Keep every authorized part of the matching receipt in the statement and exports.
+        $receiptMatches = null;
+        if ($receiptView) {
+            $receiptMatches = [];
+            $gross = [];
+            $allocationFilters = array_diff_key($rowFilters, array_flip(['amount_min','amount_max']));
+            foreach ($rows as $candidate) {
+                if (!empty($candidate['wallet_charge'])) continue;
+                $key = $groups->key($candidate) ?? 'row:'.$candidate['id'];
+                $gross[$key] = ($gross[$key] ?? 0) + \App\Support\Money::toMinor($candidate['amount'], $candidate['currency']);
+                if (!isset($receiptMatches[$key]) && \App\Support\PaymentReportFilter::matches($groups->decorate($candidate), $allocationFilters))
+                    $receiptMatches[$key] = $candidate['currency'];
+            }
+            foreach ($receiptMatches as $key => $currency) {
+                $amount = \App\Support\Money::toMajor($gross[$key], $currency);
+                if (($request->filled('amount_min') && $amount < $request->input('amount_min'))
+                    || ($request->filled('amount_max') && $amount > $request->input('amount_max'))) unset($receiptMatches[$key]);
+            }
+        }
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         foreach ($rows as &$row) {
+            if ($feeView && !in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) continue;
             $row = $groups->decorate($row);
             $row['can_request_refund'] = $mayRefund
                 && $row['method'] === 'online' && $row['status'] === 'paid'
@@ -149,7 +173,16 @@ final class PaymentReportService
                 ];
                 if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
             }
-            if (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
+            if ($receiptView) {
+                if (!empty($row['wallet_charge'])) {
+                    // The headline includes standalone system fees; they have their own register.
+                    if (!$selectionOnly && \App\Support\PaymentReportFilter::matches($row, $rowFilters)) $totals->add($row);
+                    continue;
+                }
+                if (!isset($receiptMatches[$groups->key($row) ?? 'row:'.$row['id']])) continue;
+                $row['bulk_match'] = \App\Support\PaymentReportFilter::matches($row, $allocationFilters);
+                if ($selectionOnly && !$row['bulk_match']) continue;
+            } elseif (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
             if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
                 $selection[] = ['id'=>(string)$row['id'], 'booking_id'=>$row['booking_id'], 'subscription_id'=>$row['subscription_id'] ?? null];
@@ -192,6 +225,7 @@ final class PaymentReportService
         $visible = $pageRows->rows();
         $documentRows = [];
         foreach ($visible as $entry) {
+            if (isset($entry['allocations']) && isset($entry['bookings'])) array_push($documentRows, ...$entry['allocations']);
             if (isset($entry['anchor'])) $documentRows[] = $entry['anchor'];
             if (!isset($entry['bookings'])) $documentRows[] = $entry;
             else foreach ($entry['bookings'] as $booking) foreach ($booking['allocations'] as $child) $documentRows[] = $child;
@@ -202,6 +236,7 @@ final class PaymentReportService
                 $entry = $documented[$entry['id']];
                 continue;
             }
+            if (isset($entry['allocations'])) $entry['allocations'] = array_map(fn ($r) => $documented[$r['id']], $entry['allocations']);
             $entry['anchor'] = $documented[$entry['anchor']['id']];
             foreach ($entry['bookings'] as &$booking) {
                 $booking['allocations'] = array_map(fn ($r) => $documented[$r['id']], $booking['allocations']);
@@ -224,7 +259,7 @@ final class PaymentReportService
         if ($platform) array_unshift($businessOptions, ['value' => 'bookboll', 'label' => 'Bookboll · own venues']);
         return sendSuccess('Payment allocations fetched', [
             'report_version' => 2, 'perspective' => $platform ? 'platform' : 'provider',
-            'presentation' => $providerView ? 'payments' : 'allocations',
+            'presentation' => $receiptView ? 'receipts' : ($feeView ? 'fees' : ($providerView ? 'payments' : 'allocations')),
             'can_bulk_edit' => \App\Support\PaymentBulkRules::allows($actor),
             'group_by' => $grouped ? 'stripe' : 'allocation',
             'payments' => ['data' => $visible, 'total' => $entryCount, 'allocation_total'=>$matched, 'current_page' => $page, 'per_page' => $perPage],

@@ -5,16 +5,18 @@ export const collectionMethods = [
 ]
 export const collectionMethodLabel = method => collectionMethods.find(m => m.value === (method === 'credit_card' ? 'card' : method))?.label || method
 export function entryAllocations(entry) {
+  if (entry.allocations) return entry.allocations
   return entry.bookings ? entry.bookings.flatMap(booking => booking.allocations) : [entry]
 }
 export function selectionState(entry, selected) {
-  const ids = entryAllocations(entry).map(row => String(row.id))
+  const ids = entryAllocations(entry).filter(row => row.bulk_match !== false).map(row => String(row.id))
   const count = ids.filter(id => selected.has(id)).length
   return { checked:ids.length > 0 && count === ids.length, partial:count > 0 && count < ids.length }
 }
 export function updateSelection(selected, entries, checked) {
   const next = new Map(selected)
   for (const entry of entries) for (const row of entryAllocations(entry)) {
+    if (row.bulk_match === false) continue
     if (checked) next.set(String(row.id),row)
     else next.delete(String(row.id))
   }

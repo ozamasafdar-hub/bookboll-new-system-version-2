@@ -4,7 +4,7 @@ import { paymentQuote } from '../lib/settlementEstimates.js'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {Download,ExternalLink,FileText,RefreshCw,ShieldCheck} from 'lucide-vue-next'
 import {apiFetch,getAdminToken} from '../lib/api.js'
-const props=defineProps({paymentId:{type:[Number,String],required:true},scope:{type:String,default:'checkout'}})
+const props=defineProps({paymentId:{type:[Number,String],required:true},scope:{type:String,default:'checkout'},membership:Boolean})
 const data=ref(null),error=ref(''),busy=ref(''),clock=ref(Date.now())
 const tick=setInterval(()=>{clock.value=Date.now()},5000)
 let version=0
@@ -50,14 +50,14 @@ async function download(format){
       <p v-if="data.cost.status!=='confirmed'">Waiting for Stripe to confirm the actual processing cost.</p>
       <template v-else>
         <div class="cost-allocation">
-          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Stripe fee for this online payment':'Your business’s share of the Stripe fee'):'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}<EstimatedAmount :minor="data.cost.settlement_fee_minor" :quote="quote" :allocated-minor="data.cost.amount_minor"/></strong></div>
-          <small v-if="data.scope==='checkout'">{{data.booking_count}} {{data.booking_count===1?'booking':'bookings'}} · One online payment</small><small v-if="data.booking_ref">{{data.booking_ref}}</small>
+          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Stripe fee for this online payment':'Your business’s share of the Stripe fee'):membership?'Stripe fee for this membership payment':'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}<EstimatedAmount :minor="data.cost.settlement_fee_minor" :quote="quote" :allocated-minor="data.cost.amount_minor"/></strong></div>
+          <small v-if="data.scope==='checkout' && data.booking_count">{{data.booking_count}} {{data.booking_count===1?'booking':'bookings'}} · One online payment</small><small v-if="data.booking_ref">{{data.booking_ref}}</small>
           <p>{{data.cost.payer==='provider'?'Deducted once from provider earnings. Any processing cost Stripe does not return remains after a refund.':data.cost.payer==='mixed'?'This payment includes processing costs paid by different recipients. Each booking’s wallet records its share.':'Covered by Bookboll. This cost is not deducted from the provider wallet.'}}</p>
           <small v-if="data.currency!==data.cost.settlement_currency && data.cost.settlement_currency!=='AUD'">{{money(data.cost.amount_minor,data.currency,data.minor_factor)}} equivalent in booking currency.</small>
         </div>
         <details v-if="data.complete_charge_access" class="cost-breakdown" :open="data.scope==='checkout'">
           <summary>{{data.scope==='checkout'?'What makes up this fee':'Whole online payment fee'}} · {{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></summary>
-          <p>{{data.scope==='checkout'?'The amounts below are included in the Stripe fee above. They are not extra charges.':'This is the total fee across all bookings in the original payment. Your booking’s allocated fee above is included in it.'}}</p>
+          <p>{{data.scope==='checkout'?'The amounts below are included in the Stripe fee above. They are not extra charges.':'The allocated fee above is included in this total.'}}</p>
           <dl>
             <template v-if="data.breakdown_verified"><div v-for="(fee,i) in data.cost.fee_details" :key="i"><dt>{{fee.description||'Stripe fee'}}</dt><dd>{{settled(fee.amount)}}<EstimatedAmount :minor="fee.amount" :quote="quote"/></dd></div></template>
             <p v-else>Stripe has not supplied a complete itemized breakdown yet.</p>
@@ -67,7 +67,7 @@ async function download(format){
         </details>
         <div class="cost-document">
           <h4><FileText :size="17"/> Payment fee statement</h4>
-          <p>A breakdown of {{data.scope==='checkout'?'this online payment and its total processing fee':'this booking’s allocated processing fee'}} with Stripe source records. Prepared by Bookboll; not a Stripe-issued receipt or tax invoice.</p>
+          <p>A breakdown of {{data.scope==='checkout'?'this online payment and its total processing fee':membership?'this membership’s processing fee':'this booking’s allocated processing fee'}} with Stripe source records. Prepared by Bookboll; not a Stripe-issued receipt or tax invoice.</p>
           <div class="cost-actions"><button class="btn" :disabled="!!busy" @click="download('pdf')"><Download :size="15"/> {{busy==='pdf'?'Downloading…':'Download statement (PDF)'}}</button><button class="cost-text-button" :disabled="!!busy" @click="download('csv')">Statement data (CSV)</button></div>
         </div>
         <div class="cost-document">

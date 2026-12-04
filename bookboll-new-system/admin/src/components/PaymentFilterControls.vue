@@ -6,14 +6,14 @@ import { advancedFields, appliedCriteria, quickView } from '../lib/paymentFilter
 
 const props = defineProps({
   filters:{ type:Object, required:true }, choices:{ type:Object, required:true },
-  platform:Boolean, ready:Boolean, canReset:Boolean,
+  platform:Boolean, feeRegister:Boolean, ready:Boolean, canReset:Boolean,
 })
 const emit = defineEmits(['change', 'remove', 'quick', 'reset'])
 const expanded = ref(false)
 const chips = computed(() => appliedCriteria(props.filters, props.choices))
 const advancedCount = computed(() => new Set(chips.value.filter(c => advancedFields.includes(c.key)).map(c => c.key)).size)
 const quick = computed(() => quickView(props.filters))
-const quickOptions = [['all','All records'],['pending','Pending'],['refunded','Refunded'],['review','Needs review']]
+const quickOptions = computed(() => [['all','All records'],['pending','Pending'],['refunded','Refunded'],['review','Needs review']].filter(([key]) => !props.feeRegister || key !== 'review'))
 const paymentFields = computed(() => [
   ['status','Status','All statuses'], ['method','Payment method','All methods'],
   ...(props.ready ? [['collection_kind','Collection type','All collection types'],['refund_for','Who requested the refund','All refund origins']] : []),
@@ -54,7 +54,7 @@ const salesFields = computed(() => [
             <label>Maximum amount<input :value="filters.amount_max" @input="emit('change','amount_max',$event.target.value)" type="number" step="any" min="0" placeholder="No maximum" /></label>
           </div>
         </div>
-        <small>{{ platform ? 'The amount range applies to each fee or share in the payment currency.' : 'The amount range applies to the customer payment before fees.' }}</small>
+        <small>{{ feeRegister ? 'The amount range applies to the Bookboll fee.' : 'The amount range applies to the customer payment before fees.' }}</small>
       </section>
       <section v-if="ready">
         <h3>Sale details</h3><div class="payment-filter-grid">
@@ -63,7 +63,7 @@ const salesFields = computed(() => [
           </div>
         </div>
       </section>
-      <section v-if="platform && ready">
+      <section v-if="platform && ready && !feeRegister">
         <h3>Accounting</h3><div class="payment-filter-grid">
           <label class="pay-filter">Record scope<select :value="filters.scope" @change="emit('change','scope',$event.target.value)">
             <option v-for="o in choices.scope" :key="o.value" :value="o.value">{{o.label}}</option></select></label>

@@ -50,8 +50,8 @@ class PaymentDetailController extends Controller
 
     public function show(Request $request, int $id, PaymentDetailService $details)
     {
-        $request->validate(['row_id'=>'nullable|string|max:100']);
-        return sendSuccess('Payment details', $details->details($request->user(), $id, $request->input('row_id')));
+        $request->validate(['row_id'=>'nullable|string|max:100', 'share'=>'nullable|in:provider']);
+        return sendSuccess('Payment details', $details->details($request->user(), $id, $request->input('row_id'), $request->input('share') === 'provider'));
     }
     public function preview(Request $request, int $id, PaymentRefundService $refunds)
     {

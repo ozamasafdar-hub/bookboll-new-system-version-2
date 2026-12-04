@@ -35,7 +35,7 @@ export function paymentPurpose(row) {
 export function paymentTitle(row) {
   const purpose = paymentPurpose(row)
   if (row.provider_payment) return purpose + ' · ' + row.title
-  if (['online_group', 'remaining_group'].includes(row.row_kind)) {
+  if (['online_group', 'remaining_group', 'receipt_group'].includes(row.row_kind)) {
     const children = row.bookings?.flatMap(booking => booking.allocations) || []
     if (row.partial && children.length && children.every(child => child.category === children[0].category)) return paymentTitle(children[0])
     return purpose + ' · ' + row.title

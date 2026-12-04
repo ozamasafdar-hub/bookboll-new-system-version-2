@@ -4,16 +4,23 @@ import { paymentTitle, memberLocation, salesOrigins, shortPaymentRef, channelOpt
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 const { can } = useCurrentUser()
-const props=defineProps({payment:Object,provider:Boolean,canRefund:Boolean,canCollect:Function,selectable:Boolean,checked:Boolean,partial:Boolean})
+const props=defineProps({payment:Object,provider:Boolean,feeRegister:Boolean,canRefund:Boolean,canCollect:Function,selectable:Boolean,checked:Boolean,partial:Boolean})
 const emit=defineEmits(['details','booking','select'])
 const p=computed(()=>props.payment)
-const grouped=computed(()=>['online_group','remaining_group'].includes(p.value.row_kind))
+const grouped=computed(()=>['online_group','remaining_group','receipt_group'].includes(p.value.row_kind))
 const reference=computed(()=>shortPaymentRef(p.value))
 const title=computed(()=>paymentTitle(p.value))
 const booking=computed(()=>p.value.booking_count===1 && p.value.bookings?.length ? p.value.bookings[0].allocations[0] : p.value)
 const member=computed(()=>can(CAP.VIEW_SUBSCRIPTIONS) && memberLocation(p.value))
 const status=computed(()=>p.value.status==='partially_paid'?'Partly collected':p.value.status==='partially_refunded'?'Partly refunded':p.value.status==='mixed'?'Mixed statuses':labelFor(statusOptions,p.value.status))
-function details(){emit('details',p.value.provider_payment?{id:p.value.source_payment_id,original:true}:grouped.value?p.value.anchor:p.value,false)}
+function details() {
+  const row = p.value
+  if (row.provider_payment || (grouped.value && !props.provider)) {
+    emit('details', {id:row.source_payment_id, original:true}, false)
+  } else {
+    emit('details', grouped.value ? row.anchor : row, false)
+  }
+}
 </script>
 <template><tr class="pay-statement-row">
  <td v-if="selectable" class="pay-select-cell"><input type="checkbox" :checked="checked" :indeterminate="partial" :aria-label="'Select payment '+reference" @change="emit('select',$event.target.checked)"/></td>
@@ -23,5 +30,5 @@ function details(){emit('details',p.value.provider_payment?{id:p.value.source_pa
  <td class="pay-number ps-amount"><b>{{p.is_adjustment?'—':money(p.amount,p.currency)}}</b><small v-if="p.partial">Filtered amount</small><small v-else-if="p.scoped">Business records</small><small v-if="p.status==='partially_paid'">{{money(p.pending_amount,p.currency)}} pending</small></td>
  <td v-if="provider" class="pay-number ps-net"><b>{{p.net_amount==null?'Needs review':money(p.net_amount,p.currency)}}</b><small v-if="p.pending_amount">{{money(p.pending_amount,p.currency)}} to collect</small><small v-else-if="p.processing_pending">Processing fee pending</small><small v-else>After fees &amp; refunds</small></td>
  <td class="ps-status"><span class="pay-status" :class="'pay-status-'+p.status">{{status}}</span><small v-if="p.refund_status&&p.refund_status!=='succeeded'">{{['pending','requires_action'].includes(p.refund_status)?'Refund pending':'Refund needs review'}}</small></td>
- <td class="ps-details"><button class="pay-link pay-view-details" :aria-label="'View details for payment '+reference" @click="details">View details</button></td>
+ <td class="ps-details"><button class="pay-link pay-view-details" :aria-label="'View details for payment '+reference" @click="details">{{feeRegister?'View payment':'View details'}}</button></td>
 </tr></template>

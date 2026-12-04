@@ -5,7 +5,7 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import { apiFetch } from '../lib/api.js'
 import { shortPaymentRef } from '../lib/paymentReport.js'
-const props=defineProps({bookingId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,hideBooking:Boolean,hideWallet:Boolean})
+const props=defineProps({bookingId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,providerShare:Boolean,hideBooking:Boolean,hideWallet:Boolean})
 const emit=defineEmits(['navigate'])
 const {can,isSuperAdmin,isProviderScoped}=useCurrentUser(), wallet=ref(null), earnings=ref(false)
 const mayBook=computed(()=>[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALENDAR].some(can))
@@ -21,7 +21,7 @@ watch(()=>[props.bookingId,props.paymentId,mayWallet.value,props.current,props.h
    if(version===request && result.success && result.data.wallet?.currency==='AUD') wallet.value=result.data.wallet
  } catch { /* The record stays usable when a related wallet is unavailable. */ }
 },{immediate:true})
-const paymentTo=computed(()=>({path:'/payments',query:props.paymentId?{payment:String(props.paymentId)}:{booking:String(props.bookingId),ref:props.bookingRef||undefined}}))
+const paymentTo=computed(()=>({path:'/payments',query:props.paymentId?{payment:String(props.paymentId),share:props.providerShare?'provider':undefined}:{booking:String(props.bookingId),ref:props.bookingRef||undefined}}))
 let earningsRequest=0
 watch(()=>[props.paymentId,isSuperAdmin.value,isProviderScoped.value,props.current],async()=>{
  const version=++earningsRequest;earnings.value=false

@@ -2,14 +2,14 @@
 import { computed } from 'vue'
 import { money } from '../lib/paymentReport.js'
 import RecordLinks from './RecordLinks.vue'
-const props=defineProps({payment:{type:Object,required:true},refund:Object})
+const props=defineProps({payment:{type:Object,required:true},refund:Object, platform:Boolean, share:Object})
 const directPending=computed(()=>props.payment.method!=='online'&&!props.payment.is_adjustment&&props.payment.pending_amount>0)
 const emit=defineEmits(['booking','navigate'])
 const bookingRow=b=>b.allocations.find(r=>r.can_view_booking!==false)||b.allocations[0]
 </script>
 <template>
- <section class="provider-payment-summary" aria-label="Your payment breakdown">
-  <h3>{{payment.is_adjustment?'Booking adjustment':'Your payment breakdown'}}</h3>
+ <section class="provider-payment-summary" :aria-label="platform ? 'Provider payment breakdown' : 'Your payment breakdown'">
+  <h3>{{payment.is_adjustment?'Booking adjustment':platform?'Provider payment breakdown':'Your payment breakdown'}}</h3>
   <dl v-if="directPending" class="provider-collection-summary"><div><dt>Already collected</dt><dd>{{money(payment.collected_amount,payment.currency)}}</dd></div><div class="provider-net"><dt>Due at the venue</dt><dd>{{money(payment.pending_amount,payment.currency)}}</dd></div></dl>
   <dl v-else>
    <div v-if="!payment.is_adjustment"><dt>{{payment.pending_amount && !payment.collected_amount?'Payment due':'Customer payment'}}</dt><dd>{{money(payment.amount,payment.currency)}}</dd></div>
@@ -17,14 +17,15 @@ const bookingRow=b=>b.allocations.find(r=>r.can_view_booking!==false)||b.allocat
    <div v-if="payment.uncollected_amount"><dt>{{payment.status==='cancelled'?'Cancelled, not collected':'Not yet received'}}</dt><dd>−{{money(payment.uncollected_amount,payment.currency)}}</dd></div>
    <div v-if="payment.refunded_amount"><dt>Refunded to customer</dt><dd>−{{money(payment.refunded_amount,payment.currency)}}</dd></div>
    <div v-if="payment.fee_amount"><dt>{{refund?.retains_bookboll_fee?'Bookboll fee · earlier refund policy':'Bookboll fee'}}</dt><dd>−{{money(payment.fee_amount,payment.currency)}}</dd></div>
-   <div v-if="payment.processing_amount||payment.processing_pending"><dt>Payment gateway fee</dt><dd>{{payment.processing_pending?'Awaiting Stripe confirmation':'−'+money(payment.processing_amount,payment.currency)}}</dd></div>
-   <div class="provider-net"><dt>Your net earnings</dt><dd>{{payment.net_amount==null?'Needs review':money(payment.net_amount,payment.currency)}}</dd></div>
+   <div v-if="share?.category==='provider_online' && share.status==='paid'"><dt>Provider share before gateway fees</dt><dd>{{ money(share.amount, share.currency) }}</dd></div>
+   <div v-if="payment.processing_amount||payment.processing_pending||share?.gateway_fee"><dt>Payment gateway fee</dt><dd>{{payment.processing_pending?'Awaiting Stripe confirmation':(share?.gateway_fee?.converted?'≈ ':'')+'−'+money(payment.processing_amount,payment.currency)}}</dd></div>
+   <div class="provider-net"><dt>{{platform?'Provider net earnings':'Your net earnings'}}</dt><dd>{{payment.net_amount==null?'Needs review':money(payment.net_amount,payment.currency)}}</dd></div>
    <div v-if="payment.pending_amount"><dt>Your amount still to collect</dt><dd>{{money(payment.pending_amount,payment.currency)}}</dd></div>
   </dl>
   <p v-if="directPending">Record the amount when it is received for this booking. Other bookings have their own arrival payment records.</p>
   <p v-else-if="payment.processing_pending">The net amount is provisional until Stripe confirms its processing fee.</p>
   <p v-else-if="payment.title==='Online deposit'">This deposit is Bookboll’s fee. Your customer pays your remaining share at the venue. Bookboll covers processing costs on the deposit.</p>
-  <p v-else-if="payment.method==='online'">These amounts use the payment currency. Your online wallet shows the actual settlement amounts and bank payouts.</p>
+  <p v-else-if="payment.method==='online'">These amounts use the payment currency. The provider wallet shows settlement amounts and bank payouts.</p>
   <p v-else-if="payment.is_adjustment">This charge reduces your online wallet. It is kept on its recorded date, separately from the customer’s payment.</p>
   <p v-else>Collected directly by your business. Any staff-booking fee is deducted from your online wallet.</p>
  </section>

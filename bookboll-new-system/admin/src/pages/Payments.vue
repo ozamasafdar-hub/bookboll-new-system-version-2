@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 const route=useRoute(),router=useRouter()
+const props = defineProps({ feeRegister:Boolean })
+const registerPath = computed(() => props.feeRegister ? '/bookboll-fees' : '/payments')
 import { Search, Download, SlidersHorizontal, RefreshCw, ArrowUpDown } from 'lucide-vue-next'
 import { fetchPaymentsDashboard, fetchPaymentBulkSelection } from '../lib/payments.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -55,8 +57,17 @@ async function selectAllFiltered() {
 }
 function bulkSaved(data) { bulkAction.value=''; clearSelection(); pushToast(data.partial ? 'Stopped. Refreshing payments to show any saved batches.' : `Payment changes saved · ${data.audit_ids.length} audit ${data.audit_ids.length === 1 ? 'record' : 'records'}` ,data.partial ? 'info' : 'success'); load(true) }
 const refundRequested = ref(false)
-function closeDetails(options={}){selected.value=null;if(route.query.payment&&!options.navigating){const q={...route.query};delete q.payment;router.replace({query:q})}}
-function openDetails(p, refund = false) { refundRequested.value = refund; selected.value = p }
+function closeDetails(options={}){selected.value=null;if(route.query.payment&&!options.navigating){const q={...route.query};delete q.payment;delete q.share;router.replace({query:q})}}
+function openDetails(p, refund = false) {
+  if (props.feeRegister) {
+    const linked = p.source_receipt_ids
+    const id = linked?.length === 1 ? linked[0] : (p.source_payment_id || p.id)
+    router.push({path:'/payments', query:{payment:String(id)}})
+    return
+  }
+  refundRequested.value = refund
+  selected.value = p
+}
 const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 const filters = reactive(defaults())
 const showMemberRegister = computed(() => filters.source.includes('subscription') || filters.program_id.length > 0 ||
@@ -89,7 +100,7 @@ function applyQuickView(key) {
 }
 let timer, requestId = 0, mounted = false, restoring = false, entryId = null
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))
-const query = () => ({ ...queryFilters(filters), report_version:2, presentation:'payments', sort:sort.value, sort_dir:sortDir.value })
+const query = () => ({ ...queryFilters(filters), report_version:2, presentation:props.feeRegister ? 'fees' : platform.value ? 'receipts' : 'payments', sort:sort.value, sort_dir:sortDir.value })
 async function load(refresh = false) {
   if (refresh === true) clearSelection()
   clearTimeout(timer)
@@ -148,7 +159,7 @@ function viewBooking(p, collect = false) { collectId.value = collect ? String(p.
 async function exportRows(detail = 'payments') {
   if (!can(CAP.EXPORT_PAYMENTS) || (!platform.value && !requirePremium('exports'))) return
   exporting.value = true
-  const exportAllocations = platform.value && detail === 'allocations'
+  const exportAllocations = platform.value && (props.feeRegister || detail === 'allocations')
   const snapshot = { ...query(), group_by:exportAllocations ? 'allocation' : 'stripe' }, collected = [], ids = new Set()
   try {
     let expected
@@ -182,14 +193,14 @@ async function exportRows(detail = 'payments') {
         booking_refs: row.bookings?.map(b => b.reference).filter(Boolean).join(' / ') || row.booking_ref,
       }
     })
-    downloadCSV(exportData, columns.map(([key,label]) => ({ label, fn:r => safe(r[key]) })), exportAllocations ? 'payment_allocations' : platform.value ? 'payments' : 'your_payments')
+    downloadCSV(exportData, columns.map(([key,label]) => ({ label, fn:r => safe(r[key]) })), props.feeRegister ? 'bookboll_fees' : exportAllocations ? 'payment_allocations' : platform.value ? 'payments' : 'your_payments')
   } catch (e) { pushToast(e.message, 'error') }
   finally { exporting.value = false }
 }
-const offlineRegister=computed(()=>route.query.view==='offline-memberships'||!!route.query.memberReceipt)
+const offlineRegister=computed(()=>!props.feeRegister && (route.query.view==='offline-memberships'||!!route.query.memberReceipt))
 function applyDetailLink() {
   bookingId.value=null; collectId.value=null; selected.value=null
-  if (/^\d+$/.test(String(route.query.payment || ''))) openDetails({id:String(route.query.payment),original:true})
+  if (/^\d+$/.test(String(route.query.payment || ''))) openDetails({id:String(route.query.payment),original:true,providerShare:route.query.share==='provider'})
 }
 function applyDeepFilters(previous) {
   if (!previous || route.query.booking !== previous.booking) {
@@ -199,7 +210,7 @@ function applyDeepFilters(previous) {
   if (!previous || route.query.source !== previous.source) applyRoutePurpose(route.query.source)
 }
 function rememberView() {
-  if (!mounted || restoring || route.path !== '/payments') return
+  if (!mounted || restoring || route.path !== registerPath.value) return
   entryId = writePaymentView(historyScope.value, route.fullPath, {
     filters, period:period.value, sort:sort.value, sortDir:sortDir.value, perPage:perPage.value,
   }, window.history)
@@ -229,14 +240,14 @@ function enterView() {
 }
 watch([filters, period, sort, sortDir, perPage], rememberView, {deep:true})
 watch(() => route.query, (next, previous) => {
-  if (!mounted || route.path !== '/payments') return
+  if (!mounted || route.path !== registerPath.value) return
   if (paymentEntryId(window.history) !== entryId) { enterView(); return }
   applyDeepFilters(previous)
-  if (next.payment !== previous.payment) applyDetailLink()
+  if (next.payment !== previous.payment || next.share !== previous.share) applyDetailLink()
   rememberView()
 })
 watch(historyScope, () => {
-  if (!mounted || route.path !== '/payments') return
+  if (!mounted || route.path !== registerPath.value) return
   perspective.value=''; ready.value=null; rows.value=[]; summary.value=[]; options.value={}
   enterView()
 }, {flush:'sync'})
@@ -248,11 +259,11 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
 <template>
   <div class="page payments-page">
     <header class="page-header">
-      <div><h1>Payments</h1><p>{{ platform ? 'Bookboll earnings, venue collections and provider sales.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
-      <div v-if="!offlineRegister" class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
+      <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Payments' }}</h1><p>{{ feeRegister ? 'Platform fees earned on bookings and memberships, including offline collections.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
+      <div v-if="!offlineRegister" class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && !feeRegister && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
     </header>
 
-    <nav v-if="can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" class="pay-register-tabs" aria-label="Payment registers"><router-link to="/payments" :aria-current="!offlineRegister?'page':undefined">Payment records</router-link><router-link :to="{path:'/payments',query:{view:'offline-memberships'}}" :aria-current="offlineRegister?'page':undefined">Offline membership receipts</router-link></nav>
+    <nav v-if="platform || can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" class="pay-register-tabs" aria-label="Payment registers"><router-link to="/payments" :aria-current="!offlineRegister && !feeRegister?'page':undefined">Payment records</router-link><router-link v-if="platform" to="/bookboll-fees" :aria-current="feeRegister?'page':undefined">Bookboll fees</router-link><router-link v-if="can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" :to="{path:'/payments',query:{view:'offline-memberships'}}" :aria-current="offlineRegister?'page':undefined">Offline membership receipts</router-link></nav>
     <OfflineMembershipReceipts v-if="offlineRegister && (can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS))"/>
     <template v-else>
     <PaymentReleaseChecks v-if="canRefund && route.query.diagnostics==='payments'" />
@@ -269,24 +280,24 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
     <p v-if="ready && reviewCount && !loading && !error" class="pay-notice">{{ reviewCount.toLocaleString() }} payment records need a financial review. They are excluded from earnings until resolved. <button class="pay-link" @click="changeFilter('scope','review')">Review records</button></p>
     <p v-if="platform && ready && feeSplitCount && !loading && !error" class="pay-notice"><b>{{ feeSplitCount.toLocaleString() }} Bookboll records have a missing historical fee split.</b> Ownership is confirmed; paid amounts already count once in Bookboll received. The old records do not say how much was platform fee versus venue revenue. {{ feeSplitStatusText }}. Cancelled amounts do not count as received or pending. <button class="pay-link" @click="changeFilter('scope','fee_split')">View missing splits</button></p>
 
-    <PaymentTotalsOverview :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" />
+    <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" />
 
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">Payment records</h2><p>{{ ready ? 'Open a payment to see its fees and the booking or membership it belongs to.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} {{ total === 1 ? 'payment' : 'payments' }}</span></div>
-      <PaymentFilterControls :filters="filters" :choices="choices" :platform="platform" :ready="!!ready" :can-reset="canResetFilters"
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2><p>{{ feeRegister ? 'Select a fee to see the original payment and how it was split.' : ready ? 'Open a payment to see its fees and the booking or membership it belongs to.' : 'Existing records · allocation verification pending' }}</p></div><span>{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
+      <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="!!ready" :can-reset="canResetFilters"
         @change="changeFilter" @remove="removeFilter" @quick="applyQuickView" @reset="reset" />
-      <p v-if="showMemberRegister" class="pay-booking-filter">The member register lists membership dues collected offline. <router-link v-if="can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" class="pay-link" :to="{path:'/subscriptions',query:filters.program_id.length===1?{program:filters.program_id[0]}:{}}">Open member register</router-link></p>
+      <p v-if="!feeRegister && showMemberRegister" class="pay-booking-filter">The member register lists membership dues collected offline. <router-link v-if="can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS)" class="pay-link" :to="{path:'/subscriptions',query:filters.program_id.length===1?{program:filters.program_id[0]}:{}}">Open member register</router-link></p>
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
       <div v-if="canBulk && selection.size" class="pay-bulk-bar"><div><b>{{ allFiltered ? 'All filtered transactions selected · ' + selection.size.toLocaleString() + ' allocations' : selection.size ? selection.size.toLocaleString() + ' allocations selected' : 'Select payments to make changes' }}</b><small>Superadmin only · selection stays across pages and clears when filters change.</small><button v-if="total && !allFiltered" class="pay-link pay-select-all" :disabled="loading || selectingAll || !!error || !!invalid" @click="selectAllFiltered">{{ selectingAll ? 'Selecting all matches…' : `Select all ${total.toLocaleString()} filtered transactions` }}</button></div><div class="pay-actions"><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='mark_paid'">Mark pending as paid</button><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='reassign'">Change allocation / recipient</button><button v-if="selection.size" class="pay-link" @click="clearSelection">Clear selection</button></div></div>
-      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer and listing</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">{{platform?'Amount':'Customer payment'}} <ArrowUpDown :size="13" /></button></th><th v-if="!platform" class="pay-number">Your net earnings</th><th>Status</th><th>Actions</th></tr></thead>
+      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer and listing</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">{{feeRegister?'Fee amount':'Customer payment'}} <ArrowUpDown :size="13" /></button></th><th v-if="!platform" class="pay-number">Your net earnings</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="!platform || canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
-          <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :provider="!platform" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
+          <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :fee-register="feeRegister" :provider="!platform" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
         </tbody></table></div>
       <footer class="pay-pagination"><label>Rows<select v-model.number="perPage" @change="goTo(1)"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label><div><button class="btn" :disabled="loading || page <= 1" @click="goTo(page-1)">Previous</button><span>Page {{ page }} of {{ lastPage }}</span><button class="btn" :disabled="loading || page >= lastPage" @click="goTo(page+1)">Next</button></div></footer>
     </section>
 
     <PaymentBulkDialog v-if="bulkAction && canBulk" :rows="[...selection.values()]" :action="bulkAction" @close="bulkAction=''" @saved="bulkSaved" />
-    <PaymentDetails v-if="selected && !bookingId" :key="selected.id" :payment="selected" :can-view-members="can(CAP.VIEW_SUBSCRIPTIONS)" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
+    <PaymentDetails v-if="selected && !bookingId" :key="[selected.id,!!selected.providerShare].join('/')" :payment="selected" :can-view-members="can(CAP.VIEW_SUBSCRIPTIONS)" :start-refund="refundRequested" :can-refund="canRefund" :can-collect-payment="canCollect" @close="closeDetails" @booking="viewBooking" @changed="load(true)" />
     <BookingDetailModal v-if="bookingId" :booking-id="bookingId" :collect-payment-id="collectId" :return-label="selected?'Back to payment':''" @close="options=>{bookingId=null;collectId=null;if(options?.navigating)selected=null}" @view-booking="bookingId=String($event);collectId=null" @updated="load" />
   </template>
   </div>

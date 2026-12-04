@@ -20,6 +20,7 @@ import Listings from './pages/Listings.vue'
 import ClassesSubscriptions from './pages/ClassesSubscriptions.vue'
 import Customers from './pages/Customers.vue'
 import Payments from './pages/Payments.vue'
+import BookbollFees from './pages/BookbollFees.vue'
 import Promocodes from './pages/Promocodes.vue'
 import SpecialDays from './pages/SpecialDays.vue'
 import Team from './pages/Team.vue'
@@ -76,6 +77,7 @@ const router = createRouter({
     admin('/membership-calendar', MembershipCalendar),
     admin('/customers', Customers),
     admin('/payments', Payments),
+    admin('/bookboll-fees', BookbollFees),
     admin('/promocodes', Promocodes),
     admin('/special-days', SpecialDays),
     admin('/team', Team),

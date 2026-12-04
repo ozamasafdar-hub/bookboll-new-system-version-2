@@ -6,7 +6,7 @@ final class PaymentReportGroups
 {
     private array $keys = [], $counts = [], $references = [], $kinds = [], $paymentReferences = [], $displayIds = [];
 
-    public function __construct(array $rows)
+    public function __construct(array $rows, bool $customerReceipts = false)
     {
         $charges = []; $bookingCheckouts = []; $online = []; $checkoutCharges = [];
         foreach ($rows as $r) {
@@ -50,6 +50,22 @@ final class PaymentReportGroups
             $this->paymentReferences[$key] = $checkout.'-'.($kind === 'online' ? 'ONLINE' : 'BAL').'-'.strtoupper(substr(explode(':',$key,2)[1],0,6));
             if ($sourceId = PaymentReference::sourceId($r)) $this->displayIds[$key] = min($this->displayIds[$key] ?? $sourceId, $sourceId);
         }
+        if ($customerReceipts) {
+            foreach ($rows as $row) {
+                $id = (string)$row['id'];
+                if (isset($this->keys[$id]) || empty($row['currency']) || !empty($row['wallet_charge'])
+                    || $row['category'] === 'unclassified' || count($row['source_receipt_ids'] ?? []) > 1) continue;
+                $source = PaymentReference::sourceId($row);
+                if (!$source) continue;
+                // Older subscriptions may store the two shares directly against a single card charge.
+                $charge = $row['method'] === 'online' ? ($row['charge_id'] ?? null) : null;
+                $key = 'receipt:'.$row['currency'].'|'.($charge ? 'charge:'.$charge : 'payment:'.$source);
+                $this->keys[$id] = $key;
+                $this->counts[$key] = ($this->counts[$key] ?? 0) + 1;
+                $this->kinds[$key] = 'receipt';
+                $this->displayIds[$key] = min($this->displayIds[$key] ?? $source, $source);
+            }
+        }
     }
 
     public function key(array $r): ?string { return $this->keys[(string)$r['id']] ?? null; }
@@ -58,8 +74,10 @@ final class PaymentReportGroups
     {
         $r['source_payment_reference'] = PaymentReference::forRow($r);
         if ($key = $this->key($r)) {
-            $r['checkout_reference'] = $this->references[$key];
-            $r['checkout_payment_reference'] = $this->paymentReferences[$key];
+            if (isset($this->references[$key])) {
+                $r['checkout_reference'] = $this->references[$key];
+                $r['checkout_payment_reference'] = $this->paymentReferences[$key];
+            }
             // Preserve the full-scope alias when a filtered provider view is regrouped.
             $r['display_reference'] ??= isset($this->displayIds[$key]) ? PaymentReference::format($this->displayIds[$key]) : null;
         }
@@ -82,6 +100,7 @@ final class PaymentReportGroups
                 $amount = Money::toMinor($r['amount'],$r['currency']); $minor += $amount;
                 if ($r['status'] === 'paid') $paid += $amount;
                 if ($r['status'] === 'pending') $pending += $amount;
+                if (empty($r['booking_id'])) continue;
                 $bookings[$r['booking_id']] ??= ['id'=>$r['booking_id'],'reference'=>$r['booking_ref'],
                     'venue_name'=>$r['venue_name'],'listing_name'=>$r['listing_name'],'allocations'=>[]];
                 $bookings[$r['booking_id']]['allocations'][] = $r;
@@ -89,10 +108,10 @@ final class PaymentReportGroups
             $unique = fn ($field,$fallback) => count(array_unique(array_column($children,$field))) === 1 ? ($first[$field] ?? $fallback) : $fallback;
             $partial = count($children) !== $this->counts[$key];
             $entries[] = [
-                'id'=>$key, 'row_kind'=>$kind === 'online' ? 'online_group' : 'remaining_group', 'kind'=>$kind,
-                'payment_id'=>$first['checkout_payment_reference'],'checkout_reference'=>$first['checkout_reference'],
+                'id'=>$key, 'row_kind'=>$kind.'_group', 'kind'=>$kind,
+                'payment_id'=>$first['checkout_payment_reference'] ?? $first['payment_id'],'checkout_reference'=>$first['checkout_reference'] ?? null,
                 'display_reference'=>$first['display_reference'],
-                'title'=>$kind === 'online' ? ($unique('type','full') === 'deposit' ? 'Online deposit' : 'Online payment') : 'Remaining payment',
+                'title'=>$kind === 'online' ? ($unique('type','full') === 'deposit' ? 'Online deposit' : 'Online payment') : ($kind === 'remaining' ? 'Remaining payment' : ($first['method'] === 'online' ? 'Online payment' : 'Customer payment')),
                 'method'=>$kind === 'online' ? 'online' : $unique('method','mixed'), 'currency'=>$first['currency'],
                 'amount'=>Money::toMajor($minor,$first['currency']), 'paid_amount'=>Money::toMajor($paid,$first['currency']),
                 'pending_amount'=>Money::toMajor($pending,$first['currency']),
@@ -104,6 +123,10 @@ final class PaymentReportGroups
                 'source'=>$unique('source','mixed'), 'sales_origin'=>$unique('sales_origin','mixed'), 'listing_name'=>$unique('listing_name','Multiple listings'),
                 'booking_count'=>count($bookings),'allocation_count'=>count($children),'partial'=>$partial,'scoped'=>!$platform,
                 'bookings'=>array_values($bookings),'anchor'=>$first,
+                'source_payment_id'=>$this->displayIds[$key] ?? $first['source_payment_id'] ?? $first['id'],
+                'member_id'=>$unique('member_id',null),'program_id'=>$unique('program_id',null),
+                'membership_name'=>$unique('membership_name',null),'subscription_id'=>$unique('subscription_id',null),
+                ...(!$bookings ? ['allocations'=>$children] : []),
                 'can_request_refund'=>$kind === 'online' && !$partial && $platform && collect($children)->every(fn ($r)=>!empty($r['can_request_refund'])),
             ];
         }

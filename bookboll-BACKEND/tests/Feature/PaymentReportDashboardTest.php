@@ -98,9 +98,31 @@ it('filters membership sales by purpose, program and sales channel on both dashb
         expect($old['source'])->toBe('subscription')->and($old['member_id'])->toBeNull();
         $detail = $this->getJson('/api/admin/payments/'.$sale->id.'/details')->assertOk()->json('data.payment');
         expect($detail['program_id'])->toBe('17')->and($detail['membership_name'])->toBe('Junior academy');
+        $this->getJson('/api/admin/payments/'.$sale->id.'/details?share=provider')->assertOk()
+            ->assertJsonPath('data.payment.category','provider_online')->assertJsonPath('data.provider_share_view',true)
+            ->assertJsonPath('data.provider_payment.amount',100)->assertJsonPath('data.provider_payment.fee_amount',10)
+            ->assertJsonPath('data.provider_payment.net_amount',90);
     }
     $this->actingAs($this->platform)->getJson($url.'&scope=provider&source=subscription&channel=dashboard')
         ->assertOk()->assertJsonPath('data.payments.total', 1)->assertJsonPath('data.payments.data.0.category', 'provider_online');
+    $receiptUrl = '/api/admin/payments/dashboard?report_version=2&presentation=receipts&program_id=17';
+    $feeUrl = '/api/admin/payments/dashboard?report_version=2&presentation=fees&program_id=17';
+    $this->getJson($receiptUrl.'&amount_min=99&allocation_type=membership_online_share')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',100)
+        ->assertJsonCount(2,'data.payments.data.0.allocations')->assertJsonPath('data.summary.0.total_sales',100);
+    $this->getJson($receiptUrl.'&amount_max=90')->assertOk()->assertJsonPath('data.payments.total',0);
+    $this->getJson($feeUrl)->assertOk()->assertJsonPath('data.payments.total',1)
+        ->assertJsonPath('data.payments.data.0.category','provider_membership_fee');
+    $this->getJson('/api/admin/payments/'.$sale->id.'/details')->assertOk()
+        ->assertJsonPath('data.checkout_payment.amount',100)->assertJsonCount(2,'data.checkout_payment.allocations');
+    $this->actingAs($this->provider)->getJson($feeUrl)->assertForbidden();
+    $this->actingAs($this->platform);
+    // A second instalment keeps its own receipt even with identical member, price and program.
+    $next = $sale->replicate()->forceFill(['payment_id'=>'MEM-qa-next','date'=>'2026-12-10']);
+    $next->saveQuietly();
+    foreach ($sale->ownedAllocations as $allocation) $next->ownedAllocations()->create($allocation->only('bucket','amount_minor','currency','fee_rate','basis'));
+    $this->getJson($receiptUrl)->assertOk()->assertJsonPath('data.payments.total',2)->assertJsonPath('data.summary.0.total_sales',200);
+    $this->getJson($feeUrl)->assertOk()->assertJsonPath('data.payments.total',2);
     foreach (['platform_dashboard','provider_dashboard'] as $origin) {
         $sale->update(['financial_context'=>array_merge($context, ['dashboard_origin'=>$origin])]);
         $this->getJson($url.'&refresh=1&program_id=17&sales_origin='.$origin.'&allocation_type=provider_membership_fee')
@@ -396,6 +418,14 @@ it('groups conserving full-payment allocations without adding their gross receip
         ->assertJsonPath('data.analytics.methods.0.summary.0.bookboll_received',15);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&scope=bookboll')
         ->assertOk()->assertJsonPath('data.payments.data.0.partial',true)->assertJsonPath('data.payments.data.0.amount',15);
+    $root->forceFill(['processing_cost'=>['status'=>'confirmed','payer'=>'provider','currency'=>'QAR','amount_minor'=>511,
+        'settlement_currency'=>'AUD','settlement_fee_minor'=>212,'balance_transaction_id'=>'txn_split']])->saveQuietly();
+    $detail = $this->getJson('/api/admin/payments/'.$root->id.'/details?share=provider')->assertOk()
+        ->assertJsonPath('data.payment.category','provider_online')->assertJsonPath('data.provider_payment.net_amount',79.89)
+        ->assertJsonPath('data.payment.gateway_fee.amount',5.11)->assertJsonPath('data.payment.gateway_fee.settlement_amount',2.12)
+        ->assertJsonPath('data.payment.gateway_fee.net_share',79.89)->json('data.checkout_payment.bookings.0.allocations');
+    expect(collect($detail)->filter(fn ($row)=>isset($row['gateway_fee'])))->toHaveCount(1);
+
 });
 
 it('never merges missing identities different currencies or distinct charge attempts', function () {

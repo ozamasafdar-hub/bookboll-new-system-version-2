@@ -4,6 +4,7 @@ namespace App\Services;
 use App\Models\Payment;
 use App\Models\PaymentRefund;
 use App\Support\AccessScope;
+use App\Support\Money;
 use App\Support\PaymentRefundAccess;
 use App\Support\PaymentReportRules;
 use App\Support\StripeDocumentLink;
@@ -19,7 +20,7 @@ final class PaymentDetailService
     }
 
     /** Includes siblings across pagination/filters, but never outside the actor's ledger. */
-    public function details($actor, int $id, ?string $rowId = null): array
+    public function details($actor, int $id, ?string $rowId = null, bool $preferProviderShare = false): array
     {
         $selected = $this->find($actor, $id);
         $anchor = $selected;
@@ -73,6 +74,26 @@ final class PaymentDetailService
                 $payment = $group->firstWhere('id', (int)($row['source_payment_id'] ?? $row['id']));
                 if (!$payment) continue;
                 $row = $this->report->describe($row, $payment, true);
+                $cost = $row['processing_cost'] ?? null;
+                if ($cost && ($cost['payer'] === 'provider' || AccessScope::isPlatform($actor))) {
+                    $receiptIds = $row['source_receipt_ids'] ?? [];
+                    $feeReceipt = count($receiptIds) === 1 ? $group->firstWhere('id', (int)$receiptIds[0]) : $payment;
+                    $settledCost = $feeReceipt?->processing_cost;
+                    $settlement = $settledCost['settlement_currency'] ?? null;
+                    $confirmed = $cost['status'] === 'confirmed' && isset($cost['amount_minor']) && ($cost['currency'] ?? $payment->currency) === $row['currency'];
+                    $row['gateway_fee'] = [
+                        'payer' => $cost['payer'], 'confirmed' => $confirmed, 'currency' => $row['currency'],
+                        'amount' => $confirmed ? Money::toMajor((int)$cost['amount_minor'], $row['currency']) : null,
+                        'converted' => $settlement && $settlement !== $row['currency'],
+                        'settlement_currency' => $settlement,
+                        'settlement_amount' => $confirmed && $settlement && isset($settledCost['settlement_fee_minor'])
+                            ? Money::toMajor((int)$settledCost['settlement_fee_minor'], $settlement) : null,
+                    ];
+                    if ($confirmed && $cost['payer'] === 'provider' && $row['category'] === 'provider_online' && $row['status'] === 'paid') {
+                        $net = Money::toMinor($row['amount'], $row['currency']) - $cost['amount_minor'];
+                        $row['gateway_fee']['net_share'] = Money::toMajor($net, $row['currency']);
+                    }
+                }
                 $row['can_view_booking'] = $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
                 $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
                 $row['relationship'] = $payment->id === $selected->id ? 'Same payment'
@@ -83,8 +104,18 @@ final class PaymentDetailService
             }
         }
         $rows = $this->report->withProcessorIdentity($actor, $this->report->withDocuments($actor, $rows));
-        $current = collect($rows)->first(fn ($r) => $rowId !== null ? (string)$r['id'] === $rowId : (int)($r['source_payment_id'] ?? $r['id']) === $id);
-        abort_unless($current && (int)($current['source_payment_id'] ?? $current['id']) === $id, 404);
+        // A provider wallet entry is for one receipt, even when several bookings share its Stripe charge.
+        $walletRows = [];
+        $walletShare = null;
+        if ($preferProviderShare) {
+            $walletRows = array_values(array_filter($rows, fn ($r) =>
+                (int)($r['source_payment_id'] ?? $r['id']) === $id ||
+                (count($r['source_receipt_ids'] ?? []) === 1 && (int)$r['source_receipt_ids'][0] === $id)));
+            $walletShare = collect($walletRows)->first(fn ($r) => $r['recipient_kind'] === 'provider' && $r['row_kind'] !== 'receipt'
+                && ($rowId === null || (string)$r['id'] === $rowId));
+        }
+        $current = $walletShare ?? collect($rows)->first(fn ($r) => $rowId !== null ? (string)$r['id'] === $rowId : (int)($r['source_payment_id'] ?? $r['id']) === $id);
+        abort_unless($current && ($walletShare || (int)($current['source_payment_id'] ?? $current['id']) === $id), 404);
         $source = $anchor;
         $refund = $source->paymentRefund;
         foreach ($rows as &$row) {
@@ -96,15 +127,24 @@ final class PaymentDetailService
         unset($row);
         $current['stripe_receipt_url'] ??= StripeDocumentLink::sanitize($source->stripe_receipt_url);
         $allocations = array_values(array_filter($rows, fn ($r) => $r['row_kind'] !== 'receipt'));
-        $grouper = new \App\Support\PaymentReportGroups($allocations);
+        $grouper = new \App\Support\PaymentReportGroups($allocations, AccessScope::isPlatform($actor));
         $groups = $grouper->entries($allocations, AccessScope::isPlatform($actor));
         $shared = collect($groups)->first(fn ($g) => isset($g['bookings'])
-            && collect($g['bookings'])->flatMap(fn ($b) => $b['allocations'])->contains(fn ($r) => (string)$r['id'] === (string)$current['id']));
+            && collect($g['allocations'] ?? collect($g['bookings'])->flatMap(fn ($b) => $b['allocations'])->all())
+                ->contains(fn ($r) => (string)$r['id'] === (string)$current['id']
+                    || ($current['row_kind'] === 'receipt' && in_array($id, $r['source_receipt_ids'] ?? []))));
         $current = $grouper->decorate($current);
-        $providerPayments = !AccessScope::isPlatform($actor) ? \App\Support\ProviderPaymentView::entries($allocations) : [];
+        $providerPayments = $walletShare || !AccessScope::isPlatform($actor)
+            ? \App\Support\ProviderPaymentView::entries($walletShare ? $walletRows : $allocations) : [];
         $providerPayment = collect($providerPayments)->first(fn ($entry) => collect($entry['allocations'])->contains(fn ($r) =>
             (string)$r['id'] === (string)$current['id'] || (int)($r['source_payment_id'] ?? $r['id']) === $id
             || in_array($id, $r['source_receipt_ids'] ?? [])));
+        $offlineBreakdown = null;
+        if (AccessScope::isPlatform($actor) && $current['method'] !== 'online' && $current['status'] === 'paid'
+            && collect($allocations)->contains('wallet_charge', true)) {
+            $offlineBreakdown = collect(\App\Support\ProviderPaymentView::entries($allocations))->first(fn ($entry) =>
+                !$entry['is_adjustment'] && $entry['fee_amount'] > 0 && collect($entry['allocations'])->contains('id', $current['id']));
+        }
         // Deposit processing is Bookboll's expense, not a charge against the
         // provider's payment. Keep its evidence in Bookboll's financial records.
         // Cash/arrival records must never inherit an associated online fee.
@@ -115,7 +155,7 @@ final class PaymentDetailService
         $customer = $records->payment($actor,$selected);
         return ['records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
-            'provider_payment'=>$providerPayment,
+            'offline_breakdown'=>$offlineBreakdown, 'provider_share_view'=>(bool)$walletShare, 'provider_payment'=>$providerPayment,
             'provider_payments'=>array_values(array_filter($providerPayments, fn ($entry) => $entry['id'] !== ($providerPayment['id'] ?? null))),
             'bulk_history'=>\App\Support\PaymentBulkRules::allows($actor) ? \Illuminate\Support\Facades\DB::table('payment_bulk_action_items as item')
                 ->join('payment_bulk_actions as audit','audit.id','=','item.bulk_action_id')->where('item.payment_id',$id)
