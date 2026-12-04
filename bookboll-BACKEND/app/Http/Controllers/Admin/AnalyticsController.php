@@ -15,6 +15,11 @@ class AnalyticsController extends Controller
     public function __construct(protected AdminAnalyticsService $analytics)
     {}
 
+    public function programs(Request $request, \App\Services\ProgramActivityReport $report)
+    {
+        return sendSuccess('Membership and event activity', $report->forUser($request->user()));
+    }
+
     public function index(Request $request)
     {
         return $this->analytics->index($request);

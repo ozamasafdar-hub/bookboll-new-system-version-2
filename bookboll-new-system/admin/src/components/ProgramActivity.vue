@@ -1,67 +1,102 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { loadAnalytics } from '../lib/analytics.js'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { CalendarDays, GraduationCap, RefreshCw, Search } from 'lucide-vue-next'
+import { apiFetch } from '../lib/api.js'
 import { periods, periodDates, dateError } from '../lib/bookingActivity.js'
-import FilterBar from './FilterBar.vue'
-import MultiSelect from './MultiSelect.vue'
-import TrendChart from './viz/TrendChart.vue'
+import { eventActivity, membershipActivity, filtersForActivity, locationMatches } from '../lib/programActivity.js'
 import HBarChart from './viz/HBarChart.vue'
-const data=ref(null), loading=ref(true), error=ref(''), search=ref('')
-const period=ref('all'), from=ref(''), to=ref(''), countries=ref([]), cities=ref([]), venues=ref([]), programs=ref([]), sports=ref([])
-let sequence=0
+import TrendChart from './viz/TrendChart.vue'
+
+const view = ref('members'), period = ref('all'), page = ref(1)
+const isMember = computed(() => view.value === 'members')
+const filters = reactive(filtersForActivity())
+const data = ref(null), loading = ref(true), error = ref('')
+let sequence = 0
 async function load() {
-  const id=++sequence; loading.value=true; error.value=''
-  const result=await loadAnalytics({programsOnly:true})
-  if(id !== sequence) return
-  loading.value=false
-  if(result.error) { error.value=result.error; data.value=null; return }
-  data.value=result
+  const current = ++sequence
+  loading.value = true
+  const result = await apiFetch('/admin/dashboard/analytics/programs')
+  if (sequence !== current) return
+  error.value = result.success ? '' : result.message || 'Could not load activity.'
+  data.value = result.success ? result.data : null
+  loading.value = false
 }
-onMounted(load); onBeforeUnmount(()=>++sequence)
-const invalid=computed(()=>dateError(from.value,to.value))
-const allPrograms=computed(()=>data.value?.programs || []), locations=computed(()=>data.value?.locations || [])
-const programOptions=computed(()=>allPrograms.value.map(p=>({value:p.id,label:p.name})))
-const venueOptions=computed(()=>locations.value.map(v=>({value:v.id,label:v.name})))
-const sportOptions=computed(()=>[...new Set((data.value?.games || []).map(g=>g.sport).filter(Boolean))].map(value=>({value,label:value})))
-const geoCountries=computed(()=>{
-  const ids=new Set([...locations.value.map(v=>String(v.country_id)),...(data.value?.games || []).map(g=>String(g.country_id))])
-  return (data.value?.countries || []).filter(c=>ids.has(String(c.id))).map(c=>({...c,id:String(c.id)}))
-})
-const geoCities=computed(()=>(data.value?.cities || []).map(c=>({...c,id:String(c.id),country_id:String(c.country_id)})))
-const includes=(selection,value)=>!selection.length || selection.includes(String(value))
-const inDate=value=>{ const day=String(value || '').slice(0,10); return (!from.value || day>=from.value) && (!to.value || (day && day<=to.value)) }
-const matchesText=value=>!search.value.trim() || String(value || '').toLowerCase().includes(search.value.trim().toLowerCase())
-const members=computed(()=>(data.value?.subscriptions || []).filter(s=>{
-  const p=allPrograms.value.find(p=>p.id===s.program_id), v=locations.value.find(v=>v.id===p?.location_id)
-  return includes(programs.value,s.program_id) && includes(venues.value,p?.location_id) && includes(countries.value,v?.country_id) && includes(cities.value,v?.city_id) && inDate(s.started_at) && matchesText(p?.name)
+onMounted(load)
+onBeforeUnmount(() => ++sequence)
+const invalid = computed(() => dateError(filters.from,filters.to))
+const activity = computed(() => data.value && !invalid.value
+  ? (isMember.value ? membershipActivity : eventActivity)(data.value,filters) : null)
+const venues = computed(() => data.value?.venues.filter(v => locationMatches(v,filters)) || [])
+const programs = computed(() => (data.value?.programs || []).filter(p => {
+  if (filters.venue) return String(p.venue_id) === filters.venue
+  return (!filters.city && !filters.country) || venues.value.some(v => String(v.id) === String(p.venue_id))
 }))
-const games=computed(()=>(data.value?.games || []).filter(g=>includes(countries.value,g.country_id) && includes(cities.value,g.city_id) && includes(sports.value,g.sport) && inDate(g.game_date || g.created_at) && matchesText(g.sport)))
-function groups(rows,key) { const acc=new Map(); for(const row of rows) { const label=row[key] || 'Not recorded'; acc.set(label,(acc.get(label)||0)+1) } return [...acc].map(([label,value])=>({label,value})) }
-function timeline(rows,key) { return groups(rows.map(r=>({month:String(r[key] || '').slice(0,7)})).filter(r=>r.month),'month').sort((a,b)=>a.label.localeCompare(b.label)) }
-const memberTrend=computed(()=>timeline(members.value,'started_at'))
-const eventTrend=computed(()=>timeline(games.value.map(g=>({...g,date:g.game_date || g.created_at})),'date'))
-const memberStates=computed(()=>groups(members.value,'status'))
-const eventStates=computed(()=>groups(games.value,'status'))
-const fills=computed(()=>{
-  const accepted=new Map(); for(const j of data.value?.gameJoins || []) if(j.status==='accepted') accepted.set(j.game_id,(accepted.get(j.game_id)||0)+1)
-  const acc=new Map(); for(const g of games.value) if(g.status!=='cancelled') { const v=acc.get(g.sport)||{seats:0,total:0}; v.seats+=accepted.get(g.id)||0; v.total+=Number(g.max_players)||0; acc.set(g.sport,v) }
-  return [...acc].map(([label,v])=>({label:label || 'Other',value:v.total ? Math.round(v.seats/v.total*100) : 0}))
-})
-function setPeriod(){ if(period.value!=='custom') [from.value,to.value]=periodDates(period.value) }
-function reset(){ period.value='all'; from.value=''; to.value=''; countries.value=[]; cities.value=[]; venues.value=[]; programs.value=[]; sports.value=[]; search.value='' }
+const cities = computed(() => data.value?.cities.filter(c => !filters.country || filters.country === String(c.country_id)) || [])
+const statuses = computed(() => [...new Set((isMember.value ? data.value?.enrolments : data.value?.events)?.map(r => r.status).filter(Boolean))].sort())
+const sports = computed(() => [...new Set(data.value?.events.map(r => r.sport).filter(Boolean))].sort())
+const pageSize = 12
+const pages = computed(() => Math.max(1,Math.ceil((activity.value?.rows.length || 0)/pageSize)))
+const pageRows = computed(() => activity.value?.rows.slice((page.value-1)*pageSize,page.value*pageSize) || [])
+const showNumber = value => typeof value === 'number' ? value.toLocaleString() : value
+function setPeriod() { if (period.value !== 'custom') [filters.from,filters.to] = periodDates(period.value) }
+function reset() { period.value='all'; Object.assign(filters,filtersForActivity()) }
+function switchView(next) {
+  if (view.value === next) return
+  view.value=next
+  Object.assign(filters,{status:'',sport:'',program:'',search:''})
+}
+watch(filters,() => { page.value=1 })
+watch(view,() => { page.value=1 })
+watch(pages,limit => { if (page.value>limit) page.value=limit })
 </script>
+
 <template>
-  <section class="program-activity">
-    <div class="pr-period"><label>Period<select v-model="period" aria-label="Membership and event period" @change="setPeriod"><option v-for="[value,label] in periods" :key="value" :value="value">{{ label }}</option></select></label><template v-if="period==='custom'"><label>From<input v-model="from" type="date" aria-label="Activity start date" /></label><label>To<input v-model="to" type="date" aria-label="Activity end date" /></label></template><button class="btn btn-secondary" :disabled="loading" @click="load">Refresh</button></div>
-    <FilterBar v-model:search="search" v-model:country="countries" v-model:city="cities" :countries="geoCountries" :cities="geoCities" :extra-count="venues.length+programs.length+sports.length" search-placeholder="Search program or event sport…" @clear="reset"><div class="pr-filters"><div><label>Membership venue</label><MultiSelect v-model="venues" :options="venueOptions" placeholder="All venues" /></div><div><label>Membership program</label><MultiSelect v-model="programs" :options="programOptions" placeholder="All programs" /></div><div><label>Event sport</label><MultiSelect v-model="sports" :options="sportOptions" placeholder="All sports" /></div></div></FilterBar>
-    <p v-if="loading" role="status">Loading membership and event activity…</p><p v-else-if="error || invalid" role="alert">{{ error || invalid }}</p>
-    <template v-else>
-      <h2>Membership activity</h2><p>Dates use membership start dates. Venue and program filters apply here.</p>
-      <div class="pr-grid"><section class="card"><h3>Membership sign-ups</h3><p>{{ members.length.toLocaleString() }} memberships in this view</p><TrendChart :points="memberTrend" color="#4c8dff" mode="bars" /></section><section class="card"><h3>Members by status</h3><p>Current status of memberships in this view</p><HBarChart :rows="memberStates" color="#8e9bff" /></section></div>
-      <template v-if="data?.games?.length"><h2>Events</h2><p>Dates use event dates. Sport and location filters apply here.</p><div class="pr-grid"><section class="card"><h3>Events hosted</h3><p>{{ games.length.toLocaleString() }} events in this view</p><TrendChart :points="eventTrend" color="#4c8dff" mode="bars" /></section><section class="card"><h3>Event status</h3><HBarChart :rows="eventStates" color="#8e9bff" /></section><section class="card"><h3>Seat fill rate by sport</h3><p>Accepted players ÷ capacity · cancelled events excluded</p><HBarChart :rows="fills" suffix="%" color="#4c8dff" /></section></div></template>
+  <section class="program-activity" aria-label="Membership and event analytics">
+    <div class="pr-head">
+      <div class="pr-switch" aria-label="Activity type">
+        <button :aria-pressed="isMember" @click="switchView('members')"><GraduationCap :size="17" />Memberships</button>
+        <button :aria-pressed="!isMember" @click="switchView('events')"><CalendarDays :size="17" />Events</button>
+      </div>
+      <button class="btn" :disabled="loading" @click="load"><RefreshCw :size="15" />Refresh</button>
+    </div>
+    <p v-if="loading" role="status">Loading activity…</p>
+    <p v-else-if="error" class="pr-error" role="alert">{{ error }} <button class="btn" @click="load">Try again</button></p>
+    <template v-else-if="data">
+      <div class="pr-panel pr-controls">
+        <label class="pr-search"><Search :size="16"/><input v-model="filters.search" type="search" :aria-label="isMember ? 'Search membership listings and venues' : 'Search events, sports and venues'" :placeholder="isMember ? 'Search membership listings or venues…' : 'Search events, sports or venues…'" /></label>
+        <div class="pr-fields">
+          <label>{{ isMember ? 'Membership start date' : 'Event date' }}<select v-model="period" @change="setPeriod"><option v-for="[key,text] in periods" :key="key" :value="key">{{ text }}</option></select></label>
+          <template v-if="period==='custom'"><label>From<input v-model="filters.from" type="date" /></label><label>To<input v-model="filters.to" type="date" :min="filters.from || undefined" /></label></template>
+          <label>Country<select v-model="filters.country" @change="filters.city='';filters.venue='';filters.program=''"><option value="">All countries</option><option v-for="c in data.countries" :key="c.id" :value="String(c.id)">{{ c.name }}</option></select></label>
+          <label>City<select v-model="filters.city" @change="filters.venue='';filters.program=''"><option value="">All cities</option><option v-for="c in cities" :key="c.id" :value="String(c.id)">{{ c.name }}</option></select></label>
+          <label>Venue<select v-model="filters.venue" @change="filters.program=''"><option value="">All venues</option><option v-for="v in venues" :key="v.id" :value="String(v.id)">{{ v.name }}</option></select></label>
+          <label v-if="isMember">Membership listing<select v-model="filters.program"><option value="">All membership listings</option><option v-for="p in programs" :key="p.id" :value="String(p.id)">{{ p.name }}</option></select></label>
+          <label v-else>Sport<select v-model="filters.sport"><option value="">All sports</option><option v-for="s in sports" :key="s">{{ s }}</option></select></label>
+          <label>{{ isMember ? 'Membership status' : 'Event status' }}<select v-model="filters.status"><option value="">All statuses</option><option v-for="s in statuses" :key="s" :value="s">{{ s[0].toUpperCase()+s.slice(1) }}</option></select></label>
+          <button class="pr-reset" @click="reset">Reset filters</button>
+        </div>
+      </div>
+      <p v-if="invalid" class="pr-error" role="alert">{{ invalid }}</p>
+      <template v-if="activity">
+        <div class="pr-cards" :class="{events:!isMember}"><article v-for="[key,n] in activity.kpis" :key="key"><h3>{{ key }}</h3><strong>{{ showNumber(n) }}</strong></article></div>
+        <div v-if="!activity.rows.length" class="pr-empty pr-panel"><h3>{{ isMember ? 'No enrolments in this view' : 'No published events in this view' }}</h3><p>{{ isMember ? 'Enrolments appear on their membership start date.' : 'Published events appear on their scheduled date.' }} Try a different period or clear the filters.</p></div>
+        <template v-else>
+          <div class="pr-charts">
+            <section class="pr-panel"><h3>{{ isMember ? 'Enrolments by month' : 'Published events by month' }}</h3><TrendChart :points="activity.trend" mode="bars" :color="isMember ? '#3564cc' : '#078275'" :height="175" /></section>
+            <section class="pr-panel"><h3>{{ isMember ? 'Current membership status' : 'Event status' }}</h3><HBarChart :rows="activity.states" :color="isMember ? '#3564cc' : '#078275'" /></section>
+          </div>
+          <section class="pr-panel pr-table"><h3>{{ isMember ? 'Membership listing performance' : 'Event registrations' }}</h3>
+            <p>{{ isMember ? 'Current status and all recorded present visits for memberships that started in the selected period.' : 'Player and seat totals exclude cancelled events. Seat fill uses accepted players at events with a recorded capacity.' }}</p>
+            <div class="pr-scroll"><table v-if="isMember"><thead><tr><th>Membership listing</th><th>Enrolments</th><th>Active now</th><th>Present visits</th></tr></thead><tbody><tr v-for="r in pageRows" :key="r.id"><td><strong>{{ r.name }}</strong><small>{{ r.venue }}</small></td><td>{{ showNumber(r.members) }}</td><td>{{ showNumber(r.active) }}</td><td>{{ showNumber(r.visits) }}</td></tr></tbody></table>
+            <table v-else><thead><tr><th>Event</th><th>Status</th><th>Accepted</th><th>Pending</th><th>Waitlisted</th><th>Capacity</th></tr></thead><tbody><tr v-for="r in pageRows" :key="r.id"><td><strong>{{ r.title || r.sport }}</strong><small>{{ r.game_date?.slice(0,10) }} · {{ r.sport }}</small></td><td>{{ r.status }}</td><td>{{ r.accepted }}</td><td>{{ r.pending }}</td><td>{{ r.waitlisted }}</td><td>{{ r.max_players || '—' }}</td></tr></tbody></table></div>
+            <div v-if="pages>1" class="pr-pager"><button class="btn" :disabled="page<=1" @click="page--">Previous</button><span>Page {{ page }} of {{ pages }}</span><button class="btn" :disabled="page>=pages" @click="page++">Next</button></div>
+          </section>
+        </template>
+      </template>
     </template>
   </section>
 </template>
+
 <style scoped>
-.pr-period,.pr-filters{display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin-bottom:20px}.pr-period label,.pr-filters>div{display:grid;gap:7px;font-size:12px;min-width:150px}.pr-period select,.pr-period input{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);font:inherit}.pr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.pr-grid .card{padding:22px}.program-activity h2{font-size:18px;margin:26px 0 6px}.program-activity h3{font-size:15px;margin:0 0 8px}.program-activity p{font-size:12px;color:var(--muted);line-height:1.6;margin:0 0 18px}@media(max-width:800px){.pr-grid{grid-template-columns:1fr}}
+.program-activity{display:grid;gap:16px;min-width:0}.pr-head,.pr-switch,.pr-pager{display:flex;align-items:center;gap:8px}.pr-head{justify-content:space-between}.pr-switch{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}.pr-switch button{display:flex;align-items:center;gap:7px;padding:9px 12px;color:var(--muted);border:0;border-radius:7px;background:none;font:inherit;font-size:13px;font-weight:600;cursor:pointer}.pr-switch button[aria-pressed=true]{background:var(--info-bg);color:var(--info-ink)}.pr-panel,.pr-cards article{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px}.pr-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));align-items:end}.pr-fields label{display:grid;gap:5px;font-size:12px;font-weight:600;min-width:0}.pr-fields select,.pr-fields input,.pr-search{box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:7px;padding:8px;font:inherit}.pr-search{display:flex;align-items:center;gap:8px;margin-bottom:14px;max-width:420px;color:var(--muted)}.pr-search input{width:100%;min-width:0;border:0;font:inherit;font-size:13px;color:var(--text);background:transparent}.pr-reset{background:none;border:0;color:var(--primary);font:inherit;font-size:12px;text-decoration:underline;cursor:pointer;padding:8px}.pr-cards,.pr-charts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.pr-charts{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.pr-cards article:first-child{background:var(--info-bg);border-color:var(--info-line,var(--border))}.pr-cards.events article:first-child{background:var(--success-bg)}.program-activity h3{font-size:15px;margin:0 0 14px}.pr-cards h3{font-size:13px;margin-bottom:10px}.pr-cards strong{font-size:clamp(22px,3vw,31px);line-height:1.2;font-variant-numeric:tabular-nums}.program-activity p,.pr-pager{font-size:13px;color:var(--muted);line-height:1.5}.pr-empty{text-align:center;padding:32px}.pr-scroll{overflow:auto}.pr-table table{width:100%;border-collapse:collapse;font-size:13px}.pr-table th,.pr-table td{text-align:end;padding:12px 8px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}.pr-table th{font-size:12px;color:var(--muted)}.pr-table :is(td,th):first-child{text-align:start}.pr-table small{display:block;color:var(--muted);margin-top:4px}.pr-pager{justify-content:flex-end;margin-top:12px}.pr-error{color:var(--danger)!important}@media(max-width:760px){.pr-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-charts{grid-template-columns:1fr}.pr-panel,.pr-cards article{padding:14px}}
 </style>

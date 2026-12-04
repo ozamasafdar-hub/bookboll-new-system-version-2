@@ -35,6 +35,7 @@ final class PaymentReportAnalytics
         $date = self::date($row);
         if ($date) $this->bucket('timeline', $this->grain === 'month' ? substr($date, 0, 7) : $date, $row);
         else $this->undated++;
+        $this->bucket('purposes', $row['source'] ?? 'unknown', $row);
         $this->bucket('channels', $row['channel'] ?: 'unknown', $row);
         $this->bucket('methods', PaymentReportFilter::method($row['method'] ?? '') ?: 'unknown', $row);
         $this->bucket('venues', (string)($row['venue_id'] ?? 'unassigned'), $row, $row['venue_name'] ?? 'No venue');
@@ -60,7 +61,7 @@ final class PaymentReportAnalytics
             }
         }
         $out = ['grain'=>$this->grain, 'undated_allocations'=>$this->undated];
-        foreach (['timeline', 'channels', 'methods', 'venues'] as $type) {
+        foreach (['timeline', 'channels', 'methods', 'venues', 'purposes'] as $type) {
             $groups = $this->groups[$type] ?? [];
             ksort($groups);
             $out[$type] = array_values(array_map(fn ($group) => [

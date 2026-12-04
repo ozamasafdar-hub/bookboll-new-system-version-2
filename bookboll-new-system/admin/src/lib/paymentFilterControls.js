@@ -1,5 +1,7 @@
 import { methodOptions, paymentSources, salesOrigins, statusOptions } from './paymentReport.js'
 
+export const paymentFilterDefaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], fee_rate:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+
 const options = pairs => pairs.map(([value, label]) => ({ value, label }))
 
 export const collectionKinds = options([

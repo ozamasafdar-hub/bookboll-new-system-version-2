@@ -83,6 +83,15 @@ it('filters membership sales by purpose, program and sales channel on both dashb
     foreach ([$this->platform, $this->provider] as $actor) {
         $this->actingAs($actor);
         $data = $this->getJson($url.'&source=subscription&program_id=17&channel=dashboard&search=academy')->assertOk()->json('data');
+        $presentation = $actor->is($this->platform) ? 'receipts' : 'payments';
+        $criteria = '?report_version=2&source=subscription&program_id=17&amount_min=95&status=paid&presentation='.$presentation;
+        $register = $this->getJson('/api/admin/payments/dashboard'.$criteria)->assertOk()->json('data');
+        $analytics = $this->getJson('/api/admin/payments/analytics'.$criteria)->assertOk()->json('data');
+        expect($analytics['summary'])->toEqual($register['summary'])
+            ->and($analytics['filter_options'])->toEqual($register['filter_options'])
+            ->and($analytics['analytics']['purposes'])->toHaveCount(1)
+            ->and($analytics['analytics']['purposes'][0]['key'])->toBe('subscription')
+            ->and((float)$analytics['analytics']['purposes'][0]['summary'][0]['collected_sales'])->toBe(100.0);
         $rows = collect($data['payments']['data']);
         expect($rows)->toHaveCount($actor->is($this->platform) ? 2 : 1)
             ->and($rows->pluck('source')->unique()->all())->toBe(['subscription'])

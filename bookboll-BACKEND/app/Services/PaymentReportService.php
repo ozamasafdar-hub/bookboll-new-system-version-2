@@ -169,7 +169,10 @@ final class PaymentReportService
             if ($receiptView) {
                 if (!empty($row['wallet_charge'])) {
                     // The headline includes standalone system fees; they have their own register.
-                    if (!$selectionOnly && \App\Support\PaymentReportFilter::matches($row, $rowFilters)) $totals->add($row);
+                    if (!$selectionOnly && PaymentReportFilter::matches($row, $rowFilters)) {
+                        $totals->add($row);
+                        $analytics?->add($row);
+                    }
                     continue;
                 }
                 $matches = PaymentReportFilter::matches($row, $allocationFilters);

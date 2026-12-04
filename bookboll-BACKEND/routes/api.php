@@ -202,6 +202,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
         // Analytics dashboard dataset (/dashboard) — raw collections, scoped.
         Route::get('dashboard/analytics', [AnalyticsController::class, 'index'])->name('dashboard.analytics');
+        Route::get('dashboard/analytics/programs', [AnalyticsController::class, 'programs'])->name('dashboard.analytics.programs');
         // Totals the DATABASE computed, across every authorised record, with an
         // explicit coverage statement. The raw-array endpoint above is
         // unchanged for existing consumers.

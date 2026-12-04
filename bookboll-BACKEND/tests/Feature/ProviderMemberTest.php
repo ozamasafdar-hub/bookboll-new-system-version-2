@@ -281,3 +281,28 @@ it('enrols a staff member on the selected term schedule and records only the fee
             ->assertJsonPath('data.member.balance',$first-50);
     }
 });
+
+it('reports current register enrolments and scoped published event registrations',function(){
+    $member = manualMember($this);
+    manualMember($this);
+    $member->attendance()->create(['attended_on'=>now()->toDateString(),'session'=>'Class','status'=>'present','recorded_by'=>$this->owner->id]);
+    $member->attendance()->create(['attended_on'=>now()->toDateString(),'session'=>'Second class','status'=>'absent','recorded_by'=>$this->owner->id]);
+
+    $host = User::factory()->create();
+    $event = ['host_customer_id'=>$host->uuid,'title'=>'Open training','game_date'=>now()->toDateString(),
+        'status'=>'open','max_players'=>10,'price_per_person'=>0,'location_id'=>$this->venue->id];
+    $published = \App\Models\HostedGame::create($event+['published_at'=>now()]);
+    \App\Models\HostedGame::create($event);
+    \App\Models\HostedGame::create(array_replace($event,['location_id'=>null,'published_at'=>now()]));
+    foreach (['accepted','pending','waitlisted','rejected'] as $status) {
+        \App\Models\GameJoinRequest::create(['game_id'=>$published->id,'joiner_customer_id'=>User::factory()->create()->uuid,'status'=>$status]);
+    }
+    $report = $this->getJson('/api/admin/dashboard/analytics/programs')->assertOk()->json('data');
+    expect($report['enrolments'])->toHaveCount(1)
+        ->and($report['enrolments'][0]['members'])->toBe(2)
+        ->and($report['enrolments'][0]['status'])->toBe('active')
+        ->and($report['enrolments'][0]['visits'])->toBe(1)
+        ->and($report['events'])->toHaveCount(1);
+    foreach (['accepted','pending','waitlisted'] as $key) expect((int)$report['events'][0][$key])->toBe(1);
+    expect(json_encode($report))->not->toContain($member->name);
+});

@@ -17,7 +17,7 @@ import { entryAllocations, selectionState, updateSelection } from '../lib/paymen
 import { statusOptions, methodOptions, paymentSources, paymentPurpose, paymentTitle, labelFor, money, periodDates, filterError, queryFilters, legacyPaymentRows } from '../lib/paymentReport.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import PaymentFilterControls from '../components/PaymentFilterControls.vue'
-import { appliedCriteria, filterChoices, reconcileFilterChoices, restoreRegisterFilters, selectQuickView, feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
+import { paymentFilterDefaults as defaults, appliedCriteria, filterChoices, reconcileFilterChoices, restoreRegisterFilters, selectQuickView, feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
 import OfflineReceiptDetails from '../components/OfflineReceiptDetails.vue'
 import PaymentDetails from '../components/PaymentDetails.vue'
 import PaymentReleaseChecks from '../components/PaymentReleaseChecks.vue'
@@ -81,7 +81,7 @@ function openDetails(p, refund = false) {
   refundRequested.value = refund
   selected.value = p
 }
-const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], fee_rate:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+
 const filters = reactive(defaults())
 const period = ref('all'), page = ref(1), perPage = ref(25), total = ref(0), sort = ref('date'), sortDir = ref('desc')
 const allocationTotal = ref(0)
