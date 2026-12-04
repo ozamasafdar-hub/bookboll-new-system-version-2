@@ -172,12 +172,13 @@ class WiseTreasuryGateway
         return hash('sha256', json_encode([$recipient['currency'],data_get($recipient,'name.fullName'),$details]));
     }
 
-    public function quote(int $targetMinor, ?int $recipientId = null, string $currency = 'AUD'): array
+    public function quote(int $targetMinor, ?int $recipientId = null, string $currency = 'AUD', bool $sourceFixed = false): array
     {
+        $domestic = $currency === 'AUD' && !$sourceFixed;
         $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
             'sourceCurrency'=>'AUD', 'targetCurrency'=>$currency,
             'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE',
-        ] + ($currency === 'AUD' ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : ['sourceAmount'=>$targetMinor/100]));
+        ] + ($domestic ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : ['sourceAmount'=>$targetMinor/100]));
         $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
         abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === $currency
@@ -188,7 +189,7 @@ class WiseTreasuryGateway
         $fee = (int) round($price['amount']*100);
         $debit = (int) round($option['sourceAmount']*100);
         $target = Money::toMinor($option['targetAmount'], $currency);
-        abort_unless($fee >= 0 && $debit > $fee && $target > 0 && ($currency === 'AUD'
+        abort_unless($fee >= 0 && $debit > $fee && $target > 0 && ($domestic
             ? $target === $targetMinor && $debit === $target + $fee : $debit === $targetMinor), 409, 'The Wise quote amounts do not reconcile.');
         abort_unless(is_string($q['id'] ?? null) && $q['id'] !== '' && is_numeric($q['rate'] ?? null) && (float)$q['rate'] > 0 && ($currency !== 'AUD' || (float)$q['rate'] === 1.0)
             && is_string($q['expirationTime'] ?? null),409,'Wise did not return a complete AUD transfer quote.');
@@ -250,7 +251,7 @@ class WiseTreasuryGateway
             'bank_name'=>$savedBank['bank_name'] ?? data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>$recipient['currency'],
             'country'=>$recipient['country'] ?? ($recipient['currency'] === 'AUD' ? 'AU' : null),'last4'=>$savedBank['last4'] ?? ($number ? substr($number,-4) : 'Not supplied'),
             'recipient_hash'=>$recipient['hash'] ?? null,
-        ] + ($selectedRecipient === null ? [] : ['selected_in_dashboard'=>true]) + ($savedBank ? ['saved_bank_id'=>$savedBank['id']] : [])];
+        ] + (isset($savedBank['type']) ? ['wise_route'=>$savedBank['type']] : []) + ($selectedRecipient === null ? [] : ['selected_in_dashboard'=>true]) + ($savedBank ? ['saved_bank_id'=>$savedBank['id']] : [])];
     }
 
     public function guardSnapshot(array $bank): void
@@ -280,17 +281,29 @@ class WiseTreasuryGateway
         abort_unless(in_array($r['status'] ?? '', ['COMPLETED','CREATED'], true), 409, 'Wise has not confirmed funding. Keep this transfer reserved and refresh its status.');
     }
 
-    public function status(BookbollTreasuryTransfer $t): array
+    private function transferRecord(BookbollTreasuryTransfer $t): array
     {
         abort_unless($t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id), 423);
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('GET', 'transfers/'.$t->external_id);
         abort_unless((string)($r['id'] ?? '') === (string)$t->external_id
             && (int)($r['targetAccount'] ?? 0) === (int)$t->bank_snapshot['recipient_id']
-            && ($r['sourceCurrency'] ?? '')==='AUD' && ($r['targetCurrency'] ?? '')===$t->target_currency
-            && is_numeric($r['sourceValue'] ?? null) && (int)round($r['sourceValue']*100)===$t->debit_minor
-            && (in_array($r['status'] ?? '',['incoming_payment_waiting','cancelled','funds_refunded'],true)
-                || (is_numeric($r['targetValue'] ?? null) && Money::toMinor($r['targetValue'], $t->target_currency)===$t->target_minor)),409,'Wise returned different transfer amounts or recipient. The balance has not been changed.');
+            && (!isset($r['quoteUuid']) || $r['quoteUuid'] === $t->quote_id)
+            && ($r['sourceCurrency'] ?? '') === 'AUD' && ($r['targetCurrency'] ?? '') === $t->target_currency,
+            409, 'Wise returned a different transfer, quote or receiving bank. Refresh the original transfer.');
+        return $r;
+    }
+
+    public function status(BookbollTreasuryTransfer $t): array
+    {
+        $r = $this->transferRecord($t);
+        $source = is_numeric($r['sourceValue'] ?? null) ? Money::toMinor($r['sourceValue'], 'AUD') : null;
+        $target = is_numeric($r['targetValue'] ?? null) ? Money::toMinor($r['targetValue'], $t->target_currency) : null;
+        $matchesPrincipal = $t->target_currency !== 'AUD' && ($r['quoteUuid'] ?? null) === $t->quote_id
+            && $source === $t->debit_minor - $t->fee_minor;
+        abort_unless(($source === $t->debit_minor || $matchesPrincipal)
+            && (in_array($r['status'] ?? '', ['incoming_payment_waiting','cancelled','funds_refunded'], true)
+                || $target === $t->target_minor), 409, 'Wise returned different transfer amounts. The balance has not been changed.');
         return $r;
     }
 
@@ -352,12 +365,12 @@ class WiseTreasuryGateway
     public function sandboxEvidence(BookbollTreasuryTransfer $t): array
     {
         abort_unless(config('preview.workspace'),423,'Sandbox diagnostics are disabled outside preview.');
-        $r=$this->status($t);
+        $r=$this->transferRecord($t);
         $payments=$this->request('GET','transfers/'.$t->external_id.'/payments');
         abort_unless(array_is_list($payments),502,'Wise returned unreadable funding evidence.');
         return ['status'=>$r['status'] ?? null,'has_active_issues'=>(bool)($r['hasActiveIssues'] ?? false),
             'source_currency'=>$r['sourceCurrency'] ?? null,'source_amount'=>$r['sourceValue'] ?? null,
-            'target_currency'=>$r['targetCurrency'] ?? null,'target_amount'=>$r['targetValue'] ?? null,
+            'target_currency'=>$r['targetCurrency'] ?? null,'target_amount'=>$r['targetValue'] ?? null, 'matches_quote'=>($r['quoteUuid'] ?? null) === $t->quote_id,
             'wise_cash_minor'=>$this->sandboxCash($t->bank_snapshot['profile_id'], $t->bank_snapshot['balance_id']),
             'payments'=>array_map(fn($p)=>['id'=>$p['id'] ?? null,'method'=>$p['method'] ?? null,
                 'amount'=>$p['amount'] ?? null,'currency'=>$p['currency'] ?? null],$payments)];

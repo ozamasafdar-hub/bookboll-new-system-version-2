@@ -218,7 +218,7 @@ class BookbollTreasury
         $quote = $a->mode === 'simulation'
             ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
-            : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency']);
+            : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency'], isset($a->bank['wise_route']));
         if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,

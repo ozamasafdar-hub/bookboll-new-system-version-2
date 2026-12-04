@@ -15,6 +15,8 @@ const emptyBank = () => ({ bank_name: '', holder: '', legal_type: 'PRIVATE', rou
 const form = ref(emptyBank())
 
 const currency = ref('AUD')
+const useLocalBsb = ref(true)
+const domestic = computed(() => currency.value === 'AUD' && useLocalBsb.value)
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' })
 const currencies = Intl.supportedValuesOf('currency')
 const routes = ref([])
@@ -61,7 +63,7 @@ async function loadRoutes(conditional = false) {
 }
 function changeCurrency() {
   clearRoute()
-  if (currency.value !== 'AUD') loadRoutes()
+  if (!domestic.value) loadRoutes()
 }
 function updateField(field, value) {
   answers.value[field.key] = value
@@ -81,6 +83,7 @@ async function refresh(path = '', options, successMessage = '') {
     if (successMessage) {
       form.value = emptyBank()
       currency.value = 'AUD'
+      useLocalBsb.value = true
       clearRoute()
       notice.value = successMessage
       emit('changed')
@@ -94,7 +97,7 @@ async function refresh(path = '', options, successMessage = '') {
 
 function save() {
   if (gettingFields.value || routeError.value) return
-  const body = currency.value === 'AUD' ? form.value : { bank_name: form.value.bank_name, currency: currency.value, type: routeType.value, fields: answers.value }
+  const body = domestic.value ? form.value : { bank_name: form.value.bank_name, currency: currency.value, type: routeType.value, fields: answers.value }
   refresh('', { method: 'POST', body }, 'Bank account saved.')
 }
 function remove(bank) {
@@ -121,6 +124,7 @@ async function prepare(bank) {
 }
 function cancelAdd() {
   currency.value = 'AUD'
+  useLocalBsb.value = true
   clearRoute()
   form.value = emptyBank()
   adding.value = false
@@ -157,8 +161,9 @@ onMounted(() => refresh())
         <form v-if="adding" @submit.prevent="save" autocomplete="off">
           <h3>{{banks?.length?'Add another bank':'Add your first payout bank'}}</h3>
           <label>Receiving currency<select v-model="currency" @change="changeCurrency"><option v-for="code in currencies" :key="code" :value="code">{{code}} · {{currencyNames.of(code)}}</option></select></label>
+          <label v-if="currency === 'AUD' && sandbox">Bank details<select v-model="useLocalBsb" @change="changeCurrency"><option :value="true">Australian bank · BSB</option><option :value="false">Choose another Wise bank route</option></select></label>
           <label>Bank name<input v-model.trim="form.bank_name" required maxlength="150"/></label>
-          <template v-if="currency === 'AUD'">
+          <template v-if="domestic">
           <label>Recipient type<select v-model="form.legal_type"><option value="PRIVATE">Individual</option><option value="BUSINESS">Business or organisation</option></select></label>
           <label>Account holder<input v-model.trim="form.holder" required maxlength="150" placeholder="Legal name on the account"/></label>
           <div class="numbers">
@@ -178,7 +183,7 @@ onMounted(() => refresh())
             </label>
           </template>
           <small v-if="!banks?.length">Your first bank account becomes the default.</small>
-          <div class="bank-actions"><button class="btn btn-primary" :disabled="busy || gettingFields || (currency !== 'AUD' && (!routeType || !!routeError))">{{busy?'Saving…':'Save bank account'}}</button>
+          <div class="bank-actions"><button class="btn btn-primary" :disabled="busy || gettingFields || (!domestic && (!routeType || !!routeError))">{{busy?'Saving…':'Save bank account'}}</button>
             <button v-if="banks?.length" type="button" class="btn" :disabled="busy" @click="cancelAdd">Cancel</button></div>
         </form>
       </div>
