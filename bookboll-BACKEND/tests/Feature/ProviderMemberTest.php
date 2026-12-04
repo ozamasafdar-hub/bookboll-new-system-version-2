@@ -310,4 +310,12 @@ it('reports current register enrolments and scoped published event registrations
         ->assertJsonCount(1,'data.enrolments')->assertJsonCount(0,'data.events');
     $this->getJson('/api/admin/dashboard/analytics/programs?section=unknown')->assertUnprocessable();
     expect(json_encode($report))->not->toContain($member->name);
+    $admin = User::factory()->create(['status'=>'active']);
+    $admin->assignRole('super_admin');
+    $admin->venues()->attach($this->venue->id);
+    $global = $this->actingAs($admin)->getJson('/api/admin/dashboard/analytics/programs?section=events')
+        ->assertOk()->json('data.events');
+    expect($global)->toHaveCount(2)
+        ->and(collect($global)->firstWhere('id',$published->id)['accepted'])->toEqual(1);
+
 });

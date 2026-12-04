@@ -61,8 +61,9 @@ final class ProgramActivityReport
     {
         $countries = AccessScope::jurisdictionCountryIds($actor);
         $query = HostedGame::query();
-        if (!AccessScope::isPlatform($actor) || AccessScope::pinnedVenueIds($actor)) {
-            $query->whereIn('location_id', $venueIds ?? []);
+        if ($venueIds !== null && (!AccessScope::isPlatform($actor)
+            || (AccessScope::pinsApply($actor) && AccessScope::pinnedVenueIds($actor)))) {
+            $query->whereIn('location_id', $venueIds);
         }
         return $query
             ->when($countries !== null, fn ($q) => $q->whereIn('country_id', $countries))
