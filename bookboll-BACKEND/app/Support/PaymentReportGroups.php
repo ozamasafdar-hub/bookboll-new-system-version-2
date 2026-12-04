@@ -6,10 +6,15 @@ final class PaymentReportGroups
 {
     private array $keys = [], $counts = [], $references = [], $kinds = [], $paymentReferences = [], $displayIds = [];
 
+    private array $createdBySource = [];
+
     public function __construct(array $rows, bool $customerReceipts = false)
     {
         $charges = []; $bookingCheckouts = []; $online = []; $checkoutCharges = [];
         foreach ($rows as $r) {
+            if (isset($r['created_at']) && ($source = PaymentReference::sourceId($r))) {
+                $this->createdBySource[$source] = $r['created_at'];
+            }
             if (($r['method'] ?? '') === 'online' && !empty($r['charge_id']) && !empty($r['payment_intent_id']))
                 $charges[$r['currency'].'|'.$r['payment_intent_id']][$r['charge_id']] = true;
             if (!empty($r['checkout_reference']) && !empty($r['charge_id']))
@@ -85,6 +90,9 @@ final class PaymentReportGroups
                 $r['checkout_reference'] = $this->references[$key];
                 $r['checkout_payment_reference'] = $this->paymentReferences[$key];
             }
+            if (isset($this->displayIds[$key])) {
+                $r['created_at'] = $this->createdBySource[$this->displayIds[$key]] ?? null;
+            }
             // Preserve the full-scope alias when a filtered provider view is regrouped.
             $r['display_reference'] ??= isset($this->displayIds[$key]) ? PaymentReference::format($this->displayIds[$key]) : null;
         }
@@ -133,7 +141,7 @@ final class PaymentReportGroups
                 'method'=>$kind === 'online' ? 'online' : $unique('method','mixed'), 'currency'=>$first['currency'],
                 'amount'=>Money::toMajor($minor,$first['currency']), 'paid_amount'=>Money::toMajor($paid,$first['currency']),
                 'pending_amount'=>Money::toMajor($pending,$first['currency']),
-                'payment_date'=>max(array_column($children,'payment_date')),
+                'created_at'=>$first['created_at'] ?? null, 'payment_date'=>max(array_column($children,'payment_date')),
                 'sort_id'=>max(array_map(fn ($r)=>(int)($r['source_payment_id'] ?? $r['id']),$children)),
                 'status'=>$unique('status', $paid > 0 && $pending > 0 ? 'partially_paid' : 'mixed'),
                 'customer_name'=>$unique('customer_name','Multiple customers'),'venue_name'=>$unique('venue_name','Multiple venues'),

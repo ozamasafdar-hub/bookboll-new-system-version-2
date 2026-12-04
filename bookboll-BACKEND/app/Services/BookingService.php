@@ -4929,6 +4929,7 @@ class BookingService
         return sendSuccess('Booking fetched', array_merge($lookups, [
             'booking'        => $mapped,
             'customer'       => $customer,
+            'customer_contact' => app(TransactionRecords::class)->booking(auth()->user(), $booking),
             'listing'        => $listing,
             'location'       => $location,
             'payments'       => $payments,
@@ -5663,15 +5664,7 @@ class BookingService
 
     private function mayAccessDashboardBooking(Booking $booking, ?User $actor = null): bool
     {
-        $actor ??= auth()->user();
-        $allowed = AccessScope::allowedVenueIds($actor);
-        if ($allowed !== null && !in_array((int)$booking->venue_id, $allowed, true)) return false;
-        if (($pins=AccessScope::pinnedListingIds($actor)) && !in_array((int)$booking->listing_id,$pins,true)) return false;
-        if (!AccessScope::isPlatform($actor) && !empty($booking->financial_context)) {
-            return ($booking->financial_context['operator'] ?? '') === 'provider'
-                && (int)($booking->financial_context['business_id'] ?? 0) === (int)(AccessScope::businessId($actor) ?? -1);
-        }
-        return true;
+        return AccessScope::canAccessBooking($actor ?? auth()->user(), $booking);
     }
 
     protected function mapDashboardPayment(Payment $p, ?string $currencyFallback = null): array

@@ -5,7 +5,7 @@ import WhatsappIcon from './WhatsappIcon.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 const { can } = useCurrentUser()
-const props = defineProps({ record: Object, memberProfile: Boolean })
+const props = defineProps({ record: Object, memberProfile: Boolean, bookingProfile: Boolean })
 defineEmits(['navigate'])
 const phone = computed(() => String(props.record?.phone || '').trim())
 const dial = computed(() =>
@@ -32,13 +32,13 @@ const memberTab = (tab) => ({
     <div class="tc-identity">
       <span class="tc-avatar"><UserRound :size="21" aria-hidden="true"/></span>
       <div>
-        <h3>{{ memberProfile ? 'Member contact' : 'Customer and service' }}</h3>
+        <h3>{{ memberProfile ? 'Member contact' : bookingProfile ? 'Booking customer' : 'Customer and service' }}</h3>
         <strong v-if="record.name">{{ record.name }}</strong>
-        <p v-if="record.program_name || record.venue_name">{{ [record.program_name,record.venue_name].filter(Boolean).join(' · ') }}</p>
+        <p v-if="record.program_name || record.listing_name || record.venue_name">{{ [record.program_name || record.listing_name,record.venue_name].filter(Boolean).join(' · ') }}</p>
       </div>
     </div>
     <p v-if="phone || email" class="tc-contact"><span v-if="phone">{{ phone }}</span><span v-if="email">{{ email }}</span></p>
-    <p v-if="memberProfile && !phone" class="tc-contact">No phone number on file.</p>
+    <p v-if="(memberProfile || record.booking_customer_id) && !phone" class="tc-contact">No phone number on file.</p>
     <div v-if="dial || email" class="tc-actions tc-channels">
       <a class="tc-call" v-if="dial" :href="'tel:' + dial"><Phone />Call</a>
       <a
@@ -57,6 +57,17 @@ const memberTab = (tab) => ({
         @click="$emit('navigate')"
         ><History />Customer history</router-link
       >
+      <router-link
+        v-if="record.booking_customer_id && !record.customer_id"
+        :to="{path:'/bookings', query:{customer_id:String(record.booking_customer_id), customer:record.name}}"
+        title="View this customer’s booking history"
+        @click="$emit('navigate')"
+        ><History />Customer history</router-link>
+      <router-link
+        v-if="bookingProfile && record.customer_id && record.booking_customer_id"
+        :to="{path:'/bookings', query:{customer_id:String(record.booking_customer_id), customer:record.name}}"
+        @click="$emit('navigate')"
+        >View all bookings</router-link>
       <router-link
         v-if="!record.customer_id && record.member_id"
         :to="memberTab('activity')"

@@ -119,6 +119,8 @@ final class PaymentReportService
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
+        $mayOpenBookings = $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar']);
+        $listingPins = AccessScope::pinnedListingIds($actor);
         $grouped = !$analyticsOnly && !$feeView && $request->input('group_by', $receiptView ? 'stripe' : null) === 'stripe';
         $groups = new PaymentReportGroups($rows, $receiptView);
         $matching = []; $selection = [];
@@ -137,7 +139,9 @@ final class PaymentReportService
                 && $row['method'] === 'online' && $row['status'] === 'paid'
                 && empty($row['refund_status'])
                 && (!empty($row['charge_id']) || !empty($row['payment_intent_id']) || !empty($row['source_receipt_ids']));
-            $row['can_view_booking'] = $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
+            $row['can_view_booking'] = $mayOpenBookings
+                && ($venueIds === null || in_array((int)$row['venue_id'], $venueIds, true))
+                && (!$listingPins || in_array((int)$row['listing_id'], $listingPins, true));
             $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
             $row['can_review'] = $mayRefund && $row['category'] === 'unclassified';
             // Provider choices describe their customer payments and wallet adjustments.
@@ -301,16 +305,19 @@ final class PaymentReportService
         ]);
     }
 
-    /** Inherit processor identity only from one explicit, authorized receipt. */
+    /** Use the timestamp and processor references of the receipt identified on the statement. */
     public function withProcessorIdentity($actor, array $rows): array
     {
         $ids = collect($rows)->flatMap(fn ($r) => count($r['source_receipt_ids'] ?? []) === 1 ? $r['source_receipt_ids'] : [])->unique();
         if ($ids->isEmpty()) return $rows;
-        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->with('paymentRefund')->get(['id','charge_id','payment_intent_id','payment_refund_id'])->keyBy('id');
+        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->with('paymentRefund')->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];
             $source = count($links) === 1 ? $sources->get((int)$links[0]) : null;
-            if (!$source || ($row['method'] ?? '') !== 'online') continue;
+            if (count($links) !== 1) continue;
+            $row['created_at'] = $source?->created_at?->toIso8601String();
+            if (!$source) continue;
+            if (($row['method'] ?? '') !== 'online') continue;
             $row['charge_id'] ??= $source->charge_id;
             if ($source->paymentRefund && empty($row['refund_status'])) {
                 $row['refund_status'] = $source->paymentRefund->status;
@@ -377,6 +384,7 @@ final class PaymentReportService
             'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
         ]);
         return array_merge($row, [
+            'created_at' => $payment->created_at?->toIso8601String(),
             'wallet_charge' => !empty($context['wallet_charge']),
             'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
                 ? (!empty($context['conversion_pending']) ? 'awaiting_conversion' : 'posted') : null,

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { paymentTitle, memberLocation, salesOrigins, shortPaymentRef, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
+import { paymentCreationTime, paymentTitle, memberLocation, salesOrigins, shortPaymentRef, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
 import { feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
@@ -30,7 +30,7 @@ function details() {
 </script>
 <template><tr class="pay-statement-row">
  <td v-if="selectable" class="pay-select-cell"><input type="checkbox" :checked="checked" :disabled="!!p.member_receipt_id" :indeterminate="partial" :aria-label="'Select payment '+reference" @change="emit('select',$event.target.checked)"/></td>
- <td class="ps-reference"><button class="pay-link ps-title" @click="details">{{title}}</button><small>{{reference}}</small><small>{{p.payment_date||'Date not recorded'}}</small></td>
+ <td class="ps-reference"><button class="pay-link ps-title" @click="details">{{title}}</button><small>{{reference}}</small><small v-if="paymentCreationTime(p.created_at)">Created <time :datetime="p.created_at">{{paymentCreationTime(p.created_at)}}</time></small><small v-else>Creation time unavailable</small><small v-if="p.payment_date && p.payment_date !== p.created_at?.slice(0,10)">Payment date · {{p.payment_date}}</small></td>
  <td class="ps-customer"><b>{{p.customer_name||'Business charge'}}</b><small>{{p.membership_name||p.listing_name||p.venue_name}}</small><router-link v-if="member" class="pay-link ps-booking" :to="member">View member #{{p.member_id}}</router-link><small v-else-if="p.subscription_id">Subscription #{{p.subscription_id}}</small><button v-else-if="p.booking_count>1" class="pay-link ps-booking" @click="details">View {{p.booking_count}} bookings</button><button v-else-if="booking.booking_id&&booking.can_view_booking!==false" class="pay-link ps-booking" @click="emit('booking',booking,false)">{{booking.booking_ref||'View booking'}}</button></td>
  <td class="ps-method">{{feeRegister && p.fee_method===feeMethod.value ? feeMethod.label : p.method==='mixed' ? 'Multiple methods' : labelFor(methodOptions,p.method)}}<small>{{p.sales_origin==='mixed'?'Multiple origins':p.sales_origin?labelFor(salesOrigins,p.sales_origin):labelFor(channelOptions,p.channel)}}</small></td>
  <td class="pay-number ps-amount"><b>{{p.is_adjustment?'—':money(p.amount,p.currency)}}</b><small v-if="feeRegister && p.fee_rate!=null">{{Number(p.fee_rate)}}% {{p.fee_posting?'system fee':'agreed fee'}}</small><small v-if="p.partial">Filtered amount</small><small v-else-if="p.scoped">Business records</small><small v-if="p.status==='partially_paid'">{{money(p.pending_amount,p.currency)}} pending</small></td>

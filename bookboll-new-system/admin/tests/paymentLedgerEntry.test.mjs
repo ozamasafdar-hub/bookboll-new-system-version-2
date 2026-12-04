@@ -98,3 +98,12 @@ test('mixed booking allocations retain separate statuses and cannot be presented
  assert.equal((html.match(/pay-status-paid/g)||[]).length,1)
  assert.equal((html.match(/pay-status-refunded/g)||[]).length,1)
 })
+
+test('shows the recorded creation time with a zone and preserves a different reporting date', async () => {
+  const html = await render({payment:{...group,created_at:'2026-12-27T12:00:00+03:00',payment_date:'2026-12-29'}})
+  assert.match(html, /Created <time datetime="2026-12-27T12:00:00\+03:00">27 Dec 2026, 12:00:00 GMT\+3/)
+  assert.match(html, /Payment date · 2026-12-29/)
+  const historical = await render({payment:{...group,payment_date:'2026-12-27'}})
+  assert.match(historical, /Creation time unavailable/)
+  assert.doesNotMatch(historical, /00:00/)
+})

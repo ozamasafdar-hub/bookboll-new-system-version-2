@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Booking;
 use App\Models\Business;
 use App\Models\ClassProgram;
 use App\Models\User;
@@ -493,6 +494,19 @@ class AccessScope
 
         // A user with no business and no platform role sees only their pins.
         return $pins;
+    }
+
+    public static function canAccessBooking(?User $actor, Booking $booking): bool
+    {
+        if (!$actor) return false;
+        $allowed = self::allowedVenueIds($actor);
+        if ($allowed !== null && !in_array((int)$booking->venue_id, $allowed, true)) return false;
+        if (($pins=self::pinnedListingIds($actor)) && !in_array((int)$booking->listing_id,$pins,true)) return false;
+        if (!self::isPlatform($actor) && !empty($booking->financial_context)) {
+            return ($booking->financial_context['operator'] ?? '') === 'provider'
+                && (int)($booking->financial_context['business_id'] ?? 0) === (int)(self::businessId($actor) ?? -1);
+        }
+        return true;
     }
 
     /**

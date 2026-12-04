@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Booking;
 use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletEntry;
 use App\Models\ClassProgram;
@@ -37,6 +38,22 @@ final class TransactionRecords
         return AccessScope::applyCustomerScope(User::whereHas('roles', fn ($roles) => $roles->where('name', 'customer')), $actor)->find($id, ['id', 'name', 'email', 'phone']);
     }
 
+    public function booking(User $actor, Booking $booking): array
+    {
+        if (!$actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
+            || !AccessScope::canAccessBooking($actor, $booking) || !$booking->user) {
+            return [];
+        }
+
+        $guest = $booking->user;
+        return [
+            'name' => $guest->name, 'phone' => $guest->phone, 'email' => $guest->email,
+            'customer_id' => $this->customer($actor, $guest->id)?->id,
+            'booking_customer_id' => $guest->id,
+            'listing_name' => $booking->listing?->name, 'venue_name' => $booking->venue?->name,
+        ];
+    }
+
     public function payment(User $actor, Payment $payment): array
     {
         $ctx = $payment->financial_context ?? [];
@@ -48,7 +65,8 @@ final class TransactionRecords
 
             return ['name' => $ctx['member_name'] ?? null, 'program_name' => $ctx['membership_title'] ?? null, 'venue_name' => $ctx['venue_name'] ?? null];
         }
-        $account = $this->customer($actor, $payment->booking?->user_id ?? $payment->subscription?->user_id ?? $payment->user_id);
+        if ($payment->booking) return $this->booking($actor, $payment->booking);
+        $account = $this->customer($actor, $payment->subscription?->user_id ?? $payment->user_id);
 
         return ['name' => $payment->subscription?->customer_name ?: $account?->name,
             'email' => $account?->email, 'phone' => $account?->phone, 'customer_id' => $account?->id,

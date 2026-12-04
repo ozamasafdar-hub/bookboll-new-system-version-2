@@ -6,9 +6,8 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
-import { X, MapPin, Calendar, Clock, User, Mail, Phone, Star, CreditCard, FileText, PhoneCall, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
-import WhatsappIcon from './WhatsappIcon.vue'
-import { openCustomer } from '../lib/customerModal.js'
+import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
+import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus } from '../lib/bookingActivity.js'
@@ -42,6 +41,7 @@ const emit = defineEmits(['close', 'viewBooking', 'updated'])
 // ── Data ──────────────────────────────────────────────────────────────────────
 const booking    = ref(null)
 const customer   = ref(null)
+const contact    = ref(null)
 const listing    = ref(null)
 const location   = ref(null)
 const payments   = ref([])
@@ -295,6 +295,7 @@ async function saveEdit() {
   const d = crm.success ? (crm.data || {}) : {}
   booking.value  = d.booking || upd.data?.booking
   if (booking.value) emit('updated', booking.value)
+  if (crm.success) contact.value = d.customer_contact || null
   customer.value = d.customer || customer.value
   listing.value  = d.listing || listing.value
   location.value = d.location || location.value
@@ -387,6 +388,7 @@ watch(() => props.bookingId, async (id) => {
       ? { code: '', discount_amount: Number(d.booking.discount) || 0 }
       : null)
     customer.value = d.customer || null
+    contact.value = d.customer_contact || null
     listing.value = d.listing || null
     location.value = d.location || null
     ownerWallets.value = d.wallets || []
@@ -744,17 +746,6 @@ async function markPaid(pmtId) {
   } catch { /* non-blocking */ }
 }
 
-function whatsapp() {
-  if (!customer.value?.phone) return
-  const phone = customer.value.phone.replace(/\D/g, '')
-  window.open(`https://wa.me/${phone}`, '_blank')
-}
-
-function callCustomer() {
-  if (!customer.value?.phone) return
-  window.open(`tel:${customer.value.phone}`)
-}
-
 // ── Invoice & confirmation ──────────────────────────────────────────────────
 function fmtMoney(n) {
   return `${currency.value} ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -958,29 +949,9 @@ function sendConfirmationEmail() {
           </section>
 
           <!-- ── Customer ───────────────────────────────────────── -->
-          <section v-if="customer" class="bdm-section">
-            <div class="bdm-section-header">
-              <User :size="15" />Customer
-              <router-link class="bdm-view-history" :to="{path:'/bookings',query:{customer_id:String(customer.id),customer:customer.full_name}}" @click="emit('close',{navigating:true})">View all bookings</router-link>
-            </div>
-            <div class="bdm-info-grid">
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><User :size="13" />Name</div>
-                <div class="bdm-info-value"><button class="bdm-cust-link" @click="openCustomer(customer.id)">{{ customer.full_name }}</button></div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><Mail :size="13" />Email</div>
-                <div class="bdm-info-value">{{ customer.email || '—' }}</div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><Phone :size="13" />Phone</div>
-                <div class="bdm-info-value">{{ customer.phone || '—' }}</div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><Star :size="13" />Current loyalty balance</div>
-                <div class="bdm-info-value">{{ customer.loyalty_points ?? 0 }} points</div>
-              </div>
-            </div>
+          <section v-if="customer" class="bdm-section bdm-customer">
+            <TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/>
+            <small class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points ?? 0}} points</small>
           </section>
 
           <!-- ── Payment Summary ────────────────────────────────── -->
@@ -1131,14 +1102,6 @@ function sendConfirmationEmail() {
           <section class="bdm-section bdm-actions-section">
             <div class="bdm-section-header">Actions</div>
             <div class="bdm-actions-grid">
-              <router-link v-if="customer?.id && can(CAP.MANAGE_CUSTOMERS)" class="bdm-action-btn" :to="{path:'/customers',query:{customer:customer.id,view:'history'}}" @click="emit('close',{navigating:true})"><User :size="15"/>Customer history</router-link>
-              <a v-if="customer?.email" class="bdm-action-btn" :href="'mailto:'+customer.email"><Mail :size="15"/>Email customer</a>
-              <button v-if="customer?.phone" class="bdm-action-btn" @click="whatsapp">
-                <WhatsappIcon :size="15" />Message customer
-              </button>
-              <button v-if="customer?.phone" class="bdm-action-btn" @click="callCustomer">
-                <PhoneCall :size="15" />Call Customer
-              </button>
               <button class="bdm-action-btn" @click="generateInvoice">
                 <Receipt :size="15" />Generate Invoice
               </button>
@@ -1468,6 +1431,7 @@ function sendConfirmationEmail() {
   margin-left: auto; font-size: 12px; font-weight: 500; color: var(--info-ink, #3b82f6);
   text-decoration: none; text-transform: none; letter-spacing: 0;
 }
+.bdm-loyalty { display:flex; align-items:center; gap:6px; margin:10px 0 0; color:var(--text-secondary); }
 .bdm-view-history:hover { text-decoration: underline; }
 
 /* ── Info grid ────────────────────────────────────────────────────────────── */

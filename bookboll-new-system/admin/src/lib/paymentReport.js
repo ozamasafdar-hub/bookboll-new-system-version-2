@@ -106,3 +106,15 @@ export function legacyPaymentRows(data) {
       review_reason:'This server has not provided the recipient allocation and historical booking context yet.' }
   })
 }
+
+// Use the payment ledger’s reporting zone for a consistent calendar day on every dashboard.
+const paymentClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Qatar', day: 'numeric', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
+})
+
+export function paymentCreationTime(value) {
+  if (typeof value !== 'string' || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : paymentClock.format(date)
+}

@@ -33,7 +33,7 @@ const bookingRow=b=>b.allocations.find(r=>r.can_view_booking!==false)||b.allocat
   <h3>{{payment.booking_count===1?'Booking':'Bookings in this payment'}}</h3>
   <article v-for="b in payment.bookings" :key="b.id">
    <div><strong>{{b.listing_name||b.venue_name}}</strong><p>{{b.venue_name}}</p><small>{{b.reference}}</small></div>
-   <button v-if="bookingRow(b).can_view_booking!==false" class="btn" @click="emit('booking',bookingRow(b))">View booking</button>
+   <button v-if="bookingRow(b).can_view_booking!==false" class="btn primary" @click="emit('booking',bookingRow(b))">View booking</button>
    <RecordLinks :booking-id="b.id" :booking-ref="b.reference" :payment-id="payment.source_payment_id" current="payment" hide-booking @navigate="emit('navigate')"/>
   </article>
  </section>

@@ -10,7 +10,7 @@ import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
 import CheckoutPaymentBreakdown from './CheckoutPaymentBreakdown.vue'
 import PaymentReviewPanel from './PaymentReviewPanel.vue'
-import { money, shortPaymentRef, salesOrigins, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
+import { paymentCreationTime, money, shortPaymentRef, salesOrigins, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
 import { safeStripeUrl, stripeInvoiceUrl, isStripeOnlinePayment } from '../lib/stripeInvoice.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 import '../pages/payment-details.css'
@@ -44,6 +44,12 @@ const receiptUrl = computed(() => safeStripeUrl(refund.value?.receipt_url) || st
 const category = p => p.row_kind === 'receipt' ? paymentPurpose(p) + ' · Original payment' : paymentTitle(p)
 const member = computed(() => memberLocation(current.value))
 const bookingCount = computed(() => display.value.booking_count || (current.value.booking_id ? 1 : 0))
+const bookingRows = computed(() => {
+  const items = display.value.bookings
+  if (items?.length) return items.map(item => item.allocations.find(row => row.can_view_booking) || item.allocations[0]).filter(Boolean)
+  return current.value.booking_id ? [current.value] : []
+})
+const contacts = computed(() => data.value?.booking_contacts?.length ? data.value.booking_contacts : [data.value?.records].filter(Boolean))
 const paymentDate = computed(() => {
   const value = display.value.payment_date
   if (!value) return 'Date not recorded'
@@ -51,7 +57,7 @@ const paymentDate = computed(() => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en', { day:'numeric', month:'short', year:'numeric' })
 })
 const facts = computed(() => [
-  ...(!data.value?.records?.name ? [['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded']] : []),
+  ...(!contacts.value.some(contact => contact.name) ? [['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded']] : []),
   ['Payment method', display.value.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions, display.value.method || current.value.method)],
   ['Venue', display.value.venue_name || current.value.venue_name || 'Not recorded'],
   ['Payment for', paymentPurpose(display.value.source ? display.value : current.value)],
@@ -135,10 +141,16 @@ onBeforeUnmount(() => { request++ })
     <section v-dialog-focus="close" class="pay-detail pay-detail-expanded" role="dialog" aria-modal="true" aria-labelledby="payment-detail-title" :aria-busy="loading">
       <header class="pay-detail-header"><div><button v-if="history.length" class="pay-link pay-back" :disabled="refundBusy || collectionBusy || reviewBusy" @click="back"><ArrowLeft :size="14" /> Back to payment</button><h2 id="payment-detail-title">Payment details <span v-if="bookingCount&&!loading" class="pay-booking-count">{{bookingCount}} {{bookingCount===1?'booking':'bookings'}}</span></h2><small v-if="display.display_reference&&!loading" class="pay-short-reference">{{display.display_reference}}</small></div><button class="pay-icon" :disabled="refundBusy || collectionBusy || reviewBusy" aria-label="Close payment details" @click="close"><X :size="20" /></button></header>
       <div class="pay-detail-body">
-        <section v-if="!loading && !error" class="pay-overview" aria-label="Payment overview"><div class="pay-detail-hero"><div><span>{{collectingDirect?'Amount to collect':providerPayment?(data.perspective==='platform'?'Provider net earnings':'Your net earnings'):checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(collectingDirect?display.pending_amount:providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p v-if="providerPayment">{{paymentTitle(data.provider_share_view ? current : display)}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small>{{paymentDate}}</small></div></div><dl class="pay-overview-facts"><div v-for="[label,value] in facts" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div></dl></section>
+        <section v-if="!loading && !error" class="pay-overview" aria-label="Payment overview"><div class="pay-detail-hero"><div><span>{{collectingDirect?'Amount to collect':providerPayment?(data.perspective==='platform'?'Provider net earnings':'Your net earnings'):checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(collectingDirect?display.pending_amount:providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p v-if="providerPayment">{{paymentTitle(data.provider_share_view ? current : display)}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small v-if="paymentCreationTime(display.created_at)">Created <time :datetime="display.created_at">{{paymentCreationTime(display.created_at)}}</time></small><small v-else>Creation time unavailable</small><small v-if="display.payment_date && display.payment_date !== display.created_at?.slice(0,10)">Payment date · {{paymentDate}}</small></div></div><dl class="pay-overview-facts"><div v-for="[label,value] in facts" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
+          <div v-if="bookingRows.length" class="pay-booking-references"><dt>{{bookingRows.length === 1 ? 'Booking reference' : 'Booking references'}}</dt>
+            <dd v-for="row in bookingRows" :key="row.booking_id">
+              <button v-if="row.can_view_booking" type="button" class="btn primary" :disabled="collectionBusy || refundBusy || reviewBusy" @click="emit('booking',row,false)">View {{row.booking_ref || 'booking #' + row.booking_id}} <ArrowUpRight :size="14"/></button>
+              <span v-else>{{row.booking_ref || '#' + row.booking_id}}</span>
+            </dd>
+          </div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
-        <TransactionCustomer v-if="data" :record="data.records" @navigate="emit('close',{navigating:true})"/>
+        <TransactionCustomer v-for="(contact,index) in contacts" :key="contact.booking_customer_id || contact.member_id || index" :record="contact" @navigate="emit('close',{navigating:true})"/>
         <section v-if="data?.document && bookingCount<=1" class="pay-detail-section">
           <h3>Customer receipt</h3><p>{{data.document.reference}} · {{money(data.document.amount,data.document.currency)}}</p>
           <ReceiptDocumentActions :path="data.document.member_id ? '/admin/provider-members/'+data.document.member_id+'/payments/'+data.document.receipt_id+'/receipt' : '/admin/payments/'+data.document.payment_id+'/invoice'" :filename="'receipt-'+data.document.reference+'.pdf'" title="Payment receipt" :description="[data.document.reference,data.records?.name,money(data.document.amount,data.document.currency),paymentDate].filter(Boolean).join(' · ')"/>

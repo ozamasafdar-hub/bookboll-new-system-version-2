@@ -88,3 +88,6 @@
 }
 
 .pay-short-reference{display:block;margin-top:6px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+.pay-booking-references dd + dd { margin-top:6px; }
+.pay-booking-references .btn { display:inline-flex; align-items:center; gap:6px; }

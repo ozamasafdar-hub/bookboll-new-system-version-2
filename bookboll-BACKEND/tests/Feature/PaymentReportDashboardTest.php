@@ -367,6 +367,27 @@ it('keeps short payment references consistent across search filters details and 
     }
 });
 
+it('uses the referenced receipt creation time and booking contact across payment views', function () {
+    [$first, $second] = sharedCheckoutFixture($this->externalVenue, $this->provider);
+    $first->forceFill(['created_at'=>'2026-10-31 23:58:07'])->saveQuietly();
+    $second->forceFill(['created_at'=>'2026-11-01 09:01:02'])->saveQuietly();
+    $expected = '2026-10-31T23:58:07+03:00';
+    $base = '/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=online&booking_id='.$second->booking_id;
+    $this->actingAs($this->platform)->getJson($base.'&presentation=receipts')->assertOk()
+        ->assertJsonPath('data.payments.data.0.created_at', $expected)
+        ->assertJsonPath('data.payments.data.0.payment_date', '2026-11-10');
+    foreach ([$this->platform, $this->provider] as $actor) {
+        $this->actingAs($actor)->getJson('/api/admin/payments/'.$second->id.'/details')->assertOk()
+            ->assertJsonPath('data.checkout_payment.created_at', $expected)
+            ->assertJsonCount(1,'data.booking_contacts')
+            ->assertJsonPath('data.booking_contacts.0.email',$this->provider->email)
+            ->assertJsonPath('data.booking_contacts.0.booking_customer_id',$this->provider->id)
+            ->assertJsonPath('data.booking_contacts.0.customer_id',null);
+        $this->getJson('/api/admin/bookings/'.$first->booking_id.'/crm')->assertOk()
+            ->assertJsonPath('data.customer_contact.booking_customer_id',$this->provider->id);
+    }
+});
+
 it('keeps shared payments in the same-day order of their original receipt ids', function () {
     $older=reportFixturePayment(reportFixtureBooking($this->externalVenue,$this->provider),'deposit',12,'online','cancelled');
     sharedCheckoutFixture($this->externalVenue,$this->provider);

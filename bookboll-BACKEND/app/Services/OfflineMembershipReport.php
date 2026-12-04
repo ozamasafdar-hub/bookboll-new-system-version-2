@@ -44,7 +44,7 @@ final class OfflineMembershipReport
             $gross = Money::toMinor($receipt->amount, $receipt->currency);
             $base = [
                 'member_receipt_id'=>$receipt->id, 'source_payment_id'=>$key, 'display_reference'=>$reference,
-                'payment_id'=>$reference, 'payment_date'=>$receipt->paid_on, 'row_kind'=>'allocation',
+                'created_at'=>$receipt->created_at?->toIso8601String(), 'payment_id'=>$reference, 'payment_date'=>$receipt->paid_on, 'row_kind'=>'allocation',
                 'member_id'=>$receipt->member_id, 'program_id'=>(string)$program->id, 'membership_name'=>$program->name,
                 'customer_name'=>$receipt->member_name, 'customer_email'=>$receipt->member_email, 'listing_name'=>$program->name,
                 'venue_id'=>$program->venue_id ? (string)$program->venue_id : null, 'venue_name'=>$program->venue?->name,

@@ -10,6 +10,7 @@ const sections = computed(() => props.payment.bookings?.length ? props.payment.b
 defineEmits(['booking','navigate'])
 const feeCategories = ['provider_booking_fee','owned_platform_fee','provider_membership_fee','event_fee']
 const allocationLabel = row => ({provider_booking_fee:'Bookboll fee',owned_platform_fee:'Bookboll fee',provider_online:'Provider share',owned_online:'Venue share',provider_arrival:'Pay on arrival',provider_manual:'Direct collection',owned_onsite:'Direct collection'}[row.category] || labelFor(paymentCategories,row.category))
+const visibleBookingRow = booking => booking.allocations.find(row => row.can_view_booking !== false)
 const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.status))].length===1 ? booking.allocations[0]?.status : null
 </script>
 
@@ -34,7 +35,7 @@ const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.sta
         <div><b>{{ row.gateway_fee.converted ? '≈ ' : '' }}{{ money(row.gateway_fee.net_share, row.currency) }}</b></div>
       </div>
       </template>
-      <div class="pay-booking-actions"><button v-if="booking.id && booking.allocations[0].can_view_booking!==false" class="btn" @click="$emit('booking',booking.allocations[0])">View booking</button><RecordLinks :booking-id="booking.id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
+      <div class="pay-booking-actions"><button v-if="booking.id && visibleBookingRow(booking)" class="btn primary" @click="$emit('booking',visibleBookingRow(booking))">View booking</button><RecordLinks :booking-id="booking.id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
       <details class="pay-allocation-records"><summary>Original records</summary><p v-for="row in booking.allocations" :key="row.id"><span>{{row.payment_id||'#'+row.id}}</span><b>{{money(row.amount,row.currency)}}</b></p></details>
     </section>
   </div>

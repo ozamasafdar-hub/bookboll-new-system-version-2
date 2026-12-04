@@ -66,6 +66,8 @@ final class PaymentDetailService
         $venueIds = AccessScope::allowedVenueIds($actor);
         foreach ($related->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
             $booking = $group->first()->booking;
+            $canOpenBooking = $booking && $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
+                && AccessScope::canAccessBooking($actor, $booking);
             // Classification may need excluded siblings, but they are not returned.
             $siblings = $booking ? Payment::where('booking_id', $booking->id)->with('ownedAllocations')->get()
                 : ($group->first()->subscription_id ? Payment::where('subscription_id', $group->first()->subscription_id)->get() : $group);
@@ -94,7 +96,9 @@ final class PaymentDetailService
                         $row['gateway_fee']['net_share'] = Money::toMajor($net, $row['currency']);
                     }
                 }
-                $row['can_view_booking'] = $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
+                $row['can_view_booking'] = $booking
+                    ? $canOpenBooking
+                    : $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
                 $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
                 $row['relationship'] = $payment->id === $selected->id ? 'Same payment'
                     : ((($anchor->charge_id && $payment->charge_id === $anchor->charge_id)
@@ -153,7 +157,19 @@ final class PaymentDetailService
             && (AccessScope::isPlatform($actor) || ($source->processing_cost['payer'] ?? null) === 'provider');
         $records = app(TransactionRecords::class);
         $customer = $records->payment($actor,$selected);
-        return ['records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
+        $bookings = $related->whereNotNull('booking_id')->pluck('booking','booking_id');
+        $contacts = [];
+        foreach (($providerPayment ?? $shared)['bookings'] ?? [] as $item) {
+            $booking = $bookings->get($item['id']);
+            if (!$booking || empty($item['allocations'][0]['can_view_booking'])) continue;
+            if (isset($contacts[$booking->user_id])) {
+                unset($contacts[$booking->user_id]['listing_name'], $contacts[$booking->user_id]['venue_name']);
+                continue;
+            }
+            $contact = $booking->id === $selected->booking_id ? $customer : $records->booking($actor, $booking);
+            if ($contact) $contacts[$booking->user_id] = $contact;
+        }
+        return ['booking_contacts'=>array_values($contacts), 'records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
             'offline_breakdown'=>$offlineBreakdown, 'provider_share_view'=>(bool)$walletShare, 'provider_payment'=>$providerPayment,
             'provider_payments'=>array_values(array_filter($providerPayments, fn ($entry) => $entry['id'] !== ($providerPayment['id'] ?? null))),

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
-import { money } from '../lib/paymentReport.js'
+import { money, paymentCreationTime } from '../lib/paymentReport.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 import TransactionCustomer from './TransactionCustomer.vue'
 import MemberReceiptLinks from './MemberReceiptLinks.vue'
@@ -44,7 +44,7 @@ watch(() => [props.memberId,props.receiptId], async ([id], _, cleanup) => {
           <section><div class="offline-amount"><strong>{{money(receipt.amount,data.member.currency)}}</strong>
             <span class="pay-status" :class="receipt.voided_at?'pay-status-cancelled':'pay-status-paid'">{{receipt.voided_at?'Voided':'Collected offline'}}</span></div>
             <p>{{methods[receipt.method] || receipt.method}} · {{receipt.paid_on}}</p>
-            <dl><div><dt>Membership</dt><dd>{{data.member.program_name}}</dd></div>
+            <dl><div><dt>Record created</dt><dd><time v-if="paymentCreationTime(receipt.created_at)" :datetime="receipt.created_at">{{paymentCreationTime(receipt.created_at)}}</time><span v-else>Time unavailable</span></dd></div><div><dt>Membership</dt><dd>{{data.member.program_name}}</dd></div>
               <div v-if="period"><dt>Billing period</dt><dd>{{period.period_start}}<template v-if="period.period_end"> – {{period.period_end}}</template></dd></div>
               <div v-if="receipt.recorded_by_name"><dt>Recorded by</dt><dd>{{receipt.recorded_by_name}}</dd></div>
               <div v-if="receipt.reference"><dt>Reference</dt><dd>{{receipt.reference}}</dd></div>
