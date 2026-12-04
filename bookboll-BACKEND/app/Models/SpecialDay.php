@@ -51,6 +51,20 @@ class SpecialDay extends Model
         return $query->where('status', 'active');
     }
 
+    public function scopeApplicableTo($query, Listing $listing)
+    {
+        return $query->active()
+            ->where('venue_id', $listing->venue_id)
+            ->where(fn ($q) => $q->where('listing_id', $listing->id)->orWhereNull('listing_id'))
+            ->orderByRaw('CASE WHEN listing_id IS NULL THEN 1 ELSE 0 END')
+            ->orderByDesc('id');
+    }
+
+    public static function forBookingDate(Listing $listing, $date): ?self
+    {
+        return self::with('timeBlocks')->applicableTo($listing)->whereDate('date', $date)->first();
+    }
+
     public function scopeForVenue($query, int $venueId)
     {
         return $query->where('venue_id', $venueId);

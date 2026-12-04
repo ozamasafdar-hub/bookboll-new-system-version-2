@@ -1192,12 +1192,7 @@ class ListingService
             ->visibleToRequestSurface()
             ->findOrFail($id);
 
-        $specialDay = SpecialDay::with('timeBlocks')
-            ->where('venue_id', $listing->venue_id)
-            ->where(function ($q) use ($listing) {
-                $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-            })
-            ->whereDate('date', $date)->active()->first();
+        $specialDay = SpecialDay::forBookingDate($listing, $date);
 
         $isHoliday = $specialDay?->type === 'holiday';
 
@@ -1314,18 +1309,7 @@ class ListingService
         // cannot sell while the venue itself is shut.
         $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
 
-        if ($venueSchedules->isEmpty() || (! $customSlots && $listingSchedules->isEmpty())) {
-            return sendSuccess('No available schedule for this day', ['timeSlots' => [], 'currency' => $currency]);
-        }
-
-        $specialDay = SpecialDay::with('timeBlocks')
-            ->where('venue_id', $listing->venue_id)
-            ->where(function ($q) use ($listing) {
-                $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-            })
-            ->whereDate('date', $date)
-            ->active()
-            ->first();
+        $specialDay = SpecialDay::forBookingDate($listing, $date);
 
         $isHoliday = $specialDay?->type === 'holiday';
 
@@ -1508,18 +1492,7 @@ class ListingService
 
         $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
 
-        if (! $prevVenueSchedules || $prevVenueSchedules->isEmpty() || (! $customSlots && $prevListingSchedules->isEmpty())) {
-            return 0;
-        }
-
-        $prevSpecialDay = SpecialDay::with('timeBlocks')
-            ->where('venue_id', $listing->venue_id)
-            ->where(function ($q) use ($listing) {
-                $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-            })
-            ->whereDate('date', $prevDate)
-            ->active()
-            ->first();
+        $prevSpecialDay = SpecialDay::forBookingDate($listing, $prevDate);
 
         if ($prevSpecialDay && $prevSpecialDay->type === 'holiday') {
             return 0;
@@ -1533,6 +1506,9 @@ class ListingService
                 })
                 ->values();
         } else {
+            if (! $prevVenueSchedules || $prevVenueSchedules->isEmpty() || (! $customSlots && $prevListingSchedules->isEmpty())) {
+                return 0;
+            }
             $prevBlocks = $this->findOverlappingScheduleBlocks($customSlots ? $prevVenueSchedules : $prevListingSchedules, $prevVenueSchedules);
         }
 
@@ -2043,17 +2019,11 @@ class ListingService
                 return $count;
             };
 
-            $specialDays = SpecialDay::with('timeBlocks')
-                ->where('venue_id', $listing->venue_id)
-                ->where(function ($q) use ($listing) {
-                    $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-                })
+            $specialDays = SpecialDay::with('timeBlocks')->applicableTo($listing)
                 ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
-                ->active()
                 ->get()
-                ->keyBy(function ($day) {
-                    return Carbon::parse($day->date)->format('Y-m-d');
-                });
+                ->groupBy(fn ($day) => $day->date->toDateString())
+                ->map(fn ($days) => $days->first());
 
             $datesInfo   = [];
             $currentDate = $startDate->copy();
@@ -2106,10 +2076,10 @@ class ListingService
                     ->whereNotNull('end_time')
                     ->values();
 
-                $isOpenOnDay = ! $venueSchedules->isEmpty() && ! $listingSchedules->isEmpty();
-
                 $specialDay = $specialDays->get($dateStr);
                 $isHoliday  = $specialDay && $specialDay->type === 'holiday';
+                $isOpenOnDay = ($specialDay && $specialDay->timeBlocks->isNotEmpty())
+                    || ($venueSchedules->isNotEmpty() && $listingSchedules->isNotEmpty());
 
                 $isTimeSlotAvailable = false;
                 if ($isOpenOnDay && ! $isHoliday) {

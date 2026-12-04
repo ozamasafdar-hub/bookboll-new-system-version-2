@@ -33,6 +33,7 @@ beforeEach(function () {
         courtPool(4, ['court' => ['max' => 4]]);
 
     $this->listing = $listings['court'];
+    $this->listing->update(['payment_options' => ['online_payment_enabled' => true, 'cash_on_arrival' => true]]);
     $this->venue   = $venue;
     $this->date    = $date;
 
@@ -237,3 +238,42 @@ it('moves an existing booking to another date in place', function () {
     expect(Booking::count())->toBe($countBefore);
     expect(substr((string) $booking->refresh()->date, 0, 10))->toBe($nextWeek);
 });
+
+it('honours a listing exception through slot selection, checkout pricing and booking confirmation', function (bool $venueFirst) {
+    $this->listing->schedules()->delete();
+    $this->venue->schedules()->delete();
+    $day = ['date' => $this->date, 'venue_id' => $this->venue->id, 'status' => 'active'];
+    $close = fn () => \App\Models\SpecialDay::create($day + ['type' => 'holiday']);
+    if ($venueFirst) {
+        $close();
+    }
+    $exception = \App\Models\SpecialDay::create($day + [
+        'listing_id' => $this->listing->id, 'type' => 'special', 'price' => 137.50,
+    ]);
+    $exception->timeBlocks()->create(['start_time' => '15:00', 'end_time' => '17:00']);
+    if (! $venueFirst) {
+        $close();
+    }
+
+    $this->actingAs($this->customer);
+    $slots = $this->getJson('/api/fetch-time-slots?'.http_build_query([
+        'listing_id' => $this->listing->id, 'date' => $this->date,
+    ]))->assertSuccessful()->json('data.timeSlots');
+    expect(array_column($slots, 'start_time'))->toBe(['15:00', '16:00']);
+    foreach ($slots as $slot) {
+        expect((float) $slot['price'])->toBe(137.50);
+    }
+
+    $payload = [
+        'venue_id' => $this->venue->id, 'listing_id' => $this->listing->id,
+        'payment_method' => 'cash_on_arrival',
+        'slots' => [['date' => $this->date, 'start_time' => '14:00', 'end_time' => '15:00', 'quantity' => 1]],
+    ];
+    $this->postJson('/api/customer/bookings/confirm', $payload)->assertUnprocessable()
+        ->assertJsonPath('message', 'Outside special day blocks');
+    $payload['slots'][0]['start_time'] = '15:00';
+    $payload['slots'][0]['end_time'] = '16:00';
+    $this->postJson('/api/customer/bookings/confirm', $payload)->assertSuccessful();
+    $booked = Booking::where('user_id', $this->customer->id)->sole();
+    expect((float) $booked->subtotal)->toBe(137.50);
+})->with([true, false]);

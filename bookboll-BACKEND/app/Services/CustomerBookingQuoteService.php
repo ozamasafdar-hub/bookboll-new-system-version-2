@@ -167,14 +167,7 @@ class CustomerBookingQuoteService
             $date = $block['date'];
 
             if (! isset($specialDays[$date])) {
-                $specialDays[$date] = SpecialDay::with('timeBlocks')
-                    ->where('venue_id', $listing->venue_id)
-                    ->where(function ($q) use ($listing) {
-                        $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-                    })
-                    ->whereDate('date', $date)
-                    ->active()
-                    ->first();
+                $specialDays[$date] = SpecialDay::forBookingDate($listing, $date);
             }
 
             $quoted = $this->quoteBlock(
@@ -290,14 +283,7 @@ class CustomerBookingQuoteService
             usort($daySlots, fn ($a, $b) => strcmp($a['start_time'], $b['start_time']));
 
             if (! isset($specialDays[$date])) {
-                $specialDays[$date] = SpecialDay::with('timeBlocks')
-                    ->where('venue_id', $listing->venue_id)
-                    ->where(function ($q) use ($listing) {
-                        $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-                    })
-                    ->whereDate('date', $date)
-                    ->active()
-                    ->first();
+                $specialDays[$date] = SpecialDay::forBookingDate($listing, $date);
             }
 
             $weekday = strtolower(Carbon::parse($date)->format('l'));

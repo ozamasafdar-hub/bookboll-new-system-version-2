@@ -1144,11 +1144,7 @@ class BookingService
             $errors['start_time'] = $minAdvanceError;
         }
 
-        $specialDay = $this->specialDayModel::where('date', $bookingDate)
-            ->where('venue_id', $data['venue_id'])
-            ->whereNull('listing_id')
-            ->with('timeBlocks')
-            ->first();
+        $specialDay = SpecialDay::forBookingDate($listing, $bookingDate);
 
         if ($specialDay && $specialDay->type == 'holiday') {
             $errors['date'] = 'Holiday - closed';
@@ -1863,12 +1859,7 @@ class BookingService
 
             $weekday = strtolower(Carbon::parse($request->date)->format('l'));
 
-            $specialDay = $this->specialDayModel::with('timeBlocks')
-                ->where('venue_id', $listing->venue_id)
-                ->where(function ($q) use ($listing) {
-                    $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-                })
-                ->whereDate('date', $request->date)->active()->first();
+            $specialDay = SpecialDay::forBookingDate($listing, $request->date);
 
             $basePrice = determineSlotPrice(
                 $listing,
@@ -2883,12 +2874,7 @@ class BookingService
 
                 $weekday = strtolower(Carbon::parse($date)->format('l'));
 
-                $specialDay = $this->specialDayModel::with('timeBlocks')
-                    ->where('venue_id', $venueId)
-                    ->where(function ($q) use ($listing) {
-                        $q->whereNull('listing_id')->orWhere('listing_id', $listing->id);
-                    })
-                    ->whereDate('date', $date)->active()->first();
+                $specialDay = SpecialDay::forBookingDate($listing, $date);
 
                 $basePrice = round(determineSlotPrice($listing, $weekday, $startTime, $endTime, $specialDay), 2);
 
