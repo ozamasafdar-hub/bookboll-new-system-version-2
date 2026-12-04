@@ -50,6 +50,7 @@ beforeEach(function () {
         courtPool(4, ['court' => ['max' => 1]]);
 
     $this->listing = $listings['court'];
+    $this->listing->update(['payment_options' => ['online_payment_enabled' => true, 'cash_on_arrival' => true]]);
     $this->venue   = $venue;
     $this->date    = $date;
 
