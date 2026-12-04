@@ -134,6 +134,41 @@ it('opens the exact offline receipt and downloads a scoped PDF after a retried p
     $this->actingAs($stranger)->getJson($path.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
     $this->getJson('/api/admin/offline-membership-receipts')->assertOk()->assertJsonCount(0,'data.data');
 });
+it('reports offline collections once and links assessed system fees back to their receipt',function(){
+    $m=manualMember($this);
+    $path='/api/admin/provider-members/'.$m->id.'/payments';
+    $this->program->update(['offline_commission_rate'=>4]);
+    $body=['request_id'=>(string)Str::uuid(),'amount'=>100,'paid_on'=>now()->toDateString(),'method'=>'bank_transfer'];
+    $this->postJson($path,$body)->assertOk();
+    $this->postJson($path,$body)->assertOk();
+    $receipt=ProviderMemberPayment::sole();
+    $report='/api/admin/payments/dashboard?report_version=2&group_by=stripe&search=MR-'.str_pad($receipt->id,6,'0',STR_PAD_LEFT);
+    $provider=$this->getJson($report.'&presentation=payments&method=wire_transfer')->assertOk()->json('data');
+    expect($provider['payments']['total'])->toBe(1)->and($provider['payments']['data'][0]['amount'])->toEqual(100)
+        ->and($provider['payments']['data'][0]['net_amount'])->toEqual(96)->and($provider['summary'][0]['total_sales'])->toEqual(100);
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $this->actingAs($admin)->getJson($report.'&presentation=receipts&amount_min=100')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',100)
+        ->assertJsonPath('data.payments.data.0.member_receipt_id',$receipt->id)->assertJsonPath('data.summary.0.platform_fees',4)
+        ->assertJsonPath('data.summary.0.bookboll_received',0);
+    $fees=$report.'&presentation=fees&allocation_type=offline_membership_fee';
+    $this->getJson($fees)->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',4)
+        ->assertJsonPath('data.payments.data.0.fee_posting','awaiting_conversion');
+    $ledger=app(\App\Services\BusinessWalletLedger::class);
+    $debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->sole();
+    $wallet=$ledger->wallet($this->business->id,'AUD');
+    $entry=$ledger->entry($wallet,'debt:'.$debt->id,'offline_fee',-164,now(),['metadata'=>['member_payment_id'=>$receipt->id]]);
+    $debt->update(['wallet_entry_id'=>$entry->id,'converted_at'=>now()]);
+    $this->getJson($fees)->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.fee_posting','posted')
+        ->assertJsonPath('data.payments.data.0.currency','QAR')->assertJsonPath('data.payments.data.0.amount',4)
+        ->assertJsonPath('data.summary.0.bookboll_received',4);
+    $this->assertDatabaseCount('payments',0);
+    $this->actingAs($this->owner)->postJson($path.'/'.$receipt->id.'/void',['reason'=>'Correcting the collection'])->assertOk();
+    $this->actingAs($admin)->getJson($fees)->assertOk()->assertJsonPath('data.payments.data.0.status','voided')
+        ->assertJsonPath('data.summary.0.platform_fees',0);
+    $stranger=User::factory()->create(['status'=>'active']);$stranger->assignRole('provider_admin');
+    $this->actingAs($stranger)->getJson($report.'&presentation=payments')->assertOk()->assertJsonPath('data.payments.total',0);
+});
 it('rejects date inversions currency changes after receipts and programme moves',function(){
     $m=manualMember($this);$url='/api/admin/provider-members/'.$m->id;
     $this->putJson($url,array_merge($this->data,['ends_on'=>now()->subMonth()->toDateString()]))->assertUnprocessable();

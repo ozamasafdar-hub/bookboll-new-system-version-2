@@ -163,11 +163,12 @@ final class TransactionRecords
         $online = $entries->whereNotNull('payment_id')->keyBy('payment_id');
         $offline = $entries->whereNull('payment_id')->keyBy(fn ($entry) => $entry->metadata['member_payment_id'] ?? '');
 
-        return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member) {
+        $recorders = User::whereIn('id', $receipts->pluck('recorded_by')->filter()->unique())->pluck('name','id');
+        return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member, $recorders) {
             $payment = $orders->get($receipt->request_id)?->payment_id;
             $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
 
-            return $receipt->toArray() + ['payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
+            return $receipt->toArray() + ['recorded_by_name'=>$recorders->get($receipt->recorded_by), 'payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
                 'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id, 'currency' => $entry->wallet->currency] : null];
         });
     }

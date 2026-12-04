@@ -12,7 +12,14 @@ const emit = defineEmits(['change', 'remove', 'quick', 'reset'])
 const expanded = ref(false)
 const chips = computed(() => appliedCriteria(props.filters, props.choices))
 const advancedCount = computed(() => new Set(chips.value.filter(c => advancedFields.includes(c.key)).map(c => c.key)).size)
-const quick = computed(() => quickView(props.filters))
+const offlineFees = ['offline_fee','offline_membership_fee']
+const showingOfflineFees = computed(() => props.filters.allocation_type?.length === offlineFees.length &&
+  offlineFees.every(type => props.filters.allocation_type.includes(type)))
+const quick = computed(() => showingOfflineFees.value && !props.filters.status.length ? '' : quickView(props.filters))
+function selectQuick(key) {
+  if (props.feeRegister && key === 'all') emit('change','allocation_type',[])
+  emit('quick',key)
+}
 const quickOptions = computed(() => [['all','All records'],['pending','Pending'],['refunded','Refunded'],['review','Needs review']].filter(([key]) => !props.feeRegister || key !== 'review'))
 const paymentFields = computed(() => [
   ['status','Status','All statuses'], ['method','Payment method','All methods'],
@@ -63,6 +70,7 @@ const salesFields = computed(() => [
           </div>
         </div>
       </section>
+      <section v-if="feeRegister"><div class="pay-filter"><span>Fee type</span><MultiSelect :model-value="filters.allocation_type" :options="choices.allocation_type.filter(o=>['offline_fee','offline_membership_fee','owned_platform_fee','online_booking_fee','deposit_fee','event_fee','provider_membership_fee','retained_refund_fee'].includes(o.value))" placeholder="All fee types" @update:model-value="emit('change','allocation_type',$event)"/></div></section>
       <section v-if="platform && ready && !feeRegister">
         <h3>Accounting</h3><div class="payment-filter-grid">
           <label class="pay-filter">Record scope<select :value="filters.scope" @change="emit('change','scope',$event.target.value)">
@@ -75,7 +83,9 @@ const salesFields = computed(() => [
     <div class="payment-filter-footer">
       <div v-if="ready" class="pay-scopes" role="group" aria-label="Quick payment filters">
         <button v-for="[key,label] in quickOptions" :key="key" type="button" :class="{active:quick===key}"
-          :aria-pressed="quick===key" @click="emit('quick',key)">{{label}}</button>
+          :aria-pressed="quick===key" @click="selectQuick(key)">{{label}}</button>
+        <button v-if="feeRegister" type="button" :class="{active:showingOfflineFees}" :aria-pressed="showingOfflineFees"
+          @click="emit('change','allocation_type',showingOfflineFees?[]:[...offlineFees])">Offline system fees</button>
       </div>
       <button v-if="canReset" type="button" class="pay-link" @click="emit('reset')">Clear all filters</button>
     </div>

@@ -65,7 +65,9 @@ final class PaymentReportTotals
         }
         if ($status !== 'paid') return;
         if ($walletCharge) { $s['provider_received'] -= $amount; $s['provider_received_other'] -= $amount; }
-        if ($row['recipient_kind'] === 'bookboll') $s['bookboll_received'] += $amount;
+        // An assessed system fee is earned immediately. Its wallet deduction can post later.
+        if ($row['recipient_kind'] === 'bookboll' && ($row['fee_posting'] ?? null) !== 'awaiting_conversion')
+            $s['bookboll_received'] += $amount;
         if ($row['recipient_kind'] === 'provider') {
             $s['provider_received'] += $amount;
             $methodBucket = match (PaymentReportFilter::method($row['method'] ?? '')) {

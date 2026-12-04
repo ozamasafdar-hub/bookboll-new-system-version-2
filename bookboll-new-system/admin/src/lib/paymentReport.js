@@ -10,18 +10,19 @@ export const salesOrigins = [
 ].map(([value,label])=>({value,label}))
 export const allocationTypes = [
  ['deposit_fee','Bookboll · online booking deposit'], ['online_booking_fee','Bookboll · venue booking commission'], ['provider_membership_fee','Bookboll · membership commission'],
- ['owned_platform_fee','Bookboll · own venue platform fee'], ['event_fee','Bookboll · event fee'], ['offline_fee','Bookboll · offline booking fee'],
+ ['owned_platform_fee','Bookboll · own venue platform fee'], ['event_fee','Bookboll · event fee'], ['offline_fee','Offline booking system fee'], ['offline_membership_fee','Offline membership system fee'], ['offline_membership_collection','Offline membership collection'],
  ['retained_refund_fee','Bookboll · historical cancellation fee'], ['booking_online_share','Provider · online venue booking'], ['membership_online_share','Provider · online membership'],
  ['event_online_share','Provider · online event'], ...paymentCategories.filter(p=>['owned_online','owned_onsite','owned_unallocated','provider_arrival','provider_manual','unclassified','cancelled_uncollected'].includes(p.value)).map(p=>[p.value,p.label]),
 ].map(([value,label])=>({value,label}))
 export function shortPaymentRef(row) {
+  if (row.member_receipt_id) return "MR-"+String(row.member_receipt_id).padStart(6,"0")
   if (/^PAY-\d+$/.test(row.display_reference || '')) return row.display_reference
   const id=row.anchor?.source_payment_id ?? row.anchor?.id ?? row.source_payment_id ?? row.sort_id ?? row.id
   return /^\d+$/.test(String(id)) ? 'PAY-'+String(id).padStart(6,'0') : 'Reference unavailable'
 }
-export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer'], ['wallet', 'Online wallet']].map(([value, label]) => ({ value, label }))
+export const methodOptions = [['online', 'Online payment'], ['cash', 'Cash'], ['card', 'Card at venue'], ['cheque', 'Cheque'], ['wire_transfer', 'Bank transfer'], ['wallet', 'Online wallet'], ['other','Other offline method']].map(([value, label]) => ({ value, label }))
 // Wallet clearing/payout states are separate from the payment ledger.
-export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['disputed', 'Disputed / refund pending'], ['cancelled', 'Cancelled']].map(([value, label]) => ({ value, label }))
+export const statusOptions = [['paid', 'Paid'], ['pending', 'Pending'], ['refunded', 'Refunded'], ['disputed', 'Disputed / refund pending'], ['cancelled', 'Cancelled'], ['voided','Voided']].map(([value, label]) => ({ value, label }))
 export const paymentSources = [
   { value: 'venue', label: 'Venue bookings', singular: 'Venue booking' },
   { value: 'subscription', label: 'Memberships', singular: 'Membership' },
@@ -34,6 +35,8 @@ export function paymentPurpose(row) {
 }
 export function paymentTitle(row) {
   const purpose = paymentPurpose(row)
+  if (row.allocation_type==='offline_fee' || row.allocation_type==='offline_membership_fee') return purpose + ' · System fee'
+  if (row.member_receipt_id) return 'Membership · Offline payment'
   if (row.provider_payment) return purpose + ' · ' + row.title
   if (['online_group', 'remaining_group', 'receipt_group'].includes(row.row_kind)) {
     const children = row.bookings?.flatMap(booking => booking.allocations) || []

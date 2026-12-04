@@ -20,8 +20,8 @@ const matchesVenue = (item, venueIds) => !venueIds.length || venueIds.includes(S
 const includesPurpose = (filters, purpose) => !filters.source.length || filters.source.includes(purpose)
 
 const bookbollTypes = new Set(['deposit_fee', 'online_booking_fee', 'provider_membership_fee', 'owned_platform_fee',
-  'event_fee', 'offline_fee', 'retained_refund_fee', 'owned_online', 'owned_onsite', 'owned_unallocated'])
-const providerTypes = new Set(['booking_online_share', 'membership_online_share', 'event_online_share', 'provider_arrival', 'provider_manual'])
+  'event_fee', 'offline_fee', 'offline_membership_fee', 'retained_refund_fee', 'owned_online', 'owned_onsite', 'owned_unallocated'])
+const providerTypes = new Set(['booking_online_share', 'membership_online_share', 'offline_membership_collection', 'event_online_share', 'provider_arrival', 'provider_manual'])
 
 export function filterChoices(filters, data, platform) {
   const businesses = platform ? filters.business_id : []

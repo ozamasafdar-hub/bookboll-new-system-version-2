@@ -113,6 +113,7 @@ final class PaymentReportService
             });
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
+        array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor));
         $availableCollections = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
@@ -180,11 +181,12 @@ final class PaymentReportService
                     continue;
                 }
                 if (!isset($receiptMatches[$groups->key($row) ?? 'row:'.$row['id']])) continue;
-                $row['bulk_match'] = \App\Support\PaymentReportFilter::matches($row, $allocationFilters);
+                $row['bulk_match'] = empty($row['member_receipt_id']) && \App\Support\PaymentReportFilter::matches($row, $allocationFilters);
                 if ($selectionOnly && !$row['bulk_match']) continue;
             } elseif (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
             if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
+                if (!empty($row['member_receipt_id'])) continue;
                 $selection[] = ['id'=>(string)$row['id'], 'booking_id'=>$row['booking_id'], 'subscription_id'=>$row['subscription_id'] ?? null];
                 continue;
             }
@@ -347,6 +349,8 @@ final class PaymentReportService
         ]);
         return array_merge($row, [
             'wallet_charge' => !empty($context['wallet_charge']),
+            'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
+                ? (!empty($context['conversion_pending']) ? 'awaiting_conversion' : 'posted') : null,
             'booking_id' => $payment->booking_id ? (string) $payment->booking_id : (isset($context['wallet_booking_id']) ? (string)$context['wallet_booking_id'] : null),
             'subscription_id' => $payment->subscription_id ? (string) $payment->subscription_id : null,
             'checkout_reference' => $b?->checkout_reference,

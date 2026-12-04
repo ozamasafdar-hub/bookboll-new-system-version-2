@@ -55,6 +55,13 @@ final class PaymentReportGroups
                 $id = (string)$row['id'];
                 if (isset($this->keys[$id]) || empty($row['currency']) || !empty($row['wallet_charge'])
                     || $row['category'] === 'unclassified' || count($row['source_receipt_ids'] ?? []) > 1) continue;
+                if (!empty($row['member_receipt_id'])) {
+                    $key = $row['source_payment_id'];
+                    $this->keys[$id] = $key;
+                    $this->counts[$key] = ($this->counts[$key] ?? 0) + 1;
+                    $this->kinds[$key] = 'receipt';
+                    continue;
+                }
                 $source = PaymentReference::sourceId($row);
                 if (!$source) continue;
                 // Older subscriptions may store the two shares directly against a single card charge.
@@ -124,7 +131,7 @@ final class PaymentReportGroups
                 'booking_count'=>count($bookings),'allocation_count'=>count($children),'partial'=>$partial,'scoped'=>!$platform,
                 'bookings'=>array_values($bookings),'anchor'=>$first,
                 'source_payment_id'=>$this->displayIds[$key] ?? $first['source_payment_id'] ?? $first['id'],
-                'member_id'=>$unique('member_id',null),'program_id'=>$unique('program_id',null),
+                'member_receipt_id'=>$unique('member_receipt_id',null), 'member_id'=>$unique('member_id',null),'program_id'=>$unique('program_id',null),
                 'membership_name'=>$unique('membership_name',null),'subscription_id'=>$unique('subscription_id',null),
                 ...(!$bookings ? ['allocations'=>$children] : []),
                 'can_request_refund'=>$kind === 'online' && !$partial && $platform && collect($children)->every(fn ($r)=>!empty($r['can_request_refund'])),

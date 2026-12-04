@@ -76,7 +76,11 @@ const router = createRouter({
     admin('/memberships', ClassesSubscriptions),
     admin('/membership-calendar', MembershipCalendar),
     admin('/customers', Customers),
-    admin('/payments', Payments),
+    { ...admin('/payments', Payments), beforeEnter: to => {
+      if (to.query.view !== 'offline-memberships') return
+      const {view, ...query} = to.query
+      return {path:'/payments', query:{source:'subscription',collection:'direct',...query}, replace:true}
+    } },
     admin('/bookboll-fees', BookbollFees),
     admin('/promocodes', Promocodes),
     admin('/special-days', SpecialDays),
