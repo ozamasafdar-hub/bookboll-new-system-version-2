@@ -175,7 +175,7 @@ class BusinessWalletController extends Controller
         $listings = AccessScope::pinnedListingIds($r->user());
         $platform = AccessScope::isPlatform($r->user());
         $entries->getCollection()->each(function ($e) use ($w, $venues, $listings, $platform) {
-            $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $w->currency));
+            $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $e->payment?->currency ?? $w->currency));
             $b = $e->booking;
             $e->setAttribute('can_view_booking', $b && ($venues === null || in_array((int) $b->venue_id, $venues, true))
                 && (! $listings || in_array((int) $b->listing_id, $listings, true))

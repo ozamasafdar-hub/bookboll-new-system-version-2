@@ -181,7 +181,7 @@ it('offers only an explicitly labelled simulated PDF receipt after sent', functi
 });
 
 it('uses actual AUD settlement amounts for full payments, deposits and Bookboll venues', function () {
-    $full=treasuryPayment();
+    $full=treasuryPayment(['amount_minor'=>623], ['net_fee_minor'=>1000]);
     $deposit=treasuryPayment(['settlement_payment_minor'=>413,'settlement_bookboll_fee_minor'=>413,'settlement_fee_minor'=>82,'payer'=>'bookboll'],['channel'=>'site'],['type'=>'deposit','amount'=>10]);
     $owned=treasuryPayment(['payer'=>'bookboll'],['operator'=>'bookboll']);
     $earnings=app(BookbollEarnings::class);
@@ -189,7 +189,10 @@ it('uses actual AUD settlement amounts for full payments, deposits and Bookboll 
         ->and($earnings->row($deposit)['amount_minor'])->toBe(331)->and($earnings->row($deposit)['provider_share_minor'])->toBe(0)
         ->and($earnings->row($owned)['amount_minor'])->toBe(3868);
     $this->getJson('/api/admin/bookboll-balance/earnings?channel=site')->assertOk()->assertJsonCount(1,'data.entries.data')->assertJsonPath('data.entries.data.0.payment_id',$deposit->id);
-    $this->getJson('/api/admin/bookboll-balance/earnings/'.$full->id)->assertOk()->assertJsonPath('data.entry.stripe_transaction','txn_qa');
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$full->id)->assertOk()->assertJsonPath('data.entry.stripe_transaction','txn_qa')
+        ->assertJsonPath('data.entry.currency','AUD')->assertJsonPath('data.entry.original_currency','QAR')
+        ->assertJsonPath('data.entry.original_minor',10000)->assertJsonPath('data.entry.original_earnings_minor',1000)
+        ->assertJsonPath('data.entry.original_processing_minor',623)->assertJsonPath('data.entry.original_provider_share_minor',8377);
     $this->getJson('/api/admin/bookboll-balance/earnings/'.$full->id.'/link')->assertOk()->assertJsonPath('data.available',true);
     $legacy=treasuryPayment([],['processing_fee_policy'=>null]);
     $this->getJson('/api/admin/bookboll-balance/earnings/'.$legacy->id.'/link')->assertOk()->assertJsonPath('data.available',false);

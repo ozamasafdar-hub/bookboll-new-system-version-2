@@ -47,6 +47,14 @@ class BookbollEarnings
             $adjustment=-(int)round(($owned?$gross:$commission)*$p->processor_adjustment['loss_minor']/max(1,Money::toMinor($p->amount,$p->currency)));
             $earnings=($owned?$gross:$commission)-$expense+$adjustment;
         }
+        // Display the original agreement when available. Payouts use AUD ledger amounts.
+        $originalCommission = $p->financial_context['net_fee_minor'] ?? null;
+        if ($p->source_type !== 'membership' && isset($originalCommission)) {
+            $originalCommission = SettlementWalletLedger::bookingFee($p);
+        }
+        $originalGross = Money::toMinor($p->amount, $p->currency);
+        $originalProcessing = $confirmed ? ($cost['amount_minor'] ?? null) : null;
+
         return [
             'id'=>$p->id, 'payment_id'=>$p->id, 'payment_ref'=>$p->payment_id, 'booking_id'=>$p->booking_id,
             'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->financial_context['membership_title'] ?? $p->booking?->listing?->name,
@@ -56,7 +64,11 @@ class BookbollEarnings
             'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,
             'provider_share_minor'=>$confirmed && !$owned ? $gross - $commission - ($expense === 0 ? $processing : 0) : 0,
-            'original_currency'=>$p->currency, 'original_minor'=>Money::toMinor($p->amount, $p->currency),
+            'original_currency'=>$p->currency, 'original_minor'=>$originalGross,
+            'original_commission_minor'=>$originalCommission, 'original_processing_minor'=>$originalProcessing,
+            'original_provider_share_minor'=>$confirmed && !$owned && $originalCommission !== null && $originalProcessing !== null
+                ? $originalGross - $originalCommission - ($expense === 0 ? $originalProcessing : 0) : null,
+            'original_earnings_minor'=>$confirmed && !$adjustment && $expense === 0 ? ($owned ? $originalGross : $originalCommission) : null,
             'original_factor'=>Money::factor($p->currency), 'exchange_rate'=>$cost['exchange_rate'] ?? null,
             'stripe_transaction'=>$cost['balance_transaction_id'] ?? null, 'charge_id'=>$p->charge_id,
             'state'=>$state, 'fee_payer'=>$cost['payer'] ?? null, 'type'=>$p->type,

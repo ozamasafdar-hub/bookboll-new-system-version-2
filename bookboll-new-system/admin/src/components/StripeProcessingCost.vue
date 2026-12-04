@@ -1,4 +1,6 @@
 <script setup>
+import EstimatedAmount from './EstimatedAmount.vue'
+import { paymentQuote } from '../lib/settlementEstimates.js'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {Download,ExternalLink,FileText,RefreshCw,ShieldCheck} from 'lucide-vue-next'
 import {apiFetch,getAdminToken} from '../lib/api.js'
@@ -13,6 +15,7 @@ watch(()=>[props.paymentId,props.scope],async ([id,scope])=>{
   catch(e){if(v===version)error.value=e.message}
 },{immediate:true})
 const money=(v,c,f=100)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:c==='AUD'?'code':'symbol'}).format(v/f)
+const quote = computed(() => paymentQuote(data.value?.cost, data.value?.currency, data.value?.minor_factor))
 const settled=v=>money(v,data.value.cost.settlement_currency,data.value.settlement_minor_factor)
 const canCheck=computed(()=>{
   const r=data.value?.report
@@ -47,18 +50,18 @@ async function download(format){
       <p v-if="data.cost.status!=='confirmed'">Waiting for Stripe to confirm the actual processing cost.</p>
       <template v-else>
         <div class="cost-allocation">
-          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Stripe fee for this online payment':'Your business’s share of the Stripe fee'):'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}</strong></div>
+          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Stripe fee for this online payment':'Your business’s share of the Stripe fee'):'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}<EstimatedAmount :minor="data.cost.settlement_fee_minor" :quote="quote" :allocated-minor="data.cost.amount_minor"/></strong></div>
           <small v-if="data.scope==='checkout'">{{data.booking_count}} {{data.booking_count===1?'booking':'bookings'}} · One online payment</small><small v-if="data.booking_ref">{{data.booking_ref}}</small>
           <p>{{data.cost.payer==='provider'?'Deducted once from provider earnings. Any processing cost Stripe does not return remains after a refund.':data.cost.payer==='mixed'?'This payment includes processing costs paid by different recipients. Each booking’s wallet records its share.':'Covered by Bookboll. This cost is not deducted from the provider wallet.'}}</p>
-          <small v-if="data.currency!==data.cost.settlement_currency">{{money(data.cost.amount_minor,data.currency,data.minor_factor)}} equivalent in booking currency. Your wallet uses {{data.cost.settlement_currency}}.</small>
+          <small v-if="data.currency!==data.cost.settlement_currency && data.cost.settlement_currency!=='AUD'">{{money(data.cost.amount_minor,data.currency,data.minor_factor)}} equivalent in booking currency.</small>
         </div>
         <details v-if="data.complete_charge_access" class="cost-breakdown" :open="data.scope==='checkout'">
-          <summary>{{data.scope==='checkout'?'What makes up this fee':'Whole online payment fee'}} · {{settled(data.cost.stripe_fee_minor)}}</summary>
+          <summary>{{data.scope==='checkout'?'What makes up this fee':'Whole online payment fee'}} · {{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></summary>
           <p>{{data.scope==='checkout'?'The amounts below are included in the Stripe fee above. They are not extra charges.':'This is the total fee across all bookings in the original payment. Your booking’s allocated fee above is included in it.'}}</p>
           <dl>
-            <template v-if="data.breakdown_verified"><div v-for="(fee,i) in data.cost.fee_details" :key="i"><dt>{{fee.description||'Stripe fee'}}</dt><dd>{{settled(fee.amount)}}</dd></div></template>
+            <template v-if="data.breakdown_verified"><div v-for="(fee,i) in data.cost.fee_details" :key="i"><dt>{{fee.description||'Stripe fee'}}</dt><dd>{{settled(fee.amount)}}<EstimatedAmount :minor="fee.amount" :quote="quote"/></dd></div></template>
             <p v-else>Stripe has not supplied a complete itemized breakdown yet.</p>
-            <div class="cost-total"><dt>Total Stripe fees</dt><dd>{{settled(data.cost.stripe_fee_minor)}}</dd></div>
+            <div class="cost-total"><dt>Total Stripe fees</dt><dd>{{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></dd></div>
           </dl>
           <small>Any tax listed above is included in this total.</small>
         </details>
