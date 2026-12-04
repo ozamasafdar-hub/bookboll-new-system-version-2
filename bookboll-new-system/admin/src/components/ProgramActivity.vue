@@ -77,7 +77,7 @@ watch(pages,limit => { if (page.value>limit) page.value=limit })
         <div v-if="!activity.rows.length" class="pr-empty pr-panel"><h3>{{ isMember ? 'No enrolments in this view' : 'No published events in this view' }}</h3><p>{{ isMember ? 'Enrolments appear on their membership start date.' : 'Published events appear on their scheduled date.' }} Try a different period or clear the filters.</p></div>
         <template v-else>
           <div class="pr-charts">
-            <section class="pr-panel"><h3>{{ isMember ? 'Enrolments by month' : 'Published events by month' }}</h3><TrendChart :points="activity.trend" mode="bars" :color="isMember ? '#3564cc' : '#078275'" :height="175" /></section>
+            <section class="pr-panel"><h3>{{ isMember ? 'Enrolments by month' : 'Published events by month' }}</h3><TrendChart :points="activity.trend" whole-numbers mode="bars" :color="isMember ? '#3564cc' : '#078275'" :height="175" /></section>
             <section class="pr-panel"><h3>{{ isMember ? 'Current membership status' : 'Event status' }}</h3><HBarChart :rows="activity.states" :color="isMember ? '#3564cc' : '#078275'" /></section>
           </div>
           <section v-if="!isMember && activity.registrations.some(r => r.value)" class="pr-panel"><h3>Registration demand</h3><HBarChart :rows="activity.registrations" color="var(--primary)" /></section>

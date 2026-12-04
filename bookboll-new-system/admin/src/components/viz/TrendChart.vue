@@ -14,6 +14,7 @@ const props = defineProps({
   color:  { type: String, default: '#0d9488' },
   prefix: { type: String, default: '' },        // value prefix, e.g. 'AED '
   valueFormatter: { type: Function, default: null },
+  wholeNumbers: Boolean,
   height: { type: Number, default: 170 },
 })
 
@@ -28,8 +29,11 @@ function niceCeil(v) {
   for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p
   return 10 * p
 }
-const yMax = computed(() => niceCeil(maxV.value))
-const yTicks = computed(() => [0, 0.5, 1].map(f => yMax.value * f))
+const yMax = computed(() => props.wholeNumbers ? Math.ceil(niceCeil(maxV.value)) : niceCeil(maxV.value))
+const yTicks = computed(() => {
+  const ticks = [0, yMax.value / 2, yMax.value]
+  return props.wholeNumbers ? [...new Set(ticks.map(Math.round))] : ticks
+})
 const fmt = (v) => props.valueFormatter ? props.valueFormatter(v) : props.prefix + Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: v < 10 && v % 1 ? 1 : 0 })
 // Axis ticks stay compact and unprefixed (the tooltip carries the full value) —
 // a long "AED 2,000" clips against the left edge.
