@@ -705,6 +705,7 @@ it('sends a reviewed sandbox transfer to a saved third-party bank and reuses its
     expect(Http::recorded(fn ($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/accounts')))->toHaveCount(1);
     Http::assertSent(fn ($r)=>str_ends_with($r->url(),'/accounts') && $r['ownedByCustomer']===false && $r['details']['legalType']===$legalType);
     Http::assertSent(fn ($r)=>str_ends_with($r->url(),'/transfers') && $r['targetAccount']===4);
+    config(['bookboll_balance.sandbox_recipient_id'=>null]);
     $this->deleteJson("$url/payout-banks/$id")->assertOk();
     $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertNotFound();
     $this->getJson("$url/transfers/{$review['transfer']['id']}")->assertOk()->assertJsonPath('data.bank.holder','Alex Test');

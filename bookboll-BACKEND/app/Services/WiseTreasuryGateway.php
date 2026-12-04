@@ -123,6 +123,15 @@ class WiseTreasuryGateway
         return (int) $response['id'];
     }
 
+    private function sandboxCash(int $profile, int $balanceId): int
+    {
+        $balance = $this->request('GET',"profiles/$profile/balances/$balanceId");
+        abort_unless(($balance['id'] ?? null) === $balanceId && ($balance['currency'] ?? '') === 'AUD'
+            && data_get($balance,'amount.currency') === 'AUD' && is_numeric(data_get($balance,'amount.value')),
+            409, 'Wise did not return the configured AUD balance.');
+        return max(0, (int) round(data_get($balance,'amount.value') * 100));
+    }
+
     public function connection(?int $selectedRecipient = null, ?array $savedBank = null): array
     {
         $profile = (int)config('bookboll_balance.sandbox_profile_id');
@@ -131,11 +140,9 @@ class WiseTreasuryGateway
         abort_unless($this->configured() && $recipientId > 0, 409, 'Connect Wise sandbox and select an AUD test bank.');
         abort_if(!$savedBank && $this->providerRecipients($profile, [$recipientId]) !== [], 409,
             'This bank is used for provider payouts. Select a company test bank.');
-        $balance = $this->request('GET',"profiles/$profile/balances/$balanceId");
+        $available = $this->sandboxCash($profile, $balanceId);
         $recipient = $this->request('GET',"accounts/$recipientId");
-        abort_unless(($balance['id'] ?? null) === $balanceId && ($balance['currency'] ?? '') === 'AUD'
-            && data_get($balance,'amount.currency') === 'AUD' && is_numeric(data_get($balance,'amount.value'))
-            && ($recipient['id'] ?? null) === $recipientId && ($recipient['profileId'] ?? null) === $profile
+        abort_unless(($recipient['id'] ?? null) === $recipientId && ($recipient['profileId'] ?? null) === $profile
             && ($recipient['currency'] ?? '') === 'AUD' && ($recipient['active'] ?? false) && !($recipient['isInternal'] ?? true),409,'The sandbox requires an AUD balance and active external AUD bank recipient.');
         $number = (string)data_get($recipient,'details.accountNumber','');
         if ($savedBank !== null) {
@@ -146,7 +153,7 @@ class WiseTreasuryGateway
                 && trim((string) data_get($recipient, 'name.fullName')) === trim($savedBank['holder']),
                 409, 'The recipient returned by Wise differs from the saved bank details. Check the recipient before transferring.');
         }
-        return ['available_minor'=>max(0,(int)round(data_get($balance,'amount.value')*100)), 'bank'=>[
+        return ['available_minor'=>$available, 'bank'=>[
             'profile_id'=>$profile,'balance_id'=>$balanceId,'recipient_id'=>$recipientId,
             'holder'=>data_get($recipient,'name.fullName','Configured company recipient'),
             'bank_name'=>$savedBank['bank_name'] ?? data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>'AUD',
@@ -260,7 +267,7 @@ class WiseTreasuryGateway
         return ['status'=>$r['status'] ?? null,'has_active_issues'=>(bool)($r['hasActiveIssues'] ?? false),
             'source_currency'=>$r['sourceCurrency'] ?? null,'source_amount'=>$r['sourceValue'] ?? null,
             'target_currency'=>$r['targetCurrency'] ?? null,'target_amount'=>$r['targetValue'] ?? null,
-            'wise_cash_minor'=>$this->connection()['available_minor'],
+            'wise_cash_minor'=>$this->sandboxCash($t->bank_snapshot['profile_id'], $t->bank_snapshot['balance_id']),
             'payments'=>array_map(fn($p)=>['id'=>$p['id'] ?? null,'method'=>$p['method'] ?? null,
                 'amount'=>$p['amount'] ?? null,'currency'=>$p['currency'] ?? null],$payments)];
     }
