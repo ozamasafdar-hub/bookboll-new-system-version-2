@@ -49,10 +49,10 @@ export async function fetchSpecialDays({ locationId, locationIds, date, from, to
 }
 
 /** Create / upsert many special-day rows (venue×date or listing×date). */
-export async function createSpecialDays(rows) {
+export async function createSpecialDays(rows, { createOnly = false } = {}) {
   return apiFetch('/admin/special-days/dashboard', {
     method: 'POST',
-    body: { rows },
+    body: { rows, create_only: createOnly },
   })
 }
 
@@ -112,17 +112,17 @@ function usable(r) {
 function pickRow(scope) {
   const closed = scope.find(r => r.is_closed)
   if (closed) return { closed: true, name: closed.name || 'Closed' }
-  const custom = scope[0]
-  if (!custom) return null
-  const mult = Number(custom.price_multiplier)
-  return {
-    closed: false,
-    openMins: toMinutes(custom.open_time),
-    closeMins: endMinutes(custom.close_time),
-    name: custom.name || 'Special schedule',
-    customPrice: custom.custom_price != null ? Number(custom.custom_price) : null,
-    multiplier: Number.isFinite(mult) && mult > 0 ? mult : 1,
-  }
+  if (!scope.length) return null
+  // Several rows can be time windows of one schedule. An unrelated legacy
+  // schedule at the same scope must not extend the active schedule.
+  const parentId = row => String(row.id).split('-')[0]
+  const active = scope.filter(row => parentId(row) === parentId(scope[0]))
+  const windows = active.map(row => ({
+    openMins: toMinutes(row.open_time), closeMins: endMinutes(row.close_time),
+    customPrice: row.custom_price == null ? null : Number(row.custom_price),
+    multiplier: Number(row.price_multiplier) || 1,
+  })).sort((a, b) => a.openMins - b.openMins)
+  return { closed: false, name: scope[0].name || 'Special schedule', ...windows[0], windows }
 }
 
 /**
@@ -159,7 +159,7 @@ export function dayWindows({ date, listing, hoursRows, specialRows }) {
   if (sd?.closed) return { closed: true, special: true, name: sd.name, windows: [] }
   if (sd) return {
     closed: false, special: true, name: sd.name,
-    windows: [{ openMins: sd.openMins, closeMins: sd.closeMins }],
+    windows: sd.windows,
     pricing: { customPrice: sd.customPrice ?? null, multiplier: sd.multiplier ?? 1 },
   }
 
@@ -217,9 +217,12 @@ export function slotInWindows(slot, windows) {
  * `sched` is a dayWindows() result; on regular days (or overrides without
  * pricing) the input price passes through untouched.
  */
-export function applySpecialDayPrice(price, sched) {
+export function applySpecialDayPrice(price, sched, startTime) {
   const p = Number(price) || 0
-  const pr = sched?.pricing
+  const start = startTime ? toMinutes(startTime) : null
+  const pr = sched?.special && start != null
+    ? sched.windows.find(w => w.openMins <= start && start < w.closeMins)
+    : sched?.pricing
   if (!pr) return p
   if (pr.customPrice != null) return pr.customPrice
   const m = Number(pr.multiplier)

@@ -1,10 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
-import { fmt12, fmtRange12, toMinutes, endMinutes } from '../lib/slots.js'
+import { fmtRange12, toMinutes, endMinutes } from '../lib/slots.js'
 import {
   fetchSpecialDaysDashboard,
   createSpecialDays,
@@ -16,8 +16,8 @@ import {
 } from '../lib/specialDays.js'
 import {
   CalendarDays, X, Trash2, Pencil as Edit2,
-  ChevronLeft, ChevronRight, Ban, Clock,
-  MapPin, AlertTriangle, Info, Check, CalendarX, CalendarClock,
+  ChevronLeft, ChevronRight, Ban, Clock, Plus, Layers, ListFilter,
+  MapPin, AlertTriangle, Info, CalendarX, CalendarClock,
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
 import MultiSelect from '../components/MultiSelect.vue'
@@ -44,7 +44,7 @@ const selDates  = ref([])   // ['YYYY-MM-DD', ...]
 function defaultForm() {
   return {
     name: '', type: 'holiday', location_id: '', listing_id: '',
-    open_time: '09:00', close_time: '23:00',
+    windows: [{ open_time: '09:00', close_time: '23:00' }],
     // OPTIONAL pricing override (custom days only): 'none' = follow the
     // listing's base & dynamic pricing; 'flat' = one price per slot;
     // 'percent' = adjust the listing's resolved price by ±%.
@@ -52,11 +52,10 @@ function defaultForm() {
   }
 }
 // CREATE-mode scope: pick MANY venues, then (optionally) many listings within
-// them. Empty venues = all my venues; empty listings = whole venue(s).
+// them. With venues selected, an empty listing selection means venue-wide.
 const selLocIds     = ref([])
 const selListingIds = ref([])
-const targetLocIds = computed(() =>
-  selLocIds.value.length ? selLocIds.value : locations.value.map(l => l.id))
+const targetLocIds = computed(() => selLocIds.value)
 const venueOptions = computed(() => locations.value.map(l => ({ value: l.id, label: l.name })))
 const listingOptions = computed(() => {
   const set = new Set(targetLocIds.value)
@@ -82,7 +81,10 @@ function addQuickSelect() {
   const set = new Set(selDates.value)
   let added = 0
   const d = parseDateLocal(qsFrom.value); const end = parseDateLocal(qsTo.value)
-  for (let i = 0; i < 370 && d <= end; i++, d.setDate(d.getDate() + 1)) {
+  if (end.getFullYear() - d.getFullYear() > 1 || (end - d) / 86400000 > 366) {
+    pushToast('Choose a range of up to one year at a time.', 'error'); return
+  }
+  for (; d <= end; d.setDate(d.getDate() + 1)) {
     if (qsDows.value.length && !qsDows.value.includes(d.getDay())) continue
     const iso = fmtDate(d)
     if (!set.has(iso)) { set.add(iso); added++ }
@@ -96,11 +98,13 @@ const showClear = ref(false)
 const clearing  = ref(false)
 const cForm = ref({ location_id: '', listing_id: '', type: 'all', dates: 'upcoming', from: '', to: '' })
 function openClear(preset = {}) {
-  cForm.value = { location_id: '', listing_id: '', type: 'all', dates: selDates.value.length ? 'selected' : 'upcoming', from: '', to: '', ...preset }
+  cForm.value = { location_id: venueFilter.value, listing_id: listingFilter.value, type: kindFilter.value || 'all',
+    dates: period.value === 'day' ? 'selected' : period.value === 'month' ? 'range' : period.value,
+    from: fmtDate(new Date(calYear.value, calMonth.value, 1)), to: fmtDate(new Date(calYear.value, calMonth.value + 1, 0)), ...preset }
+  selDates.value = period.value === 'day' ? [focusDate.value] : []
   showClear.value = true
 }
 const cListings = computed(() => listings.value.filter(l => l.location_id === cForm.value.location_id))
-watch(() => cForm.value.location_id, () => { cForm.value.listing_id = '' })
 // Rows the current bulk-clear selection would delete (live preview count).
 const clearMatches = computed(() => {
   const f = cForm.value
@@ -121,11 +125,12 @@ const clearMatches = computed(() => {
   })
 })
 async function runClear() {
+  if (clearing.value) return
   const rows = clearMatches.value
   if (!rows.length) return
   if (!(await askConfirm({
     title: `Clear ${rows.length} special day${rows.length > 1 ? 's' : ''}?`,
-    message: 'The normal weekly schedule (and listing pricing) will apply again on those dates. This cannot be undone.',
+    message: 'These changes will be removed. Remaining venue and listing rules will apply on those dates.',
     confirmText: `Clear ${rows.length}`,
   }))) return
   clearing.value = true
@@ -143,7 +148,9 @@ async function runClear() {
 
 // ── existing-bookings conflict check (shown in the configure modal) ───────────
 const conflictCount = ref(0)
+let conflictRequest = 0
 async function checkConflicts() {
+  const request = ++conflictRequest
   conflictCount.value = 0
   if (!showModal.value || !selDates.value.length) return
   const locIds = modalMode.value === 'create' ? targetLocIds.value
@@ -152,24 +159,22 @@ async function checkConflicts() {
   const listingIds = modalMode.value === 'create'
     ? selListingIds.value
     : (form.value.listing_id ? [form.value.listing_id] : [])
-  conflictCount.value = await countSpecialDayConflicts({
-    dates: selDates.value,
-    locationIds: locIds,
-    listingIds,
-  })
+  const count = await countSpecialDayConflicts({ dates: selDates.value, locationIds: locIds, listingIds })
+  if (request === conflictRequest) conflictCount.value = count
 }
-watch([showModal, selLocIds, selListingIds, () => form.value.location_id, () => form.value.listing_id], checkConflicts, { deep: true })
+watch([showModal, selDates, selLocIds, selListingIds, () => form.value.location_id, () => form.value.listing_id], checkConflicts, { deep: true })
 
 // ── load ──────────────────────────────────────────────────────────────────────
+const loading = ref(true), loadError = ref('')
+let loadRequest = 0
 async function load() {
+  const request = ++loadRequest
+  loading.value = true
   const res = await fetchSpecialDaysDashboard()
-  if (!res.success) {
-    pushToast(res.message || 'Could not load special days.', 'error')
-    days.value = []
-    locations.value = []
-    listings.value = []
-    return
-  }
+  if (request !== loadRequest) return
+  loading.value = false
+  loadError.value = res.success ? '' : res.message || 'Could not load the schedule.'
+  if (!res.success) return
   const d = res.data || {}
   let locs = d.locations || []
   if (isProviderScoped.value) {
@@ -180,21 +185,28 @@ async function load() {
   locations.value = locs
   const ownedLocIds = new Set(locations.value.map(x => x.id))
   listings.value = (d.listings || []).filter(x => isPlatformAdmin.value || ownedLocIds.has(x.location_id))
-  days.value = (d.special_days || []).filter(x => isPlatformAdmin.value || ownedLocIds.has(x.location_id))
+  const schedules = new Map()
+  for (const row of d.special_days || []) {
+    if (!isPlatformAdmin.value && !ownedLocIds.has(row.location_id)) continue
+    const id = String(row.id).split('-')[0]
+    if (!schedules.has(id)) schedules.set(id, { ...row, id, windows: [] })
+    if (row.open_time && row.close_time) schedules.get(id).windows.push({
+      open_time: row.open_time.slice(0, 5), close_time: row.close_time.slice(0, 5),
+      price: row.window_price, currency: row.window_currency, effectivePrice: row.custom_price,
+    })
+  }
+  for (const day of schedules.values()) day.windows.sort((a,b) => a.open_time.localeCompare(b.open_time))
+  days.value = [...schedules.values()]
 }
 const route = useRoute()
-// Arriving from the listing form's "Add a Special Day": this page is date-first
-// (pick dates on the calendar, then Custom Schedule). Pre-filter to the location
-// and remember the target so the form is prefilled once dates are chosen.
-const pendingPrefill = ref(null)
 onMounted(async () => {
   await load()
-  if (route.query.new === '1') {
-    pendingPrefill.value = {
-      location_id: route.query.location_id ? String(route.query.location_id) : '',
-      listing_id:  route.query.listing_id  ? String(route.query.listing_id)  : '',
-    }
-    pushToast('Select the date(s) on the calendar, then choose “Custom Schedule”.', 'info', 6000)
+  if (route.query.new === '1' && !loadError.value) {
+    const venue = locations.value.find(v => v.id === String(route.query.location_id))
+    const listing = listings.value.find(l => l.id === String(route.query.listing_id))
+    venueFilter.value = venue?.id || listing?.location_id || ''
+    listingFilter.value = listing?.id || ''
+    openConfigure('custom')
   }
 })
 watch(currentOwnerUserId, load)
@@ -202,11 +214,6 @@ watch(currentOwnerUserId, load)
 // ── helpers ──────────────────────────────────────────────────────────────────
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
 const DOW_SHORT   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
-const TIMES = Array.from({ length: 96 }, (_, i) => {
-  const h = Math.floor(i / 4), m = (i % 4) * 15      // 15-minute increments
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-})
-
 function fmtDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
 }
@@ -215,9 +222,32 @@ function displayDate(str) { return parseDateLocal(str).toLocaleDateString('en-US
 function shortDate(str) { return parseDateLocal(str).toLocaleDateString('en-US', { month:'short', day:'numeric' }) }
 const today = fmtDate(new Date())
 
-function locationName(id) { return locations.value.find(l => l.id === id)?.name || 'All locations' }
+function locationName(id) { return locations.value.find(l => l.id === id)?.name || 'Venue unavailable' }
 function listingName(id)  { return id ? (listings.value.find(l => l.id === id)?.name || '—') : null }
-const typeColor = t => (t === 'custom' ? '#6366f1' : '#ef4444')
+const period = ref('month'), focusDate = ref(today)
+const venueFilter = ref(''), listingFilter = ref(''), kindFilter = ref('')
+const visibleListings = computed(() => listings.value.filter(l => !venueFilter.value || l.location_id === venueFilter.value))
+const filteredDays = computed(() => days.value.filter(d =>
+  (!venueFilter.value || d.location_id === venueFilter.value) &&
+  (!listingFilter.value || (d.location_id === listings.value.find(l => l.id === listingFilter.value)?.location_id && (!d.listing_id || d.listing_id === listingFilter.value))) &&
+  (!kindFilter.value || (d.is_closed ? 'off' : 'custom') === kindFilter.value)))
+const dateLimit = ref(10)
+const monthKey = computed(() => fmtDate(new Date(calYear.value, calMonth.value, 1)).slice(0,7))
+const agendaDates = computed(() => Object.keys(eventsByDate.value).filter(date => {
+  if (period.value === 'day') return date === focusDate.value
+  if (period.value === 'month') return date.startsWith(monthKey.value)
+  return period.value === 'past' ? date < today : date >= today
+}).sort((a,b) => period.value === 'past' ? b.localeCompare(a) : a.localeCompare(b)))
+watch([period, monthKey, venueFilter, listingFilter, kindFilter], () => { dateLimit.value = 10 })
+function changeVenue() { listingFilter.value = '' }
+function focusDay(date) {
+  const dt = parseDateLocal(date)
+  focusDate.value = date; calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth(); period.value = 'day'
+}
+function changeMonth(offset) {
+  const dt = new Date(calYear.value, calMonth.value + offset, 1)
+  calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth(); period.value = 'month'
+}
 
 // ── calendar grid ─────────────────────────────────────────────────────────────
 const calDays = computed(() => {
@@ -234,34 +264,38 @@ const calDays = computed(() => {
 // Map date → events (respecting the location filter)
 const eventsByDate = computed(() => {
   const map = {}
-  for (const d of days.value) (map[d.date] = map[d.date] || []).push(d)
+  for (const d of filteredDays.value) (map[d.date] ||= []).push(d)
+  for (const entries of Object.values(map)) entries.sort((a,b) =>
+    locationName(a.location_id).localeCompare(locationName(b.location_id)) ||
+    (listingName(a.listing_id) || '').localeCompare(listingName(b.listing_id) || '') || a.name.localeCompare(b.name))
   return map
 })
 function eventsOn(date) { return eventsByDate.value[date] || [] }
-
-function prevMonth() { if (calMonth.value === 0) { calMonth.value = 11; calYear.value-- } else calMonth.value-- }
-function nextMonth() { if (calMonth.value === 11) { calMonth.value = 0; calYear.value++ } else calMonth.value++ }
-function goToday()   { calYear.value = new Date().getFullYear(); calMonth.value = new Date().getMonth() }
+function countKind(date, closed) { return eventsOn(date).filter(d => d.is_closed === closed).length }
 
 function toggleDate(date) {
   const i = selDates.value.indexOf(date)
   if (i >= 0) selDates.value.splice(i, 1)
   else selDates.value.push(date)
 }
-function isSelected(date) { return selDates.value.includes(date) }
 function clearSelection() { selDates.value = [] }
 
 // ── listing selector ───────────────────────────────────────────────────────────
 // Both types scope to the whole venue (blank listing) or one listing inside it.
 const listingsForLocation = computed(() => listings.value.filter(l => l.location_id === form.value.location_id))
-watch(() => form.value.location_id, () => { form.value.listing_id = '' })
 
 // Custom hours must be a real window.
 // (close 12:00 AM = midnight at the END of the day, so it's a valid window end)
-const timeInvalid = computed(() =>
-  form.value.type === 'custom' &&
-  endMinutes(form.value.close_time) <= toMinutes(form.value.open_time))
-
+const timeInvalid = computed(() => {
+  if (form.value.type !== 'custom') return false
+  const windows = [...form.value.windows].sort((a,b) => a.open_time.localeCompare(b.open_time))
+  return !windows.length || windows.some((w, i) => !w.open_time || !w.close_time ||
+    endMinutes(w.close_time) <= toMinutes(w.open_time) || (i && endMinutes(windows[i-1].close_time) > toMinutes(w.open_time)))
+})
+function addWindow() { form.value.windows.push({ open_time: '', close_time: '' }); markDirty() }
+const dateMode = ref('single')
+const existingMatches = computed(() => modalMode.value === 'create' ? days.value.filter(d => selDates.value.includes(d.date) &&
+  (selListingIds.value.length ? selListingIds.value.includes(d.listing_id) : targetLocIds.value.includes(d.location_id) && !d.listing_id)) : [])
 const priceInvalid = computed(() => {
   if (form.value.type !== 'custom') return false
   if (form.value.priceMode === 'flat') return !(Number(form.value.custom_price) > 0)
@@ -273,25 +307,24 @@ const priceInvalid = computed(() => {
 })
 const canSave = computed(() => {
   if (modalMode.value === 'create' ? !targetLocIds.value.length : !form.value.location_id) return false
-  if (timeInvalid.value || priceInvalid.value) return false
+  if (timeInvalid.value || priceInvalid.value || existingMatches.value.length) return false
   if (modalMode.value === 'create' && !selDates.value.length) return false
   return true
 })
 
 // ── open configure (from page selection) ──────────────────────────────────────
-function openConfigure(type) {
-  if (!selDates.value.length) return
+function openConfigure(type = 'holiday', date) {
+  const suggested = period.value === 'day' ? focusDate.value : period.value === 'month' && !today.startsWith(monthKey.value) ? monthKey.value + '-01' : today
+  selDates.value = [date || suggested]
+  dateMode.value = 'single'
+  qsFrom.value = qsTo.value = ''; qsDows.value = []
   editing.value = null
   modalMode.value = 'create'
-  selLocIds.value = []
-  selListingIds.value = []
+  const listing = listings.value.find(l => l.id === listingFilter.value)
+  const venue = listing?.location_id || venueFilter.value || (locations.value.length === 1 ? locations.value[0].id : '')
+  selLocIds.value = venue ? [venue] : []
+  selListingIds.value = listing ? [listing.id] : []
   form.value = { ...defaultForm(), type }
-  // Apply a prefill carried over from the listing form, if any.
-  if (pendingPrefill.value && type === 'custom') {
-    if (pendingPrefill.value.location_id) selLocIds.value = [pendingPrefill.value.location_id]
-    if (pendingPrefill.value.listing_id) nextTick(() => { selListingIds.value = [pendingPrefill.value && pendingPrefill.value.listing_id].filter(Boolean); pendingPrefill.value = null })
-    else pendingPrefill.value = null
-  }
   triedSave.value = false
   clearDirty()
   showModal.value = true
@@ -304,16 +337,13 @@ function openEdit(d) {
     name: d.name,
     type: d.type === 'custom' || (d.open_time && !d.is_closed) ? 'custom' : 'holiday',
     location_id: d.location_id || '',
-    listing_id: '',
-    open_time: (d.open_time || '09:00').slice(0, 5),
-    close_time: (d.close_time || '23:00').slice(0, 5),
-    priceMode: d.custom_price != null ? 'flat' : (Number.isFinite(mult) && mult > 0 && mult !== 1 ? 'percent' : 'none'),
+    listing_id: d.listing_id || '',
+    windows: d.windows.length ? d.windows.map(w => ({...w})) : defaultForm().windows,
+    priceMode: d.windows.some(w => w.price != null && w.price !== d.day_price) ? 'keep' :
+      (d.day_price ?? d.custom_price) != null ? 'flat' : (Number.isFinite(mult) && mult > 0 && mult !== 1 ? 'percent' : 'none'),
     custom_price: d.custom_price != null ? String(d.custom_price) : '',
-    pct: Number.isFinite(mult) && mult > 0 && mult !== 1 ? String(Math.round((mult - 1) * 100)) : '',
+    pct: Number.isFinite(mult) && mult > 0 && mult !== 1 ? String(Number(((mult - 1) * 100).toFixed(2))) : '',
   }
-  // location_id assignment above triggers the watcher that clears listing_id →
-  // restore the row's listing on the next tick so the edit form shows its scope.
-  if (d.listing_id) nextTick(() => { form.value.listing_id = d.listing_id })
   const dt = parseDateLocal(d.date)
   calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth()
   selDates.value = [d.date]
@@ -322,29 +352,34 @@ function openEdit(d) {
   showModal.value = true
 }
 function closeModal() { clearDirty(); showModal.value = false; editing.value = null }
-async function requestClose() { if (await confirmDiscardIfDirty()) closeModal() }
+async function requestClose() { if (!saving.value && await confirmDiscardIfDirty()) closeModal() }
 
 // ── save ──────────────────────────────────────────────────────────────────────
 async function save() {
+  if (saving.value) return
   triedSave.value = true
   if (!canSave.value) { pushToast('Please complete the highlighted required fields.', 'error'); return }
   saving.value = true
   try {
     // OPTIONAL pricing override (custom days only): flat price, ±% on the
     // listing's resolved price, or none (listing base & dynamic pricing apply).
-    const pricing = form.value.type === 'custom' && form.value.priceMode === 'flat'
-      ? { custom_price: Number(form.value.custom_price), price_multiplier: 1 }
-      : form.value.type === 'custom' && form.value.priceMode === 'percent'
-        ? { custom_price: null, price_multiplier: Math.round((1 + Number(form.value.pct) / 100) * 10000) / 10000 }
-        : { custom_price: null, price_multiplier: 1 }
+    const keepPrices = form.value.type === 'custom' && form.value.priceMode === 'keep'
+    const pricing = keepPrices
+      ? { custom_price: editing.value.day_price, price_multiplier: Number(editing.value.price_multiplier) || 1 }
+      : form.value.type === 'custom' && form.value.priceMode === 'flat'
+        ? { custom_price: Number(form.value.custom_price), price_multiplier: 1 }
+        : { custom_price: null, price_multiplier: form.value.type === 'custom' && form.value.priceMode === 'percent'
+            ? Number((1 + Number(form.value.pct) / 100).toFixed(4)) : 1 }
     const base = {
-      name: form.value.name || (form.value.type === 'holiday' ? 'Holiday' : 'Custom Day'),
+      name: form.value.name.trim() || (form.value.type === 'holiday' ? 'Closure' : 'Custom hours'),
       type: form.value.type === 'custom' ? 'custom' : 'holiday',
       location_id: form.value.location_id,
       listing_id: form.value.listing_id || null,
       is_closed: form.value.type === 'holiday',
-      open_time: form.value.type === 'custom' ? form.value.open_time : null,
-      close_time: form.value.type === 'custom' ? form.value.close_time : null,
+      ...(form.value.type === 'custom' ? { windows: form.value.windows.map(w => ({
+        open_time: w.open_time, close_time: w.close_time,
+        ...(keepPrices ? {price:w.price, currency:w.currency} : {}),
+      })) } : {}),
       ...pricing,
     }
     let res
@@ -359,17 +394,19 @@ async function save() {
         if (!locId) continue
         for (const date of selDates.value) rows.push({ ...base, location_id: locId, listing_id: lid, date })
       }
-      res = await createSpecialDays(rows)
+      res = await createSpecialDays(rows, { createOnly: true })
     } else {
-      // Venue-wide rows: one per (venue × date). Empty venue selection = all.
+      // Venue-wide rows: one per selected venue and date.
       const rows = []
       for (const locId of targetLocIds.value)
         for (const date of selDates.value) rows.push({ ...base, location_id: locId, listing_id: null, date })
-      res = await createSpecialDays(rows)
+      res = await createSpecialDays(rows, { createOnly: true })
     }
     if (!res.success) throw new Error(firstError(res, 'Could not save the special day.'))
     clearDirty()
     pushToast(editing.value ? 'Special day updated' : `Special day${selDates.value.length > 1 ? 's' : ''} saved`, 'success')
+    focusDay(selectedSorted.value[0])
+    if (kindFilter.value && (form.value.type === 'holiday' ? 'off' : 'custom') !== kindFilter.value) kindFilter.value = ''
     closeModal()
     clearSelection()
     await load()
@@ -377,25 +414,22 @@ async function save() {
     pushToast(e?.message || 'Could not save the special day.', 'error')
   } finally { saving.value = false }
 }
-async function remove(id) {
+async function remove(day) {
   if (!(await askConfirm({
-    title: 'Delete special day?',
-    message: 'This special day will be removed and the normal schedule will apply on that date.',
-    confirmText: 'Delete',
+    title: 'Remove this schedule change?',
+    message: [day.name, displayDate(day.date), locationName(day.location_id), listingName(day.listing_id) || 'Entire venue'].join(' · '),
+    confirmText: 'Remove change',
   }))) return
-  const res = await deleteSpecialDay(id)
-  if (!res.success) { pushToast(firstError(res, 'Could not delete special day.'), 'error'); return }
-  pushToast('Special day deleted', 'success')
-  load()
+  const res = await deleteSpecialDay(day.id)
+  if (!res.success) { pushToast(firstError(res, 'Could not remove the change.'), 'error'); return }
+  pushToast('Schedule change removed', 'success')
+  await load()
 }
 
-// ── list (side panel) ──────────────────────────────────────────────────────────
-const upcoming = computed(() => days.value.filter(d => d.date >= today))
-const pastCount = computed(() => days.value.filter(d => d.date < today).length)
-// Pricing badge for the upcoming list.
 function priceBadge(d) {
   if (d.is_closed) return ''
-  if (d.custom_price != null) return `Flat ${Number(d.custom_price)}`
+  if (d.windows.some(w => w.effectivePrice !== d.windows[0]?.effectivePrice)) return 'Prices vary by window'
+  if (d.custom_price != null) return `Flat ${Number(d.custom_price)} per slot`
   const m = Number(d.price_multiplier)
   if (Number.isFinite(m) && m > 0 && m !== 1) return `${m > 1 ? '+' : ''}${Math.round((m - 1) * 100)}%`
   return ''
@@ -406,139 +440,67 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 <template>
   <div class="page">
     <div class="page-header">
-      <div>
-        <h1 class="page-title">Special Days</h1>
-        <div class="page-subtitle">Tap dates on the calendar, then close them or override the schedule for a venue or a single listing — with optional special pricing for those dates.</div>
-      </div>
+      <div><h1 class="page-title">Special days &amp; closures</h1>
+        <p class="page-subtitle">Manage closures, opening hours and special prices by venue and listing.</p></div>
+      <button class="btn btn-primary" :disabled="loading || !!loadError || !locations.length" @click="openConfigure()"><Plus :size="16"/> Add change</button>
     </div>
-
-    <div class="sd-layout">
-      <!-- ── Main calendar ─────────────────────────────────────────────── -->
-      <div class="card sd-cal-card">
-        <div class="sd-cal-nav">
-          <div class="sd-cal-title">{{ MONTH_NAMES[calMonth] }} {{ calYear }}</div>
-          <div class="sd-cal-nav-btns">
-            <button class="btn btn-secondary btn-sm" @click="goToday">Today</button>
-            <button class="cal-nav-btn" @click="prevMonth"><ChevronLeft :size="16" /></button>
-            <button class="cal-nav-btn" @click="nextMonth"><ChevronRight :size="16" /></button>
-          </div>
-        </div>
-
-        <div class="sd-grid sd-grid-head">
-          <div v-for="d in DOW_SHORT" :key="d" class="sd-dow">{{ d }}</div>
-        </div>
-        <div class="sd-grid">
-          <button
-            v-for="cell in calDays" :key="cell.date"
-            type="button"
-            class="sd-cell"
-            :class="{ 'out-month': !cell.inMonth, 'selected': isSelected(cell.date), 'today': cell.date === today, 'is-past': cell.date < today }"
-            :disabled="!cell.inMonth"
-            @click="cell.inMonth && toggleDate(cell.date)"
-          >
-            <span class="sd-cell-num">{{ parseDateLocal(cell.date).getDate() }}</span>
-            <span v-if="isSelected(cell.date)" class="sd-cell-check"><Check :size="12" /></span>
-            <div class="sd-cell-events">
-              <span
-                v-for="ev in eventsOn(cell.date).slice(0,2)" :key="ev.id"
-                class="sd-event-chip"
-                :style="{ background: typeColor(ev.type) + '22', color: typeColor(ev.type) }"
-                :title="`${ev.name || (ev.is_closed ? 'Closed' : 'Custom')} · ${locationName(ev.location_id)}`"
-                @click.stop="openEdit(ev)"
-              >
-                <component :is="ev.is_closed ? CalendarX : CalendarClock" :size="10" />
-                {{ ev.is_closed ? 'Off' : fmt12((ev.open_time || '').slice(0,5)) }}
-              </span>
-              <span v-if="eventsOn(cell.date).length > 2" class="sd-event-more">+{{ eventsOn(cell.date).length - 2 }}</span>
-            </div>
-          </button>
-        </div>
-
-        <div class="sd-legend">
-          <span><span class="lg-dot" style="background:#ef4444"></span>Off-day / Holiday</span>
-          <span><span class="lg-dot" style="background:#6366f1"></span>Custom schedule</span>
-          <span><span class="lg-dot lg-sel"></span>Selected</span>
-        </div>
+    <div v-if="loading" class="sd-state" role="status">Loading schedule…</div>
+    <div v-else-if="loadError" class="sd-state" role="alert">{{loadError}} <button class="btn btn-secondary" @click="load">Try again</button></div>
+    <template v-else>
+      <div class="schedule-filters">
+        <ListFilter :size="18" aria-hidden="true"/>
+        <label>Venue<select v-model="venueFilter" @change="changeVenue"><option value="">All venues</option><option v-for="v in locations" :key="v.id" :value="v.id">{{v.name}}</option></select></label>
+        <label>Listing<select v-model="listingFilter" @change="listingFilter && (venueFilter = listings.find(l => l.id === listingFilter)?.location_id || '')"><option value="">All listings</option><option v-for="l in visibleListings" :key="l.id" :value="l.id">{{l.name}}</option></select></label>
+        <label>Change type<select v-model="kindFilter"><option value="">All changes</option><option value="off">Closures</option><option value="custom">Custom hours</option></select></label>
+        <button v-if="venueFilter || listingFilter || kindFilter" class="sd-link" @click="venueFilter = listingFilter = kindFilter = ''">Reset filters</button>
       </div>
-
-      <!-- ── Side: selection actions + upcoming list ──────────────────── -->
-      <div class="sd-side">
-        <div class="card sd-selection-card">
-          <div class="sd-side-title">Selected dates</div>
-          <div v-if="!selDates.length" class="sd-side-empty">
-            <CalendarDays :size="26" style="opacity:.3" />
-            <div>Click dates on the calendar to select them.</div>
+      <div class="schedule-layout">
+        <section class="schedule-calendar" aria-label="Schedule calendar">
+          <header><h2>{{ MONTH_NAMES[calMonth] }} {{ calYear }}</h2><div>
+            <button class="nav-day" aria-label="Previous month" @click="changeMonth(-1)"><ChevronLeft :size="16"/></button>
+            <button class="nav-day" aria-label="Next month" @click="changeMonth(1)"><ChevronRight :size="16"/></button>
+          </div></header>
+          <div class="month-grid"><span v-for="dow in DOW_SHORT" :key="dow" class="weekday">{{dow}}</span>
+            <button v-for="cell in calDays" :key="cell.date" class="day-cell" :class="{outside:!cell.inMonth,current:cell.date===today}"
+              :aria-label="displayDate(cell.date) + ', ' + eventsOn(cell.date).length + ' changes'"
+              :aria-current="cell.date===today?'date':undefined" :aria-pressed="period==='day' && focusDate===cell.date" @click="focusDay(cell.date)">
+              <span>{{parseDateLocal(cell.date).getDate()}}</span>
+              <span class="markers" aria-hidden="true"><i v-if="countKind(cell.date,true)" class="closure-dot"></i><i v-if="countKind(cell.date,false)" class="hours-dot"></i></span>
+            </button>
           </div>
-          <template v-else>
-            <div class="sd-sel-chips">
-              <span v-for="d in selectedSorted" :key="d" class="sd-sel-chip">
-                {{ shortDate(d) }}
-                <button @click="toggleDate(d)" :aria-label="`Remove ${d} from selection`"><X :size="10" /></button>
-              </span>
-            </div>
-            <div class="sd-action-btns">
-              <button class="btn btn-danger" @click="openConfigure('holiday')"><CalendarX :size="15" />Mark as Off-day</button>
-              <button class="btn btn-primary" @click="openConfigure('custom')"><CalendarClock :size="15" />Custom Schedule</button>
-              <button class="btn btn-secondary btn-sm" @click="openClear({ dates: 'selected' })"><Trash2 :size="13" />Clear special days on these dates</button>
-              <button class="btn btn-secondary btn-sm" @click="clearSelection">Clear selection</button>
-            </div>
-          </template>
-        </div>
-
-        <div class="card sd-qs-card">
-          <div class="sd-side-title">Quick select</div>
-          <div class="sd-qs-range">
-            <input type="date" v-model="qsFrom" aria-label="From" />
-            <span class="sd-qs-sep">→</span>
-            <input type="date" v-model="qsTo" aria-label="To" />
-          </div>
-          <div class="sd-qs-dows">
-            <button v-for="(d, i) in DOW_SHORT" :key="d" type="button" class="sd-qs-dow"
-              :class="{ on: qsDows.includes(i) }" @click="toggleQsDow(i)">{{ d }}</button>
-          </div>
-          <button class="btn btn-secondary btn-sm sd-qs-add" @click="addQuickSelect">Add to selection</button>
-          <div class="sd-qs-hint">e.g. every Friday for the summer: pick the range, tap Fri, Add. No weekday tapped = every day in the range.</div>
-        </div>
-
-        <div class="card sd-upcoming-card">
-          <div class="sd-up-head">
-            <div class="sd-side-title">Upcoming ({{ upcoming.length }})</div>
-            <button class="sd-clear-link" @click="openClear()"><Trash2 :size="12" />Bulk clear…</button>
-          </div>
-          <div v-if="!upcoming.length" class="sd-side-empty-sm">None scheduled.</div>
-          <div v-if="pastCount" class="sd-past-row">
-            {{ pastCount }} past special day{{ pastCount > 1 ? 's' : '' }} on record
-            <button class="sd-clear-link" @click="openClear({ dates: 'past' })">clean up</button>
-          </div>
-          <div v-else class="sd-up-list">
-            <div v-for="d in upcoming" :key="d.id" class="sd-up-item" :style="`border-left:3px solid ${typeColor(d.type)}`">
-              <div class="sd-up-main">
-                <div class="sd-up-name">{{ d.name || (d.is_closed ? 'Off-day' : 'Custom') }}</div>
-                <div class="sd-up-date">{{ displayDate(d.date) }}</div>
-                <div class="sd-up-meta">
-                  <MapPin :size="10" />{{ locationName(d.location_id) }}
-                  <template v-if="listingName(d.listing_id)"> · {{ listingName(d.listing_id) }}</template>
-                  <template v-if="d.open_time"> · {{ fmtRange12(d.open_time.slice(0,5), d.close_time.slice(0,5)) }}</template>
-                  <span v-if="priceBadge(d)" class="sd-price-badge">{{ priceBadge(d) }}</span>
-                </div>
-              </div>
-              <div class="sd-up-actions">
-                <button class="btn-icon" @click="openEdit(d)"><Edit2 :size="13" /></button>
-                <button class="btn-icon danger" @click="remove(d.id)"><Trash2 :size="13" /></button>
-              </div>
-            </div>
-          </div>
-        </div>
+          <footer><span><i class="closure-dot"></i>Closure</span><span><i class="hours-dot"></i>Custom hours</span><button class="sd-link" @click="focusDay(today)">Today</button></footer>
+        </section>
+        <section class="schedule-agenda" aria-label="Schedule changes">
+          <header class="agenda-head"><div><h2>{{period === 'day' ? displayDate(focusDate) : period === 'month' ? MONTH_NAMES[calMonth] + ' schedule' : period === 'past' ? 'Past changes' : 'Upcoming changes'}}</h2>
+            <span>{{agendaDates.reduce((n,date)=>n+eventsOn(date).length,0)}} schedule changes</span></div>
+            <label><span class="sr-only">Dates to show</span><select v-model="period"><option v-if="period === 'day'" value="day">Selected date</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></label>
+          </header>
+          <section v-for="date in agendaDates.slice(0,dateLimit)" :key="date" class="agenda-day" :aria-label="displayDate(date)">
+            <header><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
+              <button class="sd-link" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
+            <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row">
+              <div class="kind-icon" :class="{closed:d.is_closed}"><component :is="d.is_closed ? CalendarX : CalendarClock" :size="18"/></div>
+              <div class="entry-main"><strong>{{d.name}}</strong><span class="entry-place"><MapPin :size="13"/>{{locationName(d.location_id)}}</span>
+                <span class="entry-place"><Layers :size="13"/>{{listingName(d.listing_id) || 'Entire venue'}}</span></div>
+              <div class="entry-hours"><span class="kind-tag" :class="{closed:d.is_closed}">{{d.is_closed ? 'Closed all day' : 'Custom hours'}}</span>
+                <span v-for="(w,index) in d.windows" :key="index">{{fmtRange12(w.open_time,w.close_time)}}</span><small v-if="priceBadge(d)">{{priceBadge(d)}}</small></div>
+              <div class="row-actions"><button class="edit-change" :aria-label="'Edit ' + d.name + ' at ' + (listingName(d.listing_id)||locationName(d.location_id))" @click="openEdit(d)"><Edit2 :size="13"/> Edit</button>
+                <button class="remove-change" :aria-label="'Remove ' + d.name + ' at ' + (listingName(d.listing_id)||locationName(d.location_id))" @click="remove(d)"><Trash2 :size="14"/></button></div>
+            </article>
+          </section>
+          <div v-if="!agendaDates.length" class="agenda-empty"><CalendarDays :size="26"/><h3>No schedule changes here</h3><p>Choose another date or add a closure or custom hours.</p>
+            <button class="btn btn-secondary" :disabled="!locations.length" @click="openConfigure()"><Plus :size="14"/> Add change</button></div>
+          <footer class="agenda-footer"><button v-if="agendaDates.length > dateLimit" class="sd-link" @click="dateLimit += 10">Show more dates</button>
+            <button v-if="days.length" class="sd-link manage-clear" @click="openClear()"><Trash2 :size="13"/> Bulk remove…</button></footer>
+        </section>
       </div>
-    </div>
+    </template>
 
     <!-- ═══════════════ CONFIGURE MODAL ═══════════════════════════════════ -->
     <div v-if="showModal" class="modal-backdrop" @click.self="requestClose">
-      <div class="modal special-modal" v-dialog="requestClose" @input="markDirty" @change="markDirty">
+      <div class="modal special-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-editor-title" v-dialog="requestClose" @input="markDirty" @change="markDirty">
         <div class="modal-header">
-          <div class="modal-title">
-            {{ editing ? 'Edit Special Day' : (form.type === 'holiday' ? 'Mark Off-days' : 'Set Custom Schedule') }}
-          </div>
+          <h2 class="modal-title" id="schedule-editor-title">{{ editing ? 'Edit schedule change' : 'Add schedule change' }}</h2>
           <button class="btn-icon" @click="requestClose" aria-label="Close"><X :size="18" /></button>
         </div>
 
@@ -546,15 +508,21 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
           <div v-if="triedSave && modalMode === 'create' && !selDates.length" class="form-error-banner">
             <AlertTriangle :size="15" />Please pick at least one date on the calendar.
           </div>
-          <!-- Dates summary -->
-          <div class="sd-dates-summary">
-            <CalendarDays :size="14" />
-            <template v-if="editing">{{ displayDate(selDates[0]) }}</template>
-            <template v-else>
-              <span class="sd-ds-count">{{ selDates.length }} date{{ selDates.length > 1 ? 's' : '' }}</span>
-              <span class="sd-ds-list">{{ selectedSorted.map(shortDate).join(', ') }}</span>
+          <div v-if="editing" class="sd-dates-summary"><CalendarDays :size="15"/> {{ displayDate(selDates[0]) }}</div>
+          <section v-else class="field-section date-editor">
+            <div class="field-label">Apply on</div>
+            <div class="date-tabs"><button :aria-pressed="dateMode==='single'" @click="dateMode='single'; selDates=[selectedSorted[0] || today]">One date</button>
+              <button :aria-pressed="dateMode==='multiple'" @click="if(dateMode!=='multiple'){ dateMode='multiple'; qsFrom=qsTo=selDates[0] || today; clearSelection() }">Multiple dates</button></div>
+            <label v-if="dateMode==='single'" class="single-date">Date<input type="date" :value="selDates[0]" @input="selDates=$event.target.value ? [$event.target.value] : []"/></label>
+            <template v-else><div class="range-fields"><label>From<input type="date" v-model="qsFrom" @change="!qsTo && (qsTo=qsFrom)"/></label>
+              <label>Through<input type="date" v-model="qsTo" :min="qsFrom"/></label></div>
+              <div class="dow-buttons"><button v-for="(dow,i) in DOW_SHORT" :key="i" :aria-pressed="qsDows.includes(i)" @click="toggleQsDow(i)">{{dow}}</button></div>
+              <small>Choose weekdays to repeat, or leave all weekdays clear to include every date in the range.</small>
+              <button class="btn btn-secondary btn-sm" @click="addQuickSelect"><Plus :size="14"/> Add dates</button>
+              <div class="chosen-dates"><strong>{{selDates.length}} selected</strong><button class="sd-link" v-if="selDates.length" @click="clearSelection">Clear selection</button>
+                <div><button v-for="date in selectedSorted" :key="date" @click="toggleDate(date)" :aria-label="'Remove selected date ' + date">{{shortDate(date)}} <X :size="10"/></button></div></div>
             </template>
-          </div>
+          </section>
 
           <!-- Type toggle -->
           <div class="field-section">
@@ -574,12 +542,11 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
           <!-- Scope -->
           <div class="field-section">
             <div class="field-label">Scope</div>
-            <!-- CREATE: multi-select venues, then listings within them.
-                 Empty venues = ALL venues; empty listings = whole venue(s). -->
             <div v-if="modalMode === 'create'" class="scope-row">
               <div class="form-group" style="flex:1">
                 <label class="form-label">Venues</label>
-                <MultiSelect v-model="selLocIds" placeholder="All my venues" :options="venueOptions" />
+                <MultiSelect v-model="selLocIds" placeholder="Choose venues" :options="venueOptions" />
+                <small v-if="triedSave && !selLocIds.length" class="field-error-text">Choose at least one venue.</small>
               </div>
               <div class="form-group" style="flex:1">
                 <label class="form-label">
@@ -592,7 +559,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
             <div v-else class="scope-row">
               <div class="form-group" style="flex:1">
                 <label class="form-label">Location <span class="req">*</span></label>
-                <select v-model="form.location_id" :class="{ 'input-invalid': triedSave && !form.location_id }">
+                <select v-model="form.location_id" aria-label="Venue" @change="form.listing_id=''" :class="{ 'input-invalid': triedSave && !form.location_id }">
                   <option value="">Select location…</option>
                   <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
                 </select>
@@ -603,7 +570,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
                   Listing
                   <span class="opt">optional — blank = whole venue</span>
                 </label>
-                <select v-model="form.listing_id" :disabled="!form.location_id">
+                <select v-model="form.listing_id" aria-label="Listing" :disabled="!form.location_id">
                   <option value="">All listings (entire venue)</option>
                   <option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{ l.name }}</option>
                 </select>
@@ -613,46 +580,30 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
               <AlertTriangle :size="14" />
               <span><strong>{{ conflictCount }} existing booking{{ conflictCount > 1 ? 's' : '' }}</strong> on the selected date(s) in this scope. They are NOT cancelled automatically — review them on the <router-link to="/bookings">Bookings page</router-link> if these dates are closing.</span>
             </div>
-            <div v-if="modalMode === 'create'" class="holiday-info">
-              <Info :size="13" />
-              <span v-if="selListingIds.length">
-                {{ form.type === 'holiday' ? 'Closes' : 'The custom hours apply to' }}
-                <strong>{{ selListingIds.length }} listing{{ selListingIds.length > 1 ? 's' : '' }}</strong>
-                across {{ new Set(selListingIds.map(id => listings.find(l => l.id === id)?.location_id)).size }} venue(s) on the selected date(s) — other listings keep their normal schedule.
-              </span>
-              <span v-else>
-                {{ form.type === 'holiday' ? 'Closes' : 'The custom hours apply to' }}
-                <strong>{{ selLocIds.length ? selLocIds.length : 'ALL ' + locations.length }} venue{{ targetLocIds.length > 1 ? 's' : '' }}</strong>
-                (every listing in them) on the selected date(s).
-              </span>
-            </div>
-            <div v-else-if="form.location_id" class="holiday-info">
-              <Info :size="13" />
-              <span v-if="form.type === 'holiday' && !form.listing_id">Closes <strong>all listings</strong> at {{ locationName(form.location_id) }} on the selected date(s) — no bookings possible.</span>
-              <span v-else-if="form.type === 'holiday'">Closes <strong>{{ listingName(form.listing_id) }}</strong> on the selected date(s) — other listings keep their normal schedule.</span>
-              <span v-else-if="!form.listing_id">The custom hours replace the regular schedule for <strong>every listing</strong> at {{ locationName(form.location_id) }} on the selected date(s).</span>
-              <span v-else>The custom hours replace the regular schedule for <strong>{{ listingName(form.listing_id) }}</strong> only — other listings keep their normal schedule.</span>
+            <p v-if="selLocIds.length || editing" class="scope-note">A listing’s own change takes priority over a venue-wide change on the same date.</p>
+            <div v-if="existingMatches.length" class="conflict-warn" role="status"><Info :size="15"/>
+              <div>{{existingMatches.length}} existing change{{existingMatches.length === 1 ? '' : 's'}} in this selection. Edit the existing schedule or choose a different date or listing.
+                <button v-if="existingMatches.length === 1" class="sd-link" @click="openEdit(existingMatches[0])">Edit existing change</button></div>
             </div>
           </div>
 
-          <!-- Custom schedule -->
           <div v-if="form.type === 'custom'" class="field-section">
-            <div class="field-label">Hours on these dates</div>
-            <div class="custom-schedule-grid">
-              <div class="form-group"><label class="form-label">Opens at</label>
-                <select v-model="form.open_time" :class="{ 'input-invalid': triedSave && timeInvalid }"><option v-for="t in TIMES" :key="t" :value="t">{{ fmt12(t) }}</option></select>
-              </div>
-              <div class="form-group"><label class="form-label">Closes at</label>
-                <select v-model="form.close_time" :class="{ 'input-invalid': triedSave && timeInvalid }"><option v-for="t in TIMES" :key="t" :value="t">{{ fmt12(t) }}</option></select>
-              </div>
+            <div class="field-label">Opening hours</div>
+            <p class="scope-note">Bookings can start and finish within any one of these windows.</p>
+            <div v-for="(w,index) in form.windows" :key="index" class="window-row">
+              <label>Opens at<input type="time" v-model="w.open_time" :aria-label="'Opening time ' + (index+1)"/></label>
+              <label>Closes at<input type="time" v-model="w.close_time" :aria-label="'Closing time ' + (index+1)"/></label>
+              <button v-if="form.windows.length > 1" class="remove-change" :aria-label="'Remove window ' + (index+1)" @click="form.windows.splice(index,1); markDirty()"><Trash2 :size="15"/></button>
+              <small v-if="form.priceMode === 'keep' && w.effectivePrice != null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
             </div>
-            <div v-if="triedSave && timeInvalid" class="field-error-text" style="margin-top:8px"><AlertTriangle :size="12" />Closing time must be after opening time</div>
+            <button class="sd-link" @click="addWindow"><Plus :size="14"/> Add time window</button>
+            <p v-if="triedSave && timeInvalid" class="field-error-text" role="alert">Enter an opening and closing time for each window. Windows must run forward and cannot overlap.</p>
           </div>
-
           <!-- OPTIONAL special pricing (custom days only) -->
           <div v-if="form.type === 'custom'" class="field-section">
             <div class="field-label">Pricing on these dates <span class="opt">optional</span></div>
             <div class="sd-price-modes">
+              <button v-if="editing?.windows.some(w => w.price != null && w.price !== editing.day_price)" class="sd-pm" :class="{ active: form.priceMode === 'keep' }" @click="form.priceMode='keep'"><div class="sd-pm-t">Keep window prices</div><div class="sd-pm-s">Use the saved price for each window</div></button>
               <button type="button" class="sd-pm" :class="{ active: form.priceMode === 'none' }" @click="form.priceMode = 'none'">
                 <div class="sd-pm-t">Listing pricing</div><div class="sd-pm-s">Base &amp; dynamic pricing apply as usual</div>
               </button>
@@ -679,14 +630,15 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
               <Info :size="13" />
               <span v-if="form.priceMode === 'none'">Slot availability follows these hours; <strong>prices stay exactly as set on the listing</strong>.</span>
               <span v-else-if="form.priceMode === 'flat'">Every slot on these dates will cost <strong>{{ form.custom_price || '—' }}</strong>, overriding base &amp; dynamic pricing.</span>
-              <span v-else>Normal slot prices (base &amp; dynamic) are adjusted by <strong>{{ form.pct || '—' }}%</strong> on these dates.</span>
+              <span v-else-if="form.priceMode === 'percent'">Adjust listing prices by <strong>{{ form.pct || '—' }}%</strong> on these dates.</span>
+              <span v-else>Each existing window keeps its pricing.</span>
             </div>
           </div>
 
           <!-- Label -->
           <div class="field-section" style="border-bottom:none">
             <div class="field-label">Label <span class="opt">optional</span></div>
-            <input v-model="form.name" placeholder='e.g. "Eid Al-Fitr", "Summer Hours"' />
+            <input v-model="form.name" aria-label="Label" maxlength="500" placeholder="e.g. Court maintenance or Ramadan hours" />
           </div>
         </div>
 
@@ -712,7 +664,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
             <div class="scope-row">
               <div class="form-group" style="flex:1">
                 <label class="form-label">Venue</label>
-                <select v-model="cForm.location_id">
+                <select v-model="cForm.location_id" @change="cForm.listing_id=''">
                   <option value="">All my venues</option>
                   <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
                 </select>
@@ -749,7 +701,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
             </div>
           </div>
           <div class="sd-clear-preview" :class="{ none: !clearMatches.length }">
-            <template v-if="clearMatches.length">Matches <strong>{{ clearMatches.length }}</strong> special day{{ clearMatches.length > 1 ? 's' : '' }} — the normal schedule &amp; pricing will apply again on those dates.</template>
+            <template v-if="clearMatches.length"><strong>{{ clearMatches.length }}</strong> schedule change{{clearMatches.length === 1 ? '' : 's'}} selected for removal.</template>
             <template v-else>Nothing matches this selection.</template>
           </div>
         </div>
@@ -762,85 +714,104 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
       </div>
     </div>
 
-    <!-- Phone: dates picked on the calendar live above the (stacked) side panel,
-         so surface the two actions in a thumb-reach bottom bar instead. -->
-    <div v-if="selDates.length && !showModal" class="sd-mobile-bar">
-      <div class="sd-mb-count">{{ selDates.length }} date{{ selDates.length > 1 ? 's' : '' }}</div>
-      <button class="btn btn-danger" @click="openConfigure('holiday')"><CalendarX :size="15" />Off-day</button>
-      <button class="btn btn-primary" @click="openConfigure('custom')"><CalendarClock :size="15" />Custom</button>
-      <button class="sd-mb-clear" title="Clear selection" @click="clearSelection"><X :size="16" /></button>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .page { max-width: 100%; overflow-x: clip; }
 
-/* Layout */
-.sd-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; max-width: 100%; }
-@media (max-width: 1000px) { .sd-layout { grid-template-columns: minmax(0, 1fr); } }
-
-/* Calendar */
-.sd-cal-card { padding: 18px 20px; }
-.sd-cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-.sd-cal-title { font-size: 18px; font-weight: 700; }
-.sd-cal-nav-btns { display: flex; align-items: center; gap: 8px; }
-.cal-nav-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface, #ffffff); color: var(--text-muted); display: flex; align-items: center; justify-content: center; }
-.cal-nav-btn:hover { background: var(--bg); color: var(--text); }
-
-.sd-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
-/* Tighten the month grid so 7 columns fit a phone without overflow. */
-@media (max-width: 600px) {
-  .sd-cal-card { padding: 14px 12px; }
-  .sd-grid { gap: 4px; }
+/* Calendar and day agenda */
+.schedule-filters, .schedule-calendar, .schedule-agenda, .sd-state {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
 }
-.sd-grid-head { margin-bottom: 6px; }
-.sd-dow { text-align: center; font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; padding: 4px 0; }
-.sd-cell {
-  position: relative; min-height: 78px; padding: 6px; border-radius: 10px; min-width: 0; overflow: hidden;
-  border: 1.5px solid var(--border); background: var(--surface, #ffffff); cursor: pointer;
-  display: flex; flex-direction: column; gap: 4px; text-align: left; transition: all .12s;
+.schedule-filters { display:flex; align-items:center; flex-wrap:wrap; gap:14px; padding:14px 18px; margin:18px 0; }
+.schedule-filters > svg { color:var(--text-muted); flex:none; }
+.schedule-filters label, .date-editor label, .window-row label { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; }
+.schedule-filters label { flex:1 1 160px; max-width:330px; }
+.schedule-filters select, .date-editor input, .window-row input { width:100%; min-width:0; }
+.schedule-layout { display:grid; grid-template-columns:minmax(240px,290px) minmax(0,1fr); align-items:start; gap:20px; }
+.schedule-calendar { padding:16px; }
+.schedule-calendar header, .agenda-head, .agenda-day > header, .schedule-calendar footer { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.schedule-calendar h2, .agenda-head h2 { margin:0; font-size:17px; line-height:1.3; color:var(--text); }
+.schedule-calendar header > div, .row-actions { display:flex; gap:4px; align-items:center; }
+.nav-day, .remove-change, .edit-change, .sd-link { display:inline-flex; align-items:center; justify-content:center; gap:5px; border:0; border-radius:6px; cursor:pointer; font-weight:600; }
+.nav-day, .remove-change { width:32px; height:32px; background:transparent; color:var(--text-muted); }
+.nav-day:hover { background:var(--bg); }
+.remove-change:hover { color:var(--danger-ink,#b32636); background:var(--danger-bg,#fff0f1); }
+.edit-change { padding:7px 10px; background:var(--primary-soft,#edf1ff); color:var(--primary-ink,#2349b5); }
+.sd-link { padding:5px 3px; background:transparent; color:var(--primary-ink,#2349b5); font-size:12px; }
+.sd-link:hover, .day-heading:hover { text-decoration:underline; }
+.month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; margin:12px 0; }
+.weekday { padding:4px 0; text-align:center; color:var(--text-muted); font-size:11px; font-weight:600; }
+.day-cell { position:relative; height:36px; padding:0 0 4px; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--text); font-variant-numeric:tabular-nums; cursor:pointer; }
+.day-cell:hover { background:var(--bg); }
+.day-cell.outside { color:var(--text-muted); opacity:.65; }
+.day-cell.current { border-color:var(--primary); font-weight:700; }
+.day-cell[aria-pressed=true] { background:var(--primary); color:white; }
+.markers { position:absolute; bottom:3px; inset-inline:0; display:flex; justify-content:center; gap:2px; }
+.closure-dot, .hours-dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:#cb4960; }
+.hours-dot { background:#7061d3; }
+.day-cell[aria-pressed=true] i { outline:1px solid white; }
+.schedule-calendar footer { border-top:1px solid var(--border); padding-top:10px; flex-wrap:wrap; }
+.schedule-calendar footer span { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); }
+.agenda-head { padding:16px 20px; }
+.agenda-head span, .entry-place, .entry-hours small, .scope-note, .agenda-empty p, .date-editor small { color:var(--text-muted); font-size:12px; }
+.agenda-head select { max-width:100%; }
+.agenda-day > header { padding:7px 18px; background:var(--bg); border-block:1px solid var(--border); }
+.day-heading { display:inline-flex; align-items:center; gap:8px; background:none; border:0; color:var(--text); padding:4px 0; font-weight:650; font-size:13px; cursor:pointer; }
+.schedule-row { display:grid; grid-template-columns:34px minmax(130px,1fr) minmax(125px,.65fr) auto; gap:12px; padding:14px 18px; align-items:start; }
+.schedule-row + .schedule-row { border-top:1px solid var(--border); }
+.kind-icon { display:grid; place-items:center; height:32px; width:32px; border-radius:9px; background:var(--primary-soft,#eff1fe); color:var(--primary-ink,#3b4cab); }
+.kind-icon.closed, .kind-tag.closed { background:var(--danger-bg,#fff1f2); color:var(--danger-ink,#af2945); }
+.kind-tag { align-self:start; width:fit-content; padding:2px 7px; border-radius:5px; background:var(--primary-soft,#eff1fe); color:var(--primary-ink,#3b4cab); font-size:11px; font-weight:650; }
+.entry-main, .entry-hours { display:grid; gap:4px; min-width:0; font-size:13px; overflow-wrap:anywhere; }
+.entry-place { display:flex; align-items:baseline; gap:5px; }
+.entry-place svg { flex:none; align-self:flex-start; margin-top:2px; }
+.agenda-empty, .sd-state { padding:28px 16px; text-align:center; }
+.agenda-empty > svg { color:var(--primary); }
+.agenda-empty h3 { font-size:16px; margin:8px 0 4px; }
+.agenda-empty p { margin:0 0 14px; }
+.agenda-footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.agenda-footer:not(:empty) { border-top:1px solid var(--border); padding:8px 18px; }
+.manage-clear { margin-inline-start:auto; color:var(--text-muted); }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.page button:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.date-tabs, .dow-buttons, .chosen-dates > div, .sd-qs-range { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.date-tabs button, .dow-buttons button, .chosen-dates > div button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; }
+.date-editor button[aria-pressed=true] { color:var(--primary-ink); background:var(--primary-soft); border-color:var(--primary); }
+.date-editor { display:grid; gap:10px; }
+.date-editor .field-label { margin:0; }
+.date-editor .btn { justify-self:start; }
+.single-date { max-width:200px; }
+.range-fields, .window-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:end; }
+.window-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 32px; margin-bottom:8px; }
+.window-row small { grid-column:1/-1; color:var(--text-muted); }
+.chosen-dates { font-size:12px; }
+.chosen-dates > div { max-height:110px; overflow:auto; }
+.chosen-dates > .sd-link { margin-left:10px; }
+.scope-note { line-height:1.5; margin:8px 0; }
+.conflict-warn svg { flex:none; }
+.conflict-warn .sd-link { display:block; }
+@media (max-width:1060px) {
+  .schedule-layout { grid-template-columns:minmax(215px,245px) minmax(0,1fr); gap:12px; }
+  .schedule-row { grid-template-columns:minmax(110px,1fr) minmax(100px,.7fr) auto; gap:8px; }
+  .kind-icon { display:none; }
 }
-.sd-cell:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-soft, #f0fdfa); }
-.sd-cell.selected { border-color: var(--primary); background: var(--positive-bg, #ecfdf5); box-shadow: 0 0 0 2px rgba(16,185,129,.18); }
-.sd-cell.today .sd-cell-num { background: var(--primary); color: #fff; }
-.sd-cell.out-month { opacity: .3; cursor: default; background: var(--surface-hover, #fafafa); }
-.sd-cell.is-past { opacity: .6; }
-.sd-cell-num { font-size: 13px; font-weight: 600; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
-.sd-cell-check { position: absolute; top: 6px; right: 6px; color: var(--primary-ink); }
-.sd-cell-events { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
-.sd-event-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sd-event-chip:hover { filter: brightness(.92); }
-.sd-event-more { font-size: 10px; color: var(--text-muted); padding-left: 3px; }
-
-.sd-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 12px; color: var(--text-muted); }
-.sd-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.lg-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.lg-sel { background: var(--positive-bg, #ecfdf5); border: 2px solid var(--primary); }
-
-/* Side */
-.sd-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 16px; }
-.sd-selection-card, .sd-upcoming-card { padding: 16px; min-width: 0; max-width: 100%; }
-.sd-side-title { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 12px; }
-.sd-side-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px; }
-.sd-side-empty-sm { color: var(--text-muted); font-size: 13px; }
-.sd-sel-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-.sd-sel-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px 3px 9px; background: var(--positive-bg, #ecfdf5); color: var(--positive-ink, #065f46); border: 1px solid var(--positive-border, #a7f3d0); border-radius: 6px; font-size: 12px; font-weight: 600; }
-.sd-sel-chip button { display: inline-flex; width: 15px; height: 15px; border-radius: 4px; background: rgba(6,95,70,.15); color: var(--positive-ink, #065f46); align-items: center; justify-content: center; }
-.sd-action-btns { display: flex; flex-direction: column; gap: 8px; }
-.sd-action-btns .btn { justify-content: center; }
-
-.sd-up-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
-.sd-up-item { display: flex; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: 8px; }
-.sd-up-main { flex: 1; min-width: 0; }
-.sd-up-name { font-size: 13px; font-weight: 600; }
-.sd-up-date { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
-.sd-up-meta { font-size: 11px; color: var(--text-muted); margin-top: 4px; display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
-.sd-up-actions { display: flex; flex-direction: column; gap: 2px; }
-.btn-icon { padding: 6px; border-radius: 6px; color: var(--text-muted); display: inline-flex; }
-.btn-icon:hover { background: var(--surface, #ffffff); color: var(--text); }
-.btn-icon.danger:hover { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #dc2626); }
-
+@media (max-width:820px) {
+  .schedule-layout { grid-template-columns:minmax(0,1fr); }
+  .schedule-calendar { max-width:460px; width:100%; box-sizing:border-box; }
+}
+@media (max-width:560px) {
+  .schedule-calendar { max-width:none; }
+  .schedule-filters { padding:12px; gap:8px; }
+  .schedule-filters > svg { display:none; }
+  .schedule-filters label { flex:1 1 130px; }
+  .agenda-head, .agenda-day > header, .schedule-row { padding:12px; }
+  .agenda-head { align-items:start; flex-wrap:wrap; }
+  .schedule-row { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .entry-hours { grid-row:2; grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; }
+  .row-actions { grid-column:2; grid-row:1; }
+}
 /* Modal */
 .special-modal { max-width: 640px; width: 100%; }
 .sd-modal-body { display: flex; flex-direction: column; gap: 0; }
@@ -869,88 +840,6 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
   /* ≥16px fields stop iOS auto-zoom on focus. */
   .special-modal select, .special-modal input { font-size: 16px; }
 }
-
-/* Below 1000px the layout is one column: the side stack follows the calendar,
-   so sticky serves no purpose and can misbehave inside the grid parent.
-   (Placed after the .sd-side base rule — equal specificity, source order wins.) */
-@media (max-width: 1000px) {
-  .sd-side { position: static; }
-}
-
-/* Sticky bottom action bar — phones/small tablets only (hidden on desktop,
-   where the side panel is visible next to the calendar). */
-.sd-mobile-bar { display: none; }
-@media (max-width: 1000px) {
-  .sd-mobile-bar {
-    /* z below the app's mobile nav layers (overlay z-30, drawer z-40) so an
-       open navigation drawer dims and covers the bar instead of vice versa. */
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
-    display: flex; align-items: center; gap: 8px;
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-    background: var(--surface, #ffffff); border-top: 1px solid var(--border);
-    box-shadow: 0 -6px 20px rgba(15, 23, 42, .08);
-    animation: sdBarIn .18s ease;
-  }
-  .sd-mobile-bar .btn { flex: 1; justify-content: center; min-height: 44px; }
-  .sd-mb-count { font-size: 12px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
-  .sd-mb-clear {
-    width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--surface, #ffffff); color: var(--text-muted);
-    display: inline-flex; align-items: center; justify-content: center;
-  }
-  /* Keep the last calendar rows / upcoming list reachable above the bar. */
-  .page { padding-bottom: 76px; }
-}
-@keyframes sdBarIn { from { transform: translateY(100%); } to { transform: none; } }
-
-/* Modal on phones: global CSS already turns it into a bottom sheet — pin the
-   footer inside the sheet so Save stays reachable while the form scrolls. */
-@media (max-width: 600px) {
-  .special-modal { display: flex; flex-direction: column; }
-  .special-modal .sd-modal-body { overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
-  .special-modal .modal-footer { position: sticky; bottom: 0; background: var(--surface, #ffffff); z-index: 2; }
-}
-
-/* Phone — narrow screens (360px/344px): fit the 7-col calendar without
-   overflow, ≥16px form fields, ≥44px-ish tap targets, nothing under 11px.
-   Kept at the END of the style block so these beat the base rules above
-   (scoped rules share specificity; source order decides). */
-@media (max-width: 600px) {
-  .cal-nav-btn { width: 40px; height: 40px; }
-  .sd-dow { font-size: 11px; letter-spacing: 0; padding: 2px 0; }
-  .sd-cell { padding: 4px 3px; min-height: 60px; border-radius: 8px; }
-  .sd-cell-num { width: 18px; height: 18px; font-size: 12px; }
-  .sd-cell-check { top: 3px; right: 3px; }
-  /* ~42px cells can't fit chip text legibly — show the icon only. */
-  .sd-event-chip { font-size: 0; padding: 2px; justify-content: center; }
-  /* Icon-only chip is interactive (opens edit) — enlarge its hit area. */
-  .sd-event-chip { min-height: 22px; padding: 4px 3px; }
-  .sd-event-more { font-size: 11px; }
-  .sd-legend { flex-wrap: wrap; gap: 8px 12px; }
-  .btn-icon { padding: 10px; }
-  /* Space out & enlarge the edit/delete tap targets in the upcoming list. */
-  .sd-up-actions { gap: 6px; }
-  .sd-up-actions .btn-icon { min-width: 40px; min-height: 40px; }
-  .sd-sel-chip button { width: 22px; height: 22px; }
-}
-
-/* Quick select */
-.sd-qs-card { padding: 16px; min-width: 0; max-width: 100%; }
-.sd-qs-range { display: flex; align-items: center; gap: 8px; }
-.sd-qs-range input { flex: 1 1 0; min-width: 0; max-width: 100%; height: 38px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #ffffff); font-size: 13px; appearance: none; -webkit-appearance: none; }
-.sd-qs-sep { color: var(--text-muted); flex-shrink: 0; }
-.sd-qs-dows { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
-.sd-qs-dow { flex: 1 1 0; min-width: 34px; padding: 7px 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface, #ffffff); font-size: 11px; font-weight: 700; color: var(--text-muted); cursor: pointer; }
-.sd-qs-dow.on { background: var(--positive-bg, #ecfdf5); border-color: var(--primary); color: var(--positive-ink, #065f46); }
-.sd-qs-add { width: 100%; justify-content: center; margin-top: 10px; }
-.sd-qs-hint { font-size: 11.5px; color: var(--text-muted); margin-top: 8px; line-height: 1.5; }
-
-/* Upcoming head + past row + clear links */
-.sd-up-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sd-clear-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--danger-ink, #dc2626); background: none; border: none; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
-.sd-clear-link:hover { background: var(--danger-bg, #fee2e2); }
-.sd-past-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-muted); }
-.sd-price-badge { display: inline-flex; padding: 1px 7px; border-radius: 999px; background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); font-weight: 700; font-size: 10.5px; }
 
 /* Pricing modes */
 .sd-price-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

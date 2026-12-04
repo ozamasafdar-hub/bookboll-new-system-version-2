@@ -147,6 +147,12 @@ class SpecialDayService
     {
         $validated = $request->validate([
             'rows'                    => 'required|array|min:1',
+            'create_only'             => 'sometimes|boolean',
+            'rows.*.windows' => 'sometimes|array|min:1',
+            'rows.*.windows.*.open_time' => 'required|date_format:H:i',
+            'rows.*.windows.*.close_time' => 'required|date_format:H:i',
+            'rows.*.windows.*.price' => 'nullable|numeric|min:0',
+            'rows.*.windows.*.currency' => 'nullable|alpha|size:3',
             'rows.*.date'             => 'required|date_format:Y-m-d',
             'rows.*.location_id'      => 'required|exists:venues,id',
             'rows.*.listing_id'       => 'nullable|exists:listings,id',
@@ -162,6 +168,7 @@ class SpecialDayService
         DB::beginTransaction();
         try {
             $created = [];
+            Venue::whereKey(array_unique(array_column($validated['rows'], 'location_id')))->orderBy('id')->lockForUpdate()->get(['id']);
             foreach ($validated['rows'] as $row) {
                 $payload = $this->normalizeDashboardRow($row);
                 if ($err = $this->assertVenueAccess((int) $payload['venue_id'])) {
@@ -173,6 +180,10 @@ class SpecialDayService
                     return $err;
                 }
 
+                if (!empty($validated['create_only']) && $this->matchingScope($payload)->exists()) {
+                    DB::rollBack();
+                    return sendError('A change already exists for this date and scope. Open it in the schedule to edit its hours or closure.', [], 409);
+                }
                 $day = $this->upsertDashboardDay($payload);
                 $created[] = $day;
             }
@@ -204,19 +215,16 @@ class SpecialDayService
             'open_time'        => 'nullable|date_format:H:i',
             'close_time'       => 'nullable|date_format:H:i',
             'custom_price'     => 'nullable|numeric|min:0',
+            'windows' => 'sometimes|array|min:1',
+            'windows.*.open_time' => 'required|date_format:H:i',
+            'windows.*.close_time' => 'required|date_format:H:i',
+            'windows.*.price' => 'nullable|numeric|min:0',
+            'windows.*.currency' => 'nullable|alpha|size:3',
             'price_multiplier' => 'nullable|numeric|min:0.01',
         ]);
 
-        $specialDay = SpecialDay::with('timeBlocks')->find($dayId);
-        if (! $specialDay) {
-            return sendError('Special day not found', [], 404);
-        }
-
         $payload = $this->normalizeDashboardRow($validated);
         if ($err = $this->assertVenueAccess((int) $payload['venue_id'])) {
-            return $err;
-        }
-        if ($err = $this->assertVenueAccess((int) $specialDay->venue_id)) {
             return $err;
         }
         if ($err = $this->validateCustomWindow($payload)) {
@@ -225,6 +233,18 @@ class SpecialDayService
 
         DB::beginTransaction();
         try {
+            Venue::whereKey($payload['venue_id'])->lockForUpdate()->firstOrFail();
+            $specialDay = SpecialDay::lockForUpdate()->find($dayId);
+            if (! $specialDay || ($err = $this->assertVenueAccess((int) $specialDay->venue_id))) {
+                DB::rollBack();
+                return $specialDay ? $err : sendError('Special day not found', [], 404);
+            }
+            $moving = (int) $specialDay->venue_id !== $payload['venue_id'] || $specialDay->listing_id != $payload['listing_id']
+                || $specialDay->date->format('Y-m-d') !== $payload['date'];
+            if ($moving && $this->matchingScope($payload)->where('id', '!=', $specialDay->id)->exists()) {
+                DB::rollBack();
+                return sendError('This venue or listing already has a change on that date.', [], 409);
+            }
             $this->applyDashboardPayload($specialDay, $payload);
             DB::commit();
 
@@ -362,10 +382,13 @@ class SpecialDayService
 
         return $blocks->map(function ($block) use ($sd, $dateStr, $uiType, $dayPrice, $multiplier) {
             $blockPrice = $block->price_per_hour !== null ? (float) $block->price_per_hour : null;
-            $customPrice = $dayPrice !== null ? $dayPrice : $blockPrice;
+            $customPrice = $blockPrice ?? $dayPrice;
 
             return [
                 'id'               => (string) $sd->id . '-' . $block->id,
+                'day_price'        => $dayPrice,
+                'window_price'     => $blockPrice,
+                'window_currency'  => $block->price_currency,
                 'location_id'      => $sd->venue_id ? (string) $sd->venue_id : null,
                 'listing_id'       => $sd->listing_id ? (string) $sd->listing_id : null,
                 'name'             => $sd->description ?: 'Special schedule',
@@ -413,8 +436,9 @@ class SpecialDayService
             'type'             => $dbType,
             'is_closed'        => $isClosed,
             'description'      => $row['name'] ?? null,
-            'open_time'        => $isClosed ? null : ($row['open_time'] ?? null),
-            'close_time'       => $isClosed ? null : ($row['close_time'] ?? null),
+            'windows'          => $isClosed ? [] : ($row['windows'] ?? [[
+                'open_time' => $row['open_time'] ?? null, 'close_time' => $row['close_time'] ?? null,
+            ]]),
             'price'            => $isClosed ? null : $customPrice,
             'price_multiplier' => $isClosed ? 1.0 : $multiplier,
         ];
@@ -422,36 +446,29 @@ class SpecialDayService
 
     protected function validateCustomWindow(array $payload)
     {
-        if ($payload['type'] !== 'special') {
-            return null;
+        if ($payload['listing_id'] && !Listing::whereKey($payload['listing_id'])->where('venue_id', $payload['venue_id'])->exists()) {
+            return sendError('Choose a listing at the selected venue.', [], 422);
         }
-        if (empty($payload['open_time']) || empty($payload['close_time'])) {
-            return sendError('Custom schedule requires open and close times.');
+        $previousEnd = null;
+        foreach (collect($payload['windows'])->sortBy('open_time') as $window) {
+            $start = $window['open_time'];
+            $end = $window['close_time'] === '00:00' ? '24:00' : $window['close_time'];
+            if (!$start || !$end || $end <= $start) return sendError('Each closing time must follow its opening time.', [], 422);
+            if ($previousEnd !== null && $start < $previousEnd) return sendError('Opening hours cannot overlap.', [], 422);
+            $previousEnd = $end;
         }
-
-        $start = Carbon::parse($payload['open_time']);
-        $end   = Carbon::parse($payload['close_time']);
-        if ($payload['close_time'] === '00:00') {
-            $end->addDay();
-        }
-        if ($end->lessThanOrEqualTo($start)) {
-            return sendError('Close time must be after open time.');
-        }
-
         return null;
+    }
+
+    protected function matchingScope(array $payload)
+    {
+        return SpecialDay::where('venue_id', $payload['venue_id'])
+            ->where('date', $payload['date'])->where('listing_id', $payload['listing_id']);
     }
 
     protected function upsertDashboardDay(array $payload): SpecialDay
     {
-        $query = SpecialDay::where('venue_id', $payload['venue_id'])
-            ->where('date', $payload['date']);
-
-        if ($payload['listing_id'] === null) {
-            $query->whereNull('listing_id');
-        } else {
-            $query->where('listing_id', $payload['listing_id']);
-        }
-
+        $query = $this->matchingScope($payload);
         $day = $query->first();
         if (! $day) {
             $day = new SpecialDay([
@@ -490,12 +507,12 @@ class SpecialDayService
 
         $day->timeBlocks()->delete();
 
-        if ($payload['type'] === 'special') {
+        foreach ($payload['windows'] as $window) {
             $day->timeBlocks()->create([
-                'start_time'     => $payload['open_time'],
-                'end_time'       => $payload['close_time'],
-                'price_per_hour' => $payload['price'],
-                'price_currency' => 'qar',
+                'start_time'     => $window['open_time'],
+                'end_time'       => $window['close_time'],
+                'price_per_hour' => array_key_exists('price', $window) ? $window['price'] : $payload['price'],
+                'price_currency' => $window['currency'] ?? 'qar',
             ]);
         }
     }

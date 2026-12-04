@@ -211,7 +211,7 @@ function resolveSlotPrice(startTime) {
     }
     return Number(selectedListing.value?.base_price) || 0
   })()
-  return applySpecialDayPrice(listPrice, daySched.value)
+  return applySpecialDayPrice(listPrice, daySched.value, startTime)
 }
 
 function isBooked(slot, bookingsList) {

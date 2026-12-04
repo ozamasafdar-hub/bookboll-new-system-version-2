@@ -354,8 +354,9 @@ const locationSpecials = computed(() => {
 })
 // Listing-scoped special days on the selected date, per venue — for the chip.
 function listingSpecialsAt(locId) {
-  return specialDays.value.filter(r =>
+  const rows = specialDays.value.filter(r =>
     r.date === selectedDate.value && r.location_id === locId && r.listing_id)
+  return [...new Set(rows.map(r => r.listing_id))]
 }
 // All special days on a date across the shown venues — month-view marker.
 function specialsOn(date) {
@@ -382,7 +383,7 @@ const openIntervalsByLoc = computed(() => {
     if (!sd) continue
     map[loc.id] = sd.closed
       ? { configured: true, open: [] }
-      : { configured: true, open: [{ startM: sd.openMins, endM: sd.closeMins }] }
+      : { configured: true, open: sd.windows.map(w => ({ startM: w.openMins, endM: w.closeMins })) }
   }
   return map
 })
@@ -662,7 +663,7 @@ function hasPendingPayment(bk) {
                   <component :is="locationSpecials[loc.id]?.closed ? CalendarX : CalendarClock" :size="11" />
                   <template v-if="locationSpecials[loc.id]?.closed">Closed — {{ locationSpecials[loc.id].name }}</template>
                   <template v-else-if="locationSpecials[loc.id]">
-                    {{ locationSpecials[loc.id].name }} · {{ fmtRange12(toTimeStr(locationSpecials[loc.id].openMins), toTimeStr(locationSpecials[loc.id].closeMins)) }}
+                    {{ locationSpecials[loc.id].name }} · {{ locationSpecials[loc.id].windows.map(w => fmtRange12(toTimeStr(w.openMins), toTimeStr(w.closeMins))).join(', ') }}
                   </template>
                   <template v-else>Special hours · {{ listingSpecialsAt(loc.id).length }} listing{{ listingSpecialsAt(loc.id).length > 1 ? 's' : '' }}</template>
                 </div>
