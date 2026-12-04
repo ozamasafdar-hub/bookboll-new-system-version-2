@@ -55,6 +55,29 @@ final class TransactionRecords
             'program_name' => $payment->subscription?->program?->name];
     }
 
+    public function document(User $actor, Payment $payment, array $records): ?array
+    {
+        if ($payment->status !== 'paid') {
+            return null;
+        }
+        $ref = 'PAY-'.str_pad((string) $payment->id, 6, '0', STR_PAD_LEFT);
+        if ($payment->source_type === 'membership' && ! empty($records['member_id'])) {
+            $receipt = ProviderMemberPayment::where('member_id', $records['member_id'])->where('method', 'stripe')
+                ->whereIn('request_id', MembershipCollection::where('payment_id', $payment->id)->select('reference'))->first();
+            if ($receipt) {
+                return ['member_id' => $records['member_id'], 'receipt_id' => $receipt->id, 'reference' => $ref,
+                    'amount' => $payment->amount, 'currency' => $payment->currency];
+            }
+        }
+        if ($payment->booking_id && in_array($payment->type, ['full', 'remaining', 'deposit'], true)
+            && $actor->hasCapability('accept_payments')) {
+            return ['booking_id' => $payment->booking_id, 'payment_id' => $payment->id, 'reference' => $ref,
+                'amount' => $payment->amount, 'currency' => $payment->currency ?: $payment->booking?->venue?->currency_override];
+        }
+
+        return null;
+    }
+
     private function visibleMember(User $actor, ?int $id): ?ProviderMember
     {
         if (! $id || ! $actor->hasAnyCapability(['view_subscriptions', 'manage_subscriptions'])) {

@@ -910,7 +910,7 @@ class PaymentService
 
     public function downloadInvoice($id)
     {
-        $payment = $this->paymentModel::with(['user', 'booking.venue'])->findOrFail($id);
+        $payment = app(PaymentDetailService::class)->find(auth()->user(), $id);
 
         $data = [
             'payment' => $payment,
@@ -927,7 +927,7 @@ class PaymentService
 
         return response()->streamDownload(function () use ($pdf) {
             echo $pdf->output();
-        }, "invoice-{$payment->id}.pdf");
+        }, "invoice-{$payment->id}.pdf", ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store']);
     }
 
     public function generatePaymentLink($request)

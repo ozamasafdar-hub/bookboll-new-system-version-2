@@ -38,6 +38,7 @@ const memberTab = (tab) => ({
       {{ record.program_name }}<template v-if="record.venue_name"> · {{ record.venue_name }}</template>
     </p>
     <p v-if="phone || email" class="tc-contact">{{ [phone, email].filter(Boolean).join(' · ') }}</p>
+    <p v-if="memberProfile && !phone" class="tc-contact">No phone number on file.</p>
     <div class="tc-actions">
       <a v-if="dial" :href="'tel:' + dial"><Phone />Call</a>
       <a

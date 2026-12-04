@@ -265,6 +265,16 @@ function close() {
   width: 100%;
   justify-content: center;
 }
+.mac-confirm:disabled {
+  background: var(--bg);
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.mac-text,
+.mac-methods .chosen {
+  color: var(--primary-ink, var(--text));
+}
 .mac-online {
   border-top: 1px solid var(--border);
   margin-top: 18px;

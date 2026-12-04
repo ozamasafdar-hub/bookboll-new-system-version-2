@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X, ArrowLeft, ArrowUpRight, Link2, ReceiptText, RotateCcw, RefreshCw, ChevronRight } from 'lucide-vue-next'
 import { fetchPaymentDetails, previewPaymentRefund, requestPaymentRefund, refreshPaymentRefund, previewCheckoutCollection, collectCheckoutPayment } from '../lib/payments.js'
 import TransactionCustomer from './TransactionCustomer.vue'
+import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import RecordLinks from './RecordLinks.vue'
 import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
@@ -137,6 +138,10 @@ onBeforeUnmount(() => { request++ })
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
         <TransactionCustomer v-if="data" :record="data.records" @navigate="emit('close',{navigating:true})"/>
+        <section v-if="data?.document && bookingCount<=1" class="pay-detail-section">
+          <h3>Customer receipt</h3><p>{{data.document.reference}} · {{money(data.document.amount,data.document.currency)}}</p>
+          <ReceiptDocumentActions :path="data.document.member_id ? '/admin/provider-members/'+data.document.member_id+'/payments/'+data.document.receipt_id+'/receipt' : '/admin/payments/'+data.document.payment_id+'/invoice'" :filename="'receipt-'+data.document.reference+'.pdf'" title="Payment receipt" :description="[data.document.reference,data.records?.name,money(data.document.amount,data.document.currency),paymentDate].filter(Boolean).join(' · ')"/>
+        </section>
         <p v-if="current.review_reason && !providerPayment" class="pay-notice">{{ current.review_reason }}</p>
         <PaymentReviewPanel v-if="!loading && !error && data?.review" :key="current.id" :payment="current" :review="data.review" @busy="reviewBusy=$event" @saved="reviewSaved"/>
         <div v-if="canRecord||(!refund&&(receiptUrl||isStripeOnlinePayment(current)))||(mayRefund&&!refundOpen)" class="pay-detail-actions">

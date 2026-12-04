@@ -201,9 +201,9 @@
                     <td style="width: 50%; vertical-align: top; padding-right: 20px; border: 0;">
                         <div style="font-weight: bold; margin-bottom: 5px;">Bill To</div>
                         <div style="line-height: 1.4;">
-                            {{ $payment->user->name ?? 'N/A' }}<br>
-                            {{ $payment->user->email ?? 'N/A' }}<br>
-                            Phone: {{ $payment->user->phone ?? 'N/A' }}
+                            {{ $payment->booking?->user?->name ?? $payment->user?->name ?? '—' }}<br>
+                            {{ $payment->booking?->user?->email ?? $payment->user?->email }}<br>
+                            {{ $payment->booking?->user?->phone ?? $payment->user?->phone }}
                         </div>
                     </td>
                     <td style="width: 50%; vertical-align: top; text-align: right; padding-left: 20px; border: 0;">
@@ -244,14 +244,14 @@
                 <td>{{ ucfirst($payment->status) }}</td>
             </tr>
             <tr>
-                <th>Notes</th>
-                <td>{{ $payment->notes }}</td>
+                <th>Listing</th>
+                <td>{{ $payment->booking?->listing?->name ?? $payment->financial_context['listing_name'] ?? '—' }}</td>
             </tr>
         </table>
 
         <!-- Total -->
         <div class="total-section">
-            <h3>Total Amount: QAR {{ number_format($payment->amount, 2) }}</h3>
+            <h3>Payment amount &nbsp; {{ $payment->currency }} {{ number_format($payment->amount, strlen((string) \App\Support\Money::factor($payment->currency))-1) }}</h3>
         </div>
 
         <!-- Signatures -->

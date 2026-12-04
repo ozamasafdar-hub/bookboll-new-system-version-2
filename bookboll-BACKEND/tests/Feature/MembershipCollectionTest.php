@@ -119,7 +119,8 @@ it('links the wallet, payment, customer and member to the same storefront receip
         ->assertJsonPath('data.program_id',$this->program->id)->assertJsonPath('data.customer_id',$this->buyer->id);
     $this->getJson('/api/admin/business-wallets/for-payment/'.$order->payment_id)->assertOk()->assertJsonPath('data.wallet.entry',$entry->id);
     $this->getJson($wallet.'/entries?statement=1&entry_id='.$entry->id)->assertOk()->assertJsonPath('data.entries.data.0.id',$entry->id);
-    $this->getJson('/api/admin/payments/'.$order->payment_id.'/details')->assertOk()->assertJsonPath('data.records.member_id',$order->member_id);
+    $this->getJson('/api/admin/payments/'.$order->payment_id.'/details')->assertOk()->assertJsonPath('data.records.member_id',$order->member_id)
+        ->assertJsonPath('data.document.receipt_id',ProviderMemberPayment::sole()->id);
 })->with(['marketplace','provider_site']);
 
 it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {

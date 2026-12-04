@@ -4,6 +4,7 @@ import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import RecordLinks from './RecordLinks.vue'
+import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
 import { X, MapPin, Calendar, Clock, User, Mail, Phone, Star, CreditCard, FileText, PhoneCall, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
 import WhatsappIcon from './WhatsappIcon.vue'
@@ -1095,6 +1096,7 @@ function sendConfirmationEmail() {
                 <span class="bdm-pmt-date">Date: {{ fmtDateTime(pmt.paid_at || pmt.created_at) }}</span>
               </div>
 
+              <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && pmt.status==='paid' && ['booking','remaining','deposit'].includes(pmt.payment_type)" :path="'/admin/payments/'+pmt.id+'/invoice'" :filename="'booking-receipt-'+pmt.id+'.pdf'" title="Booking payment receipt" :description="[bookingRef,listing?.name,pmt.currency+' '+Number(pmt.amount).toFixed(2),fmtDateTime(pmt.paid_at || pmt.created_at)].filter(Boolean).join(' · ')" />
               <RefundAttribution :refund="pmt.refund" show-receipt/>
               <p v-if="pmt.collection" class="bdm-activity-sub">Collected by {{pmt.collection.recorded_by}} · {{fmtDateTime(pmt.collection.recorded_at)}}</p>
               <p v-if="inBusinessSupport&&activeBooking&&pmt.status==='pending'&&pmt.method!=='online'" class="bdm-activity-sub">Payment collection is restricted in support sessions. Use your authorised business or superadmin account.</p>

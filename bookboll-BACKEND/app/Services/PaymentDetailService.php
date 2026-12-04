@@ -111,7 +111,9 @@ final class PaymentDetailService
         $showProcessingCost = ($current['method'] ?? null) === 'online'
             && $source->method === 'online' && in_array($source->type, ['full', 'remaining'], true)
             && (AccessScope::isPlatform($actor) || ($source->processing_cost['payer'] ?? null) === 'provider');
-        return ['records'=>app(TransactionRecords::class)->payment($actor,$selected), 'payment'=>$current, 'checkout_payment'=>$shared,
+        $records = app(TransactionRecords::class);
+        $customer = $records->payment($actor,$selected);
+        return ['records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
             'provider_payment'=>$providerPayment,
             'provider_payments'=>array_values(array_filter($providerPayments, fn ($entry) => $entry['id'] !== ($providerPayment['id'] ?? null))),

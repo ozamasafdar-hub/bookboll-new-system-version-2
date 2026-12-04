@@ -61,6 +61,18 @@ beforeEach(function () {
     $this->actingAs($this->admin);
 });
 
+it('downloads the booking payment document with its recorded currency and customer-facing fields', function () {
+    $this->payment->forceFill(['currency'=>'AUD','notes'=>'Internal processing reference'])->saveQuietly();
+    $path='/api/admin/payments/'.$this->payment->id.'/invoice';
+    $response=$this->get($path)->assertOk()->assertHeader('content-type','application/pdf');
+    expect($response->streamedContent())->toStartWith('%PDF-');
+    $html=view('pdfs.payment-invoice',['payment'=>$this->payment,'date'=>'2026-11-11'])->render();
+    expect($html)->toContain('AUD 100.00')->not->toContain('Internal processing reference');
+    $owner=User::factory()->create(['status'=>User::ACTIVE]);
+    $owner->assignRole('provider_admin');
+    $this->actingAs($owner)->getJson($path)->assertNotFound();
+});
+
 function refundPreviewForTest(): string {
     return test()->getJson('/api/admin/payments/'.test()->payment->id.'/refund-preview')->assertOk()->json('data.fingerprint');
 }
