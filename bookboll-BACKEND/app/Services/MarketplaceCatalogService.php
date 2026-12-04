@@ -343,7 +343,7 @@ class MarketplaceCatalogService
         $cands = array_values(array_filter([$base, ...$tierPrices], fn ($p) => $p > 0));
         $startPrice = $cands ? min($cands) : $base;
 
-        $holdMinutes = (int) (Setting::where('key', 'default_bookings_slot_lock_time')->value('value') ?: 10);
+        $holdMinutes = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
 
         return sendSuccess('Listing fetched successfully', [
             'detail' => [

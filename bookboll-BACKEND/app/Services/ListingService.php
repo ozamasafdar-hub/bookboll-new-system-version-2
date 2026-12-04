@@ -2341,9 +2341,7 @@ class ListingService
                 return sendError('This slot is no longer available. All courts are taken for this time.');
             }
 
-            // ?: not ?? - intval() returns 0 rather than null for a missing or
-            // non-numeric setting, which would create locks that expire instantly.
-            $lockDuration = (int) Setting::where('key', 'default_bookings_slot_lock_time')->value('value') ?: 5;
+            $lockDuration = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
 
             $lock = SlotLock::updateOrCreate(
                 [
@@ -2556,9 +2554,7 @@ class ListingService
                 return sendError('Slot lock not found');
             }
 
-            // ?: not ?? - intval() returns 0 rather than null for a missing or
-            // non-numeric setting, which would create locks that expire instantly.
-            $lockDuration = (int) Setting::where('key', 'default_bookings_slot_lock_time')->value('value') ?: 5;
+            $lockDuration = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
 
             $lock->locked_until = now()->addMinutes($lockDuration);
             $lock->save();

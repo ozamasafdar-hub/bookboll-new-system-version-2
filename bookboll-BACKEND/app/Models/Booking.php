@@ -312,7 +312,10 @@ class Booking extends Model
         static::creating(function ($booking) {
             if (auth()->check()) $booking->created_by ??= auth()->id();
             if (\Illuminate\Support\Facades\Schema::hasColumn('bookings', 'creation_context')) {
-                $booking->creation_context = \App\Support\BookingProvenance::forNew($booking);
+                $booking->creation_context = \App\Support\BookingProvenance::forNew($booking) + [
+                    'refundable_window' => ['hours' => \App\Support\BookingPolicies::published()['cancellation_hours'],
+                        'timezone' => $booking->venue?->timezone_override ?: config('app.timezone')],
+                ];
                 if ($booking->creation_context['channel'] === 'admin') {
                     $booking->origin = 'manual_admin';
                     $booking->commission_effective_pct = 0;

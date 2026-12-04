@@ -73,7 +73,7 @@ For each ID, store `<id>.json` and `<id>.evidence` beside `approval.json`. The e
 }
 ```
 
-`financial_regression.json` must additionally include `passed_rule_ids` containing **every exact rule ID** in the inventory, with no omissions or extra unknown IDs. Refund artifacts must contain `stripe_mode: "test"` and supporting processor/test evidence, never a live charge rehearsal. Production refund readiness also verifies live-key and webhook-secret configuration, without exposing the secrets. Partial refunds, separate-transfer reversals and old wallet credits remain blocked/unsupported as described in the refund workflow; evidence must not certify them as supported.
+`financial_regression.json` must additionally include `passed_rule_ids` containing **every exact rule ID** in the inventory, with no omissions or extra unknown IDs. Refund artifacts must contain `stripe_mode: "test"` and supporting processor/test evidence, never a live charge rehearsal. Production refund readiness also verifies live-key and webhook-secret configuration, without exposing the secrets. For customer cancellations, exercise the exact refundable deadline and a cancellation one second later. Confirm that deposits stay paid, the customer gateway deduction is zero, and only the cancelled booking’s eligible receipts are refunded on a shared charge. Replay the request and webhook and reconcile both wallet balances. Arbitrary partial amounts, separate-transfer reversals and ambiguous legacy wallet credits still require separate reconciliation.
 
 Three signed artifacts also require the following entries in their JSON `passed_cases` array. Attach the test output and record references in each matching evidence file.
 

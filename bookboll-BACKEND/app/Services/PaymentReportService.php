@@ -55,7 +55,7 @@ final class PaymentReportService
             'sort' => 'nullable|in:date,amount,status,method', 'sort_dir' => 'nullable|in:asc,desc',
             'scope' => 'nullable|in:all,bookboll,provider,review,fee_split',
             'collection_kind' => ['nullable', 'string', 'max:180', 'regex:/^(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other)(,(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other))*$/D'],
-            'refund_for' => ['nullable', 'string', 'max:80', 'regex:/^(provider|bookboll|unrecorded)(,(provider|bookboll|unrecorded))*$/D'],
+            'refund_for' => ['nullable', 'string', 'max:80', 'regex:/^(customer|provider|bookboll|unrecorded)(,(customer|provider|bookboll|unrecorded))*$/D'],
             'group_by' => 'nullable|in:stripe,allocation',
             'fee_rate' => ['nullable','string','max:240','regex:/^(?:unrecorded|\d{1,3}(?:\.\d+)?)(?:,(?:unrecorded|\d{1,3}(?:\.\d+)?))*$/D'],
             'presentation' => 'nullable|in:payments,receipts,fees',

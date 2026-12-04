@@ -126,7 +126,7 @@ class SettingTableSeeder extends Seeder
                 'key'         => 'cancellation_hours',
                 'value'       => 48,
                 'type'        => 'integer',
-                'description' => 'Hours before booking for refundable cancellation',
+                'description' => 'Requested advance cancellation notice in hours',
             ],
             [
                 'key'         => 'booking_hold_minutes',
@@ -136,13 +136,13 @@ class SettingTableSeeder extends Seeder
             ],
             [
                 'key'         => 'noshow_policy',
-                'value'       => 'Customer forfeits deposit. Provider receives nothing. Provider may ban the customer from the dashboard.',
+                'value'       => null,
                 'type'        => 'text',
                 'description' => 'No-show policy text shown to customers',
             ],
             [
                 'key'         => 'trial_cancel_policy',
-                'value'       => 'Customer must cancel before the trial period ends. First billing charge applies if not cancelled in time.',
+                'value'       => null,
                 'type'        => 'text',
                 'description' => 'Membership trial cancellation policy text',
             ],

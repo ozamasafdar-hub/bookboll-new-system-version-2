@@ -1950,7 +1950,8 @@ if (! function_exists('processBookingCancellation')) {
         ?string $cancelReason = null,
         bool $isSystemCancel = false,
         ?string $previousStatus = null,
-        ?string $previousPaymentStatus = null
+        ?string $previousPaymentStatus = null,
+        ?array $customerDecision = null
     ): array {
         $booking->loadMissing(['user', 'payments', 'promocode', 'listing']);
 
@@ -1964,7 +1965,7 @@ if (! function_exists('processBookingCancellation')) {
         if ($voided) $historyNotes[] = "{$voided} unpaid payment records cancelled; no further collection is due.";
 
         $giftCardAmount = (float) ($booking->gift_card_amount ?? 0);
-        if ($giftCardAmount > 0 && $user) {
+        if ($giftCardAmount > 0 && $user && ($customerDecision === null || $customerDecision['early'] === true)) {
             $existingRefund = \App\Models\Transaction::where('booking_id', $booking->id)
                 ->where('type', 'credit')
                 ->where('reason', 'LIKE', '%Gift card balance refunded%')
@@ -2039,7 +2040,12 @@ if (! function_exists('processBookingCancellation')) {
             paymentStateInPlainWords($previousPaymentStatus)
         );
 
-        if (in_array($previousPaymentStatus, [BookingPaymentStatus::DEPOSIT_PAID, BookingPaymentStatus::FULLY_PAID], true)) {
+        if ($customerDecision !== null && ($customerDecision['deposit_paid'] || $customerDecision['refund_minor'] || $previousPaymentStatus === BookingPaymentStatus::FULLY_PAID)) {
+            if ($customerDecision['early'] === false) $parts[] = 'The refundable window had closed. No customer cancellation refund is due.';
+            elseif ($customerDecision['refund_minor']) $parts[] = 'Automatic online refund requested for '.$customerDecision['currency'].' '.$customerDecision['refund_amount'].'.';
+            elseif ($customerDecision['review']) $parts[] = 'The online payment needs reconciliation.';
+            if ($customerDecision['deposit_paid']) $parts[] = 'The online deposit is retained.';
+        } elseif ($customerDecision === null && in_array($previousPaymentStatus, [BookingPaymentStatus::DEPOSIT_PAID, BookingPaymentStatus::FULLY_PAID], true)) {
             $parts[] = $paymentCount === 1
                 ? 'A refund may be owed — 1 payment record is kept against this booking.'
                 : "A refund may be owed — {$paymentCount} payment records are kept against this booking.";

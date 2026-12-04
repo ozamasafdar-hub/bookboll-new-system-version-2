@@ -18,7 +18,7 @@ final class PaymentActionEvidence
             'requested_for'=>$refund->requested_for,
             'policy_version'=>(int)($refund->policy_version ?? 1),
             'retains_bookboll_fee'=>$refund->retainsBookbollFee(),
-            'requested_for_label'=>match ($refund->requested_for) { 'provider'=>'Provider', 'bookboll'=>'Bookboll', default=>'Not recorded' },
+            'requested_for_label'=>match ($refund->requested_for) { 'customer'=>'Customer', 'provider'=>'Provider', 'bookboll'=>'Bookboll', default=>'Not recorded' },
             'submitted_by'=>$refund->requester?->full_name ?: ($refund->requester?->name ?: 'Not recorded'),
         ];
     }

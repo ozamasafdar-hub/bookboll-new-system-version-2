@@ -1,4 +1,5 @@
 <script setup>
+import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 /**
  * PayBooking.vue — /pay/:id, the page behind the desk "Pay by QR" code.
  * The customer scans the QR shown in the admin's Booking Details, lands here,
@@ -98,6 +99,7 @@ async function pay() {
         <template v-else>
           <div class="pb-payhead"><CreditCard :size="15" /> Card payment</div>
           <div class="pb-secure"><ShieldCheck :size="14" /> You'll finish on Stripe's secure checkout. Your card details never touch Bookboll.</div>
+          <BookingPolicyNotice />
           <div v-if="payErr" class="pb-payerr"><AlertTriangle :size="14" /> {{ payErr }}</div>
           <button type="button" class="pb-btn" :disabled="paying" @click="pay">
             <Loader2 v-if="paying" :size="16" class="pb-spin" />

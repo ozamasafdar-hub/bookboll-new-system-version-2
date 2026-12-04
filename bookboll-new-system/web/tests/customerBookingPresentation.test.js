@@ -9,7 +9,7 @@ test('a paid deposit confirms the reservation while keeping its arrival balance'
   assert.equal(b.statusLabel, 'confirmed')
   assert.equal(b.payment_status, 'partial')
   assert.equal(b.due, 100)
-  assert.equal(b.canCancel, false)
+  assert.equal(b.canCancel, true)
 })
 test('paid receipt evidence fixes a stale booking payment flag', () => {
   const b = mapCustomerBooking({...booking, payment_status:'pending', payments:[{type:'deposit',status:'paid'}]})

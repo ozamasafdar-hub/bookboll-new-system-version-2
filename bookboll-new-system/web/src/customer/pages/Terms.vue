@@ -1,24 +1,6 @@
 <script setup>
-/**
- * Terms.vue — Customer Terms & Conditions (public storefront page, /terms).
- *
- * Linked from the sign-up consent checkbox (AuthGate), the storefront footer and
- * checkout copy. The money sections mirror the REAL platform rules in code:
- * slot holds (bb_hold_slots + platform_settings.booking_hold_minutes), the
- * NON-REFUNDABLE online deposit that is PART of the total price, full-online
- * splits, one intro trial per customer per provider (offerGuard, email+card),
- * loyalty (marketplace-only, funded from Bookboll's fee, changeable), hosted
- * events (host runs it; seat fees on arrival or via the host's OWN connected
- * Stripe — hostPayouts.js; prize pots 100% the host's obligation; instant-join
- * auto-accept; request deadlines; host may remove joiners; Moderation.vue
- * takedowns), the entry-pass (QR / text code) identity check at the venue,
- * and social profiles/posts/DMs (app-level privacy).
- *
- * HOUSE RULE: never promise refunds anywhere — cancellations and any money
- * back are between the customer and the provider/host per their policies.
- *
- * Provider terms live separately at /for-business/terms.
- */
+import { useBookingPolicies } from '../../lib/bookingPolicies.js'
+import { cancellationNotice, cancellationRule, paymentDeadline, refundFeeRule, trialRule } from '../../../../shared/bookingPolicies.js'
 import { useSeo } from '../../lib/seo.js'
 import { businessHomeUrl } from '../../lib/crossApp.js'
 import { ScrollText } from 'lucide-vue-next'
@@ -29,7 +11,8 @@ useSeo({
   path: '/terms',
 })
 
-const UPDATED = '5 July 2026'
+const { policies, failed, reload } = useBookingPolicies()
+const UPDATED = '4 December 2026'
 
 const SECTIONS = [
   { id: 'about', n: 1, title: 'About these terms' },
@@ -82,7 +65,9 @@ const SECTIONS = [
       <section id="bookings">
         <h2>3. Bookings &amp; slot holds</h2>
         <ul>
-          <li>When you select time slots, they are <b>held for you for a short window</b> (typically 10 minutes) while you complete checkout. If the timer runs out, the slots are released for other customers and you'll need to pick again.</li>
+          <li>When you select time slots, we reserve them <template v-if="policies">for <b>{{ policies.booking_hold_minutes }} {{ policies.booking_hold_minutes === 1 ? 'minute' : 'minutes' }}</b> </template>while you complete checkout. If the timer runs out, the slots are released for other customers and you'll need to pick again.</li>
+          <li v-if="policies?.deposit_payment_timeout_minutes > 0">{{ paymentDeadline(policies.deposit_payment_timeout_minutes) }}</li>
+          <li v-if="failed" role="status">Current booking notices could not be loaded. <button type="button" @click="reload">Retry</button></li>
           <li>A booking exists only when checkout completes and you see the confirmation. Prices, availability and any venue rules shown at checkout are the ones that apply.</li>
           <li>Booked time is for the activity, capacity and duration shown on the listing.</li>
         </ul>
@@ -90,7 +75,7 @@ const SECTIONS = [
 
       <section id="payments">
         <h2>4. Payments &amp; deposits</h2>
-        <p class="tc-callout"><b>The deposit is part of the price — and it is non-refundable.</b> When a booking asks for a deposit online, that deposit counts toward your total (it is never an extra charge on top). It secures your slot and is not returned if you cancel or don't show up. The remainder is paid in person at the venue.</p>
+        <p class="tc-callout"><b>Your deposit counts toward the booking price.</b> It secures your slot. If you cancel or miss the session, your online deposit is non-refundable, including inside the refundable window. Your statutory rights are unaffected. Your booking shows the balance due on arrival.</p>
         <ul>
           <li>Payment options vary per venue. Depending on the venue and where you book, you'll pay one of: an <b>online deposit</b> (rest on arrival, in person), the <b>full amount online</b> (some venues allow this), or — on some providers' own websites — <b>everything at the venue</b>.</li>
           <li>What you pay now vs. at the venue is always itemised at checkout before you confirm. No hidden charges are added afterwards.</li>
@@ -100,16 +85,25 @@ const SECTIONS = [
 
       <section id="refunds">
         <h2>5. Cancellations, refunds &amp; no-shows</h2>
+        <p v-if="$route.query.cancellation === 'late'" class="tc-callout" role="status"><b>Booking cancelled.</b> The refundable window had closed, so no refund is due. <RouterLink to="/my-bookings">Return to My bookings</RouterLink></p>
         <ul>
-          <li><b>The online deposit is never refunded</b> — whoever cancels, and whatever the reason. It is the non-refundable part of the price.</li>
-          <li><b>Everything beyond the deposit is between you and the provider (or host).</b> Each provider sets and applies their own cancellation policy. Bookboll is the booking platform — it does not decide, guarantee, fund or process refunds on a provider's behalf.</li>
+          <li>{{ cancellationRule }}</li>
+          <li v-if="policies">{{ cancellationNotice(policies.cancellation_hours) }}</li>
+          <li><b>Bank charges and online payment gateway fees.</b> {{ refundFeeRule }} Your card issuer may apply its own exchange rate if your account currency differs from the checkout currency.</li>
+          <li>My bookings shows the deadline for your booking in the venue’s time zone. Within the refundable window, we automatically request a refund of your full online payment or any separately paid online balance. The venue handles money paid directly to it. Contact the venue or Bookboll if a payment needs reconciliation.</li>
+          <li v-if="policies?.noshow_policy" class="public-notice">{{ policies.noshow_policy }}</li>
           <li><b>If the provider cancels on you</b> (court closed, class cancelled), contact the provider: rebooking, credit or any money back for amounts they hold is handled by them under their own policy and the law that applies to them.</li>
           <li>Loyalty points redeemed on a booking the provider cancels may be re-credited by Bookboll at its discretion.</li>
           <li>Repeated no-shows can lead to booking restrictions or a ban (see section 12).</li>
         </ul>
       </section>
 
-      <section id="memberships"><h2>6. Academy and membership listings</h2><p>Choose a membership plan and pay for each period online. Your listing shows the price, access period, offers and cancellation or pause options. Free trials end on the displayed date. Providers manage class attendance.</p></section>
+      <section id="memberships">
+        <h2>6. Academy and membership listings</h2>
+        <p>Your selected plan sets the price, access dates, payment schedule and cancellation terms. These are shown before you join. Your existing membership follows the terms agreed at enrolment.</p>
+        <p>{{ trialRule }}</p>
+        <p v-if="policies?.trial_cancel_policy" class="public-notice">{{ policies.trial_cancel_policy }}</p>
+      </section>
 
       <section id="offers">
         <h2>7. Promo codes &amp; loyalty points</h2>
@@ -214,6 +208,7 @@ const SECTIONS = [
 </template>
 
 <style scoped>
+.public-notice { white-space:pre-line; overflow-wrap:anywhere; }
 .tc { max-width: 760px; margin: 0 auto; }
 .tc-hero { padding: 6px 0 4px; }
 .tc-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--brand-ink, var(--brand)); background: color-mix(in srgb, var(--brand) 12%, var(--surface, white)); padding: 5px 12px; border-radius: 999px; }

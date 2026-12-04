@@ -19,12 +19,7 @@ export const PAY_MAP = {
 
 export { holdToken } from '../lib/holdSession.js'
 
-let _holdMinutes = null
-export async function holdMinutes() {
-  if (_holdMinutes != null) return _holdMinutes
-  _holdMinutes = 10
-  return _holdMinutes
-}
+
 
 function hm(t) {
   return String(t || '').slice(0, 5)
@@ -51,7 +46,6 @@ export async function loadDayAvailability(listing, date) {
   const msg = res.message || ''
   const holiday = /holiday/i.test(msg)
   const none = !slots.length
-  if (listing?.holdMinutes) _holdMinutes = Math.max(1, Number(listing.holdMinutes) || 10)
   // A calendar that has not been RELEASED yet is not a closed day. The server
   // says which it is; the old code collapsed every failed reply into the flat
   // word "Closed", which reads as "this venue never opens then" rather than
@@ -280,13 +274,18 @@ export async function loadCustomerBookings() {
   return { bookings }
 }
 
-export async function cancelCustomerBooking(id, reason) {
+export async function previewCustomerCancellation(id) {
+  const res = await apiFetch('/customer/bookings/cancellation-preview', { query: { booking_id: id } })
+  return res.success ? res.data : { error: res.message || 'Could not load the refund estimate.' }
+}
+
+export async function cancelCustomerBooking(id, reason, fingerprint) {
   const res = await apiFetch('/customer/bookings/cancel', {
     method: 'POST',
-    body: { booking_id: id, cancel_reason: reason || undefined },
+    body: { booking_id: id, cancel_reason: reason || undefined, fingerprint },
   })
   if (!res.success) return { error: res.message || 'Sorry — the booking could not be cancelled. Please try again.' }
-  return { ok: true, booking: res.data?.booking }
+  return { ok: true, cancellation: res.data?.cancellation }
 }
 
 /**

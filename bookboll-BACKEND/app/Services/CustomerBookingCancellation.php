@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Booking;
+use App\Models\Payment;
+use App\Notifications\BookingCancelledUserNotification;
+use App\Support\BookingPolicies;
+use App\Support\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+
+final class CustomerBookingCancellation
+{
+    public const TABLE = 'customer_booking_cancellations';
+
+    public static function timing(Booking $booking): array
+    {
+        $policy = $booking->creation_context['refundable_window'] ?? [];
+        $hours = (int) ($policy['hours'] ?? BookingPolicies::published()['cancellation_hours']);
+        $zone = $policy['timezone'] ?? ($booking->venue?->timezone_override ?: config('app.timezone'));
+        $date = \App\Support\BookingDate::iso($booking->date);
+        $time = $booking->getRawOriginal('start_time');
+        if (!$date || !preg_match('/(\d{2}:\d{2}(?::\d{2})?)$/', (string) $time, $match)) {
+            return ['hours' => $hours, 'timezone' => $zone, 'cutoff' => null, 'early' => null];
+        }
+        $start = CarbonImmutable::parse($date.' '.$match[1], $zone);
+        $deadline = $start->utc()->subHours($hours)->setTimezone($zone);
+        return ['hours' => $hours, 'timezone' => $zone, 'cutoff' => $deadline->toIso8601String(), 'early' => now()->lte($deadline)];
+    }
+
+    private function ownerBooking(Request $request, bool $lock): Booking
+    {
+        $data = $request->validate(['booking_id' => 'required|integer', 'fingerprint' => 'nullable|string|size:64', 'cancel_reason' => 'nullable|string|max:255']);
+        $query = Booking::where('user_id', $request->user()->id)->whereKey($data['booking_id']);
+        return ($lock ? $query->lockForUpdate() : $query)->firstOrFail();
+    }
+
+    private function decision(Booking $booking): array
+    {
+        abort_unless(in_array($booking->status, ['pending', 'confirmed'], true), 409, 'This booking has already ended or been cancelled.');
+        $timing = self::timing($booking);
+        $currency = strtoupper($booking->currency ?: $booking->commission_currency);
+        $receipts = $booking->payments()->where('method', 'online')->where('status', 'paid')
+            ->whereIn('type', ['deposit','remaining','full'])->orderBy('id')->get();
+        $groups = [];
+        $deposit = 0;
+        $review = false;
+        foreach ($receipts as $p) {
+            if ($p->currency !== $currency) { $review = true; continue; }
+            $minor = Money::toMinor($p->amount, $currency);
+            if ($p->type === 'deposit') { $deposit += $minor; continue; }
+            if (!$timing['early'] || $p->payment_refund_id || $minor <= 0) continue;
+            $key = $p->charge_id ?: $p->payment_intent_id;
+            if (!$key) { $review = true; continue; }
+            $groups[$key] ??= ['source' => $p->id, 'minor' => 0];
+            $groups[$key]['minor'] += $minor;
+        }
+        $onlinePaid = $booking->payment_method === 'online_payment' && $booking->payment_status === 'fully_paid';
+        if ($timing['early'] && $onlinePaid && $receipts->isEmpty() && !$booking->payments()->where('status','refunded')->exists()) $review = true;
+        $amount = array_sum(array_column($groups, 'minor'));
+        $decision = $timing + ['currency' => $currency, 'refund_minor' => $amount, 'refund_amount' => Money::toMajor($amount, $currency),
+            'deposit_amount' => Money::toMajor($deposit, $currency), 'deposit_paid' => $deposit > 0 || $booking->hasPaidDeposit(),
+            'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty()))];
+        $decision['fingerprint'] = hash('sha256', json_encode([$booking->id, $decision]));
+        return $decision;
+    }
+
+    private function display(array $decision, string $state): array
+    {
+        unset($decision['groups']);
+        return $decision + ['state' => $state];
+    }
+
+    public function preview(Request $request)
+    {
+        $booking = $this->ownerBooking($request, false);
+        $saved = DB::table(self::TABLE)->where('booking_id', $booking->id)->first();
+        if ($saved) return sendSuccess('Cancellation details', $this->display(json_decode($saved->decision, true), $saved->state));
+        return sendSuccess('Cancellation estimate', $this->display($this->decision($booking), 'preview'));
+    }
+
+    public function cancel(Request $request)
+    {
+        [$id, $created] = DB::transaction(function () use ($request) {
+            $booking = $this->ownerBooking($request, true);
+            if (DB::table(self::TABLE)->where('booking_id', $booking->id)->exists()) return [$booking->id, false];
+            $decision = $this->decision($booking);
+            if ($request->filled('fingerprint')) {
+                abort_unless(hash_equals($decision['fingerprint'], $request->input('fingerprint')), 409, 'Your refund estimate changed. Review it again before cancelling.');
+            } else {
+                // Older clients can still cancel a pending unpaid reservation.
+                abort_unless($booking->status === 'pending' && $booking->payment_status === 'pending' && !$decision['deposit_paid'] && !$decision['groups'], 409, 'Review the refund estimate before cancelling.');
+            }
+            $previous = $booking->status;
+            $reason = $request->input('cancel_reason');
+            $booking->update(['status' => 'cancelled', 'cancelled_by' => $request->user()->id, 'cancelled_at' => now(), 'cancel_reason' => $reason]);
+            processBookingCancellation($booking, $request->user()->id, $reason, false, $previous, $booking->payment_status, $decision);
+            $state = $decision['groups'] ? 'queued' : ($decision['review'] ? 'review' : 'none');
+            DB::table(self::TABLE)->insert(['booking_id' => $booking->id, 'decision' => json_encode($decision),
+                'state' => $state, 'next_attempt_at' => $state === 'queued' ? now() : null, 'created_at' => now(), 'updated_at' => now()]);
+            $context = $booking->creation_context ?? [];
+            $context['customer_cancellation'] = true;
+            $booking->forceFill(['creation_context' => $context])->saveQuietly();
+            return [$booking->id, true];
+        });
+        if ($created) {
+            $booking = Booking::findOrFail($id);
+            expireOpenStripeCheckoutSessionsForBooking($booking);
+            try {
+                app(BookingService::class)->sendBookingNotification($booking, 'cancelled');
+                $booking->user?->notify(new BookingCancelledUserNotification($booking));
+            } catch (\Throwable $e) { report($e); }
+        }
+        $this->process($id);
+        $row = DB::table(self::TABLE)->where('booking_id', $id)->first();
+        return sendSuccess('Booking cancelled', ['cancellation' => $this->display(json_decode($row->decision, true), $row->state)]);
+    }
+
+    public function process(int $id): void
+    {
+        Cache::lock('customer-cancellation:'.$id, 120)->get(function () use ($id) {
+            $row = DB::table(self::TABLE)->where('booking_id', $id)->first();
+            if (!$row || !in_array($row->state, ['queued','processing'], true) || CarbonImmutable::parse($row->next_attempt_at)->isFuture()) return;
+            $decision = json_decode($row->decision, true);
+            $state = $decision['review'] ? 'review' : 'refunded';
+            $pending = false;
+            foreach ($decision['groups'] as $group) {
+                try {
+                    $result = app(PaymentRefundService::class)->refundCancelledBooking($id, $group['source'], $group['minor']);
+                    if (in_array($result, ['failed','canceled','requires_action'], true)) $state = 'review';
+                    elseif ($result !== 'succeeded') $pending = true;
+                } catch (\Throwable $e) {
+                    report($e);
+                    if ($e instanceof HttpExceptionInterface && in_array($e->getStatusCode(), [403,404,409,422], true)) $state = 'review';
+                    else $pending = true;
+                }
+            }
+            if ($pending && now()->diffInHours($row->created_at, true) < 23) $state = 'processing';
+            elseif ($pending) $state = 'review';
+            DB::table(self::TABLE)->where('booking_id', $id)->update(['state' => $state,
+                'next_attempt_at' => $state === 'processing' ? now()->addMinutes(3) : null, 'updated_at' => now()]);
+        });
+    }
+}

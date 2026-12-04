@@ -1,4 +1,5 @@
 <script setup>
+import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { selectedCountry, customer, isCustomer } from '../../lib/customerSession.js'
@@ -9,7 +10,7 @@ import { facilityPath } from '../../lib/cityPages.js'
 import { hostDraft } from '../../customer/hostDraft.js'
 import { loadListing } from '../../customer/data.js'
 import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, extensionMaxSlots, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
-import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, holdMinutes, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
+import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
 import { validatePromo } from '../../lib/promocodes.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
 import { clearCustomerLoyaltyCache } from '../../lib/customerSession.js'
@@ -75,7 +76,6 @@ async function useForGame() {
     const held = await holdSlots(l.value, date.value, sel.map(s => ({ start_time: s.start_time, end_time: s.end_time })))
     if (held && held.ok === false) { err.value = 'That time was just taken — please pick another slot.'; loadDay(); return }
     if (held?.expiresAt) holdExpiresAt = new Date(held.expiresAt).getTime()
-    else if (held?.ok) holdExpiresAt = Date.now() + (await holdMinutes()) * 60000   // degraded → still show a soft timer
   } catch { /* holds unavailable — proceed without a reservation */ }
   hostDraft.selectedCourtId = route.params.id
   hostDraft.gameDate = date.value
@@ -1104,6 +1104,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .cback-btn { background: none; border: none; cursor: pointer; padding: 0; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
 .ld-hero { height: 260px; border-radius: 20px; background-size: cover; background-position: center; background-color: var(--brand-accent); position: relative; }
+            <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
 .ld-hero.has-photo { cursor: zoom-in; }
 .ld-hero-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.85); }
 .ld-hero-expand { position: absolute; bottom: 10px; inset-inline-end: 10px; width: 32px; height: 32px; border-radius: 10px; background: rgba(8,12,20,.55); color: #fff; display: flex; align-items: center; justify-content: center; pointer-events: none; }

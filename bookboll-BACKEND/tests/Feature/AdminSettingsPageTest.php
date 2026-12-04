@@ -81,6 +81,7 @@ it('leaves no stripe credential rows behind', function () {
  ---------------------------------------------------------------------------*/
 
 it('is reachable only by a super admin', function () {
+    $this->withoutVite();
     $customer = User::factory()->create(['status' => User::ACTIVE]);
     $customer->assignRole('customer');
 
@@ -262,4 +263,53 @@ it('filters by section and by search', function () {
         ->assertDontSee('brand_name');
 
     $page->set('q', 'nothing-matches-this')->assertViewHas('totalShown', 0);
+});
+
+
+it('publishes only customer policy fields and uses the published hold for a real slot', function () {
+    $pool = courtPool(2, ['court' => ['max' => 1]]);
+    putSetting('unrelated_private_setting', 'private value', 'string', true);
+
+    $this->actingAs(settingsAdmin(), 'sanctum')->postJson('/api/admin/settings', [
+        ['key' => 'booking_hold_minutes', 'value' => '23'],
+        ['key' => 'deposit_payment_timeout_minutes', 'value' => '17'],
+        ['key' => 'payment_timeout_grace_minutes', 'value' => '3'],
+        ['key' => 'cancellation_hours', 'value' => '0'],
+        ['key' => 'noshow_policy', 'value' => 'Call reception if you will miss your session.'],
+        ['key' => 'trial_cancel_policy', 'value' => 'Check the trial end date in your membership.'],
+    ])->assertOk()->assertJsonPath('success', true);
+
+    $this->getJson('/api/marketplace/booking-policies')->assertExactJson([
+        'success' => true, 'message' => 'Booking policies', 'data' => [
+            'booking_hold_minutes' => 23, 'deposit_payment_timeout_minutes' => 17,
+            'cancellation_hours' => 0, 'noshow_policy' => 'Call reception if you will miss your session.',
+            'trial_cancel_policy' => 'Check the trial end date in your membership.',
+        ],
+    ]);
+    $this->freezeSecond();
+    $expiry = $this->postJson('/api/lock-slot', [
+        'listing_id' => $pool['listings']['court']->id, 'date' => $pool['date'],
+        'start_time' => '20:00', 'end_time' => '20:30',
+    ])->assertOk()->assertJsonPath('success', true)->json('data.locked_until');
+    expect(\Carbon\Carbon::parse($expiry)->timestamp)->toBe(now()->addMinutes(23)->timestamp);
+});
+
+it('rejects invalid policy updates without publishing part of a batch', function () {
+    putSetting('booking_hold_minutes', '14', 'integer');
+    putSetting('default_bookings_slot_lock_time', '14', 'integer');
+    $this->actingAs(settingsAdmin(), 'sanctum')->postJson('/api/admin/settings', [
+        ['key' => 'booking_hold_minutes', 'value' => '30'],
+        ['key' => 'payment_timeout_grace_minutes', 'value' => '-1'],
+    ])->assertUnprocessable();
+    $this->getJson('/api/marketplace/booking-policies')->assertJsonPath('data.booking_hold_minutes', 14);
+});
+
+it('shows legacy lock timing and suppresses obsolete stock notices on anonymous storefronts', function () {
+    putSetting('default_bookings_slot_lock_time', '12', 'integer');
+    foreach (\App\Support\BookingPolicies::ORIGINAL_NOTICES as $key => $text) {
+        putSetting($key, $text, 'text');
+    }
+    $this->getJson('/api/marketplace/booking-policies?brand_slug=academy')
+        ->assertOk()->assertJsonPath('data.booking_hold_minutes', 12)
+        ->assertJsonPath('data.noshow_policy', '')->assertJsonPath('data.trial_cancel_policy', '');
 });

@@ -84,7 +84,7 @@ class PaymentDetailController extends Controller
     }
     public function refund(Request $request, int $id, PaymentRefundService $refunds)
     {
-        $data = $request->validate(['fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'required|in:provider,bookboll']);
+        $data = $request->validate(['fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'required|in:provider,bookboll,customer']);
         return sendSuccess('Stripe refund request recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for']));
     }
     public function refresh(Request $request, int $id, PaymentRefundService $refunds)

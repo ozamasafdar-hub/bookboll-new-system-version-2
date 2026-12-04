@@ -12,7 +12,7 @@ import { loadLocations, loadFacility, loadFacilities, loadListing } from '../../
 import { canModerateCommunity } from '../../lib/communityAccess.js'
 import { createGame, gamesEnabled, probeGames, tournamentsEnabled, probeTournaments, hangoutLocationEnabled, probeHangoutLocation, ownSpotMinFee, ownSpotMinFeeCurrency, seatFee, seatFeeAt, eventSeatFeePct, SEAT_FEE_PCT, courtCommissionPct, courtDeposit, createTournament, courtPaymentPlan, splitCourt, PAY_METHOD_LABEL } from '../../customer/apiGames.js'
 import { PLAY_FORMATS } from '../../customer/matchmaking.js'
-import { loadDayAvailability, buildDaySlots, holdSlots, holdMinutes } from '../../customer/apiBooking.js'
+import { loadDayAvailability, buildDaySlots, holdSlots } from '../../customer/apiBooking.js'
 import { hostDraft, saveHostDraft, clearHostDraft } from '../../customer/hostDraft.js'
 import { loadCommunity } from '../../customer/community.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
@@ -1204,8 +1204,7 @@ async function refreshHolds() {
   if (holdRefreshing.value) return
   holdRefreshing.value = true
   try {
-    const mins = await holdMinutes()
-    const stamp = held => held?.expiresAt ? new Date(held.expiresAt).getTime() : (held?.ok ? Date.now() + mins * 60000 : 0)
+    const stamp = held => held?.expiresAt ? new Date(held.expiresAt).getTime() : 0
     if (isGameLike.value) {
       if (gCourt.value && gDate.value && gSel.value.length)
         gHoldExpiresAt.value = stamp(await holdSlots({ id: gCourt.value }, gDate.value, gSel.value.map(s => ({ start_time: s.start_time, end_time: s.end_time }))))

@@ -4,6 +4,7 @@ namespace App\Livewire\Admin\Settings;
 
 use App\Models\Setting;
 use App\Services\SettingService;
+use App\Support\BookingPolicies;
 use App\Support\SettingsRegistry;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -62,6 +63,7 @@ class Index extends Component
         $this->values = [];
         $this->original = [];
         $this->types = [];
+        $policy = BookingPolicies::fromValues($rows->pluck('value', 'key')->all());
 
         foreach ($rows as $row) {
             $this->types[$row->key] = $row->type;
@@ -73,6 +75,9 @@ class Index extends Component
                 ? (bool) $row->value
                 : (string) ($row->value ?? '');
 
+            if (array_key_exists($row->key, $policy)) {
+                $value = (string) $policy[$row->key];
+            }
             $this->values[$row->key] = $value;
             $this->original[$row->key] = $value;
         }

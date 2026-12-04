@@ -26,6 +26,12 @@ class MarketplaceCatalogController extends Controller
         return $this->brand->resolve($request);
     }
 
+    public function bookingPolicies()
+    {
+        return sendSuccess('Booking policies', \App\Support\BookingPolicies::published(), 200, false)
+            ->header('Cache-Control', 'no-store');
+    }
+
     public function listings(Request $request)
     {
         return $this->catalog->listings($request);

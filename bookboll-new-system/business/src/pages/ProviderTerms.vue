@@ -1,5 +1,6 @@
 <script setup>
 /** Provider terms: the booking wallet applies only to new bookings after rollout. */
+import { webBaseUrl } from '../lib/appBase.js'
 import { useSeo } from '../lib/seo.js'
 import BusinessHeader from '../components/BusinessHeader.vue'
 import { ScrollText } from 'lucide-vue-next'
@@ -169,8 +170,8 @@ const SECTIONS = [
         <section id="cancellations">
           <h2>12. Cancellations, no-shows &amp; refunds</h2>
           <ul>
-            <li>Publish and honour your customer cancellation policy. Cancelling a booking does not itself send a Stripe refund.</li>
-            <li><b>Online payments and deposits can be refunded by authorised Bookboll platform admins or superadmins.</b> They review the original charge and identify whether the refund was requested by the provider or initiated by Bookboll.</li>
+            <li>Publish and honour your customer cancellation policy. The <a :href="webBaseUrl() + '/terms#refunds'">customer booking terms</a> show the current checkout deadlines and cancellation notices for both storefronts. Customers can cancel pending and confirmed reservations in My bookings. Cancellations by the displayed refundable deadline automatically start a refund of eligible online payments. Online deposits are retained on customer cancellation, and a late customer cancellation receives no refund.</li>
+            <li><b>Staff-issued online refunds.</b> Authorised Bookboll admins can also issue refunds, including for deposits when the provider cancels. They review the original charge and record who requested the refund and which staff account submitted it. For an eligible customer cancellation, the customer receives the refundable amount without a gateway fee deduction. Any processing cost Stripe retains stays with the party responsible for the original fee.</li>
             <li><b>Provider-requested refunds.</b> Bookboll returns its fee on the refunded amount. For full online payments, any processing cost Stripe keeps remains a deduction from your wallet. Bookboll covers that cost for a deposit. Earlier refunds retain their recorded terms.</li>
             <li><b>Bookboll-initiated refunds:</b> Bookboll reverses its fee. The provider’s associated online earnings are reversed. Wallet reservations are restored if Stripe confirms a refund failed or was cancelled.</li>
             <li><b>Offline booking fees remain charged</b> after cancellation or a price change. They are assessed for creating the staff booking and are not part of a customer refund.</li>

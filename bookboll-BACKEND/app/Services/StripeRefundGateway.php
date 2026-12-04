@@ -24,12 +24,19 @@ class StripeRefundGateway
             $chargeId = is_string($intent->latest_charge) ? $intent->latest_charge : $intent->latest_charge?->id;
         }
         abort_unless($chargeId, 422, 'Stripe has no captured charge for this payment.');
-        return $client->charges->retrieve($chargeId, ['expand'=>['refunds']], $options)->toArray();
+        $charge = $client->charges->retrieve($chargeId, ['expand'=>['refunds']], $options)->toArray();
+        if (!empty($charge['refunds']['has_more'])) {
+            $charge['refunds']['data'] = [];
+            foreach ($client->refunds->all(['charge' => $chargeId, 'limit' => 100], $options)->autoPagingIterator() as $refund) {
+                $charge['refunds']['data'][] = $refund->toArray();
+            }
+        }
+        return $charge;
     }
 
     public function create(array $charge, string $reason, string $key, ?string $account): array
     {
-        $params = ['charge'=>$charge['id'], 'amount'=>$charge['amount'], 'reason'=>$reason,
+        $params = ['charge'=>$charge['id'], 'amount'=>$charge['refund_amount'] ?? $charge['amount'], 'reason'=>$reason,
             'metadata'=>['bookboll_refund_key'=>$key]];
         // Destination charges must reverse the provider transfer as well as the fee.
         if (!empty($charge['transfer_data']['destination'])) $params['reverse_transfer'] = true;

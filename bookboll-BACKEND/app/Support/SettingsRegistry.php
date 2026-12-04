@@ -135,9 +135,9 @@ final class SettingsRegistry
             'rules' => ['nullable', 'integer', 'min:0', 'max:720'],
         ],
         'cancellation_hours' => [
-            'group' => 'booking', 'input' => 'number', 'label' => 'Free cancellation window', 'unit' => 'hours',
-            'help' => 'Cancellations earlier than this are refundable.',
-            'rules' => ['nullable', 'integer', 'min:0', 'max:720'],
+            'group' => 'booking', 'input' => 'number', 'label' => 'Refundable window', 'unit' => 'hours',
+            'help' => 'Hours before the booking starts when eligible online payments can still be refunded. Zero allows refunds until the start. Customer cancellations always forfeit online deposits.',
+            'rules' => ['required', 'integer', 'min:0', 'max:720'],
         ],
         'max_per_slot' => [
             'group' => 'booking', 'input' => 'number', 'label' => 'Maximum bookings per slot',
@@ -153,12 +153,12 @@ final class SettingsRegistry
         'deposit_payment_timeout_minutes' => [
             'group' => 'payments', 'input' => 'number', 'label' => 'Deposit payment timeout', 'unit' => 'minutes',
             'help' => 'An unpaid deposit booking is cancelled after this long.',
-            'rules' => ['nullable', 'integer', 'min:1', 'max:1440'],
+            'rules' => ['required', 'integer', 'min:1', 'max:1440'],
         ],
         'payment_timeout_grace_minutes' => [
             'group' => 'payments', 'input' => 'number', 'label' => 'Timeout grace period', 'unit' => 'minutes',
             'help' => 'Added to the timeout before anything is auto-cancelled.',
-            'rules' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'rules' => ['required', 'integer', 'min:0', 'max:120'],
         ],
         'noshow_policy' => [
             'group' => 'payments', 'input' => 'textarea', 'label' => 'No-show policy',

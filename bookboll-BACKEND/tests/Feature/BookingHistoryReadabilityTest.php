@@ -44,6 +44,7 @@ beforeEach(function () {
         courtPool(4, ['court' => ['max' => 2]]);
 
     $this->listing = $listings['court'];
+    $this->listing->update(['payment_options' => array_merge($this->listing->payment_options ?? [], ['cash_on_arrival' => true])]);
     $this->venue   = $venue;
     $this->date    = $date;
 

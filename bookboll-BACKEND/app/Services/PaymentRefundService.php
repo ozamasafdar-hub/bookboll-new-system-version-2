@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/** Full original Stripe payment refunds, never an allocation-sized refund. */
+/** Refunds use reconciled receipt amounts and preserve the original wallet allocation. */
 final class PaymentRefundService
 {
     public function __construct(private StripeRefundGateway $gateway, private PaymentDetailService $details, private PaymentReportService $report) {}
@@ -90,28 +90,34 @@ final class PaymentRefundService
             'financial_context'=>$p->financial_context, 'allocations'=>$p->ownedAllocations->toArray()])->all();
     }
 
-    private function plan($actor, Payment $source): array
+    private function plan($actor, Payment $source, ?int $bookingScope = null): array
     {
         [$charge, $account] = $this->charge($source);
         $payments = $this->chargePayments($source, $charge);
         $this->assertWalletSafe($payments);
-        $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
-        abort_unless($authorized === $payments->count(), 403, 'This Stripe payment includes records outside your access.');
+        if ($bookingScope === null) {
+            $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
+            abort_unless($authorized === $payments->count(), 403, 'This Stripe payment includes records outside your access.');
+        }
         $currency = strtoupper($charge['currency']);
         $sum = 0;
+        $scopedAmount = 0;
         foreach ($payments->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
             $booking = $group->first()->booking;
             $facts = $booking ? array_merge($booking->getAttributes(), ['financial_context'=>$booking->financial_context ?? [], 'creation_context'=>$booking->creation_context ?? []]) : [];
             foreach (PaymentReportRules::rows($group->map(fn ($p) => $this->report->raw($p))->all(), $facts) as $row) {
                 if ($row['row_kind'] === 'receipt') continue;
                 abort_unless($row['currency'] === $currency && $row['method'] === 'online', 422, 'The linked records do not match this Stripe payment. Review them before refunding.');
-                $sum += Money::toMinor($row['amount'], $currency);
+                $minor = Money::toMinor($row['amount'], $currency);
+                $sum += $minor;
+                if ($bookingScope && (int) $booking?->id === $bookingScope) $scopedAmount += $minor;
             }
         }
         abort_unless($sum === (int)$charge['amount'], 422, 'The Stripe charge amount does not match all linked records. Review the payment before refunding.');
+        if ($bookingScope) $payments = $payments->where('booking_id', $bookingScope)->values();
         $facts = $this->facts($payments);
         $fingerprint = hash('sha256', json_encode([$charge['id'], $account, $charge['amount'], $charge['amount_refunded'] ?? 0, $facts]));
-        return compact('charge','account','payments','currency','fingerprint','facts');
+        return compact('charge','account','payments','currency','fingerprint','facts','scopedAmount');
     }
 
     public function preview($actor, int $id): array
@@ -140,16 +146,25 @@ final class PaymentRefundService
     public function refund($actor, int $id, string $fingerprint, string $reason, string $requestedFor = 'bookboll'): array
     {
         $this->authorize($actor);
-        abort_unless(in_array($requestedFor,['bookboll','provider'],true),422,'Choose who requested the refund.');
+        abort_unless(in_array($requestedFor,['bookboll','provider','customer'],true),422,'Choose who requested the refund.');
         $source = $this->details->find($actor, $id);
         $plan = $this->plan($actor, $source);
         $charge = $plan['charge'];
         return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($actor, $source, $plan, $charge, $fingerprint, $reason, $requestedFor) {
-            if ($existing = PaymentRefund::where('charge_id', $charge['id'])->first()) {
+            abort_if(PaymentRefund::where('charge_id', $charge['id'])->where('booking_scope', '>', 0)->exists(), 409, 'This charge has booking-specific refunds. Review each booking separately.');
+            if ($existing = PaymentRefund::where('charge_id', $charge['id'])->where('booking_scope', 0)->first()) {
                 return $this->details->refundSummary($existing);
             }
             abort_unless(hash_equals($plan['fingerprint'], $fingerprint), 409, 'This payment changed. Review the refund amount again.');
             abort_if(($charge['amount_refunded'] ?? 0) > 0 || !empty($charge['refunds']['data']), 409, 'Stripe already has a refund for this payment. Refresh its status.');
+            if ($requestedFor === 'customer') {
+                abort_if($plan['payments']->contains('type', 'deposit'), 422, 'Online deposits are non-refundable on customer cancellation.');
+                foreach ($plan['payments']->pluck('booking')->filter()->unique('id') as $booking) {
+                    $saved = DB::table(CustomerBookingCancellation::TABLE)->where('booking_id', $booking->id)->value('decision');
+                    $eligible = $saved ? json_decode($saved, true)['early'] : CustomerBookingCancellation::timing($booking)['early'];
+                    abort_unless($eligible, 422, 'The refundable window has closed for this booking.');
+                }
+            }
             abort_if($plan['payments']->contains(fn ($p) => $p->status !== 'paid'), 409, 'A connected payment is no longer paid.');
             $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason, $requestedFor) {
                 Booking::whereIn('id', $plan['payments']->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
@@ -171,6 +186,59 @@ final class PaymentRefundService
                 report($e);
             }
             return $this->details->refundSummary($refund->fresh());
+        });
+    }
+
+    /** Only the immutable, owner-authorised cancellation decision can start this operation. */
+    public function refundCancelledBooking(int $bookingId, int $sourceId, int $minor): string
+    {
+        $booking = Booking::findOrFail($bookingId);
+        $saved = DB::table(CustomerBookingCancellation::TABLE)->where('booking_id', $bookingId)->value('decision');
+        $decision = json_decode($saved ?? 'null', true);
+        abort_unless($decision && $decision['early'] && $booking->status === 'cancelled' && (int) $booking->cancelled_by === (int) $booking->user_id
+            && in_array(['source' => $sourceId, 'minor' => $minor], $decision['groups'], true) && $minor > 0, 409, 'No eligible cancellation decision.');
+        $source = $booking->payments()->whereIn('type', ['full','remaining'])->where('method','online')->findOrFail($sourceId);
+        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Refunds require the isolated test workspace.');
+        app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
+        [$charge] = $this->charge($source);
+        return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($booking, $bookingId, $source, $minor, $charge) {
+            $requests = PaymentRefund::where('charge_id', $charge['id'])->get();
+            $refund = $requests->firstWhere('booking_scope', $bookingId);
+            if ($refund && in_array($refund->status, ['succeeded','failed','canceled'], true)) return $refund->status;
+            $plan = $this->plan(null, $source, $bookingId);
+            $charge = $plan['charge'];
+            if ($refund) {
+                $this->sync($refund, $charge);
+                $refund->refresh();
+                if (!in_array($refund->status, ['submitting','unknown'], true)) return $refund->status;
+                abort_if($refund->created_at->lt(now()->subHours(23)), 409, 'Refund requires processor reconciliation.');
+            } else {
+                abort_if($requests->contains(fn ($r) => (int) $r->booking_scope === 0), 409, 'The charge already has a whole-payment refund.');
+                $payments = $plan['payments'];
+                abort_unless($plan['scopedAmount'] === $minor && $payments->isNotEmpty()
+                    && $payments->every(fn ($p) => $p->status === 'paid' && !$p->payment_refund_id && $p->type !== 'deposit'),
+                    409, 'The booking receipts need reconciliation before refunding.');
+                $external = collect($charge['refunds']['data'] ?? [])->contains(fn ($r) => !$requests->contains(fn ($saved) =>
+                    ($r['id'] ?? '') === $saved->stripe_refund_id || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key));
+                $reserved = $requests->whereNotIn('status', ['failed','canceled'])->sum('amount_minor');
+                abort_if($external || ($charge['amount_refunded'] ?? 0) > $reserved || $reserved + $minor > $charge['amount'], 409, 'Stripe has another refund to reconcile.');
+                $refund = DB::transaction(function () use ($booking, $source, $plan, $minor, $payments, $charge) {
+                    Booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+                    $locked = Payment::whereKey($payments->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
+                    abort_unless($this->facts($locked) === $plan['facts'] && $locked->every(fn ($p) => !$p->payment_refund_id), 409, 'Booking payments have changed.');
+                    $refund = PaymentRefund::create(['charge_id' => $charge['id'], 'booking_scope' => $booking->id,
+                        'stripe_account_id' => $plan['account'], 'idempotency_key' => (string) Str::uuid(), 'requested_by' => $booking->user_id,
+                        'source_payment_id' => $source->id, 'amount_minor' => $minor, 'currency' => $plan['currency'],
+                        'reason' => 'requested_by_customer', 'requested_for' => 'customer', 'policy_version' => 2,
+                        'payment_ids' => $locked->modelKeys(), 'before' => $locked->map->getAttributes()->all(), 'status' => 'submitting']);
+                    DB::table('payments')->whereIn('id', $locked->modelKeys())->update(['payment_refund_id' => $refund->id]);
+                    app(BusinessWalletLedger::class)->refund($refund, 'pending');
+                    return $refund;
+                });
+            }
+            $result = $this->gateway->create($charge + ['refund_amount' => $minor], 'requested_by_customer', $refund->idempotency_key, $plan['account']);
+            $this->record($refund, $result, $charge);
+            return $refund->fresh()->status;
         });
     }
 
@@ -218,7 +286,12 @@ final class PaymentRefundService
                 foreach ($bookings->whereIn('id',$depositBookings) as $booking) {
                     if ($booking->status === 'cancelled') continue;
                     $previousStatus=$booking->status; $previousPaymentStatus=$booking->payment_status;
-                    $reason='Online deposit refunded by '.($locked->requested_for === 'provider' ? 'provider request' : 'Bookboll').'. Stripe refund '.$locked->stripe_refund_id;
+                    $requester = match ($locked->requested_for) {
+                        'customer' => 'the customer',
+                        'provider' => 'the provider',
+                        default => 'Bookboll',
+                    };
+                    $reason = 'Online deposit refunded at the request of '.$requester.'. Stripe refund '.$locked->stripe_refund_id;
                     $booking->update(['status'=>'cancelled','cancelled_at'=>now(),'cancelled_by'=>$locked->requested_by,'cancel_reason'=>$reason]);
                     processBookingCancellation($booking,$locked->requested_by,$reason,false,$previousStatus,$previousPaymentStatus);
                 }
@@ -231,9 +304,9 @@ final class PaymentRefundService
         $object = $event->data->object;
         $chargeId = $event->type === 'charge.refunded' ? $object->id : $object->charge;
         if (!$chargeId) return;
-        $refund = PaymentRefund::where('charge_id', $chargeId)->first();
-        if (!$refund || ($event->account ?? null) !== $refund->stripe_account_id) return;
-        // Read current processor state to handle delayed or out-of-order events.
-        $this->sync($refund);
+        $refunds = PaymentRefund::where('charge_id', $chargeId)->where('stripe_account_id', $event->account ?? null)->get();
+        if ($refunds->isEmpty()) return;
+        $charge = $this->gateway->charge($chargeId, null, $event->account ?? null);
+        foreach ($refunds as $refund) $this->sync($refund, $charge);
     }
 }

@@ -3,6 +3,10 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use App\Support\BookingPolicies;
+use App\Support\SettingsRegistry;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,30 +33,30 @@ class SettingService
             ->pluck('value', 'key')
             ->toArray();
 
-        return sendSuccess('Settings retrieved successfully', compact('settings'));
+        return sendSuccess('Settings retrieved successfully', ['settings' => $settings, 'booking_policies' => BookingPolicies::fromValues($settings)]);
     }
 
     public function update(Request $request)
     {
+        $formData = $request->validate([
+            '*.key' => 'required|string|max:255',
+            '*.value' => 'nullable',
+        ]);
+
         try {
-            $formData = $request->validate([
-                '*.key' => 'required|string|max:255',
-                '*.value' => 'nullable',
-            ]);
-
-            DB::beginTransaction();
-
-            $updated = [];
-            foreach ($formData as $item) {
-                $updated += $this->put($item['key'], $item['value']);
-            }
-            DB::commit();
+            $updated = DB::transaction(function () use ($formData) {
+                $updated = [];
+                foreach ($formData as $item) {
+                    $updated = array_replace($updated, $this->put($item['key'], $item['value']));
+                }
+                return $updated;
+            });
 
             return sendSuccess('Settings updated successfully', ['settings' => $updated]);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (Exception $e) {
-            DB::rollBack();
             Log::error('Settings update failed: '.$e->getMessage());
-
             return sendError('Settings update failed: '.$e->getMessage());
         }
     }
@@ -61,7 +65,7 @@ class SettingService
     {
         $request->validate(['value' => 'nullable']);
 
-        $written = $this->put($key, $request->value);
+        $written = DB::transaction(fn () => $this->put($key, $request->value));
 
         return sendSuccess('Setting updated successfully', ['key' => $key, 'value' => $written[$key]]);
     }
@@ -78,6 +82,14 @@ class SettingService
     public function put(string $key, mixed $value): array
     {
         abort_if($key === ChatService::SETTINGS_KEY, 403, 'Use the superadmin chat alert controls.');
+        if ($key === 'default_bookings_slot_lock_time') {
+            return $this->put('booking_hold_minutes', $value);
+        }
+        if (in_array($key, [...BookingPolicies::PUBLIC_KEYS, 'payment_timeout_grace_minutes'], true)) {
+            Validator::make(['value' => $value], ['value' => SettingsRegistry::rulesFor($key)], [], [
+                'value' => SettingsRegistry::describe($key)['label'],
+            ])->validate();
+        }
         $value = self::normaliseValue($value);
 
         $setting = $this->settingModel::updateOrCreate(['key' => $key], ['value' => $value]);

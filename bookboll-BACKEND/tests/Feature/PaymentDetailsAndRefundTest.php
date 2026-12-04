@@ -19,10 +19,10 @@ class FakePaymentRefundGateway extends StripeRefundGateway
     public function charge(?string $chargeId, ?string $intentId, ?string $account = null): array { return $this->data; }
     public function create(array $charge, string $reason, string $key, ?string $account): array {
         $this->calls++;
-        $result = ['id'=>'re_fixture','charge'=>$charge['id'],'amount'=>$charge['amount'],'currency'=>$charge['currency'],
+        $result = ['id'=>$this->calls === 1 ? 're_fixture' : 're_fixture_'.$this->calls,'charge'=>$charge['id'],'amount'=>$charge['refund_amount'] ?? $charge['amount'],'currency'=>$charge['currency'],
             'status'=>$this->resultStatus,'metadata'=>['bookboll_refund_key'=>$key], 'created'=>time()];
-        $this->data['refunds']['data'] = [$result];
-        if ($result['status'] === 'succeeded') $this->data['amount_refunded'] = $charge['amount'];
+        $this->data['refunds']['data'][] = $result;
+        if ($result['status'] === 'succeeded') $this->data['amount_refunded'] += $result['amount'];
         if ($this->timeout) throw new RuntimeException('Simulated processor response timeout');
         return $result;
     }
@@ -142,6 +142,20 @@ it('refunds the full original charge once without changing on-site balances or o
         ->assertJsonPath('data.can_request_refund',false);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&status=refunded')->assertOk()
         ->assertJsonPath('data.summary.0.bookboll_received',0)->assertJsonPath('data.payments.total',2);
+});
+
+it('records a customer request and returns the entire charge once in its original currency', function () {
+    $this->travelTo(\Carbon\Carbon::parse('2026-11-01'));
+    $url = '/api/admin/payments/'.$this->payment->id.'/refund';
+    $request = ['fingerprint' => refundPreviewForTest(), 'reason' => 'requested_by_customer', 'requested_for' => 'customer'];
+    $this->postJson($url, $request)->assertOk()->assertJsonPath('data.requested_for_label', 'Customer');
+    $this->postJson($url, $request)->assertOk();
+    $refund = PaymentRefund::sole();
+    expect($refund->requested_for)->toBe('customer')->and((int) $refund->requested_by)->toBe(auth()->id())
+        ->and((int) $refund->amount_minor)->toBe(10000)->and($refund->currency)->toBe('QAR')
+        ->and($this->gateway->data['amount_refunded'])->toBe(10000)->and($this->gateway->calls)->toBe(1);
+    $this->getJson('/api/admin/payments/dashboard?report_version=2&refund_for=customer')
+        ->assertOk()->assertJsonPath('data.payments.total', 2);
 });
 
 it('rejects provider accounts and non-admin platform staff even with payment permissions', function () {
@@ -319,4 +333,52 @@ it('allows a platform admin and preserves original collection timestamps', funct
     expect($this->payment->fresh()->updated_at->toDateTimeString())->toBe($before)
         ->and($this->payment->fresh()->paymentRefund->requested_by)->toBe($this->admin->id);
     $this->travelBack();
+});
+
+it('applies the venue-local refundable window at its exact boundary and retains online deposits', function ($seconds, $type, $expected) {
+    $this->venue->forceFill(['timezone_override'=>'Asia/Qatar'])->save();
+    $this->booking->forceFill(['date'=>'2026-12-20', 'start_time'=>'18:00:00'])->saveQuietly();
+    $this->payment->update(['type'=>$type]);
+    $this->travelTo(\Carbon\Carbon::parse('2026-12-18 18:00:00', 'Asia/Qatar')->addSeconds($seconds));
+    $this->actingAs($this->customer);
+    $request = ['booking_id'=>$this->booking->id];
+    $estimate = $this->getJson('/api/customer/bookings/cancellation-preview?'.http_build_query($request))
+        ->assertOk()->assertJsonPath('data.refund_minor', $expected)->json('data');
+    $request['fingerprint'] = $estimate['fingerprint'];
+    $state = $expected ? 'refunded' : 'none';
+    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()->assertJsonPath('data.cancellation.state', $state);
+    $this->postJson('/api/customer/bookings/cancel', $request)->assertOk();
+    expect($this->booking->fresh()->status)->toBe('cancelled')->and($this->gateway->data['amount_refunded'])->toBe($expected)
+        ->and($this->gateway->calls)->toBe($expected ? 1 : 0)
+        ->and($this->payment->fresh()->status)->toBe($expected ? 'refunded' : 'paid');
+})->with([[0,'full',10000], [1,'full',0], [-3600,'deposit',0], [-1,'remaining',10000]]);
+
+it('requires a new confirmation if the refundable deadline passed during review and enforces ownership', function () {
+    $this->travelTo(\Carbon\Carbon::parse('2026-11-09 09:59:59', config('app.timezone')));
+    $url = '/api/customer/bookings/cancellation-preview?booking_id='.$this->booking->id;
+    $this->actingAs($this->admin)->getJson($url)->assertNotFound();
+    $preview = $this->actingAs($this->customer)->getJson($url)->assertOk()->json('data');
+    $this->travel(2)->seconds();
+    $this->postJson('/api/customer/bookings/cancel', ['booking_id'=>$this->booking->id,'fingerprint'=>$preview['fingerprint']])->assertConflict();
+    expect($this->booking->fresh()->status)->toBe('confirmed')->and($this->gateway->calls)->toBe(0);
+});
+
+it('refunds only the cancelled slot on a shared charge and refunds its sibling independently', function () {
+    $this->travelTo(\Carbon\Carbon::parse('2026-11-01'));
+    $second = Booking::withoutEvents(function () {
+        $b = $this->booking->replicate(); $b->uuid = (string)\Illuminate\Support\Str::uuid(); $b->booking_id='SECOND-SLOT'; $b->save(); return $b;
+    });
+    $p = Payment::withoutEvents(function () use ($second) {
+        $p = $this->payment->replicate(); $p->booking_id=$second->id; $p->payment_id='SECOND-CHARGE-PART'; $p->save(); return $p;
+    });
+    $this->gateway->data['amount'] = 20000;
+    $this->actingAs($this->customer);
+    foreach ([$this->booking,$second] as $index=>$booking) {
+        $preview=$this->getJson('/api/customer/bookings/cancellation-preview?booking_id='.$booking->id)->assertOk()->json('data');
+        $this->postJson('/api/customer/bookings/cancel',['booking_id'=>$booking->id,'fingerprint'=>$preview['fingerprint']])
+            ->assertOk()->assertJsonPath('data.cancellation.state','refunded');
+        if (!$index) expect($p->fresh()->status)->toBe('paid')->and($second->fresh()->status)->toBe('confirmed');
+        expect($this->gateway->data['amount_refunded'])->toBe(($index+1)*10000);
+    }
+    expect(PaymentRefund::count())->toBe(2);
 });

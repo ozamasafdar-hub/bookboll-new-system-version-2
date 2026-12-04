@@ -6,6 +6,7 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { changeOwnPassword, authError } from '../lib/auth.js'
 import { fetchSettings, updateSettings, asBool, asNumber } from '../lib/settings.js'
 import { useRouter } from 'vue-router'
+import BookingPolicyEditor from '../components/BookingPolicyEditor.vue'
 import FeatureSearch from '../components/FeatureSearch.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { askConfirm } from '../lib/confirm.js'
@@ -33,11 +34,21 @@ const notifications = ref({
   daily: false,
 })
 
-const policies = ref({
-  cancellation_hours: 48,
-  booking_hold_minutes: 10,
-  noshow_policy: 'Customer forfeits deposit. Provider receives nothing. Provider may ban the customer from the dashboard.',
-  trial_cancel_policy: 'Customer must cancel before the trial period ends. First billing charge applies if not cancelled in time.',
+const policies = ref(null)
+const publishedPolicies = ref(null)
+const settingsReady = ref(false)
+const policyError = computed(() => {
+  if (!policies.value) return ''
+  for (const [key, min, max, label] of [
+    ['booking_hold_minutes', 1, 120, 'Checkout hold'],
+    ['deposit_payment_timeout_minutes', 1, 1440, 'Online payment deadline'],
+    ['payment_timeout_grace_minutes', 0, 120, 'Processing grace period'],
+    ['cancellation_hours', 0, 720, 'Refundable window'],
+  ]) {
+    const n = policies.value[key]
+    if (!Number.isInteger(n) || n < min || n > max) return label + ' must be a whole number from ' + min + ' to ' + max + '.'
+  }
+  return ''
 })
 const policiesSaving = ref(false)
 const policiesSaved = ref(false)
@@ -46,21 +57,16 @@ const platformSaved = ref(false)
 const notificationsSaving = ref(false)
 const notificationsSaved = ref(false)
 
-function applySettingsMap(map) {
+function applySettingsMap(map, bookingPolicies) {
   const s = map || {}
   platform.value = {
     name: s.platform_name || platform.value.name,
     tagline: s.platform_tagline || platform.value.tagline,
     currency: s.platform_default_currency || platform.value.currency,
   }
-  policies.value = {
-    cancellation_hours: asNumber(s.cancellation_hours, policies.value.cancellation_hours),
-    booking_hold_minutes: asNumber(
-      s.booking_hold_minutes ?? s.default_bookings_slot_lock_time,
-      policies.value.booking_hold_minutes,
-    ),
-    noshow_policy: s.noshow_policy ?? policies.value.noshow_policy,
-    trial_cancel_policy: s.trial_cancel_policy ?? policies.value.trial_cancel_policy,
+  if (bookingPolicies) {
+    publishedPolicies.value = { ...bookingPolicies, payment_timeout_grace_minutes: asNumber(s.payment_timeout_grace_minutes, 0) }
+    policies.value = { ...publishedPolicies.value }
   }
   notifications.value = {
     newBooking: asBool(s.notify_new_booking, true),
@@ -78,7 +84,8 @@ async function loadAdminSettings() {
     pushToast(res.message || 'Could not load settings.', 'error')
     return
   }
-  applySettingsMap(res.data?.settings || {})
+  applySettingsMap(res.data?.settings || {}, res.data?.booking_policies)
+  settingsReady.value = true
 }
 
 function platformRows() {
@@ -90,12 +97,9 @@ function platformRows() {
 }
 
 function policyRows() {
-  return [
-    { key: 'cancellation_hours', value: String(Math.max(0, Number(policies.value.cancellation_hours) || 0)) },
-    { key: 'booking_hold_minutes', value: String(Math.max(1, Number(policies.value.booking_hold_minutes) || 10)) },
-    { key: 'noshow_policy', value: policies.value.noshow_policy || '' },
-    { key: 'trial_cancel_policy', value: policies.value.trial_cancel_policy || '' },
-  ]
+  return Object.entries(policies.value || {})
+    .filter(([key, value]) => value !== publishedPolicies.value?.[key])
+    .map(([key, value]) => ({ key, value: String(value) }))
 }
 
 function notificationRows() {
@@ -127,10 +131,13 @@ async function savePlatform() {
 }
 
 async function savePolicies() {
+  if (!settingsReady.value || !policies.value || policyError.value || policiesSaving.value || savingAll.value) return
+  const saved = { ...policies.value }
   policiesSaving.value = true
   const ok = await saveRows(policyRows())
   policiesSaving.value = false
   if (!ok) return
+  publishedPolicies.value = saved
   policiesSaved.value = true
   pushToast('Policies saved', 'success')
   setTimeout(() => { policiesSaved.value = false }, 2500)
@@ -147,6 +154,13 @@ async function saveNotifications() {
 }
 
 async function saveAllChanges() {
+  if (!settingsReady.value || savingAll.value || policiesSaving.value) return
+  if (policyError.value) {
+    tab.value = 'policies'
+    pushToast(policyError.value, 'error')
+    return
+  }
+  const saved = policies.value && { ...policies.value }
   savingAll.value = true
   const ok = await saveRows([
     ...platformRows(),
@@ -155,6 +169,7 @@ async function saveAllChanges() {
   ])
   savingAll.value = false
   if (!ok) return
+  publishedPolicies.value = saved
   savedAll.value = true
   pushToast('All settings saved', 'success')
   setTimeout(() => { savedAll.value = false }, 2500)
@@ -306,7 +321,7 @@ async function changePassword() {
           <h1 class="page-title">Settings</h1>
           <div class="page-subtitle">Platform-wide configuration and preferences</div>
         </div>
-        <button class="btn btn-primary" :disabled="savingAll || loading" @click="saveAllChanges">
+        <button class="btn btn-primary" :disabled="!settingsReady || savingAll || policiesSaving || loading" @click="saveAllChanges">
           {{ savingAll ? 'Saving…' : savedAll ? 'Saved!' : 'Save All Changes' }}
         </button>
       </div>
@@ -360,85 +375,20 @@ async function changePassword() {
             <div class="policy-card">
               <div class="policy-card-title"><DollarSign :size="14" /> How the deposit works</div>
               <ul class="policy-list">
-                <li><strong>Provider listings:</strong> Bookboll collects the commission % as an online deposit. The customer pays the remaining balance directly to the provider on arrival.</li>
-                <li><strong>Bookboll-owned listings:</strong> Bookboll collects 100% of the payment online — no split is required.</li>
+                <li><strong>Provider listings:</strong> Checkout shows the deposit and remaining balance for the selected listing. The online deposit counts towards the booking price.</li>
+                <li><strong>Bookboll-owned listings:</strong> Checkout uses the payment options available for the listing.</li>
                 <li>Commission changes only affect future bookings. Historical bookings retain the rate at time of creation.</li>
               </ul>
             </div>
           </div>
 
           <!-- POLICIES TAB -->
-          <div v-if="tab==='policies'">
-            <h3>Booking Policies</h3>
-            <p class="muted">Configure cancellation, no-show, and subscription trial rules. These are applied platform-wide.</p>
-
-            <!-- Facility Cancellation -->
-            <div class="policy-card">
-              <div class="policy-card-title"><AlertTriangle :size="14" /> Facility Booking Cancellation</div>
-              <div class="form-group" style="margin-top:12px;">
-                <label class="form-label">Cancellation window (hours before booking)</label>
-                <div style="display:flex; align-items:center; gap:10px;">
-                  <input type="number" min="0" max="168" v-model.number="policies.cancellation_hours" style="width:100px;" />
-                  <span class="muted" style="font-size:13px;">hours — customer must cancel at least this far in advance to be eligible for a refund</span>
-                </div>
-              </div>
-              <div class="policy-info-box">
-                <Info :size="13" />
-                <span>Cancellations made within <strong>{{ policies.cancellation_hours }} hours</strong> of the booking are marked as <strong>No-Show</strong> — no refund is issued.</span>
-              </div>
-            </div>
-
-            <!-- Checkout hold timer -->
-            <div class="policy-card" style="margin-top:14px;">
-              <div class="policy-card-title"><AlertTriangle :size="14" /> Checkout Hold Timer</div>
-              <div class="form-group" style="margin-top:12px;">
-                <label class="form-label">Reserve selected slots for (minutes)</label>
-                <div style="display:flex; align-items:center; gap:10px;">
-                  <input type="number" min="1" max="60" v-model.number="policies.booking_hold_minutes" style="width:100px;" />
-                  <span class="muted" style="font-size:13px;">minutes — how long a customer's chosen time slots stay reserved while they check out</span>
-                </div>
-              </div>
-              <div class="policy-info-box">
-                <Info :size="13" />
-                <span>While booking, a customer's selected slots are held for <strong>{{ policies.booking_hold_minutes }} minutes</strong> so no one else can take them. If they don't finish in time, the slots are released automatically. Applies to all listings.</span>
-              </div>
-            </div>
-
-            <!-- No-Show Policy -->
-            <div class="policy-card" style="margin-top:14px;">
-              <div class="policy-card-title"><AlertTriangle :size="14" /> No-Show Policy</div>
-              <div class="form-group" style="margin-top:12px;">
-                <label class="form-label">No-show policy text (shown to customers at booking)</label>
-                <textarea v-model="policies.noshow_policy" rows="3"></textarea>
-              </div>
-              <div class="policy-info-box">
-                <Info :size="13" />
-                <span>When a no-show occurs: the customer's deposit is forfeited. The provider receives nothing for that slot. The provider may ban the customer from their listings via the admin dashboard.</span>
-              </div>
-            </div>
-
-            <!-- Trial / Program Cancellation -->
-            <div class="policy-card" style="margin-top:14px;">
-              <div class="policy-card-title"><FileText :size="14" /> Membership Program / Trial Policy</div>
-              <div class="form-group" style="margin-top:12px;">
-                <label class="form-label">Trial cancellation policy text</label>
-                <textarea v-model="policies.trial_cancel_policy" rows="3"></textarea>
-              </div>
-              <div class="policy-info-box">
-                <Info :size="13" />
-                <span>Customers must cancel <strong>before the trial period ends</strong> to avoid being charged. If the trial is not cancelled in time, the first billing cycle is charged automatically.</span>
-              </div>
-            </div>
-
-            <div style="display:flex; align-items:center; gap:12px; margin-top:20px;">
-              <button class="btn btn-primary" :disabled="policiesSaving" @click="savePolicies">
-                {{ policiesSaving ? 'Saving…' : 'Save Policies' }}
-              </button>
-              <span v-if="policiesSaved" style="display:flex;align-items:center;gap:5px;color:var(--primary);font-size:13px;font-weight:600;">
-                <Check :size="14" /> Saved
-              </span>
-            </div>
-          </div>
+          <template v-if="tab==='policies'">
+            <BookingPolicyEditor v-if="policies" v-model="policies" :dirty="policyRows().length > 0"
+              :busy="policiesSaving || savingAll" :saved="policiesSaved" :error="policyError" @save="savePolicies" />
+            <p v-else-if="loading" role="status">Loading booking policies…</p>
+            <p v-else role="alert">Booking policies could not be loaded. <button class="btn" @click="loadAdminSettings">Retry</button></p>
+          </template>
           <div v-if="tab==='notifications'">
             <h3>Notifications</h3>
             <p class="muted">Choose which platform events should notify Bookboll staff.</p>

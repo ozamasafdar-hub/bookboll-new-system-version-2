@@ -836,7 +836,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::get('bookings/upcoming', [BookingController::class, 'upcoming'])->name('bookings.upcoming');
         Route::get('bookings/recent', [BookingController::class, 'recent'])->name('bookings.recent');
         Route::get('bookings/by-ids', [BookingController::class, 'getBookingsByIds'])->name('bookings.byIds');
-        Route::post('bookings/cancel', [BookingController::class, 'cancel'])->name('customer.bookings.cancel');
+        Route::get('bookings/cancellation-preview', [\App\Services\CustomerBookingCancellation::class, 'preview']);
+        Route::post('bookings/cancel', [\App\Services\CustomerBookingCancellation::class, 'cancel'])->name('customer.bookings.cancel');
         Route::put('bookings/{id}/update', [BookingController::class, 'mobileUpdateBooking'])->name('bookings.mobileUpdate');
         Route::post('payments/create-payment-intent', [PaymentController::class, 'createPaymentIntent'])->name('payments.createPaymentIntent');
         Route::post('payments/create-checkout-session', [PaymentController::class, 'createCheckoutSession'])->name('payments.createCheckoutSession');
@@ -1008,6 +1009,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('directory', [MarketplaceCatalogController::class, 'directory'])->name('directory');
     Route::get('default-city', [MarketplaceCatalogController::class, 'defaultCity'])->name('default-city');
     Route::get('served-regions', [MarketplaceCatalogController::class, 'servedRegions'])->name('served-regions');
+    Route::get('booking-policies', [MarketplaceCatalogController::class, 'bookingPolicies'])->name('booking-policies');
     Route::get('loyalty-config', [MarketplaceCatalogController::class, 'loyaltyConfig'])->name('loyalty-config');
     // Build-time sitemap generator (apps/web scripts/gen-sitemap.mjs).
     Route::get('sitemap', [MarketplaceCatalogController::class, 'sitemap'])->name('sitemap');

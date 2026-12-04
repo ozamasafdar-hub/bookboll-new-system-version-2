@@ -27,17 +27,24 @@ class BookingCancelledUserNotification extends Notification
         $mail = (new MailMessage)
             ->subject('Your Booking Has Been Cancelled')
             ->greeting('Hi ' . $booking->user->name . ',')
-            ->line('We regret to inform you that your booking for ' . $booking->listing->name . ' at ' . $booking->venue->name . ' has been cancelled.')
+            ->line('We regret to inform you that your booking for ' . ($booking->listing?->name ?: 'your booking') . ' at ' . ($booking->venue?->name ?: 'the venue') . ' has been cancelled.')
             ->line('Date: ' . BookingDate::labelOrUnknown($booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($booking->start_time, $booking->end_time))
             ->line('Cancel Reason: ' . ($booking->cancel_reason ?? 'N/A'));
 
-        if ($booking->venue->maps_url) {
+        if ($booking->creation_context['customer_cancellation'] ?? false) {
+            $saved = \Illuminate\Support\Facades\DB::table('customer_booking_cancellations')->where('booking_id', $booking->id)->value('decision');
+            $decision = json_decode($saved ?? 'null', true);
+            if ($decision && $decision['early'] === false) $mail->line('The refundable window had closed when you cancelled. No refund is due.');
+            if ($decision && $decision['deposit_paid']) $mail->line('Your online deposit is non-refundable on customer cancellation.');
+            if ($decision && $decision['refund_minor']) $mail->line('Online refund requested: '.$decision['currency'].' '.$decision['refund_amount'].'. No gateway fee is deducted.');
+        }
+        if ($booking->venue?->maps_url) {
             $mail->line('Venue Location: ' . $booking->venue->maps_url);
         }
 
         $mail->line('If this was not intended, please contact support or try booking again.')
-            ->action('View Your Bookings', config('app.frontend_url'))
+            ->action('View Your Bookings', rtrim(config('app.frontend_url'), '/').'/my-bookings')
             ->line('We hope to serve you again soon.');
 
         return $mail;
@@ -48,8 +55,8 @@ class BookingCancelledUserNotification extends Notification
         return [
             'booking_id'     => $this->booking->id,
             'booking_number' => $this->booking->booking_id,
-            'venue_name'     => $this->booking->venue->name,
-            'listing_name'   => $this->booking->listing->name,
+            'venue_name'     => $this->booking->venue?->name,
+            'listing_name'   => $this->booking->listing?->name,
             'status'         => BookingStatus::CANCELLED,
             // The booking's own day, kept distinct from when it was cancelled.
             'date'           => BookingDate::iso($this->booking->date),

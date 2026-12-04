@@ -1,4 +1,5 @@
 <script setup>
+import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { isCustomer } from '../../lib/customerSession.js'
@@ -6,6 +7,8 @@ import { ensureSignedIn } from '../../lib/authGate.js'
 import { availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
+
+const { policies, failed: policyFailed, reload: reloadPolicies } = useBookingPolicies()
 
 const props = defineProps({
   programId: { type: String, required: true },
@@ -143,6 +146,9 @@ async function submit() {
         <p><strong>Your trial ends {{ trialTerms.relative ? '' : 'on ' }}{{ trialTerms.end }}.</strong><template v-if="trialTerms.estimated"> If you confirm today, the expected end date is {{ trialTerms.estimated }}.</template></p>
         <p>{{ trialTerms.outcome }}</p>
         <p>{{ trialTerms.cancellation }}</p>
+        <p v-if="policies?.trial_cancel_policy" class="trial-notice">{{ policies.trial_cancel_policy }}</p>
+        <p v-if="policyFailed">Current trial notices could not be loaded. <button type="button" @click="reloadPolicies">Retry</button></p>
+        <RouterLink to="/terms#memberships">Membership terms</RouterLink>
       </section>
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
@@ -199,6 +205,7 @@ async function submit() {
 </template>
 
 <style scoped>
+.trial-notice { white-space:pre-line; overflow-wrap:anywhere; }
 .membership-checkout { min-width: 0; }
 .membership-checkout p { margin: 10px 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
 .trial-summary { margin: 0 0 12px; padding: 14px 16px; border-inline-start: 3px solid var(--brand); background: var(--surface-soft, var(--surface)); }

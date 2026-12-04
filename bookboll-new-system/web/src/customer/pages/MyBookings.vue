@@ -1,8 +1,10 @@
 <script setup>
+import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 import { ref, onMounted, watch, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { customer, isCustomer, selectedCountry } from '../../lib/customerSession.js'
 import { getCustomerToken } from '../../lib/api.js'
-import { loadCustomerBookings, cancelCustomerBooking } from '../../customer/apiBooking.js'
+import { loadCustomerBookings, previewCustomerCancellation, cancelCustomerBooking } from '../../customer/apiBooking.js'
 import { CalendarCheck, Search, Clock, MapPin, CheckCircle2, XCircle, CircleDashed, X } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import { fmt12 } from '../../lib/slots.js'
@@ -23,16 +25,51 @@ function canCancel(b) {
   return !!b?.canCancel
 }
 
-async function cancelBooking(b) {
-  if (!b || cancelling.value || !canCancel(b)) return
-  if (!window.confirm(`Cancel ${b.listingName} on ${fmtDate(b.booking_date)} at ${fmtTime(b.start_time)}? This can't be undone.`)) return
-  const reason = window.prompt('Optional: why are you cancelling?')
-  if (reason === null) return
+const router = useRouter()
+const dialog = ref(null)
+const selected = ref(null)
+const estimate = ref(null)
+const reason = ref('')
+const cancelError = ref('')
+const notice = ref('')
+
+async function reviewCancellation(b) {
+  selected.value = b
+  reason.value = ''
+  estimate.value = null
+  cancelError.value = ''
+  if (!dialog.value.open) dialog.value.showModal()
+  const result = await previewCustomerCancellation(b.id)
+  if (selected.value?.id !== b.id) return
+  if (result.error) cancelError.value = result.error
+  else estimate.value = result
+}
+
+function refundMoney(amount) {
+  return new Intl.NumberFormat(undefined, { style:'currency', currency:estimate.value.currency, currencyDisplay:'code' }).format(amount)
+}
+
+async function confirmCancellation() {
+  if (!estimate.value || cancelling.value) return
+  const b = selected.value
   cancelling.value = b.id
-  const res = await cancelCustomerBooking(b.id, (reason || '').trim())
+  const result = await cancelCustomerBooking(b.id, reason.value.trim(), estimate.value.fingerprint)
   cancelling.value = ''
-  if (res.error) { window.alert(res.error); return }
-  load()
+  if (result.error) {
+    await reviewCancellation(b)
+    cancelError.value = result.error
+    return
+  }
+  dialog.value.close()
+  if (result.cancellation.early === false) {
+    await router.push({ path:'/terms', query:{ cancellation:'late' }, hash:'#refunds' })
+    return
+  }
+  notice.value = result.cancellation.state === 'refunded' ? 'Booking cancelled. Your refund has been issued to the original payment method.'
+    : result.cancellation.state === 'review' ? 'Booking cancelled. Your payment needs review. Contact Bookboll with your booking reference.'
+    : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
+    : 'Booking cancelled. Your online refund is being processed.'
+  await load()
 }
 
 async function load() {
@@ -65,10 +102,30 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
 <template>
   <PersonalPage title="My bookings" description="Your upcoming visits, booking details and past reservations.">
     <template #actions><router-link to="/facilities" class="personal-button primary">Find a venue</router-link></template>
+    <p v-if="notice" class="booking-notice" role="status">{{ notice }}</p>
+    <dialog ref="dialog" class="cancel-dialog" aria-labelledby="cancel-heading" @cancel="cancelling && $event.preventDefault()" @close="selected = null">
+      <h2 id="cancel-heading">{{ estimate?.state && estimate.state !== 'preview' ? 'Cancellation details' : 'Cancel booking?' }}</h2>
+      <p v-if="selected">{{ selected.listingName }} · {{ selected.bookingRef }}</p>
+      <p v-if="!estimate && !cancelError" role="status">Checking the refund for this booking…</p>
+      <template v-if="estimate">
+        <p v-if="estimate.cutoff">Refund deadline <strong>{{ new Date(estimate.cutoff).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short', timeZone:estimate.timezone}) }} ({{ estimate.timezone }})</strong></p>
+        <p v-if="estimate.early === false" class="cancel-warning">The {{ estimate.hours }}-hour refundable window has closed. You can still cancel. You will receive no refund.</p>
+        <p v-if="estimate.deposit_paid">Your online deposit is non-refundable when you cancel.</p>
+        <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
+        <dl><div><dt>Bank charges / online payment gateway fees</dt><dd>{{ refundMoney(estimate.gateway_fee) }}</dd></div><div><dt>Online refund{{ estimate.review ? ' confirmed' : '' }}</dt><dd>{{ refundMoney(estimate.refund_amount) }}</dd></div></dl>
+        <p v-if="estimate.state === 'refunded'">Your refund was issued to the original payment method.</p>
+        <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
+        <a href="/terms#refunds" target="_blank" rel="noopener">Read the cancellation terms</a>
+        <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>
+      </template>
+      <p v-if="cancelError" role="alert">{{ cancelError }}</p>
+      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :disabled="!!cancelling" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : 'Confirm cancellation' }}</button></footer>
+    </dialog>
     <div v-if="!signedIn" class="personal-empty"><CalendarCheck :size="32" /><h2>Your bookings belong here</h2><p>Sign in to view and manage your reservations.</p><router-link to="/account" class="personal-button primary">Sign in</router-link></div>
     <div v-else-if="loading" class="personal-empty" role="status">Loading your bookings…</div>
     <div v-else-if="loadError" class="personal-empty" role="alert"><h2>Couldn't load bookings</h2><p>{{ loadError }}</p><button class="personal-button" @click="load">Try again</button></div>
     <template v-else>
+      <BookingPolicyNotice v-if="view === 'upcoming' && bookings.length" />
       <div class="personal-tools">
         <div class="personal-tabs" aria-label="Booking period"><button v-for="group in groups" :key="group.key" :aria-pressed="view === group.key" @click="view = group.key">{{ group.label }}<span>{{ group.count }}</span></button></div>
         <label class="personal-search"><Search :size="18" /><input v-model="search" aria-label="Search your bookings" placeholder="Search venue, listing or reference" /></label>
@@ -78,13 +135,19 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <article v-for="b in shown" :key="b.id" class="booking-row">
           <div class="booking-date" aria-hidden="true"><span>{{ datePart(b.booking_date, 'month') }}</span><strong>{{ datePart(b.booking_date, 'day') }}</strong></div>
           <div class="booking-info"><div class="booking-heading"><h2>{{ b.listingName }}</h2><span class="booking-status" :class="b.booking_status"><component :is="statusIcon(b)" :size="14" />{{ statusLabel[b.booking_status] || b.booking_status }}</span></div><p v-if="b.locationName"><MapPin :size="14" /><span>{{ b.locationName }}</span></p><p><Clock :size="14" /><span>{{ fmtDate(b.booking_date) }}{{ b.booking_date ? `, ${b.booking_date.slice(0,4)}` : '' }} · {{ fmtTime(b.start_time) }}<template v-if="b.end_time">–{{ fmtTime(b.end_time) }}</template></span></p><small>Reference <span data-no-translate>{{ b.bookingRef }}</span></small></div>
-          <div class="booking-payment"><strong>{{ b.currency || cur }} {{ Number(b.total).toLocaleString() }}</strong><span :class="'payment-' + b.payment_status">{{ payLabel[b.payment_status] || b.payment_status }}</span><small v-if="b.payment_status === 'partial' && !['cancelled', 'canceled', 'refunded'].includes(b.booking_status)">{{ b.due != null ? `${b.currency || cur} ${Number(b.due).toLocaleString()} due on arrival` : 'Balance due on arrival' }}</small><button v-if="view === 'upcoming' && canCancel(b)" :disabled="cancelling === b.id" @click="cancelBooking(b)"><X :size="14" />{{ cancelling === b.id ? 'Cancelling…' : 'Cancel booking' }}</button></div>
+          <div class="booking-payment"><strong>{{ b.currency || cur }} {{ Number(b.total).toLocaleString() }}</strong><span :class="'payment-' + b.payment_status">{{ payLabel[b.payment_status] || b.payment_status }}</span><small v-if="b.payment_status === 'partial' && !['cancelled', 'canceled', 'refunded'].includes(b.booking_status)">{{ b.due != null ? `${b.currency || cur} ${Number(b.due).toLocaleString()} due on arrival` : 'Balance due on arrival' }}</small><button v-if="canCancel(b)" :disabled="cancelling === b.id" @click="reviewCancellation(b)"><X :size="14" />{{ cancelling === b.id ? 'Cancelling…' : 'Cancel booking' }}</button><button v-else-if="b.customerCancellation" @click="reviewCancellation(b)">Cancellation details</button></div>
         </article>
       </div>
     </template>
   </PersonalPage>
 </template>
 <style scoped>
+.cancel-dialog { width:min(92vw,29rem); padding:24px; border:1px solid var(--border); border-radius:14px; background:var(--surface); color:var(--text); }
+.cancel-dialog::backdrop { background:rgb(15 23 42 / 55%); }.cancel-dialog h2 { margin:0; }.cancel-dialog p { line-height:1.5; }
+.cancel-dialog dl { padding:12px; background:var(--canvas); border-radius:8px; }.cancel-dialog dl div,.cancel-dialog footer { display:flex; justify-content:space-between; gap:12px; margin:8px 0; }.cancel-dialog dd { margin:0; font-weight:700; white-space:nowrap; }
+.cancel-dialog label { display:grid; gap:6px; margin:16px 0; }.cancel-dialog textarea { width:100%; padding:8px; border:1px solid var(--border); border-radius:6px; }.cancel-dialog footer { justify-content:flex-end; margin-top:18px; }.cancel-confirm { background:#b42332; color:white; }
+.cancel-warning,.booking-notice { padding:12px; border-inline-start:3px solid #a16207; background:var(--canvas); }
+
 .booking-list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); }
 .booking-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 180px; gap: 22px; padding: 24px; align-items: start; }
 .booking-row + .booking-row { border-top: 1px solid var(--border); }.booking-date { text-align: center; border-radius: 10px; background: var(--canvas); padding: 10px 4px; color: var(--brand-ink, var(--brand)); }.booking-date span { display: block; font-size: 12px; font-weight: 600; }.booking-date strong { font-size: 27px; line-height: 1.2; }

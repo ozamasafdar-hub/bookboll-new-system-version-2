@@ -45,13 +45,23 @@ class BusinessWalletProcessor
         $currency = strtoupper($charge['currency']);
         $total = (int) $charge['amount'];
         abort_unless($total > 0 && $payments->every(fn ($p) => $p->currency === $currency), 409, 'Processor reversal currency does not match its receipts.');
-        // An in-app full refund has its own reservation and fee policy. Never debit twice.
-        $internal = PaymentRefund::where('charge_id', $charge['id'])->whereNotIn('status', ['failed', 'canceled'])->first();
-        $refunded = max(0, (int) ($charge['amount_refunded'] ?? 0) - ($internal ? (int) $internal->amount_minor : 0));
-        $pending = collect($charge['refunds']['data'] ?? [])->filter(fn ($r) => in_array($r['status'] ?? '', ['pending', 'requires_action'], true) && (! $internal || ($r['id'] ?? '') !== $internal->stripe_refund_id && ($r['metadata']['bookboll_refund_key'] ?? '') !== $internal->idempotency_key))->sum('amount');
+        // Each in-app refund already reverses its own booking's wallet entries.
+        $internal = PaymentRefund::where('charge_id', $charge['id'])->whereNotIn('status', ['failed','canceled'])->get();
+        $processorRefunds = collect($charge['refunds']['data'] ?? []);
+        $known = fn ($r) => $internal->contains(fn ($saved) => ($r['id'] ?? '') === $saved->stripe_refund_id
+            || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key);
+        $matched = $processorRefunds->filter($known)->where('status', 'succeeded');
+        $internalReturned = $internal->filter(fn ($saved) => $saved->status === 'succeeded' || $matched->contains(fn ($r) =>
+            ($r['id'] ?? '') === $saved->stripe_refund_id || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key))->sum('amount_minor');
+        $refunded = max(0, (int) ($charge['amount_refunded'] ?? 0) - $internalReturned);
+        $pending = $processorRefunds->reject($known)->whereIn('status', ['pending','requires_action'])->sum('amount');
         $activeDispute = $dispute && in_array($dispute['status'] ?? '', ['needs_response', 'under_review', 'lost'], true);
         $disputed = $activeDispute ? (int) $dispute['amount'] : 0;
-        $loss = $internal ? 0 : min($total, $refunded + $pending + $disputed);
+        $coveredIds = $internal->flatMap(fn ($refund) => $refund->payment_ids)->unique()->all();
+        $payments = $payments->whereNotIn('id', $coveredIds);
+        $total = max(0, $total - $internal->sum('amount_minor'));
+        if (!$total) return;
+        $loss = min($total, $refunded + $pending + $disputed);
         $state = ($pending > 0 || $activeDispute && $dispute['status'] !== 'lost') ? 'disputed' : 'refunded';
         $cursor = 0;
         foreach ($payments as $p) {

@@ -31,7 +31,8 @@ export function mapCustomerBooking(row) {
     payment_status,
     due,
     statusLabel: booking_status,
+    customerCancellation: !!row.creation_context?.customer_cancellation,
     paymentMethod: row.payment_method || '',
-    canCancel: booking_status === 'pending' && !depositPaid && payment_status === 'pending',
+    canCancel: ['pending','confirmed'].includes(booking_status) && payment_status !== 'refunded',
   }
 }
