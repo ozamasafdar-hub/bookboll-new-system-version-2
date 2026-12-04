@@ -927,7 +927,17 @@ class AuditReadmeAlamgir extends Command
             'deleting an account removes its records through the foreign key'
         );
 
-        // 22. Own-site owner review path (readmeAlamgir §5)
+        if (\App\Services\BusinessWalletLedger::enabled()) {
+            $methods = \App\Support\ListingPaymentMethods::options(['deposit_enabled'=>false, 'site_online_enabled'=>false]);
+            $this->check(
+                'Pooled wallets offer full online checkout without a legacy payout connection',
+                $methods['site_online_enabled'] && !$methods['site_deposit_enabled']
+                    && !\App\Support\OwnSiteReview::scopeNeedsReview(\App\Models\Listing::query())->exists(),
+                'Verify receipt, pooled AUD and Wise evidence with payments:release-check before live use'
+            );
+        }
+
+        // Legacy own-site owner review path (readmeAlamgir §5)
         $this->check(
             'Routes: own-site review queue + apply',
             $this->hasRoute('GET', 'listings/own-site-review')
@@ -968,7 +978,7 @@ class AuditReadmeAlamgir extends Command
             'one definition, asked two ways, pinned by a test'
         );
         $this->check(
-            'Full online payment stays the business\'s own choice',
+            'Legacy review preserves the business owner\'s checkout choices',
             (function () {
                 $src = $this->code('Services/OwnSiteReviewService.php');
 
@@ -987,7 +997,7 @@ class AuditReadmeAlamgir extends Command
                     && str_contains($src, 'if (! in_array($method, $this->allowedMethods($user), true)) {')
                     && str_contains($src, "'allowed_methods' => \$this->allowedMethods(\$user)");
             })(),
-            'a platform admin must not move another business onto its own wallet'
+            'in legacy mode, only the business owner can switch to a connected payment account'
         );
         $this->check(
             'A bulk apply reports what it refused',

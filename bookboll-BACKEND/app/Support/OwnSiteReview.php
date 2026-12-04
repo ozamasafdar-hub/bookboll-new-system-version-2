@@ -88,6 +88,9 @@ class OwnSiteReview
      */
     public static function scopeNeedsReview($query)
     {
+        // The wallet policy enables full online checkout independently of the stored legacy flags.
+        if (\App\Services\BusinessWalletLedger::enabled()) return $query->whereRaw('1 = 0');
+
         $truthy = self::TRUTHY_JSON;
 
         return $query

@@ -1,22 +1,7 @@
 <?php
 
-/**
- * The owner review path for own-site listings that take no online bookings.
- *
- * Payment on arrival was removed from the own-site channel, so a listing that
- * offered only cash there now takes nothing — the storefront says online
- * booking is unavailable and BookingService refuses the request however it
- * arrives. That part shipped.
- *
- * What was missing is the way out. The document is explicit about both halves:
- * "Provide an owner review path to select a supported method; do not silently
- * enable deposits on the owner's behalf." Enabling deposits for them would
- * start charging their customers a fee they never agreed to collect.
- *
- * These pin that nothing is decided for the owner, that the queue and the
- * per-listing check cannot disagree, and that a bulk apply reports what it
- * refused instead of letting an owner believe everything is fixed.
- */
+// This queue lets an owner resolve stored legacy checkout settings.
+// Pooled-wallet deployments supply methods through ListingPaymentMethods.
 
 use App\Models\Business;
 use App\Models\Listing;
@@ -34,6 +19,7 @@ use Spatie\Permission\Models\Role;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    config(['business_wallet.enabled' => false]);
     foreach (['provider_admin', 'super_admin'] as $r) {
         Role::findOrCreate($r, 'web');
     }
@@ -134,6 +120,18 @@ function applyReview(User $actor, array $payload)
 }
 
 // ── Who is in the queue ──────────────────────────────────────────────────────
+
+it('keeps wallet-enabled listings out of legacy review and preserves their stored settings', function () {
+    $listing = legacyCashOnly($this->venue);
+    $original = $listing->fresh()->getRawOriginal('payment_options');
+    config(['business_wallet.enabled' => true]);
+    expect($listing->fresh()->payment_options['site_online_enabled'])->toBeTrue()
+        ->and(OwnSiteReview::needsReview($listing->fresh()))->toBeFalse();
+    reviewQueue($this->owner)->assertOk()->assertJsonPath('data.total', 0);
+    applyReview($this->owner, ['listing_ids'=>[$listing->id], 'method'=>'deposit'])->assertOk()
+        ->assertJsonPath('data.applied', [])->assertJsonPath('data.refused.0.reason', 'already_resolved');
+    expect($listing->fresh()->getRawOriginal('payment_options'))->toBe($original);
+});
 
 it('lists the own-site listings that can no longer be booked', function () {
     $broken = legacyCashOnly($this->venue, ['name' => 'Cash Only Court']);
