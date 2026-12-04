@@ -68,7 +68,7 @@ export function labelFor(options, value) {
 }
 export const money = (amount, currency) => {
   if (amount === null || amount === undefined || !Number.isFinite(Number(amount))) return '—'
-  try { return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' }).format(Number(amount)) }
+  try { return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code', maximumFractionDigits: 3 }).format(Number(amount)) }
   catch { return `${currency || 'Currency missing'} ${Number(amount).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}` }
 }
 const localDate = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`

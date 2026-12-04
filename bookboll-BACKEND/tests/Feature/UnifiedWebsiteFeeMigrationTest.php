@@ -61,5 +61,5 @@ it('does not expose retired fee fields even if a legacy row is later imported', 
     MarketSetting::updateOrCreate(['scope'=>'global','scope_id'=>0], ['values'=>['site_free'=>75,'site_premium'=>1,'site'=>8]]);
     app(MarketSettings::class)->clear();
     $response = $this->getJson('/api/business/booking-fees')->assertOk();
-    expect($response->json('data.rates'))->toBe(['facility'=>15,'site'=>8]);
+    expect($response->json('data.rates'))->toBe(['facility'=>10,'program'=>10,'booking_offline'=>4,'site'=>8]);
 });

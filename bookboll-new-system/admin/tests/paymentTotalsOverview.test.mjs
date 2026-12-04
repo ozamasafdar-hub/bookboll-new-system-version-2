@@ -36,6 +36,10 @@ test('uses the applicable fee payer and preserves signed amounts in their own cu
   }
 })
 
+test('keeps recorded fractional amounts even when locale defaults round the currency to whole units',async()=>{
+  const html=await render({summary:[{currency:'PKR',collected_sales:25.75,platform_fees:1.03,provider_bank_charges:0,provider_sales_net_revenue:24.72}]})
+  for(const amount of ['25.75','1.03','24.72']) assert.ok(html.includes('PKR '+amount))
+})
 test('distinguishes unknown costs from confirmed fees',async()=>{
   const html=await render({platform:true,summary:[
     {currency:'QAR',bank_charges:null,bank_charges_incomplete:true,sales_net_revenue:80},
