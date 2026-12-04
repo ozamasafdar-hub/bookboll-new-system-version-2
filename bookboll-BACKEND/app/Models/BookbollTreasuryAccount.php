@@ -9,5 +9,16 @@ class BookbollTreasuryAccount extends Model
     protected $hidden = ['bank', 'payout_banks'];
     protected $casts = ['payout_banks'=>'encrypted:array', 'bank'=>'encrypted:array', 'reserve_minor'=>'integer', 'synced_at'=>'datetime'];
     public function entries() { return $this->hasMany(BookbollTreasuryEntry::class, 'account_id'); }
+    public function cashEntries()
+    {
+        $entries = $this->entries();
+        if ($this->mode === 'recorded') {
+            $entries->where(fn ($q) => $q
+                ->where(fn ($q) => $q->where('type', 'wise_deposit_share')->whereNotNull('wise_deposit_id')->whereNotNull('payment_id'))
+                ->orWhere(fn ($q) => $q->whereIn('type', ['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')));
+        }
+        return $entries;
+    }
+
     public function transfers() { return $this->hasMany(BookbollTreasuryTransfer::class, 'account_id'); }
 }

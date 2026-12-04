@@ -92,6 +92,7 @@ class BookbollTreasury
 
     public function balances(BookbollTreasuryAccount $a): array
     {
+        if ($a->mode === 'recorded') return app(WiseDepositReconciliation::class)->balances($a);
         $cash = (int)$a->entries()->sum('amount_minor');
         $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])
             ->whereNotIn('id', BookbollTreasuryEntry::where('account_id',$a->id)->where('type','bank_transfer')->select('transfer_id'))->sum('debit_minor');
@@ -105,7 +106,7 @@ class BookbollTreasury
             $reserved += $providerReserved;
         }
         // Real earnings never become cash simply because a Stripe charge exists.
-        $available = $a->mode === 'recorded' ? 0 : max(0, $cash - $reserved - $a->reserve_minor);
+        $available = max(0, $cash - $reserved - $a->reserve_minor);
         return ['cash_minor'=>$cash, 'available_minor'=>$available, 'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
             'provider_reserved_minor'=>$providerReserved, 'provider_sent_minor'=>$providerSent,
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum('target_minor'),

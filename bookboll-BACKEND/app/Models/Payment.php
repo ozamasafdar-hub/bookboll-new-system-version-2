@@ -64,6 +64,11 @@ class Payment extends Model
         return $this->hasMany(PaymentAllocation::class);
     }
 
+    public function wiseDepositShare()
+    {
+        return $this->hasOne(BookbollTreasuryEntry::class)->where('type', 'wise_deposit_share')->whereNotNull('wise_deposit_id');
+    }
+
     public function paymentRefund()
     {
         return $this->belongsTo(PaymentRefund::class);

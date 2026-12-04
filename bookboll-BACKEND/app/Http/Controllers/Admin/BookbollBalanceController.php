@@ -102,7 +102,10 @@ class BookbollBalanceController extends Controller
     public function activity(Request $r, BookbollTreasury $service)
     {
         $this->authorizeActor($r); $d = $this->filters($r); $a = $service->account($d['mode'] ?? 'recorded');
-        $q = $a->entries()->select('bookboll_treasury_entries.*')->selectRaw('(SELECT COALESCE(SUM(e.amount_minor),0) FROM bookboll_treasury_entries e WHERE e.account_id = bookboll_treasury_entries.account_id AND e.id <= bookboll_treasury_entries.id) as balance_after_minor');
+        $running = $a->cashEntries()->selectRaw('COALESCE(SUM(amount_minor), 0)')->whereColumn('id', '<=', 'outer_entry.id');
+        $q = \App\Models\BookbollTreasuryEntry::from('bookboll_treasury_entries as outer_entry')
+            ->whereIn('outer_entry.id', $a->cashEntries()->select('id'))
+            ->select('outer_entry.*')->addSelect(['balance_after_minor'=>$running->getQuery()]);
         if (!empty($d['search'])) $q->where('description','like','%'.addcslashes($d['search'],'%_\\').'%');
         if (!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
         if (!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);

@@ -18,7 +18,7 @@ class BookbollEarnings
             ->where('method', 'online')->whereNotNull('charge_id')
             ->whereIn('status', ['paid', 'refunded'])
             ->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])
-            ->with(['booking:id,booking_id,listing_id,venue_id', 'booking.listing:id,name', 'booking.venue:id,name', 'paymentRefund']);
+            ->with(['booking:id,booking_id,listing_id,venue_id', 'booking.listing:id,name', 'booking.venue:id,name', 'paymentRefund', 'wiseDepositShare']);
     }
 
     public function row(Payment $p): array
@@ -47,6 +47,9 @@ class BookbollEarnings
         if ($confirmed && $p->source_type==='membership' && $p->processor_adjustment) {
             $adjustment=-(int)round(($owned?$gross:$commission)*$p->processor_adjustment['loss_minor']/max(1,Money::toMinor($p->amount,$p->currency)));
             $earnings=($owned?$gross:$commission)-$expense+$adjustment;
+        }
+        if ($state === 'Awaiting Wise reconciliation' && $p->wiseDepositShare) {
+            $state = 'Reconciled in Wise';
         }
         // Display the original agreement when available. Payouts use AUD ledger amounts.
         $originalCommission = $p->financial_context['net_fee_minor'] ?? null;

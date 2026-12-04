@@ -631,3 +631,58 @@ it('excludes known provider payout banks from the company picker and rejects dir
     $this->postJson('/api/admin/bookboll-balance/sandbox',['recipient_id'=>4])->assertConflict();
     Http::assertNotSent(fn ($r)=>str_ends_with($r->url(),'/accounts/4'));
 });
+
+function mixedWiseDepositEvidence(): array
+{
+    return [
+        ['query'=>['currency'=>'AUD','accountId'=>42], 'endOfStatementBalance'=>['value'=>9000], 'transactions'=>[
+            ['referenceNumber'=>'TRANSFER-42','type'=>'CREDIT','amount'=>['value'=>97,'currency'=>'AUD'],
+                'date'=>'2026-12-04T10:00:00Z','details'=>['paymentReference'=>'Stripe po_fixture']],
+        ]],
+        ['id'=>'po_fixture','automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','amount'=>9700,'currency'=>'aud'],
+        [['id'=>'txn_fixture','type'=>'charge','source'=>'ch_fixture','currency'=>'aud','amount'=>10000,'fee'=>300,'net'=>9700]],
+    ];
+}
+
+it('allocates a mixed Wise credit once and deducts the company transfer exactly once at each stage', function () {
+    [$statement, $payout, $items] = mixedWiseDepositEvidence();
+    $payment = treasuryPayment(['balance_transaction_id'=>'txn_fixture','settlement_payment_minor'=>10000,'settlement_fee_minor'=>300,
+        'settlement_bookboll_fee_minor'=>700], [], ['charge_id'=>'ch_fixture']);
+    $account = $this->treasury->account('recorded');
+    $account->entries()->create(['type'=>'opening','amount_minor'=>900000,'description'=>'Unclassified pool','event_key'=>'unknown-opening']);
+    $read = fn () => $this->getJson('/api/admin/bookboll-balance')->assertOk();
+    $read()->assertJsonPath('data.balances.available_minor', 0)->assertJsonPath('data.balances.awaiting_minor', 700);
+    $post = fn () => app(\App\Services\WiseDepositReconciliation::class)->reconcile($statement, '42', 'TRANSFER-42', $payout, $items);
+    expect($post())->toBe(700)->and($post())->toBe(700);
+    $read()->assertJsonPath('data.balances.available_minor', 700)->assertJsonPath('data.balances.awaiting_minor', 0);
+    $this->getJson('/api/admin/bookboll-balance/activity')->assertOk()->assertJsonPath('data.entries.total', 1)
+        ->assertJsonPath('data.entries.data.0.amount_minor',700)->assertJsonPath('data.entries.data.0.metadata.provider_share_minor',9000);
+    $transfer = treasuryTransfer(150);
+    $transfer->update(['account_id'=>$account->id,'status'=>'processing']);
+    $account->update(['reserve_minor'=>50]);
+    $read()->assertJsonPath('data.balances.available_minor',300)->assertJsonPath('data.balances.reserved_minor',350);
+    $this->treasury->transition($transfer,'sent');
+    $this->treasury->transition($transfer,'sent');
+    $read()->assertJsonPath('data.balances.available_minor',300)->assertJsonPath('data.balances.reserved_minor',0);
+    $payment->forceFill(['status'=>'refunded'])->saveQuietly();
+    $read()->assertJsonPath('data.balances.available_minor',0)->assertJsonPath('data.balances.adjustment_hold_minor',700);
+});
+
+it('rejects unverified Wise deposits without posting any part of the payout', function (string $fault) {
+    [$statement, $payout, $items] = mixedWiseDepositEvidence();
+    treasuryPayment(['balance_transaction_id'=>'txn_fixture','settlement_payment_minor'=>10000,'settlement_fee_minor'=>300,
+        'settlement_bookboll_fee_minor'=>700], [], ['charge_id'=>'ch_fixture']);
+    if ($fault === 'reference') $statement['transactions'][0]['details']['paymentReference'] = 'po_fixture2';
+    if ($fault === 'direction') $statement['transactions'][0]['type'] = 'DEBIT';
+    if ($fault === 'amount') $statement['transactions'][0]['amount']['value'] = 98;
+    if ($fault === 'balance') $statement['query']['accountId'] = 41;
+    if ($fault === 'incomplete') $items[0]['net']--;
+    if ($fault === 'unallocated') {
+        $items[] = ['id'=>'txn_2','type'=>'charge','source'=>'ch_missing','currency'=>'aud','amount'=>100,'fee'=>0,'net'=>100];
+        $payout['amount'] += 100;
+        $statement['transactions'][0]['amount']['value']++;
+    }
+    expect(fn () => app(\App\Services\WiseDepositReconciliation::class)->reconcile($statement,'42','TRANSFER-42',$payout,$items))
+        ->toThrow(HttpException::class);
+    expect(\Illuminate\Support\Facades\DB::table('bookboll_wise_deposits')->count())->toBe(0)->and(BookbollTreasuryEntry::count())->toBe(0);
+})->with(['reference','direction','amount','balance','incomplete','unallocated']);
