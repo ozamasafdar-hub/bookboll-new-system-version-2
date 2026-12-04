@@ -79,15 +79,14 @@ export function addonAmount(addon, qty) {
  * Resolve the payment options that apply for the current SURFACE.
  *  - 'marketplace' (default): the listing's standard options, unchanged.
  *  - 'site' (provider's own white-label site): the provider-customizable `site_*`
- *    options. Full online is only offered when the provider has a connected payout
- *    method (`providerHasPayout`); otherwise that method is hidden.
+ *    options. The server resolves online availability from the business wallet
+ *    or the legacy connection and returns it in `providerHasPayout`.
  * Returns an object shaped like a listing_payment_options row, so paymentPlan/checkout
  * consume it unchanged.
  */
 export function effectivePaymentOptions(po, { surface = 'marketplace', providerHasPayout = false } = {}) {
   if (surface !== 'site') return po
-  // Own-site bookings require a configured online method. Never fall back to cash
-  // or invent a deposit: the API must quote the amount it will actually charge.
+  // Offer only the methods configured for this site and its quoted deposit.
   return {
     requireConfiguredMethods: true,
     deposit_enabled: !!po?.site_deposit_enabled,

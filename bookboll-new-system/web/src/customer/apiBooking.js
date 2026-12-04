@@ -214,10 +214,10 @@ function bookingPayload({ listing, location, selectionByDate, addons, players, c
 
 export async function createCustomerBookingsMulti({
   listing, location, selectionByDate, addons = [], players = 1, customer,
-  payment = null, surface = 'marketplace',
+  payment = null, surface = 'marketplace', siteCashEnabled = false,
 }) {
   if (!Object.hasOwn(PAY_MAP, payment?.method)) return { error: 'Please choose a payment method to continue.' }
-  if (surface === 'site' && payment.method === 'cash') return { error: 'Please choose full payment online or deposit + on arrival.' }
+  if (surface === 'site' && payment.method === 'cash' && !siteCashEnabled) return { error: 'Cash on arrival is unavailable for this listing.' }
   const auth = await ensureLaravelCustomer(customer)
   if (auth.error) return { error: auth.error }
 

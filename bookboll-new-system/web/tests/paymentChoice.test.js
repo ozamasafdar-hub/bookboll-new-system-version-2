@@ -199,9 +199,9 @@ test('booking adapter sends a rewards quote and points; expired proofs never rea
   assert.match(rejected.error,/expired/);assert.equal(adapter.requests.length,1)
 })
 
-test('own-site checkout ignores legacy cash and keeps the server deposit quote with or without payouts', async t => {
+test('own-site checkout honors the server deposit quote when site cash is disabled', async t => {
   for (const providerHasPayout of [false,true]) {
-    const {state,calls} = checkout(t,{site_cash_enabled:true,site_deposit_enabled:true,site_deposit_percentage:11.1},{site:true,providerHasPayout})
+    const {state,calls} = checkout(t,{site_cash_enabled:false,site_deposit_enabled:true,site_deposit_percentage:11.1},{site:true,providerHasPayout})
     await vue.nextTick()
     assert.deepEqual(state.plan.value.methods,['deposit'])
     assert.equal(state.payMethod.value,'deposit')
@@ -218,13 +218,13 @@ test('own-site checkout ignores legacy cash and keeps the server deposit quote w
   }
 })
 
-test('own-site full-online needs payouts and two methods require an explicit choice', async t => {
+test('own-site checkout honors server online availability and offers explicitly enabled methods', async t => {
   const po = {site_online_enabled:true,site_deposit_enabled:true,site_deposit_percentage:20,site_cash_enabled:true}
   const disconnected = checkout(t,po,{site:true})
   const connected = checkout(t,po,{site:true,providerHasPayout:true})
   await vue.nextTick()
-  assert.deepEqual(disconnected.state.plan.value.methods,['deposit'])
-  assert.deepEqual(connected.state.plan.value.methods,['online','deposit'])
+  assert.deepEqual(disconnected.state.plan.value.methods,['deposit','cash'])
+  assert.deepEqual(connected.state.plan.value.methods,['online','deposit','cash'])
   assert.equal(connected.state.payMethod.value,'')
   await connected.state.confirm()
   assert.deepEqual(connected.calls,[])
@@ -258,8 +258,8 @@ test('own-site checkout uses its fixed deposit per slot without borrowing the ma
  }
 })
 
-test('cash-only, missing and unusable own-site settings cannot book or acquire holds', async t => {
-  for (const po of [null,{site_cash_enabled:true},{site_online_enabled:true},{site_deposit_enabled:true,site_deposit_percentage:0}]) {
+test('missing and unusable own-site settings cannot book or acquire holds', async t => {
+  for (const po of [null,{site_cash_enabled:false},{site_online_enabled:true},{site_deposit_enabled:true,site_deposit_percentage:0}]) {
     const {state,calls} = checkout(t,po,{site:true})
     await vue.nextTick()
     assert.deepEqual(state.plan.value.methods,[])
@@ -276,10 +276,20 @@ test('cash-only, missing and unusable own-site settings cannot book or acquire h
   }
 })
 
-test('own-site adapter rejects cash before network and preserves the site for allowed methods', async () => {
+test('configured own-site cash reaches booking creation and all other listings retain their guard', async t => {
+  const {state,calls}=checkout(t,{site_cash_enabled:true},{site:true})
+  await vue.nextTick()
+  assert.deepEqual(state.plan.value.methods,['cash'])
+  assert.equal(state.payMethod.value,'cash')
+  await state.confirm()
+  assert.equal(calls[0].siteCashEnabled,true)
+  await adapter.createCustomerBookingsMulti({...request,...calls[0]})
+  assert.equal(adapter.requests.at(-1).path,'/customer/bookings/create')
+  assert.equal(adapter.requests.at(-1).body.surface,'site')
+  assert.equal(adapter.requests.at(-1).body.payment_method,'cash_on_arrival')
   adapter.requests.length = 0
   const rejected = await adapter.createCustomerBookingsMulti({...request,surface:'site',payment:{method:'cash'}})
-  assert.match(rejected.error,/full payment online or deposit/)
+  assert.match(rejected.error,/Cash on arrival is unavailable/)
   assert.deepEqual(adapter.requests,[])
   for (const method of ['deposit','online']) {
     await adapter.createCustomerBookingsMulti({...request,surface:'site',payment:{method}})
