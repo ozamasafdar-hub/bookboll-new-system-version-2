@@ -16,13 +16,13 @@ import {
 } from '../lib/specialDays.js'
 import {
   CalendarDays, X, Trash2, Pencil as Edit2,
-  ChevronLeft, ChevronRight, Ban, Plus, Layers, ListFilter,
+  ChevronLeft, ChevronRight, Plus, Layers, ListFilter,
   MapPin, AlertTriangle, Info, CalendarX, CalendarClock,
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import ScheduleDatePicker from '../components/ScheduleDatePicker.vue'
-import { calendarMonth, localCalendarDate as fmtDate } from '../lib/calendarDate.js'
+import { calendarMonth, groupCalendarDates, localCalendarDate as fmtDate } from '../lib/calendarDate.js'
 
 const { isSuperAdmin, isCountryAdmin, currentOwnerUserId, isProviderScoped, scopeLocations } = useCurrentUser()
 const isPlatformAdmin = computed(() => isSuperAdmin.value || isCountryAdmin.value)
@@ -35,7 +35,6 @@ const showModal = ref(false)
 const saveError = ref('')
 const editing   = ref(null)
 const saving    = ref(false)
-const modalMode = ref('create')  // 'create' (dates preselected on page) | 'edit'
 const form      = ref(defaultForm())
 
 // Calendar state (drives the main page calendar)
@@ -56,37 +55,28 @@ function defaultForm() {
 // The listing picker is limited to the selected venues.
 const selLocIds     = ref([])
 const selListingIds = ref([])
-const targetLocIds = computed(() => selLocIds.value)
+const selectedVenues = computed(() => editing.value ? [form.value.location_id].filter(Boolean) : selLocIds.value)
+const selectedListings = computed(() => editing.value ? [form.value.listing_id].filter(Boolean) : selListingIds.value)
 const venueOptions = computed(() => locations.value.map(l => ({ value: l.id, label: l.name })))
 const listingOptions = computed(() => {
-  const set = new Set(targetLocIds.value)
+  const set = new Set(selLocIds.value)
   return listings.value.filter(l => set.has(l.location_id))
     .map(l => ({ value: l.id, label: `${l.name}${selLocIds.value.length !== 1 ? ` — ${locationName(l.location_id)}` : ''}` }))
 })
 // Deselecting a venue prunes listings that no longer belong to the scope.
 watch(selLocIds, () => {
-  const set = new Set(targetLocIds.value)
+  const set = new Set(selLocIds.value)
   selListingIds.value = selListingIds.value.filter(id => set.has(listings.value.find(l => l.id === id)?.location_id))
 }, { deep: true })
 
 const chosenDates = ref([])
 const pickerStart = ref('')
 const pickingRange = ref(false)
-const scopeMode = ref('venue')
 const previewPanel = ref(null)
 const changeKinds = [
   {value:'holiday', title:'All-day closure', description:'Pause new bookings'},
   {value:'custom', title:'Custom hours', description:'Set bookable hours'},
 ]
-function setScope(mode) {
-  if (scopeMode.value === mode) return
-  scopeMode.value = mode
-  if (mode === 'venue') {
-    selListingIds.value = []
-    form.value.listing_id = ''
-  }
-  markDirty()
-}
 // ── bulk clear ────────────────────────────────────────────────────────────────
 const showClear = ref(false)
 const clearing  = ref(false)
@@ -147,17 +137,13 @@ async function checkConflicts() {
   const request = ++conflictRequest
   conflictCount.value = 0
   if (!showModal.value || !chosenDates.value.length) return
-  const locIds = modalMode.value === 'create' ? targetLocIds.value
-    : (form.value.location_id ? [form.value.location_id] : [])
-  if (!locIds.length) return
-  const listingIds = modalMode.value === 'create'
-    ? selListingIds.value
-    : (form.value.listing_id ? [form.value.listing_id] : [])
-  if (scopeMode.value === 'listing' && !listingIds.length) return
-  const count = await countSpecialDayConflicts({ dates: chosenDates.value, locationIds: locIds, listingIds })
+  if (!selectedVenues.value.length) return
+  const count = await countSpecialDayConflicts({
+    dates: chosenDates.value, locationIds: selectedVenues.value, listingIds: selectedListings.value,
+  })
   if (request === conflictRequest) conflictCount.value = count
 }
-watch([showModal, chosenDates, scopeMode, selLocIds, selListingIds, () => form.value.location_id, () => form.value.listing_id], checkConflicts, { deep: true })
+watch([showModal, chosenDates, selectedVenues, selectedListings], checkConflicts, { deep: true })
 
 // ── load ──────────────────────────────────────────────────────────────────────
 const loading = ref(true), loadError = ref('')
@@ -280,13 +266,11 @@ const timeInvalid = computed(() => {
     endMinutes(w.close_time) <= toMinutes(w.open_time) || (i && endMinutes(windows[i-1].close_time) > toMinutes(w.open_time)))
 })
 function addWindow() { form.value.windows.push({ open_time: '', close_time: '' }); markDirty() }
-const selectedVenues = computed(() => editing.value ? [form.value.location_id].filter(Boolean) : selLocIds.value)
-const selectedListings = computed(() => editing.value ? [form.value.listing_id].filter(Boolean) : selListingIds.value)
 const existingMatches = computed(() => {
   if (editing.value && form.value.location_id === editing.value.location_id &&
       (form.value.listing_id || null) === editing.value.listing_id) return []
   return days.value.filter(d => d.id !== editing.value?.id && chosenDates.value.includes(d.date) &&
-    (scopeMode.value === 'listing' ? selectedListings.value.includes(d.listing_id)
+    (selectedListings.value.length ? selectedListings.value.includes(d.listing_id)
       : selectedVenues.value.includes(d.location_id) && !d.listing_id))
 })
 const priceInvalid = computed(() => {
@@ -303,18 +287,19 @@ const saveProblem = computed(() => {
   if (pickingRange.value) return 'Finish selecting the range or cancel it.'
   if (!chosenDates.value.length) return 'Choose at least one date.'
   if (!selectedVenues.value.length) return 'Choose a venue to continue.'
-  if (scopeMode.value === 'listing' && !selectedListings.value.length) return 'Choose the listings this change applies to.'
   if (existingMatches.value.length) return 'A schedule change already exists for this selection.'
   if (timeInvalid.value) return 'Opening windows must have a start and end time and cannot overlap.'
   if (priceInvalid.value) return form.value.priceMode === 'flat' ? 'Enter a price of zero or more.' : 'Enter a non-zero adjustment of −99% or higher.'
   return ''
 })
-const previewTargets = computed(() => scopeMode.value === 'venue'
-  ? selectedVenues.value.map(locationName)
-  : selectedListings.value.map(id => {
-      const listing = listings.value.find(l => l.id === id)
-      return listing ? listing.name + ' · ' + locationName(listing.location_id) : listingName(id)
-    }))
+const previewMonths = computed(() => groupCalendarDates(chosenDates.value))
+const previewTargets = computed(() => {
+  const picked = new Set(selectedListings.value)
+  const groups = selectedVenues.value.map(id => ({
+    id, name: locationName(id), listings: listings.value.filter(l => l.location_id === id && picked.has(l.id)),
+  }))
+  return picked.size ? groups.filter(group => group.listings.length) : groups
+})
 const priceSummary = computed(() => {
   if (form.value.priceMode === 'keep') return 'Saved window prices'
   if (form.value.priceMode === 'none') return 'Usual listing prices'
@@ -331,11 +316,9 @@ function openConfigure(type = 'holiday', date) {
   chosenDates.value = selected ? [selected] : []
   pickingRange.value = false
   editing.value = null
-  modalMode.value = 'create'
   const listing = listings.value.find(l => l.id === listingFilter.value)
   const venue = listing?.location_id || venueFilter.value || (locations.value.length === 1 ? locations.value[0].id : '')
   selLocIds.value = venue ? [venue] : []
-  scopeMode.value = listing ? 'listing' : 'venue'
   selListingIds.value = listing ? [listing.id] : []
   form.value = { ...defaultForm(), type }
   saveError.value = ''
@@ -343,9 +326,7 @@ function openConfigure(type = 'holiday', date) {
   showModal.value = true
 }
 function openEdit(d) {
-  scopeMode.value = d.listing_id ? 'listing' : 'venue'
   editing.value = d
-  modalMode.value = 'edit'
   const mult = Number(d.price_multiplier)
   form.value = {
     name: d.name,
@@ -418,7 +399,7 @@ async function save() {
     } else {
       // Venue-wide rows: one per selected venue and date.
       const rows = []
-      for (const locId of targetLocIds.value)
+      for (const locId of selLocIds.value)
         for (const date of dates) rows.push({ ...base, location_id: locId, listing_id: null, date })
       res = await createSpecialDays(rows, { createOnly: true })
     }
@@ -559,19 +540,16 @@ function priceBadge(d) {
               <div v-else class="ce-field"><span>Venues</span>
                 <MultiSelect v-model="selLocIds" placeholder="Choose venues" :options="venueOptions" @update:modelValue="markDirty"/>
               </div>
-              <div class="ce-scope-switch" role="group" aria-label="Apply change to">
-                <button type="button" :aria-pressed="scopeMode==='venue'" @click="setScope('venue')"><MapPin :size="15"/> Whole venue{{selectedVenues.length>1?'s':''}}</button>
-                <button type="button" :aria-pressed="scopeMode==='listing'" @click="setScope('listing')"><Layers :size="15"/> Specific listings</button>
+              <label v-if="editing"><span>Listing <small class="ce-optional">Optional</small></span>
+                <select v-model="form.listing_id" :disabled="!form.location_id">
+                  <option value="">Whole venue</option>
+                  <option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{l.name}}</option>
+                </select>
+              </label>
+              <div v-else class="ce-field"><span>Listings <small class="ce-optional">Optional</small></span>
+                <MultiSelect v-model="selListingIds" placeholder="Choose listings" :disabled="!selectedVenues.length" :options="listingOptions" @update:modelValue="markDirty"/>
               </div>
-              <template v-if="scopeMode==='listing'">
-                <label v-if="editing">Listing<select v-model="form.listing_id" :disabled="!form.location_id">
-                  <option value="" disabled>Choose a listing</option><option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{l.name}}</option>
-                </select></label>
-                <div v-else class="ce-field"><span>Listings</span>
-                  <MultiSelect v-model="selListingIds" placeholder="Choose listings" :disabled="!selectedVenues.length" :options="listingOptions" @update:modelValue="markDirty"/>
-                </div>
-              </template>
-              <p v-else-if="selectedVenues.length" class="ce-note">Listing-specific changes take priority on the same date.</p>
+              <p class="ce-note">Leave the listing selection empty to apply the change venue-wide.</p>
               <div v-if="conflictCount" class="ce-notice"><AlertTriangle :size="16"/>
                 <div><strong>{{conflictCount}} existing booking{{conflictCount===1?'':'s'}}</strong> in this selection. Existing bookings stay scheduled. <router-link to="/bookings">Review bookings</router-link></div>
               </div>
@@ -605,22 +583,45 @@ function priceBadge(d) {
 
           <aside ref="previewPanel" tabindex="-1" class="ce-review" aria-label="Schedule preview">
             <h3>Schedule preview</h3>
-            <div class="ce-date-stamp">
-              <div class="ce-stamp" aria-hidden="true"><span>{{chosenDates.length ? MONTH_NAMES[parseDateLocal(chosenDates[0]).getMonth()].slice(0,3) : '—'}}</span>
-                <b>{{chosenDates.length ? parseDateLocal(chosenDates[0]).getDate() : '—'}}</b></div>
-              <div><strong>{{chosenDates.length===1 ? displayDate(chosenDates[0]) : chosenDates.length ? chosenDates.length+' selected dates' : 'Choose dates'}}</strong>
-                <details v-if="chosenDates.length>1" class="ce-date-review"><summary>View selected dates</summary>
-                  <ul><li v-for="date in chosenDates" :key="date">{{displayDate(date)}}</li></ul>
-                </details></div>
+            <div class="ce-summary">
+              <div class="ce-summary-kind" :class="form.type">
+                <component :is="form.type==='holiday' ? CalendarX : CalendarClock" :size="22" aria-hidden="true"/>
+                <div><strong>{{form.type==='holiday' ? 'Closed all day' : 'Custom opening hours'}}</strong>
+                  <span v-if="form.name.trim()">{{form.name.trim()}}</span></div>
+              </div>
+              <section class="ce-summary-section">
+                <h4>Dates <span>{{chosenDates.length}}</span></h4>
+                <p v-if="!chosenDates.length" class="ce-placeholder">Choose dates on the calendar.</p>
+                <p v-else-if="chosenDates.length===1">{{displayDate(chosenDates[0])}}</p>
+                <ul v-else class="ce-months">
+                  <li v-for="month in previewMonths" :key="month.key">
+                    <strong>{{month.label}}</strong><span>{{month.days}}</span>
+                  </li>
+                </ul>
+              </section>
+              <section class="ce-summary-section">
+                <h4>Applies to</h4>
+                <p v-if="!previewTargets.length" class="ce-placeholder">Choose a venue.</p>
+                <ul v-else class="ce-places">
+                  <li v-for="target in previewTargets" :key="target.id">
+                    <strong><MapPin :size="14" aria-hidden="true"/>{{target.name}}</strong>
+                    <ul v-if="target.listings.length"><li v-for="l in target.listings" :key="l.id">{{l.name}}</li></ul>
+                    <span v-else>Whole venue</span>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="form.type==='custom'" class="ce-summary-section">
+                <h4>Bookable hours</h4>
+                <p v-if="timeInvalid" class="ce-placeholder">Check opening hours.</p>
+                <ul v-else class="ce-hours">
+                  <li v-for="w in previewWindows" :key="w.open_time">
+                    {{fmtRange12(w.open_time,w.close_time)}}
+                    <small v-if="form.priceMode==='keep' && w.effectivePrice!=null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
+                  </li>
+                </ul>
+                <h4>Slot pricing</h4><p>{{priceSummary}}</p>
+              </section>
             </div>
-            <dl><dt>Applies to</dt><dd v-if="!previewTargets.length" class="ce-placeholder">{{scopeMode==='venue' ? 'Choose a venue' : 'Choose listings'}}</dd>
-              <dd v-for="(name,index) in previewTargets.slice(0,3)" :key="index">{{name}}</dd>
-              <dd v-if="previewTargets.length>3"><details><summary>{{previewTargets.length-3}} more</summary><div v-for="(name,index) in previewTargets.slice(3)" :key="index">{{name}}</div></details></dd>
-              <dt>Availability</dt><dd v-if="form.type==='holiday'" class="ce-closure"><Ban :size="14"/> Closed all day</dd>
-              <dd v-else-if="timeInvalid" class="ce-placeholder">Check opening hours</dd>
-              <template v-else><dd v-for="w in previewWindows" :key="w.open_time">{{fmtRange12(w.open_time,w.close_time)}}</dd></template>
-              <template v-if="form.type==='custom'"><dt>Slot pricing</dt><dd>{{priceSummary}}</dd></template>
-            </dl>
           </aside>
         </div>
         <footer class="ce-footer">
