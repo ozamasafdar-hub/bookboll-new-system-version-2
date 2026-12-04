@@ -178,7 +178,10 @@ class WiseTreasuryGateway
         $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
             'sourceCurrency'=>'AUD', 'targetCurrency'=>$currency,
             'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE',
-        ] + ($domestic ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : ['sourceAmount'=>$targetMinor/100]));
+        ] + ($domestic ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : [
+            'sourceAmount'=>$targetMinor/100, 'payInMethod'=>'BALANCE',
+            'preferredPayInId'=>(string)config('bookboll_balance.sandbox_balance_id'),
+        ]));
         $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
         abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === $currency
@@ -262,12 +265,44 @@ class WiseTreasuryGateway
             && (($bank['selected_in_dashboard'] ?? false) || $bank['recipient_id'] === (int)config('bookboll_balance.sandbox_recipient_id')),409,'The sandbox configuration changed. This transfer remains tied to its original account.');
     }
 
+    /** Ask Wise for purpose, funding source or other details specific to this bank and amount. */
+    public function transferRequirements(int $recipient, string $quoteId, string $requestKey, array $details): array
+    {
+        $profile = (int) config('bookboll_balance.sandbox_profile_id');
+        Cache::put("treasury.wise.transfer-form.$profile.$quoteId", $recipient, now()->addMinutes(2));
+        $result = $this->request('POST', 'transfer-requirements', [
+            'targetAccount'=>$recipient, 'quoteUuid'=>$quoteId, 'customerTransactionId'=>$requestKey, 'details'=>(object)$details,
+        ]);
+        $schema = collect($result)->firstWhere('type', 'transfer');
+        abort_unless(is_array($schema['fields'] ?? null), 409, 'Wise did not return the transfer requirements. Request a fresh quote.');
+        return collect($schema['fields'])->pluck('group')->collapse()->values()->all();
+    }
+
+    public function reviewTransferDetails(BookbollTreasuryTransfer $transfer, array $answers): array
+    {
+        $quote = $transfer->quote;
+        $details = [];
+        foreach ($quote['transfer_fields'] as $field) {
+            $path = $field['key'];
+            $key = str_starts_with($path, 'details.') ? substr($path, 8) : $path;
+            $value = $answers[$path] ?? null;
+            if ($value === null || $value === '') continue;
+            if (!empty($field['valuesAllowed'])) {
+                abort_unless(collect($field['valuesAllowed'])->contains(fn ($item) => (string)$item['key'] === (string)$value), 422,
+                    'Select a valid '.$field['name'].'.');
+            }
+            data_set($details, $key, $value);
+        }
+        $fields = $this->transferRequirements($transfer->bank_snapshot['recipient_id'], $transfer->quote_id, $transfer->request_key, $details);
+        return array_replace($quote, ['transfer_fields'=>$fields, 'transfer_details'=>$details]);
+    }
+
     public function create(BookbollTreasuryTransfer $t): string
     {
         abort_unless($t->account->mode === 'wise_sandbox', 423, 'Real transfers are disabled.');
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('POST', 'transfers', ['targetAccount'=>(int)$t->bank_snapshot['recipient_id'], 'quoteUuid'=>$t->quote_id,
-            'customerTransactionId'=>$t->request_key, 'details'=>['reference'=>'Bookboll test '.$t->id]]);
+            'customerTransactionId'=>$t->request_key, 'details'=>(object)($t->quote['transfer_details'] ?? ['reference'=>'Bookboll test '.$t->id])]);
         abort_unless(isset($r['id']) && (int) ($r['targetAccount'] ?? 0) === (int) $t->bank_snapshot['recipient_id'], 409, 'Wise returned an unexpected recipient.');
         return (string)$r['id'];
     }
@@ -301,7 +336,11 @@ class WiseTreasuryGateway
         $target = is_numeric($r['targetValue'] ?? null) ? Money::toMinor($r['targetValue'], $t->target_currency) : null;
         $matchesPrincipal = $t->target_currency !== 'AUD' && ($r['quoteUuid'] ?? null) === $t->quote_id
             && $source === $t->debit_minor - $t->fee_minor;
-        abort_unless(($source === $t->debit_minor || $matchesPrincipal)
+        // A quote-bound SWIFT transfer can report provisional conversion amounts before its funding method settles.
+        // Waiting/cancelled states post no debit; only balance evidence can release an existing reservation.
+        $unfunded = ($r['quoteUuid'] ?? null) === $t->quote_id && $t->target_currency !== 'AUD'
+            && in_array($r['status'] ?? '', ['incoming_payment_waiting','cancelled'], true);
+        abort_unless(($unfunded || $source === $t->debit_minor || $matchesPrincipal)
             && (in_array($r['status'] ?? '', ['incoming_payment_waiting','cancelled','funds_refunded'], true)
                 || $target === $t->target_minor), 409, 'Wise returned different transfer amounts. The balance has not been changed.');
         return $r;
@@ -390,6 +429,7 @@ class WiseTreasuryGateway
     public function sandboxTest(BookbollTreasuryTransfer $t, string $action, ?string $reviewId = null): array
     {
         abort_unless(config('preview.workspace'),423,'Wise sandbox tests are disabled outside preview.');
+        $this->status($t);
         $before=$this->sandboxEvidence($t);
         if ($action === 'verify_profile') {
             $this->request('POST','simulation/profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/verifications',empty:true);

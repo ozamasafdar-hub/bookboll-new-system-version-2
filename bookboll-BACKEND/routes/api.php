@@ -583,6 +583,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('quotes',[$c,'quote']);
             Route::post('send-live',[$c,'sendLive']);
             Route::get('transfers/{id}',[$c,'show']);
+            Route::post('transfers/{id}/details',[$c,'transferDetails']);
             Route::post('transfers/{id}/submit',[$c,'submit']);
             Route::post('transfers/{id}/simulate',[$c,'simulateStatus']);
             Route::post('transfers/{id}/refresh',[$c,'refresh']);

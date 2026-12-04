@@ -39,6 +39,12 @@ final class WorkspaceIntegrations
                     && ($t->bank_snapshot['balance_id'] ?? null)===(int)config('bookboll_balance.sandbox_balance_id'));
             return $provider || $company;
         }
+        if ($uri->getPath() === '/2026Q4/transfer-requirements') {
+            $body = json_decode((string)$request->getBody(), true);
+            $quote = $body['quoteUuid'] ?? '';
+            return \Illuminate\Support\Str::isUuid($quote) && isset($body['targetAccount'])
+                && \Illuminate\Support\Facades\Cache::get("treasury.wise.transfer-form.$profile.$quote") === $body['targetAccount'];
+        }
         if (preg_match('#^/2026Q4/quotes/([a-f0-9-]{36})/account-requirements$#D', $uri->getPath(), $match)) {
             return \Illuminate\Support\Facades\Cache::has("treasury.wise.requirements.$profile.$match[1]");
         }

@@ -221,6 +221,10 @@ class BookbollTreasury
             : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency'], isset($a->bank['wise_route']));
         if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
+        if ($a->mode === 'wise_sandbox' && isset($a->bank['wise_route'])) {
+            $quote['quote']['transfer_fields'] = $this->wise->transferRequirements($a->bank['recipient_id'], $quote['quote_id'], $key, []);
+            $quote['quote']['transfer_details'] = [];
+        }
         return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
             'history'=>[['status'=>'quoted','at'=>now()->toIso8601String()]]]);
     }
@@ -228,7 +232,20 @@ class BookbollTreasury
     public function fingerprint(BookbollTreasuryTransfer $t): string
     {
         $fx = $t->target_currency === 'AUD' && (float)$t->exchange_rate === 1.0 ? [] : [$t->target_currency,(string)$t->exchange_rate];
+        if (!empty($t->quote['transfer_details'])) $fx[] = $t->quote['transfer_details'];
         return hash('sha256', json_encode([...$fx,$t->id,$t->request_key,$t->debit_minor,$t->fee_minor,$t->target_minor,$t->bank_snapshot,$t->quote_id,$t->expires_at->toIso8601String()]));
+    }
+
+    public function updateTransferDetails(BookbollTreasuryTransfer $transfer, string $fingerprint, array $answers): BookbollTreasuryTransfer
+    {
+        return DB::transaction(function () use ($transfer, $fingerprint, $answers) {
+            $transfer = BookbollTreasuryTransfer::whereKey($transfer->id)->lockForUpdate()->firstOrFail();
+            abort_unless($transfer->account->mode === 'wise_sandbox' && $transfer->status === 'quoted'
+                && isset($transfer->quote['transfer_fields']) && $transfer->expires_at->isFuture()
+                && hash_equals($this->fingerprint($transfer), $fingerprint), 409, 'This transfer changed. Reopen the quote.');
+            $transfer->update(['quote'=>$this->wise->reviewTransferDetails($transfer, $answers)]);
+            return $transfer;
+        });
     }
 
     public function submit(BookbollTreasuryTransfer $t, string $fingerprint): BookbollTreasuryTransfer
@@ -247,6 +264,12 @@ class BookbollTreasury
             $a = BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
             $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             if ($t->status !== 'quoted') return $t;
+            abort_unless(hash_equals($this->fingerprint($t), $fingerprint), 409, 'The transfer details changed. Review the quote again.');
+            foreach ($t->quote['transfer_fields'] ?? [] as $field) {
+                $key = preg_replace('/^details\./', '', $field['key']);
+                $value = data_get($t->quote['transfer_details'] ?? [], $key);
+                abort_if(($field['required'] ?? false) && ($value === null || $value === ''), 422, 'Complete '.$field['name'].' before confirming.');
+            }
             abort_if($t->expires_at->isPast(), 409, 'This quote expired. Review a new quote.');
             abort_unless($t->bank_snapshot === $a->bank, 409, 'The destination changed. Review a new quote.');
             abort_unless($this->balances($a)['available_minor'] >= $t->debit_minor, 409, 'The available balance changed. Review a smaller transfer.');
@@ -339,6 +362,9 @@ class BookbollTreasury
             $t=BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             if (in_array($t->status,['cancelled','refunded'],true) && !in_array($status,['cancelled','funds_refunded'],true)) return $t;
             $quote=$t->quote; $quote['wise_status']=$status; $quote['synced_at']=now()->toIso8601String(); $quote['return_error']=$error;
+            if (is_numeric($r['targetValue'] ?? null) && $r['targetValue'] > 0) {
+                $quote['wise_reported_target_minor'] = \App\Support\Money::toMinor($r['targetValue'], $t->target_currency);
+            }
             if ($evidence && $status==='cancelled' && $evidence['unfunded'] && !$t->sent_at && !$t->returned_minor) {
                 $quote['return_evidence']=$evidence; $t->quote=$quote;
                 if ($t->status!=='cancelled') $this->setState($t,'cancelled'); else $t->save();

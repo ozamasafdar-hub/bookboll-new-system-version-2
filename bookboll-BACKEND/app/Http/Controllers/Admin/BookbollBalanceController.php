@@ -198,7 +198,10 @@ class BookbollBalanceController extends Controller
     private function transferData(BookbollTreasuryTransfer $t, BookbollTreasury $service): array
     {
         return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
+            'reported_target_minor'=>$t->quote['wise_reported_target_minor'] ?? null,
             'target_factor'=>\App\Support\Money::factor($t->target_currency),
+            'transfer_fields'=>$t->status === 'quoted' ? ($t->quote['transfer_fields'] ?? []) : [],
+            'transfer_values'=>\Illuminate\Support\Arr::dot($t->quote['transfer_details'] ?? []),
             'swift'=>str_starts_with(strtoupper($t->quote['payOut'] ?? ''), 'SWIFT'),
             'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
             'wise_url'=>$t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
@@ -212,6 +215,14 @@ class BookbollBalanceController extends Controller
     public function show(Request $r, int $id, BookbollTreasury $service)
     {
         return sendSuccess('Bank transfer',$this->transferData($this->transfer($r,$id),$service));
+    }
+
+    public function transferDetails(Request $r, int $id, BookbollTreasury $service)
+    {
+        $t = $this->transfer($r, $id);
+        $data = $r->validate(['fingerprint'=>'required|string|size:64', 'fields'=>'present|array|max:40', 'fields.*'=>'nullable|string|max:512']);
+        $t = $service->updateTransferDetails($t, $data['fingerprint'], $data['fields']);
+        return sendSuccess('Transfer details checked', $this->transferData($t, $service));
     }
 
     public function submit(Request $r, int $id, BookbollTreasury $service)
