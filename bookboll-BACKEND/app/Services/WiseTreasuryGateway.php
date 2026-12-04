@@ -174,14 +174,34 @@ class WiseTreasuryGateway
 
     public function quote(int $targetMinor, ?int $recipientId = null, string $currency = 'AUD', bool $sourceFixed = false): array
     {
-        $domestic = $currency === 'AUD' && !$sourceFixed;
-        $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
-            'sourceCurrency'=>'AUD', 'targetCurrency'=>$currency,
-            'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE',
-        ] + ($domestic ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : [
-            'sourceAmount'=>$targetMinor/100, 'payInMethod'=>'BALANCE',
-            'preferredPayInId'=>(string)config('bookboll_balance.sandbox_balance_id'),
-        ]));
+        $international = $currency !== 'AUD' || $sourceFixed;
+        if (!$international) return $this->bankQuote($targetMinor, $recipientId, $currency, false, 'BANK_TRANSFER');
+
+        $budgetQuote = $this->bankQuote($targetMinor, $recipientId, $currency, true);
+        // Pin the receiving amount where the corridor permits it. A source-fixed order can show
+        // a different provisional target while it waits for the BALANCE funding method in Wise.
+        try {
+            $fixed = $this->bankQuote($budgetQuote['target_minor'], $recipientId, $currency, false, $budgetQuote['quote']['payOut'] ?? null);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            if ($e->getStatusCode() !== 422) throw $e;
+            return $budgetQuote;
+        }
+        return $fixed['debit_minor'] <= $targetMinor ? $fixed : $budgetQuote;
+    }
+
+    private function bankQuote(int $minor, ?int $recipientId, string $currency, bool $sourceFixed, ?string $rail = null): array
+    {
+        $body = ['sourceCurrency'=>'AUD','targetCurrency'=>$currency,
+            'targetAccount'=>$recipientId ?? (int)config('bookboll_balance.sandbox_recipient_id'),
+            'payIn'=>'BALANCE','preferredPayIn'=>'BALANCE'];
+        if ($rail) $body['payOut'] = $rail;
+        if ($sourceFixed) $body['sourceAmount'] = Money::toMajor($minor, 'AUD');
+        else $body['targetAmount'] = Money::toMajor($minor, $currency);
+        if ($currency !== 'AUD' || $sourceFixed) {
+            $body['payInMethod'] = 'BALANCE';
+            $body['preferredPayInId'] = (string)config('bookboll_balance.sandbox_balance_id');
+        }
+        $q = $this->request('POST', 'profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/quotes', $body);
         $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
         abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === $currency
@@ -192,8 +212,8 @@ class WiseTreasuryGateway
         $fee = (int) round($price['amount']*100);
         $debit = (int) round($option['sourceAmount']*100);
         $target = Money::toMinor($option['targetAmount'], $currency);
-        abort_unless($fee >= 0 && $debit > $fee && $target > 0 && ($domestic
-            ? $target === $targetMinor && $debit === $target + $fee : $debit === $targetMinor), 409, 'The Wise quote amounts do not reconcile.');
+        abort_unless($fee >= 0 && $debit > $fee && $target > 0 && ($sourceFixed ? $debit === $minor : $target === $minor)
+            && ($currency !== 'AUD' || $debit === $target + $fee), 409, 'The Wise quote amounts do not reconcile.');
         abort_unless(is_string($q['id'] ?? null) && $q['id'] !== '' && is_numeric($q['rate'] ?? null) && (float)$q['rate'] > 0 && ($currency !== 'AUD' || (float)$q['rate'] === 1.0)
             && is_string($q['expirationTime'] ?? null),409,'Wise did not return a complete AUD transfer quote.');
         try { $expires = CarbonImmutable::parse($q['expirationTime']); }
