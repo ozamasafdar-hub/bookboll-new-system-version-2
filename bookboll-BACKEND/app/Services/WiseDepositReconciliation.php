@@ -35,7 +35,7 @@ class WiseDepositReconciliation
             return ['cash_minor'=>$cash, 'available_minor'=>max(0, $cash - $reserved - $hold - $account->reserve_minor),
                 'reserved_minor'=>$reserved, 'reserve_minor'=>$account->reserve_minor, 'adjustment_hold_minor'=>$hold,
                 'provider_reserved_minor'=>0, 'provider_sent_minor'=>0,
-                'sent_minor'=>(int) $account->transfers()->where('status','sent')->sum('target_minor'),
+                'sent_minor'=>(int) $account->transfers()->where('status','sent')->sum(\Illuminate\Support\Facades\DB::raw('debit_minor - fee_minor')),
                 'transfer_fees_minor'=>-(int) $account->cashEntries()->where('type','transfer_fee')->sum('amount_minor')];
         });
     }

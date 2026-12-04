@@ -39,10 +39,16 @@ final class WorkspaceIntegrations
                     && ($t->bank_snapshot['balance_id'] ?? null)===(int)config('bookboll_balance.sandbox_balance_id'));
             return $provider || $company;
         }
+        if (preg_match('#^/2026Q4/quotes/([a-f0-9-]{36})/account-requirements$#D', $uri->getPath(), $match)) {
+            return \Illuminate\Support\Facades\Cache::has("treasury.wise.requirements.$profile.$match[1]");
+        }
         if ($uri->getPath() === '/2026Q4/accounts') {
             $body = json_decode((string)$request->getBody(), true);
-            return is_array($body) && ($body['profile'] ?? null) === $profile && ($body['currency'] ?? '') === 'AUD'
-                && ($body['type'] ?? '') === 'australian' && ($body['ownedByCustomer'] ?? null) === false;
+            if (!is_array($body) || ($body['profile'] ?? null) !== $profile || ($body['ownedByCustomer'] ?? null) !== false) return false;
+            $currency = $body['currency'] ?? '';
+            $type = $body['type'] ?? '';
+            return ($currency === 'AUD' && $type === 'australian') || (preg_match('/^[A-Z]{3}$/D', $currency)
+                && preg_match('/^[a-zA-Z0-9_-]+$/D', $type) && \Illuminate\Support\Facades\Cache::has("treasury.wise.bank-route.$profile.$currency.$type"));
         }
         return in_array($uri->getPath(), ['/2026Q4/transfers',"/2026Q4/profiles/$profile/quotes", "/2026Q4/simulation/profiles/$profile/verifications"],true)
             || (bool)preg_match('#^/2026Q4/profiles/'.$profile.'/transfers/[1-9][0-9]*/payments$#D',$uri->getPath())

@@ -573,6 +573,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('transfers',[$c,'transfers']);
             Route::post('simulation',[$c,'simulate']);
             Route::post('sandbox',[$c,'sandbox']);
+            Route::post('recipient-requirements',[$c,'recipientRequirements']);
             Route::get('payout-banks',[$c,'payoutBanks']);
             Route::post('payout-banks',[$c,'addPayoutBank']);
             Route::delete('payout-banks/{bank}',[$c,'removePayoutBank'])->whereUuid('bank');

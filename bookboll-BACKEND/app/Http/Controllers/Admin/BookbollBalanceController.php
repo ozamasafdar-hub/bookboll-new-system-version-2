@@ -46,10 +46,21 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Company payout banks', $service->payoutBanks($service->account('recorded')));
     }
 
+    public function recipientRequirements(Request $r, WiseTreasuryGateway $wise)
+    {
+        $this->authorizeActor($r);
+        $data = $r->validate(['currency'=>['required','regex:/^[A-Z]{3}$/D'], 'type'=>'nullable|string|max:60',
+            'fields'=>'nullable|array|max:80', 'fields.*'=>'nullable|string|max:512']);
+        return sendSuccess('Recipient requirements', ['routes'=>$wise->recipientRoutes($data['currency'], $data['type'] ?? null, $data['fields'] ?? [])]);
+    }
+
     public function addPayoutBank(Request $r, BookbollTreasury $service)
     {
         $this->authorizeActor($r);
-        $data = $r->validate([
+        $data = $r->filled('currency') ? $r->validate([
+            'bank_name'=>'required|string|max:150', 'currency'=>['required','regex:/^[A-Z]{3}$/D'],
+            'type'=>'required|string|max:60', 'fields'=>'required|array|max:80', 'fields.*'=>'nullable|string|max:512',
+        ]) : $r->validate([
             'bank_name'=>'required|string|max:150', 'holder'=>'required|string|max:150',
             'legal_type'=>'sometimes|required|in:PRIVATE,BUSINESS',
             'routing'=>['required','string','regex:/^[0-9]{3}-?[0-9]{3}$/D'],
@@ -187,6 +198,8 @@ class BookbollBalanceController extends Controller
     private function transferData(BookbollTreasuryTransfer $t, BookbollTreasury $service): array
     {
         return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
+            'target_factor'=>\App\Support\Money::factor($t->target_currency),
+            'swift'=>str_starts_with(strtoupper($t->quote['payOut'] ?? ''), 'SWIFT'),
             'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
             'wise_url'=>$t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
             'has_receipt'=>(bool)$t->sent_at, 'real_transfers_enabled'=>false,

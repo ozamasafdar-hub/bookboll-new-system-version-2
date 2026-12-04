@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Check, Landmark, Plus, X } from 'lucide-vue-next'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 
@@ -14,6 +14,60 @@ const notice = ref('')
 const emptyBank = () => ({ bank_name: '', holder: '', legal_type: 'PRIVATE', routing: '', account: '' })
 const form = ref(emptyBank())
 
+const currency = ref('AUD')
+const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' })
+const currencies = Intl.supportedValuesOf('currency')
+const routes = ref([])
+const routeType = ref('')
+const answers = ref({})
+const gettingFields = ref(false)
+const routeError = ref('')
+let requestNumber = 0
+const routeFields = computed(() => routes.value.find(route => route.type === routeType.value)?.fields?.flatMap(group => group.group) || [])
+
+function clearRoute() {
+  requestNumber++
+  routes.value = []
+  routeType.value = ''
+  answers.value = {}
+  routeError.value = ''
+  gettingFields.value = false
+}
+async function loadRoutes(conditional = false) {
+  const current = ++requestNumber
+  gettingFields.value = true
+  routeError.value = ''
+  try {
+    const body = { currency: currency.value }
+    if (conditional) Object.assign(body, { type: routeType.value, fields: answers.value })
+    const result = await props.request('/recipient-requirements', { method: 'POST', body })
+    if (current !== requestNumber) return
+    if (conditional) {
+      const updated = result.routes.find(route => route.type === routeType.value)
+      if (!updated) throw Error('Wise no longer offers this bank route.')
+      routes.value = routes.value.map(route => route.type === updated.type ? updated : route)
+    } else {
+      routes.value = result.routes
+      routeType.value = result.routes[0]?.type || ''
+    }
+    const keys = new Set(routeFields.value.map(field => field.key))
+    answers.value = Object.fromEntries(Object.entries(answers.value).filter(([key]) => keys.has(key)))
+    if (!routes.value.length) routeError.value = 'Wise has no bank route for this currency on the connected profile.'
+  } catch (e) {
+    if (current === requestNumber) routeError.value = e.message
+  } finally {
+    if (current === requestNumber) gettingFields.value = false
+  }
+}
+function changeCurrency() {
+  clearRoute()
+  if (currency.value !== 'AUD') loadRoutes()
+}
+function updateField(field, value) {
+  answers.value[field.key] = value
+  if (field.refreshRequirementsOnChange) loadRoutes(true)
+}
+
 async function refresh(path = '', options, successMessage = '') {
   if (busy.value) return
   busy.value = true
@@ -26,6 +80,8 @@ async function refresh(path = '', options, successMessage = '') {
     adding.value = !result.banks.length
     if (successMessage) {
       form.value = emptyBank()
+      currency.value = 'AUD'
+      clearRoute()
       notice.value = successMessage
       emit('changed')
     }
@@ -37,7 +93,9 @@ async function refresh(path = '', options, successMessage = '') {
 }
 
 function save() {
-  refresh('', { method: 'POST', body: form.value }, 'Bank account saved.')
+  if (gettingFields.value || routeError.value) return
+  const body = currency.value === 'AUD' ? form.value : { bank_name: form.value.bank_name, currency: currency.value, type: routeType.value, fields: answers.value }
+  refresh('', { method: 'POST', body }, 'Bank account saved.')
 }
 function remove(bank) {
   if (window.confirm('Remove '+bank.holder+'’s saved account ending '+bank.last4+'?')) {
@@ -62,6 +120,8 @@ async function prepare(bank) {
   }
 }
 function cancelAdd() {
+  currency.value = 'AUD'
+  clearRoute()
   form.value = emptyBank()
   adding.value = false
   error.value = ''
@@ -76,7 +136,7 @@ onMounted(() => refresh())
   <div class="modal-backdrop" @click.self="close">
     <section class="modal company-banks" v-dialog-focus="close" role="dialog" aria-modal="true" aria-labelledby="company-banks-title">
       <header class="modal-header">
-        <div><h2 id="company-banks-title">Payout recipients</h2><p>Send AUD to an Australian personal or business bank account.</p></div>
+        <div><h2 id="company-banks-title">Payout recipients</h2><p>Choose the currency the recipient’s bank account accepts.</p></div>
         <button class="btn" type="button" aria-label="Close payout bank settings" :disabled="busy" @click="close"><X :size="18"/></button>
       </header>
       <div class="modal-body">
@@ -86,7 +146,7 @@ onMounted(() => refresh())
         <ul v-if="banks?.length">
           <li v-for="bank in banks" :key="bank.id">
             <Landmark :size="19" aria-hidden="true"/>
-            <div><strong>{{bank.bank_name}}</strong><small>{{bank.holder}} · ending {{bank.last4}}</small></div>
+            <div><strong>{{bank.bank_name}}</strong><small>{{bank.holder}} · {{bank.currency}}<template v-if="bank.last4"> · ending {{bank.last4}}</template></small></div>
             <button v-if="sandbox" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">Test transfer</button>
             <span v-if="bank.id===defaultId" class="selected"><Check :size="14"/> Default</span>
             <button v-else type="button" class="btn" :disabled="busy" :aria-label="'Make '+bank.bank_name+' ending '+bank.last4+' the default'" @click="selectBank(bank)">Make default</button>
@@ -96,15 +156,29 @@ onMounted(() => refresh())
         <button v-if="banks && !adding" type="button" class="btn btn-primary" :disabled="busy" @click="adding=true;notice=''"><Plus :size="16"/> Add bank account</button>
         <form v-if="adding" @submit.prevent="save" autocomplete="off">
           <h3>{{banks?.length?'Add another bank':'Add your first payout bank'}}</h3>
+          <label>Receiving currency<select v-model="currency" @change="changeCurrency"><option v-for="code in currencies" :key="code" :value="code">{{code}} · {{currencyNames.of(code)}}</option></select></label>
+          <label>Bank name<input v-model.trim="form.bank_name" required maxlength="150"/></label>
+          <template v-if="currency === 'AUD'">
           <label>Recipient type<select v-model="form.legal_type"><option value="PRIVATE">Individual</option><option value="BUSINESS">Business or organisation</option></select></label>
           <label>Account holder<input v-model.trim="form.holder" required maxlength="150" placeholder="Legal name on the account"/></label>
-          <label>Bank name<input v-model.trim="form.bank_name" required maxlength="150"/></label>
           <div class="numbers">
             <label>BSB<input v-model.trim="form.routing" required inputmode="numeric" pattern="[0-9]{3}-?[0-9]{3}" maxlength="7" placeholder="000-000"/></label>
             <label>Account number<input v-model.trim="form.account" required inputmode="numeric" pattern="[0-9]{5,10}" maxlength="10" placeholder="5 to 10 digits"/></label>
           </div>
+          </template>
+          <template v-else>
+            <p v-if="gettingFields" role="status">Checking Wise’s bank requirements…</p>
+            <p v-if="routeError" role="alert">{{routeError}} <button type="button" class="btn" @click="loadRoutes(!!routeType)">Retry</button></p>
+            <label v-if="routes.length">Bank transfer route<select v-model="routeType" :disabled="gettingFields" @change="answers={}"><option v-for="route in routes" :key="route.type" :value="route.type">{{route.title || route.type}}</option></select></label>
+            <label v-for="field in routeFields" :key="routeType + field.key">{{field.name}}{{field.required ? '' : ' (optional)'}}
+              <select v-if="field.valuesAllowed?.length" :required="field.required" :disabled="gettingFields" :value="answers[field.key] || ''" @change="updateField(field, $event.target.value)">
+                <option value="">Select…</option><option v-for="choice in field.valuesAllowed" :key="choice.key" :value="choice.key">{{choice.name}}</option>
+              </select>
+              <input v-else :type="field.key === 'email' ? 'email' : 'text'" :required="field.required" :value="answers[field.key] || ''" :maxlength="field.maxLength || 512" :minlength="field.minLength || undefined" :placeholder="field.example || ''" @input="answers[field.key]=$event.target.value" @change="field.refreshRequirementsOnChange && loadRoutes(true)"/>
+            </label>
+          </template>
           <small v-if="!banks?.length">Your first bank account becomes the default.</small>
-          <div class="bank-actions"><button class="btn btn-primary" :disabled="busy">{{busy?'Saving…':'Save bank account'}}</button>
+          <div class="bank-actions"><button class="btn btn-primary" :disabled="busy || gettingFields || (currency !== 'AUD' && (!routeType || !!routeError))">{{busy?'Saving…':'Save bank account'}}</button>
             <button v-if="banks?.length" type="button" class="btn" :disabled="busy" @click="cancelAdd">Cancel</button></div>
         </form>
       </div>

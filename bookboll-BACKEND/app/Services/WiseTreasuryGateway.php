@@ -6,6 +6,8 @@ use App\Models\ProviderWiseTransfer;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
+use App\Support\Money;
 
 /** Sandbox only. No configuration or request parameter can select the production host. */
 class WiseTreasuryGateway
@@ -24,6 +26,7 @@ class WiseTreasuryGateway
         try {
             $r = Http::withToken(config('bookboll_balance.sandbox_token'))->timeout(20)->connectTimeout(8)
                 ->withOptions(['allow_redirects'=>false])->accept($pdf ? 'application/pdf' : 'application/json')
+                ->withHeaders(str_contains($path, 'account-requirements') ? ['Accept-Minor-Version'=>'1'] : [])
                 ->send($method, self::BASE.$path, $body ? ['json'=>$body] : []);
         } catch (ConnectionException $e) {
             abort(502, 'Wise did not confirm the request. Funds remain reserved for submitted transfers. Refresh the status before retrying.');
@@ -33,7 +36,9 @@ class WiseTreasuryGateway
         $sca = $r->status() === 403 && strtoupper((string)$r->header('x-2fa-approval-result')) === 'REJECTED';
         if ($sca) throw new \App\Exceptions\WiseAuthorizationRequired();
         abort_if($method === 'POST' && $path === 'accounts' && in_array($r->status(), [400, 422], true), 422,
-            'Wise could not validate this recipient. Check the legal account name, BSB and account number.'.($codes ? ' Wise code: '.$codes.'.' : ''));
+            'Wise could not validate this recipient. Check the recipient name, bank details and address.'.($codes ? ' Wise code: '.$codes.'.' : ''));
+        abort_if($r->clientError() && (str_ends_with($path, '/quotes') || str_contains($path, 'account-requirements')), 422,
+            'Wise cannot offer this route for the selected currency, amount or recipient.'.($codes ? ' Wise code: '.$codes.'.' : ''));
         abort_unless($r->successful(), 502, (in_array($r->status(),[401,403],true)
             ? 'Wise could not authorize the connection. Check the Wise connection settings. Submitted transfers remain reserved; refresh before retrying.'
             : 'Wise could not complete this request. Refresh the transfer status before retrying.').($codes ? ' Wise code: '.$codes.'.' : ''));
@@ -86,29 +91,112 @@ class WiseTreasuryGateway
             ->distinct()->pluck('recipient_id')->map(fn ($id) => (int) $id)->all();
     }
 
-    public function quote(int $targetMinor, ?int $recipientId = null): array
+    /** Use Wise's profile-specific routes and re-query fields that depend on earlier answers. */
+    public function recipientRoutes(string $currency, ?string $type = null, array $answers = []): array
+    {
+        abort_unless(config('preview.workspace') && $this->configured(), 409, 'Connect Wise sandbox to add an international recipient.');
+        $profile = (int) config('bookboll_balance.sandbox_profile_id');
+        $quoteId = Cache::remember("treasury.wise.form.$profile.$currency", now()->addMinutes(4), function () use ($profile, $currency) {
+            $quote = $this->request('POST', "profiles/$profile/quotes", [
+                'sourceCurrency'=>'AUD', 'targetCurrency'=>$currency, 'sourceAmount'=>1000, 'preferredPayIn'=>'BALANCE',
+            ]);
+            abort_unless(($quote['sourceCurrency'] ?? null) === 'AUD' && ($quote['targetCurrency'] ?? null) === $currency
+                && \Illuminate\Support\Str::isUuid($quote['id'] ?? ''), 409, 'Wise did not offer a quote for this currency.');
+            return $quote['id'];
+        });
+        $path = "quotes/$quoteId/account-requirements";
+        $routes = $this->request('GET', $path);
+        if ($type && $answers) {
+            $route = collect($routes)->firstWhere('type', $type);
+            abort_unless($route, 422, 'Select a bank route offered by Wise.');
+            Cache::put("treasury.wise.requirements.$profile.$quoteId", true, now()->addMinutes(5));
+            $routes = $this->request('POST', $path, $this->recipientBody($currency, $route, $answers, false));
+        }
+        // A bank route must ask for bank details. Email, card and mobile wallet payouts have different delivery rules.
+        return collect($routes)->filter(function ($route) {
+            $keys = collect($route['fields'] ?? [])->pluck('group')->collapse()->pluck('key');
+            return $keys->contains(fn ($key) => preg_match('/(?:accountNumber|iban|clabe|swiftCode|bankCode|bankAccount|bban|sortCode|ifscCode|routingNumber|bic|bankgiro|plusgiro)/i', $key));
+        })->values()->all();
+    }
+
+    private function recipientBody(string $currency, array $route, array $answers, bool $validate): array
+    {
+        $body = ['profile'=>(int) config('bookboll_balance.sandbox_profile_id'), 'currency'=>$currency,
+            'type'=>$route['type'], 'ownedByCustomer'=>false, 'details'=>[]];
+        foreach (collect($route['fields'])->pluck('group')->collapse() as $field) {
+            $key = $field['key'];
+            $value = $answers[$key] ?? null;
+            if ($value === null || $value === '') {
+                abort_if($validate && ($field['required'] ?? false), 422, 'Enter '.$field['name'].'.');
+                continue;
+            }
+            abort_unless(is_scalar($value) && strlen((string) $value) <= 512, 422, 'Invalid recipient detail.');
+            if ($validate && !empty($field['valuesAllowed'])) {
+                abort_unless(collect($field['valuesAllowed'])->contains(fn ($v) => (string)$v['key'] === (string)$value), 422, 'Select a valid '.$field['name'].'.');
+            }
+            if (in_array($key, ['accountHolderName','email'], true)) $body[$key] = $value;
+            else data_set($body['details'], $key, $value);
+        }
+        return $body;
+    }
+
+    public function registerInternationalBank(array $input): array
+    {
+        $currency = $input['currency'];
+        $type = $input['type'];
+        $routes = $this->recipientRoutes($currency, $type, $input['fields']);
+        $route = collect($routes)->firstWhere('type', $type);
+        abort_unless($route, 422, 'Choose a supported bank route.');
+        $body = $this->recipientBody($currency, $route, $input['fields'], true);
+        $profile = $body['profile'];
+        Cache::put("treasury.wise.bank-route.$profile.$currency.$type", true, now()->addMinutes(2));
+        $created = $this->request('POST', 'accounts', $body);
+        abort_unless((int)($created['id'] ?? 0) > 0, 502, 'Wise did not confirm the new recipient.');
+        $id = (int)$created['id'];
+        $recipient = $this->request('GET', "accounts/$id");
+        abort_unless(($recipient['id'] ?? null) === $id && ($recipient['profileId'] ?? null) === $profile
+            && ($recipient['currency'] ?? null) === $currency && ($recipient['active'] ?? false)
+            && !($recipient['isInternal'] ?? true), 409, 'Wise could not verify the new bank recipient.');
+        $details = $recipient['details'] ?? [];
+        $number = $details['iban'] ?? $details['IBAN'] ?? $details['accountNumber'] ?? $details['clabe'] ?? '';
+        return ['currency'=>$currency, 'country'=>$recipient['country'] ?? null, 'type'=>$type,
+            'holder'=>data_get($recipient,'name.fullName') ?? $body['accountHolderName'], 'bank_name'=>$input['bank_name'],
+            'last4'=>substr((string)$number, -4), 'sandbox_profile_id'=>$profile, 'sandbox_recipient_id'=>$id,
+            'identity'=>$this->recipientIdentity($recipient)];
+    }
+
+    private function recipientIdentity(array $recipient): string
+    {
+        $details = $recipient['details'] ?? [];
+        ksort($details);
+        return hash('sha256', json_encode([$recipient['currency'],data_get($recipient,'name.fullName'),$details]));
+    }
+
+    public function quote(int $targetMinor, ?int $recipientId = null, string $currency = 'AUD'): array
     {
         $q = $this->request('POST', 'profiles/'.(int) config('bookboll_balance.sandbox_profile_id').'/quotes', [
-            'sourceCurrency'=>'AUD', 'targetCurrency'=>'AUD', 'targetAmount'=>$targetMinor/100,
-            'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE', 'payOut'=>'BANK_TRANSFER',
-        ]);
+            'sourceCurrency'=>'AUD', 'targetCurrency'=>$currency,
+            'targetAccount'=>$recipientId ?? (int) config('bookboll_balance.sandbox_recipient_id'), 'payIn'=>'BALANCE', 'preferredPayIn'=>'BALANCE',
+        ] + ($currency === 'AUD' ? ['targetAmount'=>$targetMinor/100,'payOut'=>'BANK_TRANSFER'] : ['sourceAmount'=>$targetMinor/100]));
         $option = collect($q['paymentOptions'] ?? [])->first(fn ($o) => ($o['payIn'] ?? '') === 'BALANCE'
             && ($o['payOut'] ?? '') === ($q['payOut'] ?? 'BANK_TRANSFER') && !($o['disabled'] ?? true));
-        abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === 'AUD', 409, 'No supported AUD balance-funded quote is available.');
+        abort_unless($option && ($q['sourceCurrency'] ?? '') === 'AUD' && ($q['targetCurrency'] ?? '') === $currency
+            && (!isset($q['targetAccount']) || (int)$q['targetAccount'] === ($recipientId ?? (int)config('bookboll_balance.sandbox_recipient_id'))), 409, 'Wise has no balance-funded quote for this bank and currency.');
         $price = data_get($option, 'price.total.value');
         abort_unless(is_array($price) && is_numeric($price['amount'] ?? null) && ($price['currency'] ?? '') === 'AUD'
             && is_numeric($option['sourceAmount'] ?? null) && is_numeric($option['targetAmount'] ?? null), 409, 'Wise did not return a complete fee breakdown.');
         $fee = (int) round($price['amount']*100);
         $debit = (int) round($option['sourceAmount']*100);
-        $target = (int) round($option['targetAmount']*100);
-        abort_unless($fee >= 0 && $target === $targetMinor && $debit === $target + $fee, 409, 'The Wise quote amounts do not reconcile.');
-        abort_unless(is_string($q['id'] ?? null) && $q['id'] !== '' && is_numeric($q['rate'] ?? null) && (float)$q['rate'] === 1.0
+        $target = Money::toMinor($option['targetAmount'], $currency);
+        abort_unless($fee >= 0 && $debit > $fee && $target > 0 && ($currency === 'AUD'
+            ? $target === $targetMinor && $debit === $target + $fee : $debit === $targetMinor), 409, 'The Wise quote amounts do not reconcile.');
+        abort_unless(is_string($q['id'] ?? null) && $q['id'] !== '' && is_numeric($q['rate'] ?? null) && (float)$q['rate'] > 0 && ($currency !== 'AUD' || (float)$q['rate'] === 1.0)
             && is_string($q['expirationTime'] ?? null),409,'Wise did not return a complete AUD transfer quote.');
         try { $expires = CarbonImmutable::parse($q['expirationTime']); }
         catch (\Throwable $e) { abort(409,'Wise returned an invalid quote expiry. Request a new quote.'); }
         abort_unless($expires->isFuture(),409,'The Wise quote expired. Request a new quote.');
         return ['quote_id'=>$q['id'], 'debit_minor'=>$debit, 'fee_minor'=>$fee, 'target_minor'=>$target,
-            'target_currency'=>'AUD', 'exchange_rate'=>$q['rate'], 'expires_at'=>$expires->setTimezone(config('app.timezone'))->toIso8601String(), 'quote'=>$q];
+            'target_currency'=>$currency, 'exchange_rate'=>$q['rate'], 'expires_at'=>$expires->setTimezone(config('app.timezone'))->toIso8601String(), 'quote'=>$q];
     }
 
     public function createBankRecipient(array $bank): int
@@ -143,9 +231,12 @@ class WiseTreasuryGateway
         $available = $this->sandboxCash($profile, $balanceId);
         $recipient = $this->request('GET',"accounts/$recipientId");
         abort_unless(($recipient['id'] ?? null) === $recipientId && ($recipient['profileId'] ?? null) === $profile
-            && ($recipient['currency'] ?? '') === 'AUD' && ($recipient['active'] ?? false) && !($recipient['isInternal'] ?? true),409,'The sandbox requires an AUD balance and active external AUD bank recipient.');
+            && ($recipient['currency'] ?? '') === ($savedBank['currency'] ?? 'AUD') && ($recipient['active'] ?? false) && !($recipient['isInternal'] ?? true),409,'Wise requires an active external recipient in the selected currency.');
         $number = (string)data_get($recipient,'details.accountNumber','');
-        if ($savedBank !== null) {
+        if (isset($savedBank['identity'])) {
+            abort_unless($savedBank['sandbox_profile_id'] === $profile && $savedBank['sandbox_recipient_id'] === $recipientId
+                && hash_equals($savedBank['identity'], $this->recipientIdentity($recipient)), 409, 'The saved Wise recipient changed. Add and review the recipient again.');
+        } elseif ($savedBank !== null) {
             $routing = data_get($recipient, 'details.bsbCode') ?? data_get($recipient, 'details.abartn');
             abort_unless($savedBank['sandbox_profile_id'] === $profile && $savedBank['sandbox_recipient_id'] === $recipientId
                 && ($recipient['country'] ?? 'AU') === 'AU' && $number === $savedBank['account']
@@ -156,8 +247,8 @@ class WiseTreasuryGateway
         return ['available_minor'=>$available, 'bank'=>[
             'profile_id'=>$profile,'balance_id'=>$balanceId,'recipient_id'=>$recipientId,
             'holder'=>data_get($recipient,'name.fullName','Configured company recipient'),
-            'bank_name'=>$savedBank['bank_name'] ?? data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>'AUD',
-            'country'=>$recipient['country'] ?? 'AU','last4'=>$number ? substr($number,-4) : 'Not supplied',
+            'bank_name'=>$savedBank['bank_name'] ?? data_get($recipient,'details.bankName','External AUD bank'), 'currency'=>$recipient['currency'],
+            'country'=>$recipient['country'] ?? ($recipient['currency'] === 'AUD' ? 'AU' : null),'last4'=>$savedBank['last4'] ?? ($number ? substr($number,-4) : 'Not supplied'),
             'recipient_hash'=>$recipient['hash'] ?? null,
         ] + ($selectedRecipient === null ? [] : ['selected_in_dashboard'=>true]) + ($savedBank ? ['saved_bank_id'=>$savedBank['id']] : [])];
     }
@@ -196,10 +287,10 @@ class WiseTreasuryGateway
         $r = $this->request('GET', 'transfers/'.$t->external_id);
         abort_unless((string)($r['id'] ?? '') === (string)$t->external_id
             && (int)($r['targetAccount'] ?? 0) === (int)$t->bank_snapshot['recipient_id']
-            && ($r['sourceCurrency'] ?? '')==='AUD' && ($r['targetCurrency'] ?? '')==='AUD'
+            && ($r['sourceCurrency'] ?? '')==='AUD' && ($r['targetCurrency'] ?? '')===$t->target_currency
             && is_numeric($r['sourceValue'] ?? null) && (int)round($r['sourceValue']*100)===$t->debit_minor
             && (in_array($r['status'] ?? '',['incoming_payment_waiting','cancelled','funds_refunded'],true)
-                || (is_numeric($r['targetValue'] ?? null) && (int)round($r['targetValue']*100)===$t->target_minor)),409,'Wise returned different transfer amounts or recipient. The balance has not been changed.');
+                || (is_numeric($r['targetValue'] ?? null) && Money::toMinor($r['targetValue'], $t->target_currency)===$t->target_minor)),409,'Wise returned different transfer amounts or recipient. The balance has not been changed.');
         return $r;
     }
 

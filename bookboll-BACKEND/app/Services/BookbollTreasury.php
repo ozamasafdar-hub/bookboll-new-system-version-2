@@ -25,7 +25,8 @@ class BookbollTreasury
     {
         return [
             'id'=>$bank['id'], 'holder'=>$bank['holder'], 'bank_name'=>$bank['bank_name'],
-            'country'=>'AU', 'currency'=>'AUD', 'last4'=>substr($bank['account'], -4),
+            'country'=>$bank['country'] ?? (isset($bank['routing']) ? 'AU' : null), 'currency'=>$bank['currency'] ?? 'AUD',
+            'last4'=>$bank['last4'] ?? substr($bank['account'], -4),
         ];
     }
 
@@ -42,10 +43,17 @@ class BookbollTreasury
         return DB::transaction(function () use ($account, $input) {
             $account = BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
             $banks = $account->payout_banks ?? [];
-            $input['routing'] = str_replace('-', '', $input['routing']);
-            foreach ($banks as $bank) {
-                abort_if($bank['routing'] === $input['routing'] && $bank['account'] === $input['account'],
-                    422, 'This bank account has already been saved.');
+            if (isset($input['type'])) {
+                $input = $this->wise->registerInternationalBank($input);
+                foreach ($banks as $bank) {
+                    abort_if(($bank['identity'] ?? null) === $input['identity'], 422, 'This bank account has already been saved.');
+                }
+            } else {
+                $input['routing'] = str_replace('-', '', $input['routing']);
+                foreach ($banks as $bank) {
+                    abort_if(($bank['routing'] ?? null) === $input['routing'] && $bank['account'] === $input['account'],
+                        422, 'This bank account has already been saved.');
+                }
             }
             $bank = $input + ['id'=>(string) Str::uuid()];
             $banks[] = $bank;
@@ -96,7 +104,7 @@ class BookbollTreasury
     {
         $account->bank = $this->bankSummary($bank);
         $simulation = BookbollTreasuryAccount::where('mode', 'simulation')->lockForUpdate()->first();
-        if ($simulation) $simulation->update(['bank'=>$account->bank]);
+        if ($simulation) $simulation->update(['bank'=>$account->bank['currency'] === 'AUD' ? $account->bank : null]);
     }
 
     public function startSimulation(): BookbollTreasuryAccount
@@ -107,7 +115,7 @@ class BookbollTreasury
         return DB::transaction(function () use ($recorded, $a) {
             $recorded = BookbollTreasuryAccount::whereKey($recorded->id)->lockForUpdate()->firstOrFail();
             $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
-            if ($recorded->bank) $a->update(['bank'=>$recorded->bank]);
+            if (($recorded->bank['currency'] ?? null) === 'AUD') $a->update(['bank'=>$recorded->bank]);
             elseif (!$a->bank) $a->update(['bank'=>['holder'=>'Bookboll QA company', 'bank_name'=>'Simulated destination bank', 'country'=>'AU', 'currency'=>'AUD', 'last4'=>'0000'], 'synced_at'=>now()]);
             $a->entries()->firstOrCreate(['event_key'=>'simulation-opening'], ['type'=>'opening', 'amount_minor'=>100000, 'description'=>'Simulated opening balance — no real money']);
             return $a;
@@ -133,7 +141,7 @@ class BookbollTreasury
         $available = max(0, $cash - $reserved - $a->reserve_minor);
         return ['cash_minor'=>$cash, 'available_minor'=>$available, 'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
             'provider_reserved_minor'=>$providerReserved, 'provider_sent_minor'=>$providerSent,
-            'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum('target_minor'),
+            'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor - fee_minor')),
             'transfer_fees_minor'=>-(int)$a->entries()->where('type','transfer_fee')->sum('amount_minor')];
     }
 
@@ -149,6 +157,7 @@ class BookbollTreasury
             $profile = (int) config('bookboll_balance.sandbox_profile_id');
             if (($bank['sandbox_profile_id'] ?? null) !== $profile || empty($bank['sandbox_recipient_id'])) {
                 abort_unless($register, 409, 'Select the receiving bank again to verify its details.');
+                abort_if(isset($bank['identity']), 409, 'The Wise profile changed. Add this bank to the connected profile.');
                 $bank['sandbox_recipient_id'] = $this->wise->createBankRecipient($bank);
                 $bank['sandbox_profile_id'] = $profile;
                 $banks[$index] = $bank;
@@ -209,7 +218,7 @@ class BookbollTreasury
         $quote = $a->mode === 'simulation'
             ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
-            : $this->wise->quote($amount, $a->bank['recipient_id']);
+            : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency']);
         if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         return $a->transfers()->create($quote + ['status'=>'quoted', 'request_key'=>$key, 'created_by'=>$actor, 'bank_snapshot'=>$a->bank, 'notes'=>$notes,
@@ -218,7 +227,8 @@ class BookbollTreasury
 
     public function fingerprint(BookbollTreasuryTransfer $t): string
     {
-        return hash('sha256', json_encode([$t->id,$t->request_key,$t->debit_minor,$t->fee_minor,$t->target_minor,$t->bank_snapshot,$t->quote_id,$t->expires_at->toIso8601String()]));
+        $fx = $t->target_currency === 'AUD' && (float)$t->exchange_rate === 1.0 ? [] : [$t->target_currency,(string)$t->exchange_rate];
+        return hash('sha256', json_encode([...$fx,$t->id,$t->request_key,$t->debit_minor,$t->fee_minor,$t->target_minor,$t->bank_snapshot,$t->quote_id,$t->expires_at->toIso8601String()]));
     }
 
     public function submit(BookbollTreasuryTransfer $t, string $fingerprint): BookbollTreasuryTransfer
