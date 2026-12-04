@@ -16,7 +16,7 @@ import {
 } from '../lib/specialDays.js'
 import {
   CalendarDays, X, Trash2, Pencil as Edit2,
-  ChevronLeft, ChevronRight, Ban, Clock, Plus, Layers, ListFilter,
+  ChevronLeft, ChevronRight, Ban, Plus, Layers, ListFilter,
   MapPin, AlertTriangle, Info, CalendarX, CalendarClock,
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -30,7 +30,7 @@ const days      = ref([])
 const locations = ref([])
 const listings  = ref([])
 const showModal = ref(false)
-const triedSave = ref(false)
+const saveError = ref('')
 const editing   = ref(null)
 const saving    = ref(false)
 const modalMode = ref('create')  // 'create' (dates preselected on page) | 'edit'
@@ -51,8 +51,7 @@ function defaultForm() {
     priceMode: 'none', custom_price: '', pct: '',
   }
 }
-// CREATE-mode scope: pick MANY venues, then (optionally) many listings within
-// them. With venues selected, an empty listing selection means venue-wide.
+// The listing picker is limited to the selected venues.
 const selLocIds     = ref([])
 const selListingIds = ref([])
 const targetLocIds = computed(() => selLocIds.value)
@@ -68,31 +67,67 @@ watch(selLocIds, () => {
   selListingIds.value = selListingIds.value.filter(id => set.has(listings.value.find(l => l.id === id)?.location_id))
 }, { deep: true })
 
-// ── quick select (rapid multi-date picking) ───────────────────────────────────
-const qsFrom = ref(''); const qsTo = ref(''); const qsDows = ref([])
+const dateMode = ref('single')
+const qsFrom = ref(''), qsTo = ref(''), qsDows = ref([])
+const excludedDates = ref([])
+const scopeMode = ref('venue')
+const previewPanel = ref(null)
+const changeKinds = [
+  {value:'holiday', title:'All-day closure', description:'Pause new bookings'},
+  {value:'custom', title:'Custom hours', description:'Set bookable hours'},
+]
+const multipleDates = computed(() => !editing.value && dateMode.value === 'multiple')
+const rangeProblem = computed(() => {
+  if (!multipleDates.value || (!qsFrom.value && !qsTo.value)) return ''
+  if (!qsFrom.value || !qsTo.value) return 'Choose both dates for this range.'
+  if (qsTo.value < qsFrom.value) return 'The end date must be on or after the start date.'
+  if (Date.parse(qsTo.value) - Date.parse(qsFrom.value) > 365 * 86400000) return 'Choose up to 366 days in one range.'
+  return ''
+})
+const currentRange = computed(() => {
+  if (!multipleDates.value || rangeProblem.value || !qsFrom.value || !qsTo.value) return []
+  const result = []
+  const end = parseDateLocal(qsTo.value)
+  for (const day = parseDateLocal(qsFrom.value); day <= end; day.setDate(day.getDate()+1)) {
+    if (!qsDows.value.length || qsDows.value.includes(day.getDay())) result.push(fmtDate(day))
+  }
+  return result
+})
+const chosenDates = computed(() => multipleDates.value
+  ? [...new Set([...selDates.value, ...currentRange.value])].filter(d => !excludedDates.value.includes(d)).sort()
+  : selDates.value)
 function toggleQsDow(d) {
-  const i = qsDows.value.indexOf(d)
-  if (i >= 0) qsDows.value.splice(i, 1); else qsDows.value.push(d)
+  qsDows.value = qsDows.value.includes(d) ? qsDows.value.filter(day => day !== d) : [...qsDows.value,d]
+  markDirty()
 }
-function addQuickSelect() {
-  if (!qsFrom.value || !qsTo.value || qsTo.value < qsFrom.value) {
-    pushToast('Pick a valid From / To range first.', 'error'); return
-  }
-  const set = new Set(selDates.value)
-  let added = 0
-  const d = parseDateLocal(qsFrom.value); const end = parseDateLocal(qsTo.value)
-  if (end.getFullYear() - d.getFullYear() > 1 || (end - d) / 86400000 > 366) {
-    pushToast('Choose a range of up to one year at a time.', 'error'); return
-  }
-  for (; d <= end; d.setDate(d.getDate() + 1)) {
-    if (qsDows.value.length && !qsDows.value.includes(d.getDay())) continue
-    const iso = fmtDate(d)
-    if (!set.has(iso)) { set.add(iso); added++ }
-  }
-  selDates.value = [...set]
-  pushToast(added ? `Added ${added} date${added > 1 ? 's' : ''} to the selection.` : 'Those dates were already selected.', added ? 'success' : 'info')
+function setDateMode(mode) {
+  if (mode === dateMode.value) return
+  const date = chosenDates.value[0] || today
+  dateMode.value = mode
+  selDates.value = mode === 'single' ? [date] : []
+  qsFrom.value = qsTo.value = date
+  qsDows.value = []; excludedDates.value = []
+  markDirty()
 }
-
+function startAnotherRange() {
+  selDates.value = [...chosenDates.value]
+  qsFrom.value = qsTo.value = ''
+  qsDows.value = []; excludedDates.value = []
+  markDirty()
+}
+function excludeDate(date) {
+  excludedDates.value = [...excludedDates.value, date]
+  markDirty()
+}
+function setScope(mode) {
+  if (scopeMode.value === mode) return
+  scopeMode.value = mode
+  if (mode === 'venue') {
+    selListingIds.value = []
+    form.value.listing_id = ''
+  }
+  markDirty()
+}
 // ── bulk clear ────────────────────────────────────────────────────────────────
 const showClear = ref(false)
 const clearing  = ref(false)
@@ -152,17 +187,18 @@ let conflictRequest = 0
 async function checkConflicts() {
   const request = ++conflictRequest
   conflictCount.value = 0
-  if (!showModal.value || !selDates.value.length) return
+  if (!showModal.value || !chosenDates.value.length) return
   const locIds = modalMode.value === 'create' ? targetLocIds.value
     : (form.value.location_id ? [form.value.location_id] : [])
   if (!locIds.length) return
   const listingIds = modalMode.value === 'create'
     ? selListingIds.value
     : (form.value.listing_id ? [form.value.listing_id] : [])
-  const count = await countSpecialDayConflicts({ dates: selDates.value, locationIds: locIds, listingIds })
+  if (scopeMode.value === 'listing' && !listingIds.length) return
+  const count = await countSpecialDayConflicts({ dates: chosenDates.value, locationIds: locIds, listingIds })
   if (request === conflictRequest) conflictCount.value = count
 }
-watch([showModal, selDates, selLocIds, selListingIds, () => form.value.location_id, () => form.value.listing_id], checkConflicts, { deep: true })
+watch([showModal, chosenDates, scopeMode, selLocIds, selListingIds, () => form.value.location_id, () => form.value.listing_id], checkConflicts, { deep: true })
 
 // ── load ──────────────────────────────────────────────────────────────────────
 const loading = ref(true), loadError = ref('')
@@ -286,11 +322,6 @@ const eventsByDate = computed(() => {
 function eventsOn(date) { return eventsByDate.value[date] || [] }
 function countKind(date, closed) { return eventsOn(date).filter(d => d.is_closed === closed).length }
 
-function toggleDate(date) {
-  const i = selDates.value.indexOf(date)
-  if (i >= 0) selDates.value.splice(i, 1)
-  else selDates.value.push(date)
-}
 function clearSelection() { selDates.value = [] }
 
 // ── listing selector ───────────────────────────────────────────────────────────
@@ -306,44 +337,71 @@ const timeInvalid = computed(() => {
     endMinutes(w.close_time) <= toMinutes(w.open_time) || (i && endMinutes(windows[i-1].close_time) > toMinutes(w.open_time)))
 })
 function addWindow() { form.value.windows.push({ open_time: '', close_time: '' }); markDirty() }
-const dateMode = ref('single')
-const existingMatches = computed(() => modalMode.value === 'create' ? days.value.filter(d => selDates.value.includes(d.date) &&
-  (selListingIds.value.length ? selListingIds.value.includes(d.listing_id) : targetLocIds.value.includes(d.location_id) && !d.listing_id)) : [])
+const selectedVenues = computed(() => editing.value ? [form.value.location_id].filter(Boolean) : selLocIds.value)
+const selectedListings = computed(() => editing.value ? [form.value.listing_id].filter(Boolean) : selListingIds.value)
+const existingMatches = computed(() => {
+  if (editing.value && form.value.location_id === editing.value.location_id &&
+      (form.value.listing_id || null) === editing.value.listing_id) return []
+  return days.value.filter(d => d.id !== editing.value?.id && chosenDates.value.includes(d.date) &&
+    (scopeMode.value === 'listing' ? selectedListings.value.includes(d.listing_id)
+      : selectedVenues.value.includes(d.location_id) && !d.listing_id))
+})
 const priceInvalid = computed(() => {
   if (form.value.type !== 'custom') return false
   if (form.value.priceMode === 'flat') return form.value.custom_price === '' ||
     !Number.isFinite(Number(form.value.custom_price)) || Number(form.value.custom_price) < 0
   if (form.value.priceMode === 'percent') {
     const p = Number(form.value.pct)
-    return !Number.isFinite(p) || p === 0 || p <= -100
+    return !Number.isFinite(p) || p === 0 || p < -99
   }
   return false
 })
-const canSave = computed(() => {
-  if (modalMode.value === 'create' ? !targetLocIds.value.length : !form.value.location_id) return false
-  if (timeInvalid.value || priceInvalid.value || existingMatches.value.length) return false
-  if (modalMode.value === 'create' && !selDates.value.length) return false
-  return true
+const saveProblem = computed(() => {
+  if (rangeProblem.value) return rangeProblem.value
+  if (multipleDates.value && qsFrom.value && qsTo.value && !currentRange.value.length) return 'The range contains none of the selected weekdays.'
+  if (!chosenDates.value.length) return 'Choose at least one date.'
+  if (!selectedVenues.value.length) return 'Choose a venue to continue.'
+  if (scopeMode.value === 'listing' && !selectedListings.value.length) return 'Choose the listings this change applies to.'
+  if (existingMatches.value.length) return 'A schedule change already exists for this selection.'
+  if (timeInvalid.value) return 'Opening windows must have a start and end time and cannot overlap.'
+  if (priceInvalid.value) return form.value.priceMode === 'flat' ? 'Enter a price of zero or more.' : 'Enter a non-zero adjustment of −99% or higher.'
+  return ''
 })
-
+const previewTargets = computed(() => scopeMode.value === 'venue'
+  ? selectedVenues.value.map(locationName)
+  : selectedListings.value.map(id => {
+      const listing = listings.value.find(l => l.id === id)
+      return listing ? listing.name + ' · ' + locationName(listing.location_id) : listingName(id)
+    }))
+const priceSummary = computed(() => {
+  if (form.value.priceMode === 'keep') return 'Saved window prices'
+  if (form.value.priceMode === 'none') return 'Usual listing prices'
+  if (priceInvalid.value) return 'Price incomplete'
+  return form.value.priceMode === 'flat' ? form.value.custom_price + ' per slot in listing currency'
+    : (Number(form.value.pct) > 0 ? '+' : '') + form.value.pct + '% on listing prices'
+})
+const previewWindows = computed(() => [...form.value.windows].filter(w => w.open_time && w.close_time).sort((a,b) => a.open_time.localeCompare(b.open_time)))
+const submitLabel = computed(() => editing.value ? 'Save changes' : form.value.type === 'holiday' ? 'Save closure' : 'Save custom hours')
 // ── open configure (from page selection) ──────────────────────────────────────
 function openConfigure(type = 'holiday', date) {
   const suggested = period.value === 'day' ? focusDate.value : period.value === 'month' && !today.startsWith(monthKey.value) ? monthKey.value + '-01' : today
   selDates.value = [date || suggested]
   dateMode.value = 'single'
-  qsFrom.value = qsTo.value = ''; qsDows.value = []
+  qsFrom.value = qsTo.value = ''; qsDows.value = []; excludedDates.value = []
   editing.value = null
   modalMode.value = 'create'
   const listing = listings.value.find(l => l.id === listingFilter.value)
   const venue = listing?.location_id || venueFilter.value || (locations.value.length === 1 ? locations.value[0].id : '')
   selLocIds.value = venue ? [venue] : []
+  scopeMode.value = listing ? 'listing' : 'venue'
   selListingIds.value = listing ? [listing.id] : []
   form.value = { ...defaultForm(), type }
-  triedSave.value = false
+  saveError.value = ''
   clearDirty()
   showModal.value = true
 }
 function openEdit(d) {
+  scopeMode.value = d.listing_id ? 'listing' : 'venue'
   editing.value = d
   modalMode.value = 'edit'
   const mult = Number(d.price_multiplier)
@@ -361,9 +419,13 @@ function openEdit(d) {
   const dt = parseDateLocal(d.date)
   calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth()
   selDates.value = [d.date]
-  triedSave.value = false
+  saveError.value = ''
   clearDirty()
   showModal.value = true
+}
+async function editExisting() {
+  const match = existingMatches.value[0]
+  if (match && await confirmDiscardIfDirty()) openEdit(match)
 }
 function closeModal() { clearDirty(); showModal.value = false; editing.value = null }
 async function requestClose() { if (!saving.value && await confirmDiscardIfDirty()) closeModal() }
@@ -371,8 +433,9 @@ async function requestClose() { if (!saving.value && await confirmDiscardIfDirty
 // ── save ──────────────────────────────────────────────────────────────────────
 async function save() {
   if (saving.value) return
-  triedSave.value = true
-  if (!canSave.value) { pushToast('Please complete the highlighted required fields.', 'error'); return }
+  if (saveProblem.value) return
+  const dates = [...chosenDates.value]
+  saveError.value = ''
   saving.value = true
   try {
     // OPTIONAL pricing override (custom days only): flat price, ±% on the
@@ -398,7 +461,7 @@ async function save() {
     }
     let res
     if (editing.value) {
-      res = await updateSpecialDay(editing.value.id, { ...base, date: selDates.value[0] })
+      res = await updateSpecialDay(editing.value.id, { ...base, date: dates[0] })
     } else if (selListingIds.value.length) {
       // Listing-specific rows: one per (listing × date); each row carries its
       // listing's own venue so precedence resolves correctly.
@@ -406,26 +469,26 @@ async function save() {
       for (const lid of selListingIds.value) {
         const locId = listings.value.find(l => l.id === lid)?.location_id
         if (!locId) continue
-        for (const date of selDates.value) rows.push({ ...base, location_id: locId, listing_id: lid, date })
+        for (const date of dates) rows.push({ ...base, location_id: locId, listing_id: lid, date })
       }
       res = await createSpecialDays(rows, { createOnly: true })
     } else {
       // Venue-wide rows: one per selected venue and date.
       const rows = []
       for (const locId of targetLocIds.value)
-        for (const date of selDates.value) rows.push({ ...base, location_id: locId, listing_id: null, date })
+        for (const date of dates) rows.push({ ...base, location_id: locId, listing_id: null, date })
       res = await createSpecialDays(rows, { createOnly: true })
     }
     if (!res.success) throw new Error(firstError(res, 'Could not save the special day.'))
     clearDirty()
-    pushToast(editing.value ? 'Special day updated' : `Special day${selDates.value.length > 1 ? 's' : ''} saved`, 'success')
-    focusDay(selectedSorted.value[0])
+    pushToast(editing.value ? 'Schedule change updated' : 'Schedule change saved', 'success')
+    focusDay(dates[0])
     if (kindFilter.value && (form.value.type === 'holiday' ? 'off' : 'custom') !== kindFilter.value) kindFilter.value = ''
     closeModal()
     clearSelection()
     await load()
   } catch (e) {
-    pushToast(e?.message || 'Could not save the special day.', 'error')
+    saveError.value = e?.message || 'Could not save this schedule change.'
   } finally { saving.value = false }
 }
 async function remove(day) {
@@ -448,7 +511,6 @@ function priceBadge(d) {
   if (Number.isFinite(m) && m > 0 && m !== 1) return `${m > 1 ? '+' : ''}${Math.round((m - 1) * 100)}%`
   return ''
 }
-const selectedSorted = computed(() => selDates.value.slice().sort())
 </script>
 
 <template>
@@ -515,159 +577,131 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 
     <!-- ═══════════════ CONFIGURE MODAL ═══════════════════════════════════ -->
     <div v-if="showModal" class="modal-backdrop" @click.self="requestClose">
-      <div class="modal special-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-editor-title" v-dialog="requestClose" @input="markDirty" @change="markDirty">
-        <div class="modal-header">
-          <h2 class="modal-title" id="schedule-editor-title">{{ editing ? 'Edit schedule change' : 'Add schedule change' }}</h2>
-          <button class="btn-icon" @click="requestClose" aria-label="Close"><X :size="18" /></button>
-        </div>
+      <section class="modal change-editor" role="dialog" aria-modal="true" aria-labelledby="schedule-editor-title" v-dialog="requestClose">
+        <header class="ce-header">
+          <span class="ce-header-icon"><CalendarDays :size="23"/></span>
+          <h2 id="schedule-editor-title">{{ editing ? 'Edit schedule change' : 'Add schedule change' }}</h2>
+          <button class="btn-icon" type="button" aria-label="Close" @click="requestClose"><X :size="18"/></button>
+        </header>
 
-        <div class="modal-body sd-modal-body">
-          <div v-if="triedSave && modalMode === 'create' && !selDates.length" class="form-error-banner">
-            <AlertTriangle :size="15" />Select at least one date.
-          </div>
-          <div v-if="editing" class="sd-dates-summary"><CalendarDays :size="15"/> {{ displayDate(selDates[0]) }}</div>
-          <section v-else class="field-section date-editor">
-            <div class="field-label">Apply on</div>
-            <div class="date-tabs"><button :aria-pressed="dateMode==='single'" @click="dateMode='single'; selDates=[selectedSorted[0] || today]">One date</button>
-              <button :aria-pressed="dateMode==='multiple'" @click="if(dateMode!=='multiple'){ dateMode='multiple'; qsFrom=qsTo=selDates[0] || today; clearSelection() }">Multiple dates</button></div>
-            <label v-if="dateMode==='single'" class="single-date">Date<input type="date" :value="selDates[0]" @input="selDates=$event.target.value ? [$event.target.value] : []"/></label>
-            <template v-else><div class="range-fields"><label>From<input type="date" v-model="qsFrom" @change="!qsTo && (qsTo=qsFrom)"/></label>
-              <label>Through<input type="date" v-model="qsTo" :min="qsFrom"/></label></div>
-              <div class="dow-buttons"><button v-for="(dow,i) in DOW_SHORT" :key="i" :aria-pressed="qsDows.includes(i)" @click="toggleQsDow(i)">{{dow}}</button></div>
-              <small>Choose weekdays to repeat, or leave all weekdays clear to include every date in the range.</small>
-              <button class="btn btn-secondary btn-sm" @click="addQuickSelect"><Plus :size="14"/> Add dates</button>
-              <div class="chosen-dates"><strong>{{selDates.length}} selected</strong><button class="sd-link" v-if="selDates.length" @click="clearSelection">Clear selection</button>
-                <div><button v-for="date in selectedSorted" :key="date" @click="toggleDate(date)" :aria-label="'Remove selected date ' + date">{{shortDate(date)}} <X :size="10"/></button></div></div>
-            </template>
-          </section>
-
-          <!-- Type toggle -->
-          <div class="field-section">
-            <div class="field-label">Type</div>
-            <div class="type-toggle">
-              <button type="button" class="type-btn" :class="{ active: form.type === 'holiday' }" @click="form.type = 'holiday'">
-                <Ban :size="18" />
-                <div><div class="type-btn-title">Off-day (Closed)</div><div class="type-btn-sub">No bookings on these dates</div></div>
-              </button>
-              <button type="button" class="type-btn" :class="{ active: form.type === 'custom' }" @click="form.type = 'custom'">
-                <Clock :size="18" />
-                <div><div class="type-btn-title">Custom Schedule</div><div class="type-btn-sub">Different hours for the venue or one listing</div></div>
-              </button>
-            </div>
-          </div>
-
-          <!-- Scope -->
-          <div class="field-section">
-            <div class="field-label">Scope</div>
-            <div v-if="modalMode === 'create'" class="scope-row">
-              <div class="form-group" style="flex:1">
-                <label class="form-label">Venues</label>
-                <MultiSelect v-model="selLocIds" placeholder="Choose venues" :options="venueOptions" />
-                <small v-if="triedSave && !selLocIds.length" class="field-error-text">Choose at least one venue.</small>
+        <div class="ce-body">
+          <fieldset class="ce-fields" :disabled="saving" @input="markDirty" @change="markDirty">
+            <section class="ce-section">
+              <h3 id="change-kind">What’s changing?</h3>
+              <div class="ce-kinds" role="group" aria-labelledby="change-kind">
+                <button v-for="kind in changeKinds" :key="kind.value" type="button" :aria-pressed="form.type===kind.value"
+                  :class="['ce-kind',kind.value]" @click="form.type=kind.value; markDirty()">
+                  <span class="ce-kind-icon"><component :is="kind.value==='holiday' ? CalendarX : CalendarClock" :size="19"/></span>
+                  <span><strong>{{kind.title}}</strong><small>{{kind.description}}</small></span>
+                  <span class="ce-choice-dot" aria-hidden="true"></span>
+                </button>
               </div>
-              <div class="form-group" style="flex:1">
-                <label class="form-label">
-                  Listings
-                  <span class="opt">optional — blank = whole venue(s)</span>
-                </label>
-                <MultiSelect v-model="selListingIds" placeholder="All listings (venue-wide)" :options="listingOptions" />
+            </section>
+
+            <section class="ce-section">
+              <div class="ce-section-head"><h3>Dates</h3>
+                <div v-if="!editing" class="ce-switch" role="group" aria-label="Date selection">
+                  <button type="button" :aria-pressed="dateMode==='single'" @click="setDateMode('single')">One date</button>
+                  <button type="button" :aria-pressed="dateMode==='multiple'" @click="setDateMode('multiple')">Multiple dates</button>
+                </div>
               </div>
-            </div>
-            <div v-else class="scope-row">
-              <div class="form-group" style="flex:1">
-                <label class="form-label">Location <span class="req">*</span></label>
-                <select v-model="form.location_id" aria-label="Venue" @change="form.listing_id=''" :class="{ 'input-invalid': triedSave && !form.location_id }">
-                  <option value="">Select location…</option>
-                  <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
+              <p v-if="editing" class="ce-fixed-date"><CalendarDays :size="16"/>{{displayDate(chosenDates[0])}}</p>
+              <input v-else-if="!multipleDates" type="date" aria-label="Date" class="ce-single-date" :value="selDates[0]" @input="selDates=$event.target.value ? [$event.target.value] : []"/>
+              <template v-else>
+                <div class="ce-pair"><label>From<input type="date" v-model="qsFrom" @change="!qsTo && (qsTo=qsFrom)"/></label>
+                  <label>Through<input type="date" v-model="qsTo" :min="qsFrom"/></label></div>
+                <div class="ce-weekdays" role="group" aria-label="Include weekdays">
+                  <button type="button" :aria-pressed="!qsDows.length" @click="qsDows=[]; markDirty()">Every day</button>
+                  <button v-for="(dow,index) in DOW_SHORT" :key="dow" type="button" :aria-pressed="qsDows.includes(index)" @click="toggleQsDow(index)">{{dow}}</button>
+                </div>
+                <button class="sd-link" type="button" :disabled="!currentRange.length || !chosenDates.length" @click="startAnotherRange"><Plus :size="14"/> Add another range</button>
+                <details v-if="chosenDates.length" class="ce-dates-list"><summary>Review {{chosenDates.length}} selected date{{chosenDates.length===1?'':'s'}}</summary>
+                  <div><button v-for="date in chosenDates" :key="date" type="button" :aria-label="'Remove selected date '+date" @click="excludeDate(date)">{{shortDate(date)}} <X :size="11"/></button></div>
+                </details>
+                <button v-if="excludedDates.length" type="button" class="sd-link" @click="excludedDates=[]; markDirty()">Restore removed dates</button>
+              </template>
+            </section>
+
+            <section class="ce-section">
+              <h3>Where does it apply?</h3>
+              <label v-if="editing">Venue
+                <select v-model="form.location_id" @change="form.listing_id=''">
+                  <option value="" disabled>Choose a venue</option><option v-for="v in locations" :key="v.id" :value="v.id">{{v.name}}</option>
                 </select>
-                <div v-if="triedSave && !form.location_id" class="field-error-text"><AlertTriangle :size="12" />Location is required</div>
+              </label>
+              <div v-else class="ce-field"><span>Venues</span>
+                <MultiSelect v-model="selLocIds" placeholder="Choose venues" :options="venueOptions" @update:modelValue="markDirty"/>
               </div>
-              <div class="form-group" style="flex:1">
-                <label class="form-label">
-                  Listing
-                  <span class="opt">optional — blank = whole venue</span>
-                </label>
-                <select v-model="form.listing_id" aria-label="Listing" :disabled="!form.location_id">
-                  <option value="">All listings (entire venue)</option>
-                  <option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{ l.name }}</option>
-                </select>
+              <div class="ce-scope-switch" role="group" aria-label="Apply change to">
+                <button type="button" :aria-pressed="scopeMode==='venue'" @click="setScope('venue')"><MapPin :size="15"/> Whole venue{{selectedVenues.length>1?'s':''}}</button>
+                <button type="button" :aria-pressed="scopeMode==='listing'" @click="setScope('listing')"><Layers :size="15"/> Specific listings</button>
               </div>
-            </div>
-            <div v-if="conflictCount" class="conflict-warn">
-              <AlertTriangle :size="14" />
-              <span><strong>{{ conflictCount }} existing booking{{ conflictCount > 1 ? 's' : '' }}</strong> on the selected date(s) in this scope. They are NOT cancelled automatically — review them on the <router-link to="/bookings">Bookings page</router-link> if these dates are closing.</span>
-            </div>
-            <p v-if="selLocIds.length || editing" class="scope-note">A listing’s own change takes priority over a venue-wide change on the same date.</p>
-            <div v-if="existingMatches.length" class="conflict-warn" role="status"><Info :size="15"/>
-              <div>{{existingMatches.length}} existing change{{existingMatches.length === 1 ? '' : 's'}} in this selection. Edit the existing schedule or choose a different date or listing.
-                <button v-if="existingMatches.length === 1" class="sd-link" @click="openEdit(existingMatches[0])">Edit existing change</button></div>
-            </div>
-          </div>
+              <template v-if="scopeMode==='listing'">
+                <label v-if="editing">Listing<select v-model="form.listing_id" :disabled="!form.location_id">
+                  <option value="" disabled>Choose a listing</option><option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{l.name}}</option>
+                </select></label>
+                <div v-else class="ce-field"><span>Listings</span>
+                  <MultiSelect v-model="selListingIds" placeholder="Choose listings" :disabled="!selectedVenues.length" :options="listingOptions" @update:modelValue="markDirty"/>
+                </div>
+              </template>
+              <p v-else-if="selectedVenues.length" class="ce-note">Listing-specific changes take priority on the same date.</p>
+              <div v-if="conflictCount" class="ce-notice"><AlertTriangle :size="16"/>
+                <div><strong>{{conflictCount}} existing booking{{conflictCount===1?'':'s'}}</strong> in this selection. Existing bookings stay scheduled. <router-link to="/bookings">Review bookings</router-link></div>
+              </div>
+              <div v-if="existingMatches.length" class="ce-notice"><Info :size="16"/>
+                <div>{{existingMatches.length}} saved change{{existingMatches.length===1?' already covers':'s already cover'}} this selection.
+                  <button v-if="!editing && existingMatches.length===1" type="button" class="sd-link" @click="editExisting">Edit existing change</button></div>
+              </div>
+            </section>
 
-          <div v-if="form.type === 'custom'" class="field-section">
-            <div class="field-label">Opening hours</div>
-            <p class="scope-note">Bookings can start and finish within any one of these windows.</p>
-            <div v-for="(w,index) in form.windows" :key="index" class="window-row">
-              <label>Opens at<input type="time" v-model="w.open_time" :aria-label="'Opening time ' + (index+1)"/></label>
-              <label>Closes at<input type="time" v-model="w.close_time" :aria-label="'Closing time ' + (index+1)"/></label>
-              <button v-if="form.windows.length > 1" class="remove-change" :aria-label="'Remove window ' + (index+1)" @click="form.windows.splice(index,1); markDirty()"><Trash2 :size="15"/></button>
-              <small v-if="form.priceMode === 'keep' && w.effectivePrice != null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
-            </div>
-            <button class="sd-link" @click="addWindow"><Plus :size="14"/> Add time window</button>
-            <p v-if="triedSave && timeInvalid" class="field-error-text" role="alert">Enter an opening and closing time for each window. Windows must run forward and cannot overlap.</p>
-          </div>
-          <!-- OPTIONAL special pricing (custom days only) -->
-          <div v-if="form.type === 'custom'" class="field-section">
-            <div class="field-label">Pricing on these dates <span class="opt">optional</span></div>
-            <div class="sd-price-modes">
-              <button v-if="editing?.windows.some(w => w.price != null && w.price !== editing.day_price)" class="sd-pm" :class="{ active: form.priceMode === 'keep' }" @click="form.priceMode='keep'"><div class="sd-pm-t">Keep window prices</div><div class="sd-pm-s">Use the saved price for each window</div></button>
-              <button type="button" class="sd-pm" :class="{ active: form.priceMode === 'none' }" @click="form.priceMode = 'none'">
-                <div class="sd-pm-t">Listing pricing</div><div class="sd-pm-s">Base &amp; dynamic pricing apply as usual</div>
-              </button>
-              <button type="button" class="sd-pm" :class="{ active: form.priceMode === 'flat' }" @click="form.priceMode = 'flat'">
-                <div class="sd-pm-t">Flat price</div><div class="sd-pm-s">Every slot costs one set price</div>
-              </button>
-              <button type="button" class="sd-pm" :class="{ active: form.priceMode === 'percent' }" @click="form.priceMode = 'percent'">
-                <div class="sd-pm-t">Adjust by %</div><div class="sd-pm-s">Raise or discount the normal prices</div>
-              </button>
-            </div>
-            <div v-if="form.priceMode === 'flat'" class="sd-price-input">
-              <label class="form-label">Price per slot</label>
-              <input type="number" min="0" step="0.01" v-model="form.custom_price" placeholder="e.g. 250"
-                :class="{ 'input-invalid': triedSave && priceInvalid }" />
-              <div v-if="triedSave && priceInvalid" class="field-error-text"><AlertTriangle :size="12" />Enter a price of zero or more</div>
-            </div>
-            <div v-else-if="form.priceMode === 'percent'" class="sd-price-input">
-              <label class="form-label">Adjustment % <span class="opt">positive = surcharge, negative = discount</span></label>
-              <input type="number" min="-99" max="900" step="1" v-model="form.pct" placeholder="e.g. 25 or -20"
-                :class="{ 'input-invalid': triedSave && priceInvalid }" />
-              <div v-if="triedSave && priceInvalid" class="field-error-text"><AlertTriangle :size="12" />Enter a non-zero % above -100</div>
-            </div>
-            <div class="price-keep-note">
-              <Info :size="13" />
-              <span v-if="form.priceMode === 'none'">Each slot uses the listing’s usual price.</span>
-              <span v-else-if="form.priceMode === 'flat'">Every slot on these dates will cost <strong>{{ form.custom_price === '' ? '—' : form.custom_price }}</strong>.</span>
-              <span v-else-if="form.priceMode === 'percent'">Adjust listing prices by <strong>{{ form.pct || '—' }}%</strong> on these dates.</span>
-              <span v-else>Each existing window keeps its pricing.</span>
-            </div>
-          </div>
+            <section v-if="form.type==='custom'" class="ce-section">
+              <h3>Opening hours</h3>
+              <div v-for="(w,index) in form.windows" :key="index" class="ce-window">
+                <label>Opens at<input type="time" v-model="w.open_time" :aria-label="'Opening time '+(index+1)"/></label>
+                <label>Closes at<input type="time" v-model="w.close_time" :aria-label="'Closing time '+(index+1)"/></label>
+                <button v-if="form.windows.length>1" type="button" class="remove-change" :aria-label="'Remove window '+(index+1)" @click="form.windows.splice(index,1); markDirty()"><Trash2 :size="15"/></button>
+                <small v-if="form.priceMode==='keep' && w.effectivePrice!=null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
+              </div>
+              <button type="button" class="sd-link" @click="addWindow"><Plus :size="14"/> Add time window</button>
+              <label>Slot pricing<select v-model="form.priceMode">
+                <option v-if="editing?.windows.some(w => w.price != null && w.price !== editing.day_price)" value="keep">Keep saved window prices</option>
+                <option value="none">Use listing prices</option><option value="flat">Set a price per slot</option><option value="percent">Adjust listing prices by a percentage</option>
+              </select></label>
+              <label v-if="form.priceMode==='flat'">Price per slot (listing currency)<input v-model="form.custom_price" type="number" min="0" step="0.01"/></label>
+              <label v-if="form.priceMode==='percent'">Price adjustment (%)<input v-model="form.pct" type="number" min="-99" step="0.01" placeholder="e.g. −20 or 25"/></label>
+            </section>
 
-          <!-- Label -->
-          <div class="field-section" style="border-bottom:none">
-            <div class="field-label">Label <span class="opt">optional</span></div>
-            <input v-model="form.name" aria-label="Label" maxlength="500" placeholder="e.g. Court maintenance or Ramadan hours" />
-          </div>
+            <section class="ce-section ce-name"><label for="schedule-name">Calendar label <span>Optional</span></label>
+              <input id="schedule-name" v-model="form.name" aria-label="Calendar label" maxlength="500" placeholder="e.g. Court maintenance"/>
+            </section>
+          </fieldset>
+
+          <aside ref="previewPanel" tabindex="-1" class="ce-review" aria-label="Schedule preview">
+            <h3>Schedule preview</h3>
+            <div class="ce-date-stamp">
+              <div class="ce-stamp" aria-hidden="true"><span>{{chosenDates.length ? MONTH_NAMES[parseDateLocal(chosenDates[0]).getMonth()].slice(0,3) : '—'}}</span>
+                <b>{{chosenDates.length ? parseDateLocal(chosenDates[0]).getDate() : '—'}}</b></div>
+              <div><strong>{{chosenDates.length===1 ? displayDate(chosenDates[0]) : chosenDates.length ? chosenDates.length+' selected dates' : 'Choose dates'}}</strong>
+                <small v-if="chosenDates.length>1">{{shortDate(chosenDates[0])}} – {{shortDate(chosenDates[chosenDates.length-1])}}</small></div>
+            </div>
+            <dl><dt>Applies to</dt><dd v-if="!previewTargets.length" class="ce-placeholder">{{scopeMode==='venue' ? 'Choose a venue' : 'Choose listings'}}</dd>
+              <dd v-for="(name,index) in previewTargets.slice(0,3)" :key="index">{{name}}</dd>
+              <dd v-if="previewTargets.length>3"><details><summary>{{previewTargets.length-3}} more</summary><div v-for="(name,index) in previewTargets.slice(3)" :key="index">{{name}}</div></details></dd>
+              <dt>Availability</dt><dd v-if="form.type==='holiday'" class="ce-closure"><Ban :size="14"/> Closed all day</dd>
+              <dd v-else-if="timeInvalid" class="ce-placeholder">Check opening hours</dd>
+              <template v-else><dd v-for="w in previewWindows" :key="w.open_time">{{fmtRange12(w.open_time,w.close_time)}}</dd></template>
+              <template v-if="form.type==='custom'"><dt>Slot pricing</dt><dd>{{priceSummary}}</dd></template>
+            </dl>
+          </aside>
         </div>
-
-        <div class="modal-footer">
-          <button class="btn btn-secondary" @click="requestClose">Cancel</button>
-          <button class="btn btn-primary" :disabled="saving" @click="save">
-            {{ saving ? 'Saving…' : editing ? 'Save changes' : `Apply to ${selDates.length} date${selDates.length > 1 ? 's' : ''}` }}
-          </button>
-        </div>
-      </div>
+        <footer class="ce-footer">
+          <span class="ce-feedback" role="status"><Info v-if="saveProblem || saveError" :size="15"/>{{saveError || saveProblem}}</span>
+          <button v-if="!saveProblem && !saveError" type="button" class="sd-link ce-preview-jump" @click="previewPanel?.focus(); previewPanel?.scrollIntoView({block:'nearest'})">Preview · {{chosenDates.length}} date{{chosenDates.length===1?'':'s'}}</button>
+          <div><button type="button" class="btn btn-secondary" :disabled="saving" @click="requestClose">Cancel</button>
+            <button type="button" class="btn btn-primary" :disabled="saving || !!saveProblem" @click="save">{{saving ? 'Saving…' : submitLabel}}</button></div>
+        </footer>
+      </section>
     </div>
-
     <!-- ═══════════════ BULK CLEAR MODAL ═══════════════════════════════════ -->
     <div v-if="showClear" class="modal-backdrop" @click.self="showClear = false">
       <div class="modal special-modal" v-dialog="() => showClear = false">
@@ -743,9 +777,9 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 }
 .schedule-filters { display:flex; align-items:center; flex-wrap:wrap; gap:14px; padding:14px 18px; margin:18px 0; }
 .schedule-filters > svg { color:var(--text-muted); flex:none; }
-.schedule-filters label, .date-editor label, .window-row label { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; }
+.schedule-filters label { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; }
 .schedule-filters label { flex:1 1 160px; max-width:330px; }
-.schedule-filters select, .date-editor input, .window-row input { width:100%; min-width:0; }
+.schedule-filters select { width:100%; min-width:0; }
 .schedule-layout { display:grid; grid-template-columns:minmax(240px,290px) minmax(0,1fr); align-items:start; gap:20px; }
 .schedule-calendar { padding:16px; }
 .schedule-calendar header, .agenda-head, .agenda-day > header, .schedule-calendar footer { display:flex; justify-content:space-between; align-items:center; gap:8px; }
@@ -776,7 +810,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .agenda-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .agenda-day > article:first-child { border-top:1px solid var(--border); }
 .entry-precedence { color:var(--text-muted); font-size:12px; line-height:1.4; }
-.agenda-head span, .entry-place, .entry-hours small, .scope-note, .agenda-empty p, .date-editor small { color:var(--text-muted); font-size:12px; }
+.agenda-head span, .entry-place, .entry-hours small, .agenda-empty p { color:var(--text-muted); font-size:12px; }
 .agenda-head select { width:auto; max-width:100%; }
 .agenda-day > header { padding:7px 18px; background:var(--bg); border-block:1px solid var(--border); }
 .day-heading { display:inline-flex; align-items:center; gap:8px; background:none; border:0; color:var(--text); padding:4px 0; font-weight:650; font-size:13px; cursor:pointer; }
@@ -797,22 +831,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .agenda-footer:not(:empty) { border-top:1px solid var(--border); padding:8px 18px; }
 .manage-clear { margin-inline-start:auto; color:var(--text-muted); }
 .page button:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
-.date-tabs, .dow-buttons, .chosen-dates > div, .sd-qs-range { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-.date-tabs button, .dow-buttons button, .chosen-dates > div button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; }
-.date-editor button[aria-pressed=true] { color:var(--primary-ink); background:var(--primary-soft); border-color:var(--primary); }
-.date-editor { display:grid; gap:10px; }
-.date-editor .field-label { margin:0; }
-.date-editor .btn { justify-self:start; }
-.single-date { max-width:200px; }
-.range-fields, .window-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:end; }
-.window-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 32px; margin-bottom:8px; }
-.window-row small { grid-column:1/-1; color:var(--text-muted); }
-.chosen-dates { font-size:12px; }
-.chosen-dates > div { max-height:110px; overflow:auto; }
-.chosen-dates > .sd-link { margin-left:10px; }
-.scope-note { line-height:1.5; margin:8px 0; }
-.conflict-warn svg { flex:none; }
-.conflict-warn .sd-link { display:block; }
+.sd-qs-range { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 @media (max-width:1060px) {
   .schedule-layout { grid-template-columns:minmax(215px,245px) minmax(0,1fr); gap:12px; }
   .schedule-row { grid-template-columns:minmax(110px,1fr) minmax(100px,.7fr) auto; gap:8px; }
@@ -836,42 +855,16 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 /* Modal */
 .special-modal { max-width: 640px; width: 100%; }
 .sd-modal-body { display: flex; flex-direction: column; gap: 0; }
-.sd-dates-summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--positive-bg, #ecfdf5); border: 1px solid var(--positive-border, #a7f3d0); border-radius: 9px; font-size: 13px; color: var(--positive-ink, #065f46); margin-bottom: 4px; flex-wrap: wrap; }
-.sd-ds-count { font-weight: 700; }
-.sd-ds-list { color: var(--positive-ink, #047857); }
 .field-section { padding: 16px 0; border-bottom: 1px solid var(--border); }
 .field-label { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
 .opt { font-size: 11px; color: var(--text-muted); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 4px; }
-.req { font-size: 11px; color: var(--danger-ink, #dc2626); font-weight: 500; text-transform: none; letter-spacing: 0; margin-left: 4px; }
-.type-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.type-btn { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface, #ffffff); text-align: left; cursor: pointer; transition: all .15s; }
-.type-btn:hover { border-color: var(--primary); background: var(--primary-soft, #f0fdfa); }
-.type-btn.active { border-color: var(--primary); background: var(--primary-soft, #f0fdfa); box-shadow: 0 0 0 3px rgba(16,185,129,.12); }
-.type-btn-title { font-size: 14px; font-weight: 600; }
-.type-btn-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .scope-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .scope-row .form-group { min-width: 0; }
 .scope-row :deep(.ms-wrap) { min-width: 0; }
-.conflict-warn { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; background: var(--warning-bg, #fff7ed); border: 1px solid var(--warning-border, #fed7aa); border-radius: 8px; font-size: 13px; color: var(--warning-ink, #9a3412); margin-top: 10px; line-height: 1.5; }
-.holiday-info { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; background: var(--info-bg, #eff6ff); border: 1px solid var(--info-border, #bfdbfe); border-radius: 8px; font-size: 13px; color: var(--info-ink, #1e40af); margin-top: 10px; line-height: 1.5; }
-.custom-schedule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.price-keep-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; background: var(--positive-bg, #f0fdf4); border: 1px solid var(--positive-border, #bbf7d0); border-radius: 8px; font-size: 12.5px; color: var(--positive-ink, #166534); margin-top: 12px; line-height: 1.5; }
-@media (max-width: 680px) {
-  .type-toggle, .scope-row, .custom-schedule-grid { grid-template-columns: 1fr; }
-  /* ≥16px fields stop iOS auto-zoom on focus. */
-  .special-modal select, .special-modal input { font-size: 16px; }
+@media (max-width:680px) {
+  .scope-row { grid-template-columns:1fr; }
+  .special-modal select, .special-modal input { font-size:16px; }
 }
-
-/* Pricing modes */
-.sd-price-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.sd-pm { padding: 10px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface, #ffffff); text-align: left; cursor: pointer; transition: all .15s; min-width: 0; }
-.sd-pm:hover { border-color: var(--primary); }
-.sd-pm.active { border-color: var(--primary); background: var(--primary-soft, #f0fdfa); box-shadow: 0 0 0 3px rgba(16,185,129,.12); }
-.sd-pm-t { font-size: 13px; font-weight: 700; }
-.sd-pm-s { font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.35; }
-.sd-price-input { margin-top: 12px; max-width: 280px; }
-.sd-price-input input { width: 100%; box-sizing: border-box; }
-
 /* Bulk clear */
 .sd-clear-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .sd-clear-chips button { padding: 8px 14px; border: 1.5px solid var(--border); border-radius: 999px; background: var(--surface, #ffffff); font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
@@ -880,8 +873,8 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .sd-clear-preview.none { background: var(--bg); border-color: var(--border); color: var(--text-muted); }
 
 @media (max-width: 600px) {
-  .sd-price-modes { grid-template-columns: 1fr; }
   .sd-qs-range input { font-size: 16px; height: 44px; }
   .sd-clear-chips button { min-height: 42px; }
 }
 </style>
+<style scoped src="./specialDayEditor.css"></style>
