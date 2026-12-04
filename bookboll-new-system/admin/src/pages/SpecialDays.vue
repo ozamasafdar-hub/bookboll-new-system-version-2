@@ -21,6 +21,8 @@ import {
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
 import MultiSelect from '../components/MultiSelect.vue'
+import ScheduleDatePicker from '../components/ScheduleDatePicker.vue'
+import { calendarMonth, localCalendarDate as fmtDate } from '../lib/calendarDate.js'
 
 const { isSuperAdmin, isCountryAdmin, currentOwnerUserId, isProviderScoped, scopeLocations } = useCurrentUser()
 const isPlatformAdmin = computed(() => isSuperAdmin.value || isCountryAdmin.value)
@@ -67,58 +69,15 @@ watch(selLocIds, () => {
   selListingIds.value = selListingIds.value.filter(id => set.has(listings.value.find(l => l.id === id)?.location_id))
 }, { deep: true })
 
-const dateMode = ref('single')
-const qsFrom = ref(''), qsTo = ref(''), qsDows = ref([])
-const excludedDates = ref([])
+const chosenDates = ref([])
+const pickerStart = ref('')
+const pickingRange = ref(false)
 const scopeMode = ref('venue')
 const previewPanel = ref(null)
 const changeKinds = [
   {value:'holiday', title:'All-day closure', description:'Pause new bookings'},
   {value:'custom', title:'Custom hours', description:'Set bookable hours'},
 ]
-const multipleDates = computed(() => !editing.value && dateMode.value === 'multiple')
-const rangeProblem = computed(() => {
-  if (!multipleDates.value || (!qsFrom.value && !qsTo.value)) return ''
-  if (!qsFrom.value || !qsTo.value) return 'Choose both dates for this range.'
-  if (qsTo.value < qsFrom.value) return 'The end date must be on or after the start date.'
-  if (Date.parse(qsTo.value) - Date.parse(qsFrom.value) > 365 * 86400000) return 'Choose up to 366 days in one range.'
-  return ''
-})
-const currentRange = computed(() => {
-  if (!multipleDates.value || rangeProblem.value || !qsFrom.value || !qsTo.value) return []
-  const result = []
-  const end = parseDateLocal(qsTo.value)
-  for (const day = parseDateLocal(qsFrom.value); day <= end; day.setDate(day.getDate()+1)) {
-    if (!qsDows.value.length || qsDows.value.includes(day.getDay())) result.push(fmtDate(day))
-  }
-  return result
-})
-const chosenDates = computed(() => multipleDates.value
-  ? [...new Set([...selDates.value, ...currentRange.value])].filter(d => !excludedDates.value.includes(d)).sort()
-  : selDates.value)
-function toggleQsDow(d) {
-  qsDows.value = qsDows.value.includes(d) ? qsDows.value.filter(day => day !== d) : [...qsDows.value,d]
-  markDirty()
-}
-function setDateMode(mode) {
-  if (mode === dateMode.value) return
-  const date = chosenDates.value[0] || today
-  dateMode.value = mode
-  selDates.value = mode === 'single' ? [date] : []
-  qsFrom.value = qsTo.value = date
-  qsDows.value = []; excludedDates.value = []
-  markDirty()
-}
-function startAnotherRange() {
-  selDates.value = [...chosenDates.value]
-  qsFrom.value = qsTo.value = ''
-  qsDows.value = []; excludedDates.value = []
-  markDirty()
-}
-function excludeDate(date) {
-  excludedDates.value = [...excludedDates.value, date]
-  markDirty()
-}
 function setScope(mode) {
   if (scopeMode.value === mode) return
   scopeMode.value = mode
@@ -250,12 +209,8 @@ watch(currentOwnerUserId, load)
 // ── helpers ──────────────────────────────────────────────────────────────────
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
 const DOW_SHORT   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
-function fmtDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
-}
 function parseDateLocal(str) { const [y,m,d] = str.split('-').map(Number); return new Date(y, m-1, d) }
 function displayDate(str) { return parseDateLocal(str).toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' }) }
-function shortDate(str) { return parseDateLocal(str).toLocaleDateString('en-US', { month:'short', day:'numeric' }) }
 const today = fmtDate(new Date())
 
 function locationName(id) { return locations.value.find(l => l.id === id)?.name || 'Venue unavailable' }
@@ -299,18 +254,7 @@ function changeMonth(offset) {
 }
 
 // ── calendar grid ─────────────────────────────────────────────────────────────
-const calDays = computed(() => {
-  const first = new Date(calYear.value, calMonth.value, 1)
-  const last  = new Date(calYear.value, calMonth.value + 1, 0)
-  const startDow = first.getDay()
-  const grid = []
-  for (let i = startDow - 1; i >= 0; i--) grid.push({ date: fmtDate(new Date(calYear.value, calMonth.value, -i)), inMonth: false })
-  for (let d = 1; d <= last.getDate(); d++) grid.push({ date: fmtDate(new Date(calYear.value, calMonth.value, d)), inMonth: true })
-  while (grid.length % 7 !== 0) { const p = parseDateLocal(grid[grid.length-1].date); p.setDate(p.getDate()+1); grid.push({ date: fmtDate(p), inMonth: false }) }
-  return grid
-})
-
-// Map date → events (respecting the location filter)
+const calDays = computed(() => calendarMonth(calYear.value, calMonth.value))
 const eventsByDate = computed(() => {
   const map = {}
   for (const d of filteredDays.value) (map[d.date] ||= []).push(d)
@@ -322,7 +266,6 @@ const eventsByDate = computed(() => {
 function eventsOn(date) { return eventsByDate.value[date] || [] }
 function countKind(date, closed) { return eventsOn(date).filter(d => d.is_closed === closed).length }
 
-function clearSelection() { selDates.value = [] }
 
 // ── listing selector ───────────────────────────────────────────────────────────
 // Both types scope to the whole venue (blank listing) or one listing inside it.
@@ -357,8 +300,7 @@ const priceInvalid = computed(() => {
   return false
 })
 const saveProblem = computed(() => {
-  if (rangeProblem.value) return rangeProblem.value
-  if (multipleDates.value && qsFrom.value && qsTo.value && !currentRange.value.length) return 'The range contains none of the selected weekdays.'
+  if (pickingRange.value) return 'Finish selecting the range or cancel it.'
   if (!chosenDates.value.length) return 'Choose at least one date.'
   if (!selectedVenues.value.length) return 'Choose a venue to continue.'
   if (scopeMode.value === 'listing' && !selectedListings.value.length) return 'Choose the listings this change applies to.'
@@ -384,10 +326,10 @@ const previewWindows = computed(() => [...form.value.windows].filter(w => w.open
 const submitLabel = computed(() => editing.value ? 'Save changes' : form.value.type === 'holiday' ? 'Save closure' : 'Save custom hours')
 // ── open configure (from page selection) ──────────────────────────────────────
 function openConfigure(type = 'holiday', date) {
-  const suggested = period.value === 'day' ? focusDate.value : period.value === 'month' && !today.startsWith(monthKey.value) ? monthKey.value + '-01' : today
-  selDates.value = [date || suggested]
-  dateMode.value = 'single'
-  qsFrom.value = qsTo.value = ''; qsDows.value = []; excludedDates.value = []
+  const selected = date || (period.value === 'day' ? focusDate.value : '')
+  pickerStart.value = selected || (period.value === 'month' && !today.startsWith(monthKey.value) ? monthKey.value + '-01' : today)
+  chosenDates.value = selected ? [selected] : []
+  pickingRange.value = false
   editing.value = null
   modalMode.value = 'create'
   const listing = listings.value.find(l => l.id === listingFilter.value)
@@ -418,7 +360,8 @@ function openEdit(d) {
   }
   const dt = parseDateLocal(d.date)
   calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth()
-  selDates.value = [d.date]
+  chosenDates.value = [d.date]
+  pickingRange.value = false
   saveError.value = ''
   clearDirty()
   showModal.value = true
@@ -485,7 +428,6 @@ async function save() {
     focusDay(dates[0])
     if (kindFilter.value && (form.value.type === 'holiday' ? 'off' : 'custom') !== kindFilter.value) kindFilter.value = ''
     closeModal()
-    clearSelection()
     await load()
   } catch (e) {
     saveError.value = e?.message || 'Could not save this schedule change.'
@@ -600,26 +542,11 @@ function priceBadge(d) {
 
             <section class="ce-section">
               <div class="ce-section-head"><h3>Dates</h3>
-                <div v-if="!editing" class="ce-switch" role="group" aria-label="Date selection">
-                  <button type="button" :aria-pressed="dateMode==='single'" @click="setDateMode('single')">One date</button>
-                  <button type="button" :aria-pressed="dateMode==='multiple'" @click="setDateMode('multiple')">Multiple dates</button>
-                </div>
+                <span v-if="!editing" class="ce-date-count" role="status">{{chosenDates.length}} selected</span>
               </div>
               <p v-if="editing" class="ce-fixed-date"><CalendarDays :size="16"/>{{displayDate(chosenDates[0])}}</p>
-              <input v-else-if="!multipleDates" type="date" aria-label="Date" class="ce-single-date" :value="selDates[0]" @input="selDates=$event.target.value ? [$event.target.value] : []"/>
-              <template v-else>
-                <div class="ce-pair"><label>From<input type="date" v-model="qsFrom" @change="!qsTo && (qsTo=qsFrom)"/></label>
-                  <label>Through<input type="date" v-model="qsTo" :min="qsFrom"/></label></div>
-                <div class="ce-weekdays" role="group" aria-label="Include weekdays">
-                  <button type="button" :aria-pressed="!qsDows.length" @click="qsDows=[]; markDirty()">Every day</button>
-                  <button v-for="(dow,index) in DOW_SHORT" :key="dow" type="button" :aria-pressed="qsDows.includes(index)" @click="toggleQsDow(index)">{{dow}}</button>
-                </div>
-                <button class="sd-link" type="button" :disabled="!currentRange.length || !chosenDates.length" @click="startAnotherRange"><Plus :size="14"/> Add another range</button>
-                <details v-if="chosenDates.length" class="ce-dates-list"><summary>Review {{chosenDates.length}} selected date{{chosenDates.length===1?'':'s'}}</summary>
-                  <div><button v-for="date in chosenDates" :key="date" type="button" :aria-label="'Remove selected date '+date" @click="excludeDate(date)">{{shortDate(date)}} <X :size="11"/></button></div>
-                </details>
-                <button v-if="excludedDates.length" type="button" class="sd-link" @click="excludedDates=[]; markDirty()">Restore removed dates</button>
-              </template>
+              <ScheduleDatePicker v-else v-model="chosenDates" v-model:picking-range="pickingRange"
+                :initial-date="pickerStart" @update:model-value="markDirty"/>
             </section>
 
             <section class="ce-section">
@@ -682,7 +609,9 @@ function priceBadge(d) {
               <div class="ce-stamp" aria-hidden="true"><span>{{chosenDates.length ? MONTH_NAMES[parseDateLocal(chosenDates[0]).getMonth()].slice(0,3) : '—'}}</span>
                 <b>{{chosenDates.length ? parseDateLocal(chosenDates[0]).getDate() : '—'}}</b></div>
               <div><strong>{{chosenDates.length===1 ? displayDate(chosenDates[0]) : chosenDates.length ? chosenDates.length+' selected dates' : 'Choose dates'}}</strong>
-                <small v-if="chosenDates.length>1">{{shortDate(chosenDates[0])}} – {{shortDate(chosenDates[chosenDates.length-1])}}</small></div>
+                <details v-if="chosenDates.length>1" class="ce-date-review"><summary>View selected dates</summary>
+                  <ul><li v-for="date in chosenDates" :key="date">{{displayDate(date)}}</li></ul>
+                </details></div>
             </div>
             <dl><dt>Applies to</dt><dd v-if="!previewTargets.length" class="ce-placeholder">{{scopeMode==='venue' ? 'Choose a venue' : 'Choose listings'}}</dd>
               <dd v-for="(name,index) in previewTargets.slice(0,3)" :key="index">{{name}}</dd>
