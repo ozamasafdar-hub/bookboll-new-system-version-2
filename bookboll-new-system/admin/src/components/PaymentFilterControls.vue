@@ -12,18 +12,32 @@ const emit = defineEmits(['change', 'remove', 'quick', 'reset'])
 const expanded = ref(false)
 const chips = computed(() => appliedCriteria(props.filters, props.choices))
 const advancedCount = computed(() => new Set(chips.value.filter(c => advancedFields.includes(c.key)).map(c => c.key)).size)
-const offlineFees = ['offline_fee','offline_membership_fee']
-const showingOfflineFees = computed(() => props.filters.allocation_type?.length === offlineFees.length &&
-  offlineFees.every(type => props.filters.allocation_type.includes(type)))
-const quick = computed(() => showingOfflineFees.value && !props.filters.status.length ? '' : quickView(props.filters))
+const offlineFees = computed(() => props.choices.allocation_type.map(o=>o.value)
+  .filter(value => ['offline_fee','offline_membership_fee'].includes(value)))
+const showingOfflineFees = computed(() => offlineFees.value.length > 0 && props.filters.allocation_type.length === offlineFees.value.length &&
+  offlineFees.value.every(type => props.filters.allocation_type.includes(type)))
+const quick = computed(() => props.feeRegister && props.filters.allocation_type.length && !props.filters.status.length ? '' : quickView(props.filters))
 function selectQuick(key) {
-  if (props.feeRegister && key === 'all') emit('change','allocation_type',[])
+  if (key === 'offline') {
+    const types = showingOfflineFees.value ? [] : [...offlineFees.value]
+    emit('quick','all')
+    emit('change','allocation_type',types)
+    return
+  }
+  if (props.feeRegister && (key === 'all' || showingOfflineFees.value)) emit('change','allocation_type',[])
   emit('quick',key)
 }
-const quickOptions = computed(() => [['all','All records'],['pending','Pending'],['refunded','Refunded'],['review','Needs review']].filter(([key]) => !props.feeRegister || key !== 'review'))
-const paymentFields = computed(() => [
-  ['status','Status','All statuses'], ['method','Payment method','All methods'],
-  ...(props.ready ? [['collection_kind','Collection type','All collection types'],['refund_for','Who requested the refund','All refund origins']] : []),
+const quickOptions = computed(() => [
+  ['all',props.feeRegister?'All fees':'All payments'],['pending','Pending'],['refunded','Refunded'],['review','Needs review'],
+].filter(([key]) => key === 'all' || (key === 'review' ? !props.feeRegister : props.choices.status.some(s => s.value === key))))
+const showRefundSource = computed(() => props.filters.refund_for.length || props.filters.status.some(s => ['refunded','partially_refunded','disputed'].includes(s)))
+const paymentFields = computed(() => props.feeRegister ? [
+  ['allocation_type','Fee type','All fee types'], ['fee_rate','Fee rate','All fee rates'],
+  ['method','Fee method','All fee methods'], ['status','Fee status','All fee statuses'],
+] : [
+  ['status','Payment status','All payment statuses'], ['method','Payment method','All payment methods'],
+  ...(props.ready ? [['collection_kind','Collection type','All collection types']] : []),
+  ...(props.ready && showRefundSource.value ? [['refund_for','Refund requested by','All refund origins']] : []),
 ])
 const salesFields = computed(() => [
   ['sales_origin','Payment origin','All payment origins'],
@@ -40,52 +54,42 @@ const salesFields = computed(() => [
       <label class="payment-search">
         <Search :size="17" aria-hidden="true" />
         <input type="search" :value="filters.search" @input="emit('change','search',$event.target.value)" maxlength="150"
-          aria-label="Search payments" placeholder="Search a payment, booking, member or customer…" />
+          :aria-label="feeRegister?'Search fee transactions':'Search payments'" :placeholder="feeRegister?'Search fees by payment reference, customer or listing…':'Search payments by reference, customer or listing…'" />
       </label>
       <div v-if="ready" class="payment-purpose"><MultiSelect :model-value="filters.source" :options="choices.source"
-        placeholder="All payment purposes" @update:model-value="emit('change','source',$event)" /></div>
+        :placeholder="feeRegister ? 'All fee sources' : 'All payment purposes'" @update:model-value="emit('change','source',$event)" /></div>
       <button type="button" class="btn payment-filter-button" :aria-expanded="expanded" aria-controls="payment-filters" @click="expanded=!expanded">
         <SlidersHorizontal :size="15" aria-hidden="true" /> Filters <span v-if="advancedCount" class="payment-filter-count">{{ advancedCount }}</span>
       </button>
     </div>
     <fieldset v-if="expanded" id="payment-filters" class="payment-filter-panel">
-      <legend class="pay-sr">Payment filters</legend>
+      <legend class="pay-sr">{{feeRegister ? 'Fee transaction filters' : 'Customer payment filters'}}</legend>
       <section>
-        <h3>Payment</h3>
+        <h3>{{ feeRegister ? 'Bookboll fee' : 'Customer payment' }}</h3>
         <div class="payment-filter-grid">
           <div v-for="[key,label,placeholder] in paymentFields" :key="key" class="pay-filter">
             <span>{{ label }}</span><MultiSelect :model-value="filters[key]" :options="choices[key]" :placeholder="placeholder" @update:model-value="emit('change',key,$event)" />
           </div>
           <div class="pay-amount-range">
-            <label>Minimum amount<input :value="filters.amount_min" @input="emit('change','amount_min',$event.target.value)" type="number" step="any" min="0" placeholder="No minimum" /></label>
-            <label>Maximum amount<input :value="filters.amount_max" @input="emit('change','amount_max',$event.target.value)" type="number" step="any" min="0" placeholder="No maximum" /></label>
+            <label>{{feeRegister ? 'Minimum fee' : 'Minimum payment'}}<input :value="filters.amount_min" @input="emit('change','amount_min',$event.target.value)" type="number" step="any" min="0" placeholder="No minimum" /></label>
+            <label>{{feeRegister ? 'Maximum fee' : 'Maximum payment'}}<input :value="filters.amount_max" @input="emit('change','amount_max',$event.target.value)" type="number" step="any" min="0" placeholder="No maximum" /></label>
           </div>
         </div>
-        <small>{{ feeRegister ? 'The amount range applies to the Bookboll fee.' : 'The amount range applies to the customer payment before fees.' }}</small>
       </section>
       <section v-if="ready">
-        <h3>Sale details</h3><div class="payment-filter-grid">
+        <h3>Origin and listing</h3><div class="payment-filter-grid">
           <div v-for="[key,label,placeholder] in salesFields" :key="key" class="pay-filter">
             <span>{{ label }}</span><MultiSelect :model-value="filters[key]" :options="choices[key]" :placeholder="placeholder" @update:model-value="emit('change',key,$event)" />
           </div>
         </div>
       </section>
-      <section v-if="feeRegister"><div class="pay-filter"><span>Fee type</span><MultiSelect :model-value="filters.allocation_type" :options="choices.allocation_type.filter(o=>['offline_fee','offline_membership_fee','owned_platform_fee','online_booking_fee','deposit_fee','event_fee','provider_membership_fee','retained_refund_fee'].includes(o.value))" placeholder="All fee types" @update:model-value="emit('change','allocation_type',$event)"/></div></section>
-      <section v-if="platform && ready && !feeRegister">
-        <h3>Accounting</h3><div class="payment-filter-grid">
-          <label class="pay-filter">Record scope<select :value="filters.scope" @change="emit('change','scope',$event.target.value)">
-            <option v-for="o in choices.scope" :key="o.value" :value="o.value">{{o.label}}</option></select></label>
-          <div class="pay-filter"><span>Bookboll fee or provider share</span><MultiSelect :model-value="filters.allocation_type"
-            :options="choices.allocation_type" placeholder="All fee and share types" @update:model-value="emit('change','allocation_type',$event)" /></div>
-        </div>
-      </section>
     </fieldset>
     <div class="payment-filter-footer">
-      <div v-if="ready" class="pay-scopes" role="group" aria-label="Quick payment filters">
+      <div v-if="ready" class="pay-scopes" role="group" :aria-label="feeRegister ? 'Quick fee filters' : 'Quick payment filters'">
         <button v-for="[key,label] in quickOptions" :key="key" type="button" :class="{active:quick===key}"
           :aria-pressed="quick===key" @click="selectQuick(key)">{{label}}</button>
-        <button v-if="feeRegister" type="button" :class="{active:showingOfflineFees}" :aria-pressed="showingOfflineFees"
-          @click="emit('change','allocation_type',showingOfflineFees?[]:[...offlineFees])">Offline system fees</button>
+        <button v-if="feeRegister && offlineFees.length" type="button" :class="{active:showingOfflineFees}" :aria-pressed="showingOfflineFees"
+          @click="selectQuick('offline')">Offline system fees</button>
       </div>
       <button v-if="canReset" type="button" class="pay-link" @click="emit('reset')">Clear all filters</button>
     </div>
@@ -106,11 +110,11 @@ const salesFields = computed(() => [
 .payment-controls .payment-search input {min-width:0;width:100%;font:inherit;font-size:14px;border:0;outline:0;box-shadow:none;background:transparent;color:var(--text);height:40px;padding:0}
 .payment-filter-button {justify-content:center;min-height:40px}
 .payment-filter-count {font-size:11px;border-radius:4px;background:var(--primary-soft,var(--bg));color:var(--primary-ink,var(--primary));padding:1px 5px}
-.payment-filter-panel {min-width:0;margin:0;border:1px solid var(--border);border-radius:9px;padding:0 16px;background:var(--bg-subtle,var(--bg))}
+.payment-filter-panel {min-width:0;margin:0;border:1px solid var(--border);border-radius:9px;padding:0 16px;background:var(--surface)}
 .payment-filter-panel section {padding:14px 0}
 .payment-filter-panel section+section {border-top:1px solid var(--border)}
 .payment-filter-panel h3 {margin:0 0 9px;font-size:13px}
-.payment-filter-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:12px}
+.payment-filter-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
 .payment-filter-grid .pay-filter,.payment-filter-grid label {min-width:0;display:grid;gap:5px;font-size:12px;font-weight:550}
 .payment-filter-grid .pay-amount-range {min-width:0;grid-column:span 2;display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .payment-filter-grid input,.payment-filter-grid select {min-width:0;width:100%;min-height:40px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;color:var(--text);background:var(--surface);font:inherit}

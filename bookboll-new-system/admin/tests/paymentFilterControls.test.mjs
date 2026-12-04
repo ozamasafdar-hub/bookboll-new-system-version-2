@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appliedCriteria, filterChoices, reconcileFilterChoices, selectQuickView, quickView } from '../src/lib/paymentFilterControls.js'
+import { appliedCriteria, filterChoices, reconcileFilterChoices, selectQuickView, quickView, restoreRegisterFilters } from '../src/lib/paymentFilterControls.js'
 
 const base = () => ({ source:[], status:[], scope:'all', allocation_type:[], business_id:[], location_id:[], listing_id:[], program_id:[] })
 const data = {
@@ -18,14 +18,15 @@ test('changing business retains shared historical venues and removes foreign lis
   assert.deepEqual(f.program_id,[])
   assert.deepEqual(filterChoices(f,data,true).listing_id.map(x=>x.value),['20'])
 })
-test('new purposes and scopes clear only selections incompatible with that choice', () => {
+test('new purposes clear incompatible listings while old allocation filters are dropped when a receipt view reopens', () => {
   const f={...base(),source:['subscription'],allocation_type:['membership_online_share','provider_membership_fee'],listing_id:['10'],program_id:['30']}
   reconcileFilterChoices(f,data,true,'source')
   assert.deepEqual(f.listing_id,[])
   assert.deepEqual(f.program_id,['30'])
   f.scope='provider'
-  reconcileFilterChoices(f,data,true,'scope')
-  assert.deepEqual(f.allocation_type,['membership_online_share'])
+  restoreRegisterFilters(f,false)
+  assert.deepEqual(f.allocation_type,[])
+  assert.equal(f.scope,'all')
 })
 test('applied criteria retain zero amounts and distinguish each individually removable filter', () => {
   const f={...base(),currency:['QAR'],amount_min:0,collection_kind:['online_full'],refund_for:['provider'],business_id:['A']}
@@ -55,4 +56,15 @@ test('provider options include grouped payment outcomes and offer only their sup
   const known = filterChoices(base(), {...data,collection_kinds:['direct','arrival_balance']},false)
   assert.deepEqual(known.collection_kind.map(o=>o.value),['arrival_balance','direct'])
   assert.ok(filterChoices(base(),data,true).collection_kind.some(o=>o.value==='online_deposit'))
+})
+
+test('fee choices use the posted method, status, rate and fee types in the fee register', () => {
+  const c=filterChoices(base(),{...data,statuses:['posted'],methods:['wallet_system_fee'],fee_rates:['10','4','unrecorded'],fee_types:['offline_membership_fee']},true,true)
+  assert.deepEqual(c.status.map(o=>o.label),['Posted to wallet'])
+  assert.deepEqual(c.method.map(o=>o.label),['Wallet system fee'])
+  assert.deepEqual(c.fee_rate.map(o=>o.label),['4%','10%','Rate unrecorded'])
+  assert.deepEqual(c.allocation_type.map(o=>o.label),['Offline membership system fee'])
+  const receipts=filterChoices(base(),{...data,statuses:['mixed','paid'],methods:['cash']},true)
+  assert.deepEqual(receipts.status.map(o=>o.label),['Mixed statuses','Paid'])
+  assert.deepEqual(receipts.allocation_type,[])
 })

@@ -154,6 +154,11 @@ it('reports offline collections once and links assessed system fees back to thei
     $fees=$report.'&presentation=fees&allocation_type=offline_membership_fee';
     $this->getJson($fees)->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',4)
         ->assertJsonPath('data.payments.data.0.fee_posting','awaiting_conversion');
+    $this->getJson($fees.'&fee_rate=4&status=awaiting_conversion&method=wallet_system_fee&amount_min=4&amount_max=4')
+        ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.fee_method','wallet_system_fee');
+    foreach (['fee_rate=10','status=paid','method=wire_transfer','amount_min=100'] as $filter) {
+        $this->getJson($fees.'&'.$filter)->assertOk()->assertJsonPath('data.payments.total',0);
+    }
     $ledger=app(\App\Services\BusinessWalletLedger::class);
     $debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->sole();
     $wallet=$ledger->wallet($this->business->id,'AUD');

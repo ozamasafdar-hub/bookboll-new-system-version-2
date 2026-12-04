@@ -17,7 +17,7 @@ import { entryAllocations, selectionState, updateSelection } from '../lib/paymen
 import { statusOptions, methodOptions, paymentSources, paymentPurpose, paymentTitle, labelFor, money, periodDates, filterError, queryFilters, legacyPaymentRows } from '../lib/paymentReport.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import PaymentFilterControls from '../components/PaymentFilterControls.vue'
-import { appliedCriteria, filterChoices, reconcileFilterChoices, selectQuickView } from '../lib/paymentFilterControls.js'
+import { appliedCriteria, filterChoices, reconcileFilterChoices, restoreRegisterFilters, selectQuickView, feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
 import OfflineReceiptDetails from '../components/OfflineReceiptDetails.vue'
 import PaymentDetails from '../components/PaymentDetails.vue'
 import PaymentReleaseChecks from '../components/PaymentReleaseChecks.vue'
@@ -81,7 +81,7 @@ function openDetails(p, refund = false) {
   refundRequested.value = refund
   selected.value = p
 }
-const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+const defaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], fee_rate:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 const filters = reactive(defaults())
 const period = ref('all'), page = ref(1), perPage = ref(25), total = ref(0), sort = ref('date'), sortDir = ref('desc')
 const allocationTotal = ref(0)
@@ -92,7 +92,7 @@ const loading = ref(false), error = ref(''), exporting = ref(false), selected = 
 const invalid = computed(() => filterError(filters))
 const lastPage = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
 const currencies = computed(() => (options.value.currencies || []).map(value => ({ value, label:value })))
-const choices = computed(() => filterChoices(filters, options.value, platform.value))
+const choices = computed(() => filterChoices(filters, options.value, platform.value, props.feeRegister))
 const canResetFilters = computed(() => !!(filters.booking_id || filters.from_date || filters.to_date || appliedCriteria(filters, choices.value).length))
 function changeFilter(key, value) {
   if (key === 'source') { setPurpose(value); return }
@@ -107,7 +107,6 @@ function removeFilter({ key, value }) {
 }
 function applyQuickView(key) {
   selectQuickView(filters, key)
-  reconcileFilterChoices(filters, options.value, platform.value, 'scope')
 }
 let timer, requestId = 0, mounted = false, restoring = false, entryId = null
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))
@@ -148,7 +147,7 @@ watch(filters, () => {
 }, { deep:true, flush:'sync' })
 function setPeriod() { if (period.value !== 'custom') [filters.from_date, filters.to_date] = periodDates(period.value) }
 function reset() {
- if(route.query.booking||route.query.search||route.query.source){const q={...route.query};delete q.booking;delete q.ref;delete q.search;delete q.source;router.replace({query:q})} period.value = 'all'; Object.assign(filters, defaults()) }
+ if(route.query.booking||route.query.search||route.query.source||route.query.collection){const q={...route.query};delete q.booking;delete q.ref;delete q.search;delete q.source;delete q.collection;router.replace({query:q})} period.value = 'all'; Object.assign(filters, defaults()) }
 function setPurpose(values) {
   filters.source = values
   reconcileFilterChoices(filters, options.value, platform.value, 'source')
@@ -158,7 +157,7 @@ function setPurpose(values) {
   router.replace({ query: q })
 }
 function applyRoutePurpose(value) {
-  const values = String(value || '').split(',').filter(key => paymentSources.some(option => option.value === key))
+  const values = String(value || '').split(',').filter(key => key === 'mixed' || paymentSources.some(option => option.value === key))
   if (values.join(',') !== filters.source.join(',')) {
     filters.source = values
     if (ready.value) reconcileFilterChoices(filters, options.value, platform.value, 'source')
@@ -198,7 +197,8 @@ async function exportRows(detail = 'payments') {
     const exportData = collected.map(row => {
       const parts = row.allocations?.length ? row.allocations : entryAllocations(row)
       const labels = (key, options) => [...new Set(parts.map(p => p[key]).filter(Boolean))].map(value => labelFor(options, value)).join(' / ')
-      return { ...row, method:labelFor(methodOptions,row.method), purpose_label: paymentPurpose(row), context_label: paymentTitle(row),
+      return { ...row, method:row.fee_method === feeMethod.value ? feeMethod.label : labelFor(methodOptions,row.method),
+        status:row.fee_status ? labelFor([...statusOptions,...feeStatuses],row.fee_status) : row.status, purpose_label: paymentPurpose(row), context_label: paymentTitle(row),
         collection_label: labels('collection_kind', choices.value.collection_kind), origin_label: labels('sales_origin', choices.value.sales_origin),
         refund_origin_label: labels('refund_for', choices.value.refund_for),
         allocation_detail: parts.map(r => [paymentTitle(r), money(r.amount, r.currency)].join(' · ')).join(' / '),
@@ -220,7 +220,7 @@ function applyDeepFilters(previous) {
   }
   if (!previous || route.query.search !== previous.search) filters.search = String(route.query.search || '').slice(0,150)
   if (!previous || route.query.source !== previous.source) applyRoutePurpose(route.query.source)
-  if (!previous || route.query.collection !== previous.collection) filters.collection_kind = route.query.collection === 'direct' ? ['direct'] : []
+  if (!props.feeRegister && (!previous || route.query.collection !== previous.collection)) filters.collection_kind = route.query.collection === 'direct' ? ['direct'] : []
 }
 function rememberView() {
   if (!mounted || restoring || route.path !== registerPath.value) return
@@ -239,6 +239,7 @@ function enterView() {
       if (Array.isArray(clean[key]) ? Array.isArray(value) : typeof value === 'string') clean[key] = value
     }
   }
+  restoreRegisterFilters(clean, props.feeRegister)
   Object.assign(filters,clean)
   period.value = saved?.period || 'all'
   if (saved && period.value !== 'custom') [filters.from_date, filters.to_date] = periodDates(period.value)
@@ -300,7 +301,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
         @change="changeFilter" @remove="removeFilter" @quick="applyQuickView" @reset="reset" />
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
       <div v-if="canBulk && selection.size" class="pay-bulk-bar"><div><b>{{ allFiltered ? 'All filtered transactions selected · ' + selection.size.toLocaleString() + ' allocations' : selection.size ? selection.size.toLocaleString() + ' allocations selected' : 'Select payments to make changes' }}</b><small>Superadmin only · selection stays across pages and clears when filters change.</small><button v-if="total && !allFiltered" class="pay-link pay-select-all" :disabled="loading || selectingAll || !!error || !!invalid" @click="selectAllFiltered">{{ selectingAll ? 'Selecting all matches…' : `Select all ${total.toLocaleString()} filtered transactions` }}</button></div><div class="pay-actions"><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='mark_paid'">Mark pending as paid</button><button class="btn" :disabled="!selection.size || loading || selectingAll" @click="bulkAction='reassign'">Change allocation / recipient</button><button v-if="selection.size" class="pay-link" @click="clearSelection">Clear selection</button></div></div>
-      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">Payment <ArrowUpDown :size="13" /></button></th><th>Customer and listing</th><th>Payment method</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">{{feeRegister?'Fee amount':'Customer payment'}} <ArrowUpDown :size="13" /></button></th><th v-if="!platform" class="pay-number">Your net earnings</th><th>Status</th><th>Actions</th></tr></thead>
+      <div class="pay-table-wrap"><table class="pay-table"><thead><tr><th v-if="canBulk" class="pay-select-cell"><input type="checkbox" aria-label="Select all payments on this page" :checked="pageSelection.checked" :indeterminate="pageSelection.partial" :disabled="loading || !rows.length || !!error || !!invalid" @change="selectEntries(rows,$event.target.checked)" /></th><th :aria-sort="sort === 'date' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('date')">{{feeRegister?'Fee transaction':'Payment'}} <ArrowUpDown :size="13" /></button></th><th>Customer and listing</th><th>{{feeRegister?'Fee method':'Payment method'}}</th><th class="pay-number" :aria-sort="sort === 'amount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"><button @click="changeSort('amount')">{{feeRegister?'Fee amount':'Customer payment'}} <ArrowUpDown :size="13" /></button></th><th v-if="!platform" class="pay-number">Your net earnings</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody><tr v-if="loading || invalid || error || !rows.length"><td :colspan="!platform || canBulk ? 7 : 6" class="pay-empty">{{ invalid || (loading ? 'Loading payments…' : error ? 'Payments could not be loaded.' : 'No payments match these filters.') }}</td></tr>
           <PaymentLedgerEntry v-for="p in (loading || invalid || error ? [] : rows)" :key="p.id" :payment="p" :fee-register="feeRegister" :provider="!platform" :can-refund="canRefund" :can-collect="canCollect" :selectable="canBulk" :checked="selectionState(p,selection).checked" :partial="selectionState(p,selection).partial" @select="selectEntries([p],$event)" @details="openDetails" @booking="viewBooking" />
         </tbody></table></div>

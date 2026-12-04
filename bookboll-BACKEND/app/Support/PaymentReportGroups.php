@@ -109,12 +109,16 @@ final class PaymentReportGroups
         }
         foreach ($groups as $key => $children) {
             $first = $children[0]; $kind = $this->kinds[$key];
+            $hasUnbookedAllocation = false;
             $bookings = []; $minor = 0; $paid = 0; $pending = 0;
             foreach ($children as $r) {
                 $amount = Money::toMinor($r['amount'],$r['currency']); $minor += $amount;
                 if ($r['status'] === 'paid') $paid += $amount;
                 if ($r['status'] === 'pending') $pending += $amount;
-                if (empty($r['booking_id'])) continue;
+                if (empty($r['booking_id'])) {
+                    $hasUnbookedAllocation = true;
+                    continue;
+                }
                 $bookings[$r['booking_id']] ??= ['id'=>$r['booking_id'],'reference'=>$r['booking_ref'],
                     'venue_name'=>$r['venue_name'],'listing_name'=>$r['listing_name'],'allocations'=>[]];
                 $bookings[$r['booking_id']]['allocations'][] = $r;
@@ -140,7 +144,7 @@ final class PaymentReportGroups
                 'source_payment_id'=>$this->displayIds[$key] ?? $first['source_payment_id'] ?? $first['id'],
                 'member_receipt_id'=>$unique('member_receipt_id',null), 'member_id'=>$unique('member_id',null),'program_id'=>$unique('program_id',null),
                 'membership_name'=>$unique('membership_name',null),'subscription_id'=>$unique('subscription_id',null),
-                ...(!$bookings ? ['allocations'=>$children] : []),
+                ...($hasUnbookedAllocation ? ['allocations'=>$children] : []),
                 'can_request_refund'=>$kind === 'online' && !$partial && $platform && collect($children)->every(fn ($r)=>!empty($r['can_request_refund'])),
             ];
         }

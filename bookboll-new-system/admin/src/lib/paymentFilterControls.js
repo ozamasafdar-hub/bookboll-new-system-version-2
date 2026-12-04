@@ -1,4 +1,4 @@
-import { allocationTypes, methodOptions, paymentSources, salesOrigins, statusOptions } from './paymentReport.js'
+import { methodOptions, paymentSources, salesOrigins, statusOptions } from './paymentReport.js'
 
 const options = pairs => pairs.map(([value, label]) => ({ value, label }))
 
@@ -9,7 +9,7 @@ export const collectionKinds = options([
 ])
 const refundOrigins = options([['provider', 'Provider request'], ['bookboll', 'Bookboll decision'], ['unrecorded', 'Requester unrecorded']])
 const scopeOptions = options([
-  ['all', 'All recipients and records'], ['bookboll', 'Bookboll’s share'], ['provider', 'Provider’s share'],
+  ['all', 'All records'],
   ['fee_split', 'Missing historical split'], ['review', 'Needs review'],
 ])
 const mixedStatuses = options([['partially_paid', 'Partly collected'], ['partially_refunded', 'Partly refunded'], ['mixed', 'Mixed statuses']])
@@ -19,31 +19,35 @@ const matchesBusiness = (item, businessIds) => !businessIds.length || !Array.isA
 const matchesVenue = (item, venueIds) => !venueIds.length || venueIds.includes(String(item.venue_id))
 const includesPurpose = (filters, purpose) => !filters.source.length || filters.source.includes(purpose)
 
-const bookbollTypes = new Set(['deposit_fee', 'online_booking_fee', 'provider_membership_fee', 'owned_platform_fee',
-  'event_fee', 'offline_fee', 'offline_membership_fee', 'retained_refund_fee', 'owned_online', 'owned_onsite', 'owned_unallocated'])
-const providerTypes = new Set(['booking_online_share', 'membership_online_share', 'offline_membership_collection', 'event_online_share', 'provider_arrival', 'provider_manual'])
+export const feeStatuses = options([
+  ['posted', 'Posted to wallet'], ['assessed', 'Assessed'], ['awaiting_conversion', 'Awaiting wallet conversion'],
+])
+export const feeMethod = {value:'wallet_system_fee',label:'Wallet system fee'}
+const feeTypes = options([
+  ['deposit_fee','Online booking deposit'], ['online_booking_fee','Booking commission'],
+  ['provider_membership_fee','Membership commission'], ['owned_platform_fee','Own venue platform fee'],
+  ['event_fee','Event fee'], ['offline_fee','Offline booking system fee'],
+  ['offline_membership_fee','Offline membership system fee'], ['retained_refund_fee','Historical cancellation fee'],
+])
+const offered = (options, recorded) => Array.isArray(recorded)
+  ? recorded.map(String).map(value => options.find(option => option.value === value) || {value,label:value})
+      .sort((a,b) => a.label.localeCompare(b.label))
+  : options
 
-export function filterChoices(filters, data, platform) {
+export function filterChoices(filters, data, platform, feeRegister = false) {
   const businesses = platform ? filters.business_id : []
   const listed = items => items.filter(item => matchesBusiness(item, businesses) && matchesVenue(item, filters.location_id))
     .map(item => ({...item, value:String(item.value), label: [item.label, item.venue_name].filter(Boolean).join(' · ')}))
-  const allocation = allocationTypes.filter(({value}) => {
-    if (filters.scope === 'bookboll') return bookbollTypes.has(value)
-    if (filters.scope === 'provider') return providerTypes.has(value)
-    if (filters.scope === 'fee_split') return value === 'owned_unallocated'
-    if (filters.scope === 'review') return value === 'unclassified'
-    return true
-  })
-  const collection = collectionKinds.filter(({ value }) => {
-    if (platform) return true
-    if (Array.isArray(data.collection_kinds)) return data.collection_kinds.includes(value)
-    return value !== 'online_deposit'
-  })
+  const status = feeRegister ? [...statusOptions, ...feeStatuses] : [...statusOptions, ...mixedStatuses]
+  const method = feeRegister ? [...methodOptions, feeMethod] : [...methodOptions, {value:'mixed',label:'Multiple methods'}]
+  const rates = [...(data.fee_rates || [])].sort((a,b) => a === 'unrecorded' ? 1 : b === 'unrecorded' ? -1 : Number(a)-Number(b))
   return {
-    source: paymentSources, status: platform ? statusOptions : [...statusOptions, ...mixedStatuses],
-    method: methodOptions, allocation_type: allocation, sales_origin: salesOrigins,
-    scope: platform ? scopeOptions : scopeOptions.filter(s => ['all','review'].includes(s.value)),
-    collection_kind: collection, refund_for: refundOrigins,
+    source: offered(platform && !feeRegister ? [...paymentSources, {value:'mixed',label:'Multiple purposes'}] : paymentSources,data.sources), status: offered(status, data.statuses), method: offered(method, data.methods),
+    allocation_type: feeRegister ? offered(feeTypes, data.fee_types) : [],
+    fee_rate: rates.map(value => ({value:String(value), label:value === 'unrecorded' ? 'Rate unrecorded' : value+'%'})),
+    sales_origin: offered([...salesOrigins,{value:'mixed',label:'Multiple origins'}],data.sales_origins), scope: platform ? scopeOptions : scopeOptions.filter(s => ['all','review'].includes(s.value)),
+    collection_kind: offered(collectionKinds.filter(o => platform || Array.isArray(data.collection_kinds) || o.value !== 'online_deposit'), data.collection_kinds),
+    refund_for: refundOrigins,
     business_id: data.businesses || [], location_id: (data.venues || []).filter(item => matchesBusiness(item, businesses)),
     listing_id: includesPurpose(filters, 'venue') || includesPurpose(filters, 'event') ? listed(data.listings || []) : [],
     program_id: includesPurpose(filters, 'subscription') ? listed(data.programs || []) : [],
@@ -57,7 +61,6 @@ export function reconcileFilterChoices(filters, data, platform, changed) {
     const valid = filters[key].filter(v => available.has(String(v)))
     if (valid.length !== filters[key].length) filters[key] = valid
   }
-  if (changed === 'scope') keep('allocation_type', filterChoices(filters, data, platform).allocation_type)
   if (!['source','business_id','location_id'].includes(changed)) return
   if (changed === 'business_id') keep('location_id', filterChoices(filters, data, platform).location_id)
   const choices = filterChoices(filters, data, platform)
@@ -65,12 +68,26 @@ export function reconcileFilterChoices(filters, data, platform, changed) {
   keep('program_id', choices.program_id)
 }
 
-export const advancedFields = ['status','method','collection_kind','refund_for','sales_origin','scope','allocation_type',
+// Older browser history can contain controls from the allocation-based register.
+export function restoreRegisterFilters(filters, feeRegister) {
+  if (feeRegister) {
+    filters.scope = 'all'
+    filters.collection_kind = []
+    filters.refund_for = []
+    filters.allocation_type = filters.allocation_type.filter(value => feeTypes.some(option => option.value === value))
+  } else {
+    filters.allocation_type = []
+    filters.fee_rate = []
+    if (!scopeOptions.some(option => option.value === filters.scope)) filters.scope = 'all'
+  }
+}
+
+export const advancedFields = ['status','method','collection_kind','refund_for','sales_origin','scope','allocation_type','fee_rate',
   'business_id','location_id','listing_id','program_id','amount_min','amount_max']
 
 export function appliedCriteria(filters, choices) {
   const labels = {search:'Search', source:'Purpose', status:'Status', method:'Method', collection_kind:'Collection',
-    refund_for:'Refund origin', sales_origin:'Origin', scope:'Records', allocation_type:'Allocation', business_id:'Business',
+    refund_for:'Refund origin', sales_origin:'Origin', scope:'Records', allocation_type:'Fee type', fee_rate:'Fee rate', business_id:'Business',
     location_id:'Venue', listing_id:'Booking listing', program_id:'Membership', amount_min:'Minimum', amount_max:'Maximum',
     currency:'Currency'}
   return Object.entries(labels).flatMap(([key, title]) => {

@@ -37,7 +37,7 @@ final class PaymentReportFilter
 
     public static function matches(array $row, array $filters): bool
     {
-        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
+        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','fee_rate'=>'fee_rate','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
             $values = self::values($filters[$filter] ?? null);
             if (!$values) continue;
             $actual = (string) ($row[$key] ?? '');

@@ -449,6 +449,12 @@ it('supports intent-only siblings and preserves mixed refunded status without gu
     $this->actingAs($this->platform)->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=online')
         ->assertOk()->assertJsonPath('data.payments.data.0.status','mixed')->assertJsonPath('data.payments.data.0.amount',45)
         ->assertJsonPath('data.payments.data.0.can_request_refund',false)->assertJsonPath('data.summary.0.bookboll_received',25);
+    $receipts = '/api/admin/payments/dashboard?report_version=2&presentation=receipts&method=online';
+    $this->getJson($receipts.'&status=mixed&amount_min=45&amount_max=45')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',45)
+        ->assertJsonPath('data.summary.0.bookboll_received',25);
+    $this->getJson($receipts.'&status=paid,refunded')->assertOk()->assertJsonPath('data.payments.total',0);
+    $this->getJson($receipts.'&status=mixed&group_by=allocation')->assertOk()->assertJsonPath('data.payments.total',2);
 });
 
 it('returns the same recorded staff author to booking history and payments',function(){

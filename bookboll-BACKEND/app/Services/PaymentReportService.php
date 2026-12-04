@@ -7,6 +7,7 @@ use App\Models\Venue;
 use App\Support\AccessScope;
 use App\Support\PaymentReportCache;
 use App\Support\PaymentReportRules;
+use App\Support\PaymentReportFilter;
 use App\Support\PaymentReportTotals;
 use App\Support\PaymentReportPage;
 use App\Support\PaymentReportGroups;
@@ -55,6 +56,7 @@ final class PaymentReportService
             'collection_kind' => ['nullable', 'string', 'max:180', 'regex:/^(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other)(,(online_full|online_deposit|online_balance|arrival_balance|direct|wallet_adjustment|other))*$/D'],
             'refund_for' => ['nullable', 'string', 'max:80', 'regex:/^(provider|bookboll|unrecorded)(,(provider|bookboll|unrecorded))*$/D'],
             'group_by' => 'nullable|in:stripe,allocation',
+            'fee_rate' => ['nullable','string','max:240','regex:/^(?:unrecorded|\d{1,3}(?:\.\d+)?)(?:,(?:unrecorded|\d{1,3}(?:\.\d+)?))*$/D'],
             'presentation' => 'nullable|in:payments,receipts,fees',
         ]);
         $actor = $request->user();
@@ -114,7 +116,7 @@ final class PaymentReportService
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
         array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor));
-        $availableCollections = [];
+        $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
         $grouped = !$analyticsOnly && !$feeView && $request->input('group_by', $receiptView ? 'stripe' : null) === 'stripe';
@@ -122,31 +124,11 @@ final class PaymentReportService
         $matching = []; $selection = [];
         $rowFilters = $request->query();
         if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope','collection_kind','refund_for'] as $field) unset($rowFilters[$field]);
-        // Match a receipt by its gross amount and any of its visible allocations.
-        // Keep every authorized part of the matching receipt in the statement and exports.
-        $receiptMatches = null;
-        if ($receiptView) {
-            $receiptMatches = [];
-            $filterGross = $request->filled('amount_min') || $request->filled('amount_max');
-            $searchReferences = $request->filled('search');
-            $gross = [];
-            $allocationFilters = array_diff_key($rowFilters, array_flip(['amount_min','amount_max']));
-            foreach ($rows as $candidate) {
-                if (!empty($candidate['wallet_charge'])) continue;
-                $key = $groups->key($candidate) ?? 'row:'.$candidate['id'];
-                if ($filterGross) $gross[$key] = ($gross[$key] ?? 0) + \App\Support\Money::toMinor($candidate['amount'], $candidate['currency']);
-                if (!isset($receiptMatches[$key]) && \App\Support\PaymentReportFilter::matches(
-                    $searchReferences ? $groups->decorate($candidate) : $candidate, $allocationFilters))
-                    $receiptMatches[$key] = $candidate['currency'];
-            }
-            foreach ($gross as $key => $minor) {
-                if (!isset($receiptMatches[$key])) continue;
-                $amount = \App\Support\Money::toMajor($minor, $receiptMatches[$key]);
-                if (($request->filled('amount_min') && $amount < $request->input('amount_min'))
-                    || ($request->filled('amount_max') && $amount > $request->input('amount_max'))) unset($receiptMatches[$key]);
-            }
-        }
-        unset($gross, $candidate);
+        // Status, method, amount and date belong to the displayed customer payment.
+        // A listing or search term can match any authorized allocation in that payment.
+        $receiptFilters = array_intersect_key($rowFilters, array_flip(['amount_min','amount_max','status','method','from_date','to_date','source','sales_origin']));
+        $allocationFilters = array_diff_key($rowFilters, $receiptFilters);
+        $receiptMatches = [];
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         foreach ($rows as &$row) {
             if ($feeView && !in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) continue;
@@ -159,7 +141,7 @@ final class PaymentReportService
             $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
             $row['can_review'] = $mayRefund && $row['category'] === 'unclassified';
             // Provider choices describe their customer payments and wallet adjustments.
-            if (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge'])) {
+            if ((!$receiptView || empty($row['wallet_charge'])) && (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge']))) {
                 $availableCollections[$row['collection_kind']] = true;
                 $businessKey = $row['operator'] === 'bookboll' ? 'bookboll' : ($row['business_id'] ?? null);
                 if ($businessKey !== null) {
@@ -185,10 +167,22 @@ final class PaymentReportService
                     if (!$selectionOnly && \App\Support\PaymentReportFilter::matches($row, $rowFilters)) $totals->add($row);
                     continue;
                 }
-                if (!isset($receiptMatches[$groups->key($row) ?? 'row:'.$row['id']])) continue;
-                $row['bulk_match'] = empty($row['member_receipt_id']) && \App\Support\PaymentReportFilter::matches($row, $allocationFilters);
-                if ($selectionOnly && !$row['bulk_match']) continue;
-            } elseif (!\App\Support\PaymentReportFilter::matches($row, $rowFilters)) continue;
+                $matches = PaymentReportFilter::matches($row, $allocationFilters);
+                if ($matches) $receiptMatches[$groups->key($row) ?? 'row:'.$row['id']] = true;
+                $row['bulk_match'] = $matches && empty($row['member_receipt_id']);
+                $matching[] = $row;
+                continue;
+            }
+            if ($feeView) {
+                $row['fee_method'] = empty($row['fee_posting']) ? $row['method'] : 'wallet_system_fee';
+                $row['fee_status'] = $row['status'] === 'paid' ? ($row['fee_posting'] ?? 'paid') : $row['status'];
+                $feeRate = isset($row['fee_rate']) ? (string)(float)$row['fee_rate'] : 'unrecorded';
+                $statuses[$row['fee_status']] = $methods[$row['fee_method']] = true;
+                $sources[$row['source']] = $origins[$row['sales_origin']] = true;
+                $feeTypes[$row['allocation_type']] = $feeRates[$feeRate] = true;
+                $feeFields = ['method'=>$row['fee_method'], 'status'=>$row['fee_status'], 'fee_rate'=>$feeRate];
+                if (!PaymentReportFilter::matches($feeFields + $row, $rowFilters)) continue;
+            } elseif (!PaymentReportFilter::matches($row, $rowFilters)) continue;
             if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
                 if (!empty($row['member_receipt_id'])) continue;
@@ -202,10 +196,31 @@ final class PaymentReportService
             $matched++;
         }
         unset($row);
-        // Exact matching allocation IDs across every page, never hidden siblings.
-        if ($selectionOnly) return sendSuccess('All filtered allocations selected', ['rows'=>$selection, 'allocation_count'=>count($selection)]);
         $entryCount = $matched;
-        if ($providerView) {
+        if ($receiptView) {
+            unset($rows);
+            foreach ($groups->statementEntries($matching, true) as $entry) {
+                $statuses[$entry['status']] = $methods[$entry['method']] = true;
+                $sources[$entry['source']] = $origins[$entry['sales_origin']] = true;
+                $anchor = $entry['anchor'] ?? $entry;
+                if (!isset($receiptMatches[$groups->key($anchor) ?? 'row:'.$anchor['id']])
+                    || !PaymentReportFilter::matches($entry, $receiptFilters)) continue;
+                $parts = $entry['allocations'] ?? (isset($entry['bookings'])
+                    ? array_merge(...array_column($entry['bookings'], 'allocations')) : [$entry]);
+                foreach ($parts as $part) {
+                    if ($selectionOnly) {
+                        if ($part['bulk_match']) $selection[] = ['id'=>(string)$part['id'], 'booking_id'=>$part['booking_id'], 'subscription_id'=>$part['subscription_id'] ?? null];
+                        continue;
+                    }
+                    $totals->add($part);
+                    if ($analytics) $analytics->add($part);
+                    elseif (!$grouped) $pageRows->add($part);
+                    $matched++;
+                }
+                if ($grouped && !$selectionOnly) $pageRows->add($entry);
+                $entryCount += $grouped ? 1 : count($parts);
+            }
+        } elseif ($providerView && !$selectionOnly) {
             $entries = \App\Support\ProviderPaymentView::entries($matching, $rows);
             $entryCount = 0;
             foreach ($entries as $entry) {
@@ -232,6 +247,7 @@ final class PaymentReportService
                 $entryCount++;
             }
         }
+        if ($selectionOnly) return sendSuccess('All filtered allocations selected', ['rows'=>$selection, 'allocation_count'=>count($selection)]);
         unset($rows, $matching, $entries, $groups);
         $visible = $pageRows->rows();
         $documentRows = [];
@@ -277,7 +293,11 @@ final class PaymentReportService
             'summary' => $totals->result(), 'review_count' => $totals->reviewCount,
             ...($analytics ? ['analytics'=>$analytics->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
-            'filter_options' => ['collection_kinds' => array_keys($availableCollections), 'currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'programs' => array_values($programs), 'businesses' => $businessOptions],
+            'filter_options' => [
+                ...($receiptView || $feeView ? ['statuses'=>array_keys($statuses),'methods'=>array_keys($methods),
+                    'sources'=>array_keys($sources),'sales_origins'=>array_keys($origins)] : []),
+                ...($feeView ? ['fee_types'=>array_keys($feeTypes),'fee_rates'=>array_map('strval',array_keys($feeRates))] : []),
+                'collection_kinds' => array_keys($availableCollections), 'currencies' => array_keys($currencies), 'venues' => array_values($venues), 'listings' => array_values($listings), 'programs' => array_values($programs), 'businesses' => $businessOptions],
         ]);
     }
 
