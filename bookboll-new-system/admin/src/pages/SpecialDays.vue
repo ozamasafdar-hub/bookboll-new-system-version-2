@@ -495,8 +495,9 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
               <button class="sd-link" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
             <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row">
               <div class="kind-icon" :class="{closed:d.is_closed}"><component :is="d.is_closed ? CalendarX : CalendarClock" :size="18"/></div>
-              <div class="entry-main"><strong>{{d.name}}</strong><span class="entry-place"><MapPin :size="13"/>{{locationName(d.location_id)}}</span>
-                <span class="entry-place"><Layers :size="13"/>{{listingName(d.listing_id) || 'Entire venue'}}</span>
+              <div class="entry-main"><strong>{{listingName(d.listing_id) || locationName(d.location_id)}}</strong>
+                <span class="entry-place"><component :is="d.listing_id ? MapPin : Layers" :size="13"/>{{d.listing_id ? locationName(d.location_id) : 'Entire venue'}}</span>
+                <span v-if="d.name" class="schedule-entry-label">{{d.name}}</span>
                 <small v-if="!d.listing_id && listingOverrideDates.has(date)" class="entry-precedence">The selected listing has its own schedule on this date.</small></div>
               <div class="entry-hours"><span class="kind-tag" :class="{closed:d.is_closed}">{{d.is_closed ? 'Closed all day' : 'Custom hours'}}</span>
                 <span v-for="(w,index) in d.windows" :key="index">{{fmtRange12(w.open_time,w.close_time)}}</span><small v-if="priceBadge(d)">{{priceBadge(d)}}</small></div>
@@ -776,7 +777,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .agenda-day > article:first-child { border-top:1px solid var(--border); }
 .entry-precedence { color:var(--text-muted); font-size:12px; line-height:1.4; }
 .agenda-head span, .entry-place, .entry-hours small, .scope-note, .agenda-empty p, .date-editor small { color:var(--text-muted); font-size:12px; }
-.agenda-head select { max-width:100%; }
+.agenda-head select { width:auto; max-width:100%; }
 .agenda-day > header { padding:7px 18px; background:var(--bg); border-block:1px solid var(--border); }
 .day-heading { display:inline-flex; align-items:center; gap:8px; background:none; border:0; color:var(--text); padding:4px 0; font-weight:650; font-size:13px; cursor:pointer; }
 .schedule-row { display:grid; grid-template-columns:34px minmax(130px,1fr) minmax(125px,.65fr) auto; gap:12px; padding:14px 18px; align-items:start; }
@@ -787,6 +788,7 @@ const selectedSorted = computed(() => selDates.value.slice().sort())
 .entry-main, .entry-hours { display:grid; gap:4px; min-width:0; font-size:13px; overflow-wrap:anywhere; }
 .entry-place { display:flex; align-items:baseline; gap:5px; }
 .entry-place svg { flex:none; align-self:flex-start; margin-top:2px; }
+.schedule-entry-label { color:var(--text-muted); font-size:12px; }
 .agenda-empty, .sd-state { padding:28px 16px; text-align:center; }
 .agenda-empty > svg { color:var(--primary); }
 .agenda-empty h3 { font-size:16px; margin:8px 0 4px; }
