@@ -23,7 +23,7 @@ const methods = computed(() => props.analytics.methods
 </script>
 
 <template>
-  <section class="outcome-charts" aria-label="Payment outcome charts" :style="{ '--series-color': active.color }">
+  <section class="outcome-charts" aria-label="Payment outcome charts">
     <header>
       <div>
         <h3>Payment outcomes</h3>

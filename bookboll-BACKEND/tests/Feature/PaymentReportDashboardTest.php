@@ -529,18 +529,19 @@ it('never merges missing identities different currencies or distinct charge atte
     $this->getJson($path)->assertOk()->assertJsonPath('data.payments.total',3);
 });
 
-it('supports intent-only siblings and preserves mixed refunded status without guessing a paid total', function () {
+it('groups intent-only siblings and filters their confirmed paid and refunded portions', function () {
     $payments=sharedCheckoutFixture($this->externalVenue,$this->provider);
     $payments[1]->forceFill(['charge_id'=>null,'status'=>'refunded'])->saveQuietly();
     $this->actingAs($this->platform)->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&method=online')
-        ->assertOk()->assertJsonPath('data.payments.data.0.status','mixed')->assertJsonPath('data.payments.data.0.amount',45)
+        ->assertOk()->assertJsonPath('data.payments.data.0.status','partially_refunded')->assertJsonPath('data.payments.data.0.amount',45)
+        ->assertJsonPath('data.payments.data.0.paid_amount',25)->assertJsonPath('data.payments.data.0.refunded_amount',20)
         ->assertJsonPath('data.payments.data.0.can_request_refund',false)->assertJsonPath('data.summary.0.bookboll_received',25);
     $receipts = '/api/admin/payments/dashboard?report_version=2&presentation=receipts&method=online';
-    $this->getJson($receipts.'&status=mixed&amount_min=45&amount_max=45')->assertOk()
+    $this->getJson($receipts.'&status=partially_refunded&amount_min=45&amount_max=45')->assertOk()
         ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',45)
         ->assertJsonPath('data.summary.0.bookboll_received',25);
     $this->getJson($receipts.'&status=paid,refunded')->assertOk()->assertJsonPath('data.payments.total',0);
-    $this->getJson($receipts.'&status=mixed&group_by=allocation')->assertOk()->assertJsonPath('data.payments.total',2);
+    $this->getJson($receipts.'&status=partially_refunded&group_by=allocation')->assertOk()->assertJsonPath('data.payments.total',2);
 });
 
 it('returns the same recorded staff author to booking history and payments',function(){
@@ -906,7 +907,8 @@ it('keeps January partial refunds on the December payment in both outcome charts
         $december = $base.'&from_date=2026-12-01&to_date=2026-12-31';
         $january = $base.'&from_date=2027-01-01&to_date=2027-01-31';
         $record = $this->getJson('/api/admin/payments/dashboard'.$december)->assertOk()->assertJsonPath('data.payments.total', 1)
-            ->assertJsonPath('data.payments.data.0.amount', 100)->json('data.payments.data.0');
+            ->assertJsonPath('data.payments.data.0.amount', 100)->assertJsonPath('data.payments.data.0.status', 'partially_refunded')
+            ->assertJsonPath('data.payments.data.0.refunded_amount', 25)->json('data.payments.data.0');
         $parts = $record['allocations'] ?? array_merge(...array_column($record['bookings'], 'allocations'));
         expect(collect($parts)->where('status','paid')->sum('amount'))->toEqual(75)
             ->and(collect($parts)->where('status','refunded')->sum('amount'))->toEqual(25);

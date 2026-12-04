@@ -38,7 +38,9 @@ test('applied criteria retain zero amounts and distinguish each individually rem
 test('quick filters replace incompatible status and scope while keeping the selected purpose and dates', () => {
   const f={...base(),source:['venue'],scope:'bookboll',status:['paid','cancelled'],from_date:'2026-12-01'}
   selectQuickView(f,'refunded')
+  assert.deepEqual(f.status,['refunded','partially_refunded'])
   assert.equal(quickView(f),'refunded')
+  selectQuickView(f,'refunded',true)
   assert.deepEqual(f.status,['refunded'])
   assert.equal(f.from_date,'2026-12-01')
   selectQuickView(f,'review')

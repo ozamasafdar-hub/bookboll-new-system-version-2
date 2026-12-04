@@ -106,7 +106,7 @@ function removeFilter({ key, value }) {
   changeFilter(key, key === 'scope' ? 'all' : Array.isArray(filters[key]) ? filters[key].filter(item => item !== value) : '')
 }
 function applyQuickView(key) {
-  selectQuickView(filters, key)
+  selectQuickView(filters, key, props.feeRegister)
 }
 let timer, requestId = 0, mounted = false, restoring = false, entryId = null
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))

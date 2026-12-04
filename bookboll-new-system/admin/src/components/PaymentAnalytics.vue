@@ -100,7 +100,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     </section>
     <div class="pa-controls">
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="data?.report_version === 2" :can-reset="canReset"
-        @change="changeFilter" @remove="removeFilter" @quick="key => selectQuickView(filters,key)" @reset="reset" />
+        @change="changeFilter" @remove="removeFilter" @quick="key => selectQuickView(filters,key,feeRegister)" @reset="reset" />
     </div>
     <p v-if="invalid || error" class="pay-notice pay-error" role="alert">{{ invalid || error }} <button v-if="error" class="pay-link" @click="load">Try again</button></p>
     <p v-if="!feeRegister && usable && data.review_count" class="pay-notice">{{ data.review_count.toLocaleString() }} unresolved allocations are excluded from totals and charts. <router-link to="/payments">Review in Payments</router-link></p>

@@ -82,6 +82,19 @@ final class PaymentReportGroups
 
     public function key(array $r): ?string { return $this->keys[(string)$r['id']] ?? null; }
 
+    public static function status(array $allocations): string
+    {
+        // A fully reversed allocation can retain a zero-value paid sibling.
+        $valued = array_filter($allocations, fn ($row) => (float) $row['amount'] !== 0.0);
+        $statuses = array_values(array_unique(array_column($valued ?: $allocations, 'status')));
+        sort($statuses);
+        return match ($statuses) {
+            ['paid', 'refunded'] => 'partially_refunded',
+            ['paid', 'pending'] => 'partially_paid',
+            default => count($statuses) === 1 ? $statuses[0] : 'mixed',
+        };
+    }
+
     public function decorate(array $r): array
     {
         $r['source_payment_reference'] = PaymentReference::forRow($r);
@@ -118,11 +131,12 @@ final class PaymentReportGroups
         foreach ($groups as $key => $children) {
             $first = $children[0]; $kind = $this->kinds[$key];
             $hasUnbookedAllocation = false;
-            $bookings = []; $minor = 0; $paid = 0; $pending = 0;
+            $bookings = []; $minor = 0; $paid = 0; $pending = 0; $refunded = 0;
             foreach ($children as $r) {
                 $amount = Money::toMinor($r['amount'],$r['currency']); $minor += $amount;
                 if ($r['status'] === 'paid') $paid += $amount;
                 if ($r['status'] === 'pending') $pending += $amount;
+                if ($r['status'] === 'refunded') $refunded += $amount;
                 if (empty($r['booking_id'])) {
                     $hasUnbookedAllocation = true;
                     continue;
@@ -141,9 +155,10 @@ final class PaymentReportGroups
                 'method'=>$kind === 'online' ? 'online' : $unique('method','mixed'), 'currency'=>$first['currency'],
                 'amount'=>Money::toMajor($minor,$first['currency']), 'paid_amount'=>Money::toMajor($paid,$first['currency']),
                 'pending_amount'=>Money::toMajor($pending,$first['currency']),
+                'refunded_amount'=>Money::toMajor($refunded,$first['currency']),
                 'created_at'=>$first['created_at'] ?? null, 'payment_date'=>max(array_column($children,'payment_date')),
                 'sort_id'=>max(array_map(fn ($r)=>(int)($r['source_payment_id'] ?? $r['id']),$children)),
-                'status'=>$unique('status', $paid > 0 && $pending > 0 ? 'partially_paid' : 'mixed'),
+                'status'=>self::status($children),
                 'customer_name'=>$unique('customer_name','Multiple customers'),'venue_name'=>$unique('venue_name','Multiple venues'),
                 'channel'=>$unique('channel','mixed'),'recipient_label'=>$unique('recipient_label','Multiple recipients'),
                 'source'=>$unique('source','mixed'), 'sales_origin'=>$unique('sales_origin','mixed'), 'listing_name'=>$unique('listing_name','Multiple listings'),

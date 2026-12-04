@@ -57,6 +57,10 @@ const paymentDate = computed(() => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en', { day:'numeric', month:'short', year:'numeric' })
 })
 const facts = computed(() => [
+  ...(display.value.status === 'partially_refunded' ? [
+    ['Paid after refund', money(display.value.collected_amount ?? display.value.paid_amount, display.value.currency)],
+    ['Refunded to customer', money(display.value.refunded_amount, display.value.currency)],
+  ] : []),
   ...(!contacts.value.some(contact => contact.name) ? [['Customer', display.value.customer_name || current.value.customer_name || 'Not recorded']] : []),
   ['Payment method', display.value.method === 'mixed' ? 'Multiple methods' : labelFor(methodOptions, display.value.method || current.value.method)],
   ['Venue', display.value.venue_name || current.value.venue_name || 'Not recorded'],

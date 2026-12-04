@@ -73,13 +73,8 @@ final class ProviderPaymentView
         $summary = $totals->result()[0] ?? [];
         $net = $summary['provider_received'] ?? 0;
         $pending = $summary['provider_pending'] ?? 0;
-        $statuses = array_values(array_unique(array_column(array_filter($rows, fn ($r) => empty($r['wallet_charge']) || $adjustment), 'status')));
-        $status = count($statuses) === 1 ? $statuses[0] : 'mixed';
-        if (count($statuses) === 2 && in_array('paid', $statuses, true)) {
-            if (in_array('pending', $statuses, true)) $status = 'partially_paid';
-            if (in_array('refunded', $statuses, true)) $status = 'partially_refunded';
-        }
         $paymentRows = array_values(array_filter($rows, fn ($r) => empty($r['wallet_charge']) || $adjustment));
+        $status = PaymentReportGroups::status($paymentRows);
         $unique = fn ($key, $fallback) => count(array_unique(array_column($paymentRows, $key))) === 1 ? ($first[$key] ?? $fallback) : $fallback;
         $source = $first['source_payment_id'] ?? $first['id'];
         $receiptIds = $first['source_receipt_ids'] ?? [];

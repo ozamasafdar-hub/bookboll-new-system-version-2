@@ -106,10 +106,12 @@ export function quickView(filters) {
   if (filters.scope === 'review' && !filters.status.length) return 'review'
   if (filters.scope !== 'all') return ''
   if (!filters.status.length) return 'all'
+  if (filters.status.length === 2 && filters.status.includes('refunded') && filters.status.includes('partially_refunded')) return 'refunded'
   return filters.status.length === 1 ? filters.status[0] : ''
 }
 
-export function selectQuickView(filters, key) {
+export function selectQuickView(filters, key, feeRegister = false) {
   filters.scope = key === 'review' ? 'review' : 'all'
   filters.status = ['paid', 'pending', 'refunded'].includes(key) ? [key] : []
+  if (key === 'refunded' && !feeRegister) filters.status.push('partially_refunded')
 }
