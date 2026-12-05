@@ -70,3 +70,16 @@ The new Bookboll wallet interface and shared clearing revamp are specified in [t
 - Admin production build passed.
 - Real Stripe sandbox charge retrieval confirmed that expanded refund balance transactions include the actual settlement currency, amount, fee and net used by the reversal reconciler.
 - Final report, owned-revenue, payment-detail and reversal regression: 102 tests, 1,440 assertions passed.
+
+### Railway preview verification of the follow-up
+
+- Deployed code commit dcd785b1, Railway deployment 0e053421-ee7a-47ae-b475-e2d5aa1b40a8, healthy on 5 December 2026.
+- Both migrations completed. The repair command projected four member receipts and repaired 29 booking financial flags.
+- The deployed rollback-only verifier passed 38 assertions, including timeout recovery, dispute fee return evidence, membership FX loss and mixed payout ownership. It rolled back its fixtures and moved no external money.
+- Existing Stripe sandbox refunds 24165 and 24179 were refreshed twice through the deployed API; both remained succeeded.
+- Member 54 now shows received 0 and balance 100, with effective access paused for the affected period.
+- Booking 20898 remains cancelled, now has payment_status cancelled and full_payment_received false.
+- Payment 24199 is classified as owned_online rather than unclassified.
+- Payment 24082 exposes the historical AUD 4 cancellation fee as Deducted. Wallet entry 64 remains Completed with no Stripe clearing block. Both screens were inspected in the actual preview browser.
+- The separate simulated payments in that historical wallet still correctly remain awaiting Stripe confirmation; no status or available funds were fabricated for their fake charge references.
+- No production change or real bank transfer was made. FX-rate changes and mixed Stripe-to-Wise settlements were tested with controlled processor evidence, not a live bank payout.
