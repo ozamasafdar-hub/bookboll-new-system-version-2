@@ -34,6 +34,7 @@ class BusinessWalletStatement
                 WHEN MAX(type='refund')=1 THEN 'refund'
                 WHEN MAX(type='retained_fee')=1 THEN 'cancellation_fee'
                 WHEN MAX(type='offline_fee')=1 THEN 'offline_fee'
+                WHEN MAX(type='dispute_fee')=1 THEN 'dispute_fee'
                 WHEN MAX(type='payout')=1 THEN 'payout'
                 WHEN MAX(type='payout_return')=1 THEN 'payout_return'
                 WHEN MAX(type IN ('processor_reversal','processor_recovery'))=1 THEN 'adjustment'

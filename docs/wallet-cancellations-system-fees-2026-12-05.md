@@ -5,6 +5,11 @@ Membership receipts now use one cumulative settlement-currency reversal. An in-a
 
 Refund and dispute webhook handling runs before membership-specific handlers. Periodic Stripe wallet synchronization also reconciles memberships when an event was missed. Settling an already-refunded receipt and replaying events cannot double debit it. Refund creation follows the same business-before-payment lock order as membership settlement.
 
+## Dispute fees
+Actual dispute balance-transaction fees follow the receipt's saved original fee payer: provider-paid receipts debit the provider wallet; Bookboll-paid receipts reserve company funds. Winning a dispute restores principal, but a fee is credited back only when Stripe reports a fee return. Shared-charge fee allocation conserves minor units, replay appends nothing, and incomplete evidence preserves the previous verified amount. Principal is reserved even when separate fee evidence is invalid.
+
+Dispute costs are stored separately from original processing costs, shown in wallet activity and the processing-cost statement, and included once in analytics. Provider statement metadata contains only its allocation and source identifiers. Polling also covers confirmed Bookboll-paid receipts that have no provider wallet entries.
+
 ## System-fee assessment and collection
 Same-currency fees debit an existing settlement wallet immediately. For foreign currencies, use the latest confirmed Stripe conversion for that business and currency pair at assessment, save the evidence and fix the amount once. If no verified rate exists, the fee stays pending until a matching settlement supplies one. Stripe balance-transaction exchange rates operate on stored minor-unit amounts.
 
@@ -16,4 +21,10 @@ The scheduled business-wallets:reconcile-system-fees command repairs outstanding
 - Combined membership, wallet, settlement, payout, access, refund and reporting regression suite: 561 tests, 5,056 assertions passed.
 - Admin production build passed.
 - preview:verify-wallet-accounting refuses non-preview databases, runs isolated fixtures against deployed code, rolls back every database write, and calls no payment processor. Its synthetic Stripe/Wise evidence tests accounting transitions, not real bank transfers.
-- Actual Railway Stripe test-mode checkout/refund/dispute results will be recorded after deployment.
+- Focused fee/currency regression: 90 tests, 489 assertions passed; membership/dispute timing regression: 115 tests, 1,612 assertions passed.
+- Railway deployed rollback check: 25 assertions passed on 5 December 2026. The expected simulated timeout is logged by the refund recovery test.
+- Actual Stripe test checkout: membership receipt 24178 (marketplace), QAR 100, AUD 41.66 settlement, AUD 4.17 Bookboll commission, AUD 2.59 processing fee. Full refund removed AUD 37.49 principal, leaving only AUD -2.59 processing cost. Repeated refresh posted no duplicates.
+- Actual provider-site Stripe dispute: receipt 24179. Needs-response state removed AUD 37.49 principal; a test win restored it once, returning the net to AUD 34.90.
+- Actual offline membership receipt 69: QAR 4 system fee immediately deducted AUD 1.67 at saved Stripe multiplier 0.416598, no extra online sale required; duplicate request did not re-assess it. Voiding restored exactly AUD 1.67.
+- The first dispute test exposed a charge-disputed-before-receipt race. Settlement now fetches current dispute evidence before ledger posting; unit coverage and a fresh deployed checkout verify this separately.
+- No real bank transfer was performed. Funded Bookboll fee credits, payout reservations, partial collection, void reversals and conservation were exercised with synthetic Stripe/Wise evidence in the rollback-only check.

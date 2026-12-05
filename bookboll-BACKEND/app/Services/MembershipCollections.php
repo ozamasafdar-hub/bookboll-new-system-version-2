@@ -348,6 +348,7 @@ class MembershipCollections
                 'payment_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
             app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']], $dispute);
+            app(StripeDisputeFees::class)->reconcile($charge + ['amount'=>$charge['amount_captured']], $dispute);
             $order->update(['status' => 'paid']);
 
             return 'paid';

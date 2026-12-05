@@ -25,6 +25,7 @@ class PaymentDetailController extends Controller
             fputcsv($f,['Bookboll processing-cost statement', $data['statement']]);
             fputcsv($f,['Payment reference',$data['payment_id']]);
             fputcsv($f,['Allocation method',$data['allocation']]);
+            fputcsv($f,['Additional dispute fees (settlement minor units)',$data['dispute_fee_minor']??0]);
             foreach ($data['cost'] as $k=>$v) {
                 $value=is_array($v)?json_encode($v):strval($v);
                 if (preg_match('/^[=+@\-\t\r]/',$value)) $value="'".$value;

@@ -87,17 +87,16 @@ class StripeWalletAvailability
                 $charge = $this->gateway->charge($id);
                 $this->recordCharge($charge);
                 $memberships = Payment::where('charge_id', $id)->where('source_type', 'membership')->get();
-                if ($memberships->isEmpty()) return;
-                Cache::lock('stripe-refund:'.$id, 90)->block(10, function () use ($id, $charge, $memberships) {
+                $savedDispute = Payment::where('charge_id', $id)->get()->first(fn ($p) => !empty($p->processor_adjustment['dispute_id']));
+                if ($memberships->isEmpty() && empty($charge['disputed']) && !$savedDispute) return;
+                Cache::lock('stripe-refund:'.$id, 90)->block(10, function () use ($id, $charge, $memberships, $savedDispute) {
                     foreach (\App\Models\PaymentRefund::where('charge_id', $id)->get() as $refund) {
                         app(PaymentRefundService::class)->sync($refund, $charge);
                     }
-                    foreach ($memberships as $p) {
-                        $disputeId = $p->processor_adjustment['dispute_id'] ?? null;
-                        $dispute = ($disputeId || ($charge['disputed'] ?? false)) ? $this->gateway->dispute($id, $disputeId) : null;
-                        abort_if(($charge['disputed'] ?? false) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
-                        app(MembershipWalletLedger::class)->reconcile($p, $charge, $dispute);
-                    }
+                    $disputeId = $savedDispute?->processor_adjustment['dispute_id'] ?? null;
+                    $dispute = ($disputeId || ($charge['disputed'] ?? false)) ? $this->gateway->dispute($id, $disputeId) : null;
+                    abort_if(($charge['disputed'] ?? false) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
+                    app(BusinessWalletProcessor::class)->reconcile($charge, $dispute);
                 });
             });
         } catch (\Throwable $e) {
@@ -163,7 +162,9 @@ class StripeWalletAvailability
 
     public function reconcile(int $limit = 100): array
     {
-        $chargeIds = Payment::whereIn('id', BusinessWalletEntry::where('stripe_settlement_required', true)->select('payment_id'))
+        $chargeIds = Payment::where(fn ($q) => $q
+            ->whereIn('id', BusinessWalletEntry::where('stripe_settlement_required', true)->select('payment_id'))
+            ->orWhere(fn ($q) => $q->where('method','online')->where('processing_cost->status','confirmed')))
             ->whereNotNull('charge_id')->select('charge_id')->distinct()->pluck('charge_id');
         foreach ($chargeIds as $id) DB::table('stripe_wallet_charges')->insertOrIgnore([
             'charge_id'=>$id, 'created_at'=>now(), 'updated_at'=>now(),

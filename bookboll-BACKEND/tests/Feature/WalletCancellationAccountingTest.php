@@ -30,9 +30,9 @@ function auditBooking($t, string $currency='QAR'): Booking {
         'origin'=>'bookboll_web','commission_channel'=>'marketplace','commission_effective_pct'=>10,'commission_fee_minor'=>1000,
         'commission_currency'=>$currency,'payment_method'=>'online_payment']);
 }
-function auditReceipt($t, string $currency='QAR'): array {
+function auditReceipt($t, string $currency='QAR', string $paymentType='full'): array {
     $b=auditBooking($t,$currency);
-    $p=Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,'amount'=>100,'currency'=>$currency,'type'=>'full','method'=>'online',
+    $p=Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,'amount'=>100,'currency'=>$currency,'type'=>$paymentType,'method'=>'online',
         'status'=>'paid','paid_at'=>now(),'date'=>now(),'charge_id'=>'ch_audit'.$b->id,'payment_id'=>'AUDIT-'.$b->id]);
     $gross=$currency==='AUD'?10000:4200; $fee=$currency==='AUD'?300:213;
     $charge=['id'=>$p->charge_id,'currency'=>strtolower($currency),'amount'=>10000,'amount_captured'=>10000,'created'=>now()->timestamp,
@@ -375,4 +375,124 @@ it('reserves a dispute that exists before the first membership receipt is create
     expect((int)$wallet->entries()->sum('amount_minor'))->toBe(-213);
     walletStripePayoutEvidence($wallet);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
+});
+
+function auditDisputeCost(array $charge,string $status='needs_response',int $fee=2500): array {
+    return ['id'=>'dp_actualfee','charge'=>$charge['id'],'currency'=>$charge['currency'],'amount'=>$charge['amount'],'status'=>$status,
+        'balance_transactions'=>[['id'=>'txn_disputecost','source'=>'dp_actualfee','currency'=>'aud','amount'=>-4200,'fee'=>$fee,'net'=>-4200-$fee]]];
+}
+it('charges actual membership dispute fees to the provider and returns only fees Stripe returns', function () {
+    [$p,$charge,$wallet]=auditMember($this);walletStripePayoutEvidence($wallet);
+    $service=app(\App\Services\BusinessWalletProcessor::class);
+    $d=auditDisputeCost($charge);$service->reconcile($charge,$d);$service->reconcile($charge,$d);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-2713);
+    expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(1);
+    $d['status']='won';$service->reconcile($charge,$d);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(1067);
+    expect(\App\Services\StripeDisputeFees::total($p->fresh()))->toBe(2500);
+    $d['balance_transactions'][]=['id'=>'txn_fee_return','source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>-2500,'net'=>6700];
+    $service->reconcile($charge,$d);$service->reconcile($charge,$d);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(3567);
+    expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(2);
+    expect(\App\Services\StripeDisputeFees::total($p->fresh()))->toBe(0);
+});
+it('keeps Bookboll-paid dispute fees out of provider funds and reserves company funds instead', function () {
+    [$p,$charge,$wallet]=auditMember($this);
+    $c=$p->fresh()->processing_cost;$c['payer']='bookboll';$p->forceFill(['processing_cost'=>$c])->saveQuietly();
+    $before=(int)$wallet->entries()->sum('amount_minor');
+    $service=app(\App\Services\StripeDisputeFees::class);$d=auditDisputeCost($charge);
+    $service->reconcile($charge,$d);$service->reconcile($charge,$d);
+    expect((int)$wallet->entries()->sum('amount_minor'))->toBe($before);
+    $treasury=app(BookbollTreasury::class);$a=$treasury->account('recorded');
+    expect($treasury->balances($a)['cash_minor'])->toBe(-2500);
+    $d['status']='won';$d['balance_transactions'][0]['fee']=0;$d['balance_transactions'][0]['net']=-4200;
+    $service->reconcile($charge,$d);$service->reconcile($charge,$d);
+    expect($treasury->balances($a)['cash_minor'])->toBe(0);
+    expect($a->entries()->where('type','stripe_dispute_fee')->count())->toBe(2);
+});
+it('preserves dispute fees when original settlement refreshes and includes them once in fee reporting', function () {
+    [$p,$charge,$wallet]=auditMember($this);$d=auditDisputeCost($charge);
+    app(\App\Services\StripeDisputeFees::class)->reconcile($charge,$d);
+    app(MembershipCollections::class)->settle(MembershipCollection::sole(),['id'=>'pi_auditmember','status'=>'succeeded','latest_charge'=>$charge]);
+    $p->refresh();expect(\App\Services\StripeDisputeFees::total($p))->toBe(2500);
+    $raw=app(\App\Services\PaymentReportService::class)->raw($p->load('ownedAllocations'));
+    $rows=\App\Support\PaymentReportRules::rows([$raw]);
+    $costs=collect($rows)->pluck('processing_cost')->filter();
+    expect($costs->sum('amount_minor'))->toBe($p->processing_cost['amount_minor']+\App\Services\StripeDisputeFees::total($p,'original_amount_minor'));
+    $e=app(\App\Services\StripeFeeEvidence::class)->data($this->admin,$p,true);
+    expect($e['dispute_fee_minor'])->toBe(2500);
+    expect(view('pdfs.stripe-processing-cost',['data'=>$e])->render())->toContain('Additional Stripe dispute fees');
+    $this->actingAs($this->admin)->get('/api/admin/payments/'.$p->id.'/processing-cost?scope=checkout&download=1&format=pdf')
+        ->assertOk()->assertDownload('bookboll-fee-statement-'.$p->id.'.pdf');
+});
+it('rejects mismatched dispute currency without changing either ledger', function () {
+    [$p,$charge,$wallet]=auditMember($this);$d=auditDisputeCost($charge);$d['balance_transactions'][0]['currency']='usd';
+    expect(fn()=>app(\App\Services\StripeDisputeFees::class)->reconcile($charge,$d))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(0);
+    expect($p->fresh()->dispute_costs)->toBeNull();
+});
+
+it('conserves an odd dispute fee across receipts with different fee payers', function () {
+    [$p,$charge,$wallet]=auditMember($this);
+    $original=$p->processing_cost;
+    $p->forceFill(['amount'=>33.33])->saveQuietly();
+    $second=$p->replicate();$second->amount=66.67;$second->payment_id='SECOND-COST';
+    $cost=$original;$cost['payer']='bookboll';$second->processing_cost=$cost;$second->saveQuietly();
+    $d=auditDisputeCost($charge,'needs_response',2501);
+    $s=app(\App\Services\StripeDisputeFees::class);$s->reconcile($charge,$d);$s->reconcile($charge,$d);
+    $one=\App\Services\StripeDisputeFees::total($p->fresh());$two=\App\Services\StripeDisputeFees::total($second->fresh());
+    expect($one)->toBe(833);expect($two)->toBe(1668);expect($one+$two)->toBe(2501);
+    expect(\App\Services\StripeDisputeFees::total($p->fresh(),'original_amount_minor')+\App\Services\StripeDisputeFees::total($second->fresh(),'original_amount_minor'))->toBe(5955);
+    expect(-(int)$wallet->entries()->where('type','dispute_fee')->sum('amount_minor'))->toBe(833);
+    $a=app(BookbollTreasury::class)->account('recorded');
+    expect(-(int)$a->entries()->where('type','stripe_dispute_fee')->sum('amount_minor'))->toBe(1668);
+});
+it('keeps a dispute fee without complete fresh evidence and still reserves disputed principal', function () {
+    [$p,$charge,$wallet]=auditMember($this);$d=auditDisputeCost($charge);
+    $s=app(\App\Services\BusinessWalletProcessor::class);$s->reconcile($charge,$d);
+    unset($d['balance_transactions']);$s->reconcile($charge,$d);
+    expect(\App\Services\StripeDisputeFees::total($p->fresh()))->toBe(2500);
+    expect((int)$wallet->entries()->sum('amount_minor'))->toBe(-2713);
+});
+it('reserves disputed principal even if its separate fee evidence is invalid', function () {
+    [$p,$charge,$wallet]=auditMember($this);$d=auditDisputeCost($charge);
+    $d['balance_transactions'][0]['currency']='usd';
+    expect(fn()=>app(\App\Services\BusinessWalletProcessor::class)->reconcile($charge,$d))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect((int)$wallet->entries()->sum('amount_minor'))->toBe(-213);
+    expect($p->fresh()->processor_adjustment['loss_minor'])->toBe(10000);
+});
+
+it('uses the original deposit fee payer when processing a Stripe dispute webhook', function () {
+    BusinessWallet::create(['business_id'=>$this->business->id,'currency'=>'AUD']);
+    [$p,$charge,$wallet]=auditReceipt($this,'QAR','deposit');
+    expect($p->fresh()->processing_cost['payer'])->toBe('bookboll');
+    $before=(int)$wallet->entries()->sum('amount_minor');
+    $d=auditDisputeCost($charge);$gateway=Mockery::mock(StripeRefundGateway::class);
+    $gateway->shouldReceive('charge')->andReturn($charge);$gateway->shouldReceive('dispute')->andReturn($d);
+    app()->instance(StripeRefundGateway::class,$gateway);
+    app(StripeService::class)->handleWebhookEvent(\Stripe\Event::constructFrom(['id'=>'evt_deposit_dispute','type'=>'charge.dispute.created','data'=>['object'=>$d]]));
+    expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(0);
+    expect((int)app(BookbollTreasury::class)->account('recorded')->entries()->where('type','stripe_dispute_fee')->sum('amount_minor'))->toBe(-2500);
+});
+it('posts legacy wallet dispute costs in the wallet currency instead of settlement units', function () {
+    config(['business_wallet.settlement_currency'=>false]);
+    [$p,$charge,$wallet]=auditReceipt($this);
+    expect($wallet->currency)->toBe('QAR');
+    $d=auditDisputeCost($charge);app(\App\Services\StripeDisputeFees::class)->reconcile($charge,$d);
+    expect((int)$wallet->entries()->where('type','dispute_fee')->sum('amount_minor'))->toBe(-5952);
+});
+
+it('polls Bookboll-paid receipts even when no provider wallet entry exists', function () {
+    BusinessWallet::create(['business_id'=>$this->business->id,'currency'=>'AUD']);
+    [$p,$charge,$wallet]=auditReceipt($this,'QAR','deposit');
+    expect($wallet->entries()->count())->toBe(0);
+    $charge['disputed']=true;$d=auditDisputeCost($charge);
+    $gateway=Mockery::mock(\App\Services\StripeWalletGateway::class);
+    $gateway->shouldReceive('charge')->once()->with($charge['id'])->andReturn($charge);
+    $gateway->shouldReceive('dispute')->once()->andReturn($d);
+    app()->instance(\App\Services\StripeWalletGateway::class,$gateway);
+    DB::table('stripe_wallet_charges')->where('charge_id',$charge['id'])->update(['next_check_at'=>now()->subMinute()]);
+    $result=app(\App\Services\StripeWalletAvailability::class)->reconcile();
+    expect($result['charges'])->toBe(1);
+    expect((int)app(BookbollTreasury::class)->account('recorded')->entries()->where('type','stripe_dispute_fee')->sum('amount_minor'))->toBe(-2500);
 });

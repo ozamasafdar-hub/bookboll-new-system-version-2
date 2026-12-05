@@ -29,6 +29,7 @@ $money=fn($v,$currency)=>$currency.' '.number_format(\App\Support\Money::toMajor
 <tr><td>Gross amount settled by Stripe</td><td>{{ $money($c['settlement_amount_minor'],$ccy) }}</td></tr>
 <tr><td>Net after Stripe fees, before Bookboll fees</td><td>{{ $money($c['stripe_net_minor'],$ccy) }}</td></tr>
 </table></div>@endif
+@if(!empty($data['dispute_fee_minor']))<div class="section"><h2>Additional Stripe dispute fees</h2><div class="amount">{{ $money($data['dispute_fee_minor'],$ccy) }}</div><p>Charged to the payment's original fee payer. Updated from Stripe dispute balance transactions, including any fee returns.</p></div>@endif
 <p class="muted">{{ $data['allocation'] }}</p>
 <div class="section"><h2>Source references</h2><table class="ref">
 <tr><td>Stripe charge</td><td>{{ $c['charge_id'] }}</td></tr>

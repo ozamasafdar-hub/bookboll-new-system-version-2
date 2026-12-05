@@ -67,6 +67,30 @@ class VerifyWalletAccountingPreview extends Command
             $d['status']='won';$processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
             $this->same($ledger->balances($wallet)['available_minor'],3567,'Won dispute restored once');
 
+            [$p,$charge,$wallet]=$this->membership();$this->cleared($p,$wallet,$charge);
+            $d=['id'=>'dp_qafee'.Str::random(12),'charge'=>$p->charge_id,'currency'=>'qar','amount'=>10000,'status'=>'needs_response'];
+            $d['balance_transactions']=[['id'=>'txn_qafee'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>-4200,'fee'=>2500,'net'=>-6700]];
+            $processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],-2713,'Provider dispute fee deducted once');
+            $d['status']='won';$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],1067,'Winning restores principal, not retained dispute fees');
+            $d['balance_transactions'][]=['id'=>'txn_qareturn'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>-2500,'net'=>6700];
+            $processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],3567,'Actual Stripe fee return credited once');
+
+            [$p,$charge,$wallet]=$this->membership();
+            $c=$p->processing_cost;$c['payer']='bookboll';$p->forceFill(['processing_cost'=>$c])->saveQuietly();
+            $providerBefore=(int)$wallet->entries()->sum('amount_minor');
+            $a=app(BookbollTreasury::class)->account('recorded');$cashBefore=(int)$a->cashEntries()->sum('amount_minor');
+            $d=['id'=>'dp_qacompany'.Str::random(12),'charge'=>$p->charge_id,'currency'=>'qar','amount'=>10000,'status'=>'needs_response'];
+            $d['balance_transactions']=[['id'=>'txn_qacompany'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>-4200,'fee'=>2500,'net'=>-6700]];
+            $fees=app(\App\Services\StripeDisputeFees::class);$fees->reconcile($charge,$d);$fees->reconcile($charge,$d);
+            $this->same((int)$wallet->entries()->sum('amount_minor'),$providerBefore,'Bookboll-paid dispute fees leave provider unchanged');
+            $this->same((int)$a->cashEntries()->sum('amount_minor')-$cashBefore,-2500,'Bookboll cost reserved once');
+            $d['balance_transactions'][]=['id'=>'txn_qareturn'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>-2500,'net'=>6700];
+            $fees->reconcile($charge,$d);$fees->reconcile($charge,$d);
+            $this->same((int)$a->cashEntries()->sum('amount_minor'),$cashBefore,'Company fee return only reverses its debit');
+
             [$p,$charge,$wallet]=$this->membership('AUD');
             $this->cleared($p,$wallet,$charge);
             $debt=$this->fee($p,$wallet,'AUD',400);

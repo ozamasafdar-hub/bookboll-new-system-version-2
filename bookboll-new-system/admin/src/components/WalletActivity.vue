@@ -57,6 +57,7 @@ const bookingDate=v=>v?new Date(String(v).slice(0,10)+'T12:00:00').toLocaleDateS
 const original = e => walletMoney(e.metadata.original_amount_minor, e.metadata.original_currency, e.original_minor_factor)
 const isMembership = entry => Boolean(entry.metadata?.membership_reference || entry.metadata?.member_payment_id || entry.metadata?.fee_type === 'membership_fee' || (entry.kind === 'offline_fee' && entry.description?.startsWith('Offline membership fee')))
 function title(entry) {
+  if (entry.kind==='dispute_fee') return entry.amount_minor>0?'Stripe dispute fee returned':'Stripe dispute fee'
   if (isMembership(entry)) {
     if (entry.kind === 'payment') return 'Online membership payment'
     if (entry.kind === 'refund') return 'Membership refund'
@@ -69,6 +70,7 @@ function explanation(entry) {
   const membership = isMembership(entry)
   const credit = entry.amount_minor > 0
   switch (entry.kind) {
+    case 'dispute_fee': return credit ? 'Stripe returned this dispute fee. The same amount was credited back to your wallet.' : 'Stripe charged this dispute fee to the payment’s original fee payer. It is separate from the disputed booking or membership amount.'
     case 'payment': return 'The customer paid online. This credit is your share after the fees shown in the breakdown.'
     case 'offline_fee':
       if (membership) return credit ? 'The offline membership collection was voided. Its system fee was credited back.' : 'Your team recorded a membership payment received offline. Bookboll deducted the system fee on the amount collected.'

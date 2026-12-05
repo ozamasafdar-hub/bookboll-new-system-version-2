@@ -39,6 +39,7 @@ class Payment extends Model
         'financial_context' => 'array',
         'processor_adjustment' => 'array',
         'processing_cost' => 'array',
+        'dispute_costs' => 'array',
         'amount'  => 'decimal:2',
         'paid_at' => 'datetime',
         'date'    => 'date',

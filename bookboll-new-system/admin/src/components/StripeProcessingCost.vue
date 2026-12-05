@@ -55,13 +55,14 @@ async function download(format){
           <p>{{data.cost.payer==='provider'?'Deducted once from provider earnings. Any processing cost Stripe does not return remains after a refund.':data.cost.payer==='mixed'?'This payment includes processing costs paid by different recipients. Each booking’s wallet records its share.':'Covered by Bookboll. This cost is not deducted from the provider wallet.'}}</p>
           <small v-if="data.currency!==data.cost.settlement_currency && data.cost.settlement_currency!=='AUD'">{{money(data.cost.amount_minor,data.currency,data.minor_factor)}} equivalent in booking currency.</small>
         </div>
+        <div v-if="data.dispute_fee_minor" class="cost-allocation"><div><span>Additional Stripe dispute fees</span><strong>{{settled(data.dispute_fee_minor)}}</strong></div><p>{{data.cost.payer==='provider'?'Charged to your wallet.':data.cost.payer==='mixed'?'Allocated using each payment’s fee payer.':'Covered by Bookboll.'}} Updated from Stripe’s dispute balance transactions, including any fee returns.</p></div>
         <details v-if="data.complete_charge_access" class="cost-breakdown" :open="data.scope==='checkout'">
           <summary>{{data.scope==='checkout'?'What makes up this fee':'Whole online payment fee'}} · {{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></summary>
           <p>{{data.scope==='checkout'?'The amounts below are included in the Stripe fee above. They are not extra charges.':'The allocated fee above is included in this total.'}}</p>
           <dl>
             <template v-if="data.breakdown_verified"><div v-for="(fee,i) in data.cost.fee_details" :key="i"><dt>{{fee.description||'Stripe fee'}}</dt><dd>{{settled(fee.amount)}}<EstimatedAmount :minor="fee.amount" :quote="quote"/></dd></div></template>
             <p v-else>Stripe has not supplied a complete itemized breakdown yet.</p>
-            <div class="cost-total"><dt>Total Stripe fees</dt><dd>{{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></dd></div>
+            <div class="cost-total"><dt>Total original processing fees</dt><dd>{{settled(data.cost.stripe_fee_minor)}}<EstimatedAmount :minor="data.cost.stripe_fee_minor" :quote="quote"/></dd></div>
           </dl>
           <small>Any tax listed above is included in this total.</small>
         </details>

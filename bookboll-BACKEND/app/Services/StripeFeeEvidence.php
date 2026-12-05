@@ -37,11 +37,13 @@ class StripeFeeEvidence
     public function data($actor, Payment $p, bool $checkout = false): array
     {
         $cost=$p->processing_cost;
+        $disputeFees=StripeDisputeFees::total($p);
         $complete=$this->completeScope($actor,$p);
         $bookingCount=1;
         if ($checkout && $p->charge_id) {
             $payments=$this->payments->authorizedQuery($actor)->where('charge_id',$p->charge_id)->where('method','online')
                 ->whereIn('type',['full','remaining','deposit','commission'])->get();
+            $disputeFees=$payments->sum(fn ($row) => StripeDisputeFees::total($row));
             $bookingCount=$payments->pluck('booking_id')->filter()->unique()->count();
             $verified=$payments->every(fn ($row) => ($row->processing_cost['status']??'')==='confirmed'
                 && ($row->processing_cost['source']??'')==='Stripe Balance Transaction API'
@@ -65,7 +67,7 @@ class StripeFeeEvidence
             'minor_factor'=>Money::factor($p->currency),'settlement_minor_factor'=>Money::factor($cost['settlement_currency']??$p->currency),
             'scope'=>$checkout?'checkout':'booking','booking_count'=>$bookingCount,
             'booking_ref'=>$checkout?null:$p->booking?->booking_id,'listing_name'=>$p->booking?->listing?->name,'venue_name'=>$p->booking?->venue?->name,
-            'cost'=>$cost,'complete_charge_access'=>$complete,'breakdown_verified'=>$breakdown,'sandbox'=>$test,
+            'dispute_fee_minor'=>$disputeFees,'cost'=>$cost,'complete_charge_access'=>$complete,'breakdown_verified'=>$breakdown,'sandbox'=>$test,
             'statement'=>'Prepared by Bookboll from Stripe Balance Transaction API records. This is not a Stripe-issued receipt or tax invoice.',
             'allocation'=>$checkout ? 'One Stripe processing fee for the online payment across its bookings. Components below are included in that fee, not extra deductions. Access is restricted to your business records.' : 'This booking’s fee is part of the original online payment’s Stripe fee, not an additional charge. Booking-currency equivalents use the actual Stripe settlement ratio.',
             'report'=>$this->state($p,$complete),

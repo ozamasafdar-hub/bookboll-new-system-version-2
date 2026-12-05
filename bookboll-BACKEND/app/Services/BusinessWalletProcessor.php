@@ -23,7 +23,8 @@ class BusinessWalletProcessor
         }
         $object = $event->data->object;
         $chargeId = str_starts_with($event->type, 'charge.dispute.') ? $object->charge : ($event->type === 'charge.refunded' ? $object->id : $object->charge);
-        if (! $chargeId || ! Payment::where('charge_id', $chargeId)->whereIn('financial_context->wallet_version', [1, 2])->exists()) {
+        if (! $chargeId || ! Payment::where('charge_id', $chargeId)->where(fn ($q) => $q
+            ->whereIn('financial_context->wallet_version', [1, 2])->orWhere('processing_cost->status', 'confirmed'))->exists()) {
             return;
         }
         Cache::lock('stripe-refund:'.$chargeId, 60)->block(10, function () use ($chargeId, $event, $object) {
@@ -36,6 +37,13 @@ class BusinessWalletProcessor
     }
 
     public function reconcile(array $charge, ?array $dispute = null): void
+    {
+        // Reserve principal first, even if cost evidence still needs reconciliation.
+        $this->reconcilePrincipal($charge, $dispute);
+        app(StripeDisputeFees::class)->reconcile($charge, $dispute);
+    }
+
+    private function reconcilePrincipal(array $charge, ?array $dispute): void
     {
         foreach (Payment::where('charge_id', $charge['id'])->where('source_type', 'membership')->get() as $membership) {
             app(MembershipWalletLedger::class)->reconcile($membership, $charge, $dispute);

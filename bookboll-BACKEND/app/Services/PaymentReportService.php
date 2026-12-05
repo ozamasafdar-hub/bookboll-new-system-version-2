@@ -359,7 +359,7 @@ final class PaymentReportService
 
     public function raw(Payment $p): array
     {
-        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'processor_adjustment'=>$p->processor_adjustment, 'processing_cost'=>$p->processing_cost, 'currency' => $p->currency ?: '',
+        return array_merge($p->getAttributes(), ['financial_context' => $p->financial_context ?? [], 'processor_adjustment'=>$p->processor_adjustment, 'dispute_costs'=>$p->dispute_costs, 'processing_cost'=>$p->processing_cost, 'currency' => $p->currency ?: '',
             'owned_allocations'=>$p->relationLoaded('ownedAllocations') ? $p->ownedAllocations->toArray() : []]);
     }
 

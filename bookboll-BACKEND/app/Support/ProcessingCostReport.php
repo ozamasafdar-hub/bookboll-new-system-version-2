@@ -19,6 +19,10 @@ final class ProcessingCostReport
             if (!is_array($cost) || !in_array($cost['payer'] ?? null, ['provider','bookboll'], true)) {
                 continue;
             }
+            $disputeCosts = $p['dispute_costs'] ?? [];
+            if (is_string($disputeCosts)) $disputeCosts = json_decode($disputeCosts, true) ?: [];
+            $cost['dispute_amount_minor'] = (int) collect($disputeCosts)->sum('original_amount_minor');
+            if (($cost['status'] ?? '') === 'confirmed') $cost['amount_minor'] += $cost['dispute_amount_minor'];
             $eligible = array_keys(array_filter($rows, fn ($r) => (string) ($r['source_payment_id'] ?? $r['id']) === (string) $p['id']
                 && $r['row_kind'] !== 'receipt' && ! in_array($r['category'], ['unclassified', 'cancelled_uncollected'], true)));
             if (!$eligible) {
@@ -44,7 +48,7 @@ final class ProcessingCostReport
             $valued = array_filter($eligible, fn ($key) => (float)$rows[$key]['amount'] > 0);
             $cost['refunded_payment'] = count($valued) > 0
                 && !array_filter($valued, fn ($key) => $rows[$key]['status'] !== 'refunded');
-            $rows[$i]['processing_cost'] = array_intersect_key($cost, array_flip(['status', 'payer', 'currency', 'amount_minor', 'balance_transaction_id', 'refunded_payment']));
+            $rows[$i]['processing_cost'] = array_intersect_key($cost, array_flip(['status', 'payer', 'currency', 'amount_minor', 'balance_transaction_id', 'refunded_payment', 'dispute_amount_minor']));
         }
 
         // A missing historic cost is different from a confirmed zero. One
