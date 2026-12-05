@@ -249,6 +249,7 @@ class BookbollTreasury
     {
         $this->transferAllowed($a);
         if ($a->mode === 'recorded') $this->refreshRecordedEvidence();
+        abort_unless($amount <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         abort_unless($a->bank, 409, 'Add a test destination before reviewing a transfer.');
         if (in_array($a->mode, ['wise_sandbox','recorded'], true)) {
             $this->wise->guardSnapshot($a->bank);
