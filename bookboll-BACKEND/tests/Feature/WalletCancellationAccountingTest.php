@@ -42,7 +42,7 @@ function auditReceipt($t, string $currency='QAR'): array {
     app(StripeProcessingFees::class)->record($charge);
     return [$p,$charge,BusinessWallet::sole()];
 }
-function auditMember($t): array {
+function auditMember($t, bool $disputed = false): array {
     $program=ClassProgram::create(['name'=>'Audit class','venue_id'=>$t->venue->id,'owner_user_id'=>(string)$t->owner->id,
         'mapped_owner_user_id'=>$t->owner->id,'status'=>'active','currency'=>'QAR','monthly_price'=>100,'billing_interval'=>'monthly']);
     $member=ProviderMember::create(['program_id'=>$program->id,'name'=>'Audit member','currency'=>'QAR','starts_on'=>now()->toDateString(),
@@ -55,6 +55,7 @@ function auditMember($t): array {
         'paid'=>true,'captured'=>true,'disputed'=>false,'amount_refunded'=>0,'refunds'=>['data'=>[]],'balance_transaction'=>[
         'id'=>'txn_auditmember','source'=>'ch_auditmember','currency'=>'aud','amount'=>4200,'fee'=>213,'net'=>3987,
         'status'=>'available','available_on'=>now()->timestamp,'exchange_rate'=>0.42]];
+    if ($disputed) $charge['disputed'] = true;
     app(MembershipCollections::class)->settle($order,['id'=>'pi_auditmember','status'=>'succeeded','latest_charge'=>$charge]);
     return [Payment::findOrFail($order->fresh()->payment_id),$charge,BusinessWallet::sole()];
 }
@@ -363,3 +364,15 @@ it('converts fee currencies with different minor-unit scales correctly', functio
     $debt=auditFee($this,$feeMinor,$currency);
     expect($debt->conversion['amount_minor'])->toBe($expected);
 })->with([['JPY',10000,1.0,400,400],['BHD',100,0.1,4000,400]]);
+
+it('reserves a dispute that exists before the first membership receipt is created', function () {
+    $gateway=Mockery::mock(\App\Services\StripeWalletGateway::class);
+    $gateway->shouldReceive('dispute')->once()->andReturnUsing(fn ($id) => [
+        'id'=>'dp_before_receipt','charge'=>$id,'currency'=>'qar','amount'=>10000,'status'=>'needs_response']);
+    app()->instance(\App\Services\StripeWalletGateway::class,$gateway);
+    [$p,$charge,$wallet]=auditMember($this,true);
+    expect($p->fresh()->processor_adjustment['loss_minor'])->toBe(10000);
+    expect((int)$wallet->entries()->sum('amount_minor'))->toBe(-213);
+    walletStripePayoutEvidence($wallet);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
+});

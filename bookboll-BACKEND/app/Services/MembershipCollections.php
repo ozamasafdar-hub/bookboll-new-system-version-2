@@ -255,7 +255,12 @@ class MembershipCollections
             && (int) $charge['amount_captured'] === $order->amount_minor && strtoupper($charge['currency']) === $order->currency,
             409, 'Stripe payment does not match this membership fee.');
 
-        return DB::transaction(function () use ($order, $charge, $pi) {
+        // Stripe can dispute a test or real charge before its payment webhook creates our receipt.
+        // Fetch current dispute evidence before acquiring ledger locks or posting provider funds.
+        $dispute = !empty($charge['disputed']) ? app(StripeWalletGateway::class)->dispute($charge['id']) : null;
+        abort_if(!empty($charge['disputed']) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
+
+        return DB::transaction(function () use ($order, $charge, $pi, $dispute) {
             $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;
             $order = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $paidAt = Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone'));
@@ -342,7 +347,7 @@ class MembershipCollections
                 'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String(), 'charge_amount_minor' => $order->amount_minor,
                 'payment_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
-            app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']]);
+            app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']], $dispute);
             $order->update(['status' => 'paid']);
 
             return 'paid';
