@@ -1,4 +1,5 @@
 <script setup>
+import { Eye, ArrowUpRight } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { paymentCreationTime, paymentTitle, memberLocation, salesOrigins, shortPaymentRef, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
 import { feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
@@ -36,5 +37,5 @@ function details() {
  <td class="pay-number ps-amount"><b>{{p.is_adjustment?'—':money(p.amount,p.currency)}}</b><small v-if="feeRegister && p.fee_rate!=null">{{Number(p.fee_rate)}}% {{p.fee_posting?'system fee':'agreed fee'}}</small><small v-if="p.partial">Filtered amount</small><small v-else-if="p.scoped">Business records</small><small v-if="p.status==='partially_paid'">{{money(p.pending_amount,p.currency)}} pending</small></td>
  <td v-if="provider" class="pay-number ps-net"><b>{{p.net_amount==null?'Needs review':money(p.net_amount,p.currency)}}</b><small v-if="p.pending_amount">{{money(p.pending_amount,p.currency)}} to collect</small><small v-else-if="p.processing_pending">Processing fee pending</small><small v-else>After fees &amp; refunds</small></td>
  <td class="ps-status"><span class="pay-status" :class="'pay-status-'+statusColor">{{status}}</span><small v-if="p.refund_status&&p.refund_status!=='succeeded'">{{['pending','requires_action'].includes(p.refund_status)?'Refund pending':'Refund needs review'}}</small></td>
- <td class="ps-details"><button class="pay-link pay-view-details" :aria-label="'View details for payment '+reference" @click="details">{{feeRegister?'View payment':'View details'}}</button></td>
+ <td class="ps-details"><button type="button" class="pay-row-action" :class="feeRegister?'pay-row-fee':'pay-row-view'" :aria-label="(feeRegister?'View payment ':'View details for payment ')+reference" :title="feeRegister?'View payment':'View details'" @click="details"><ArrowUpRight v-if="feeRegister" :size="18" aria-hidden="true"/><Eye v-else :size="18" aria-hidden="true"/></button></td>
 </tr></template>

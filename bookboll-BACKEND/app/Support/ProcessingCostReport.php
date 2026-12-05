@@ -39,7 +39,12 @@ final class ProcessingCostReport
                 $cost['status'] = 'pending';
                 unset($cost['amount_minor']);
             }
-            $rows[$i]['processing_cost'] = array_intersect_key($cost, array_flip(['status', 'payer', 'currency', 'amount_minor', 'balance_transaction_id']));
+            // Reversals can leave a zero-valued paid allocation before the
+            // refunded allocation. Classify the receipt, not that arbitrary row.
+            $valued = array_filter($eligible, fn ($key) => (float)$rows[$key]['amount'] > 0);
+            $cost['refunded_payment'] = count($valued) > 0
+                && !array_filter($valued, fn ($key) => $rows[$key]['status'] !== 'refunded');
+            $rows[$i]['processing_cost'] = array_intersect_key($cost, array_flip(['status', 'payer', 'currency', 'amount_minor', 'balance_transaction_id', 'refunded_payment']));
         }
 
         // A missing historic cost is different from a confirmed zero. One

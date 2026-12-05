@@ -19,6 +19,7 @@
  * `desc` is the one-liner on the group landing page cards.
  */
 import { LayoutDashboard, Calendar, BookOpen, Users, Wallet, ArrowLeftRight, Building2, CalendarDays, Globe as Globe2, SquareCheck as CheckSquare, ScrollText, Settings, Bell, UsersRound, Store, Flag, Home, Megaphone, ShieldCheck, Repeat, Newspaper, LineChart, Images, Code2, Banknote, Link2, MailCheck, QrCode, Ticket, GraduationCap } from 'lucide-vue-next'
+import { canAccessPage, PLATFORM_ROLES } from './permissions.js'
 import WhatsappIcon from '../components/WhatsappIcon.vue'
 
 export const NAV_GROUPS = [
@@ -49,7 +50,7 @@ export const NAV_GROUPS = [
       'Add bank details for automatic month-end payout requests.',
     ],
     items: [
-    { path: '/payments', label: 'Payments', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
+    { path: '/payments', label: 'Transactions', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
     { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
     { path: '/payout-requests', label: 'Payout requests', icon: Banknote, desc: 'Approve payouts and track bank transfers or returns' },
     { path: '/bookboll-fees', label: 'Bookboll fees', icon: Banknote, desc: 'Platform fees by payment' },
@@ -109,3 +110,7 @@ export const NAV_GROUPS = [
     { path: '/notifications', label: 'Automated notifications', icon: Bell, desc: 'Booking & payment service messages' },
   ]},
 ]
+
+// Keep direct business-wallet links accessible, without a duplicate staff menu item.
+export const canShowNavItem = (path, role, overrides) =>
+  !(path === '/payment-setup' && PLATFORM_ROLES.includes(role)) && canAccessPage(path, role, overrides)

@@ -25,7 +25,7 @@ import BookingDetailModal from '../components/BookingDetailModal.vue'
 import './payments.css'
 import './payment-bulk.css'
 import PaymentTotalsOverview from '../components/PaymentTotalsOverview.vue'
-import { paymentViewScope, paymentEntryId, readPaymentView, writePaymentView } from '../lib/paymentViewHistory.js'
+import { paymentViewScope, paymentEntryId, readPaymentView, writePaymentView, paymentRegisterLocation } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
 
 
@@ -109,6 +109,12 @@ function applyQuickView(key) {
   selectQuickView(filters, key, props.feeRegister)
 }
 let timer, requestId = 0, mounted = false, restoring = false, entryId = null
+function openAnalytics() {
+  const destination = paymentRegisterLocation(historyScope.value, '/dashboard', {
+    filters:JSON.parse(JSON.stringify(filters)), period:period.value, analyticsTab:'payments',
+  })
+  router.push({...destination,query:{tab:'payments'}})
+}
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))
 const query = () => ({ ...queryFilters(filters), report_version:2, presentation:props.feeRegister ? 'fees' : platform.value ? 'receipts' : 'payments', sort:sort.value, sort_dir:sortDir.value })
 async function load(refresh = false) {
@@ -273,7 +279,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
 <template>
   <div class="page payments-page">
     <header class="page-header">
-      <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Payments' }}</h1><p>{{ feeRegister ? 'Platform fees earned on bookings and memberships, including offline collections.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
+      <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Transactions' }}</h1><p>{{ feeRegister ? 'Platform fees earned on bookings and memberships, including offline collections.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
       <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && !feeRegister && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
     </header>
 
@@ -285,7 +291,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
       <label>Reporting period<select v-model="period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="year">This year</option><option value="last_year">Last year</option><option value="custom">Custom dates</option></select></label>
       <div class="pay-filter"><span>Currency</span><MultiSelect v-model="filters.currency" :options="currencies" placeholder="All currencies" /></div>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" /></label></template>
-      <p>Paid records use the payment date. Unpaid records use the date they were recorded.</p>
+
     </section>
     <p v-if="invalid" class="pay-notice pay-error" role="alert">{{ invalid }}</p>
     <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load">Try again</button></p>
@@ -293,10 +299,10 @@ onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
     <p v-if="ready && reviewCount && !loading && !error" class="pay-notice">{{ reviewCount.toLocaleString() }} payment records need a financial review. They are excluded from earnings until resolved. <button class="pay-link" @click="changeFilter('scope','review')">Review records</button></p>
     <p v-if="platform && ready && feeSplitCount && !loading && !error" class="pay-notice"><b>{{ feeSplitCount.toLocaleString() }} Bookboll records have a missing historical fee split.</b> Total Sales includes the collected amount. Bookboll Fees and Your Revenue are provisional until the split is verified. {{ feeSplitStatusText }}. Cancelled amounts do not count as received or pending. <button class="pay-link" @click="changeFilter('scope','fee_split')">View missing splits</button></p>
 
-    <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" />
+    <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" analytics-link @analytics="openAnalytics" />
 
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2><p v-if="ready !== null && !invalid">{{ feeRegister ? 'Select a fee to see the original payment and how it was split.' : ready ? 'Open a payment to see its fees and the booking or membership it belongs to.' : 'Existing records · allocation verification pending' }}</p></div><span v-if="!loading && !invalid && !error && ready !== null">{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2></div><span v-if="!loading && !invalid && !error && ready !== null">{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="!!ready" :can-reset="canResetFilters"
         @change="changeFilter" @remove="removeFilter" @quick="applyQuickView" @reset="reset" />
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>

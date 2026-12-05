@@ -67,3 +67,55 @@ it('keeps a partially reversed membership with missing split evidence out of ear
     foreach (ProcessorReversalRows::expand(overviewRow(['processor_adjustment'=>['loss_minor'=>1000]])) as $row) $totals->add($row);
     expect($totals->reviewCount)->toBe(1)->and($totals->result())->toBe([]);
 });
+
+it('reconciles sales, platform and system fees, and cancellation costs without counting wallet charges as sales', function () {
+    $totals = new PaymentReportTotals;
+    foreach ([
+        ['source'=>'venue','amount'=>90],
+        ['source'=>'venue','amount'=>10,'category'=>'provider_booking_fee','recipient_kind'=>'bookboll'],
+        ['source'=>'subscription','amount'=>96,'category'=>'provider_manual','method'=>'cash'],
+        ['source'=>'subscription','amount'=>4,'category'=>'provider_membership_fee','recipient_kind'=>'bookboll','allocation_type'=>'offline_membership_fee'],
+        ['source'=>'event','amount'=>20,'category'=>'event_fee','recipient_kind'=>'bookboll'],
+        ['source'=>'unknown','amount'=>5],
+        ['source'=>'venue','amount'=>2,'category'=>'provider_booking_fee','recipient_kind'=>'bookboll','wallet_charge'=>true,'type'=>'offline_fee'],
+        ['source'=>'venue','amount'=>3,'category'=>'provider_booking_fee','recipient_kind'=>'bookboll','wallet_charge'=>true,'type'=>'retained_refund_fee'],
+        ['source'=>'venue','amount'=>0,'processing_cost'=>['payer'=>'provider','status'=>'confirmed','amount_minor'=>150]],
+        ['source'=>'venue','amount'=>100,'status'=>'refunded','processing_cost'=>['payer'=>'provider','status'=>'confirmed','amount_minor'=>250]],
+        ['source'=>'subscription','amount'=>100,'status'=>'refunded','processing_cost'=>['payer'=>'bookboll','status'=>'confirmed','amount_minor'=>75]],
+        ['source'=>'venue','amount'=>50,'status'=>'pending'],
+        ['source'=>'venue','amount'=>200,'status'=>'cancelled'],
+    ] as $row) $totals->add(overviewRow($row));
+    $r = $totals->result()[0];
+    expect((float)$r['booking_sales'])->toBe(100.0)
+        ->and((float)$r['membership_sales'])->toBe(100.0)
+        ->and((float)$r['event_sales'])->toBe(20.0)
+        ->and((float)$r['other_sales'])->toBe(5.0)
+        ->and((float)$r['collected_sales'])->toBe(225.0)
+        ->and((float)$r['commission_fees'])->toBe(33.0)
+        ->and((float)$r['system_fees'])->toBe(6.0)
+        ->and((float)$r['platform_fees'])->toBe(39.0)
+        ->and((float)$r['gateway_fees'])->toBe(1.50)
+        ->and((float)$r['cancellation_charges'])->toBe(3.25)
+        ->and((float)$r['bank_charges'])->toBe(4.75)
+        ->and((float)$r['provider_gateway_fees'])->toBe(1.50)
+        ->and((float)$r['provider_cancellation_charges'])->toBe(2.50)
+        ->and((float)$r['provider_sales_net_revenue'])->toBe(182.0);
+});
+
+it('classifies the processor fee by the whole receipt when reversals leave a zero paid allocation', function () {
+    $collect = function ($remaining) {
+        $rows = [
+            overviewRow(['id'=>'4:remaining','source_payment_id'=>4,'amount'=>$remaining]),
+            overviewRow(['id'=>'4:refund','source_payment_id'=>4,'amount'=>100-$remaining,'status'=>'refunded']),
+        ];
+        $totals = new PaymentReportTotals;
+        foreach (ProcessingCostReport::apply($rows, [['id'=>4,'processing_cost'=>[
+            'status'=>'confirmed','payer'=>'provider','amount_minor'=>235,'currency'=>'QAR',
+        ]]]) as $row) $totals->add($row);
+        return $totals->result()[0];
+    };
+    $full = $collect(0);
+    $partial = $collect(40);
+    expect((float)$full['cancellation_charges'])->toBe(2.35)->and((float)$full['gateway_fees'])->toBe(0.0)
+        ->and((float)$partial['gateway_fees'])->toBe(2.35)->and((float)$partial['cancellation_charges'])->toBe(0.0);
+});

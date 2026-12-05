@@ -132,3 +132,10 @@
 
 .pay-table .ps-net{min-width:135px;text-align:right;font-variant-numeric:tabular-nums}.ps-net b{font-size:14px}.pay-status-partially_refunded{background:var(--warning-bg);color:var(--warning-ink)}
 @media(max-width:700px){.pay-table .pay-statement-row:has(.ps-net){grid-template-areas:"reference net" "customer amount" "method status" "details details"}.pay-table .ps-net{grid-area:net}.pay-table .ps-net::before{content:"Your net earnings";display:block;font-size:10px;color:var(--text-muted);margin-bottom:4px}.pay-statement-row:has(.ps-net) .ps-amount::before{content:"Customer payment";display:block;font-size:10px;color:var(--text-muted);margin-bottom:4px}.pay-statement-row:has(.ps-net) .ps-details{text-align:left}}
+
+.pay-row-action{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid transparent;border-radius:9px;cursor:pointer}
+.pay-row-view{background:var(--info-bg);color:var(--info-ink)}
+.pay-row-fee{background:var(--purple-bg);color:var(--purple-ink)}
+.pay-row-action:hover{border-color:currentColor}
+.pay-row-action:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+@media(max-width:700px){.pay-row-action{width:44px;height:44px}}

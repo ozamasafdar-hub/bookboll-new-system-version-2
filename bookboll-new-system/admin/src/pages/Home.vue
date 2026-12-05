@@ -4,6 +4,7 @@
  * analytics — that's the separate Dashboard page). For providers it surfaces their
  * public website (copy link + customise) and a guided list of what to do next.
  */
+import { canShowNavItem } from '../lib/navGroups.js'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -63,9 +64,10 @@ const ALL_CARDS = [
   { to: '/bookings', icon: BookOpen, title: 'Bookings', desc: 'Review, edit and manage incoming reservations.' },
   { to: '/customers', icon: Users, title: 'Customers', desc: 'Your customer CRM — profiles, history and loyalty.' },
   { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Sell memberships and prepaid passes on the marketplace and your website.' },
+  { to: '/payout-requests', icon: Wallet, title: 'Payout requests', desc: 'Review business payouts and bank transfers.' },
   { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and monthly payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
-  { to: '/payments', icon: LayoutDashboard, title: 'Payments', desc: 'Collect and reconcile payments.' },
+  { to: '/payments', icon: LayoutDashboard, title: 'Transactions', desc: 'Collect and reconcile payments.' },
   { to: '/special-days', icon: CalendarDays, title: 'Schedule exceptions', desc: 'Set holidays and one-off hours or closures.' },
   { to: '/approvals', icon: CheckSquare, title: 'Approvals', desc: 'Review listings and programs awaiting approval.' },
   { to: '/moderation', icon: Flag, title: 'Event Moderation', desc: 'Keep player-hosted games safe and on-brand.' },
@@ -74,10 +76,10 @@ const ALL_CARDS = [
   { to: '/audit-logs', icon: ScrollText, title: 'Audit Logs', desc: 'See who changed what, and when.' },
   { to: '/settings', icon: Settings, title: 'Settings', desc: 'Platform, policies, commissions and more.' },
 ]
-const cards = computed(() => ALL_CARDS.filter(c => canAccessPage(c.to, role.value, currentOverrides.value)))
+const cards = computed(() => ALL_CARDS.filter(c => canShowNavItem(c.to, role.value, currentOverrides.value)))
 const cardGroups = computed(() => [
   { title: 'Day to day', icon: Calendar, paths: ['/calendar', '/bookings', '/listings', '/customers', '/memberships', '/special-days'] },
-  { title: 'Money & growth', icon: Wallet, paths: ['/payments', '/payment-setup', '/promocodes'] },
+  { title: 'Money & growth', icon: Wallet, paths: ['/payments', '/payment-setup', '/payout-requests', '/promocodes'] },
   { title: 'Business & administration', icon: Settings, paths: ['/team', '/approvals', '/moderation', '/countries', '/audit-logs', '/settings'] },
 ].map(group => ({ ...group, cards: group.paths.map(path => cards.value.find(card => card.to === path)).filter(Boolean) }))
   .filter(group => group.cards.length))

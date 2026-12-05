@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
 import PaymentOutcomeCharts from './PaymentOutcomeCharts.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
-import { paymentRegisterLocation, paymentViewScope } from '../lib/paymentViewHistory.js'
+import { paymentRegisterLocation, paymentViewScope, readPaymentView } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
 import { RefreshCw, ChevronRight, ArrowUpRight } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
@@ -85,7 +85,14 @@ function openRegister() {
 function setPeriod() { if (period.value !== 'custom') [filters.from_date,filters.to_date]=periodDates(period.value) }
 function reset() { period.value='all'; Object.assign(filters,defaults()) }
 watch(filters, () => { ++requestId; loading.value=true; clearTimeout(timer); timer=setTimeout(load,250) }, {deep:true,flush:'sync'})
-onMounted(load)
+onMounted(() => {
+  const saved=readPaymentView(paymentViewScope(currentUser.value,supportSession()),'/dashboard',window.history)
+  if (saved?.analyticsTab === (props.feeRegister ? 'fees' : 'payments')) {
+    Object.assign(filters,defaults(),saved.filters)
+    period.value=saved.period || 'all'
+  }
+  load()
+})
 onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 </script>
 
@@ -96,7 +103,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <label>Period<select v-model="period" aria-label="Payment analytics period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="custom">Custom dates</option></select></label>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" aria-label="Payment analytics start date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" aria-label="Payment analytics end date" /></label></template>
       <div class="pay-filter"><span>Currency</span><MultiSelect v-model="filters.currency" :options="currencyOptions" placeholder="All currencies" /></div>
-      <p>{{ feeRegister ? 'Paid records use the payment date. Unpaid records use the date they were recorded.' : 'Dates follow the payment record. Refunds appear in the original payment period.' }}</p>
+
     </section>
     <div class="pa-controls">
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="data?.report_version === 2" :can-reset="canReset"

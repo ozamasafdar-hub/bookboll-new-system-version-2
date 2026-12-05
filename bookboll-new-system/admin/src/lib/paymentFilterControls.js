@@ -29,7 +29,7 @@ const feeTypes = options([
   ['deposit_fee','Online booking deposit'], ['online_booking_fee','Booking commission'],
   ['provider_membership_fee','Membership commission'], ['owned_platform_fee','Own venue platform fee'],
   ['event_fee','Event fee'], ['offline_fee','Offline booking system fee'],
-  ['offline_membership_fee','Offline membership system fee'], ['retained_refund_fee','Historical cancellation fee'],
+  ['offline_membership_fee','Offline membership system fee'],
 ])
 const offered = (options, recorded) => Array.isArray(recorded)
   ? recorded.map(String).map(value => options.find(option => option.value === value) || {value,label:value})
@@ -45,7 +45,7 @@ export function filterChoices(filters, data, platform, feeRegister = false) {
   const rates = [...(data.fee_rates || [])].sort((a,b) => a === 'unrecorded' ? 1 : b === 'unrecorded' ? -1 : Number(a)-Number(b))
   return {
     source: offered(platform && !feeRegister ? [...paymentSources, {value:'mixed',label:'Multiple purposes'}] : paymentSources,data.sources), status: offered(status, data.statuses), method: offered(method, data.methods),
-    allocation_type: feeRegister ? offered(feeTypes, data.fee_types) : [],
+    allocation_type: feeRegister ? offered(feeTypes, data.fee_types).filter(option => option.value !== 'retained_refund_fee') : [],
     fee_rate: rates.map(value => ({value:String(value), label:value === 'unrecorded' ? 'Rate unrecorded' : value+'%'})),
     sales_origin: offered([...salesOrigins,{value:'mixed',label:'Multiple origins'}],data.sales_origins), scope: platform ? scopeOptions : scopeOptions.filter(s => ['all','review'].includes(s.value)),
     collection_kind: offered(collectionKinds.filter(o => platform || Array.isArray(data.collection_kinds) || o.value !== 'online_deposit'), data.collection_kinds),

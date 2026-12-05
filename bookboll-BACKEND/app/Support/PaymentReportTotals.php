@@ -23,6 +23,8 @@ final class PaymentReportTotals
         $currency = $row['currency'];
         $amount = Money::toMinor($row['amount'], $currency);
         $this->currencies[$currency] ??= array_fill_keys([
+            'booking_sales', 'membership_sales', 'event_sales', 'other_sales', 'commission_fees', 'system_fees',
+            'gateway_fees', 'cancellation_charges', 'provider_gateway_fees', 'provider_cancellation_charges',
             'total_sales', 'collected_sales', 'bookboll_received', 'platform_fees', 'marketplace_fees', 'site_fees', 'other_channel_fees',
             'event_fees', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
             'provider_received', 'provider_online', 'provider_arrival', 'provider_manual', 'provider_pending',
@@ -49,6 +51,11 @@ final class PaymentReportTotals
                 $this->confirmedBankCosts[$currency][$cost['payer']] = true;
                 $fee=(int)$cost['amount_minor'];
                 $s['processing_fees'] += $fee;
+                // A fully reversed payment no longer contributes sales, but its
+                // confirmed processor cost remains with the original fee payer.
+                $costBucket = ($cost['refunded_payment'] ?? ($row['status'] === 'refunded')) ? 'cancellation_charges' : 'gateway_fees';
+                $s[$costBucket] += $fee;
+                if ($cost['payer'] === 'provider') $s['provider_'.$costBucket] += $fee;
                 $s[$cost['payer']==='provider'?'provider_processing_fees':'bookboll_processing_fees'] += $fee;
                 if ($cost['payer']==='provider') { $s['provider_received'] -= $fee; $s['provider_received_online'] -= $fee; }
             } else {
@@ -83,7 +90,13 @@ final class PaymentReportTotals
             return;
         }
         if ($status !== 'paid') return;
-        if (!$walletCharge) $s['collected_sales'] += $amount;
+        if (!$walletCharge) {
+            $s['collected_sales'] += $amount;
+            $s[match ($row['source'] ?? 'unknown') {
+                'venue' => 'booking_sales', 'subscription' => 'membership_sales',
+                'event' => 'event_sales', default => 'other_sales',
+            }] += $amount;
+        }
         if ($walletCharge) { $s['provider_received'] -= $amount; $s['provider_received_other'] -= $amount; }
         // An assessed system fee is earned immediately. Its wallet deduction can post later.
         if ($row['recipient_kind'] === 'bookboll' && ($row['fee_posting'] ?? null) !== 'awaiting_conversion')
@@ -103,7 +116,12 @@ final class PaymentReportTotals
         if ($category === 'owned_platform_fee') $s['owned_platform_fees'] += $amount;
         if ($category === 'provider_booking_fee') $s['external_booking_fees'] += $amount;
         if (in_array($category, ['owned_online','owned_onsite'], true)) $s['owned_venue_received'] += $amount;
-        if (in_array($category, ['provider_booking_fee', 'owned_platform_fee', 'provider_membership_fee', 'event_fee'], true)) $s['platform_fees'] += $amount;
+        if (in_array($category, ['provider_booking_fee', 'owned_platform_fee', 'provider_membership_fee', 'event_fee'], true)) {
+            $s['platform_fees'] += $amount;
+            $systemFee = ($walletCharge && ($row['type'] ?? '') === 'offline_fee')
+                || in_array($row['allocation_type'] ?? '', ['offline_fee', 'offline_membership_fee'], true);
+            $s[$systemFee ? 'system_fees' : 'commission_fees'] += $amount;
+        }
         if (in_array($category, ['provider_booking_fee','owned_platform_fee'], true)) {
             $s[match ($row['channel']) { 'marketplace' => 'marketplace_fees', 'site' => 'site_fees', default => 'other_channel_fees' }] += $amount;
             if (in_array($row['channel'], ['marketplace','site'], true)) {

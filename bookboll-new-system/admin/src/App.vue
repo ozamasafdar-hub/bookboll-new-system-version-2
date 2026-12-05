@@ -5,7 +5,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch, provide } from 
 import { useRoute, useRouter } from 'vue-router'
 import { canAccessPage } from './lib/permissions.js'
 import { User, Menu, X, ChevronRight, ChevronDown, LogOut, Moon, Sun } from 'lucide-vue-next'
-import { NAV_GROUPS } from './lib/navGroups.js'
+import { NAV_GROUPS, canShowNavItem } from './lib/navGroups.js'
 import { useCurrentUser } from './lib/currentUser.js'
 import PublishNag from './components/PublishNag.vue'
 import SetupCoach from './components/SetupCoach.vue'
@@ -143,7 +143,7 @@ provide('adminAppDownload', {
 const groups = computed(() =>
   NAV_GROUPS
     .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
-    .map(g => g.to ? g : { ...g, items: g.items.filter(i => canAccessPage(i.path, role.value, currentOverrides.value)) })
+    .map(g => g.to ? g : { ...g, items: g.items.filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)) })
     .filter(g => g.to ? (g.key === 'home' || canAccessPage(g.to, role.value, currentOverrides.value)) : (g.items && g.items.length))
 )
 // Flat list (for the breadcrumb title) + the group the current route belongs to.

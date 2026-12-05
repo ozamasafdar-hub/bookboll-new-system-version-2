@@ -1,18 +1,18 @@
 /* The drawer reads like one payment statement, with booking records below it. */
-.pay-detail.pay-detail-expanded{width:min(760px,100%);font-size:14px}
+.pay-detail.pay-detail-expanded{width:min(800px,100%);font-size:14px;background:var(--bg)}
 .pay-detail.pay-detail-expanded .pay-detail-header{align-items:center;padding:20px 28px;min-height:78px;background:var(--card);gap:16px}
 .pay-detail.pay-detail-expanded .pay-detail-header h2{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:20px;letter-spacing:-.3px}
 .pay-detail .pay-booking-count{font-size:12px;font-weight:500;color:var(--text-secondary);background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:3px 7px;letter-spacing:0}
 .pay-detail.pay-detail-expanded .pay-icon{width:38px;height:38px;background:var(--bg);flex-shrink:0}
-.pay-detail.pay-detail-expanded .pay-detail-body{padding:28px;scrollbar-gutter:stable;overscroll-behavior:contain}
-.pay-detail.pay-detail-expanded .pay-detail-hero{padding:0;margin:0 0 24px;align-items:flex-start}
+.pay-detail.pay-detail-expanded .pay-detail-body{padding:24px;scrollbar-gutter:stable;overscroll-behavior:contain}
+.pay-detail.pay-detail-expanded .pay-detail-hero{padding:0;margin:0 0 20px;align-items:flex-start;gap:24px}
 .pay-detail.pay-detail-expanded .pay-detail-hero>div>span{font-size:14px;color:var(--text-secondary)}
-.pay-detail.pay-detail-expanded .pay-detail-hero strong{font-size:36px;letter-spacing:-1px;margin:6px 0;line-height:1.2}
+.pay-detail.pay-detail-expanded .pay-detail-hero strong{font-size:34px;letter-spacing:-.8px;margin:6px 0;line-height:1.2}
 .pay-detail.pay-detail-expanded .pay-detail-hero p{font-size:13px;color:var(--text-secondary);font-weight:400;margin:8px 0 0}
 .pay-detail.pay-detail-expanded .pay-detail-state{padding-top:2px}
 .pay-detail.pay-detail-expanded .pay-detail-state small{font-size:12px;margin-top:9px}
 .pay-detail.pay-detail-expanded .pay-status{font-size:12px;padding:4px 8px}
-.pay-detail.pay-detail-expanded .pay-overview-facts{display:grid;grid-template-columns:1fr 1fr;gap:18px 28px;border-top:1px solid var(--border);padding-top:20px;margin:0 0 24px}
+.pay-detail.pay-detail-expanded .pay-overview-facts{display:grid;grid-template-columns:1fr 1fr;gap:18px 28px;border-top:1px solid var(--border);padding-top:18px;margin:0}
 .pay-detail.pay-detail-expanded .pay-overview-facts>div{display:block;border:0;padding:0;min-width:0}
 .pay-detail.pay-detail-expanded .pay-overview-facts dt{font-size:12px;line-height:1.5;color:var(--text-muted);margin-bottom:4px}
 .pay-detail.pay-detail-expanded .pay-overview-facts dd{font-size:14px;line-height:1.5;font-weight:500;text-align:left;overflow-wrap:anywhere}
@@ -26,7 +26,7 @@
 .pay-detail.pay-detail-expanded .btn:is(.pay-refund-button,.pay-stripe-receipt):focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .pay-detail.pay-detail-expanded :is(a,button,summary,select):focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 .pay-detail.pay-detail-expanded .pay-detail-actions{margin:10px 0 24px;gap:10px}
-.pay-detail .pay-refund-summary{background:var(--bg);border-left:3px solid var(--primary);border-radius:0 8px 8px 0;padding:18px 20px;margin:0 0 24px}
+.pay-detail .pay-refund-summary{background:var(--purple-bg);border:1px solid color-mix(in srgb,var(--purple-ink) 20%,var(--border));border-radius:12px;padding:20px;margin:16px 0}
 .pay-detail .pay-refund-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .pay-detail .pay-refund-heading h3{display:flex;align-items:center;gap:8px;margin:0;font-size:15px}
 .pay-detail .pay-refund-heading>strong{font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -35,7 +35,7 @@
 .pay-detail.pay-detail-expanded .refund-attribution strong{font-size:13px;margin:0}
 .pay-detail.pay-detail-expanded .refund-attribution p{font-size:12px;margin:0}
 .pay-detail .pay-refund-links{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.pay-detail.pay-detail-expanded .pay-detail-section{margin-top:24px;padding-top:24px}
+.pay-detail.pay-detail-expanded .pay-detail-section{margin-top:16px;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
 .pay-detail.pay-detail-expanded .pay-detail-section h3{font-size:15px;margin:0 0 12px}
 .pay-detail .pay-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .pay-detail.pay-detail-expanded .pay-section-heading h3{margin:0}
@@ -72,7 +72,7 @@
 @media(max-width:600px){
  .pay-detail.pay-detail-expanded .pay-detail-header{padding:16px 18px;min-height:68px}
  .pay-detail.pay-detail-expanded .pay-detail-header h2{font-size:18px;gap:8px}
- .pay-detail.pay-detail-expanded .pay-detail-body{padding:22px 18px;scrollbar-gutter:auto}
+ .pay-detail.pay-detail-expanded .pay-detail-body{padding:16px;scrollbar-gutter:auto}
  .pay-detail.pay-detail-expanded .pay-detail-hero{flex-wrap:nowrap;gap:12px}
  .pay-detail.pay-detail-expanded .pay-detail-hero strong{font-size:29px;letter-spacing:-.7px;overflow-wrap:anywhere}
  .pay-detail.pay-detail-expanded .pay-overview-facts{gap:16px 18px}
@@ -91,3 +91,19 @@
 
 .pay-booking-references dd + dd { margin-top:6px; }
 .pay-booking-references .btn { display:inline-flex; align-items:center; gap:6px; }
+
+.pay-detail .pay-overview{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px;margin-bottom:16px}
+.pay-detail .pay-detail-body>.transaction-customer{margin-block:16px}
+.pay-detail .pay-refund-context{margin:12px 0;font-size:12px}
+.pay-detail .pay-refund-context>summary{cursor:pointer;color:var(--purple-ink);font-weight:600;padding:4px 0}
+.pay-detail .pay-refund-heading h3{color:var(--purple-ink)}
+.pay-detail.pay-detail-expanded .pay-refund-context .refund-attribution{margin:10px 0 14px}
+.pay-detail.pay-detail-expanded .pay-disclosure>summary{padding:0;color:var(--text)}
+.pay-detail.pay-detail-expanded .pay-detail-header h2>svg{color:var(--info-ink)}
+.pay-detail.pay-detail-expanded .pay-booking-references .btn{color:var(--info-ink);background:var(--info-bg);border-color:transparent}
+@media(max-width:600px){
+ .pay-detail .pay-overview{padding:16px}
+ .pay-detail.pay-detail-expanded .pay-detail-hero{flex-wrap:wrap}
+ .pay-detail.pay-detail-expanded .pay-detail-state{max-width:none;text-align:left;padding:0}
+ .pay-detail.pay-detail-expanded .pay-detail-section{padding:16px}
+}

@@ -9,7 +9,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, Lightbulb } from 'lucide-vue-next'
-import { NAV_GROUPS } from '../lib/navGroups.js'
+import { NAV_GROUPS, canShowNavItem } from '../lib/navGroups.js'
 import { canAccessPage } from '../lib/permissions.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import FeatureSearch from '../components/FeatureSearch.vue'
@@ -20,7 +20,7 @@ const { role, currentOverrides } = useCurrentUser()
 
 const group = computed(() => NAV_GROUPS.find(g => g.key === route.params.group && g.items) || null)
 const items = computed(() =>
-  (group.value?.items || []).filter(i => canAccessPage(i.path, role.value, currentOverrides.value)))
+  (group.value?.items || []).filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)))
 
 // Unknown group / single-link group / nothing accessible → back to the dashboard home.
 if (!group.value) router.replace('/admin')
