@@ -430,8 +430,6 @@ function removeGroup(id) {
             <span class="gc-dot" :style="{background: groupColor(g)}"></span>
             <input class="gc-name-input" aria-label="Pricing group name" :value="g.name" @input="e => updateGroup(g.id, {name: e.target.value})" />
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" :aria-label="`Use ${g.name} to price slots`" :aria-pressed="activeGroupId === g.id"
-                  @click.stop="activeGroupId = g.id">{{ activeGroupId === g.id ? 'Selected' : 'Use group' }}</button>
           <button type="button" class="icon-del" :aria-label="`Remove ${g.name}`" @click.stop="removeGroup(g.id)"><Trash2 :size="16" /></button>
         </div>
         <div class="form-group">
@@ -463,10 +461,7 @@ function removeGroup(id) {
         </div>
       </div>
       <div v-if="!groups.length" class="empty-groups">No pricing groups yet. Click Add Group to define time-range pricing.</div>
-      <div v-else class="pg-paint-hint">
-        The grid below is these groups. Painting a square adds that day and hour to the group —
-        {{ activeGroupId ? 'click or drag across the grid to paint with the selected group.' : 'select a group above to start.' }}
-      </div>
+
     </div>
 
     <!-- Slot Grid: type a price, click or drag it onto squares. The number becomes
@@ -483,10 +478,10 @@ function removeGroup(id) {
       </div>
     </div>
 
-    <div class="pg-interval"><label>Price intervals <select v-model.number="interval"><option :value="60">1 hour</option><option :value="15">15 minutes</option></select></label>
+    <div v-if="pattern==='B'" class="pg-interval"><label>Price intervals <select v-model.number="interval"><option :value="60">1 hour</option><option :value="15">15 minutes</option></select></label>
       <span>Prices also apply when a special day opens these hours.</span></div>
 
-    <div class="grid-wrap" @pointerup="endPaint" @pointerleave="endPaint" @pointercancel="endPaint">
+    <div v-if="pattern==='B'" class="grid-wrap" @pointerup="endPaint" @pointerleave="endPaint" @pointercancel="endPaint">
       <div class="pg-grid" :style="gridStyle">
         <div class="grid-corner"></div>
         <div v-for="d in DAY_ORDER" :key="'h' + d" class="grid-day" :style="{ gridColumn: DAY_ORDER.indexOf(d) + 2, gridRow: 1 }">

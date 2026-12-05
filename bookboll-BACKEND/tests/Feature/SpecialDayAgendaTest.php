@@ -61,3 +61,60 @@ it('rejects overlapping windows and rolls back every row of a conflicting batch'
     $this->postJson($this->url, ['rows' => [$legacy + ['open_time' => '17:00', 'close_time' => '22:00']]])
         ->assertOk()->assertJsonCount(1, 'data.special_days')->assertJsonPath('data.special_days.0.open_time', '17:00');
 });
+
+it('bulk edits exact rows while preserving their dates scopes and unselected changes', function () {
+    $this->postJson($this->url, ['rows' => [$this->closure, $this->schedule,
+        array_merge($this->closure, ['date' => '2027-03-25', 'name' => 'Untouched'])]])->assertOk();
+    $days = \App\Models\SpecialDay::orderBy('id')->get();
+    $ids = $days->take(2)->pluck('id')->all();
+    $scopes = $days->take(2)->map(fn ($d) => [$d->date->format('Y-m-d'), $d->venue_id, $d->listing_id])->all();
+    $scheduledDay = $days->firstWhere('description', 'Split hours');
+    $blocks = $scheduledDay->timeBlocks()->get()->toArray();
+    $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids' => $ids, 'changes' => ['name' => 'Renamed']])
+        ->assertOk()->assertJsonPath('data.updated', 2);
+    expect($scheduledDay->fresh()->timeBlocks()->get()->toArray())->toBe($blocks);
+    $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids' => $ids, 'changes' => [
+        'type' => 'custom', 'windows' => [['open_time' => '17:00', 'close_time' => '00:00']],
+        'custom_price' => 125, 'price_multiplier' => 1,
+    ]])->assertOk()->assertJsonPath('data.updated', 2);
+    foreach ($ids as $i => $id) {
+        $day = \App\Models\SpecialDay::with('timeBlocks')->findOrFail($id);
+        expect([$day->date->format('Y-m-d'), $day->venue_id, $day->listing_id])->toBe($scopes[$i]);
+        expect($day->description)->toBe('Renamed');
+        expect($day->timeBlocks)->toHaveCount(1);
+        expect((float)$day->timeBlocks[0]->price_per_hour)->toBe(125.0);
+    }
+    expect($days[2]->fresh()->description)->toBe('Untouched');
+    $this->postJson('/api/admin/special-days/dashboard-clear', ['ids' => $ids])->assertOk()->assertJsonPath('data.deleted', 2);
+    expect(\App\Models\SpecialDay::pluck('id')->all())->toBe([$days[2]->id]);
+});
+
+it('rejects invalid bulk schedules and missing rows without changing any selected record', function () {
+    $this->postJson($this->url, ['rows' => [$this->closure, $this->schedule]])->assertOk();
+    $ids = \App\Models\SpecialDay::pluck('id')->all();
+    $url = '/api/admin/special-days/dashboard-bulk';
+    $this->patchJson($url, ['ids'=>$ids, 'changes'=>['name'=>'Should not save', 'type'=>'custom', 'windows'=>[
+        ['open_time'=>'09:00','close_time'=>'12:00'], ['open_time'=>'11:00','close_time'=>'13:00'],
+    ]]])->assertStatus(422);
+    $this->patchJson($url, ['ids'=>[...$ids, 999999], 'changes'=>['name'=>'Should not save']])->assertStatus(409);
+    $this->patchJson($url, ['ids'=>$ids, 'changes'=>['type'=>'custom']])->assertStatus(422);
+    $this->patchJson($url, ['ids'=>$ids, 'changes'=>['location_id'=>99]])->assertStatus(422);
+    $this->patchJson($url, ['ids'=>$ids, 'changes'=>['custom_price'=>20]])->assertStatus(422);
+    expect(\App\Models\SpecialDay::orderBy('id')->pluck('description')->all())->toEqualCanonicalizing(['Repairs','Split hours']);
+});
+
+it('allows a provider to edit owned rows but atomically rejects foreign rows and deletion', function () {
+    $provider = User::factory()->create(['status'=>User::ACTIVE, 'loyalty_tier_id'=>LoyaltyTier::firstOrFail()->id]);
+    $role = Role::findOrCreate('provider_admin', 'web');
+    $role->givePermissionTo(Permission::findOrCreate('manage_listings','web'));
+    $provider->assignRole($role);
+    $owned = Venue::create(['name'=>'Owned venue','owner_user_id'=>$provider->id,'status'=>Venue::ACTIVE,'maps_url'=>'https://example.org']);
+    $this->postJson($this->url, ['rows'=>[$this->closure, array_merge($this->closure,['location_id'=>$owned->id,'name'=>'Owned'])]])->assertOk();
+    $ids = \App\Models\SpecialDay::orderBy('id')->pluck('id')->all();
+    $this->actingAs($provider);
+    $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids'=>$ids,'changes'=>['name'=>'Forbidden']])->assertForbidden();
+    $this->postJson('/api/admin/special-days/dashboard-clear',['ids'=>$ids])->assertForbidden();
+    expect(\App\Models\SpecialDay::orderBy('id')->pluck('description')->all())->toBe(['Repairs','Owned']);
+    $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids'=>[$ids[1]],'changes'=>['name'=>'Allowed']])->assertOk();
+    expect(\App\Models\SpecialDay::find($ids[1])->description)->toBe('Allowed');
+});

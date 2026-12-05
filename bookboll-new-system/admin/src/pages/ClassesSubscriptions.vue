@@ -82,7 +82,7 @@ async function saved(draft) {
     </template>
 
   </section>
-  <MembershipListingEditor v-if="editor" :program="form" :can-manage-fees="isSuperAdmin" :venues="venues" :cities="cities" :countries="countries" @saved="saved" @close="editor=false"/>
+  <MembershipListingEditor v-if="editor" :program="form" :can-manage-fees="isSuperAdmin" :venues="venues" :cities="cities" :countries="countries" @saved="saved" @close="editor=false" @venue-created="venue => { if (!venues.some(v => String(v.id) === String(venue.id))) venues.push(venue) }"/>
 </template>
 <style scoped>
 .ml-toolbar,.ml-actions{display:flex;align-items:center;gap:12px}

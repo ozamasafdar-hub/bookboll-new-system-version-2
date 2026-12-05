@@ -55,3 +55,26 @@ test('Escape dismisses an open combobox before closing its containing dialog',as
   assert.equal(e.key('Escape'),true);assert.equal(closes,1)
  } finally { dialogFocus.beforeUnmount(d.panel) }
 })
+
+test('owned portalled pickers handle Escape while the containing editor stays open', async t => {
+  const e=environment(t),d=e.make();let closed=0
+  const controlled={getAttribute:()=> 'picker-test'}
+  const original=d.panel.querySelectorAll
+  d.panel.querySelectorAll=selector => selector==='[aria-controls]' ? [controlled] : original(selector)
+  dialogFocus.mounted(d.panel,{value:()=>closed++});await Promise.resolve()
+  e.document.activeElement={closest:()=>({id:'picker-test'})}
+  assert.equal(e.key('Escape'),false);assert.equal(closed,0)
+  e.document.activeElement={closest:()=>({id:'unrelated'})}
+  assert.equal(e.key('Escape'),true);assert.equal(closed,1)
+  dialogFocus.beforeUnmount(d.panel)
+})
+
+test('an editor can suspend its trap while its nested venue editor owns focus', async t => {
+  const e=environment(t),d=e.make();let closed=0
+  dialogFocus.mounted(d.panel,{value:()=>closed++});await Promise.resolve()
+  dialogFocus.updated(d.panel,{value:false})
+  assert.equal(e.key('Escape'),false);assert.equal(e.key('Tab'),false);assert.equal(closed,0)
+  dialogFocus.updated(d.panel,{value:()=>closed++})
+  assert.equal(e.key('Escape'),true);assert.equal(closed,1)
+  dialogFocus.beforeUnmount(d.panel)
+})

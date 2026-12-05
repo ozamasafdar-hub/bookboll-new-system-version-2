@@ -277,6 +277,57 @@ class SpecialDayService
         return sendSuccess('Special day deleted');
     }
 
+    /** Update only the selected rows. Date and venue/listing scope cannot move. */
+    public function dashboardBulkUpdate(Request $request)
+    {
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'required|integer|min:1|distinct',
+            'changes' => 'required|array:name,type,windows,custom_price,price_multiplier',
+            'changes.name' => 'sometimes|nullable|string|max:500',
+            'changes.type' => 'sometimes|required|in:holiday,custom',
+            'changes.windows' => 'required_if:changes.type,custom|array|min:1|max:24',
+            'changes.windows.*.open_time' => 'required|date_format:H:i',
+            'changes.windows.*.close_time' => 'required|date_format:H:i',
+            'changes.custom_price' => 'sometimes|nullable|numeric|min:0',
+            'changes.price_multiplier' => 'sometimes|numeric|min:0.01',
+        ]);
+        $changes = $validated['changes'];
+        if (!array_key_exists('name', $changes) && !isset($changes['type'])) {
+            return sendError('Choose a label or schedule change to apply.', [], 422);
+        }
+        return DB::transaction(function () use ($validated, $changes) {
+            $ids = $validated['ids'];
+            // Same lock order as single-row updates; prevent a concurrent scope move.
+            $venueIds = SpecialDay::whereIn('id', $ids)->pluck('venue_id')->unique()->sort()->values();
+            Venue::whereIn('id', $venueIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            $days = SpecialDay::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            if ($days->count() !== count($ids)) {
+                return sendError('A selected change no longer exists. Refresh the schedule and select again.', [], 409);
+            }
+            $payloads = [];
+            foreach ($days as $day) {
+                if ($err = $this->assertVenueAccess((int) $day->venue_id)) return $err;
+                if (!isset($changes['type'])) continue;
+                $payload = $this->normalizeDashboardRow([
+                    ...$changes,
+                    'date' => $day->date->format('Y-m-d'),
+                    'location_id' => $day->venue_id,
+                    'listing_id' => $day->listing_id,
+                    'name' => array_key_exists('name', $changes) ? $changes['name'] : $day->description,
+                ]);
+                if ($err = $this->validateCustomWindow($payload)) return $err;
+                $payloads[$day->id] = $payload;
+            }
+            // Validate access and every row before writing anything.
+            foreach ($days as $day) {
+                if (isset($payloads[$day->id])) $this->applyDashboardPayload($day, $payloads[$day->id]);
+                else $day->update(['description' => $changes['name']]);
+            }
+            return sendSuccess('Schedule changes updated', ['updated' => $days->count()]);
+        });
+    }
+
     public function dashboardBulkClear(Request $request)
     {
         $validated = $request->validate([

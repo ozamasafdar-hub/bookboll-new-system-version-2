@@ -270,7 +270,6 @@ const flatLastPage  = ref(1)
 // Listings in scope ignoring filters — the export dialog offers both counts.
 const scopeTotal    = ref(0)
 const showFilters = ref(false)
-const expanded = ref(new Set())
 
 // Country/City filter options (multi-select). City options narrow to the chosen
 // countries (all cities when none chosen).
@@ -508,9 +507,7 @@ async function loadList() {
   // Default: every location card starts uncollapsed. Reassign the Set (not just .add)
   // so the change reliably triggers re-render. The size guard preserves the user's
   // manual collapses when loadList re-runs (e.g. after saving a listing).
-  if (expanded.value.size === 0 && venueCards.value.length) {
-    expanded.value = new Set(venueCards.value.map(l => l.id))
-  }
+
   } catch (error) {
     if (seq === listSeq) listError.value = error.message || 'Could not load the catalog. Please retry.'
   } finally {
@@ -562,11 +559,6 @@ const filteredLocations = computed(() => venueCards.value)
 // Grouped mode fetches listings for exactly the venues on screen, with the same
 // filters applied — so this only has to split them by venue.
 const listingsByLocation = (id) => listings.value.filter(l => l.location_id === id)
-
-function toggle(id) {
-  if (expanded.value.has(id)) expanded.value.delete(id); else expanded.value.add(id)
-  expanded.value = new Set(expanded.value)
-}
 
 /* location modal — now the shared <LocationModal> component (components/LocationModal.vue).
    This page only opens/closes it and refreshes the list when it saves. */
@@ -800,7 +792,7 @@ async function setupSavedPricing(feature) {
 }
 async function setupSuggestedPricing(feature) {
   closePricingReminder()
-  selectListingStep('pricing')
+  selectListingStep(feature === 'extension' ? 'extras' : 'pricing')
   if (feature === 'dynamic') dynamicPricing.value = true
   else toggleExtension(true)
   markDirty()
@@ -822,7 +814,7 @@ const listingEditorKeydown = useEditorDialog(computed(() => view.value === 'edit
 const createdVenue = ref(null)
 const listingStepIndex = computed(() => LISTING_STEPS.findIndex(step => step.id === listingStep.value))
 const currentListingStep = computed(() => LISTING_STEPS[listingStepIndex.value] || LISTING_STEPS[0])
-const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price. Add time-based prices, extras or shared resources if you need them.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
+const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price and time-based prices.', extras: 'Add optional extras, session extensions and shared resources.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
 const listingVenueName = computed(() => locations.value.find(loc => cid(loc.id) === cid(form.value.location_id))?.name || 'No venue selected')
 const listingDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 function listingIssue(step) {
@@ -2478,10 +2470,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             <span class="drag-handle" title="Drag to reorder"
               @touchstart.stop="locTR.onTouchstart($event, loc.id)" @touchmove="locTR.onTouchmove($event)"
               @touchend="locTR.onTouchend($event)" @touchcancel="locTR.onTouchend($event)"><GripVertical :size="16" /></span>
-            <button class="chev" @click="toggle(loc.id)">
-              <ChevronDown v-if="expanded.has(loc.id)" :size="16" />
-              <ChevronRight v-else :size="16" />
-            </button>
             <div class="loc-title">
               <span class="loc-title-ic"><MapPinIcon :size="16" /></span>
               <button class="loc-name-btn" @click="openEditLoc(loc)">{{ loc.name }}</button>
@@ -2536,7 +2524,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
           </template>
 
-          <div v-if="expanded.has(loc.id)" class="loc-body">
+          <div class="loc-body">
             <div
               v-for="l in listingsByLocation(loc.id)" :key="l.id"
               class="listing-row"
@@ -2686,12 +2674,12 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <div class="form-group"><label for="listing-name" class="form-label">Listing Name <span class="req">*</span><InfoTip text="The public name customers see for this bookable space — e.g. “Football Field A” or “Studio 2”. Keep it short and recognizable." /></label>
                 <input id="listing-name" v-model="form.name" :class="{ 'input-invalid': listingTriedSave && !form.name?.trim() }" placeholder="e.g. Guided city tour or Football pitch A" />
               </div>
-              <div class="form-group"><label for="listing-venue" class="form-label">Venue <span class="req">*</span><InfoTip text="Which of your venues this listing belongs to. It inherits that location's opening hours, address and currency." /></label>
-                <select id="listing-venue" v-model="form.location_id" @change="onLocationSelectChange" :class="{ 'input-invalid': listingTriedSave && !form.location_id }">
-                  <option value="">Select venue</option>
-                  <option v-for="lo in listingFormLocations" :key="lo.id" :value="lo.id">{{ lo.name }}</option>
-                  <option v-if="canManageListings" value="__create__">＋ Create a new venue…</option>
-                </select>
+              <div class="form-group"><label for="listing-venue" class="form-label">Venue / location <span class="req">*</span><InfoTip text="Which of your venues this listing belongs to. It inherits that location's opening hours, address and currency." /></label>
+                <PickerSelect input-id="listing-venue" aria-label="Venue / location" v-model="form.location_id"
+                  :options="listingFormLocations.map(lo => ({ value: lo.id, label: lo.name }))"
+                  searchable placeholder="Choose a venue" :create-label="canManageListings ? 'Create a new venue / location' : ''"
+                  @update:model-value="onLocationSelectChange"
+                  @create="locInitialStep='details'; locFromListingForm=true; locEditing=null; locModal=true" />
                 <div v-if="userRole === 'provider'" class="form-hint">
                   This listing uses the venue’s address, currency and opening hours.
                 </div>
@@ -3051,7 +3039,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @deposit-change="changes => { Object.assign(pay, changes); markDirty() }" />
 
         <!-- CONNECTED ADD-ONS -->
-        <section v-show="listingStep === 'pricing'" class="section-card" >
+        <section v-show="listingStep === 'extras'" class="section-card" >
           <div class="section-head">
             <span class="tick" :class="{ done: addonsComplete }"><Check :size="12" /></span>
             <div class="section-title">
@@ -3084,8 +3072,10 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <button type="button" class="conn-add-btn" @click="addAddonRow"><Plus :size="15" />{{ connectedAddons.length ? 'Add another add-on' : 'Add an add-on' }}</button>
             </div>
 
-            <!-- Separate sub-section: discount for extending into the next adjacent slot -->
-            <div class="conn-ext-wrap">
+          </div>
+        </section>
+        <section v-show="listingStep === 'extras'" class="section-card">
+          <div class="section-body">
               <div class="ext-block">
                 <div class="ext-block-row">
                   <div class="ext-block-info">
@@ -3122,14 +3112,11 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                   </div>
                 </div>
               </div>
-            </div>
-
-
           </div>
         </section>
 
         <!-- RESOURCE REQUIREMENTS -->
-        <section v-show="listingStep === 'pricing'" class="section-card" >
+        <section v-show="listingStep === 'extras'" class="section-card" >
           <div class="section-head">
             <span class="tick" :class="{ done: resourcesComplete }"><Check :size="12" /></span>
             <div class="section-title">
@@ -3227,7 +3214,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <div class="cf-review">
           <section class="cf-review-card"><div class="cf-review-head"><h3>Customer details</h3><button @click="selectListingStep('details')">Edit details</button></div><p class="cf-review-text">{{ form.description }}</p><dl style="margin-top:14px"><dt>Photos</dt><dd>{{ form.photos?.length || 0 }} added</dd><dt v-if="canSetBookingAccess">Who can book</dt><dd v-if="canSetBookingAccess">{{ [form.show_on_customer && 'Customers', form.show_on_admin && 'Staff'].filter(Boolean).join(' & ') || 'Nobody — inactive' }}</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Availability</h3><button @click="selectListingStep('availability')">Edit availability</button></div><dl><dt>Booking length</dt><dd>{{ durationLabel(form.slot_duration) }}</dd><dt>Buffer</dt><dd>{{ Number(form.buffer_time) ? durationLabel(form.buffer_time) : 'No gap between bookings' }}</dd><dt>Start times</dt><dd>{{ slotMode === 'flexible' ? form.fixed_start_times.length + ' quarter-hour starts' : slotMode === 'custom' ? 'Custom: ' + customSlotList.map(cs => fmtRange12(cs.start_time, cs.end_time) + ' (' + daysLabel(cs.days) + ')').join('; ') : (customStartTimes.length ? customStartTimes.map(fmt12).join(', ') : 'Generated from opening hours') }}</dd><template v-for="day in hours" :key="day.day_of_week"><dt>{{ listingDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl></section>
-          <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing &amp; extras</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ dynamicPricing ? 'Enabled — custom prices override the base price' : 'Off — same base price at all times' }}</dd><dt>Session extensions</dt><dd>{{ extensionEnabled ? 'Enabled' : 'Off' }}</dd><dt>Add-ons</dt><dd>{{ connectedAddons.filter(row => row.addon_id).length }} connected</dd><dt>Resources</dt><dd>{{ connectedResources.filter(row => row.resource_id).length }} connected</dd></dl></section>
+          <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ dynamicPricing ? 'Enabled — custom prices override the base price' : 'Off — same base price at all times' }}</dd></dl></section>
+          <section class="cf-review-card"><div class="cf-review-head"><h3>Add-ons &amp; resources</h3><button @click="selectListingStep('extras')">Edit extras</button></div><dl><dt>Session extensions</dt><dd>{{ extensionEnabled ? 'Enabled' : 'Off' }}</dd><dt>Add-ons</dt><dd>{{ connectedAddons.filter(row => row.addon_id).length }} connected</dd><dt>Resources</dt><dd>{{ connectedResources.filter(row => row.resource_id).length }} connected</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Where customers can book</h3><button @click="selectListingStep('payments')">Edit payments</button></div><dl><dt>Bookboll marketplace</dt><dd>{{ form.show_on_marketplace ? mktPaySummary.join(' · ') : 'Hidden' }}<br v-if="form.show_on_marketplace && userRole === 'provider'" /><small v-if="form.show_on_marketplace && userRole === 'provider'">New listings and content changes need Bookboll approval.</small></dd><dt>Your website</dt><dd>{{ form.show_on_provider_site ? sitePaySummary.join(' · ') : 'Hidden' }}</dd></dl></section>
         </div>
       </div>

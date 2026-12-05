@@ -64,6 +64,10 @@ export async function updateSpecialDay(id, body) {
   })
 }
 
+export async function updateSpecialDays(ids, changes) {
+  return apiFetch('/admin/special-days/dashboard-bulk', { method: 'PATCH', body: { ids: ids.map(Number), changes } })
+}
+
 /** Delete one special day (id may be composite). */
 export async function deleteSpecialDay(id) {
   return apiFetch(`/admin/special-days/dashboard/${encodeURIComponent(id)}`, {

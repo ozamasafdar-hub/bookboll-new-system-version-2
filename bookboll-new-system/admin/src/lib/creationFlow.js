@@ -1,7 +1,8 @@
 export const LISTING_STEPS = [
   { id: 'details', label: 'Listing details', hint: 'Name, category & photos', sections: ['basic', 'images'] },
   { id: 'availability', label: 'Availability', hint: 'Booking length & opening hours', sections: ['timeslot', 'schedule'] },
-  { id: 'pricing', label: 'Pricing & extras', hint: 'Price, add-ons & resources', sections: ['pricing', 'addons', 'resources'] },
+  { id: 'pricing', label: 'Pricing', hint: 'Base & time-based prices', sections: ['pricing'] },
+  { id: 'extras', label: 'Add-ons & resources', hint: 'Extras, extensions & resources', sections: ['addons', 'extensions', 'resources'] },
   { id: 'payments', label: 'Placements and payments', hint: 'Where to book & how to pay', sections: ['placement'] },
   { id: 'review', label: 'Review', hint: 'Check before you save', sections: [] },
 ]

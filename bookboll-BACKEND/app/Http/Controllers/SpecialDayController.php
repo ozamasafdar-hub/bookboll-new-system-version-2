@@ -58,6 +58,11 @@ class SpecialDayController extends Controller
         return $this->specialDayService->dashboardDestroy($id);
     }
 
+    public function dashboardBulkUpdate(Request $request)
+    {
+        return $this->specialDayService->dashboardBulkUpdate($request);
+    }
+
     public function dashboardBulkClear(Request $request)
     {
         return $this->specialDayService->dashboardBulkClear($request);

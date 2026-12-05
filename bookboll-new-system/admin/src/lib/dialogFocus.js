@@ -47,7 +47,11 @@ export const dialogFocus = {
 
 function onKey(event) {
   const record = stack.at(-1)
-  if (!record) return
+  if (!record || record.close === false) return
+  // A portalled picker belongs to this dialog only when one of its triggers
+  // controls the panel. Let the picker handle its keys without closing the form.
+  const panel = event.target?.closest?.('[data-picker-panel]')
+  if (panel && [...record.el.querySelectorAll('[aria-controls]')].some(node => node.getAttribute('aria-controls') === panel.id)) return
   if (event.key === 'Escape' && typeof record.close === 'function') {
     // Let an expanded combobox handle its own Escape before dismissing its dialog.
     if (record.el.contains(event.target) && event.target?.closest?.('[role="combobox"][aria-haspopup="listbox"][aria-expanded="true"]')) return

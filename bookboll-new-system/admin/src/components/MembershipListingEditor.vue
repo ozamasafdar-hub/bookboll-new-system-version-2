@@ -5,6 +5,7 @@ import { MEMBERSHIP_CATEGORIES } from '../lib/membershipCategories.js'
 import { SPORTS, subcategoriesFor } from '../lib/venueCategories.js'
 import { addPendingType, approvedTypesFor, loadApprovedTypes } from '../lib/customTypes.js'
 import PickerSelect from './PickerSelect.vue'
+import LocationModal from './LocationModal.vue'
 import IconSelect from './IconSelect.vue'
 import { BadgePercent, Banknote, BookOpen, CalendarCheck, CalendarDays, CalendarX, CreditCard, Dumbbell, Gift, GraduationCap, Heart, Layers, ListChecks, Mountain, Package, Palette, RefreshCw, Settings2, Shapes, Sprout, Star, Target, Tent, Ticket, Tickets, Trophy, Users, UserRound, Wallet } from 'lucide-vue-next'
 import MembershipPhotos from './MembershipPhotos.vue'
@@ -18,7 +19,16 @@ import { createProgram, updateProgram, firstError } from '../lib/subscriptions.j
 import { ageGroups, audiences, captureMembershipTerms, changeMembershipFormat, currencyDigits, currentMembershipFormat, editMembership, isDatedCourse, membershipFormats, membershipPayload, percentagePrice, planIntervals, prepaidFormats, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
 
 const props = defineProps({ program: Object, venues: Array, cities: Array, countries: Array, canManageFees: Boolean })
-const emit = defineEmits(['close','saved'])
+const emit = defineEmits(['close','saved','venue-created'])
+const createVenueOpen = ref(false), addedVenues = ref([])
+const availableVenues = computed(() => [...props.venues, ...addedVenues.value.filter(v => !props.venues.some(existing => String(existing.id) === String(v.id)))])
+function venueCreated(value) {
+  createVenueOpen.value = false
+  if (!value?.id) return
+  addedVenues.value.push(value)
+  form.value.location_id = String(value.id)
+  emit('venue-created', value)
+}
 const form = ref(editMembership(props.program))
 const terms = computed(() => form.value.listing_details)
 const format = ref(currentMembershipFormat(form.value))
@@ -34,7 +44,7 @@ const formatPending = ref('')
 const formatCache = new Map()
 const discountMethod = ref(terms.value.offer_percent != null ? 'percent' : 'amount')
 let percentDraft = terms.value.offer_percent ?? ''
-const venue = computed(() => props.venues.find(v => String(v.id) === form.value.location_id))
+const venue = computed(() => availableVenues.value.find(v => String(v.id) === form.value.location_id))
 const feeRows = computed(() => membershipFeeRows(form.value, venue.value))
 const feeSummary = computed(() => feeRows.value.map(row => `${row.label} ${row.effective == null ? '—' : row.effective + '%'}`).join(' · '))
 const invalidFee = computed(() => props.canManageFees && feeRows.value.some(({ field }) => {
@@ -93,7 +103,7 @@ const canChooseOnline = useListingPaymentPermission(() => form.value.location_id
 const callToSubscribe = ref(!!props.program.call_to_subscribe)
 const subscriptionPhone = ref(props.program.contact_phone || '')
 watch(() => form.value.location_id, () => { subscriptionPhone.value = venue.value?.phone || '' })
-const venueOptions = computed(() => props.venues.map(v=>({value:String(v.id), label:v.name})))
+const venueOptions = computed(() => availableVenues.value.map(v=>({value:String(v.id), label:v.name})))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
 const formatIcons = {ongoing:RefreshCw,time_pass:CalendarDays,drop_in:Ticket,pack:Tickets,course:GraduationCap,camp:Tent,fixed_package:Package}
 const formatOptions = [
@@ -370,7 +380,7 @@ async function save(draft) {
 <template>
   <Teleport to="body">
     <div class="me-overlay" @click.self="close">
-      <section v-dialog="close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
+      <section v-dialog="createVenueOpen ? false : close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
         <header class="me-title"><div><h2 id="membership-editor-title">{{ form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
         <div class="me-shell">
           <nav ref="progress" aria-label="Membership setup steps" class="me-steps">
@@ -402,7 +412,7 @@ async function save(draft) {
                 </div>
               </section>
               <label>Membership name<input v-model.trim="form.name" required maxlength="150" placeholder="e.g. Junior tennis academy"/></label>
-              <div class="me-field"><span>Venue</span><PickerSelect aria-label="Venue" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue"/></div>
+              <div class="me-field"><span>Venue / location</span><PickerSelect aria-label="Venue / location" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue" create-label="Create a new venue / location" @create="createVenueOpen=true"/></div>
               <div class="me-field"><span>Sport or activity</span><PickerSelect aria-label="Sport or activity" v-model="form.sport_category" :options="sportOptions" searchable create-from-query placeholder="Search activities" create-label="Add a new activity" @create="newActivity=$event"/>
                 <div v-if="newActivity!==null" class="me-inline-add"><label>New activity name<input v-model.trim="newActivity" maxlength="100" @keydown.enter.prevent="addActivity"/></label><button type="button" class="btn btn-primary btn-sm" :disabled="!newActivity" @click="addActivity">Use activity</button><button type="button" class="btn btn-secondary btn-sm" @click="newActivity=null">Cancel</button></div>
               </div>
@@ -567,6 +577,7 @@ async function save(draft) {
       </section>
     </div>
   </Teleport>
+<Teleport to="body"><LocationModal :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
 </template>
 <style scoped>
 .me-field{display:grid;gap:7px;align-content:start;min-width:0}.me-field>span{font-size:13px;font-weight:600}.me-inline-add{display:flex;flex-wrap:wrap;align-items:end;gap:6px}.me-inline-add label{flex:1 1 160px}

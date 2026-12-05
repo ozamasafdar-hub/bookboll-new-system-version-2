@@ -21,6 +21,8 @@ import {
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
 import MultiSelect from '../components/MultiSelect.vue'
+import PickerSelect from '../components/PickerSelect.vue'
+import ScheduleBulkEditor from '../components/ScheduleBulkEditor.vue'
 import ScheduleDatePicker from '../components/ScheduleDatePicker.vue'
 import { calendarMonth, groupCalendarDates, localCalendarDate as fmtDate } from '../lib/calendarDate.js'
 
@@ -221,6 +223,37 @@ const agendaDates = computed(() => Object.keys(eventsByDate.value).filter(date =
 }).sort((a,b) => period.value === 'past' ? b.localeCompare(a) : a.localeCompare(b)))
 const agendaCount = computed(() => agendaDates.value.reduce((total,date) => total + eventsOn(date).length, 0))
 watch([period, monthKey, venueFilter, listingFilter, kindFilter], () => { dateLimit.value = 10 })
+const selectedRowIds = ref([])
+const bulkRows = ref(null)
+const visibleRows = computed(() => agendaDates.value.slice(0,dateLimit.value).flatMap(date => eventsOn(date)))
+const selectedRows = computed(() => visibleRows.value.filter(row => selectedRowIds.value.includes(row.id)))
+const allVisibleSelected = computed(() => visibleRows.value.length > 0 && visibleRows.value.every(row => selectedRowIds.value.includes(row.id)))
+watch(visibleRows, rows => {
+  const ids = new Set(rows.map(row => row.id))
+  selectedRowIds.value = selectedRowIds.value.filter(id => ids.has(id))
+})
+function toggleVisible(checked) { selectedRowIds.value = checked ? visibleRows.value.slice(0,500).map(row => row.id) : [] }
+function editSelected() {
+  bulkRows.value = selectedRows.value.map(row => ({...row, target:listingName(row.listing_id) || locationName(row.location_id), place:row.listing_id ? locationName(row.location_id) : 'Entire venue'}))
+}
+async function bulkSaved(count) {
+  bulkRows.value = null; selectedRowIds.value = []
+  pushToast('Updated ' + count + ' schedule changes.', 'success')
+  await load()
+}
+async function deleteSelected() {
+  if (clearing.value || !selectedRows.value.length) return
+  const ids = selectedRows.value.map(row => row.id)
+  if (!(await askConfirm({title:'Delete ' + ids.length + ' selected changes?',message:'Only these selected schedule changes will be removed. Remaining venue and listing rules will apply. Existing bookings are kept.',confirmText:'Delete ' + ids.length + ' changes'}))) return
+  clearing.value = true
+  try {
+    const res = await clearSpecialDays(ids)
+    if (!res.success) throw new Error(firstError(res, 'Could not delete the selected changes.'))
+    selectedRowIds.value = []
+    pushToast('Deleted ' + ids.length + ' schedule changes.', 'success')
+    await load()
+  } catch(e) { pushToast(e.message, 'error') } finally { clearing.value = false }
+}
 function changeVenue() { listingFilter.value = '' }
 function focusDay(date) {
   const dt = parseDateLocal(date)
@@ -448,9 +481,9 @@ function priceBadge(d) {
     <template v-else>
       <div class="schedule-filters">
         <ListFilter :size="18" aria-hidden="true"/>
-        <label>Venue<select v-model="venueFilter" @change="changeVenue"><option value="">All venues</option><option v-for="v in locations" :key="v.id" :value="v.id">{{v.name}}</option></select></label>
-        <label>Listing<select v-model="listingFilter" @change="listingFilter && (venueFilter = listings.find(l => l.id === listingFilter)?.location_id || '')"><option value="">All listings</option><option v-for="l in visibleListings" :key="l.id" :value="l.id">{{l.name}}</option></select></label>
-        <label>Change type<select v-model="kindFilter"><option value="">All changes</option><option value="off">Closures</option><option value="custom">Custom hours</option></select></label>
+        <div class="schedule-filter"><span>Venue</span><PickerSelect v-model="venueFilter" aria-label="Filter by venue" searchable :options="[{value:'',label:'All venues'}, ...venueOptions]" @update:model-value="changeVenue"/></div>
+        <div class="schedule-filter"><span>Listing</span><PickerSelect v-model="listingFilter" aria-label="Filter by listing" searchable :options="[{value:'',label:'All listings'}, ...visibleListings.map(l=>({value:l.id,label:l.name,sub:locationName(l.location_id)}))]" @update:model-value="listingFilter && (venueFilter = listings.find(l => l.id === listingFilter)?.location_id || '')"/></div>
+        <div class="schedule-filter"><span>Change type</span><PickerSelect v-model="kindFilter" aria-label="Filter by change type" searchable :options="[{value:'',label:'All changes'},{value:'off',label:'Closures'},{value:'custom',label:'Custom hours'}]"/></div>
         <button v-if="venueFilter || listingFilter || kindFilter" class="sd-link" @click="venueFilter = listingFilter = kindFilter = ''">Reset filters</button>
       </div>
       <div class="schedule-layout">
@@ -475,10 +508,15 @@ function priceBadge(d) {
             <div class="agenda-controls"><button v-if="period==='day' && agendaDates.length" class="sd-link" @click="openConfigure('holiday',focusDate)"><Plus :size="14"/> Add change</button>
               <select v-model="period" aria-label="Dates to show"><option v-if="period === 'day'" value="day">Selected date</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></div>
           </header>
+          <div v-if="visibleRows.length" class="agenda-selection" :class="{active:selectedRows.length}">
+            <label><input type="checkbox" :checked="allVisibleSelected" :indeterminate="selectedRows.length>0 && !allVisibleSelected" :disabled="clearing" @change="toggleVisible($event.target.checked)" aria-label="Select visible schedule changes"/><span>{{selectedRows.length ? selectedRows.length + ' selected' : 'Select visible changes'}}</span></label>
+            <template v-if="selectedRows.length"><button class="btn btn-secondary btn-sm" :disabled="clearing" @click="editSelected"><Edit2 :size="14"/> Edit selected</button><button class="btn btn-secondary btn-sm" :disabled="clearing" @click="deleteSelected"><Trash2 :size="14"/> Delete selected</button><button class="sd-link" :disabled="clearing" @click="selectedRowIds=[]">Clear selection</button></template>
+          </div>
           <section v-for="date in agendaDates.slice(0,dateLimit)" :key="date" class="agenda-day" :aria-label="displayDate(date)">
             <header v-if="period!=='day'"><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
               <button class="sd-link" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
-            <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row">
+            <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row" :class="{selected:selectedRowIds.includes(d.id)}">
+              <input class="row-select" type="checkbox" v-model="selectedRowIds" :value="d.id" :disabled="clearing || (selectedRowIds.length>=500 && !selectedRowIds.includes(d.id))" :aria-label="'Select ' + (d.name || 'change') + ' at ' + (listingName(d.listing_id)||locationName(d.location_id)) + ' on ' + d.date"/>
               <div class="kind-icon" :class="{closed:d.is_closed}"><component :is="d.is_closed ? CalendarX : CalendarClock" :size="18"/></div>
               <div class="entry-main"><strong>{{listingName(d.listing_id) || locationName(d.location_id)}}</strong>
                 <span class="entry-place"><component :is="d.listing_id ? MapPin : Layers" :size="13"/>{{d.listing_id ? locationName(d.location_id) : 'Entire venue'}}</span>
@@ -497,6 +535,8 @@ function priceBadge(d) {
         </section>
       </div>
     </template>
+
+    <ScheduleBulkEditor v-if="bulkRows" :rows="bulkRows" @close="bulkRows=null" @saved="bulkSaved"/>
 
     <!-- ═══════════════ CONFIGURE MODAL ═══════════════════════════════════ -->
     <div v-if="showModal" class="modal-backdrop" @click.self="requestClose">
@@ -707,9 +747,9 @@ function priceBadge(d) {
 }
 .schedule-filters { display:flex; align-items:center; flex-wrap:wrap; gap:14px; padding:14px 18px; margin:18px 0; }
 .schedule-filters > svg { color:var(--text-muted); flex:none; }
-.schedule-filters label { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; }
-.schedule-filters label { flex:1 1 160px; max-width:330px; }
-.schedule-filters select { width:100%; min-width:0; }
+.schedule-filter { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; }
+.schedule-filter { flex:1 1 160px; max-width:330px; }
+
 .schedule-layout { display:grid; grid-template-columns:minmax(240px,290px) minmax(0,1fr); align-items:start; gap:20px; }
 .schedule-calendar { padding:16px; }
 .schedule-calendar header, .agenda-head, .agenda-day > header, .schedule-calendar footer { display:flex; justify-content:space-between; align-items:center; gap:8px; }
@@ -744,7 +784,7 @@ function priceBadge(d) {
 .agenda-head select { width:auto; max-width:100%; }
 .agenda-day > header { padding:7px 18px; background:var(--bg); border-block:1px solid var(--border); }
 .day-heading { display:inline-flex; align-items:center; gap:8px; background:none; border:0; color:var(--text); padding:4px 0; font-weight:650; font-size:13px; cursor:pointer; }
-.schedule-row { display:grid; grid-template-columns:34px minmax(130px,1fr) minmax(125px,.65fr) auto; gap:12px; padding:14px 18px; align-items:start; }
+.schedule-row { display:grid; grid-template-columns:20px 34px minmax(130px,1fr) minmax(125px,.65fr) auto; gap:12px; padding:14px 18px; align-items:start; }
 .schedule-row + .schedule-row { border-top:1px solid var(--border); }
 .kind-icon { display:grid; place-items:center; height:32px; width:32px; border-radius:9px; background:var(--primary-soft,#eff1fe); color:var(--primary-ink,#3b4cab); }
 .kind-icon.closed, .kind-tag.closed { background:var(--danger-bg,#fff1f2); color:var(--danger-ink,#af2945); }
@@ -764,7 +804,7 @@ function priceBadge(d) {
 .sd-qs-range { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 @media (max-width:1060px) {
   .schedule-layout { grid-template-columns:minmax(215px,245px) minmax(0,1fr); gap:12px; }
-  .schedule-row { grid-template-columns:minmax(110px,1fr) minmax(100px,.7fr) auto; gap:8px; }
+  .schedule-row { grid-template-columns:20px minmax(110px,1fr) minmax(100px,.7fr) auto; gap:8px; }
   .kind-icon { display:none; }
 }
 @media (max-width:820px) {
@@ -775,13 +815,19 @@ function priceBadge(d) {
   .schedule-calendar { max-width:none; }
   .schedule-filters { padding:12px; gap:8px; }
   .schedule-filters > svg { display:none; }
-  .schedule-filters label { flex:1 1 130px; }
+  .schedule-filter { flex:1 1 130px; }
   .agenda-head, .agenda-day > header, .schedule-row { padding:12px; }
   .agenda-head { align-items:start; flex-wrap:wrap; }
-  .schedule-row { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
-  .entry-hours { grid-row:2; grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; }
-  .row-actions { grid-column:2; grid-row:1; }
+  .schedule-row { grid-template-columns:20px minmax(0,1fr) auto; gap:8px; }
+  .entry-hours { grid-row:2; grid-column:2/-1; display:flex; align-items:center; flex-wrap:wrap; }
+  .row-actions { grid-column:3; grid-row:1; }
 }
+.agenda-selection { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 18px; border-top:1px solid var(--border); font-size:12px; }
+.agenda-selection.active,.schedule-row.selected { background:var(--primary-soft,#eff3ff); }
+.agenda-selection label { display:flex; align-items:center; gap:10px; margin-inline-end:auto; font-weight:600; }
+.agenda-selection input,.row-select { width:16px; height:16px; accent-color:var(--primary); cursor:pointer; }
+.row-select { margin:8px 0 0; }
+.schedule-filter>span { color:var(--text); }
 /* Modal */
 .special-modal { max-width: 640px; width: 100%; }
 .sd-modal-body { display: flex; flex-direction: column; gap: 0; }

@@ -12,7 +12,11 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { ChevronDown, Check, Plus, Pencil, Trash2, Search } from 'lucide-vue-next'
 
+import { adminBrandVars } from '../lib/adminBrand.js'
+
 const props = defineProps({
+  disabled: Boolean,
+  inputId: String,
   modelValue: { default: '' },
   options:    { type: Array, default: () => [] },   // [{ value, label, sub, right, disabled }]
   placeholder:{ type: String, default: 'Select…' },
@@ -28,6 +32,8 @@ const emit = defineEmits(['update:modelValue', 'create', 'edit', 'delete'])
 
 const open = ref(false)
 const root = ref(null)
+const panel = ref(null), dropdownStyle = ref({})
+const uid = 'picker-' + Math.random().toString(36).slice(2)
 const trigger = ref(null)
 const searchInput = ref(null)
 const query = ref('')
@@ -39,30 +45,83 @@ const filtered = computed(() => props.options.filter(o => `${o.label} ${o.sub ||
 const sameValue = (a, b) => a != null && b != null && String(a) === String(b)
 const selected = computed(() => props.options.find(o => sameValue(o.value, props.modelValue)) || null)
 
-async function toggle() {
-  open.value = !open.value
-  query.value = ''
-  if (open.value && (props.searchable || props.options.length > 5)) { await nextTick(); searchInput.value?.focus() }
+function positionDropdown() {
+  if (!open.value || !trigger.value) return
+  const r = trigger.value.getBoundingClientRect()
+  const viewport = window.visualViewport
+  const topEdge = (viewport?.offsetTop || 0) + 12
+  const leftEdge = (viewport?.offsetLeft || 0) + 12
+  const height = Math.max(1, (viewport?.height || window.innerHeight) - 24)
+  const availableWidth = Math.max(1, (viewport?.width || window.innerWidth) - 24)
+  const width = Math.min(Math.max(r.width, 260), availableWidth)
+  const bottomEdge = topEdge + height
+  const below = bottomEdge - Math.max(topEdge, r.bottom + 4)
+  const above = Math.min(bottomEdge, r.top - 4) - topEdge
+  const opensAbove = below < 280 && above > below
+  // A mobile keyboard can leave too little space on either side of the field.
+  const useViewport = Math.max(above, below) < 240
+  const maxHeight = Math.min(360, useViewport ? height : opensAbove ? above : below)
+  const placement = opensAbove && !useViewport
+    ? { bottom: (window.innerHeight - Math.min(bottomEdge, r.top - 4)) + 'px' }
+    : { top: (useViewport ? topEdge : Math.max(topEdge, r.bottom + 4)) + 'px' }
+  dropdownStyle.value = {
+    width: width + 'px', left: Math.max(leftEdge, Math.min(r.left, leftEdge + availableWidth - width)) + 'px',
+    maxHeight: maxHeight + 'px', ...placement,
+  }
 }
-function close() { open.value = false; trigger.value?.focus() }
+async function toggle(event) {
+  if (props.disabled) return
+  if (open.value) { close(); return }
+  open.value = true
+  query.value = ''
+  await nextTick(); positionDropdown()
+  await nextTick()
+  const touch = event?.detail > 0 && window.matchMedia('(pointer: coarse)').matches
+  ;(touch ? panel.value : searchInput.value || panel.value)?.focus({ preventScroll: true })
+}
+function close(focus = true) { open.value = false; if (focus) trigger.value?.focus({ preventScroll: true }) }
 function pick(o) { if (o.disabled) return; emit('update:modelValue', o.value); close() }
 function onCreate() { close(); if (props.createFromQuery) emit('create', query.value.trim()); else emit('create') }
 function onEdit(o) { close(); emit('edit', o.value) }
 function onDelete(o) { close(); emit('delete', o.value) }
-function onDoc(e) { if (open.value && root.value && !root.value.contains(e.target)) open.value = false }
-function onKey(e) { if (e.key === 'Escape' && open.value) { e.preventDefault(); e.stopPropagation(); close() } }
-onMounted(() => document.addEventListener('click', onDoc, true))
-onUnmounted(() => document.removeEventListener('click', onDoc, true))
+function onDoc(e) { if (open.value && !root.value?.contains(e.target) && !panel.value?.contains(e.target)) close(false) }
+function onKey(e) {
+  if (e.key === 'Escape' && open.value) { e.preventDefault(); e.stopPropagation(); close() }
+  if (['ArrowDown', 'ArrowUp'].includes(e.key) && open.value) {
+    e.preventDefault()
+    const items = [...panel.value.querySelectorAll('button:not([disabled])')]
+    const index = items.indexOf(document.activeElement)
+    const next = index < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items[next]?.focus()
+  }
+  if (e.key === 'Tab' && open.value) {
+    const items = [...panel.value.querySelectorAll('input,button:not([disabled])')]
+    if ((e.shiftKey && document.activeElement === items[0]) || (!e.shiftKey && document.activeElement === items.at(-1))) {
+      e.preventDefault(); close()
+    }
+  }
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', onDoc); document.addEventListener('focusin', onDoc)
+  window.addEventListener('scroll', positionDropdown, true); window.addEventListener('resize', positionDropdown)
+  window.visualViewport?.addEventListener('resize', positionDropdown); window.visualViewport?.addEventListener('scroll', positionDropdown)
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', onDoc); document.removeEventListener('focusin', onDoc)
+  window.removeEventListener('scroll', positionDropdown, true); window.removeEventListener('resize', positionDropdown)
+  window.visualViewport?.removeEventListener('resize', positionDropdown); window.visualViewport?.removeEventListener('scroll', positionDropdown)
+})
 </script>
 
 <template>
   <div class="psel" ref="root" @keydown="onKey">
-    <button ref="trigger" type="button" class="psel-trigger" :aria-expanded="open" :aria-label="ariaLabel || undefined" :class="{ open, empty: !selected }" @click.stop="toggle">
+    <button ref="trigger" :id="inputId" type="button" :disabled="disabled" :aria-controls="uid" aria-haspopup="true" class="psel-trigger" :aria-expanded="open" :aria-label="ariaLabel || undefined" :class="{ open, empty: !selected }" @click.stop="toggle" @keydown.down.stop.prevent="!open && toggle()">
       <span class="psel-value">{{ selected ? selected.label : placeholder }}</span>
       <ChevronDown :size="16" class="psel-caret" :class="{ rot: open }" />
     </button>
 
-    <div v-if="open" class="psel-menu">
+    <Teleport to="body">
+    <div v-if="open" :id="uid" ref="panel" class="psel-menu" role="group" tabindex="-1" :aria-label="ariaLabel || placeholder" :style="[adminBrandVars, dropdownStyle]" data-picker-panel @keydown="onKey">
       <label v-if="searchable || options.length > 5" class="psel-search"><Search :size="16" /><input ref="searchInput" v-model="query" type="search" aria-label="Search available options" placeholder="Search options…" /></label>
       <div class="psel-scroll">
         <div
@@ -91,6 +150,7 @@ onUnmounted(() => document.removeEventListener('click', onDoc, true))
         <span class="psel-create-ico"><Plus :size="15" /></span>{{ createLabel }}
       </button>
     </div>
+    </Teleport>
   </div>
 </template>
 
@@ -109,12 +169,15 @@ onUnmounted(() => document.removeEventListener('click', onDoc, true))
 .psel-caret.rot { transform: rotate(180deg); }
 
 .psel-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+  position: fixed; z-index: 10050; display:flex; flex-direction:column; color:var(--text);
   background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow-lg); overflow: hidden; animation: pselIn .12s ease;
 }
 @keyframes pselIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-.psel-scroll { max-height: 248px; overflow-y: auto; padding: 5px; }
+.psel-scroll { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:5px; }
+.psel-search,.psel-create { flex-shrink:0; }
+.psel-trigger:disabled { opacity:.5; cursor:not-allowed; }
+.psel-trigger:focus-visible,.psel-opt:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .psel-opt-row { display: flex; align-items: stretch; gap: 2px; border-radius: 8px; }
 .psel-opt-row.sel { background: var(--primary-soft, #f0fdfa); }
 .psel-opt-row.disabled { opacity: .4; }
@@ -157,12 +220,10 @@ onUnmounted(() => document.removeEventListener('click', onDoc, true))
 .psel-search input { min-width: 0; width: 100%; border: 0; background: transparent; color: var(--text); }
 @media (max-width: 760px) {
   .psel-trigger { min-height: 44px; height: auto; padding-block: 10px; }
-  .psel-menu { position: static; margin-top: 8px; box-shadow: none; }
   .psel-opt { flex-wrap: wrap; gap: 4px; min-height: 44px; }
   .psel-opt-main { flex-basis: 100%; }
   .psel-opt-label, .psel-opt-sub { white-space: normal; overflow-wrap: anywhere; }
   .psel-opt-edit, .psel-opt-del { width: 40px; min-height: 44px; align-self: center; }
-  .psel-scroll { max-height: 280px; }
   .psel-create { min-height: 44px; }
 }
 </style>
