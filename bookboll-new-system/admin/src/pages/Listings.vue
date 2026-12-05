@@ -1896,17 +1896,18 @@ async function save() {
 async function saveAndClose() {
   if (listingSaving.value || imageUploading.value) return
   listingSaving.value = true
+  let result
   try {
-    const result = await save()
+    result = await save()
     if (!result) return
     view.value = 'list'
     await nextTick()
     if (result.features.length) pricingReminder.value = result
-    await loadList()
   } catch (error) {
     listingSaveError.value = error?.message || 'Could not save the listing. Please try again.'
     toast.error(listingSaveError.value)
   } finally { listingSaving.value = false }
+  if (result) await loadList()
 }
 
 // ── Copy a listing into a venue ───────────────────────────────────────────────

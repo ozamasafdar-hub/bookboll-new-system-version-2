@@ -239,6 +239,7 @@ test('listing saves once and closes before showing recommendations, even while t
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(state.view.value,'list')
   assert.deepEqual(state.pricingReminder.value,result)
+  assert.equal(state.listingSaving.value,false, 'the saved listing can reopen while the catalog refreshes')
   finishRefresh()
   await pending
   assert.equal(state.listingSaving.value,false)
