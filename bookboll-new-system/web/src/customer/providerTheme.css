@@ -93,3 +93,8 @@ html.cust-provider-site[data-site-theme=studio] :is(.cust-logo-name,.sr-title,.v
 html.cust-provider-site[data-site-theme=studio] :is(.venue-card,.program-card,.vu,.bz-post,.catalog-search) { border-radius:3px; }
 html.cust-provider-site[data-site-theme=spotlight] :is(.sr-title,.vu-h2,.bz-h2) { font-weight:800; letter-spacing:-.6px; }
 html.cust-provider-site[data-site-theme=compact] .cust-main { max-width:1060px; }
+
+html.cust-provider-site .ag-g { color:var(--text); }
+html.cust-provider-site :is(.ag-ic,.ag-forgot,.ag-crow a,.booking-policy-notice a,.booking-policy-notice button,.crc-timer,.cff-chip.on,.blog-content a,.gd-mgate-link,.loc-thumb,.loc-tag.price,.loc-block-h svg,.loc-maps,.loc-svc-price,.loc-svc:hover .loc-svc-go,.td-mgate-link,.unsub-spin) { color:var(--brand-ink); }
+html.cust-provider-site .hs-btn { color:#000; }
+html.cust-provider-site .listing-availability .ld-slot.on .ld-slot-choice { color:var(--brand-on); }

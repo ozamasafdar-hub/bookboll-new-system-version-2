@@ -8,7 +8,7 @@ test('palettes and arbitrary colour combinations retain AA text and button contr
     const result = siteColorTokens(background, primary), t = result.tokens
     assert.deepEqual(result, admin.siteColorTokens(background, primary))
     assert.ok(contrast(t['--brand'], t['--brand-on']) >= 4.5, 'button contrast')
-    for (const surface of ['--canvas','--surface']) for (const text of ['--text','--text-muted','--brand-ink']) {
+    for (const surface of ['--canvas','--surface','--brand-tint']) for (const text of ['--text','--text-muted','--brand-ink']) {
       assert.ok(contrast(t[surface], t[text]) >= 4.5, background + ' ' + primary + ' ' + text + ' on ' + surface)
     }
   }

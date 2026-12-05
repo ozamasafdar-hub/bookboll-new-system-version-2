@@ -60,7 +60,9 @@ export function siteColorTokens(background, primary) {
   const lifted = mix(canvas, '#ffffff', dark ? .055 : .55)
   const surface = dark && contrast(lifted, '#ffffff') < 4.5 ? mix(canvas, '#000000', .15) : lifted
   // Mid-tone backgrounds need consistent surfaces to retain readable foregrounds.
-  const surfaces = [canvas, surface]
+  let tint = mix(surface, brand, .08)
+  if (contrast(tint, contrastText(canvas)) < 4.5) tint = surface
+  const surfaces = [canvas, surface, tint]
   const text = readable(contrastText(canvas), surfaces)
   const muted = readable(mix(text, canvas, .35), surfaces)
   const ink = readable(brand, surfaces)
@@ -71,7 +73,7 @@ export function siteColorTokens(background, primary) {
     '--brand': brand, '--primary': brand, '--brand-accent': brand,
     '--brand-on': contrastText(brand), '--primary-on': contrastText(brand),
     '--brand-ink': ink, '--primary-ink': ink,
-    '--brand-tint': mix(surface, brand, .08), '--primary-soft': mix(surface, brand, .08),
+    '--brand-tint': tint, '--primary-soft': tint,
   }
   return { dark, tokens }
 }
