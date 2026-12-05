@@ -108,7 +108,7 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
    <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Stripe confirms when each payment clears. Your share moves into the monthly payout after its automatic transfer to the pooled bank account succeeds. Transfers are scheduled on Wednesdays; bank delays can change when they finish. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Separate dispute fees are not charged to providers.</p><p>Wallet balances are in AUD. Open a transaction to see the amount and currency originally paid. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
    <section class="wallet-overview" aria-label="Monthly payouts and wallet balance">
     <article class="wallet-balance">
-      <div class="metric-heading">{{payoutMonth}} payout
+      <div class="metric-heading">Available for {{payoutMonth}} payout
         <InfoTip label="About this month’s payout" :text="payoutBank.auto_payout===false ? 'Cleared provider earnings after refunds and fees. Automatic provider payouts are paused.' : payoutHelp.current" :width="290"/>
       </div>
       <strong>{{money(balances.month_end_minor)}}</strong>
@@ -122,17 +122,14 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
       <small v-if="balances.availability_unconfirmed_minor">{{money(balances.availability_unconfirmed_minor)}} awaiting Stripe confirmation</small>
       <button v-if="wallet" class="wallet-text-button" @click="showUnderProcess">View transactions <ArrowUpRight :size="13"/></button>
     </article>
-    <article class="wallet-metric">
-      <div class="metric-heading">Payouts in progress <InfoTip label="About payouts in progress" :text="payoutHelp.pending"/></div>
-      <strong>{{money(balances.awaiting_payout_minor)}}</strong>
-      <small>{{money(balances.payout_review_minor)}} awaiting approval<br/>{{money(balances.payout_processing_minor)}} processing</small>
-      <button class="wallet-text-button" @click="showPayouts('pending')">View requests <ArrowUpRight :size="13"/></button>
-    </article>
-    <article class="wallet-metric">
-      <div class="metric-heading">Sent to bank <InfoTip label="About amounts sent to bank" :text="payoutHelp.sent"/></div>
-      <strong>{{money(balances.payout_sent_minor)}}</strong>
-      <small>All payout periods</small>
-      <button class="wallet-text-button" @click="showPayouts('sent')">View payout history <ArrowUpRight :size="13"/></button>
+    <article class="wallet-metric wallet-bank-payouts">
+      <div class="metric-heading">Bank payouts <InfoTip label="About bank payouts" :text="payoutHelp.bank" :width="300"/></div>
+      <dl class="wallet-payout-totals">
+        <div><dt><span class="payout-dot approval"></span>Awaiting approval</dt><dd>{{money(balances.payout_review_minor)}}</dd></div>
+        <div><dt><span class="payout-dot processing"></span>Processing</dt><dd>{{money(balances.payout_processing_minor)}}</dd></div>
+        <div class="wallet-payout-sent"><dt><span class="payout-dot sent"></span><span>Sent to bank<small>All payout periods</small></span></dt><dd>{{money(balances.payout_sent_minor)}}</dd></div>
+      </dl>
+      <button class="wallet-text-button" @click="showPayouts()">View payout history <ArrowUpRight :size="13"/></button>
     </article>
     <div class="wallet-forecast"><div><strong>{{payoutBank.auto_payout===false?'Monthly payout requests are paused':'Payout requests start automatically at month-end'}}</strong></div><button class="wallet-text-button" @click="showPayouts()">All payout history <ArrowUpRight :size="14"/></button></div>
    </section>
@@ -157,10 +154,11 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
 @media(max-width:900px){.wallet-header{align-items:flex-start!important;gap:14px;flex-wrap:wrap}.wallet-balance,.wallet-metric{padding:20px}.wallet-balance>strong{font-size:28px}.wallet-metric>strong{font-size:24px}.wallet-live{display:none}.wallet-overview{grid-template-columns:1.2fr 1fr 1fr}.wallet-context label:first-child{width:auto;flex:1}.wallet-context label:nth-child(2){min-width:180px}.wallet-auto{white-space:normal;text-align:right;max-width:140px}}
 @media(max-width:600px){.wallet-header h1{font-size:24px}.wallet-header-actions{width:100%}.wallet-header-actions .btn{font-size:12px}.wallet-context{flex-wrap:wrap;gap:12px}.wallet-context label:first-child{min-width:100%}.wallet-context label:nth-child(2){width:100%}.wallet-overview{grid-template-columns:1fr 1fr}.wallet-balance{grid-column:1/-1;gap:8px;border-bottom:1px solid var(--border);padding:20px}.wallet-metric{padding:18px 16px;gap:10px;border-left:0}.wallet-metric+button{border-left:1px solid var(--border)}.wallet-metric>strong{font-size:23px}.wallet-metric>span{font-size:11px}.wallet-metric>span>svg:last-child{display:none}.wallet-forecast{padding:16px;align-items:start;flex-direction:column;gap:8px}.wallet-auto{max-width:none;text-align:left}.wallet-rules-trigger{margin-left:0}.wallet-bank-line{gap:8px}.wallet-owner-note{width:100%;padding-left:26px}.queue-heading,.payout-heading{align-items:start;flex-direction:column}.queue-heading label,.payout-heading label{max-width:none;width:100%}.wallet-table table{min-width:650px}.wallet-dialog dl{grid-template-columns:1fr;gap:6px}.wallet-dialog dd{margin-bottom:12px}}
 
-.wallet-overview{grid-template-columns:1.25fr 1fr 1fr 1fr}.wallet-metric small{line-height:1.7}.wallet-history-link{color:var(--primary)!important;font-size:12px!important;font-weight:600}.wallet-forecast{grid-column:1/-1}.wallet-tabs{scroll-margin-top:100px}.pending-debts a{color:var(--primary);text-decoration:none;font-weight:600}.wallet-forecast strong{font-size:13px}.wallet-forecast small{line-height:1.6}@media(max-width:1100px){.wallet-overview{grid-template-columns:1fr 1fr}.wallet-balance{grid-column:auto}.wallet-metric{border-bottom:1px solid var(--border)}}@media(max-width:600px){.wallet-overview{grid-template-columns:1fr}.wallet-balance{grid-column:auto}.wallet-metric{border-left:0!important;text-align:left}.wallet-metric>strong{font-size:25px}.wallet-forecast{align-items:flex-start}}
+.wallet-overview{grid-template-columns:1.1fr 1fr 1.15fr}.wallet-metric small{line-height:1.7}.wallet-history-link{color:var(--primary)!important;font-size:12px!important;font-weight:600}.wallet-forecast{grid-column:1/-1}.wallet-tabs{scroll-margin-top:100px}.pending-debts a{color:var(--primary);text-decoration:none;font-weight:600}.wallet-forecast strong{font-size:13px}.wallet-forecast small{line-height:1.6}@media(max-width:1100px){.wallet-overview{grid-template-columns:1fr 1fr}.wallet-balance{grid-column:auto}.wallet-metric{border-bottom:1px solid var(--border)}.wallet-bank-payouts{grid-column:1/-1;border-top:1px solid var(--border);border-left:0}}@media(max-width:600px){.wallet-overview{grid-template-columns:1fr}.wallet-balance{grid-column:auto}.wallet-metric{border-left:0!important;text-align:left}.wallet-metric>strong{font-size:25px}.wallet-forecast{align-items:flex-start}}
 .bank-destination{display:flex;align-items:center;gap:12px 16px;margin-bottom:16px;color:var(--text-secondary);flex-wrap:wrap;font-size:13px}
 .bank-destination.missing{background:var(--warning-bg);border:1px solid var(--warning-ink);border-inline-start-width:4px;border-radius:8px;padding:16px 20px;color:var(--warning-ink)}
 .bank-destination p{margin:3px 0 0;color:var(--text-secondary);line-height:1.5}.bank-destination strong{color:var(--text);font-weight:650}
 .payout-requests-button .wallet-count{background:#fff;color:#1847c7;font-weight:650}
 @media(max-width:600px){.bank-destination.missing{display:grid;grid-template-columns:auto 1fr;align-items:start;padding:14px}.bank-destination.missing button{grid-column:2;justify-self:start;margin:0}.wallet-balance>strong{font-size:28px}}
+.wallet-payout-totals{align-self:stretch;margin:0;display:grid;gap:12px}.wallet-payout-totals>div{display:flex;justify-content:space-between;align-items:center;gap:16px}.wallet-payout-totals dt{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}.wallet-payout-totals dd{margin:0;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.wallet-payout-totals small{display:block;font-size:10px;font-weight:400}.wallet-payout-totals .wallet-payout-sent{padding-top:12px;border-top:1px solid var(--border)}.wallet-payout-sent dd{color:var(--positive-ink)}.payout-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:var(--primary)}.payout-dot.approval{background:var(--warning-ink)}.payout-dot.sent{background:var(--positive-ink)}
 </style>

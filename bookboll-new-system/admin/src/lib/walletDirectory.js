@@ -15,6 +15,7 @@ export const payoutHelp = {
   next: 'Your share is still clearing or awaiting the automatic Stripe transfer. Wednesday amounts are expected from Stripe’s availability dates; only a confirmed successful transfer adds them to the monthly payout.',
   pending: 'Money already set aside for a payout. The request is waiting for approval or the bank transfer is underway.',
   sent: 'Money sent to your bank, after any returned transfers. Your bank determines when it reaches your account.',
+  bank: 'Awaiting approval and processing are current payout requests. Sent to bank covers all payout periods, after returned transfers. Your bank determines when sent funds reach your account.',
 }
 
 // An empty business selection means all businesses for payout administrators only.
