@@ -29,12 +29,22 @@ import { useHead } from '@unhead/vue'
 const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
+const isSiteEditor = computed(() => route.path === '/brand')
+const railCollapsed = ref(false)
+let navigationOpener
+watch(isSiteEditor, editing => { railCollapsed.value = editing }, { immediate: true })
+function toggleDashboardNavigation(event) {
+  navigationOpener = event?.currentTarget
+  if (window.matchMedia('(max-width: 900px)').matches) sidebarOpen.value = !sidebarOpen.value
+  else railCollapsed.value = !railCollapsed.value
+}
+provide('dashboardNavigation', { toggle: toggleDashboardNavigation, collapsed: railCollapsed })
 const menuButton = ref(null)
 const closeMenuButton = ref(null)
 watch(sidebarOpen, async open => {
   await nextTick()
   if (open) closeMenuButton.value?.focus()
-  else menuButton.value?.focus()
+  else (navigationOpener?.isConnected ? navigationOpener : menuButton.value)?.focus()
 })
 function drawerKeydown(event) {
   if (event.key === 'Escape') { sidebarOpen.value = false; return }
@@ -218,9 +228,9 @@ const initials = computed(() => {
   <AccountPicker v-else-if="needsAccountChoice" />
 
   <!-- Admin dashboard shell -->
-  <div v-else class="app" :style="adminBrandVars">
+  <div v-else class="app" :class="{ 'app--site-editor': isSiteEditor, 'app--nav-collapsed': railCollapsed }" :style="adminBrandVars">
     <!-- Labeled desktop navigation; groups open by click and keyboard. -->
-    <aside class="rail" aria-label="Dashboard navigation">
+    <aside id="dashboard-rail" class="rail" :inert="railCollapsed" aria-label="Dashboard navigation">
       <router-link to="/admin" class="rail-home">
         <span class="rail-brand" :style="adminLogoSquareStyle"><img v-if="adminBrand.logo" :src="adminBrand.logo" alt="" /><BrandMark v-else /></span>
         <span class="rail-wordmark">Bookboll<small>for Business</small></span>
@@ -244,6 +254,10 @@ const initials = computed(() => {
       </nav>
       <div class="rail-business"><span class="rail-business-avatar">{{ initials }}</span><div><strong>{{ currentBusinessName || currentUser?.full_name || 'Your workspace' }}</strong><small>{{ roleLabel[role] || role }}</small></div></div>
     </aside>
+
+    <button class="rail-toggle" :aria-label="railCollapsed ? 'Expand dashboard navigation' : 'Collapse dashboard navigation'" :aria-expanded="!railCollapsed" aria-controls="dashboard-rail" @click="toggleDashboardNavigation">
+      <ChevronRight :size="18" :class="{ reversed: !railCollapsed }" />
+    </button>
 
     <!-- Mobile drawer: full grouped list -->
     <aside :class="['drawer', { open: sidebarOpen }]" :inert="!sidebarOpen" role="dialog" :aria-modal="sidebarOpen || undefined" aria-label="Dashboard navigation" @keydown="drawerKeydown">
@@ -279,7 +293,7 @@ const initials = computed(() => {
     </aside>
 
     <div class="main" :inert="sidebarOpen">
-      <header class="topbar">
+      <header v-if="!isSiteEditor" class="topbar">
         <button ref="menuButton" class="menu-btn" aria-label="Open navigation" :aria-expanded="sidebarOpen" @click="sidebarOpen=true"><Menu :size="20" /></button>
         <div class="breadcrumb">
           <template v-for="(c, i) in crumbs" :key="i">
@@ -327,12 +341,12 @@ const initials = computed(() => {
         </div>
       </header>
       <main class="content">
-        <PublishNag />
+        <PublishNag v-if="!isSiteEditor" />
         <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
-        <AppDownloadCard ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
+        <AppDownloadCard v-if="!isSiteEditor" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
       </main>
       <!-- Floating setup guide (providers): one step at a time, bottom-right -->
-      <SetupCoach v-show="!sidebarOpen && !appCardVisible" />
+      <SetupCoach v-show="!isSiteEditor && !sidebarOpen && !appCardVisible" />
     </div>
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>
@@ -467,4 +481,20 @@ const initials = computed(() => {
 <style>
 @import './dashboardTheme.css';
 @import './workspaceReview.css';
+</style>
+
+<style>
+#app .app { --dashboard-rail-width: 232px; }
+#app .app .rail { width: var(--dashboard-rail-width); }
+#app .app.app--nav-collapsed .rail { width: 0; padding: 0; border: 0; overflow: hidden; visibility: hidden; }
+#app .app .rail-toggle { position: fixed; top: 50%; inset-inline-start: var(--dashboard-rail-width); z-index: 41; display: grid; place-items: center; width: 25px; height: 56px; border: 1px solid var(--border); border-inline-start: 0; border-radius: 0 10px 10px 0; background: var(--surface); color: var(--text-secondary); box-shadow: 3px 1px 10px #10203012; cursor: pointer; }
+#app .app.app--nav-collapsed .rail-toggle { inset-inline-start: 0; }
+#app .app .rail-toggle .reversed { transform: rotate(180deg); }
+#app .app.app--site-editor { height: calc(100dvh - var(--business-support-height, 0px)); min-height: 0; }
+#app .app.app--site-editor .main, #app .app.app--site-editor .content { min-height: 0; }
+#app .app.app--site-editor .content { display: flex; flex-direction: column; overflow: hidden; }
+#app .app.app--site-editor .page.website-page { padding: 0; margin: 0; max-width: none; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+@media (min-width: 901px) and (max-width: 1200px) { #app .app { --dashboard-rail-width: 216px; } }
+@media (max-width: 900px) { #app .app .rail-toggle { display: none; } }
+@media (max-width: 760px) { #app .app.app--site-editor { height: auto; min-height: calc(100dvh - var(--business-support-height, 0px)); } #app .app.app--site-editor .content { overflow: visible; } }
 </style>

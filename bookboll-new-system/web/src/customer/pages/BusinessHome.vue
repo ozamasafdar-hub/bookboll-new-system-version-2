@@ -7,7 +7,6 @@ import { activeBrand, brandShows, brandPageEnabled, brandSectionEnabled } from '
 import { visibleBanners } from '../../lib/heroBanners.js'
 import { catalogCategories, sampleListingPhotos } from '../../lib/browseCatalog.js'
 import { loadPublishedPosts, fmtPostDate } from '../../lib/blog.js'
-import { useSeo } from '../../lib/seo.js'
 import HeroSlideshow from '../components/HeroSlideshow.vue'
 import ServiceRow from '../components/ServiceRow.vue'
 import VenueCategoryCard from '../components/VenueCategoryCard.vue'
@@ -15,7 +14,6 @@ import VisitUs from '../components/VisitUs.vue'
 import ProgramCard from '../components/ProgramCard.vue'
 import { CalendarCheck, Dumbbell, ArrowRight, Phone, Mail, MessageCircle, Newspaper } from 'lucide-vue-next'
 
-useSeo(() => ({ title: activeBrand.value?.name, noindex: true, path: '/' }))
 const brand = computed(() => activeBrand.value || {})
 const facilities = ref([])
 const programs = ref([])

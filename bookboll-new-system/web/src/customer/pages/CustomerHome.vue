@@ -6,6 +6,7 @@ import { selectedCity, selectedCountry, isCustomer, customer, loadCustomerLoyalt
 import { loadFacilities, loadPrograms } from '../../customer/data.js'
 import { loadGames, gamesEnabled } from '../../customer/apiGames.js'
 import { brandShows, isWhiteLabel, activeBrand, platformBrand, isBrandPreview } from '../../lib/brand.js'
+import { websiteMetadata } from '../../lib/websiteMetadata.js'
 import { useSeo, organizationLd, websiteLd, itemListLd, faqLd } from '../../lib/seo.js'
 import { loadDirectory, slugifyCity, slugifySport } from '../../lib/cityPages.js'
 import { membershipCategoryLabel } from '../../lib/membershipCategories.js'
@@ -141,15 +142,10 @@ const faqs = computed(() => {
 
 useSeo(() => {
   const b = isWhiteLabel.value ? activeBrand.value : platformBrand.value
-  const brand = b?.name || 'Bookboll'
-  const city = selectedCity.value?.name
-  // A provider/marketplace custom SEO title/description (My Website) wins when set.
-  const metaTitle = b?.metaTitle
-  const metaDescription = b?.metaDescription
+  const metadata = websiteMetadata(b)
   return {
-    exactTitle: metaTitle || undefined,
-    title: metaTitle ? undefined : (city ? `Book sports venues, classes & events in ${city}` : null),
-    description: metaDescription || `${brand} — reserve sports courts and pitches by the hour, join games and tournaments, and discover academies and memberships${city ? ' in ' + city : ''}.`,
+    exactTitle: metadata.title,
+    description: metadata.description,
     path: '/',
     jsonLd: [
       organizationLd(), websiteLd(),

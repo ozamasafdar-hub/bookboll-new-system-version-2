@@ -6,11 +6,12 @@
  * Platform mode persists via Laravel /api/admin/settings; provider mode via
  * /api/admin/site-settings, scoped to the caller's own business.
  */
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, reactive, computed, inject, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { SITE_THEMES, SITE_PALETTES, siteDesign, normalizeColor, sectionOrder, contrastText } from '../lib/siteDesign.js'
 import { loadSiteSettings, saveSiteSettings, loadPublicSitePages } from '../lib/siteSettings.js'
 import { WEBSITE_SECTIONS, readWebsiteSections, withWebsiteSections, websiteSectionMismatches } from '../lib/websiteSections.js'
+import { websiteMetadata } from '../lib/websiteMetadata.js'
 import { appBaseUrl } from '../lib/appBase.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useToast } from '../lib/toast.js'
@@ -23,7 +24,7 @@ import MultiSelect from '../components/MultiSelect.vue'
 import BrandMark from '../components/BrandMark.vue'
 import { adminBrand, DEFAULT_ADMIN_PRIMARY, saveAdminBrand } from '../lib/adminBrand.js'
 import {
-  Globe2, Upload, Image as ImageIcon, Copy, ExternalLink, Check, X,
+  Menu, Globe2, Upload, Image as ImageIcon, Copy, ExternalLink, Check, X,
   Loader, Store, Dumbbell, GraduationCap, Newspaper, ArrowRight,
   Search, Monitor, Smartphone, RefreshCw, Link2, Languages, LayoutDashboard, Settings, Images, MapPin, Mail, Palette, Eye, EyeOff, Pencil, GripVertical, ChevronUp, ChevronDown,
 } from 'lucide-vue-next'
@@ -115,7 +116,26 @@ async function toggleWhitelabel() {
 const username = ref('')
 const previewDevice = ref('desktop')   // 'desktop' | 'mobile'
 const iframeKey = ref(0)               // bump to reload the preview iframe
+const dashboardNavigation = inject('dashboardNavigation', null)
+const panelScroll = ref(null)
 const websiteTab = ref('appearance')
+function scrollToSection(key) {
+  const panel = panelScroll.value
+  const section = panel?.querySelector('[data-editor-section="' + key + '"]')
+  if (!section) return
+  websiteTab.value = key
+  panel.scrollTo({ top: section.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 16,
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+}
+function trackEditorSection() {
+  const panel = panelScroll.value
+  if (!panel) return
+  const sections = [...panel.querySelectorAll('[data-editor-section]')]
+  const top = panel.getBoundingClientRect().top + 64
+  const atEnd = panel.scrollHeight > panel.clientHeight + 5 && panel.scrollTop >= panel.scrollHeight - panel.clientHeight - 2
+  const current = atEnd ? sections.at(-1) : sections.filter(section => section.getBoundingClientRect().top <= top).at(-1) || sections[0]
+  if (current) websiteTab.value = current.dataset.editorSection
+}
 const websiteTabs = computed(() => [
   { key: 'appearance', label: 'Appearance', icon: Palette },
   { key: 'images', label: 'Images', icon: Images },
@@ -125,7 +145,7 @@ const websiteTabs = computed(() => [
 const route = useRoute()
 watch([() => route.query.tab, websiteTabs], ([tab, tabs]) => {
   const mapped = { branding: 'appearance', sections: 'content' }[tab] || tab
-  if (tabs.some(item => item.key === mapped)) websiteTab.value = mapped
+  if (tabs.some(item => item.key === mapped)) { websiteTab.value = mapped; nextTick(() => scrollToSection(mapped)) }
 }, { immediate: true })
 
 const sectionTools = {
@@ -464,28 +484,22 @@ async function save() {
 // otherwise the provider's own subdomain.
 const liveUrl = computed(() => `https://${f.brand_domain_status === 'active' && f.brand_custom_domain ? f.brand_custom_domain : liveHost.value}`)
 
-async function copyLink() {
-  try { await navigator.clipboard.writeText(liveUrl.value); toast.success('Link copied.') }
-  catch { toast.error('Could not copy — select and copy manually.') }
-}
-// The live preview resolves the provider by OWNER ID, so it always shows the right
-// site even before a web address is chosen/saved (and never depends on wildcard DNS).
 const previewById = computed(() => brandPreviewById(ownerId.value))
-// Once the site is published AND wildcard subdomains resolve (i.e. not localhost /
-// a dev tunnel), opening it should take the provider to their REAL address — handing
-// them a `?bid=` test link there is confusing and not shareable. Everywhere else the
-// preview URL is the only thing that loads, so keep it.
 const canOpenLive = computed(() => !isPlatformMode.value && !!f.brand_enabled && wildcardDnsAvailable())
 const openSiteLabel = computed(() => canOpenLive.value ? 'Open site' : 'Open preview')
-function openPreview() {
-  window.open(brandSiteUrl({
-    slug: f.brand_subdomain || username.value,
-    ownerId: ownerId.value,
-    published: canOpenLive.value,
-    customDomain: f.brand_domain_status === 'active' ? f.brand_custom_domain : '',
-  }), '_blank')
+const websiteUrl = computed(() => isPlatformMode.value ? siteOrigin.value + '/' : brandSiteUrl({
+  slug: f.brand_subdomain || username.value,
+  ownerId: ownerId.value,
+  published: canOpenLive.value,
+  customDomain: f.brand_domain_status === 'active' ? f.brand_custom_domain : '',
+}))
+const websiteAddress = computed(() => websiteUrl.value.replace(/^https?:\/\//, '').replace(/\/$/, ''))
+async function copyLink() {
+  try { await navigator.clipboard.writeText(websiteUrl.value); toast.success('Link copied.') }
+  catch { toast.error('Could not copy — select and copy manually.') }
 }
-function openMarketplace() { window.open(siteOrigin.value + '/', '_blank') }
+function openPreview() { window.open(websiteUrl.value, '_blank', 'noopener,noreferrer') }
+function openMarketplace() { openPreview() }
 
 // Custom domain setup moved to its own page (My Website → Custom domain, /website-domain).
 // f.brand_custom_domain/status stay loaded here for the address CTA + SEO snippet.
@@ -495,8 +509,9 @@ const iframeSrc = computed(() => (isPlatformMode.value ? (siteOrigin.value + '/?
 function reloadPreview() { iframeKey.value++ }
 
 // ── SEO snippet preview ─────────────────────────────────────────────────────────
-const seoTitle = computed(() => f.brand_meta_title?.trim() || f.brand_name?.trim() || (isPlatformMode.value ? 'Bookboll' : 'Your business'))
-const seoDesc = computed(() => f.brand_meta_description?.trim() || f.brand_tagline?.trim() || 'Book courts, join games and find classes near you.')
+const seoMetadata = computed(() => websiteMetadata({ name: f.brand_name, tagline: f.brand_tagline, metaTitle: f.brand_meta_title, metaDescription: f.brand_meta_description }))
+const seoTitle = computed(() => seoMetadata.value.title)
+const seoDesc = computed(() => seoMetadata.value.description)
 const seoUrl = computed(() => isPlatformMode.value
   ? siteOrigin.value.replace(/^https?:\/\//, '')
   : (f.brand_domain_status === 'active' && f.brand_custom_domain ? f.brand_custom_domain : liveHost.value))
@@ -514,7 +529,7 @@ const snapshot = computed(() => JSON.stringify({ f: { ...f, brand_enabled: undef
 const dirty = computed(() => !!savedSnapshot.value && snapshot.value !== savedSnapshot.value)
 onBeforeRouteLeave(() => !dirty.value || window.confirm('Leave Site Editor? Your unsaved changes will be lost.'))
 function markSaved() { savedSnapshot.value = snapshot.value }
-watch(loading, async value => { if (!value && !loadError.value) { markSaved(); await nextTick(); observePreview(); sendDraft() } })
+watch(loading, async value => { if (!value && !loadError.value) { markSaved(); await nextTick(); observePreview(); sendDraft(); scrollToSection(websiteTab.value) } })
 function pickPalette(palette) { design.value.background = palette.background; f.brand_primary = palette.primary }
 function paletteStyle(palette) { return { background: palette.background, color: contrastText(palette.background), '--swatch': palette.primary } }
 const thumbnailStyle = computed(() => ({ background: normalizeColor(design.value.background), color: contrastText(design.value.background), '--theme-primary': normalizeColor(f.brand_primary), '--theme-on': contrastText(f.brand_primary) }))
@@ -550,7 +565,7 @@ function sendDraft() {
   if (loading.value || !validColours.value || !previewFrame.value?.contentWindow) return
   previewFrame.value.contentWindow.postMessage(JSON.parse(JSON.stringify({
     type: 'bookboll-site-draft', ownerId: isPlatformMode.value ? '' : ownerId.value,
-    draft: { name: f.brand_name, tagline: f.brand_tagline, logo: f.brand_logo_url, primary: f.brand_primary, design: design.value, pages: draftPages.value },
+    draft: { name: f.brand_name, tagline: f.brand_tagline, metaTitle: f.brand_meta_title, metaDescription: f.brand_meta_description, logo: f.brand_logo_url, primary: f.brand_primary, design: design.value, pages: draftPages.value },
   })), new URL(iframeSrc.value).origin)
 }
 watch(snapshot, () => { clearTimeout(draftTimer); draftTimer = setTimeout(sendDraft, 100) })
@@ -567,7 +582,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 <template>
   <div class="page website-page">
     <header class="se-header">
-      <div class="se-heading"><span class="se-icon"><Globe2 :size="23" /></span><div><h1>Site Editor</h1><p>{{ isPlatformMode ? 'Bookboll marketplace' : (f.brand_name || 'Your business website') }}</p></div></div>
+      <div class="se-heading"><button v-if="dashboardNavigation" class="wl-icon-btn se-nav-toggle" aria-label="Open dashboard navigation" @click="dashboardNavigation.toggle"><Menu :size="21" /></button><span class="se-icon"><Globe2 :size="23" /></span><div><h1>Site Editor</h1><p>{{ isPlatformMode ? 'Bookboll marketplace' : (f.brand_name || 'Your business website') }}</p></div></div>
       <div class="se-header-actions"><span class="se-save-status" role="status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved' }}</span>
         <button class="wl-btn wl-btn-soft" @click="isPlatformMode ? openMarketplace() : openPreview()"><ExternalLink :size="15" /> Open</button>
         <button v-if="!isPlatformMode && !f.brand_enabled" class="wl-btn wl-btn-soft" :disabled="saving || !canSave || uploading || heroBgUploading || !dirty" @click="save">Save changes</button>
@@ -581,17 +596,17 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
     <div v-else class="se-workspace">
       <aside class="se-panel" aria-label="Website controls" :inert="saving || publishing" :aria-busy="saving || publishing">
         <nav class="se-tabs" aria-label="Site Editor sections">
-          <button v-for="tab in websiteTabs" :key="tab.key" :class="{active: websiteTab === tab.key}" :aria-pressed="websiteTab === tab.key" @click="websiteTab = tab.key"><component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span></button>
+          <button v-for="tab in websiteTabs" :key="tab.key" :class="{active: websiteTab === tab.key}" :aria-current="websiteTab === tab.key ? 'location' : undefined" @click="scrollToSection(tab.key)"><component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span></button>
         </nav>
-        <div class="se-panel-scroll">
-          <section v-show="websiteTab === 'appearance'" class="wl-card se-site-card">
+        <div ref="panelScroll" class="se-panel-scroll" @scroll.passive="trackEditorSection">
+          <section data-editor-section="appearance" class="wl-card se-site-card">
             <div class="se-row"><h2>{{ isPlatformMode ? 'Marketplace website' : 'Business website' }}</h2><span class="se-status" :class="{live: isPlatformMode || f.brand_enabled}"><i />{{ isPlatformMode || f.brand_enabled ? 'Live' : 'Unpublished' }}</span></div>
             <p>Your colours, photos and content. Preview every change before saving.</p>
-            <div class="se-address"><Globe2 :size="15" /><span>{{ isPlatformMode ? seoUrl : liveHost }}</span><button v-if="!isPlatformMode" class="wl-icon-btn" aria-label="Copy website address" @click="copyLink"><Copy :size="14" /></button></div>
+            <div class="se-address"><Globe2 :size="15" /><span>{{ websiteAddress }}</span><button class="wl-icon-btn" aria-label="Copy website address" title="Copy link" @click="copyLink"><Copy :size="16" /></button><a class="wl-icon-btn" :href="websiteUrl" target="_blank" rel="noopener noreferrer" aria-label="Open website in a new tab" title="Open site"><ExternalLink :size="16" /></a></div>
             <router-link v-if="!isPlatformMode" to="/website-domain" class="wl-btn wl-btn-soft se-wide"><Link2 :size="15" /> Connect your domain <ArrowRight :size="14" /></router-link>
           </section>
 
-          <section v-show="websiteTab === 'appearance'" class="wl-card se-appearance">
+          <section class="wl-card se-appearance">
             <header class="se-card-heading"><span class="se-icon"><Palette :size="21" /></span><div><h2>Appearance</h2><p>Theme and colours</p></div></header>
             <div v-if="!isPlatformMode" class="se-card-part">
               <h3>Choose your style</h3><p>Change the look. Keep your content.</p>
@@ -616,7 +631,11 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
             </div>
           </section>
 
-          <section v-show="websiteTab === 'images'" class="wl-card">
+          <section class="wl-card">
+            <h2>Website identity</h2><label class="wl-field"><span class="wl-label">Website name</span><input class="wl-input" v-model="f.brand_name" maxlength="160" /></label><label class="wl-field"><span class="wl-label">Tagline</span><textarea class="wl-input" rows="2" v-model="f.brand_tagline" maxlength="500" /></label>
+          </section>
+
+          <section data-editor-section="images" class="wl-card">
             <header class="se-card-heading"><span class="se-icon rose"><Images :size="21" /></span><div><h2>Logo &amp; banner</h2><p>Your brand, front and centre</p></div></header>
             <div class="se-card-part">
               <div class="se-image-fields"><div><h3>Logo</h3><button class="se-image-upload logo" :disabled="uploading" @click="logoInput?.click()"><img v-if="f.brand_logo_url" :src="f.brand_logo_url" alt="Website logo" /><Upload v-else :size="25" /><span>{{ uploading ? 'Uploading…' : f.brand_logo_url ? 'Replace logo' : 'Add logo' }}</span></button><button v-if="f.brand_logo_url" class="se-text-btn" @click="f.brand_logo_url = ''">Remove</button></div>
@@ -626,11 +645,8 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
               <router-link to="/banners" class="wl-btn wl-btn-soft se-wide"><Images :size="15" /> Manage additional banners <ArrowRight :size="14" /></router-link>
             </div>
           </section>
-          <section v-show="websiteTab === 'images' || (isPlatformMode && websiteTab === 'appearance')" class="wl-card">
-            <h2>Website identity</h2><label class="wl-field"><span class="wl-label">Website name</span><input class="wl-input" v-model="f.brand_name" maxlength="160" /></label><label class="wl-field"><span class="wl-label">Tagline</span><textarea class="wl-input" rows="2" v-model="f.brand_tagline" maxlength="500" /></label>
-          </section>
 
-          <section v-if="!isPlatformMode" v-show="websiteTab === 'content'" class="wl-card">
+          <section v-if="!isPlatformMode" data-editor-section="content" class="wl-card">
             <header class="se-card-heading"><span class="se-icon violet"><LayoutDashboard :size="21" /></span><div><h2>Sections &amp; content</h2><p>Arrange what customers see</p></div></header>
             <div class="se-card-part"><div class="se-row"><h3>Your sections</h3><span class="se-count">{{ sectionCount }} / {{ WEBSITE_SECTIONS.length }}</span></div><p>Drag to reorder, or use the arrow buttons.</p>
               <div class="se-sections">
@@ -638,7 +654,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
                   <div class="se-section-main"><span class="se-grip" draggable="true" @dragstart="draggedSection = section.key" @dragend="draggedSection = ''" :aria-label="'Drag ' + section.name"><GripVertical :size="17" /></span><span class="se-section-icon"><component :is="sectionTools[section.key].icon" :size="21" /></span><div><h3>{{ section.name }}</h3><small>{{ sectionContentHint(section.key) || section.description }}</small></div></div>
                   <div class="se-section-actions"><button class="wl-icon-btn" :disabled="index === 0" :aria-label="'Move ' + section.name + ' up'" @click="moveSection(section.key,-1)"><ChevronUp :size="17" /></button><button class="wl-icon-btn" :disabled="index === orderedSections.length - 1" :aria-label="'Move ' + section.name + ' down'" @click="moveSection(section.key,1)"><ChevronDown :size="17" /></button><span />
                     <button class="wl-btn wl-btn-soft" :aria-pressed="sections[section.key]" :aria-label="'Toggle ' + section.name + ' visibility'" @click="sections[section.key] = !sections[section.key]"><Eye v-if="sections[section.key]" :size="16" /><EyeOff v-else :size="16" />{{ sections[section.key] ? 'Visible' : 'Hidden' }}</button>
-                    <button v-if="section.key === 'hero'" class="wl-btn wl-btn-soft" @click="websiteTab = 'images'"><Pencil :size="15" /> Edit</button>
+                    <button v-if="section.key === 'hero'" class="wl-btn wl-btn-soft" @click="scrollToSection('images')"><Pencil :size="15" /> Edit</button>
                     <button v-else-if="sectionTools[section.key].page" class="wl-btn wl-btn-soft" @click="pageModal = sectionTools[section.key].page"><Pencil :size="15" /> Edit</button>
                     <router-link v-else class="wl-btn wl-btn-soft" :to="sectionTools[section.key].to"><Pencil :size="15" /> Edit</router-link>
                   </div>
@@ -647,9 +663,9 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
             </div>
           </section>
 
-          <section v-if="!isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card"><h2>Publishing &amp; branding</h2><p>{{ f.brand_enabled ? 'Your website is available to customers.' : 'Your website is only available in preview.' }}</p><button class="wl-btn wl-btn-soft se-wide" :disabled="publishing || saving" @click="setPublished(!f.brand_enabled)">{{ f.brand_enabled ? 'Unpublish site' : 'Publish site' }}</button><div class="se-row se-branding-row"><div><h3>Bookboll branding</h3><p>Show the powered-by badge.</p></div><button class="se-switch" role="switch" :aria-checked="!f.brand_whitelabel" aria-label="Show Bookboll branding" :disabled="wlbSaving" @click="toggleWhitelabel"><i /></button></div></section>
+          <section v-if="!isPlatformMode" data-editor-section="settings" class="wl-card"><h2>Publishing &amp; branding</h2><p>{{ f.brand_enabled ? 'Your website is available to customers.' : 'Your website is only available in preview.' }}</p><button class="wl-btn wl-btn-soft se-wide" :disabled="publishing || saving" @click="setPublished(!f.brand_enabled)">{{ f.brand_enabled ? 'Unpublish site' : 'Publish site' }}</button><div class="se-row se-branding-row"><div><h3>Bookboll branding</h3><p>Show the powered-by badge.</p></div><button class="se-switch" role="switch" :aria-checked="!f.brand_whitelabel" aria-label="Show Bookboll branding" :disabled="wlbSaving" @click="toggleWhitelabel"><i /></button></div></section>
         <!-- Languages (provider storefront only) — one dropdown + compact code pills -->
-        <div v-if="!isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card">
+        <div v-if="!isPlatformMode" class="wl-card">
           <div class="wl-card-title"><Languages :size="14" style="vertical-align:-2px" /> Site languages</div>
           <div class="wl-card-sub">Pick the languages your site offers — leave empty to offer all {{ SUPPORTED_LOCALES.length }}. Everything is translated automatically.</div>
           <div class="wl-lang-row" data-no-translate>
@@ -663,9 +679,9 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
         </div>
 
         <!-- SEO -->
-        <div v-show="websiteTab === 'settings'" class="wl-card">
+        <div :data-editor-section="isPlatformMode ? 'settings' : undefined" class="wl-card">
           <div class="wl-card-title"><Search :size="14" style="vertical-align:-2px" /> Search engine listing (SEO)</div>
-          <div class="wl-card-sub">How your {{ isPlatformMode ? 'marketplace' : 'site' }} appears in Google. Leave blank to use your name &amp; tagline.</div>
+          <div class="wl-card-sub">{{ isPlatformMode ? 'Your homepage title and search preview.' : 'Your homepage title and shared link preview.' }} Leave blank to use your name &amp; tagline.</div>
           <label class="wl-field">
             <span class="wl-label">Meta title <em>{{ (f.brand_meta_title || '').length }}/60</em></span>
             <input class="wl-input" v-model="f.brand_meta_title" maxlength="60" placeholder="e.g. Cairo Elite Sports — Book courts &amp; classes" />
@@ -682,7 +698,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
         </div>
 
 
-        <div v-if="isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card wl-admincard">
+        <div v-if="isPlatformMode" class="wl-card wl-admincard">
           <div class="wl-card-title"><LayoutDashboard :size="14" style="vertical-align:-2px" /> Admin dashboard</div>
           <div class="wl-card-sub">The logo &amp; accent colour of the internal dashboard your team uses — separate from the customer marketplace above. Changes here apply instantly.</div>
 
@@ -1149,7 +1165,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 
 /* Editor workspace: neutral controls, independent of the customer's palette. */
 .website-page { padding: 0; max-width: none; --text:#172a38; --text-muted:#607589; --text-secondary:#496074; --surface:#fff; --border:#dfe6ed; --primary:#245cf4; --bg:#f4f7f9; }
-.se-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 22px; background:#fff; border:1px solid #dfe6ed; border-radius:16px 16px 0 0; }
+.se-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 22px; background:#fff; border:1px solid #dfe6ed; border-radius:0; flex:none; }
 .se-heading,.se-header-actions,.se-row { display:flex; align-items:center; gap:12px; }
 .se-row { justify-content:space-between; }
 .se-heading h1 { font-size:21px; line-height:1.3; margin:0; color:#172a38; }
@@ -1157,12 +1173,12 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .se-icon { width:42px; height:42px; border-radius:13px; display:grid; place-items:center; flex:none; background:#e9f3fa; color:#087f8c; }
 .se-icon.rose { background:#fff0f3; color:#ba305b; }.se-icon.violet { background:#f1edff; color:#6646cf; }
 .se-save-status { font-size:12px; color:#607589; }
-.se-workspace { display:grid; grid-template-columns:390px minmax(0,1fr); height:calc(100dvh - 188px); min-height:650px; border-radius:0 0 16px 16px; overflow:hidden; }
+.se-workspace { display:grid; grid-template-columns:390px minmax(0,1fr); flex:1; min-height:0; border-radius:0; overflow:hidden; }
 .se-panel { display:flex; flex-direction:column; min-height:0; border-right:1px solid #435164; background:#1b2839; }
 .se-tabs { display:flex; padding:12px 10px; gap:3px; border-bottom:1px solid #435164; flex:none; }
 .se-tabs button { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 3px; color:#c8d3e0; border:1px solid transparent; background:transparent; border-radius:9px; cursor:pointer; font-size:11px; font-weight:600; }
 .se-tabs button.active { color:#fff; background:#344459; border-color:#687c94; }.se-tabs button:hover { background:#304155; }
-.se-panel-scroll { overflow:auto; padding:16px; scrollbar-color:#65758a #1b2839; }
+.se-panel-scroll { overflow:auto; overscroll-behavior:contain; padding:16px; scrollbar-color:#65758a #1b2839; }
 .se-panel .wl-card { margin:0 0 16px; padding:20px; border-radius:15px; border:1px solid #dbe3eb; background:#fff; color:#172a38; }
 .se-panel h2 { font-size:16px; font-weight:700; margin:0; color:#172a38; }.se-panel h3 { font-size:13px; font-weight:650; margin:0; color:#172a38; }
 .se-panel p { color:#607589; font-size:12px; line-height:1.6; margin:7px 0 14px; }
@@ -1201,7 +1217,15 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .website-page .wl-btn-primary { background:#245cf4; border-color:#245cf4; color:#fff; }.website-page .wl-btn-soft { background:#fff; border:1px solid #dce5ed; color:#345268; }.website-page button:disabled { opacity:.5; cursor:default; }.website-page :focus-visible { outline:3px solid #63b4f9; outline-offset:2px; }
 @media(min-width:1700px) { .se-workspace { grid-template-columns:450px minmax(0,1fr); }.se-panel-scroll { padding:22px; }.se-theme-preview { height:170px; }.se-theme small { font-size:12px; } }
 @media(max-width:1100px) { .se-workspace { grid-template-columns:340px minmax(0,1fr); }.se-panel-scroll { padding:12px; }.se-panel .wl-card { padding:16px; }.se-save-status { display:none; }.se-preview-label { font-size:0; }.se-device-switch button span { display:none; }.se-colour-field small { max-width:110px; }.se-header { padding:15px; } }
-@media(max-width:760px) { .se-header { flex-wrap:wrap; }.se-header-actions { width:100%; justify-content:flex-end; }.se-workspace { display:flex; flex-direction:column; height:auto; overflow:visible; }.se-panel { max-height:none; border-right:0; }.se-panel-scroll { max-height:none; overflow:visible; }.se-tabs { position:sticky; top:0; z-index:3; background:#1b2839; }.se-tabs button { flex-direction:row; justify-content:center; }.se-preview { min-height:650px; height:80dvh; }.se-preview-stage { min-height:500px; }.se-preview-label { font-size:12px; }.se-theme-preview { height:165px; }.se-header .wl-btn { min-height:40px; } }
+@media(max-width:760px) { .se-header { flex-wrap:wrap; }.se-header-actions { width:100%; justify-content:flex-end; }.se-workspace { display:flex; flex-direction:column; flex:none; height:auto; overflow:visible; }.se-panel { max-height:none; border-right:0; flex:none; }.se-panel-scroll { max-height:65dvh; overflow:auto; }.se-tabs { position:sticky; top:0; z-index:3; background:#1b2839; }.se-tabs button { flex-direction:row; justify-content:center; }.se-preview { min-height:650px; height:80dvh; }.se-preview-stage { min-height:500px; }.se-preview-label { font-size:12px; }.se-theme-preview { height:165px; }.se-header .wl-btn { min-height:40px; } }
 @media(max-width:760px) { .se-tabs button { flex-direction:column; font-size:10px; padding:8px 2px; }.se-tabs svg { flex-shrink:0; }.se-header-actions { gap:8px; }.se-header-actions .wl-btn { padding:9px 10px; font-size:11px; white-space:nowrap; } }
 @media(prefers-reduced-motion:reduce) { .website-page * { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
+</style>
+
+<style scoped>
+.se-nav-toggle { display: none; }
+.se-address > svg, .se-address .wl-icon-btn { flex-shrink: 0; }
+.se-address .wl-icon-btn { width: 30px; height: 32px; min-width: 30px; display: grid; place-items: center; background: #fff; border: 1px solid #dce5ed; border-radius: 7px; color: #345268; }
+.se-header { padding-inline-start: 28px; }
+@media(max-width:900px) { .se-nav-toggle { display: grid; place-items: center; } }
 </style>

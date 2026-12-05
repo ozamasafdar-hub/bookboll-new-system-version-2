@@ -37,10 +37,10 @@ const classError = ref('')
 const bookingError = ref('')
 const selectedClass = ref(null)
 const canOpenRoster = computed(() => can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS))
-const programById = computed(() => new Map(memberships.value.map(p => [p.id, p])))
+const programById = computed(() => new Map(memberships.value.map(p => [String(p.id), p])))
 function classVenueId(program) { return String(program?.venue_id || 'unassigned') }
 const locations = computed(() => {
-  const venues = new Map(bookingLocations.value.map(v => [v.id, v]))
+  const venues = new Map(bookingLocations.value.map(v => [String(v.id), {...v, id: String(v.id)}]))
   const programs = props.membershipOnly
     ? memberships.value.filter(p => !programFilter.value || String(p.id) === programFilter.value)
     : classEvents.value.map(e => e.program)
@@ -155,8 +155,8 @@ function closeRoster() {
   }
 }
 watch(() => [route.query.date, route.query.program, route.query.class, route.query.member], ([date, program, id]) => {
-  if (!props.membershipOnly) return
   if (/^\d{4}-\d{2}-\d{2}$/.test(date || '')) selectedDate.value = date
+  if (!props.membershipOnly) return
   programFilter.value = /^\d+$/.test(program || '') ? String(program) : ''
   selectedClass.value = id && date && canOpenRoster.value ? {id, held_on: date} : null
 }, {immediate: true})
@@ -270,7 +270,7 @@ function resolvedLocationId(booking) {
 const classEvents = computed(() => classes.value
   .filter(c => !props.membershipOnly || !programFilter.value || String(c.program_id) === programFilter.value)
   .map(session => {
-    const program = programById.value.get(session.program_id)
+    const program = programById.value.get(String(session.program_id))
     return {
       id: 'class-' + session.id + '-' + session.held_on, session, program,
       location_id: classVenueId(program), booking_date: session.held_on,
@@ -423,7 +423,7 @@ const colOrderKey = computed(() => `bb_cal_col_order_${activeUserId.value || 'an
 const venueFilterKey = computed(() => `bb_${props.membershipOnly ? 'class' : 'cal'}_venue_filter_${activeUserId.value || 'anon'}`)
 const venueFilter = ref([])
 function loadVenueFilter() {
-  try { venueFilter.value = JSON.parse(localStorage.getItem(venueFilterKey.value) || '[]') || [] }
+  try { const saved = JSON.parse(localStorage.getItem(venueFilterKey.value) || '[]'); venueFilter.value = Array.isArray(saved) ? saved.map(String) : [] }
   catch { venueFilter.value = [] }
 }
 watch(activeUserId, loadVenueFilter, { immediate: true })
@@ -449,6 +449,12 @@ const orderedLocations = computed(() => {
   for (const l of base) if (byId.has(l.id)) out.push(l)   // new venues fall to the end
   return out
 })
+const hiddenClassCount = computed(() => {
+  if (loading.value || classError.value || !venueFilter.value.length) return 0
+  const selected = new Set(venueFilter.value.map(String))
+  return classEvents.value.filter(event => !selected.has(event.location_id)).length
+})
+function showAllVenues() { venueFilter.value = [] }
 const visibleDayBookings = computed(() => {
   const ids = new Set(orderedLocations.value.map(loc => loc.id))
   return events.value.filter(b => b.booking_date === selectedDate.value && ids.has(resolvedLocationId(b)))
@@ -623,6 +629,11 @@ function hasPendingPayment(bk) {
         <span v-if="classError">Membership classes unavailable. {{ classError }}</span>
         <span v-if="bookingError">Bookings unavailable. {{ bookingError }}</span>
         <button type="button" class="btn btn-secondary" :disabled="loading" @click="load">Try again</button>
+      </div>
+      <div v-if="hiddenClassCount" class="cal-filter-notice" role="status">
+        <GraduationCap :size="18" />
+        <span>{{ hiddenClassCount }} membership {{ hiddenClassCount === 1 ? 'class is' : 'classes are' }} at venues outside your filter.</span>
+        <button type="button" class="btn btn-sm btn-primary" @click="showAllVenues">Show all venues</button>
       </div>
       <div v-if="view === 'day'" class="day-navigation">
         <span aria-live="polite">{{ daySummary }}<span v-if="orderedLocations.length > 3" class="day-scroll-hint"> · Scroll sideways for more venues</span></span>
@@ -894,6 +905,9 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 /* ── Day view — table grid ────────────────────────────────────────────────── */
 .cal-scroll { overflow: auto; max-height: 70vh; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .cal-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.cal-filter-notice { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 18px; background:var(--primary-soft); border-bottom:1px solid var(--border); color:var(--text); font-size:13px; }
+.cal-filter-notice > svg { flex:none; color:var(--primary-ink); }
+.cal-filter-notice > span { flex:1; min-width:180px; }
 .day-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 18px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
 .day-jump-controls { display: flex; gap: 12px; align-items: center; }
 .day-jump-controls button { color: var(--primary-ink); font-weight: 600; white-space: nowrap; flex-shrink: 0; }

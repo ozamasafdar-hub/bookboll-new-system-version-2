@@ -420,7 +420,8 @@ if (typeof window !== 'undefined') window.addEventListener('message', event => {
   if (!draft || typeof draft !== 'object' || String(event.data.ownerId || '') !== String(activeBrand.value?.ownerUserId || '')) return
   const current = activeBrand.value || platformBrand.value
   const next = { ...current, name: String(draft.name || '').slice(0, 160), tagline: String(draft.tagline || '').slice(0, 500),
-    logo: safeImage(draft.logo), primary: normalizeColor(draft.primary, DEFAULT_PRIMARY) }
+    logo: safeImage(draft.logo), primary: normalizeColor(draft.primary, DEFAULT_PRIMARY),
+    metaTitle: String(draft.metaTitle || '').slice(0, 60), metaDescription: String(draft.metaDescription || '').slice(0, 160) }
   const design = siteDesign(draft.design)
   if (activeBrand.value) {
     const source = draft.pages && typeof draft.pages === 'object' ? draft.pages : {}
