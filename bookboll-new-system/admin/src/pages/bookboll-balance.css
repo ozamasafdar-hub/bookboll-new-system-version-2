@@ -29,3 +29,5 @@
 .treasury-bank { margin:14px 0; padding:14px 18px; background:var(--surface); border:1px solid var(--border); border-radius:10px; }
 .treasury-bank > div { display:grid; gap:3px; flex:1 1 220px; overflow-wrap:anywhere; }
 .treasury-bank strong { color:var(--text); }
+
+.wallet-pay-out{margin-top:18px}.wallet-clearing h3{font-size:14px;margin:0 0 18px}.wallet-clearing p{font-size:12px;color:var(--text-muted);line-height:1.6}

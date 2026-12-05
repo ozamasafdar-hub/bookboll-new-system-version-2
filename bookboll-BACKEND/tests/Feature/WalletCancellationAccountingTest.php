@@ -309,11 +309,12 @@ it('reverses both sides of a collected membership system fee when its cash recei
     $account=app(BookbollTreasury::class)->account('recorded');
     expect(app(WiseDepositReconciliation::class)->balances($account)['cash_minor'])->toBe(420);
 });
-it('does not credit assessed fees without a reconciled Wise deposit',function () {
+it('collects assessed fees from Stripe-cleared provider funds without requiring a second Wise match',function () {
     [$p,$charge,$wallet]=auditReceipt($this,'AUD');walletStripePayoutEvidence($wallet);
     $debt=auditFee($this);
     $account=app(BookbollTreasury::class)->account('recorded');
-    expect(app(\App\Services\SystemFeeCollections::class)->collect($this->business->id))->toBe(0);
+    expect(app(\App\Services\SystemFeeCollections::class)->collect($this->business->id))->toBe(400);
+    expect($account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('400');
     expect($account->cashEntries()->count())->toBe(0);
     expect($debt->fresh()->conversion['rate_source'])->toBe('same_currency');
 });
@@ -493,6 +494,7 @@ it('polls Bookboll-paid receipts even when no provider wallet entry exists', fun
     $gateway=Mockery::mock(\App\Services\StripeWalletGateway::class);
     $gateway->shouldReceive('charge')->once()->with($charge['id'])->andReturn($charge);
     $gateway->shouldReceive('dispute')->once()->andReturn($d);
+    $gateway->shouldReceive('payouts')->once()->andReturn([]);
     app()->instance(\App\Services\StripeWalletGateway::class,$gateway);
     DB::table('stripe_wallet_charges')->where('charge_id',$charge['id'])->update(['next_check_at'=>now()->subMinute()]);
     $result=app(\App\Services\StripeWalletAvailability::class)->reconcile();

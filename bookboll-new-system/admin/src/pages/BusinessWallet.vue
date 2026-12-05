@@ -2,6 +2,7 @@
 import {ref,computed,onMounted,onUnmounted,watch,nextTick} from 'vue'
 import {RefreshCw,Landmark,X,Download,ChevronDown,Clock3,ArrowUpRight,Info} from 'lucide-vue-next'
 import {apiFetch,getAdminToken} from '../lib/api.js'
+import WalletOverview from '../components/WalletOverview.vue'
 import WalletActivity from '../components/WalletActivity.vue'
 import WalletDirectory from '../components/WalletDirectory.vue'
 import InfoTip from '../components/InfoTip.vue'
@@ -105,34 +106,9 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
      <button v-if="business.can_edit_bank" type="button" :class="payoutBank.bank_last4?'wallet-text-button':'btn btn-primary'" @click="editBank">{{payoutBank.bank_last4?'Manage bank details':'Add bank account'}}</button>
      <button class="wallet-text-button wallet-rules-trigger" :aria-expanded="rulesOpen" @click="rulesOpen=!rulesOpen">How payouts work <ChevronDown :size="14"/></button>
    </section>
-   <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Stripe confirms when each payment clears. Your share moves into the monthly payout after its automatic transfer to the pooled bank account succeeds. Transfers are scheduled on Wednesdays; bank delays can change when they finish. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Separate dispute fees are not charged to providers.</p><p>Wallet balances are in AUD. System fees in another currency use your latest verified Stripe settlement rate, saved once. If no rate is available, the fee stays pending. Open a transaction to see the original amount and saved conversion. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
-   <section class="wallet-overview" aria-label="Monthly payouts and wallet balance">
-    <article class="wallet-balance">
-      <div class="metric-heading">Available for {{payoutMonth}} payout
-        <InfoTip label="About this month’s payout" :text="payoutBank.auto_payout===false ? 'Cleared provider earnings after refunds and fees. Automatic provider payouts are paused.' : payoutHelp.current" :width="290"/>
-      </div>
-      <strong>{{money(balances.month_end_minor)}}</strong>
-      <small>Cleared funds · requested after {{shortDate(monthEnd)}}</small>
-    </article>
-    <article class="wallet-metric">
-      <div class="metric-heading">Under process <InfoTip label="About funds under process" :text="payoutHelp.next" :width="300"/></div>
-      <strong>{{money(balances.under_process_minor)}}</strong>
-      <small class="wallet-next-release">Becoming available, {{nextWednesdayLabel}}: <b>{{money(balances.next_wednesday_minor)}}</b></small>
-      <small v-if="balances.stripe_transfer_minor">{{money(balances.stripe_transfer_minor)}} transfer in progress</small>
-      <small v-if="balances.availability_unconfirmed_minor">{{money(balances.availability_unconfirmed_minor)}} awaiting Stripe confirmation</small>
-      <button v-if="wallet" class="wallet-text-button" @click="showUnderProcess">View transactions <ArrowUpRight :size="13"/></button>
-    </article>
-    <article class="wallet-metric wallet-bank-payouts">
-      <div class="metric-heading">Bank payouts <InfoTip label="About bank payouts" :text="payoutHelp.bank" :width="300"/></div>
-      <dl class="wallet-payout-totals">
-        <div><dt><span class="payout-dot approval"></span>Awaiting approval</dt><dd>{{money(balances.payout_review_minor)}}</dd></div>
-        <div><dt><span class="payout-dot processing"></span>Processing</dt><dd>{{money(balances.payout_processing_minor)}}</dd></div>
-        <div class="wallet-payout-sent"><dt><span class="payout-dot sent"></span><span>Sent to bank<small>All payout periods</small></span></dt><dd>{{money(balances.payout_sent_minor)}}</dd></div>
-      </dl>
-      <button class="wallet-text-button" @click="showPayouts()">View payout history <ArrowUpRight :size="13"/></button>
-    </article>
-    <div class="wallet-forecast"><div><strong>{{payoutBank.auto_payout===false?'Monthly payout requests are paused':'Payout requests start automatically at month-end'}}</strong></div><button class="wallet-text-button" @click="showPayouts()">All payout history <ArrowUpRight :size="14"/></button></div>
-   </section>
+   <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Stripe confirms when each payment clears. Your share moves into the monthly payout after its automatic transfer to the pooled bank account succeeds. Transfers are scheduled on Wednesdays; bank delays can change when they finish. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Dispute fees and exchange differences follow the payment’s original processing-fee payer.</p><p>Wallet balances are in AUD. System fees in another currency use your latest verified Stripe settlement rate, saved once. If no rate is available, the fee stays pending. Open a transaction to see the original amount and saved conversion. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
+   <WalletOverview :title="'Available for '+payoutMonth+' payout'" :available="balances.month_end_minor" :subtitle="'Cleared funds · requested after '+shortDate(monthEnd)" :help="payoutHelp.current" :balances="balances" :footer="payoutBank.auto_payout===false?'Monthly payout requests are paused':'Payout requests start automatically at month-end'" @transactions="showUnderProcess" @payouts="showPayouts()"/>
+
    <div v-if="balances.processing_costs_pending" class="wallet-attention"><Info :size="17"/><div><p v-if="balances.processing_costs_pending">{{balances.processing_costs_pending}} settlements or fee conversions awaiting confirmation. Payouts resume once resolved.</p></div></div>
    <div v-if="balances.payout_return_pending_minor>0" class="wallet-attention"><Info :size="16"/><p>{{money(balances.payout_return_pending_minor)}} in sent transfers needs return confirmation. These funds remain deducted until Wise confirms the credit. <button class="wallet-text-button" @click="showPayouts('pending')">View affected payouts →</button></p></div>
 

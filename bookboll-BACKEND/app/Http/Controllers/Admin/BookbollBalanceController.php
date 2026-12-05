@@ -3,7 +3,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\{BookbollTreasuryAccount, BookbollTreasuryTransfer, BusinessWalletDebt};
-use App\Services\{BookbollEarnings, BookbollTreasury, WiseTreasuryGateway};
+use App\Services\{BookbollEarnings, BookbollTreasury, BookbollWallet, WiseTreasuryGateway};
 use App\Support\{AccountAdministration, BusinessSupport};
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -13,7 +13,10 @@ class BookbollBalanceController extends Controller
 {
     private function authorizeActor(Request $r): void
     {
-        abort_unless(AccountAdministration::isSuperAdmin($r->user()) && !BusinessSupport::session(),403,'Only a superadmin can access Bookboll’s company balance.');
+        $read = $r->isMethod('GET') && preg_match('~/bookboll-balance(?:/(?:statement|earnings(?:/[^/]+)?|activity|transfers(?:/[0-9]+)?))?$~',$r->path());
+        $permitted = AccountAdministration::isSuperAdmin($r->user())
+            || ($read && \App\Support\PaymentRefundAccess::allows($r->user()));
+        abort_unless($permitted && !BusinessSupport::session(),403,'Only a superadmin can access Bookboll’s company balance.');
     }
 
     private function filters(Request $r): array
@@ -27,10 +30,10 @@ class BookbollBalanceController extends Controller
     {
         $this->authorizeActor($r); $this->filters($r);
         $a = $service->account($r->input('mode','recorded'));
-        $rows = $a->mode === 'recorded' ? $earnings->rows() : collect();
+        $rows = collect();
         return sendSuccess('Bookboll balance', [
-            'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
-            'can_simulate'=>(bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
+            'can_pay_out'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace') && (bool)config('bookboll_balance.wallet_payouts_enabled'), 'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
+            'can_simulate'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
             'wise_sandbox_has_destination'=>(bool) config('bookboll_balance.sandbox_recipient_id')
                 || ((bool) config('preview.workspace') && BookbollTreasuryAccount::where('mode','wise_sandbox')->whereNotNull('bank')->exists()),
             'balances'=>$service->balances($a) + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
@@ -109,6 +112,29 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Wise sandbox account status', $wise->sandboxAccountStatus());
     }
 
+    public function statement(Request $r, BookbollTreasury $service, BookbollWallet $wallet)
+    {
+        $this->authorizeActor($r); $d=$this->filters($r);
+        $rows=$wallet->statement($service->account('recorded'))->filter(function ($x) use ($d) {
+            $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();
+            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',array_map(fn($key)=>$x[$key]??'', ['description','payment_ref','booking_ref','listing_name','venue_name']))),mb_strtolower($d['search'])))
+                && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
+                && (empty($d['channel']) || $x['channel'] === $d['channel'])
+                && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : $x['state']===$d['status']));
+        })->values();
+        $page=(int)($d['page']??1);
+        return sendSuccess('Bookboll wallet transactions',['entries'=>new LengthAwarePaginator($rows->forPage($page,25)->values(),$rows->count(),25,$page)]);
+    }
+
+    public function preparePayout(Request $r, BookbollTreasury $service)
+    {
+        $this->authorizeActor($r);
+        $d=$r->validate(['bank_id'=>'required|uuid']);
+        $service->prepareRecordedBank($d['bank_id']);
+        AccountAdministration::audit($r,'treasury.payout_bank_selected','treasury',null,['bank_id'=>$d['bank_id']]);
+        return sendSuccess('Payout bank selected');
+    }
+
     public function earnings(Request $r, BookbollEarnings $service)
     {
         $this->authorizeActor($r); $d = $this->filters($r);
@@ -140,7 +166,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r);
         $payment = $service->query()->find($id);
         abort_unless($payment, 404, 'This payment has no settlement record in Bookboll balance. Its original record is still available in Payments.');
-        return sendSuccess('Bookboll earnings detail', ['entry'=>$service->row($payment)+['records'=>app(\App\Services\TransactionRecords::class)->payment($r->user(),$payment)]]);
+        return sendSuccess('Bookboll earnings detail', ['entry'=>app(BookbollWallet::class)->receipt($payment)+['records'=>app(\App\Services\TransactionRecords::class)->payment($r->user(),$payment)]]);
     }
 
     public function earningLink(Request $r, int $id, BookbollEarnings $service)
@@ -172,7 +198,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r);
         $d=$r->validate(['mode'=>'required|in:recorded,simulation,wise_sandbox','amount_minor'=>'required|integer|min:100|max:100000000','notes'=>'nullable|string|max:500','bank_id'=>'nullable|uuid']);
         $account = $service->account($d['mode']);
-        if ($d['mode'] === 'wise_sandbox') {
+        if (in_array($d['mode'],['wise_sandbox','recorded'],true) && ($account->bank['saved_bank_id'] ?? null)) {
             abort_unless(($account->bank['saved_bank_id'] ?? null) === ($d['bank_id'] ?? null), 409, 'The selected payout bank changed. Select the recipient again.');
         }
         $t=$service->quote($account,(int)$d['amount_minor'],$r->user()->id,$d['notes'] ?? null);
@@ -204,9 +230,9 @@ class BookbollBalanceController extends Controller
             'transfer_values'=>\Illuminate\Support\Arr::dot($t->quote['transfer_details'] ?? []),
             'swift'=>str_starts_with(strtoupper($t->quote['payOut'] ?? ''), 'SWIFT'),
             'fee_source'=>$t->account->mode === 'simulation' ? 'Test fee — not a Wise quote' : 'Wise sandbox quote',
-            'wise_url'=>$t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
+            'wise_url'=>in_array($t->account->mode,['wise_sandbox','recorded'],true) && ctype_digit((string)$t->external_id) ? 'https://wise-sandbox.com/transactions/activities/by-resource/TRANSFER/'.$t->external_id : null,
             'has_receipt'=>(bool)$t->sent_at, 'real_transfers_enabled'=>false,
-            'can_cancel'=>$t->account->mode==='wise_sandbox' && ($t->status==='quoted' || (!$t->sent_at && !in_array($t->status,['cancelled','refunded'],true) && ($t->quote['wise_status'] ?? '')==='incoming_payment_waiting')),
+            'can_cancel'=>in_array($t->account->mode,['wise_sandbox','recorded'],true) && ($t->status==='quoted' || (!$t->sent_at && !in_array($t->status,['cancelled','refunded'],true) && ($t->quote['wise_status'] ?? '')==='incoming_payment_waiting')),
             'wise_status'=>$t->quote['wise_status'] ?? null,'cancel_reason'=>$t->quote['cancel_reason'] ?? null,
             'cancel_requested_at'=>$t->quote['cancel_requested_at'] ?? null,
             'return_error'=>$t->quote['return_error'] ?? null,'checked_at'=>$t->quote['synced_at'] ?? null];

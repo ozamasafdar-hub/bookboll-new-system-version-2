@@ -1,0 +1,157 @@
+<?php
+use App\Models\{BookbollTreasuryAccount,BookbollTreasuryEntry,BookbollTreasuryTransfer,BusinessWalletEntry,Payment,PaymentRefund,User};
+use App\Services\{BookbollWallet,BookbollTreasury,StripeProcessingFees,StripeWalletAvailability,StripeWalletGateway,WiseTreasuryGateway};
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{DB,Http};
+use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+uses(RefreshDatabase::class);
+beforeEach(function() {
+    config(['preview.workspace'=>true,'preview.enabled'=>false,'bookboll_balance.wallet_payouts_enabled'=>true]);
+    $this->actor=User::factory()->create(['status'=>'active']);
+    Role::findOrCreate('super_admin','web');$this->actor->assignRole('super_admin');$this->actingAs($this->actor);
+    $this->gateway=Mockery::mock(StripeWalletGateway::class);app()->instance(StripeWalletGateway::class,$this->gateway);
+    $this->wallet=app(BookbollWallet::class);$this->treasury=app(BookbollTreasury::class);
+    $this->account=$this->treasury->account('recorded');
+    Http::preventStrayRequests();Http::fake([]);
+});
+function bwPayment($t,string $operator='provider',string $payer='provider',string $source='booking',string $channel='marketplace',string $type='full'):Payment {
+    $id=uniqid();
+    return Payment::withoutEvents(fn()=>Payment::forceCreate(['user_id'=>$t->actor->id,'payment_id'=>'QA-BW-'.$id,
+        'charge_id'=>'ch_bw'.$id,'type'=>$type,'source_type'=>$source,'method'=>'online','status'=>'paid','amount'=>100,'currency'=>'AUD','date'=>now(),'paid_at'=>now(),
+        'financial_context'=>['operator'=>$operator,'channel'=>$channel,'processing_fee_policy'=>StripeProcessingFees::POLICY],
+        'processing_cost'=>['status'=>'confirmed','settlement_currency'=>'AUD','settlement_payment_minor'=>10000,
+            'settlement_bookboll_fee_minor'=>1000,'settlement_fee_minor'=>300,'payer'=>$payer,'balance_transaction_id'=>'txn_bw'.$id]]));
+}
+function bwClear($t,array $payments,string $status='paid',string $id='po_bw'):array {
+    $items=[];
+    foreach($payments as $p) {
+        $bt=['id'=>$p->processing_cost['balance_transaction_id'],'source'=>$p->charge_id,'status'=>'available','currency'=>'aud','available_on'=>now()->subDay()->timestamp];
+        app(StripeWalletAvailability::class)->recordCharge(['id'=>$p->charge_id,'paid'=>true,'captured'=>true,'livemode'=>false,'balance_transaction'=>$bt]);$items[]=$bt;
+    }
+    $po=['id'=>$id,'automatic'=>true,'type'=>'bank_account','currency'=>'aud','status'=>$status,'reconciliation_status'=>'completed','created'=>now()->subDay()->timestamp,'arrival_date'=>now()->timestamp,'livemode'=>false,'amount'=>999999999];
+    $t->gateway->shouldReceive('transactions')->with($id)->andReturn($items);
+    app(StripeWalletAvailability::class)->recordPayout($po);
+    return $po;
+}
+it('calculates ownership for every online module and origin without using the pooled amount',function($operator,$payer,$source,$channel,$type){
+    $p=bwPayment($this,$operator,$payer,$source,$channel,$type);
+    $expected=($operator==='bookboll'?10000:1000)-($payer==='bookboll'?300:0);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(0)
+        ->and($this->wallet->balances($this->account)['under_process_minor'])->toBe($expected);
+    $po=bwClear($this,[$p]);
+    app(StripeWalletAvailability::class)->recordPayout($po);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe($expected)
+        ->and($this->wallet->balances($this->account)['under_process_minor'])->toBe(0)
+        ->and(BookbollTreasuryEntry::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+    $r=$this->wallet->receipt($p);expect($r['income_minor']-$r['bookboll_processing_minor']+$r['adjustment_minor']+$r['fx_adjustment_minor'])->toBe($expected);
+})->with([
+    ['provider','provider','booking','marketplace','full'],['provider','provider','booking','site','remaining'],
+    ['provider','bookboll','booking','marketplace','deposit'],['provider','bookboll','booking','site','commission'],
+    ['provider','provider','membership','marketplace','full'],['provider','provider','membership','site','full'],
+    ['bookboll','bookboll','booking','marketplace','full'],['bookboll','bookboll','booking','site','deposit'],
+    ['bookboll','bookboll','membership','marketplace','full'],['bookboll','bookboll','membership','site','full'],
+    ['bookboll','bookboll','hosted_game','marketplace','commission'],
+]);
+it('separates multiple beneficiaries sharing one payout and preserves legacy audit entries',function(){
+    $a=bwPayment($this);$b=bwPayment($this,'provider','bookboll');$own=bwPayment($this,'bookboll','bookboll');
+    bwClear($this,[$a,$b,$own]);
+    $this->account->entries()->create(['type'=>'wise_deposit_share','event_key'=>'legacy-share','payment_id'=>$a->id,'amount_minor'=>1000,'description'=>'Verified historical share']);
+    $this->account->entries()->create(['type'=>'opening','event_key'=>'unclassified-pool','amount_minor'=>99999999,'description'=>'Unclassified pooled funds']);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(11400)
+        ->and($this->wallet->statement($this->account)->sum('amount_minor'))->toBe(11400)
+        ->and(BookbollTreasuryEntry::count())->toBe(2);
+});
+it('does not release on Wednesday, in transit, failure, incomplete itemization or a manual payout',function($state){
+    $p=bwPayment($this);$po=bwClear($this,[$p],$state);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(0);
+    $po['status']='paid';app(StripeWalletAvailability::class)->recordPayout($po);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(1000);
+    $po['status']='failed';app(StripeWalletAvailability::class)->recordPayout($po);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(0);
+})->with(['pending','in_transit','failed']);
+it('keeps partial and full refund losses and original processing costs with their payer',function($operator,$payer){
+    $p=bwPayment($this,$operator,$payer);bwClear($this,[$p]);
+    $basis=$operator==='bookboll'?10000:1000;$cost=$payer==='bookboll'?300:0;
+    foreach([2500,5000,10000] as $loss) {
+        $p->forceFill(['processor_adjustment'=>['loss_minor'=>$loss]])->saveQuietly();
+        $expected=(int)round($basis*(10000-$loss)/10000)-$cost;
+        $r=$this->wallet->balances($this->account);
+        expect($r['cash_minor'])->toBe($expected)->and($r['available_minor'])->toBe(max(0,$expected));
+    }
+    $p->forceFill(['processor_adjustment'=>['loss_minor'=>0]])->saveQuietly();
+    expect($this->wallet->balances($this->account)['cash_minor'])->toBe($basis-$cost);
+})->with([['provider','provider'],['provider','bookboll'],['bookboll','bookboll']]);
+it('holds pending internal refunds immediately and restores only failed refunds',function(){
+    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+    $refund=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,'idempotency_key'=>uniqid(),'amount_minor'=>10000,'currency'=>'AUD','status'=>'pending','requested_for'=>'provider','policy_version'=>2,'reason'=>'requested_by_customer','payment_ids'=>[$p->id],'before'=>[]]);
+    $p->forceFill(['payment_refund_id'=>$refund->id])->saveQuietly();
+    expect($this->wallet->balances($this->account)['cash_minor'])->toBe(-300);
+    $refund->update(['status'=>'failed']);expect($this->wallet->balances($this->account)['available_minor'])->toBe(9700);
+    $refund->update(['status'=>'succeeded']);expect($this->wallet->balances($this->account)['cash_minor'])->toBe(-300);
+});
+it('carries a refund after a completed company payout as debt and offsets future receipts',function(){
+    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+    $t=$this->treasury->quote($this->treasury->startSimulation(),5000,$this->actor->id,null);
+    $t->update(['account_id'=>$this->account->id,'status'=>'processing']);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(4500);
+    $this->treasury->transition($t,'sent');$this->treasury->transition($t,'sent');
+    $p->forceFill(['status'=>'refunded'])->saveQuietly();
+    expect($this->wallet->balances($this->account)['cash_minor'])->toBe(-5500)
+        ->and($this->wallet->balances($this->account)['negative_minor'])->toBe(-5500);
+    $next=bwPayment($this,'bookboll','bookboll');bwClear($this,[$next],'paid','po_next');
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(4200);
+    $this->treasury->transition($t,'bounced_back');$this->treasury->transition($t,'refunded',5000);$this->treasury->transition($t,'refunded',5000);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(9200);
+});
+it('holds positive FX until its own automatic payout and deducts negative FX immediately',function(){
+    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+    DB::table('stripe_reversal_movements')->insert(['id'=>'txn_fx','charge_id'=>$p->charge_id,'source_id'=>'re_fx','kind'=>'refund','original_minor'=>-10000,'payment_ids'=>json_encode([$p->id]),'currency'=>'AUD','allocations'=>json_encode([$p->id=>['fx_minor'=>200]]),'created_at'=>now(),'updated_at'=>now()]);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(9700)
+        ->and($this->wallet->balances($this->account)['under_process_minor'])->toBe(200);
+    DB::table('stripe_wallet_payout_items')->insert(['payout_id'=>'po_bw','balance_transaction_id'=>'txn_fx','charge_id'=>'re_fx','currency'=>'AUD']);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(9900);
+    DB::table('stripe_reversal_movements')->where('id','txn_fx')->update(['allocations'=>json_encode([$p->id=>['fx_minor'=>-200]])]);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(9500);
+});
+it('deducts Bookboll dispute fees and credits only explicit returns once',function(){
+    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+    foreach([['fee',-2500],['returned',1000]] as [$key,$amount])$this->account->entries()->firstOrCreate(['event_key'=>$key],['payment_id'=>$p->id,'type'=>'stripe_dispute_fee','amount_minor'=>$amount,'description'=>'Dispute fee','metadata'=>['dispute_fee_id'=>'du_test']]);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(8200);
+    expect($this->getJson('/api/admin/bookboll-balance/statement')->assertOk()->json('data.entries.total'))->toBe(3);
+});
+it('keeps company payouts manual and rejects provider access and production sandbox transfers',function(){
+    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+    expect(BookbollTreasuryTransfer::count())->toBe(0);
+    Role::findOrCreate('provider_admin','web');$u=User::factory()->create(['status'=>'active']);$u->assignRole('provider_admin');$this->actingAs($u);
+    $this->getJson('/api/admin/bookboll-balance/statement')->assertForbidden();
+    $this->postJson('/api/admin/bookboll-balance/prepare-payout',['bank_id'=>(string)\Illuminate\Support\Str::uuid()])->assertForbidden();
+    config(['preview.workspace'=>false]);app()->detectEnvironment(fn()=>'production');
+    expect(fn()=>$this->treasury->quote($this->account,100,$this->actor->id,null))->toThrow(HttpException::class);
+});
+
+it('runs the company preview verification with every fixture rolled back',function(){
+    $before=[Payment::count(),BookbollTreasuryEntry::count(),BookbollTreasuryTransfer::count(),DB::transactionLevel()];
+    $database=config('database.connections.mysql.database');
+    config(['preview.enabled'=>true,'preview.workspace'=>true,'database.connections.mysql.database'=>'bookboll_preview']);
+    DB::connection()->setDatabaseName('bookboll_preview');
+    try{$exit=\Illuminate\Support\Facades\Artisan::call('preview:verify-bookboll-wallet');$this->assertSame(0,$exit,\Illuminate\Support\Facades\Artisan::output());}
+    finally{config(['database.connections.mysql.database'=>$database]);DB::connection()->setDatabaseName($database);}
+    expect([Payment::count(),BookbollTreasuryEntry::count(),BookbollTreasuryTransfer::count(),DB::transactionLevel()])->toBe($before);
+});
+
+it('withholds mismatched settlement identities and incomplete payout itemization',function(){
+    $p=bwPayment($this);bwClear($this,[$p]);
+    DB::table('stripe_wallet_payouts')->where('payout_id','po_bw')->update(['transactions_synced_at'=>null]);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(0);
+    DB::table('stripe_wallet_payouts')->where('payout_id','po_bw')->update(['transactions_synced_at'=>now()]);
+    $cost=$p->processing_cost;$cost['balance_transaction_id']='txn_other';$p->forceFill(['processing_cost'=>$cost])->saveQuietly();
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(0);
+});
+
+it('quarantines unverified ownership and malformed settlement allocations',function($operator,$payer,$fee){
+    $p=bwPayment($this,$operator,$payer);$cost=$p->processing_cost;$cost['settlement_bookboll_fee_minor']=$fee;$p->forceFill(['processing_cost'=>$cost])->saveQuietly();
+    bwClear($this,[$p]);
+    $r=$this->wallet->balances($this->account);
+    expect($r['available_minor'])->toBe(0)->and($r['pending_evidence_count'])->toBe(1);
+})->with([['unknown','provider',1000],['provider','unknown',1000],['bookboll','provider',1000],['provider','provider',10001],['provider','provider',-1]]);

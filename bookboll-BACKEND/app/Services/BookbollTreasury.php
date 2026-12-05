@@ -34,7 +34,7 @@ class BookbollTreasury
     {
         return [
             'banks'=>array_map(fn ($bank) => $this->bankSummary($bank), $account->payout_banks ?? []),
-            'default_id'=>$account->bank['id'] ?? null,
+            'default_id'=>$account->bank['saved_bank_id'] ?? $account->bank['id'] ?? null,
         ];
     }
 
@@ -84,7 +84,7 @@ class BookbollTreasury
             abort_unless($banks->contains('id', $id), 404, 'This bank account has already been removed.');
             $banks = $banks->where('id', '!=', $id)->values();
             $account->payout_banks = $banks->all();
-            if (($account->bank['id'] ?? null) === $id) {
+            if (($account->bank['saved_bank_id'] ?? $account->bank['id'] ?? null) === $id) {
                 if ($banks->isNotEmpty()) $this->useBank($account, $banks->first());
                 else {
                     $account->bank = null;
@@ -124,13 +124,13 @@ class BookbollTreasury
 
     public function balances(BookbollTreasuryAccount $a): array
     {
-        if ($a->mode === 'recorded') return app(WiseDepositReconciliation::class)->balances($a);
+        if ($a->mode === 'recorded') return app(BookbollWallet::class)->balances($a);
         $cash = (int)$a->entries()->sum('amount_minor');
         $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review'])
             ->whereNotIn('id', BookbollTreasuryEntry::where('account_id',$a->id)->where('type','bank_transfer')->select('transfer_id'))->sum('debit_minor');
         // Provider transfers use the same external TEST pool, but never company earnings entries.
         $providerReserved = 0; $providerSent = 0;
-        if ($a->mode === 'wise_sandbox') {
+        if (in_array($a->mode, ['wise_sandbox','recorded'], true)) {
             $providers = \App\Models\ProviderWiseTransfer::where('profile_id', (int)config('bookboll_balance.sandbox_profile_id'))
                 ->where('balance_id', (int)config('bookboll_balance.sandbox_balance_id'))->whereNotNull('submitted_at');
             $providerReserved = (int)(clone $providers)->whereNull('sent_at')->whereNull('resolved_at')->sum('debit_minor');
@@ -143,6 +143,18 @@ class BookbollTreasury
             'provider_reserved_minor'=>$providerReserved, 'provider_sent_minor'=>$providerSent,
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor - fee_minor')),
             'transfer_fees_minor'=>-(int)$a->entries()->where('type','transfer_fee')->sum('amount_minor')];
+    }
+
+    public static function poolReservations(?int $except = null): int
+    {
+        $company = BookbollTreasuryTransfer::whereHas('account',fn($q)=>$q->whereIn('mode',['recorded','wise_sandbox']))
+            ->whereIn('status',['reserved','processing','bounced_back','needs_review'])
+            ->whereNotIn('id',BookbollTreasuryEntry::where('type','bank_transfer')->whereNotNull('transfer_id')->select('transfer_id'));
+        if ($except) $company->where('id','!=',$except);
+        $provider = \App\Models\ProviderWiseTransfer::where('profile_id',(int)config('bookboll_balance.sandbox_profile_id'))
+            ->where('balance_id',(int)config('bookboll_balance.sandbox_balance_id'))->whereNotNull('submitted_at')
+            ->whereNull('sent_at')->whereNull('resolved_at');
+        return (int)$company->sum('debit_minor')+(int)$provider->sum('debit_minor');
     }
 
     private function savedBank(string $id, bool $register = false): array
@@ -192,6 +204,36 @@ class BookbollTreasury
         });
     }
 
+    public function prepareRecordedBank(string $id): BookbollTreasuryAccount
+    {
+        $this->testOnly();
+        abort_unless(config('bookboll_balance.wallet_payouts_enabled'),423,'Bookboll payouts are not enabled in this workspace.');
+        $bank = $this->savedBank($id,true);
+        $snapshot = $this->wise->connection($bank['sandbox_recipient_id'],$bank);
+        $a = $this->account('recorded');
+        return DB::transaction(function () use ($a,$snapshot) {
+            $a = BookbollTreasuryAccount::whereKey($a->id)->lockForUpdate()->firstOrFail();
+            $a->update(['bank'=>$snapshot['bank'],'synced_at'=>now()]);
+            return $a;
+        });
+    }
+
+    private function transferAllowed(BookbollTreasuryAccount $a): void
+    {
+        $this->testOnly();
+        abort_if($a->mode === 'recorded' && !config('bookboll_balance.wallet_payouts_enabled'),423,'Bookboll payouts are not enabled in this workspace.');
+    }
+
+    public function refreshRecordedEvidence(): void
+    {
+        $this->testOnly();
+        // Before a new reservation, confirm all receipts contributing to available funds.
+        $rows = app(BookbollWallet::class)->rows()->filter(fn ($r) => $r['available_minor'] > 0);
+        foreach ($rows->pluck('charge_id')->unique() as $charge) app(StripeWalletAvailability::class)->syncCharge($charge);
+        foreach ($rows->pluck('stripe_availability.payout_id')->filter()->unique() as $payout) app(StripeWalletAvailability::class)->syncPayout($payout);
+        app(SystemFeeCollections::class)->reconcile();
+    }
+
     private function verifiedConnection(array $snapshot): array
     {
         $bank = isset($snapshot['saved_bank_id']) ? $this->savedBank($snapshot['saved_bank_id']) : null;
@@ -205,10 +247,10 @@ class BookbollTreasury
 
     public function quote(BookbollTreasuryAccount $a, int $amount, int $actor, ?string $notes): BookbollTreasuryTransfer
     {
-        $this->testOnly();
-        abort_if($a->mode === 'recorded', 423, 'Real transfers are disabled.');
+        $this->transferAllowed($a);
+        if ($a->mode === 'recorded') $this->refreshRecordedEvidence();
         abort_unless($a->bank, 409, 'Add a test destination before reviewing a transfer.');
-        if ($a->mode === 'wise_sandbox') {
+        if (in_array($a->mode, ['wise_sandbox','recorded'], true)) {
             $this->wise->guardSnapshot($a->bank);
             $connection = $this->verifiedConnection($a->bank);
             abort_unless($a->bank === $connection['bank'],409,'The Wise destination changed. Reconnect and review the destination before transferring.');
@@ -221,7 +263,7 @@ class BookbollTreasury
             : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency'], isset($a->bank['wise_route']));
         if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor'],422,'The Wise sandbox balance cannot cover the amount and transfer fee.');
         abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
-        if ($a->mode === 'wise_sandbox' && isset($a->bank['wise_route'])) {
+        if (in_array($a->mode, ['wise_sandbox','recorded'], true) && isset($a->bank['wise_route'])) {
             $quote['quote']['transfer_fields'] = $this->wise->transferRequirements($a->bank['recipient_id'], $quote['quote_id'], $key, []);
             $quote['quote']['transfer_details'] = [];
         }
@@ -240,7 +282,7 @@ class BookbollTreasury
     {
         return DB::transaction(function () use ($transfer, $fingerprint, $answers) {
             $transfer = BookbollTreasuryTransfer::whereKey($transfer->id)->lockForUpdate()->firstOrFail();
-            abort_unless($transfer->account->mode === 'wise_sandbox' && $transfer->status === 'quoted'
+            abort_unless(in_array($transfer->account->mode, ['wise_sandbox','recorded'], true) && $transfer->status === 'quoted'
                 && isset($transfer->quote['transfer_fields']) && $transfer->expires_at->isFuture()
                 && hash_equals($this->fingerprint($transfer), $fingerprint), 409, 'This transfer changed. Reopen the quote.');
             $transfer->update(['quote'=>$this->wise->reviewTransferDetails($transfer, $answers)]);
@@ -250,17 +292,23 @@ class BookbollTreasury
 
     public function submit(BookbollTreasuryTransfer $t, string $fingerprint): BookbollTreasuryTransfer
     {
+        $t = $t->fresh();
         $this->testOnly();
         abort_if($t->quote['cancel_requested_at'] ?? null,409,'Cancellation has been requested. This transfer cannot be funded again.');
-        abort_if($t->account->mode === 'recorded', 423, 'Real transfers are disabled.');
+        $this->transferAllowed($t->account);
+        if ($t->account->mode === 'recorded' && $t->status === 'quoted') $this->refreshRecordedEvidence();
         abort_unless(hash_equals($this->fingerprint($t),$fingerprint), 409, 'The reviewed transfer changed. Request a fresh quote.');
-        if ($t->status === 'quoted' && $t->account->mode === 'wise_sandbox') {
+        if ($t->status === 'quoted' && in_array($t->account->mode, ['wise_sandbox','recorded'], true)) {
             $this->wise->guardSnapshot($t->bank_snapshot);
             $connection = $this->verifiedConnection($t->bank_snapshot);
             abort_unless($t->bank_snapshot === $connection['bank'],409,'The Wise destination changed after this review. No transfer was submitted.');
             abort_unless($connection['available_minor'] >= $t->debit_minor,409,'The Wise balance changed. Review a smaller transfer.');
         }
         $t = DB::transaction(function () use ($t, $fingerprint) {
+            if ($t->account->mode !== 'simulation') {
+                BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->first();
+                BookbollTreasuryAccount::where('mode','wise_sandbox')->lockForUpdate()->first();
+            }
             $a = BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();
             $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
             if ($t->status !== 'quoted') return $t;
@@ -273,12 +321,16 @@ class BookbollTreasury
             abort_if($t->expires_at->isPast(), 409, 'This quote expired. Review a new quote.');
             abort_unless($t->bank_snapshot === $a->bank, 409, 'The destination changed. Review a new quote.');
             abort_unless($this->balances($a)['available_minor'] >= $t->debit_minor, 409, 'The available balance changed. Review a smaller transfer.');
+            if ($a->mode !== 'simulation') {
+                $connection = $this->verifiedConnection($t->bank_snapshot);
+                abort_unless($connection['available_minor'] - self::poolReservations($t->id) >= $t->debit_minor,409,'Other transfers have reserved the Wise funds. Review a smaller payout.');
+            }
             $this->setState($t,'processing');
             return $t;
         });
         // Simulation never contacts Wise. Sandbox creation uses the persisted request UUID.
         // A timeout stays reserved; never retry using a new id or release unconfirmed funds.
-        if ($t->account->mode === 'wise_sandbox' && $t->status === 'processing') {
+        if (in_array($t->account->mode, ['wise_sandbox','recorded'], true) && $t->status === 'processing') {
             DB::transaction(function () use ($t) {
                 $t = BookbollTreasuryTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
                 if ($t->status !== 'processing') return;
@@ -350,7 +402,7 @@ class BookbollTreasury
 
     public function refresh(BookbollTreasuryTransfer $t): BookbollTreasuryTransfer
     {
-        abort_unless($t->account->mode === 'wise_sandbox',409,'Simulation statuses are changed using the test controls.');
+        abort_unless(in_array($t->account->mode, ['wise_sandbox','recorded'], true),409,'Simulation statuses are changed using the test controls.');
         $r = $this->wise->status($t);
         $evidence=null; $error=null; $status=$r['status'] ?? '';
         if (in_array($status,['cancelled','funds_refunded'],true)) {
@@ -391,7 +443,7 @@ class BookbollTreasury
     public function cancel(BookbollTreasuryTransfer $t, int $actor, string $reason): BookbollTreasuryTransfer
     {
         $this->testOnly();
-        abort_unless($t->account->mode==='wise_sandbox',423);
+        abort_unless(in_array($t->account->mode,['wise_sandbox','recorded'],true),423);
         if ($t->status==='quoted' && !$t->external_id) {
             return DB::transaction(function () use ($t,$actor,$reason) {
                 BookbollTreasuryAccount::whereKey($t->account_id)->lockForUpdate()->firstOrFail();

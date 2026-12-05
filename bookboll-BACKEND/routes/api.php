@@ -571,6 +571,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
         Route::prefix('bookboll-balance')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
+            Route::get('statement', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'statement']);
+            Route::post('prepare-payout', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'preparePayout']);
             $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
             Route::get('/',[$c,'index']);
             Route::get('earnings',[$c,'earnings']);

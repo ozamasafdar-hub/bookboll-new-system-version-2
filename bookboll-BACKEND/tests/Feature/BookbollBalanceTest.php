@@ -762,3 +762,27 @@ it('quotes the AUD debit and records only AUD principal in the transfer total fo
     expect($balances['sent_minor'])->toBe(9000)->and($balances['transfer_fees_minor'])->toBe(1000)
         ->and($balances['available_minor'])->toBe(90000);
 })->with([['QAR',207,20700], ['JPY',9105,9105], ['KWD',18.351,18351]]);
+
+it('uses recorded Bookboll earnings for preview manual payouts and rechecks reservations and refunds',function(){
+    config(['bookboll_balance.wallet_payouts_enabled'=>true]);treasuryWiseFixtures();
+    $a=$this->treasury->account('recorded');
+    $p=treasuryPayment(['balance_transaction_id'=>'txn_recorded','settlement_payment_minor'=>30000,'settlement_bookboll_fee_minor'=>30000,'settlement_fee_minor'=>300,'payer'=>'bookboll'],['operator'=>'bookboll'],['charge_id'=>'ch_recorded']);
+    \App\Services\StripeWalletAvailability::recordBankProof('po_recorded',now(),[['id'=>'txn_recorded','source'=>'ch_recorded']]);
+    $sandbox=$this->treasury->startSandbox();$a->update(['bank'=>$sandbox->bank]);
+    $service=Mockery::mock(BookbollTreasury::class,[app(WiseTreasuryGateway::class)])->makePartial();
+    $service->shouldReceive('refreshRecordedEvidence')->times(4);
+    $one=$service->quote($a,10000,$this->actor->id,'Recorded wallet sandbox test');
+    $two=$service->quote($a,10000,$this->actor->id,'Second reviewed request');
+    $sent=$service->submit($one,$service->fingerprint($one));$service->submit($one,$service->fingerprint($one));
+    expect($service->balances($a)['reserved_minor'])->toBe(10150)->and($service->balances($a)['available_minor'])->toBe(19550);
+    expect($a->entries()->count())->toBe(0);
+    $service->refresh($sent);$service->refresh($sent);
+    expect($service->balances($a)['available_minor'])->toBe(19550)->and($a->entries()->count())->toBe(2);
+    Http::assertSent(fn($r)=>str_ends_with($r->url(),'/transfers') && $r['customerTransactionId']===$one->request_key);
+    expect(collect(Http::recorded())->filter(fn($pair)=>str_ends_with($pair[0]->url(),'/transfers/765/payments'))->count())->toBe(1);
+    $p->forceFill(['status'=>'refunded'])->saveQuietly();
+    expect($service->balances($a)['cash_minor'])->toBe(-10450);
+    // Direct reservation uses current accounting even if the reviewed quote was valid earlier.
+    expect(fn()=>$service->submit($two,$service->fingerprint($two)))->toThrow(HttpException::class);
+    expect($two->fresh()->status)->toBe('quoted');
+});

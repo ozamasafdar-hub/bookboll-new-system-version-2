@@ -89,7 +89,9 @@ class WiseDepositReconciliation
                 $deposit = $prior->first();
                 abort_unless($prior->count() === 1 && $deposit->wise_reference === $reference && $deposit->stripe_payout === $payout['id']
                     && $deposit->wise_balance === $balance && (int) $deposit->received_minor === $payout['amount'], 409, 'The deposit or payout already has a different match.');
+                StripeWalletAvailability::recordBankProof($payout['id'],$received,$items);
                 $this->collectFees((int) $deposit->id);
+                $this->attachCollections((int)$deposit->id);
                 return (int) DB::table('bookboll_wise_deposits')->where('id', $deposit->id)->value('company_minor');
             }
             $deposit = $deposits->insertGetId(['account_id'=>$account->id, 'wise_reference'=>$reference, 'wise_balance'=>$balance,
@@ -133,7 +135,9 @@ class WiseDepositReconciliation
                 abort_unless($gross === $item['amount'] && $fees === $item['fee'], 409, 'The recorded receipts do not cover the complete Stripe charge.');
             }
             $deposits->where('id', $deposit)->update(['company_minor'=>$company]);
+            StripeWalletAvailability::recordBankProof($payout['id'],$received,$items);
             $this->collectFees($deposit);
+            $this->attachCollections($deposit);
             return (int) $deposits->where('id', $deposit)->value('company_minor');
         }, 3);
     }
@@ -171,6 +175,16 @@ class WiseDepositReconciliation
             ->where('type','stripe_fx_adjustment')->whereNull('wise_deposit_id')
             ->whereJsonContains('metadata->movement_ids',$movement->id)->update(['wise_deposit_id'=>$deposit]);
         return $company;
+    }
+
+    private function attachCollections(int $deposit): void
+    {
+        $ids = DB::table('bookboll_treasury_entries')->where('wise_deposit_id',$deposit)->where('type','wise_deposit_share')->pluck('payment_id');
+        $q = DB::table('bookboll_treasury_entries')->whereIn('payment_id',$ids)->whereNull('wise_deposit_id')
+            ->whereIn('type',['system_fee_collection','system_fee_reversal']);
+        $amount=(int)(clone $q)->sum('amount_minor');
+        $q->update(['wise_deposit_id'=>$deposit]);
+        DB::table('bookboll_wise_deposits')->where('id',$deposit)->increment('company_minor',$amount);
     }
 
     private function collectFees(int $deposit): void

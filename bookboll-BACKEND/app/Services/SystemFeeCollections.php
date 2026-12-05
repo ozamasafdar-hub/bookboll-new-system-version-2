@@ -58,7 +58,7 @@ class SystemFeeCollections
                         $net = (int)$entries->sum('amount_minor');
                         if ($net <= 0) continue;
                         $receipt = Payment::find($paymentId);
-                        if ($receipt && $receipt->status === 'paid' && app(BookbollEarnings::class)->row($receipt)['state'] === 'Reconciled in Wise') continue;
+                        if ($receipt && app(BookbollWallet::class)->fundingAvailable($receipt)) continue;
                         $source = $entries->first();
                         $this->post($account, $debt, $source, 'system-fee-unfunded:'.$debt->id.':'.$source->id.':'.$entries->count(),
                             -$net, 'system_fee_reversal');
@@ -77,7 +77,7 @@ class SystemFeeCollections
                 }
                 if (!array_sum($owed)) continue;
                 $receipts = Payment::where('financial_context->business_id', $businessId)
-                    ->whereHas('wiseDepositShare', fn ($q) => $q->where('account_id', $account->id))
+                    ->whereExists(StripeWalletAvailability::releaseQuery(now(), 'payments.id'))
                     ->with(['wiseDepositShare','paymentRefund','booking.listing','booking.venue'])->orderBy('id')->get();
                 $proofIds = $receipts->modelKeys();
                 // Include only bank-proven receipt entries and local adjustments. Paid payouts are
@@ -89,7 +89,7 @@ class SystemFeeCollections
                 foreach ($receipts as $receipt) {
                     if (!$capacity) break;
                     $row = app(BookbollEarnings::class)->row($receipt);
-                    if ($row['state'] !== 'Reconciled in Wise' || $receipt->status !== 'paid') continue;
+                    if (!app(BookbollWallet::class)->fundingAvailable($receipt)) continue;
                     $allocated = (int) $account->entries()->where('payment_id', $receipt->id)
                         ->whereIn('type', ['system_fee_collection','system_fee_reversal'])->sum('amount_minor');
                     $funding = min($capacity, max(0, (int) $row['provider_share_minor'] - $allocated));
@@ -97,7 +97,7 @@ class SystemFeeCollections
                         $amount = min($funding, $owed[$debt->id]);
                         if (!$amount) continue;
                         $count = $account->entries()->where('metadata->system_fee_debt_id', $debt->id)->count();
-                        $this->post($account, $debt, $receipt->wiseDepositShare, 'system-fee:'.$debt->id.':'.($count+1),
+                        $this->post($account, $debt, ($receipt->wiseDepositShare ?? (object)['id'=>null,'payment_id'=>$receipt->id,'wise_deposit_id'=>null]), 'system-fee:'.$debt->id.':'.($count+1),
                             $amount, 'system_fee_collection');
                         $changed += $amount; $funding -= $amount; $capacity -= $amount; $owed[$debt->id] -= $amount;
                         $total = (int) $account->entries()->where('metadata->system_fee_debt_id', $debt->id)
