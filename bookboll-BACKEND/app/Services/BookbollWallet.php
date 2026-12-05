@@ -1,0 +1,125 @@
+<?php
+namespace App\Services;
+
+use App\Models\{BookbollTreasuryAccount, BookbollTreasuryEntry, Payment};
+use App\Support\Money;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Company ownership projection over immutable receipts and adjustments.
+ * Legacy Wise receipt postings remain audit evidence, never a second income credit.
+ */
+class BookbollWallet
+{
+    public function __construct(private BookbollEarnings $earnings, private StripeWalletAvailability $availability) {}
+
+    public function rows(): Collection
+    {
+        $payments = $this->earnings->query()->orderBy('id')->get();
+        $states = $this->availability->paymentStates($payments->modelKeys());
+        $movements = DB::table('stripe_reversal_movements')->whereIn('charge_id',$payments->pluck('charge_id'))->whereNotNull('allocations')->get()->groupBy('charge_id');
+        return $payments->map(fn ($p) => $this->receipt($p, $states[$p->id] ?? [], $movements->get($p->charge_id,collect())));
+    }
+
+    public function receipt(Payment $p, ?array $state = null, ?Collection $movements = null): array
+    {
+        $movements ??= DB::table('stripe_reversal_movements')->where('charge_id',$p->charge_id)->whereNotNull('allocations')->get();
+        $fx = ($p->processing_cost['payer']??'')==='bookboll' ? (int)$movements->sum(fn($m)=>json_decode($m->allocations,true)[$p->id]['fx_minor']??0) : 0;
+        $row = $this->earnings->row($p,$fx);
+        $state ??= $this->availability->paymentStates([$p->id])[$p->id] ?? [];
+        $operator = $p->financial_context['operator'] ?? '';
+        $owned = $operator === 'bookboll';
+        $confirmed = $row['gross_minor'] !== null && in_array($operator,['provider','bookboll'],true)
+            && in_array($row['fee_payer'],['provider','bookboll'],true)
+            && (!$owned || $row['fee_payer']==='bookboll') && $row['gross_minor'] >= 0
+            && $row['commission_minor'] >= 0 && $row['commission_minor'] <= $row['gross_minor']
+            && $row['stripe_fee_minor'] >= 0 && !empty($row['stripe_transaction']);
+        $basis = $confirmed ? ($owned ? $row['gross_minor'] : $row['commission_minor']) : 0;
+        $original = max(1, Money::toMinor($p->amount,$p->currency));
+        $refund = $p->paymentRefund;
+        $activeRefund = $refund && !in_array($refund->status,['failed','canceled','cancelled'],true);
+        // A pending refund reserves the affected entitlement immediately. Historical
+        // retained fees are provider receivables; the refunded cash is not company income.
+        $loss = min($original,max(0,(int)($p->processor_adjustment['loss_minor'] ?? 0)));
+        if ($activeRefund || $p->status === 'refunded') $loss = $original;
+        $reversed = (int)round($basis * $loss / $original);
+        $heldFx = $fx > 0 && !StripeWalletAvailability::movementsReleased($movements) ? $fx : 0;
+        $net = $confirmed ? $basis - $row['bookboll_processing_minor'] - $reversed + $fx : null;
+        $released = !empty($state['released_at']) && ($state['balance_transaction_id']??null)===$row['stripe_transaction'] && ($state['currency']??null)==='AUD';
+        if (!$released) $state['released_at']=null;
+        $spendable = $net === null ? 0 : $net - $heldFx;
+        $available = $released ? $spendable : min(0,$spendable);
+        return array_replace($row,[
+            'key'=>'payment:'.$p->id, 'type'=>'receipt', 'income_minor'=>$confirmed?$basis:null,
+            'description'=>$p->source_type === 'hosted_game' ? 'Event service fee' : $row['description'],
+            'adjustment_minor'=>-$reversed, 'amount_minor'=>$net, 'available_minor'=>$available,
+            'under_process_minor'=>$net === null ? 0 : max(0,$net-$available),
+            'adjustment_hold_minor'=>$reversed,
+            'state'=>$confirmed ? ($released ? ($loss ? 'Adjusted' : 'Cleared for payout') : ($net <= 0 ? 'Adjusted' : ($state['status'] ?? 'Under process'))) : 'Awaiting Stripe evidence',
+            'stripe_availability'=>$state, 'reversal_minor'=>$reversed, 'fx_held_minor'=>$heldFx,
+            'ownership'=>$owned?'Bookboll owned':'Bookboll fee',
+        ]);
+    }
+
+    public function fundingAvailable(Payment $p): bool
+    {
+        $row = $this->receipt($p);
+        return $p->status === 'paid' && $row['amount_minor'] !== null && !$row['reversal_minor']
+            && !empty($row['stripe_availability']['released_at']);
+    }
+
+    public function localEntries(BookbollTreasuryAccount $a): Collection
+    {
+        // Imported Wise shares and FX postings are already represented in receipt rows.
+        return $a->entries()->where(fn ($q) => $q
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee'])->whereNotNull('payment_id'))
+            ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
+            ->orderBy('id')->get();
+    }
+
+    public function balances(BookbollTreasuryAccount $a, ?Collection $rows = null): array
+    {
+        $rows ??= $this->rows();
+        $local = $this->localEntries($a);
+        $hold = 0;
+        foreach ($local->whereIn('type',['system_fee_collection','system_fee_reversal'])->groupBy('payment_id') as $id => $entries) {
+            $receipt = Payment::find($id);
+            if (!$receipt || !$this->fundingAvailable($receipt)) $hold += max(0,(int)$entries->sum('amount_minor'));
+        }
+        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold;
+        $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
+            ->whereNotIn('id',$local->where('type','bank_transfer')->pluck('transfer_id'))->sum('debit_minor');
+        $states = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['fx_held_minor'] ? [] : $r['stripe_availability']])->all();
+        $pending = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['under_process_minor']])->all();
+        return [
+            'cash_minor'=>$cash, 'available_minor'=>max(0,$cash-$reserved-$a->reserve_minor),
+            'negative_minor'=>min(0,$cash-$reserved-$a->reserve_minor),
+            'under_process_minor'=>(int)$rows->sum('under_process_minor'),
+            'awaiting_minor'=>(int)$rows->sum('under_process_minor'),
+            'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
+            'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
+            'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),
+            'review_count'=>$rows->filter(fn($r)=>$r['reversal_minor']>0)->count(),
+            'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
+            'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
+        ] + $this->availability->forecastAmounts($pending,$states);
+    }
+
+    public function statement(BookbollTreasuryAccount $a): Collection
+    {
+        $rows = $this->rows();
+        foreach ($this->localEntries($a) as $e) $rows->push([
+            'id'=>$e->id, 'key'=>'entry:'.$e->id,'payment_id'=>$e->payment_id,'payment_ref'=>null,
+            'description'=>$e->description,'created_at'=>$e->created_at,'amount_minor'=>$e->amount_minor,
+            'available_minor'=>$e->amount_minor,'under_process_minor'=>0,'state'=>'Completed',
+            'type'=>$e->type,'transfer_id'=>$e->transfer_id,'channel'=>null,'currency'=>'AUD',
+            'metadata'=>$e->metadata,'stripe_availability'=>null,
+        ]);
+        $balance = 0;
+        return $rows->sortBy([['created_at','asc'],['key','asc']])->map(function ($r) use (&$balance) {
+            $balance += $r['amount_minor'] ?? 0;
+            return $r + ['balance_after_minor'=>$balance];
+        })->reverse()->values();
+    }
+}

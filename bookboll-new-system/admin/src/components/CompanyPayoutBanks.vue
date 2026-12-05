@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { Check, Landmark, Plus, X } from 'lucide-vue-next'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 
-const props = defineProps({ request: { type: Function, required: true }, sandbox: Boolean })
+const props = defineProps({ request: { type: Function, required: true }, sandbox: Boolean, wallet: Boolean })
 const emit = defineEmits(['close', 'changed', 'transfer'])
 const banks = ref(null)
 const defaultId = ref(null)
@@ -114,7 +114,7 @@ async function prepare(bank) {
   error.value = ''
   notice.value = ''
   try {
-    await props.request('/sandbox', { method: 'POST', body: { bank_id: bank.id } })
+    await props.request(props.wallet ? '/prepare-payout' : '/sandbox', { method: 'POST', body: { bank_id: bank.id } })
     emit('transfer', bank.id)
   } catch (e) {
     error.value = e.message
@@ -151,7 +151,7 @@ onMounted(() => refresh())
           <li v-for="bank in banks" :key="bank.id">
             <Landmark :size="19" aria-hidden="true"/>
             <div><strong>{{bank.bank_name}}</strong><small>{{bank.holder}} · {{bank.currency}}<template v-if="bank.last4"> · ending {{bank.last4}}</template></small></div>
-            <button v-if="sandbox" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">Test transfer</button>
+            <button v-if="sandbox" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">{{wallet ? "Pay out" : "Test transfer"}}</button>
             <span v-if="bank.id===defaultId" class="selected"><Check :size="14"/> Default</span>
             <button v-else type="button" class="btn" :disabled="busy" :aria-label="'Make '+bank.bank_name+' ending '+bank.last4+' the default'" @click="selectBank(bank)">Make default</button>
             <button type="button" class="btn" :disabled="busy" :aria-label="'Remove account ending '+bank.last4" @click="remove(bank)">Remove</button>

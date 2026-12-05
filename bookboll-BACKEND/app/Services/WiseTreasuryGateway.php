@@ -317,9 +317,16 @@ class WiseTreasuryGateway
         return array_replace($quote, ['transfer_fields'=>$fields, 'transfer_details'=>$details]);
     }
 
+    private function sandboxTransfer(BookbollTreasuryTransfer $t): bool
+    {
+        return $t->account->mode === 'wise_sandbox'
+            || ($t->account->mode === 'recorded' && config('bookboll_balance.wallet_payouts_enabled')
+                && (config('preview.workspace') || app()->environment('testing')));
+    }
+
     public function create(BookbollTreasuryTransfer $t): string
     {
-        abort_unless($t->account->mode === 'wise_sandbox', 423, 'Real transfers are disabled.');
+        abort_unless($this->sandboxTransfer($t), 423, 'Real transfers are disabled.');
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('POST', 'transfers', ['targetAccount'=>(int)$t->bank_snapshot['recipient_id'], 'quoteUuid'=>$t->quote_id,
             'customerTransactionId'=>$t->request_key, 'details'=>(object)($t->quote['transfer_details'] ?? ['reference'=>'Bookboll test '.$t->id])]);
@@ -329,7 +336,7 @@ class WiseTreasuryGateway
 
     public function fund(BookbollTreasuryTransfer $t): void
     {
-        abort_unless($t->account->mode === 'wise_sandbox', 423, 'Real transfers are disabled.');
+        abort_unless($this->sandboxTransfer($t), 423, 'Real transfers are disabled.');
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('POST', 'profiles/'.(int)config('bookboll_balance.sandbox_profile_id').'/transfers/'.$t->external_id.'/payments',
             ['type'=>'BALANCE', 'balanceId'=>(int)config('bookboll_balance.sandbox_balance_id')]);
@@ -338,7 +345,7 @@ class WiseTreasuryGateway
 
     private function transferRecord(BookbollTreasuryTransfer $t): array
     {
-        abort_unless($t->account->mode === 'wise_sandbox' && ctype_digit((string)$t->external_id), 423);
+        abort_unless($this->sandboxTransfer($t) && ctype_digit((string)$t->external_id), 423);
         $this->guardSnapshot($t->bank_snapshot);
         $r = $this->request('GET', 'transfers/'.$t->external_id);
         abort_unless((string)($r['id'] ?? '') === (string)$t->external_id
@@ -414,7 +421,7 @@ class WiseTreasuryGateway
 
     public function receipt(BookbollTreasuryTransfer $t): string
     {
-        abort_unless($t->account->mode === 'wise_sandbox' && $t->sent_at && ctype_digit((string)$t->external_id), 409);
+        abort_unless($this->sandboxTransfer($t) && $t->sent_at && ctype_digit((string)$t->external_id), 409);
         $this->guardSnapshot($t->bank_snapshot);
         $pdf = $this->request('GET', 'transfers/'.$t->external_id.'/receipt.pdf', [], true);
         abort_unless(str_starts_with($pdf, '%PDF-'), 502, 'Wise has not returned a PDF receipt yet.');

@@ -1,6 +1,8 @@
 <?php
 
 return [
+    // Explicit preview-only gate; WiseTreasuryGateway is hard-wired to the sandbox host.
+    'wallet_payouts_enabled' => env('BOOKBOLL_WALLET_PAYOUTS_ENABLED', env('PAYMENTS_PREVIEW', false) && env('BOOKBOLL_WORKSPACE', false)),
     // This release cannot send real money. There is deliberately no live-mode switch.
     // Read-only bank statement access for matching recorded deposits.
     'stripe_deposit_destination' => env('WISE_STRIPE_DESTINATION_ID'),

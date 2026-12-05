@@ -127,7 +127,7 @@ class StripeReversalMovements
                     : $target;
                 abort_unless($wallet || $account->currency===$currency,409,'FX settlement currency needs reconciliation.');
                 $rows=($wallet?$wallet->entries():$account->entries())->where('payment_id',$p->id)->where('type','stripe_fx_adjustment');
-                $released=$movements->every(fn($m)=>$m->wise_deposit_id!==null);
+                $released=StripeWalletAvailability::movementsReleased($movements);
                 $posted=(int)(clone $rows)->sum('amount_minor');
                 $delta=($released ? $walletTarget : min(0,$walletTarget))-$posted;
                 if(!$delta) continue;

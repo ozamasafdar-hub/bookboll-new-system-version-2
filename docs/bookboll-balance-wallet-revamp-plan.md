@@ -2,7 +2,7 @@
 
 Bookboll Balance will use the provider wallet's layout and transaction clearing method. Bookboll calculates each wallet's ownership from its recorded payment and fee agreement. Stripe supplies transaction identity, clearing status and automatic payout membership. A pooled Stripe payout never becomes the balance of either wallet.
 
-This is the proposed revamp. The accounting repairs are being implemented separately; this document does not claim that the new Bookboll wallet interface has shipped.
+Implementation is in progress on the Railway preview branch. The wallet now shares the provider overview, table, drawer and clearing rules. Production transfers remain disabled; preview manual payouts use the existing Wise sandbox gateway. Validation results are recorded separately.
 
 ## Income and charges
 

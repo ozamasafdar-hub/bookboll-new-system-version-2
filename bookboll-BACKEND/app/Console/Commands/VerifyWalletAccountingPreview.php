@@ -100,7 +100,7 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($ledger->balances($wallet)['available_minor'],8300,'AUD system fee posted immediately');
             $this->same($ledger->pendingProcessingCosts($wallet),0,'No currency conversion required');
             $collector=app(SystemFeeCollections::class);
-            $this->same($collector->collect($wallet->business_id),0,'Unreconciled funds cannot become company cash');
+            $this->same($collector->collect($wallet->business_id),400,'Stripe-cleared funds settle system fees without a second Wise gate');
             $bank=app(WiseDepositReconciliation::class);$evidence=$this->bankEvidence($p,$charge);
             $this->same($bank->reconcile(...$evidence),1400,'Company receives commission plus collected fee');
             $this->same($bank->reconcile(...$evidence),1400,'Deposit replay does not double collect');

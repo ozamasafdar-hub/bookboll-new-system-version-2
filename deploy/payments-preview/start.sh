@@ -32,6 +32,7 @@ php artisan payments:reconcile-refund-projections --apply
 php artisan payments:warm-report
 php artisan payments:release-check --allow-workspace
 php artisan preview:verify-wallet-accounting
+php artisan preview:verify-bookboll-wallet
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable

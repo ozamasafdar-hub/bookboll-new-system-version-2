@@ -19,7 +19,7 @@ class StripeWalletAvailability
 {
     public function __construct(private StripeWalletGateway $gateway) {}
 
-    public static function releaseQuery($cutoff): Builder
+    public static function releaseQuery($cutoff, string $paymentColumn = 'business_wallet_entries.payment_id'): Builder
     {
         return DB::table('payments as sw_payment')
             ->join('stripe_wallet_charges as sw_charge', 'sw_charge.charge_id', '=', 'sw_payment.charge_id')
@@ -29,7 +29,7 @@ class StripeWalletAvailability
                     ->on('sw_item.currency', '=', 'sw_charge.currency');
             })
             ->join('stripe_wallet_payouts as sw_payout', 'sw_payout.payout_id', '=', 'sw_item.payout_id')
-            ->whereColumn('sw_payment.id', 'business_wallet_entries.payment_id')
+            ->whereColumn('sw_payment.id', $paymentColumn)
             ->whereColumn('sw_payout.currency', 'sw_charge.currency')
             ->where('sw_charge.status', 'available')
             ->where('sw_payout.automatic', true)->where('sw_payout.status', 'paid')
@@ -41,6 +41,7 @@ class StripeWalletAvailability
 
     private function lockWallets(array $charges): void
     {
+        \App\Models\BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->get(['id']);
         $paymentIds = Payment::whereIn('charge_id', $charges)->select('id');
         $walletIds = BusinessWalletEntry::whereIn('payment_id', $paymentIds)->select('wallet_id');
         BusinessWallet::whereIn('id', $walletIds)->orderBy('id')->lockForUpdate()->get(['id']);
@@ -142,12 +143,12 @@ class StripeWalletAvailability
                 'checked_at'=>now(), 'updated_at'=>now(),
             ] + ($old ? [] : ['created_at'=>now()]));
         });
-        if (!$reconciled || $old?->transactions_synced_at) return;
+        if (!$reconciled || ($old?->transactions_synced_at && (int)($old->items_version ?? 1) >= 2)) return;
         $items = [];
         foreach ($this->gateway->transactions($id) as $bt) {
             $source = $bt['source'] ?? '';
             $source = is_array($source) ? ($source['id'] ?? '') : $source;
-            if (!is_string($source) || !str_starts_with($source, 'ch_')) continue;
+            if (!is_string($source) || $source === '') continue;
             abort_unless(strtoupper($bt['currency']) === strtoupper($payout['currency']), 409, 'Payout transaction currency mismatch.');
             $items[] = ['payout_id'=>$id, 'balance_transaction_id'=>$bt['id'], 'charge_id'=>$source, 'currency'=>strtoupper($bt['currency'])];
         }
@@ -155,8 +156,14 @@ class StripeWalletAvailability
         DB::transaction(function () use ($id, $items) {
             $this->lockWallets(array_column($items, 'charge_id'));
             foreach (array_chunk($items, 500) as $chunk) DB::table('stripe_wallet_payout_items')->insertOrIgnore($chunk);
-            DB::table('stripe_wallet_payouts')->where('payout_id', $id)->update(['transactions_synced_at'=>now()]);
+            DB::table('stripe_wallet_payouts')->where('payout_id', $id)->update(['transactions_synced_at'=>now(), 'items_version'=>2]);
         });
+        foreach (DB::table('stripe_reversal_movements')->whereIn('id',array_column($items,'balance_transaction_id'))->distinct()->pluck('charge_id') as $charge) {
+            app(StripeReversalMovements::class)->post($charge);
+        }
+        foreach (Payment::whereIn('charge_id',array_column($items,'charge_id'))->get()->pluck('financial_context.business_id')->filter()->unique() as $business) {
+            SystemFeeCollections::schedule((int)$business);
+        }
     }
 
     public function reconcile(int $limit = 100): array
@@ -176,7 +183,7 @@ class StripeWalletAvailability
             try { $this->syncCharge($id); $result['charges']++; }
             catch (\Throwable $e) { report($e); $result['errors']++; }
         }
-        $since = BusinessWalletEntry::where('stripe_settlement_required', true)->min('created_at');
+        $since = Payment::whereIn('charge_id', $chargeIds)->min('created_at');
         if ($since) {
             // Paging from the earliest ledger receipt also discovers historical and
             // failed/replaced payouts. Store identities only, never pooled amounts.
@@ -211,7 +218,7 @@ class StripeWalletAvailability
                 $row->status === 'pending' => 'Under process',
                 default => 'Awaiting Stripe confirmation',
             };
-            $states[$row->id] = ['status'=>$label, 'balance_status'=>$row->status ?? 'unknown',
+            $states[$row->id] = ['balance_transaction_id'=>$row->balance_transaction_id, 'currency'=>$row->currency, 'status'=>$label, 'balance_status'=>$row->status ?? 'unknown',
                 'available_on'=>$row->available_on ? CarbonImmutable::parse($row->available_on)->utc()->toIso8601String() : null,
                 'checked_at'=>$row->checked_at ? CarbonImmutable::parse($row->checked_at)->utc()->toIso8601String() : null,
                 'sync_delayed'=>(bool)$row->error_code, 'payout_status'=>$po?->status, 'payout_id'=>$po?->payout_id,
@@ -220,18 +227,52 @@ class StripeWalletAvailability
         return $states;
     }
 
+    public static function recordBankProof(string $payout, $received, iterable $items): void
+    {
+        DB::table('stripe_wallet_payouts')->insertOrIgnore([
+            'payout_id'=>$payout,'automatic'=>true,'currency'=>'AUD','status'=>'paid','reconciliation_status'=>'completed',
+            'payout_created_at'=>$received,'arrival_at'=>$received,'paid_at'=>$received,'checked_at'=>now(),
+            'transactions_synced_at'=>now(),'items_version'=>1,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        foreach ($items as $item) {
+            $source=$item['source'] ?? '';
+            if (!$source || empty($item['id'])) continue;
+            DB::table('stripe_wallet_payout_items')->insertOrIgnore(['payout_id'=>$payout,'balance_transaction_id'=>$item['id'],'charge_id'=>$source,'currency'=>'AUD']);
+            if (str_starts_with($source,'ch_')) DB::table('stripe_wallet_charges')->insertOrIgnore([
+                'charge_id'=>$source,'balance_transaction_id'=>$item['id'],'currency'=>'AUD','status'=>'available',
+                'available_on'=>$received,'checked_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+            ]);
+        }
+    }
+
+    public static function movementsReleased($movements): bool
+    {
+        if ($movements->isEmpty()) return false;
+        return $movements->every(fn ($m) => $m->wise_deposit_id !== null || DB::table('stripe_wallet_payout_items as i')
+            ->join('stripe_wallet_payouts as p','p.payout_id','=','i.payout_id')
+            ->where('i.balance_transaction_id',$m->id)->where('i.currency',$m->currency)
+            ->whereColumn('p.currency','i.currency')->where('p.automatic',true)->where('p.status','paid')
+            ->where('p.reconciliation_status','completed')->whereNotNull('p.transactions_synced_at')
+            ->where('p.paid_at','<=',now())->exists());
+    }
+
     public function forecast(BusinessWallet $wallet, $cutoff): array
     {
         $groups = $wallet->entries()->processingAt($cutoff)->where('stripe_settlement_required', true)
             ->whereNotNull('payment_id')->selectRaw('payment_id, SUM(amount_minor) AS amount')->groupBy('payment_id')->get();
         $states = $this->paymentStates($groups->pluck('payment_id')->all());
+        return $this->forecastAmounts($groups->mapWithKeys(fn ($g) => [$g->payment_id => (int)$g->amount])->all(), $states);
+    }
+
+    public function forecastAmounts(array $amounts, array $states): array
+    {
         $zone = config('business_wallet.stripe_payout_timezone', 'UTC');
         $today = CarbonImmutable::now($zone)->startOfDay();
         $next = $today->dayOfWeek === CarbonImmutable::WEDNESDAY ? $today : $today->next(CarbonImmutable::WEDNESDAY);
         $amount = 0; $unknown = 0; $transfer = 0;
-        foreach ($groups as $group) {
-            $net = max(0, (int)$group->amount);
-            $state = $states[$group->payment_id] ?? [];
+        foreach ($amounts as $id => $value) {
+            $net = max(0, (int)$value);
+            $state = $states[$id] ?? [];
             if (in_array($state['payout_status'] ?? '', ['pending','in_transit'], true)) { $transfer += $net; continue; }
             if (!empty($state['sync_delayed']) || empty($state['available_on'])) { $unknown += $net; continue; }
             if (CarbonImmutable::parse($state['available_on'])->setTimezone($zone)->startOfDay()->lte($next)) $amount += $net;

@@ -21,7 +21,7 @@ class BookbollEarnings
             ->with(['booking:id,booking_id,listing_id,venue_id', 'booking.listing:id,name', 'booking.venue:id,name', 'paymentRefund', 'wiseDepositShare']);
     }
 
-    public function row(Payment $p): array
+    public function row(Payment $p, ?int $fx = null): array
     {
         $cost = $p->processing_cost ?? [];
         $confirmed = ($cost['status'] ?? '') === 'confirmed' && ($cost['settlement_currency'] ?? '') === 'AUD'
@@ -51,7 +51,7 @@ class BookbollEarnings
         if ($state === 'Awaiting Wise reconciliation' && $p->wiseDepositShare) {
             $state = 'Reconciled in Wise';
         }
-        $fx = StripeReversalMovements::companyFx($p);
+        $fx ??= StripeReversalMovements::companyFx($p);
         if ($earnings !== null) $earnings += $fx;
         // Display the original agreement when available. Payouts use AUD ledger amounts.
         $originalCommission = $p->financial_context['net_fee_minor'] ?? null;
