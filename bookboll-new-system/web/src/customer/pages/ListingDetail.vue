@@ -1,5 +1,6 @@
 <script setup>
 import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
+import { toMinor, toMajor, percentOf } from '../../lib/money.js'
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { selectedCountry, customer, isCustomer } from '../../lib/customerSession.js'
@@ -330,7 +331,7 @@ async function applyPromo() {
   })
   promoBusy.value = false
   if (!res.ok) { promo.value = null; promoError.value = res.reason; return }
-  promo.value = { code: res.code, discount: res.discount, platformFunded: res.platformFunded, platformFee: res.platformFee }
+  promo.value = { code: res.code, discount: res.discount, platformFunded: res.platformFunded, depositDue: res.depositDue }
 }
 function removePromo() { promo.value = null; promoInput.value = ''; promoError.value = '' }
 
@@ -343,7 +344,18 @@ const providerHasPayout = computed(() => !!data.value?.providerHasPayout)
 const payMethod = ref('')
 const paymentAttempted = ref(false)
 const paymentMethods = ref(null)
-const plan = computed(() => paymentPlan(loc.value, effectivePaymentOptions(data.value?.paymentOptions, { surface: surface.value, providerHasPayout: providerHasPayout.value })))
+const slotSubtotals = computed(() => fullQuote.value.perDay.flatMap(day => day.blocks.flatMap(block => block.slotTotals))
+  .map((price, i) => price + (i === 0 ? fullQuote.value.addonsTotal : 0)))
+const plan = computed(() => {
+  const options = effectivePaymentOptions(data.value?.paymentOptions, { surface: surface.value, providerHasPayout: providerHasPayout.value })
+  const available = paymentPlan(loc.value, options)
+  if (!available.methods.includes('deposit')) return available
+  const fits = slotSubtotals.value.every(price => {
+    const minor = toMinor(price, cur.value)
+    return percentOf(minor, available.depositFloorPct || 0) <= Math.floor(minor * 70 / 100)
+  })
+  return fits ? available : { ...available, methods: available.methods.filter(method => method !== 'deposit') }
+})
 const paymentSelected = computed(() => plan.value.methods.includes(payMethod.value))
 const bookingUnavailable = computed(() => !!data.value && !selectMode.value && !plan.value.methods.length)
 const unavailableMessage = 'Online booking is currently unavailable for this listing. Please contact the venue.'
@@ -354,8 +366,14 @@ const bookingCount = computed(() => fullQuote.value.totalSlots || 1)
 const paySplit = computed(() => {
   if (!paymentSelected.value) return null
   const funded = Number(promo.value?.platformFunded) || 0
-  const split = paymentSplit(payMethod.value, payableTotal.value + funded, plan.value.depositPct, plan.value.depositAmount, bookingCount.value, cur.value)
-  if (payMethod.value === 'deposit' && promo.value?.platformFee != null) return { ...split, online: promo.value.platformFee, deposit: promo.value.platformFee, arrival: Math.max(0, payableTotal.value - promo.value.platformFee), total: payableTotal.value }
+  const split = paymentSplit(payMethod.value, payableTotal.value + funded, plan.value.depositPct, plan.value.depositAmount, bookingCount.value, cur.value, plan.value.depositFloorPct)
+  if (payMethod.value === 'deposit' && promo.value?.depositDue != null) return { ...split, online: promo.value.depositDue, deposit: promo.value.depositDue, arrival: Math.max(0, payableTotal.value - promo.value.depositDue), total: payableTotal.value }
+  if (payMethod.value === 'deposit' && !promo.value) {
+    const due = slotSubtotals.value.reduce((sum, price) => sum + paymentSplit('deposit', price,
+      plan.value.depositPct, plan.value.depositAmount, 1, cur.value, plan.value.depositFloorPct).online, 0)
+    const online = toMajor(toMinor(due, cur.value), cur.value)
+    return { ...split, online, deposit: online, arrival: toMajor(toMinor(payableTotal.value - online, cur.value), cur.value) }
+  }
   if (payMethod.value === 'cash') return { ...split, total: payableTotal.value, arrival: payableTotal.value }
   return { ...split, online: Math.max(0, split.online - funded), deposit: Math.max(0, split.deposit - funded), total: payableTotal.value }
 })
@@ -1105,8 +1123,8 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
 
             <p v-else-if="!bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
-            <div v-if="err" class="ld-err">{{ err }}</div>
             <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
+            <div v-if="err" class="ld-err">{{ err }}</div>
             <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>
             <button type="button" class="ld-map-btn" @click="step = 1"><ArrowLeft :size="16" /> Back to selection</button>

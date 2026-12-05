@@ -87,6 +87,7 @@ export function effectivePaymentOptions(po, { surface = 'marketplace', providerH
     online_payment_enabled: !!po?.site_online_enabled && !!providerHasPayout,
     cash_on_arrival: !!po?.site_cash_enabled,
     deposit_percentage: Number(po?.site_deposit_percentage) || 0,
+    ...(po?.site_deposit_floor_pct != null ? { deposit_floor_pct: po.site_deposit_floor_pct } : {}),
     deposit_amount: Number(po?.site_deposit_amount) || 0,
   }
 }
@@ -105,9 +106,9 @@ export function paymentPlan(location, paymentOptions) {
     // Whatever the admin enabled — any combination; the customer picks if >1.
     const methods = []
     if (o.online_payment_enabled) methods.push('online')
-    if (o.deposit_enabled && hasDeposit) methods.push('deposit')
+    if (o.deposit_enabled && hasDeposit && !(Number(o.deposit_floor_pct) > 70)) methods.push('deposit')
     if (o.cash_on_arrival) methods.push('cash')
-    if (methods.length || o.requireConfiguredMethods) return { bookbollOwned, methods, depositPct, depositAmount }
+    if (methods.length || o.requireConfiguredMethods || Number(o.deposit_floor_pct) > 70) return { bookbollOwned, methods, depositPct, depositAmount, ...(o.deposit_floor_pct != null ? { depositFloorPct: Number(o.deposit_floor_pct) } : {}) }
   }
   // Nothing usable configured → ownership decides. A provider listing takes the money
   // on arrival rather than inventing a deposit it cannot charge.
@@ -115,33 +116,21 @@ export function paymentPlan(location, paymentOptions) {
     ? { bookbollOwned, methods: ['online'], depositPct: 0, depositAmount: 0 }
     : { bookbollOwned, methods: ['cash'], depositPct: 0, depositAmount: 0 }
 }
-// Split a total into what's paid online now vs on arrival, for a chosen method.
-// Deposit = fixed amount if set, else percentage of the total. Neither set = no
-// deposit; paymentPlan does not offer the method in that case.
-//
-// Mirrors PaymentService::createCheckoutSession exactly, because this is the number
-// shown next to the Pay button and Stripe must charge the same thing:
-//  - a FIXED amount is charged PER BOOKING, and the server makes one booking per
-//    slot (`booking_count` = count of slots), so it scales with `bookingCount`;
-//  - a PERCENTAGE is taken off the whole total once, and floor()ed, not rounded.
-export function paymentSplit(method, total, depositPct = 0, depositAmount = 0, bookingCount = 1, currency = '') {
+// Checkout normally calls this for each priced slot. Round in checkout currency
+// before adding the deposits so a cheaper slot keeps its own 70% ceiling.
+export function paymentSplit(method, total, depositPct = 0, depositAmount = 0, bookingCount = 1, currency = '', floorPct = 0) {
   total = Number(total) || 0
   if (method === 'online') return { method: 'online', online: total, arrival: 0, deposit: 0, total }
   if (method === 'cash')   return { method: 'cash', online: 0, arrival: total, deposit: 0, total }
   const amt = Number(depositAmount) || 0
   const pct = Number(depositPct) || 0
   const n = Math.max(1, Number(bookingCount) || 1)
-  /* Rounded in minor units, the same way the server does it.
-     This used to be Math.floor(total * pct / 100), which quoted 33 on a 33.50
-     deposit and 7 on a 7.50 fee — and the own-site deposit is now Bookboll's
-     commission, so that gap was a real under-quote of what Stripe takes. The
-     server moved off flooring in the same release; this keeps the number beside
-     the Pay button identical to the one charged. */
-  let deposit = amt > 0
-    ? amt * n
-    : toMajor(percentOf(toMinor(total, currency), pct), currency)
-  deposit = Math.max(0, Math.min(deposit, total))
-  return { method: 'deposit', online: deposit, arrival: total - deposit, deposit, total }
+  const minor = toMinor(total, currency)
+  const fee = percentOf(minor, floorPct)
+  const target = amt > 0 ? toMinor(amt, currency) * n : percentOf(minor, pct)
+  const due = Math.min(Math.floor(minor * 70 / 100), Math.max(fee, target))
+  const deposit = toMajor(due, currency)
+  return { method: 'deposit', online: deposit, arrival: toMajor(minor - due, currency), deposit, total }
 }
 
 // Badge text for the deposit line, following the SAME rule as paymentSplit above.
@@ -165,11 +154,10 @@ export function quoteBooking(listing, selectedSlots, addonsSelected = [], player
   const perPerson = isPerPerson(listing)
   const ppl = perPerson ? Math.max(1, players) : 1
   const blocks = groupBlocks(slots).map(block => {
-    let total = 0
-    // Index 0 = base (full); 1..maxExt = discounted extensions; beyond that back to full price.
-    block.forEach((s, i) => { total += (isExtensionIndex(listing, i) ? extensionSlotPrice(listing, s.price) : (Number(s.price) || 0)) })
-    total *= ppl
-    return { slots: block, start: block[0].start_time, end: block[block.length - 1].end_time, total }
+    // Only the first adjacent slot receives the extension discount.
+    const slotTotals = block.map((s, i) => (isExtensionIndex(listing, i) ? extensionSlotPrice(listing, s.price) : (Number(s.price) || 0)) * ppl)
+    const total = slotTotals.reduce((sum, value) => sum + value, 0)
+    return { slots: block, slotTotals, start: block[0].start_time, end: block[block.length - 1].end_time, total }
   })
   const slotsTotal = blocks.reduce((n, b) => n + b.total, 0)
   const fullTotal = slots.reduce((n, s) => n + (Number(s.price) || 0), 0) * ppl   // price with no extension discount

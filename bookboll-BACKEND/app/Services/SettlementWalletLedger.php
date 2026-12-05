@@ -25,6 +25,9 @@ class SettlementWalletLedger
     public static function bookingFee(Payment $p): int
     {
         $amount = Money::toMinor($p->amount, $p->currency);
+        if ($p->type === 'deposit' && isset($p->financial_context['deposit_minor'])) {
+            return min($amount, max(0, (int) $p->financial_context['net_fee_minor']));
+        }
         if (in_array($p->type, ['deposit', 'commission'], true)) {
             return $amount;
         }
@@ -66,11 +69,10 @@ class SettlementWalletLedger
         $businessId = $p->financial_context['business_id'];
         DB::transaction(function () use ($p, $c, $businessId, $refund, $refundState) {
             Business::whereKey($businessId)->lockForUpdate()->firstOrFail();
-            $full = in_array($p->type, ['full', 'remaining'], true);
+            $full = in_array($p->type, ['full', 'remaining'], true)
+                || ($p->type === 'deposit' && isset($p->financial_context['deposit_minor']) && $c['settlement_payment_minor'] > $c['settlement_bookboll_fee_minor']);
             $refund ??= $p->payment_refund_id ? PaymentRefund::find($p->payment_refund_id) : null;
             $state = $refundState ?? $refund?->status;
-            // A successful deposit never credits provider earnings. It can still
-            // supply the next actual FX rate for previously assessed offline fees.
             $debts = $this->pendingDebts($businessId,$p,$c);
             if (! $full && ! ($refund && $refund->retainsBookbollFee()) && $debts->isEmpty()) {
                 return;
@@ -88,7 +90,7 @@ class SettlementWalletLedger
             if ($full) {
                 $this->ledger->entry($w, 'receipt:'.$p->id, 'online_payment', $gross, $at, $extra + ['description' => 'Online payment · '.$p->booking->booking_id]);
                 $this->ledger->entry($w, 'fee:'.$p->id, 'platform_fee', -$fee, $at, $extra + ['description' => 'Bookboll fee · '.$p->booking->booking_id]);
-                $this->processing($w, $p, $at, $extra, $refund, $state);
+                if ($c['payer'] === 'provider') $this->processing($w, $p, $at, $extra, $refund, $state);
             }
             if ($refund) {
                 $this->refund($w, $p, $refund, $state, $full, $gross, $fee, $at, $extra);
@@ -188,7 +190,7 @@ class SettlementWalletLedger
     public function pending(int $businessId): int
     {
         return Payment::where('financial_context->business_id', $businessId)->where('financial_context->wallet_version', 2)
-            ->where('method', 'online')->whereNotNull('charge_id')->where(fn ($q) => $q->whereIn('type', ['full', 'remaining'])->orWhereIn('payment_refund_id', PaymentRefund::where('requested_for', 'provider')->where('policy_version', '<', 2)->whereNotIn('status', ['failed', 'canceled'])->select('id')))
+            ->where('method', 'online')->whereNotNull('charge_id')->where(fn ($q) => $q->whereIn('type', ['full', 'remaining'])->orWhere(fn ($d) => $d->where('type', 'deposit')->whereNotNull('financial_context->deposit_minor'))->orWhereIn('payment_refund_id', PaymentRefund::where('requested_for', 'provider')->where('policy_version', '<', 2)->whereNotIn('status', ['failed', 'canceled'])->select('id')))
             ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))->count()
             + BusinessWalletDebt::where('business_id', $businessId)->whereNull('wallet_entry_id')->whereNull('voided_at')->count();
     }

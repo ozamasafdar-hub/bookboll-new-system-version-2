@@ -7,8 +7,9 @@ use Illuminate\Http\Request;
 uses(RefreshDatabase::class);
 beforeEach(function(){
     $this->owner=User::factory()->create();$this->customer=User::factory()->create();
-    $this->venue=Venue::create(['name'=>'QA Court','owner_user_id'=>$this->owner->id,'currency_override'=>'QAR','status'=>'active']);
-    $this->listing=Listing::create(['name'=>'QA Court','venue_id'=>$this->venue->id,'status'=>'active','base_price'=>100,'capacity'=>10,'slot_duration'=>60,'commission_rate'=>20,'payment_options'=>['deposit'=>['percentage'=>20],'site_deposit_enabled'=>true]])->fresh('venue');
+    $business = \App\Models\Business::create(['name'=>'Promo provider', 'username'=>'promo-provider', 'status'=>'active','owner_id'=>$this->owner->id]);
+    $this->venue=Venue::create(['name'=>'QA Court','business_id'=>$business->id,'operator_type'=>'provider','owner_user_id'=>$this->owner->id,'currency_override'=>'QAR','status'=>'active']);
+    $this->listing=Listing::create(['name'=>'QA Court','venue_id'=>$this->venue->id,'status'=>'active','base_price'=>100,'capacity'=>10,'slot_duration'=>60,'commission_rate'=>20,'website_commission_rate'=>7,'payment_options'=>['deposit'=>['percentage'=>20],'site_deposit_enabled'=>true]])->fresh('venue');
 });
 function fundedBooking(string $recipient,string $method,string $surface='marketplace',float $rate=20): Booking {
     test()->listing->update(['commission_rate'=>$rate]);
@@ -20,7 +21,7 @@ function fundedBooking(string $recipient,string $method,string $surface='marketp
 }
 it('calculates a provider promo fee on the discounted price for both methods and surfaces',function($method,$surface){
     $b=fundedBooking('provider',$method,$surface);$context=PaymentFinancialContext::forNewBooking($b);
-    $fee = $surface === 'site' ? 900 : 1800; // 10% website / explicit 20% listing, applied to 90.
+    $fee = $surface === 'site' ? 630 : 1800; // 7% website / explicit 20% listing, applied to 90.
     expect((float)$b->total_price)->toBe(90.0)->and($context['net_fee_minor'])->toBe($fee)->and((int)$b->merchant_share_minor)->toBe(9000 - $fee);
     if ($method==='deposit_remaining_on_arrival') expect((float)$b->payments()->where('type','deposit')->value('amount'))->toBe((float) ($fee / 100))->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe((float) ((9000 - $fee) / 100));
     else expect((float)$b->payments()->where('type','full')->value('amount'))->toBe(90.0);
@@ -53,23 +54,26 @@ it('refuses comeback codes on a provider website',function(){
 it('keeps the fixed deposit for a provider promo',function($surface){
     $this->listing->update(['payment_options'=>['deposit'=>['amount'=>25],'site_deposit_amount'=>25,'site_deposit_enabled'=>true]]);
     $b=fundedBooking('provider','deposit_remaining_on_arrival',$surface);
-    expect((float)$b->total_price)->toBe(90.0)->and((int)$b->commission_fee_minor)->toBe(2500)
+    expect((float)$b->total_price)->toBe(90.0)->and((int)$b->commission_fee_minor)->toBe($surface === 'site' ? 630 : 1800)
         ->and((float)$b->payments()->where('type','deposit')->value('amount'))->toBe(25.0)
         ->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe(65.0);
 })->with(['marketplace','site']);
 
-it('caps a Bookboll promo at the fixed deposit and never reduces the provider remainder',function($surface){
+it('caps platform promotions at the agreed fee even with a smaller fixed deposit',function($surface){
     $this->listing->update(['payment_options'=>['deposit'=>['amount'=>5],'site_deposit_amount'=>5,'site_deposit_enabled'=>true]]);
     $b=fundedBooking('bookboll','deposit_remaining_on_arrival',$surface);
-    expect((float)$b->total_price)->toBe(95.0)->and(PaymentFinancialContext::forNewBooking($b)['net_fee_minor'])->toBe(0)
-        ->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe(95.0);
+    $site = $surface === 'site';
+    expect((float)$b->total_price)->toBe($site ? 93.0 : 90.0)
+        ->and(PaymentFinancialContext::forNewBooking($b)['net_fee_minor'])->toBe($site ? 0 : 1000)
+        ->and((float)$b->payments()->where('type','remaining')->value('amount'))->toBe($site ? 93.0 : 80.0);
 })->with(['marketplace','site']);
 
-it('preserves each fixed deposit even when one slot is cheaper than the requested discount',function($surface){
+it('caps legacy fixed deposits at 70 percent of each discounted slot price and preserves its agreed fee',function($surface){
     $this->listing->update(['payment_options'=>['deposit'=>['amount'=>20],'site_deposit_amount'=>20,'site_deposit_enabled'=>true]]);
     $p=new Promocode(['recipient'=>'provider','discount_type'=>'percentage','discount_value'=>95]);
     $q=BookingPromotion::breakdown($p,$this->listing,[10,100],$surface,'deposit_remaining_on_arrival');
-    expect($q['parts'])->toBe([0,80])->and($q['fee_parts'])->toBe([10.0,20.0])->and($q['discount'])->toBe(80.0);
+    expect($q['parts'])->toEqual([9.5,95])->and($q['deposit'])->toBe(3.85)
+        ->and($q['fee_parts'])->toEqual($surface === 'site' ? [0.04,0.35] : [0.1,1.0])->and($q['discount'])->toBe(104.5);
 })->with(['marketplace','site']);
 
 it('caps combined platform discounts at the sum of rounded slot fees',function(){
@@ -78,10 +82,11 @@ it('caps combined platform discounts at the sum of rounded slot fees',function()
     expect($q['parts'])->toBe([0.01,0.01,0.01])->and($q['discount'])->toBe(0.03)->and($q['fee'])->toBe(0.0);
 });
 it('previews deposit promotions with the same allocation used at checkout',function(){
+    $this->listing->update(['payment_options'=>['deposit_amount'=>50, 'deposit_enabled'=>true]]);
     $p=Promocode::create(['description'=>'QA promo','code'=>'QAPREVIEW','status'=>'active','discount_type'=>'percentage','discount_value'=>10,'recipient'=>'provider','owner_user_id'=>$this->owner->id,'payment_methods'=>'online_only']);
     $this->actingAs($this->customer,'sanctum')->postJson('/api/promocodes/apply',[
         'promocode'=>$p->code,'order_amount'=>100,'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,'payment_method'=>'deposit_remaining_on_arrival',
-    ])->assertOk()->assertJsonPath('data.promocode.discount_amount',10)->assertJsonPath('data.promocode.platform_fee',18);
+    ])->assertOk()->assertJsonPath('data.promocode.discount_amount',10)->assertJsonPath('data.promocode.platform_fee',18)->assertJsonPath('data.promocode.deposit_due',50);
 });
 it('cannot impersonate the customer assigned a private promo in the preview',function(){
     $p=Promocode::create(['description'=>'QA promo','code'=>'QAPRIVATE','status'=>'active','discount_type'=>'percentage','discount_value'=>10,'recipient'=>'bookboll']);$p->users()->attach($this->customer->id);

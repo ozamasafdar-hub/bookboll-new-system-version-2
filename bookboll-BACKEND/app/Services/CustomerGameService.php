@@ -133,6 +133,7 @@ class CustomerGameService
             'payment_methods'      => $plan['methods'] ?? [],
             'deposit_amount'       => $plan['deposit_amount'] ?? 0,
             'deposit_percentage'   => $plan['deposit_percentage'] ?? 0,
+            'minor_factor'         => \App\Support\Money::factor($plan['currency'] ?? ''),
         ]);
     }
 
@@ -724,12 +725,14 @@ class CustomerGameService
         $deposit = is_array($options['deposit'] ?? null) ? $options['deposit'] : [];
 
         $methods = [];
+        $rate = $this->courtCommissionPct($listing);
+        $allowDeposit = $rate <= \App\Support\CommissionPolicy::MAX_DEPOSIT_PERCENT;
 
         if ($listing->online_payment || filter_var($options['online_payment_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             $methods[] = 'online';
         }
 
-        if (filter_var($options['deposit_enabled'] ?? $deposit['enabled'] ?? ($deposit !== []), FILTER_VALIDATE_BOOLEAN)) {
+        if ($allowDeposit && filter_var($options['deposit_enabled'] ?? $deposit['enabled'] ?? ($deposit !== []), FILTER_VALIDATE_BOOLEAN)) {
             $methods[] = 'deposit';
         }
 
@@ -739,18 +742,15 @@ class CustomerGameService
 
         // Nothing configured yet — fall back on ownership, as the booking flow does.
         if ($methods === [] && !$listing->full_online_disabled) {
-            $methods = $venue?->owner_user_id ? ['deposit'] : ['online'];
+            $methods = $venue?->owner_user_id && $allowDeposit && !array_key_exists('deposit_enabled', $options) ? ['deposit'] : ['online'];
         }
 
         return [
             'methods'            => $methods,
-            'deposit_amount'     => (float) ($deposit['amount'] ?? 0),
-            // No stored percentage means "follow the country rate", exactly as a
-            // court booking resolves it — not the hardcoded 20 this used to fall
-            // back to once the listing stopped freezing a number of its own.
-            'deposit_percentage' => ($deposit['percentage'] ?? null) !== null && (float) $deposit['percentage'] > 0
-                ? (float) $deposit['percentage']
-                : (float) app(BookingWalletService::class)->courtCommissionPct($listing),
+            'deposit_amount' => \App\Support\CommissionPolicy::fixedDeposit($listing),
+            'deposit_percentage' => \App\Support\CommissionPolicy::depositRatePct($listing, 'marketplace'),
+            'currency' => \App\Support\CommissionPolicy::currencyFor($listing),
+            'fee_rate' => $rate,
         ];
     }
 
@@ -770,14 +770,12 @@ class CustomerGameService
             return ['now' => 0.0, 'arrival' => $total];
         }
 
-        // A flat deposit wins over a percentage — the rule the booking flow uses.
-        $deposit = $plan['deposit_amount'] > 0
-            ? $plan['deposit_amount']
-            : floor($total * ($plan['deposit_percentage'] > 0 ? $plan['deposit_percentage'] : 20) / 100);
-
-        $deposit = max(0, min($deposit, $total));
-
-        return ['now' => round($deposit, 2), 'arrival' => round($total - $deposit, 2)];
+        $currency = $plan['currency'] ?? '';
+        $minor = \App\Support\Money::toMinor($total, $currency);
+        $due = \App\Support\CommissionPolicy::depositMinor(
+            $minor, $plan['fee_rate'] ?? 0, $plan['deposit_percentage'], \App\Support\Money::toMinor($plan['deposit_amount'], $currency)
+        );
+        return ['now' => \App\Support\Money::toMajor($due, $currency), 'arrival' => \App\Support\Money::toMajor($minor - $due, $currency)];
     }
 
     /**
@@ -787,8 +785,7 @@ class CustomerGameService
      *
      *   online   Bookboll collects the whole court price and credits the venue
      *            its share, so only the commission is Bookboll's.
-     *   deposit  the deposit IS the commission — the venue is credited nothing
-     *            until the court is paid in full — so all of it is Bookboll's.
+     *   deposit  only the platform fee in the collected deposit can fund a reward.
      *   cash     nothing is collected online, so there is nothing here.
      *
      * This is the ceiling on a reward. Capping against the whole amount
@@ -803,12 +800,17 @@ class CustomerGameService
             return round($serviceFee + $courtTotal * max(0, min(100, $rate)) / 100, 2);
         }
 
-        return round($serviceFee + max(0, $courtNow), 2);
+        $courtFee = $method === 'deposit' && $listing
+            ? \App\Support\BookingPromotion::fee($listing, $courtTotal, 'marketplace', 'deposit_remaining_on_arrival') : 0;
+        return round($serviceFee + min($courtFee, max(0, $courtNow)), 2);
     }
 
     /** The method to charge on: what the host picked, if the provider allows it. */
     protected function resolveMethod(array $plan, ?string $wanted): string
     {
+        if ($wanted === 'deposit' && !in_array('deposit', $plan['methods'], true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['payment_method' => 'Deposits are unavailable for this listing. Choose another payment method.']);
+        }
         if ($wanted && in_array($wanted, $plan['methods'], true)) {
             return $wanted;
         }
@@ -1210,13 +1212,18 @@ class CustomerGameService
 
         foreach ($rows as $row) {
             $courtReward = max(0, $charge['loyaltyRedeem'] - $charge['serviceFee']);
+            $netFee = $booking->commission_fee_minor === null ? null : max(0,
+                (int) $booking->commission_fee_minor - \App\Support\Money::toMinor($courtReward, $currency));
+            $deposit = \App\Support\Money::toMinor($courtNet, $currency);
+            $sharedDeposit = $row['type'] === 'deposit' && $deposit > $netFee;
             $context = \Illuminate\Support\Facades\Schema::hasColumn('payments', 'financial_context')
                 ? ['financial_context' => [
+                    ...($sharedDeposit ? ['deposit_minor' => $deposit] : []),
                     'event_fee_rate' => $charge['eventFeeRate'] ?? null,
                     'total_minor' => \App\Support\Money::toMinor(max(0, $charge['courtTotal'] - $courtReward), $currency),
-                    'net_fee_minor' => $booking->commission_fee_minor === null ? null : max(0,
-                        (int) $booking->commission_fee_minor - \App\Support\Money::toMinor($courtReward, $currency)),
+                    'net_fee_minor' => $netFee,
                 ]] : [];
+            if ($sharedDeposit) \App\Support\PaymentFinancialContext::assertDepositWallet(array_replace($booking->financial_context ?? [], $context['financial_context'] ?? []));
             Payment::create($context + [
                 'payment_id'  => 'game-'.Str::uuid(),
                 'user_id'     => $host->id,
@@ -1574,7 +1581,12 @@ class CustomerGameService
             return;
         }
 
-        $paidInFull = $courtRows->contains(fn (Payment $p) => $p->type === PaymentType::FULL);
+        $fullCheckout = $courtRows->contains('type', PaymentType::FULL);
+        $paidInFull = $fullCheckout || $courtRows->contains(function (Payment $payment) {
+            $terms = $payment->financial_context ?? [];
+            return $payment->type === PaymentType::DEPOSIT && isset($terms['deposit_minor'], $terms['total_minor'])
+                && (int) $terms['deposit_minor'] === (int) $terms['total_minor'];
+        });
         $collected  = (float) $courtRows->sum('amount');
 
         foreach ($courtRows as $row) {
@@ -1590,7 +1602,7 @@ class CustomerGameService
 
         $booking->update([
             'payment_status'        => $paidInFull ? BookingPaymentStatus::FULLY_PAID : BookingPaymentStatus::DEPOSIT_PAID,
-            'payment_method'        => $paidInFull ? BookingPaymentMethod::ONLINE_PAYMENT : BookingPaymentMethod::DEPOSIT_REMAINING_ON_ARRIVAL,
+            'payment_method'        => $fullCheckout ? BookingPaymentMethod::ONLINE_PAYMENT : BookingPaymentMethod::DEPOSIT_REMAINING_ON_ARRIVAL,
             'full_payment_received' => $paidInFull,
         ]);
 
@@ -1600,9 +1612,9 @@ class CustomerGameService
             'description' => "Hosted event payment marked as PAID via Stripe. Charge ID: {$chargeId}",
         ]);
 
-        // Same rule as every other booking: a deposit IS Bookboll's commission, so
-        // the provider is credited only when the whole court was collected.
-        if ($paidInFull) {
+        if (SettlementWalletLedger::uses($booking)) {
+            app(BusinessWalletLedger::class)->online($booking, $courtRows->pluck('id')->all());
+        } elseif ($paidInFull) {
             // The venue is paid on what the court COSTS, not on what was
             // collected after a reward. These used to be the same number, so
             // redeeming points on a hosted game quietly cut the venue's payout
@@ -2493,8 +2505,10 @@ class CustomerGameService
             $split    = $this->splitCourt($courtTotal, $method, $plan);
             $courtNow = $split['now'];
 
-            $bookbollNow += $courtNow;
+            $rewardCap = $this->bookbollShareNow($listing, $courtTotal, $courtNow, 0, $method);
+            $bookbollNow += $rewardCap;
             $line = $this->charge($currency, $courtTotal, $courtNow, 0, $method === 'online', 0);
+            $line['rewardCap'] = $rewardCap;
             $line['paymentMethod'] = $method;
             $line['courtFeeRate'] = app(BookingWalletService::class)->courtCommissionPct($listing);
             $lines[] = $line;
@@ -2511,7 +2525,7 @@ class CustomerGameService
         $budget = max(0, $loyalty - $serviceFee);
 
         foreach ($lines as $i => $line) {
-            $take = min($budget, $line['courtNow']);
+            $take = min($budget, $line['rewardCap']);
             $budget = round($budget - $take, 2);
             $lines[$i]['loyaltyRedeem'] = round($take, 2);
             $lines[$i]['dueNow'] = round(max(0, $line['courtNow'] - $take), 2);

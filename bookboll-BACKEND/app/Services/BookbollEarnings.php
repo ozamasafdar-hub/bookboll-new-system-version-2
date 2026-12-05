@@ -44,7 +44,7 @@ class BookbollEarnings
                 $earnings += $adjustment;
             }
         }
-        if ($confirmed && $p->source_type==='membership' && $p->processor_adjustment) {
+        if ($confirmed && $p->processor_adjustment && !($refund && !in_array($refund->status, ['failed', 'canceled'], true))) {
             $adjustment=-(int)round(($owned?$gross:$commission)*$p->processor_adjustment['loss_minor']/max(1,Money::toMinor($p->amount,$p->currency)));
             $earnings=($owned?$gross:$commission)-$expense+$adjustment;
         }
@@ -67,12 +67,14 @@ class BookbollEarnings
             'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
             'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,
-            'provider_share_minor'=>$confirmed && !$owned ? $gross - $commission - ($expense === 0 ? $processing : 0) : 0,
+            'provider_share_minor'=>$confirmed && !$owned ? $gross - $commission - (($cost['payer'] ?? '') === 'provider' ? $processing : 0) : 0,
             'original_currency'=>$p->currency, 'original_minor'=>$originalGross,
             'original_commission_minor'=>$originalCommission, 'original_processing_minor'=>$originalProcessing,
             'original_provider_share_minor'=>$confirmed && !$owned && $originalCommission !== null && $originalProcessing !== null
-                ? $originalGross - $originalCommission - ($expense === 0 ? $originalProcessing : 0) : null,
-            'original_earnings_minor'=>$confirmed && !$adjustment && $expense === 0 ? ($owned ? $originalGross : $originalCommission) : null,
+                ? $originalGross - $originalCommission - (($cost['payer'] ?? '') === 'provider' ? $originalProcessing : 0) : null,
+            'original_earnings_minor'=>$confirmed && !$adjustment && $originalCommission !== null
+                && (($cost['payer'] ?? '') !== 'bookboll' || $originalProcessing !== null)
+                ? ($owned ? $originalGross : $originalCommission) - (($cost['payer'] ?? '') === 'bookboll' ? $originalProcessing : 0) : null,
             'original_factor'=>Money::factor($p->currency), 'exchange_rate'=>$cost['exchange_rate'] ?? null,
             'stripe_transaction'=>$cost['balance_transaction_id'] ?? null, 'charge_id'=>$p->charge_id,
             'state'=>$state, 'fee_payer'=>$cost['payer'] ?? null, 'type'=>$p->type,

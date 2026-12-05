@@ -954,24 +954,24 @@ class MarketplaceCatalogService
         $po = is_array($listing->payment_options) ? $listing->payment_options : [];
         $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
 
+        $marketRate = CommissionPolicy::standardRatePct($listing);
+        $siteRate = CommissionPolicy::effectiveRatePct($listing, 'site');
         return [
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
-            'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
+            'deposit_enabled'         => $marketRate <= CommissionPolicy::MAX_DEPOSIT_PERCENT && (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
             'deposit_amount'          => CommissionPolicy::fixedDeposit($listing),
-            // LIVE, not the stored snapshot. On the marketplace the deposit is
-            // Bookboll's platform fee, so it has to be the same number
-            // PaymentService::depositToCharge() will bill — otherwise the storefront
-            // quotes one figure and Stripe takes another. The stored value is only a
-            // record of what the rate was when the listing was last saved.
+            // Checkout resolves the customer's deposit separately from the commission.
             'deposit_percentage'      => $this->marketplaceDepositPct($listing, $po, $deposit),
             'requireConfiguredMethods' => $listing->full_online_disabled,
+            'deposit_floor_pct' => $marketRate,
+            'site_deposit_floor_pct' => $siteRate,
             'online_payment_enabled'  => (bool) ($listing->online_payment || ($po['online_payment_enabled'] ?? false)),
-            'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
-            // Independent, superadmin-controlled fixed deposit for this channel.
+            'site_deposit_enabled'    => $siteRate <= CommissionPolicy::MAX_DEPOSIT_PERCENT && (bool) ($po['site_deposit_enabled'] ?? false),
+            // Independent fixed deposit for this channel.
             // Otherwise use the live shared website rate on every plan.
             'site_deposit_amount'     => CommissionPolicy::fixedDeposit($listing, CommissionPolicy::CHANNEL_SITE),
             'site_deposit_percentage' => CommissionPolicy::fixedDeposit($listing, CommissionPolicy::CHANNEL_SITE) > 0
-                ? 0 : CommissionPolicy::effectiveRatePct($listing, CommissionPolicy::CHANNEL_SITE),
+                ? 0 : CommissionPolicy::depositRatePct($listing, CommissionPolicy::CHANNEL_SITE),
             'site_online_enabled'     => (bool) ($po['site_online_enabled'] ?? false),
             // Retired. Full payment on arrival is no longer an own-site method,
             // so a legacy cash-only listing reports no usable method and the
@@ -993,11 +993,11 @@ class MarketplaceCatalogService
      */
     protected function marketplaceDepositPct(Listing $listing, array $po, array $deposit): float
     {
-        if ((float) ($deposit['amount'] ?? $po['deposit_amount'] ?? 0) > 0) {
+        if (CommissionPolicy::fixedDeposit($listing) > 0) {
             return 0.0;
         }
 
-        return app(BookingWalletService::class)->courtCommissionPct($listing);
+        return CommissionPolicy::depositRatePct($listing, CommissionPolicy::CHANNEL_MARKETPLACE);
     }
 
     /**

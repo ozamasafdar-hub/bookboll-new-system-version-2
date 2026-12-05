@@ -3,6 +3,7 @@ import ExportDialog from '../components/ExportDialog.vue'
 import AdminAppDownloadButton from '../components/AdminAppDownloadButton.vue'
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BookingComparison from '../components/BookingComparison.vue'
 import BookingActivitySummary from '../components/BookingActivitySummary.vue'
 import BookingActivityCharts from '../components/BookingActivityCharts.vue'
 import { periods, periodDates, purposes, dateError, statusLabel, activityChannelLabel, bookingPaymentLabel } from '../lib/bookingActivity.js'
@@ -31,7 +32,7 @@ import { fmt12, fmtRange12 } from '../lib/slots.js'
 import { notifyBookingCancelled } from '../customer/notificationDispatch.js'
 
 const { role, can, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocations, scopeListings, assignedListingIds } = useCurrentUser()
-const props=defineProps({analytics:{type:Boolean,default:false}})
+const props=defineProps({customerAnalytics:Boolean,analytics:{type:Boolean,default:false}})
 const route=useRoute(), router=useRouter()
 const activity=ref(null), loadError=ref(''), period=ref('all'), dateBasis=ref('booking')
 const activityError = ref('')
@@ -40,7 +41,7 @@ const invalidDates=computed(()=>dateError(filterDateFrom.value,filterDateTo.valu
 function setPeriod() { if(period.value !== 'custom') [filterDateFrom.value,filterDateTo.value]=periodDates(period.value) }
 function openRecords() {
   const params=queryParams(), query={}
-  for(const [key,value] of Object.entries(params)) if(value && !['page','per_page','with_activity','analytics_only'].includes(key)) query[key]=Array.isArray(value) ? value.join(',') : value
+  for(const [key,value] of Object.entries(params)) if(value && !['page','per_page','with_activity','analytics_only','with_directory_count'].includes(key)) query[key]=Array.isArray(value) ? value.join(',') : value
   router.push({path:'/bookings',query})
 }
 const canExport = computed(() => can(CAP.EXPORT_BOOKINGS))
@@ -207,6 +208,7 @@ const cancelling        = ref(false)
 function queryParams() {
   return {
     with_activity:1,
+    with_directory_count:props.customerAnalytics ? 1 : undefined,
     analytics_only:props.analytics ? 1 : undefined,
     purpose:filterPurpose.value,
     business_id:filterBusiness.value,
@@ -524,7 +526,7 @@ async function exportCSV(useFilters) {
       <p>Every total follows your filters.<br />One record per reserved slot.</p>
     </section>
     <p v-if="activityError && !loading && !invalidDates" class="bk-error" role="alert">{{ activityError }} <button class="btn" @click="load">Try again</button></p>
-    <BookingActivitySummary v-else :data="activity" :busy="loading || !!loadError || !!invalidDates" />
+    <BookingActivitySummary v-else-if="!customerAnalytics" :data="activity" :busy="loading || !!loadError || !!invalidDates" />
     <FilterBar
       v-model:search="search"
       v-model:country="filterCountry"
@@ -627,7 +629,7 @@ async function exportCSV(useFilters) {
     </div>
 
     <p v-if="invalidDates || loadError" class="bk-error" role="alert">{{ invalidDates || loadError }} <button v-if="loadError" class="btn" @click="load">Try again</button></p>
-    <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><BookingActivityCharts v-else-if="activity && !invalidDates && !loadError" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template>
+    <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><template v-else-if="activity && !invalidDates && !loadError"><BookingComparison :data="activity" :customers="customerAnalytics" :listings="listings" :venues="locations" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" /><BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template></template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
       <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p></div><router-link to="/dashboard">Activity analytics</router-link></div>

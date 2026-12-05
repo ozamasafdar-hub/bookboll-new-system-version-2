@@ -7,13 +7,15 @@ final class ProviderOnlineAllocation
 {
     public static function plan(array $payment, array $context): ?array
     {
+        $type = $payment['type'] ?? '';
+        $deposit = $type === 'deposit' && isset($context['deposit_minor']);
         if (($context['operator'] ?? '') !== 'provider' || empty($context['business_id'])
             || !in_array($context['channel'] ?? '', ['marketplace','site'], true)
-            || !in_array($payment['type'] ?? '', ['full','booking'], true)
+            || (!$deposit && !in_array($type, ['full','booking'], true))
             || ($payment['method'] ?? '') !== 'online') return null;
         $currency = $payment['currency'] ?? '';
         $fee = $context['net_fee_minor'] ?? null;
-        $total = $context['total_minor'] ?? null;
+        $total = $deposit ? $context['deposit_minor'] : ($context['total_minor'] ?? null);
         if (!$currency || ($context['currency'] ?? '') !== $currency
             || !is_numeric($payment['amount'] ?? null) || $payment['amount'] < 0
             || !is_numeric($fee) || !is_numeric($total)
@@ -33,7 +35,7 @@ final class ProviderOnlineAllocation
         // Only expand otherwise unallocated full-online provider receipts.
         if ($row['row_kind'] === 'receipt' || $row['category'] !== 'unclassified'
             || $row['operator'] !== 'provider' || $row['method'] !== 'online'
-            || !in_array($row['payment_type'], ['full','booking'], true)
+            || !in_array($row['payment_type'], ['deposit','remaining','full','booking'], true)
             || (!in_array($row['channel'], ['marketplace','site'], true) && ($row['source_type'] ?? '') !== 'membership')) return [$row];
         $allocations = $row['owned_allocations'] ?? [];
         if (!$allocations) return [$row];

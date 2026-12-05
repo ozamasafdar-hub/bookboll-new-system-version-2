@@ -30,6 +30,7 @@ use App\Services\BookingWalletService;
  */
 class CommissionPolicy
 {
+    public const MAX_DEPOSIT_PERCENT = 70;
     public const CHANNEL_MARKETPLACE = 'marketplace';
     public const CHANNEL_SITE        = 'site';
 
@@ -112,9 +113,39 @@ class CommissionPolicy
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 
+    public static function depositRatePct(?Listing $listing, string $channel): float
+    {
+        $field = $channel === self::CHANNEL_SITE ? 'site_online_deposit_pct' : 'online_deposit_pct';
+        return min(self::MAX_DEPOSIT_PERCENT, max(self::effectiveRatePct($listing, $channel), (float) ($listing?->payment_options[$field] ?? 0)));
+    }
+
+    public static function maxDepositMinor(int $total): int
+    {
+        return intdiv(max(0, $total) * self::MAX_DEPOSIT_PERCENT, 100);
+    }
+
+    public static function canCollectDeposit(int $total, float $rate): bool
+    {
+        return $rate <= self::MAX_DEPOSIT_PERCENT
+            && Money::percentOf($total, $rate) <= self::maxDepositMinor($total);
+    }
+
+    public static function depositMinor(int $total, float $rate, float $depositRate, int $fixed): int
+    {
+        if (!self::canCollectDeposit($total, $rate)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'payment_method' => 'This booking’s platform fee exceeds the 70% deposit limit. Choose another payment method.',
+            ]);
+        }
+        $target = $fixed > 0 ? $fixed : Money::percentOf($total, $depositRate);
+        return min(self::maxDepositMinor($total), max(Money::percentOf($total, $rate), $target));
+    }
+
     public static function fixedDeposit(?Listing $listing, string $channel = self::CHANNEL_MARKETPLACE): float
     {
         $options = $listing?->payment_options ?? [];
+        $percentage = $channel === self::CHANNEL_SITE ? 'site_online_deposit_pct' : 'online_deposit_pct';
+        if (isset($options[$percentage])) return 0;
         if ($channel === self::CHANNEL_SITE) {
             return max(0, (float) ($options['site_deposit_amount'] ?? 0));
         }
@@ -178,17 +209,11 @@ class CommissionPolicy
         $effective = self::effectiveRatePct($listing, $channel, $business);
 
         $split = Money::split(max(0, $totalMinor), $effective);
-        $fixedAmount = self::fixedDeposit($listing, $channel);
-        $fixed = $method === 'deposit' && $fixedAmount > 0;
-        if ($fixed) {
-            $split['fee'] = min(max(0, $totalMinor), Money::toMinor($fixedAmount, $currency));
-            $split['remainder'] = max(0, $totalMinor) - $split['fee'];
+        $dueNow = max(0, $totalMinor);
+        if ($method === 'deposit') {
+            $fixed = self::fixedDeposit($listing, $channel);
+            $dueNow = self::depositMinor($dueNow, $effective, self::depositRatePct($listing, $channel), Money::toMinor($fixed, $currency));
         }
-
-        // Deposit: the customer pays Bookboll's fee online now and the rest to
-        // the merchant on arrival. Full online: the customer pays everything
-        // now and the merchant is credited its share.
-        $dueNow = $method === 'deposit' ? $split['fee'] : max(0, $totalMinor);
         $arrival = max(0, $totalMinor) - $dueNow;
         if (in_array($method,['cash','cash_on_arrival','on_arrival'],true)) {
             $effective=0; $split=['fee'=>0,'remainder'=>max(0,$totalMinor)];
@@ -199,8 +224,8 @@ class CommissionPolicy
             'channel'               => $channel,
             'standard_rate_pct'     => $standard,
             'effective_rate_pct'    => $effective,
-            'rate_source'           => $fixed ? 'listing' : self::resolve($listing, $channel, $business)['source'],
-            'fee_type'              => $fixed ? 'fixed_deposit' : 'percentage',
+            'rate_source'           => self::resolve($listing, $channel, $business)['source'],
+            'fee_type'              => 'percentage',
             'plan_eligible'         => $eligible,
             'currency'              => strtoupper($currency),
             'total_minor'           => max(0, $totalMinor),

@@ -12,6 +12,10 @@ export function listingPaymentSettings(saved = {}) {
     site_online_enabled: true,
     cash_on_arrival: enabled(saved.cash_on_arrival),
     site_cash_enabled: enabled(saved.site_cash_enabled),
+    online_deposit_pct: saved.online_deposit_pct ?? null,
+    site_online_deposit_pct: saved.site_online_deposit_pct ?? null,
+    deposit_mode: saved.deposit_mode ?? (saved.online_deposit_pct == null && Number(saved.deposit?.amount ?? saved.deposit_amount) > 0 ? 'fixed' : 'percentage'),
+    site_deposit_mode: saved.site_deposit_mode ?? (saved.site_online_deposit_pct == null && Number(saved.site_deposit_amount) > 0 ? 'fixed' : 'percentage'),
     deposit_amount: saved.deposit?.amount ?? saved.deposit_amount ?? 0,
     site_deposit_amount: saved.site_deposit_amount ?? 0,
   }
@@ -25,13 +29,18 @@ export function listingPaymentPayload(settings, canManageFees) {
     online_payment_enabled: true,
     site_online_enabled: true,
   }
+  for (const prefix of ['', 'site_']) {
+    const mode = payment[prefix + 'deposit_mode']
+    shared[prefix + 'deposit_mode'] = mode
+    const percentage = payment[prefix + 'online_deposit_pct']
+    shared[prefix + 'online_deposit_pct'] = mode === 'percentage' && percentage !== '' ? percentage : null
+    shared[prefix + 'deposit_amount'] = mode === 'fixed' ? payment[prefix + 'deposit_amount'] : 0
+  }
   if (!canManageFees) return shared
   return {
     ...shared,
     cash_on_arrival: payment.cash_on_arrival,
     site_cash_enabled: payment.site_cash_enabled,
-    deposit_amount: Number(payment.deposit_amount) || 0,
-    site_deposit_amount: Number(payment.site_deposit_amount) || 0,
   }
 }
 
@@ -47,7 +56,34 @@ function currencyFactor(currency) {
   return 100
 }
 
-export function paymentExample(price, commission, websiteFees = {}, fixedDeposit = 0, siteFixedDeposit = 0, currency = '') {
+export function fixedDepositBounds(price, rate, currency) {
+  const factor = currencyFactor(currency)
+  const base = Math.max(0, Math.round(Number(price || 0) * factor))
+  return {
+    min: Math.max(1, Math.ceil(base * Math.round(rate * 100) / 10000)) / factor,
+    max: Math.floor(base * 70 / 100) / factor,
+    step: 1 / factor,
+  }
+}
+
+export function depositError(payment, prefix, price, rate, currency) {
+  const label = prefix ? 'Website' : 'Marketplace'
+  if (payment[prefix + 'deposit_mode'] === 'fixed') {
+    if (!(price > 0)) return 'Set a listing base price to use a fixed deposit.'
+    const { min, max, step } = fixedDepositBounds(price, rate, currency)
+    const value = Number(payment[prefix + 'deposit_amount'])
+    if (min > max) return label + ' deposits are unavailable at this price and platform fee. Choose percentage and leave it blank.'
+    if (!(value >= min && value <= max) || Math.round(value * currencyFactor(currency)) / currencyFactor(currency) !== value)
+      return label + ' deposit must be between ' + currency + ' ' + min + ' and ' + currency + ' ' + max + ', in increments of ' + step + '.'
+  } else {
+    const value = payment[prefix + 'online_deposit_pct']
+    if (value != null && value !== '' && (!(Number(value) >= rate && Number(value) <= 70) || Math.round(Number(value) * 100) / 100 !== Number(value)))
+      return label + ' deposit must be between ' + rate + '% and 70%, with up to two decimal places.'
+  }
+  return ''
+}
+
+export function paymentExample(price, commission, websiteFees = {}, fixedDeposit = 0, siteFixedDeposit = 0, currency = '', depositPct = null, siteDepositPct = null) {
   const isReal = Number.isFinite(Number(price)) && Number(price) > 0
   const factor = currencyFactor(currency)
   const totalMinor = Math.round((isReal ? Number(price) : 100) * factor)
@@ -56,10 +92,13 @@ export function paymentExample(price, commission, websiteFees = {}, fixedDeposit
   const sitePct = Math.max(0, Math.min(100, websiteCommissionRate(feePct, websiteFees)))
   const feeMinor = Math.round(totalMinor * feePct / 100)
   const siteFeeMinor = Math.round(totalMinor * sitePct / 100)
-  const siteFixed = Math.max(0, Number(siteFixedDeposit) || 0)
-  const fixed = Math.max(0, Number(fixedDeposit) || 0)
-  const deposit = fixed > 0 ? Math.min(totalMinor, Math.round(fixed * factor)) : feeMinor
-  const siteDeposit = siteFixed > 0 ? Math.min(totalMinor, Math.round(siteFixed * factor)) : siteFeeMinor
+  const siteFixed = siteDepositPct != null && siteDepositPct !== '' ? 0 : Math.max(0, Number(siteFixedDeposit) || 0)
+  const fixed = depositPct != null && depositPct !== '' ? 0 : Math.max(0, Number(fixedDeposit) || 0)
+  const marketDepositRate = Math.min(70, Math.max(feePct, Number(depositPct) || 0))
+  const siteDepositRate = Math.min(70, Math.max(sitePct, Number(siteDepositPct) || 0))
+  const cap = Math.floor(totalMinor * 70 / 100)
+  const deposit = Math.min(cap, Math.max(feeMinor, fixed > 0 ? Math.round(fixed * factor) : Math.round(totalMinor * marketDepositRate / 100)))
+  const siteDeposit = Math.min(cap, Math.max(siteFeeMinor, siteFixed > 0 ? Math.round(siteFixed * factor) : Math.round(totalMinor * siteDepositRate / 100)))
   return {
     total, isReal, feePct, sitePct, fixedDeposit: fixed, siteFixedDeposit: siteFixed,
     fee: feeMinor / factor, share: (totalMinor - feeMinor) / factor,

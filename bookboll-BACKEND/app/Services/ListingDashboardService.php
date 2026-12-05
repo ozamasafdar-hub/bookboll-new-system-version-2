@@ -337,15 +337,17 @@ class ListingDashboardService
      */
     protected function mapListingRows($rows): array
     {
+        $groups = PricingGroup::whereIn('listing_id', collect($rows)->pluck('id'))->get(['listing_id','days','price_per_hour'])->groupBy('listing_id');
         $cityIds = collect($rows)->map(fn ($l) => $l->venue?->city_id)->filter()->unique();
         $cityCountry = $cityIds->isEmpty()
             ? collect()
             : City::whereIn('id', $cityIds)->pluck('country_id', 'id');
 
-        return collect($rows)->map(function (Listing $l) use ($cityCountry) {
+        return collect($rows)->map(function (Listing $l) use ($cityCountry, $groups) {
             $cityId = $l->venue?->city_id;
 
             return array_merge($this->mapDashboardListing($l), [
+                'recommendation_groups' => $groups->get($l->id, collect())->map(fn ($g) => ['days'=>$g->days, 'price'=>(float)$g->price_per_hour])->values()->all(),
                 'location_name' => $l->venue?->name,
                 'city_id'       => $cityId ? (string) $cityId : null,
                 'country_id'    => $cityId && isset($cityCountry[$cityId]) ? (string) $cityCountry[$cityId] : null,
@@ -576,10 +578,10 @@ class ListingDashboardService
     public function store($request)
     {
         $validated = $this->validatePayload($request, true);
-        $validated = \App\Support\ListingFeeControl::prepare($request, $validated);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }
+        $validated = \App\Support\ListingFeeControl::prepare($request, $validated);
 
         $venueId = (int) ($validated['location_id'] ?? $validated['venue_id'] ?? 0);
         if ($err = $this->assertAccess($venueId)) {
@@ -647,10 +649,10 @@ class ListingDashboardService
         }
 
         $validated = $this->validatePayload($request, false);
-        $validated = \App\Support\ListingFeeControl::prepare($request, $validated, $listing);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }
+        $validated = \App\Support\ListingFeeControl::prepare($request, $validated, $listing);
 
         $venueId = (int) ($validated['location_id'] ?? $validated['venue_id'] ?? $listing->venue_id);
         if ($venueId !== (int) $listing->venue_id) {
@@ -755,6 +757,7 @@ class ListingDashboardService
             'pending_content'        => 'nullable|array',
         ]);
 
+        \App\Support\ListingFeeControl::guardBookingAccess($request, $data, $listing);
         if ($err = $this->guardOffMarketplace($request, $data, $listing)) {
             return $err;
         }
@@ -1201,6 +1204,8 @@ class ListingDashboardService
             'full_online_disabled'    => $l->full_online_disabled,
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
+            'online_deposit_pct'      => $po['online_deposit_pct'] ?? null,
+            'site_online_deposit_pct' => $po['site_online_deposit_pct'] ?? null,
             'deposit_amount'          => \App\Support\CommissionPolicy::fixedDeposit($l),
             // Null, not 20: a resolved number handed back here was posted
             // straight back on the next save and froze the country's rate into
@@ -1209,7 +1214,7 @@ class ListingDashboardService
             'online_payment_enabled'  => (bool) ($l->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
             'site_deposit_amount'     => \App\Support\CommissionPolicy::fixedDeposit($l, \App\Support\CommissionPolicy::CHANNEL_SITE),
-            'site_deposit_percentage' => (float) ($po['site_deposit_percentage'] ?? 10),
+            'site_deposit_percentage' => (float) ($po['site_deposit_percentage'] ?? 0),
             'site_online_enabled'     => (bool) ($po['site_online_enabled'] ?? false),
             'site_cash_enabled'       => (bool) ($po['site_cash_enabled'] ?? false),
         ];
@@ -1236,6 +1241,8 @@ class ListingDashboardService
             'payment_options' => [
                 'cash_on_arrival'         => (bool) ($pay['cash_on_arrival'] ?? false),
                 'deposit_enabled'         => $enabled,
+                'online_deposit_pct'      => $pay['online_deposit_pct'] ?? null,
+                'site_online_deposit_pct' => $pay['site_online_deposit_pct'] ?? null,
                 'deposit_amount'          => $amount,
                 'deposit_percentage'      => $pct,
                 'online_payment_enabled'  => $wallet || (bool) ($pay['online_payment_enabled'] ?? false),
@@ -1247,11 +1254,7 @@ class ListingDashboardService
                 'site_deposit_enabled'    => $wallet ? $enabled : (bool) ($pay['site_deposit_enabled'] ?? false),
                 'site_deposit_amount'     => (float) ($pay['site_deposit_amount'] ?? 0),
                 // Stored as a RECORD of the preview the merchant was shown, never
-                // as the authority. The own-site deposit is Bookboll's commission,
-                // derived at booking time by CommissionPolicy — accepting this
-                // number as the fee would let a merchant set their own rate by
-                // editing the payload. readmeAlamgir: "Ignore client-supplied
-                // commission percentages as authority."
+                // as the authority. CommissionPolicy resolves the fee at booking time.
                 'site_deposit_percentage' => (float) ($pay['site_deposit_percentage'] ?? 0),
                 'site_online_enabled'     => $wallet || (bool) ($pay['site_online_enabled'] ?? false),
                 // Superadmin grants each channel's fee-exempt cash option explicitly.

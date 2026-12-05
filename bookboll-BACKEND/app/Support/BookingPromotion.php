@@ -15,25 +15,22 @@ final class BookingPromotion
     {
         if (in_array($method,['cash','cash_on_arrival'],true)) return 0;
         $currency = CommissionPolicy::currencyFor($listing);
-        $fixed = CommissionPolicy::fixedDeposit($listing, $surface);
-        if ($method === 'deposit_remaining_on_arrival' && $fixed > 0) {
-            return round(min($gross, $fixed * max(1, $count)), 2);
-        }
         return Money::toMajor(Money::percentOf(Money::toMinor($gross, $currency), CommissionPolicy::effectiveRatePct($listing, $surface)), $currency);
+    }
+
+    public static function deposit(Listing $listing, float $gross, string $surface): float
+    {
+        $currency = CommissionPolicy::currencyFor($listing);
+        $quote = CommissionPolicy::quote($listing, $surface, Money::toMinor($gross, $currency), $currency, 'deposit');
+        return Money::toMajor($quote['due_now_minor'], $currency);
     }
 
     public static function discount(Promocode $promo, Listing $listing, float $gross, string $surface, string $method, int $count = 1): float
     {
         if ($promo->comeback_booking_id && $surface !== 'marketplace') return 0;
         $discount = (float) $promo->applyDiscount($gross);
-        $budget = self::platformFunded($promo) ? self::fee($listing, $gross, $surface, $method, $count)
-            : (self::hasFixedDeposit($listing, $surface, $method) ? max(0, $gross - self::fee($listing, $gross, $surface, $method, $count)) : $gross);
+        $budget = self::platformFunded($promo) ? self::fee($listing, $gross, $surface, $method, $count) : $gross;
         return round(min($discount, $budget), 2);
-    }
-
-    private static function hasFixedDeposit(Listing $listing, string $surface, string $method): bool
-    {
-        return $method === 'deposit_remaining_on_arrival' && CommissionPolicy::fixedDeposit($listing, $surface) > 0;
     }
 
     /** Price each slot first so rounding and fixed deposits cannot overspend a fee. */
@@ -42,15 +39,14 @@ final class BookingPromotion
         $funded = self::platformFunded($promo);
         $fees = array_map(fn ($gross) => self::fee($listing, $gross, $surface, $method), $grossAmounts);
         $weights = $funded ? $fees : $grossAmounts;
-        if ($promo && !$funded && self::hasFixedDeposit($listing, $surface, $method)) {
-            $weights = array_map(fn ($i) => max(0, $grossAmounts[$i] - $fees[$i]), array_keys($grossAmounts));
-        }
         $discount = $promo && (!$promo->comeback_booking_id || $surface === 'marketplace')
             ? min((float) $promo->applyDiscount(array_sum($grossAmounts)), array_sum($weights)) : 0;
         $parts = self::distribute($discount, $weights);
         $platform = $funded ? $parts : array_fill(0, count($parts), 0.0);
         $netFees = array_map(fn ($i) => max(0, self::fee($listing, $grossAmounts[$i] - $parts[$i] + $platform[$i], $surface, $method) - $platform[$i]), array_keys($grossAmounts));
-        return ['discount' => round(array_sum($parts), 2), 'parts' => $parts, 'platform_parts' => $platform,
+        $deposit = $method === 'deposit_remaining_on_arrival'
+            ? array_sum(array_map(fn ($i) => max(0, self::deposit($listing, $grossAmounts[$i] - $parts[$i] + $platform[$i], $surface) - $platform[$i]), array_keys($grossAmounts))) : 0;
+        return ['deposit' => round($deposit, Money::exponent(CommissionPolicy::currencyFor($listing))), 'discount' => round(array_sum($parts), 2), 'parts' => $parts, 'platform_parts' => $platform,
             'platform_discount' => round(array_sum($platform), 2), 'fee_parts' => $netFees, 'fee' => round(array_sum($netFees), 2)];
     }
 

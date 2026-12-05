@@ -1784,27 +1784,7 @@ class PaymentService
                 $totalPrice = 0;
             }
 
-            $paymentAmount = $totalPrice;
-            $paymentType = 'full';
-
-            if ($validated['payment_method'] === 'deposit_remaining_on_arrival') {
-                // The deposit is Bookboll's share, so a rewards discount comes off
-                // it: work the deposit out on the pre-reward price, then reduce it.
-                // Mirrors BookingService::createSingleBooking, so the Stripe charge
-                // and the deposit row it settles are the same number.
-                $loyaltyDiscount = max(0.0, (float) ($prepared['loyaltyDiscount'] ?? 0) + (float) ($prepared['platformPromoDiscount'] ?? 0));
-                $paymentAmount = max(0.0, round($this->depositToCharge(
-                    $listing,
-                    $totalPrice + $loyaltyDiscount,
-                    $totalBookings,
-                    (string) ($validated['surface'] ?? 'marketplace')
-                ) - $loyaltyDiscount, 2));
-                $paymentType = 'deposit';
-            }
-
-            if ($totalPrice <= 0) {
-                $paymentAmount = 0;
-            }
+            $paymentType = $validated['payment_method'] === 'deposit_remaining_on_arrival' ? 'deposit' : 'full';
 
             $bookingRequest = new \Illuminate\Http\Request();
             $bookingRequest->merge(array_merge($validated, [

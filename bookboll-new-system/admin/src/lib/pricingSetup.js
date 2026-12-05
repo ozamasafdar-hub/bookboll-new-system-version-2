@@ -36,3 +36,8 @@ export function pricingSetupGate() {
     reset: () => dismissed.clear(),
   }
 }
+
+export const pricingRecommendations = {
+  dynamic: { title: 'Dynamic pricing', description: 'Set a different price for peak hours or quieter days.' },
+  extension: { title: 'Session extension discount', description: 'Offer a discount when customers book the next available slot.' },
+}

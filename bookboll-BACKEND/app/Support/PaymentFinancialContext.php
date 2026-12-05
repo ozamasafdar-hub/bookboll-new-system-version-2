@@ -61,6 +61,10 @@ final class PaymentFinancialContext
             'venue_id' => $booking->venue_id,
             'recorded_at' => now()->toIso8601String(),
         ];
+        if ($booking->payment_method === 'deposit_remaining_on_arrival' && $booking->commission_fee_minor !== null) {
+            $deposit = Money::toMinor($booking->payment_breakdown['deposit_amount'] ?? 0, $booking->commission_currency);
+            if ($deposit > $context['net_fee_minor']) $context['deposit_minor'] = $deposit;
+        }
         if (\App\Services\BusinessWalletLedger::enabled() && config('business_wallet.processing_fees', true)) {
             $context['processing_fee_policy'] = \App\Services\StripeProcessingFees::POLICY;
         }
@@ -87,6 +91,16 @@ final class PaymentFinancialContext
                 $context['offline_fee_accepted_by'] = auth()->id();
             }
         }
+        self::assertDepositWallet($context);
         return $context;
+    }
+
+    /** A provider's deposit share requires a settlement wallet and a verifiable Stripe charge. */
+    public static function assertDepositWallet(array $context): void
+    {
+        if (($context['operator'] ?? '') === 'bookboll' || !isset($context['deposit_minor'])) return;
+        abort_unless(($context['wallet_version'] ?? null) === 2 && !empty($context['business_id'])
+            && ($context['processing_fee_policy'] ?? null) === \App\Services\StripeProcessingFees::POLICY,
+            422, 'Enable the provider settlement wallet before collecting a shared online deposit.');
     }
 }

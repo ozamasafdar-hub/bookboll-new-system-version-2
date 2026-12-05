@@ -57,13 +57,13 @@ it('resolves listing then business independently, retaining fixed marketplace de
     $this->business->forceFill(['marketplace_commission_rate'=>21.5,'website_commission_rate'=>8.25])->save();
     $this->listing->forceFill(['commission_rate'=>17.25,'website_commission_rate'=>0])->save();
     $deposit=CommissionPolicy::quote($this->listing,'marketplace',35000,'QAR','deposit');
-    expect($deposit['fee_minor'])->toBe(10000)->and($deposit['fee_type'])->toBe('fixed_deposit')
-        ->and($deposit['merchant_share_minor'])->toBe(25000)->and($deposit['rate_source'])->toBe('listing');
+    expect($deposit['due_now_minor'])->toBe(10000)->and($deposit['fee_minor'])->toBe(6038)->and($deposit['fee_type'])->toBe('percentage')
+        ->and($deposit['merchant_share_minor'])->toBe(28962)->and($deposit['rate_source'])->toBe('listing');
     expect(CommissionPolicy::quote($this->listing,'marketplace',35000,'QAR','online')['fee_minor'])->toBe(6038);
     expect(CommissionPolicy::quote($this->listing,'site',35000,'QAR','deposit')['fee_minor'])->toBe(0);
     $this->listing->forceFill(['commission_rate'=>null,'website_commission_rate'=>null])->save();
     expect(CommissionPolicy::resolve($this->listing,'site'))->toBe(['rate'=>8.25,'source'=>'business']);
-    expect(CommissionPolicy::quote($this->listing,'marketplace',5000,'QAR','deposit')['fee_minor'])->toBe(5000);
+    expect(CommissionPolicy::quote($this->listing,'marketplace',5000,'QAR','deposit')['due_now_minor'])->toBe(3500);
 });
 
 it('preserves legacy fixed deposits on ordinary saves and controls both listing override fields', function ($owned) {
@@ -85,10 +85,12 @@ it('prevents provider fee edits while preserving their fixed deposit when changi
     $url='/api/admin/listings/dashboard/'.$this->listing->id;
     $this->actingAs($this->owner)->putJson($url,['payment'=>['deposit_enabled'=>true]])->assertOk()->assertJsonPath('success',true);
     expect(CommissionPolicy::fixedDeposit($this->listing->fresh()))->toBe(100.0)->and(CommissionPolicy::fixedDeposit($this->listing->fresh(),'site'))->toBe(35.0);
-    foreach ([['commission_rate'=>0],['website_commission_rate'=>0],['payment'=>['deposit_amount'=>0]],['payment'=>['site_deposit_amount'=>0]],['payment'=>['site_deposit_amount'=>99]]] as $payload) $this->putJson($url,$payload)->assertForbidden();
-    $legacy = new \Illuminate\Http\Request(['payment_options'=>['deposit'=>['amount'=>0]]]);
+    foreach ([['commission_rate'=>0], ['website_commission_rate'=>0]] as $payload) $this->putJson($url, $payload)->assertForbidden();
+    $this->putJson($url, ['payment'=>['site_deposit_amount'=>99]])->assertOk();
+    expect(CommissionPolicy::fixedDeposit($this->listing->fresh(), 'site'))->toBe(99.0);
+    $legacy = new \Illuminate\Http\Request(['payment_options'=>['deposit'=>['amount'=>246]]]);
     $legacy->setUserResolver(fn () => $this->owner);
-    expect(fn () => \App\Support\ListingFeeControl::prepare($legacy,$legacy->all(),$this->listing,'payment_options'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(fn () => \App\Support\ListingFeeControl::prepare($legacy,$legacy->all(),$this->listing,'payment_options'))->toThrow(\Illuminate\Validation\ValidationException::class);
 });
 
 it('saves independent website fixed deposits and restores percentage fees when cleared', function ($owned) {
@@ -98,9 +100,9 @@ it('saves independent website fixed deposits and restores percentage fees when c
     $this->getJson($url)->assertOk()->assertJsonPath('data.payment.site_deposit_amount',60);
     $listing=$this->listing->fresh();
     expect(CommissionPolicy::fixedDeposit($listing))->toBe(100.0);
-    expect(CommissionPolicy::quote($listing,'site',35000,'QAR','deposit')['fee_minor'])->toBe(6000);
+    expect(CommissionPolicy::quote($listing,'site',35000,'QAR','deposit')['due_now_minor'])->toBe(6000);
     expect(CommissionPolicy::quote($listing,'site',35000,'QAR','online')['fee_minor'])->toBe(3500);
-    expect(CommissionPolicy::quote($listing,'site',4000,'QAR','deposit')['fee_minor'])->toBe(4000);
+    expect(CommissionPolicy::quote($listing,'site',4000,'QAR','deposit')['due_now_minor'])->toBe(2800);
     $this->putJson($url,['payment'=>['site_deposit_enabled'=>true]])->assertOk();
     expect(CommissionPolicy::fixedDeposit($this->listing->fresh(),'site'))->toBe(60.0);
     foreach ([-1,1.234,100000000] as $amount) $this->putJson($url,['payment'=>['site_deposit_amount'=>$amount]])->assertUnprocessable();
@@ -150,7 +152,7 @@ it('reviews venue rates before applying and preserves child overrides and fixed 
     $this->putJson($url,$payload+['confirmed'=>true,'review_token'=>$preview['review_token']])->assertOk();
     $listing=$this->listing->fresh();
     expect(CommissionPolicy::resolve($listing,'site'))->toBe(['rate'=>6.0,'source'=>'venue']);
-    expect(CommissionPolicy::quote($listing,'marketplace',35000,'QAR','deposit')['fee_minor'])->toBe(10000);
+    expect(CommissionPolicy::quote($listing,'marketplace',35000,'QAR','deposit')['fee_minor'])->toBe(4550);
     expect(AuditLog::where('action','venue.fees_changed')->count())->toBe(1);
     $this->getJson('/api/admin/reference-data')->assertOk()->assertJsonFragment(['website'=>['rate'=>6,'source'=>'venue']]);
 })->with([false,true]);
@@ -283,4 +285,39 @@ it('enforces the business grant and direct platform exceptions on both booking c
     expect($this->listing->fresh()->online_payment)->toBeFalse();
     $this->actingAs($this->superadmin)->putJson($url, ['full_online_disabled' => false])->assertOk();
     expect($this->listing->fresh()->online_payment)->toBeTrue();
+});
+
+it('enforces the inherited fee floor and 70 percent ceiling for either deposit type on provider saves', function () {
+    $this->venue->forceFill(['marketplace_commission_rate'=>7, 'website_commission_rate'=>12])->save();
+    $this->listing->forceFill(['base_price'=>100, 'payment_options'=>[]])->save();
+    $url = '/api/admin/listings/dashboard/'.$this->listing->id;
+    $this->actingAs($this->owner);
+    foreach (['' => 7, 'site_' => 12] as $prefix => $minimum) {
+        $mode = $prefix.'deposit_mode';
+        $amount = $prefix.'deposit_amount';
+        $pct = $prefix.'online_deposit_pct';
+        foreach ([$minimum - 0.01, 70.01] as $invalid) {
+            $this->putJson($url, ['payment'=>[$mode=>'fixed', $amount=>$invalid]])->assertUnprocessable();
+            $this->putJson($url, ['payment'=>[$mode=>'percentage', $pct=>$invalid]])->assertUnprocessable();
+        }
+        foreach ([$minimum, 70] as $valid) {
+            $this->putJson($url, ['payment'=>[$mode=>'fixed', $amount=>$valid]])->assertOk()->assertJsonPath('success',true);
+            expect(CommissionPolicy::fixedDeposit($this->listing->fresh(), $prefix ? 'site' : 'marketplace'))->toBe((float)$valid);
+            $this->putJson($url, ['base_price'=>5])->assertUnprocessable();
+            $this->putJson($url, ['payment'=>[$mode=>'fixed', $amount=>null]])->assertUnprocessable();
+            $this->putJson($url, ['payment'=>[$mode=>'percentage', $pct=>$valid]])->assertOk()->assertJsonPath('success',true);
+            expect(CommissionPolicy::fixedDeposit($this->listing->fresh(), $prefix ? 'site' : 'marketplace'))->toBe(0.0);
+        }
+    }
+    expect(CommissionPolicy::depositMinor(1001, 7, 70, 0))->toBe(700)
+        ->and(fn () => CommissionPolicy::depositMinor(10000, 71, 70, 0))->toThrow(\Illuminate\Validation\ValidationException::class);
+});
+
+it('reserves booking access for platform editors on listing updates and quick edits', function () {
+    $url = '/api/admin/listings/dashboard/'.$this->listing->id;
+    $this->actingAs($this->owner)->putJson($url, ['show_on_customer'=>false])->assertForbidden();
+    $this->patchJson($url, ['show_on_admin'=>false])->assertForbidden();
+    $this->actingAs($this->superadmin)->putJson($url, ['show_on_customer'=>false])->assertOk();
+    $this->actingAs($this->owner)->putJson($url, ['base_price'=>350])->assertOk();
+    expect((bool)$this->listing->fresh()->show_on_customer)->toBeFalse();
 });

@@ -81,6 +81,14 @@ final class BookingActivity
         $identifiedByVenue=$identifiedQuery()->selectRaw('venue_id, COUNT(DISTINCT user_id) AS customers')->groupBy('venue_id')->pluck('customers','venue_id');
         foreach($venues as &$venue) $venue['customers']=(int)($identifiedByVenue[$venue['id']] ?? 0);
         unset($venue);
+        $walkIn = \App\Models\User::where('email', 'walkin@bookboll.local')->value('id');
+        $listings = $eligible()->select('venue_id', 'listing_id')
+            ->selectRaw('COUNT(*) AS bookings, COUNT(DISTINCT NULLIF(user_id, ?)) AS customers', [$walkIn ?? 0])
+            ->groupBy('venue_id', 'listing_id')->orderByDesc('bookings')->orderBy('listing_id')->get()
+            ->map(fn ($row) => [
+                'id' => (string) $row->listing_id, 'venue_id' => (string) $row->venue_id,
+                'bookings' => (int) $row->bookings, 'customers' => (int) $row->customers,
+            ])->all();
         return [
             'version'=>1,'matched'=>$matched,'active'=>$count,'customers'=>$customers,'identified_bookings'=>$identified,
             'walk_in_bookings'=>$count-$identified,'per_customer'=>$customers ? round($identified/$customers,2) : null,
@@ -95,7 +103,7 @@ final class BookingActivity
             'frequency'=>array_map(fn($key)=>['label'=>[1=>'1 booking',2=>'2 bookings',3=>'3–4 bookings',5=>'5+ bookings'][$key],'value'=>$buckets[$key]],array_keys($buckets)),
             'hours'=>$eligible()->selectRaw('HOUR(start_time) AS hour, COUNT(*) AS bookings')->whereNotNull('start_time')->groupBy('hour')->orderBy('hour')->get()
                 ->map(fn($r)=>['label'=>sprintf('%02d:00',$r->hour),'value'=>(int)$r->bookings])->all(),
-            'venues'=>$venues,'coverage'=>['status'=>'complete','matched'=>$matched],
+            'venues'=>$venues,'listings'=>$listings,'coverage'=>['status'=>'complete','matched'=>$matched],
         ];
     }
 }

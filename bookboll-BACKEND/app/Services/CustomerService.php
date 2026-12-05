@@ -1077,6 +1077,11 @@ class CustomerService
      * AccessScope::customerIdsInScope() so this list and the marketing composer can
      * never drift apart.
      */
+    public function directoryCount(Request $request): int
+    {
+        return $this->scopedCustomerQuery($request)->where(fn ($q) => $q->whereNull('email')->orWhere('email', '!=', 'walkin@bookboll.local'))->count();
+    }
+
     protected function scopedCustomerQuery(?Request $request = null)
     {
         return AccessScope::applyCustomerScope(

@@ -1513,7 +1513,7 @@ class BookingService
                 'id'             => (string) $l->id,
                 'location_id'    => $l->venue_id ? (string) $l->venue_id : null,
                 'name'           => $l->name,
-                'sport_category' => $l->sportsCategory?->name,
+                'sport_category' => $l->sport_category ?: $l->sportsCategory?->name,
                 'booking_color'  => $l->calendar_color ?: '#64748b',
                 'status'         => $l->status,
             ])->values()
@@ -2147,7 +2147,7 @@ class BookingService
 
         $fee = (float) $formData['_remaining_promo_fee'];
         $policy['fee_minor'] = Money::toMinor($fee, $currency);
-        $policy['due_now_minor'] = $method === 'deposit' ? $policy['fee_minor'] : $policy['total_minor'];
+        $policy['due_now_minor'] = $method === 'deposit' ? Money::toMinor($formData['_promo_deposit'], $currency) : $policy['total_minor'];
         $result = $rewards->reserve(
             $quoteId,
             isset($formData['loyalty_points']) ? (int) $formData['loyalty_points'] : null,
@@ -2164,16 +2164,8 @@ class BookingService
     /**
      * Why an own-site booking cannot go ahead with the method it asked for.
      *
-     * Own-site listings offer exactly two things:
-     *   • deposit + the rest on arrival — the deposit is Bookboll's commission,
-     *     and it works without a payout connection;
-     *   • full payment online — which needs an active payout route for the
-     *     venue's country, because the merchant's share has to reach them.
-     *
-     * Full payment on arrival was removed from own-site bookings, so cash is
-     * refused here even if a legacy listing still has the flag set. A listing
-     * with neither method enabled takes no own-site bookings at all rather than
-     * quietly falling back to cash.
+     * Check the listing's channel settings. A deposit above the agreed platform
+     * fee also needs a provider wallet, validated when freezing the booking terms.
      *
      * @return array<string, array<int, string>>|null
      */
@@ -2190,7 +2182,6 @@ class BookingService
             return ['payment_method' => ['Online booking is not available for this listing yet.']];
         }
 
-        // Cash is gone from this channel, whatever the stored flags say.
         if (in_array($method, ['cash_on_arrival', 'paid_cash', 'cash'], true) && !($po[$site ? 'site_cash_enabled' : 'cash_on_arrival'] ?? false)) {
             return ['payment_method' => ['Payment on arrival is not available for online bookings.']];
         }
@@ -2281,7 +2272,11 @@ class BookingService
         }
 
         $weights = array_column($quote['slots'], 'subtotal');
-        $promotion = \App\Support\BookingPromotion::breakdown($promocode, $listing, $weights, $formData['surface'] ?? 'marketplace', $formData['payment_method']);
+        try {
+            $promotion = \App\Support\BookingPromotion::breakdown($promocode, $listing, $weights, $formData['surface'] ?? 'marketplace', $formData['payment_method']);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return ['errors' => $e->errors()];
+        }
         $totalDiscount = $promotion['discount'];
         if ($promocode && $totalDiscount <= 0) return ['errors' => ['promocode' => ['This code has no available discount for this checkout.']]];
 
@@ -2295,6 +2290,7 @@ class BookingService
         // Rewards, applied where BOTH payment entry points pass. The discount
         // is whatever the server quoted, never what the client asked for.
         $formData['_remaining_promo_fee'] = $promotion['fee'];
+        $formData['_promo_deposit'] = $promotion['deposit'];
         $rewards = $this->applyRewardsQuote($user, $listing, $formData, $combinedSubtotal - $totalDiscount);
         if (isset($rewards['errors'])) {
             return ['errors' => $rewards['errors']];
@@ -3044,16 +3040,9 @@ class BookingService
                     }
                 } elseif ($newPaymentStatus === BookingPaymentStatus::DEPOSIT_PAID) {
                     $totalPrice    = $updateData['total_price'] ?? $booking->total_price;
-                    $depositAmount = 0;
-
-                    if (! empty($listing->payment_options['deposit'])) {
-                        $deposit = $listing->payment_options['deposit'];
-                        if (! empty($deposit['amount']) && $deposit['amount'] > 0) {
-                            $depositAmount = $deposit['amount'];
-                        } elseif (! empty($deposit['percentage']) && $deposit['percentage'] > 0) {
-                            $depositAmount = floor($totalPrice * ($deposit['percentage'] / 100));
-                        }
-                    }
+                    $depositAmount = \App\Support\BookingPromotion::deposit(
+                        $listing, $totalPrice, $booking->commission_channel ?? CommissionPolicy::CHANNEL_MARKETPLACE
+                    );
 
                     $updateData['payment_breakdown'] = [
                         'deposit_amount'   => $depositAmount,
@@ -3929,7 +3918,8 @@ class BookingService
                 default                        => BookingPaymentStatus::PENDING,
             };
 
-            $depositAmount = \App\Support\BookingPromotion::fee($listing, $preRewardTotal, $formData['surface'] ?? 'marketplace', $formData['payment_method']);
+            $depositAmount = $formData['payment_method'] === 'deposit_remaining_on_arrival'
+                ? \App\Support\BookingPromotion::deposit($listing, $preRewardTotal, $formData['surface'] ?? 'marketplace') : 0;
 
             $remainingAmount = max(0, $preRewardTotal - $depositAmount);
             [$depositAmount, $remainingAmount] = $netOfReward((float) $depositAmount, (float) $remainingAmount);
@@ -3983,10 +3973,7 @@ class BookingService
 
             if ($isPaymentSkipped) {
             } elseif ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) {
-                $depositAmount = \App\Support\BookingPromotion::fee($listing, $preRewardTotal, $formData['surface'] ?? 'marketplace', $formData['payment_method']);
-
-                // Same rule as the booking columns above: reward off the deposit.
-                [$depositAmount, $remainingRowAmount] = $netOfReward((float) $depositAmount, (float) ($preRewardTotal - $depositAmount));
+                $remainingRowAmount = $remainingAmount;
 
                 // Create deposit payment - pending if no payment_intent_id (Stripe checkout), paid if payment_intent_id exists
                 $depositPaymentStatus = $paymentIntentId ? PaymentStatus::PAID : PaymentStatus::PENDING;
@@ -4011,20 +3998,22 @@ class BookingService
                     'payment_id'        => generatePaymentId($booking->id, PaymentType::DEPOSIT),
                 ]);
 
-                $this->paymentModel::create([
-                    // The currency this money is in — without it the row reports as
-                    // "Unknown currency" on the Payments page.
-                    'currency'   => $this->bookingCurrency($booking),
-                    'date'       => null,
-                    'user_id'    => $user->id,
-                    'booking_id' => $booking->id,
-                    'method'     => PaymentMethod::CASH,
-                    'type'       => PaymentType::REMAINING,
-                    'status'     => PaymentStatus::PENDING,
-                    'amount'     => $remainingRowAmount,
-                    'notes'      => 'Remaining payment pending for booking #' . $booking->booking_id,
-                    'payment_id' => generatePaymentId($booking->id, PaymentType::REMAINING),
-                ]);
+                if ($remainingRowAmount > 0) {
+                    $this->paymentModel::create([
+                        // The currency this money is in — without it the row reports as
+                        // "Unknown currency" on the Payments page.
+                        'currency'   => $this->bookingCurrency($booking),
+                        'date'       => null,
+                        'user_id'    => $user->id,
+                        'booking_id' => $booking->id,
+                        'method'     => PaymentMethod::CASH,
+                        'type'       => PaymentType::REMAINING,
+                        'status'     => PaymentStatus::PENDING,
+                        'amount'     => $remainingRowAmount,
+                        'notes'      => 'Remaining payment pending for booking #' . $booking->booking_id,
+                        'payment_id' => generatePaymentId($booking->id, PaymentType::REMAINING),
+                    ]);
+                }
             } else {
                 $paymentMethod = match (trim($formData['payment_method'])) {
                     'paid_cash'          => PaymentMethod::CASH,
@@ -4411,6 +4400,10 @@ class BookingService
 
         $activity = $request->boolean('with_activity') || $request->boolean('analytics_only')
             ? BookingActivity::summarize($query,$filters) : null;
+        if ($activity !== null && $request->boolean('with_directory_count')
+            && $request->user()?->hasCapability(\App\Support\Capabilities::MANAGE_CUSTOMERS)) {
+            $activity['directory_customers'] = app(CustomerService::class)->directoryCount($request);
+        }
         $lookups = $this->dashboardLookups($request->boolean('with_customers'));
         $metadata = [
             'activity'=>$activity, 'filters'=>$filters,
@@ -5321,6 +5314,10 @@ class BookingService
                 DB::rollBack();
                 return sendError('Select an unpaid offline receipt for an active booking.', [], 422);
             }
+            if ($booking->payments()->where('type', 'deposit')->where('method', 'online')->whereIn('status', ['pending','unpaid'])->exists()) {
+                DB::rollBack();
+                return sendError('Collect the online deposit before accepting the arrival balance.', [], 409);
+            }
             $depositRefund = $booking->payments()->where('type','deposit')->where('method','online')
                 ->whereHas('paymentRefund', fn ($q) => $q->whereNotIn('status',['failed','canceled']))->exists();
             if ($depositRefund) {
@@ -5628,7 +5625,7 @@ class BookingService
             'custom_slots'      => $l->customSlots(),
             'booking_color'  => $l->calendar_color ?: '#64748b',
             'listing_type'   => 'court',
-            'sport_category' => $l->sportsCategory?->name,
+            'sport_category' => $l->sport_category ?: $l->sportsCategory?->name,
             'online_payment' => (bool) ($l->online_payment ?? false),
             'add_ons'        => $l->relationLoaded('addOns')
                 ? $l->addOns->map(fn($a) => [

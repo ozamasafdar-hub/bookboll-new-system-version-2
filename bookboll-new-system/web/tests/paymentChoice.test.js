@@ -5,6 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import * as booking from '../src/customer/booking.js'
+import * as money from '../src/lib/money.js'
 import * as slots from '../src/lib/slots.js'
 
 // Exercise the actual checkout setup with its I/O replaced. No live slots,
@@ -43,6 +44,7 @@ function checkout(t, paymentOptions = options, {site = false, providerHasPayout 
     '../../customer/hostDraft.js': { hostDraft: {} },
     '../../customer/booking.js': booking,
     '../../lib/slots.js': slots,
+    '../../lib/money.js': money,
     '../../customer/apiBooking.js': {
       holdToken: () => 'test', PAY_MAP: { online: 'online_payment', deposit: 'deposit_remaining_on_arrival', cash: 'cash_on_arrival' },
       createCustomerBookingsMulti: async input => { calls.push(input); return { redirect: true } },
@@ -296,4 +298,24 @@ test('configured own-site cash reaches booking creation and all other listings r
     assert.equal(adapter.requests.at(-1).body.surface,'site')
     assert.equal(adapter.requests.at(-1).body.payment_method,adapter.PAY_MAP[method])
   }
+})
+
+test('fixed deposits on cheaper and higher-priced slots respect the cap and fee independently', async () => {
+  const { paymentSplit } = await import('../src/customer/booking.js')
+  assert.equal(paymentSplit('deposit', 30, 0, 50, 1, 'QAR', 7).online, 21)
+  assert.equal(paymentSplit('deposit', 1000, 0, 50, 1, 'QAR', 7).online, 70)
+  assert.equal(paymentSplit('deposit', 10.01, 85, 0, 1, 'QAR', 7).online, 7)
+})
+
+test('checkout adds the individually bounded deposits for a mixed-price booking', async t => {
+  const { state } = checkout(t, { ...options, deposit_amount: 50, deposit_floor_pct: 7 })
+  state.selectedByDate.value = { '2030-06-01': [
+    {start_time:'10:00', end_time:'11:00', price:30},
+    {start_time:'11:00', end_time:'12:00', price:100},
+  ] }
+  await vue.nextTick()
+  state.payMethod.value = 'deposit'
+  await vue.nextTick()
+  assert.equal(state.paySplit.value.online, 71)
+  assert.equal(state.paySplit.value.arrival, 59)
 })

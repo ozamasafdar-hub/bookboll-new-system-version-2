@@ -1,0 +1,31 @@
+<script setup>
+import { onBeforeUnmount, ref } from 'vue'
+import { TriangleAlert, ArrowRight } from 'lucide-vue-next'
+import { pricingRecommendations } from '../lib/pricingSetup.js'
+defineProps({ features: Array })
+const emit=defineEmits(['setup'])
+const panel=ref(null), trigger=ref(null), open=ref(false), position=ref({})
+let timer
+function show() {
+  clearTimeout(timer)
+  const box=trigger.value.getBoundingClientRect()
+  position.value={left:Math.max(8, Math.min(window.innerWidth-304,box.left))+'px',top:(window.innerHeight-box.bottom>210?box.bottom:Math.max(8,box.top-190))+'px'}
+  open.value=true
+}
+function focusFirst(){show();requestAnimationFrame(()=>panel.value?.querySelector('button')?.focus())}
+function hide() {clearTimeout(timer);open.value=false}
+function stay(){clearTimeout(timer)}
+function later() {stay();timer=setTimeout(()=>{if (!panel.value?.contains(document.activeElement) && document.activeElement!==trigger.value) hide()},140)}
+function escape(){ hide();trigger.value?.focus();hide() }
+onBeforeUnmount(()=>clearTimeout(timer))
+</script>
+<template>
+  <button v-if="features.length" ref="trigger" class="recommend-tag" type="button" :aria-expanded="open" aria-haspopup="dialog" @mouseenter="show" @mouseleave="later" @focus="show" @blur="later" @click.stop="show" @keydown.esc.stop="escape" @keydown.down.prevent="focusFirst" @keydown.tab="if(open && !$event.shiftKey){$event.preventDefault(); focusFirst()}"><TriangleAlert :size="13"/>Recommendation · Increase your sales</button>
+  <Teleport to="body"><div v-if="open" ref="panel" role="dialog" aria-label="Listing recommendations" class="recommend-pop" :style="position" @mouseenter="stay" @mouseleave="later" @focusin="stay" @focusout="later" @keydown.esc.stop="escape">
+    <button v-for="key in features" :key="key" type="button" @click="hide(); emit('setup',key)"><span><strong>{{ pricingRecommendations[key].title }}</strong><small>{{ pricingRecommendations[key].description }}</small></span><ArrowRight :size="16"/></button>
+    <button class="dismiss" type="button" @click="escape">Close</button>
+  </div></Teleport>
+</template>
+<style scoped>
+.recommend-tag{display:inline-flex;align-items:center;gap:5px;background:var(--warning-bg,#fff6df);color:var(--warning-ink,#85500a);border:1px solid #ca943b66;border-radius:5px;margin-top:5px;padding:3px 6px;font:inherit;font-size:11px;cursor:pointer}.recommend-pop{position:fixed;z-index:12000;width:min(296px,94vw);padding:8px;background:var(--surface,#fff);color:var(--text);box-shadow:0 8px 30px #14314a25;border:1px solid var(--border);border-radius:9px}.recommend-pop button{display:flex;align-items:center;width:100%;gap:10px;padding:8px;background:none;border:0;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.recommend-pop button:hover,.recommend-pop button:focus-visible{background:var(--primary-soft)}.recommend-pop small{display:block;color:var(--text-muted);font-size:12px}.recommend-pop .dismiss{justify-content:flex-end;font-size:12px}
+</style>

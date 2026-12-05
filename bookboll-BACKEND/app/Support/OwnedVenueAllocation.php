@@ -20,9 +20,10 @@ final class OwnedVenueAllocation
         } elseif (!in_array($channel, ['marketplace', 'site'], true)) {
             return null;
         } elseif ($type === 'deposit' && ($payment['method'] ?? '') === 'online') {
-            // The actual retained deposit is the platform fee, including any
-            // recorded discount. Never charge another fee on its arrival balance.
-            $fee = $amount;
+            // Shared deposits retain the agreed booking fee after any
+            // recorded discount. Older fee-only deposits retain their original allocation.
+            $fee = isset($context['deposit_minor']) ? (int) $context['net_fee_minor'] : $amount;
+            if ($fee < 0 || $fee > $amount) return null;
         } elseif (in_array($type, ['remaining', 'balance'], true)
             && ($context['payment_method'] ?? '') === 'deposit_remaining_on_arrival') {
             $fee = 0;

@@ -10,7 +10,7 @@ import { useSeo } from '../../lib/seo.js'
 useSeo({ title: 'Host a game, hangout or tournament', description: 'Set up your own pickup game, social hangout or tournament, pick a venue and invite players — host on Bookboll.', path: '/host-game' })
 import { loadLocations, loadFacility, loadFacilities, loadListing } from '../../customer/data.js'
 import { canModerateCommunity } from '../../lib/communityAccess.js'
-import { createGame, gamesEnabled, probeGames, tournamentsEnabled, probeTournaments, hangoutLocationEnabled, probeHangoutLocation, ownSpotMinFee, ownSpotMinFeeCurrency, seatFee, seatFeeAt, eventSeatFeePct, SEAT_FEE_PCT, courtCommissionPct, courtDeposit, createTournament, courtPaymentPlan, splitCourt, PAY_METHOD_LABEL } from '../../customer/apiGames.js'
+import { createGame, gamesEnabled, probeGames, tournamentsEnabled, probeTournaments, hangoutLocationEnabled, probeHangoutLocation, ownSpotMinFee, ownSpotMinFeeCurrency, seatFeeAt, eventSeatFeePct, createTournament, courtPaymentPlan, splitCourt, PAY_METHOD_LABEL } from '../../customer/apiGames.js'
 import { PLAY_FORMATS } from '../../customer/matchmaking.js'
 import { loadDayAvailability, buildDaySlots, holdSlots } from '../../customer/apiBooking.js'
 import { hostDraft, saveHostDraft, clearHostDraft } from '../../customer/hostDraft.js'
@@ -139,16 +139,13 @@ const gSlots = ref([])            // visible (non-past) slots for the day
 const gLoading = ref(false)
 const gSel = ref([])              // selected block's slots
 const gHoldExpiresAt = ref(0)     // epoch ms the game's picked slots are reserved until (0 = none)
-// The chosen court's commission rate — the SAME rate its normal venue bookings
-// use (listing → country → 15%), so the host's deposit matches a regular booking.
-const gCommissionPct = ref(null)
 // How this court may be paid for (the provider's own settings) and the host's pick.
 const payPlan = ref({ methods: [], depositAmount: 0, depositPercentage: 0 })
 const payMethod = ref('')
 const payLabel = PAY_METHOD_LABEL
 // Events per-seat commission — the chosen court's COUNTRY rate (admin-set on the
-// Countries page), else the platform default. Resolved async like gCommissionPct.
-const seatPct = ref(SEAT_FEE_PCT)
+// Countries page), resolved by the server for the selected court.
+const seatPct = ref(null)
 
 // ── TOURNAMENT state ──
 const numTeams = ref(0)
@@ -219,7 +216,7 @@ onMounted(async () => {
       pickTeams(tDraft.numTeams)            // rebuild the (empty) bracket structure
       ;(tDraft.games || []).forEach(sg => { // re-apply every already-scheduled game
         const gm = rounds.value[sg.round]?.games[sg.index]
-        if (gm) Object.assign(gm, { location_id: sg.location_id, listing_id: sg.listing_id, owned: sg.owned, date: sg.date, slot: sg.slot, venueName: sg.venueName, courtName: sg.courtName, commissionPct: sg.commissionPct, capacity: sg.capacity, holdExpiresAt: sg.holdExpiresAt })
+        if (gm) Object.assign(gm, { location_id: sg.location_id, listing_id: sg.listing_id, owned: sg.owned, date: sg.date, slot: sg.slot, venueName: sg.venueName, courtName: sg.courtName, paymentPlan: sg.paymentPlan, capacity: sg.capacity, holdExpiresAt: sg.holdExpiresAt })
       })
       // Land the mobile bracket back on the round the host was just scheduling (else first open).
       activeBracketRound.value = tDraft.matchRound != null ? tDraft.matchRound : defaultBracketRound()
@@ -266,7 +263,7 @@ onMounted(async () => {
         date: pendingDate || '',
         slot: { start_time: sorted[0].start_time, end_time: sorted[sorted.length - 1].end_time, price: sorted.reduce((n, s) => n + (Number(s.price) || 0), 0) },
         venueName: card.pinText || d?.location?.name || '', courtName: card.name || d?.listing?.name || '',
-        commissionPct: await courtCommissionPct(card.id),   // deposit at this court's own booking rate
+        paymentPlan: await courtPaymentPlan(card.id),
         capacity: Math.max(1, Number(d?.listing?.max_bookings_per_slot) || 1),   // games this court can host per slot
         holdExpiresAt: pendingHold,   // this match's court is reserved until here
       })
@@ -395,8 +392,6 @@ function applyCourt(card, d) {
   gDate.value = ''; gSel.value = []; gSlots.value = []
   gCourtObj.value = d?.listing || null
   gOwned.value = d?.location ? !d.location.owner_user_id : false
-  gCommissionPct.value = null   // → default rate until the court's own rate resolves
-  courtCommissionPct(card.id).then(p => { if (gCourt.value === card.id) gCommissionPct.value = p })
   payPlan.value = { methods: [], depositAmount: 0, depositPercentage: 0 }
   payMethod.value = ''
   courtPaymentPlan(card.id).then(pl => {
@@ -544,6 +539,11 @@ const instantJoinHint = computed(() => {
 // What the host pays now vs on arrival: court deposit (Bookboll commission) or full
 // online for Bookboll venues, PLUS the non-refundable seats service fee (WAIVED
 // upfront when Stripe tickets are on — the fee is split from each ticket instead).
+function matchCourtSplit(price, plan) {
+  const method = ['online', 'deposit', 'cash'].find(option => plan?.methods?.includes(option))
+  return method ? splitCourt(price, method, plan) : { now: 0, arrival: 0 }
+}
+
 const hostCharge = computed(() => {
   const cur = currency.value
   if (isGameLike.value) {
@@ -573,7 +573,7 @@ const hostCharge = computed(() => {
   rounds.value.forEach(rd => rd.games.forEach(gm => {
     const p = Number(gm.slot?.price) || 0
     courtTotal += p
-    courtNow += gm.owned ? p : courtDeposit(p, gm.commissionPct)
+    courtNow += matchCourtSplit(p, gm.paymentPlan).now
   }))
   const serviceFee = effectiveTicketMode.value === 'stripe' ? 0 : seatFeeAt((Number(f.value.price_per_person) || 0) * (Number(numTeams.value) || 0), seatPct.value)
   return { cur, courtTotal, courtNow, courtArrival: courtTotal - courtNow, serviceFee, dueNow: courtNow + serviceFee, dueArrival: courtTotal - courtNow }
@@ -639,9 +639,9 @@ const arrivalBreakdown = computed(() => {
   }
   const map = {}
   rounds.value.forEach(rd => rd.games.forEach(gm => {
-    if (!gm.slot || gm.owned) return
+    if (!gm.slot) return
     const price = Number(gm.slot.price) || 0
-    const arrival = price - courtDeposit(price, gm.commissionPct)
+    const arrival = matchCourtSplit(price, gm.paymentPlan).arrival
     if (arrival <= 0) return
     const key = `${gm.location_id}|${gm.date}`
     if (!map[key]) map[key] = { name: venueName(gm.location_id), date: gm.date, amount: 0, games: 0 }
@@ -678,7 +678,7 @@ function serializeGames() {
   return rounds.value.flatMap((rd, r) => rd.games.map((gm, i) => ({
     round: r, index: i, location_id: gm.location_id, listing_id: gm.listing_id, owned: gm.owned,
     date: gm.date, slot: gm.slot ? { ...gm.slot } : null, venueName: gm.venueName, courtName: gm.courtName,
-    commissionPct: gm.commissionPct, capacity: gm.capacity, holdExpiresAt: gm.holdExpiresAt,
+    paymentPlan: gm.paymentPlan, capacity: gm.capacity, holdExpiresAt: gm.holdExpiresAt,
   })))
 }
 // Open a court's listing page to schedule the match in schedulingMatch.
@@ -711,8 +711,8 @@ async function loadTGameSlots(r, g) {
   const obj = gameCourtObj(gm)
   if (!obj || !gm.date) return
   gm.loading = true
-  // Deposit at this court's own booking commission rate (resolves in parallel).
-  courtCommissionPct(gm.listing_id).then(p => { gm.commissionPct = p })
+  const listingId = gm.listing_id
+  courtPaymentPlan(listingId).then(plan => { if (gm.listing_id === listingId) gm.paymentPlan = plan })
   eventSeatFeePct(gm.listing_id, seatOpts()).then(p => { seatPct.value = p })
   const avail = await loadDayAvailability(obj, gm.date)
   gm.daySlots = buildDaySlots(obj, gm.date, avail).filter(s => s.available)   // each game is one bookable slot
@@ -877,7 +877,7 @@ async function runAutoSchedule() {
     for (let g = 0; g < rounds.value[r].games.length; g++) {
       const b = roundBlocks[r][g], gm = rounds.value[r].games[g]
       gm.location_id = g0.location_id; gm.courts = g0.courts; gm.owned = g0.owned
-      gm.venueName = g0.venueName; gm.courtName = g0.courtName; gm.commissionPct = g0.commissionPct
+      gm.venueName = g0.venueName; gm.courtName = g0.courtName; gm.paymentPlan = g0.paymentPlan
       gm.capacity = Math.max(1, Number(courtObj.max_bookings_per_slot) || 1)
       gm.listing_id = g0.listing_id; gm.date = b.date; gm.daySlots = dayMap[b.date] || []; gm.err = ''
       gm.slot = { start_time: b.slots[0].start_time, end_time: b.slots[b.slots.length - 1].end_time, price: b.slots.reduce((n, x) => n + (Number(x.price) || 0), 0) }
@@ -1030,7 +1030,7 @@ function continueDraft() {
       pickTeams(hostDraft.numTeams)
       ;(hostDraft.games || []).forEach(sg => {
         const gm = rounds.value[sg.round]?.games[sg.index]
-        if (gm) Object.assign(gm, { location_id: sg.location_id, listing_id: sg.listing_id, owned: sg.owned, date: sg.date, slot: sg.slot, venueName: sg.venueName, courtName: sg.courtName, commissionPct: sg.commissionPct, capacity: sg.capacity, holdExpiresAt: sg.holdExpiresAt })
+        if (gm) Object.assign(gm, { location_id: sg.location_id, listing_id: sg.listing_id, owned: sg.owned, date: sg.date, slot: sg.slot, venueName: sg.venueName, courtName: sg.courtName, paymentPlan: sg.paymentPlan, capacity: sg.capacity, holdExpiresAt: sg.holdExpiresAt })
       })
       activeBracketRound.value = hostDraft.matchRound != null ? hostDraft.matchRound : defaultBracketRound()
       step.value = 3
@@ -1110,7 +1110,6 @@ async function publishTournament() {
       round: r, index: g, listing_id: gm.listing_id, location_id: gm.location_id,
       date: gm.date, start_time: gm.slot.start_time, end_time: gm.slot.end_time,
       price: Number(gm.slot.price) || 0, bookbollOwned: !!gm.owned,
-      commissionPct: gm.commissionPct ?? null,   // deposit at each court's own booking rate
     }))),
   })
   saving.value = false

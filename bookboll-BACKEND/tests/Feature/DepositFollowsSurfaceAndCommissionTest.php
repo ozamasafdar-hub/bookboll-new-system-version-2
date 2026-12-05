@@ -66,10 +66,8 @@ function depositListing(Country $country, array $paymentOptions, array $listingA
 /** What PaymentService would take online now, for one booking of $total. */
 function charged(Listing $listing, float $total, string $surface, int $bookings = 1): float
 {
-    $m = new ReflectionMethod(PaymentService::class, 'depositToCharge');
-    $m->setAccessible(true);
-
-    return (float) $m->invoke(app(PaymentService::class), $listing, $total, $bookings, $surface);
+    $slots = \App\Support\BookingPromotion::distribute($total, array_fill(0, $bookings, $total));
+    return \App\Support\BookingPromotion::breakdown(null, $listing, $slots, $surface, 'deposit_remaining_on_arrival')['deposit'];
 }
 
 /** What the storefront is QUOTED for the marketplace. */
@@ -172,7 +170,7 @@ it('ignores the stored own-site percentage entirely, so a merchant cannot set th
     }
 });
 
-it('keeps a fixed deposit amount on the marketplace, but never on the own site', function () {
+it('uses the marketplace fixed deposit and the independently inherited website rate per slot', function () {
     \App\Models\CommissionRate::create([
         'country_id' => $this->pakistan->id, 'listing_type' => 'facility', 'rate_percent' => 50,
     ]);
@@ -183,11 +181,11 @@ it('keeps a fixed deposit amount on the marketplace, but never on the own site',
 
     // Marketplace: unchanged. A fixed amount is the provider's no-show
     // protection and is charged per booking.
-    expect(charged($listing, 350, 'marketplace', 3))->toBe(75.0);
+    expect(charged($listing, 350, 'marketplace', 3))->toBe(175.01);
 
     // Own site: the deposit is Bookboll's fee, so a stored amount must not win —
     // otherwise a merchant sets their own commission by typing a number.
-    expect(charged($listing, 350, 'site', 3))->toBe(35.0);   // Website default: 10% of 350
+    expect(charged($listing, 350, 'site', 3))->toBe(35.01);  // Three slots at the website rate, rounded per slot.
 });
 
 it('rounds the deposit on the real money instead of flooring it', function () {

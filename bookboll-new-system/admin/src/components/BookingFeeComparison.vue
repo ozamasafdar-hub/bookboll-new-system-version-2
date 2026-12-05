@@ -23,8 +23,8 @@ const venueShare = key => selected.value?.rates?.[key] == null ? '—' : (100 - 
         <tr><th>Marketplace memberships</th><td><strong>{{ percent('program') }}</strong><small>{{ source('program') }}</small></td></tr>
         <tr><th>Provider dashboard · offline</th><td><strong>{{ percent('booking_offline') }}</strong><small>{{ source('booking_offline') }}</small></td></tr>
       </tbody></table>
-      <details><summary>Example: a website booking priced at 100</summary><p>Your share is <b>{{ venueShare('site') }}</b> before discounts and Stripe processing fees. A listing-specific rate or fixed deposit can change this example.</p></details>
-      <p class="fee-help">Full online payments also incur actual Stripe fees. Bookboll covers Stripe fees on booking deposits. The offline fee applies when staff create a booking or collect a membership payment.</p>
+      <details><summary>Example: a website booking priced at 100</summary><p>Your share is <b>{{ venueShare('site') }}</b> before discounts and Stripe processing fees. A listing-specific platform rate can change this example.</p></details>
+      <p class="fee-help">Full online payments also incur actual Stripe fees. Bookboll covers Stripe fees on booking deposits. An offline booking fee is reversed if the booking is collected online.</p>
     </template>
   </section>
 </template>

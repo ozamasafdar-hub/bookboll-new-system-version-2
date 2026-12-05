@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import { ref } from 'vue'
-import { listingPaymentPayload, listingPaymentSettings, paymentExample, websiteCommissionRate } from '../src/lib/listingPayments.js'
+import { depositError, fixedDepositBounds, listingPaymentPayload, listingPaymentSettings, paymentExample, websiteCommissionRate } from '../src/lib/listingPayments.js'
 import { missingPricingSetup, pricingSetupGate } from '../src/lib/pricingSetup.js'
 import { LISTING_STEPS } from '../src/lib/creationFlow.js'
 
@@ -35,25 +35,18 @@ function actualFunction(name, bindings = {}) {
   const node = ast.find(node => node.type === 'FunctionDeclaration' && node.id.name === name)
   return new Function(...Object.keys(bindings),script.slice(node.start,node.end)+'; return '+name)(...Object.values(bindings))
 }
-test('listing step navigation asks before skipping pricing and remembers an explicit skip', () => {
-  const bindings = {
-    listingSaving:ref(false),listingStep:ref('pricing'),LISTING_STEPS,validateListingSteps:()=>true,
-    dynamicPricing:ref(false),cells:ref([]),groups:ref([]),form:ref({base_price:100,extension_pricing:'none',extension_value:0,show_on_marketplace:true}),
-    missingPricingSetup,pricingGate:pricingSetupGate(),pricingReminder:ref(null),openSection:ref('pricing'),payChannel:ref('marketplace'),locationIsBookbollOwned:ref(false),
-  }
-  const select=actualFunction('selectListingStep',bindings)
-  select('payments')
-  assert.equal(bindings.listingStep.value,'pricing')
-  assert.deepEqual(bindings.pricingReminder.value,{features:['dynamic','extension'],step:'payments'})
-  const skip=actualFunction('skipPricingSetup',{...bindings,closePricingReminder:()=>bindings.pricingReminder.value=null,selectListingStep:select})
-  skip()
-  assert.equal(bindings.listingStep.value,'payments')
+test('pricing recommendations are offered at final save and an explicit skip continues that save', async () => {
+  const bindings = { listingSaving:ref(false),listingStep:ref('pricing'),LISTING_STEPS,validateListingSteps:()=>true,
+    dynamicPricing:ref(false),groups:ref([]),form:ref({base_price:100}),editingExisting:ref(true),listingDraftKey:()=>1,
+    missingPricingSetup,pricingGate:pricingSetupGate(),pricingReminder:ref(null),openSection:ref('pricing'),payChannel:ref('marketplace'),locationIsBookbollOwned:ref(false) }
+  actualFunction('selectListingStep',bindings)('review')
   assert.equal(bindings.pricingReminder.value,null)
-  select('pricing'); select('payments')
-  assert.equal(bindings.pricingReminder.value,null)
-  bindings.pricingGate.reset(); select('details'); select('review')
-  assert.equal(bindings.listingStep.value,'pricing')
-  assert.equal(bindings.pricingReminder.value.step,'review')
+  await actualFunction('save',bindings)()
+  assert.deepEqual(bindings.pricingReminder.value.features,['dynamic','extension'])
+  let saved=false
+  actualFunction('skipPricingSetup',{...bindings, closePricingReminder:()=>bindings.pricingReminder.value=null, saveAndClose:()=>saved=true})()
+  assert.equal(saved,true)
+  assert.deepEqual(bindings.pricingGate.missing(['dynamic','extension']),[])
 })
 
 test('pricing setup focuses the visible extension field, not its hidden availability duplicate', async () => {
@@ -67,6 +60,8 @@ test('new listings have full online and a shared deposit with cash off', () => {
   assert.deepEqual(listingPaymentSettings(), {
     online_payment_enabled: true, site_online_enabled: true,
     deposit_enabled: true, site_deposit_enabled: true,
+    online_deposit_pct: null, site_online_deposit_pct: null,
+    deposit_mode: 'percentage', site_deposit_mode: 'percentage',
     cash_on_arrival: false, site_cash_enabled: false, deposit_amount: 0, site_deposit_amount: 0,
   })
 })
@@ -97,6 +92,9 @@ test('providers change both deposit switches at once and retain read-only cash g
   change('online_payment_enabled', false)
   assert.equal(dirty, 1)
   assert.deepEqual(listingPaymentPayload(pay.value, false), {
+    online_deposit_pct: null, site_online_deposit_pct: null,
+    deposit_mode: 'percentage', site_deposit_mode: 'percentage',
+    deposit_amount: 0, site_deposit_amount: 0,
     online_payment_enabled: true, site_online_enabled: true, deposit_enabled: false, site_deposit_enabled: false,
   })
   assert.equal(pay.value.cash_on_arrival, true)
@@ -125,7 +123,7 @@ test('provider draft restores preserve current grants and fees from the server',
   })
   restore({ form: {commission_rate: 0, offline_commission_rate: 4, name: 'Restored title'}, pay: {deposit_enabled: false, site_cash_enabled: false, deposit_amount: 0} })
   assert.deepEqual(form.value, {location_id: 7, commission_rate: 15, website_commission_rate: 11, offline_commission_rate: 0, name: 'Restored title'})
-  assert.deepEqual([pay.value.site_deposit_enabled, pay.value.site_cash_enabled, pay.value.deposit_amount], [false,true,67])
+  assert.deepEqual([pay.value.site_deposit_enabled, pay.value.site_cash_enabled, pay.value.deposit_amount], [false,true,0])
 })
 
 test('opening a new listing checks its sole or preset venue and leaves multiple venues for selection', async () => {
@@ -155,8 +153,21 @@ test('fixed marketplace deposit survives preview without altering online or webs
  assert.equal(ex.marketplaceDeposit,100); assert.equal(ex.marketplaceArrival,250)
  assert.equal(ex.fee,52.5); assert.equal(ex.share,297.5)
  assert.equal(ex.siteDep,35); assert.equal(ex.siteRest,315)
- assert.equal(paymentExample(50,15,{site:10},100).marketplaceDeposit,50)
+ assert.equal(paymentExample(50,15,{site:10},100).marketplaceDeposit,35)
  assert.equal(paymentExample(350,15,{site:10},0).marketplaceDeposit,52.5)
+})
+
+test('deposit percentage sets the online amount independently of the commission on each channel', () => {
+  const quote = paymentExample(100, 7, {site: 8.5}, 0, 0, 'QAR', 20, 25)
+  assert.equal(quote.marketplaceDeposit, 20)
+  assert.equal(quote.marketplaceArrival, 80)
+  assert.equal(quote.fee, 7)
+  assert.equal(quote.siteDep, 25)
+  assert.equal(quote.siteRest, 75)
+  assert.equal(quote.siteFee, 8.5)
+  const bounded = paymentExample(100, 7, {site: 8.5}, 0, 0, 'QAR', 1, 110)
+  assert.equal(bounded.marketplaceDeposit, 7)
+  assert.equal(bounded.siteRest, 30)
 })
 
 test('website fixed deposit is independent from marketplace and full-online fees', () => {
@@ -164,7 +175,7 @@ test('website fixed deposit is independent from marketplace and full-online fees
  assert.equal(ex.siteDep,60); assert.equal(ex.siteRest,290)
  assert.equal(ex.siteFee,35); assert.equal(ex.siteShare,315)
  assert.equal(ex.marketplaceDeposit,100); assert.equal(ex.marketplaceArrival,250)
- assert.equal(paymentExample(40,15,{site:10},100,60).siteDep,40)
+ assert.equal(paymentExample(40,15,{site:10},100,60).siteDep,28)
  assert.equal(paymentExample(350,15,{site:10},100,0).siteDep,35)
 })
 
@@ -185,7 +196,22 @@ test('the listing save boundary uses the permission-aware payload and omits per-
   assert.equal(write(example, ref(true), listingPaymentPayload).site_deposit_amount, 5)
   const provider = write(example, ref(false), listingPaymentPayload)
   assert.equal(provider.online_payment_enabled, true)
-  for (const key of ['cash_on_arrival','site_cash_enabled','deposit_amount','site_deposit_amount']) assert.equal(key in provider, false)
+  assert.equal(provider.deposit_amount, 9)
+  assert.equal(provider.site_deposit_amount, 5)
+  for (const key of ['cash_on_arrival','site_cash_enabled']) assert.equal(key in provider, false)
+})
+
+test('deposit limits use the listing currency and the channel fee', () => {
+  assert.deepEqual(fixedDepositBounds(10.01, 7, 'QAR'), {min: 0.71, max: 7, step: 0.01})
+  assert.deepEqual(fixedDepositBounds(10.01, 7, 'KWD'), {min: 0.701, max: 7.007, step: 0.001})
+  assert.deepEqual(fixedDepositBounds(101, 7, 'JPY'), {min: 8, max: 70, step: 1})
+  const pay = listingPaymentSettings({deposit_amount: 70, site_online_deposit_pct: 15})
+  assert.equal(depositError(pay, '', 100, 7, 'QAR'), '')
+  assert.match(depositError(pay, 'site_', 100, 16, 'QAR'), /16%/)
+  assert.match(depositError({...pay, deposit_amount:70.01}, '', 100, 7, 'QAR'), /70/)
+  const changed = listingPaymentPayload({...pay, deposit_mode:'percentage', online_deposit_pct:42}, false)
+  assert.equal(changed.deposit_amount, 0)
+  assert.equal(changed.online_deposit_pct, 42)
 })
 
 test('only an authorized editor can switch off full online payment without changing deposit or cash', () => {

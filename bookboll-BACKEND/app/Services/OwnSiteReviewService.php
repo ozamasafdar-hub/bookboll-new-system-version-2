@@ -237,6 +237,10 @@ class OwnSiteReviewService
      */
     protected function methodUnavailable(Listing $listing, string $method): ?string
     {
+        if ($method === 'deposit') {
+            $total = Money::toMinor($listing->base_price ?? 0, CommissionPolicy::currencyFor($listing));
+            return CommissionPolicy::canCollectDeposit($total, CommissionPolicy::effectiveRatePct($listing, 'site')) ? null : 'deposit_exceeds_limit';
+        }
         if ($method !== 'online') {
             return null;
         }
@@ -275,7 +279,7 @@ class OwnSiteReviewService
         // CommissionPolicy. Recorded so the dashboard can show what the owner
         // was looking at when they chose, and refreshed here rather than left
         // at a rate from a plan they may no longer be on.
-        $po['site_deposit_percentage'] = CommissionPolicy::effectiveRatePct($listing, CommissionPolicy::CHANNEL_SITE);
+        $po['site_deposit_percentage'] = CommissionPolicy::depositRatePct($listing, CommissionPolicy::CHANNEL_SITE);
 
         $listing->payment_options = $po;
         $listing->show_on_provider_site = true;
@@ -293,7 +297,8 @@ class OwnSiteReviewService
     {
         $currency = CommissionPolicy::currencyFor($listing);
         $total = Money::toMinor((float) ($listing->base_price ?? 0), $currency);
-        $quote = CommissionPolicy::quote($listing, CommissionPolicy::CHANNEL_SITE, $total, $currency, 'deposit');
+        $depositAvailable = $this->methodUnavailable($listing, 'deposit') === null;
+        $quote = CommissionPolicy::quote($listing, CommissionPolicy::CHANNEL_SITE, $total, $currency, $depositAvailable ? 'deposit' : 'online');
         $payoutsReady = app(BookingWalletService::class)->venueHasActivePayout($listing->venue);
 
         return [
@@ -311,13 +316,13 @@ class OwnSiteReviewService
                 'standard_rate_pct'  => $quote['standard_rate_pct'],
                 'effective_rate_pct' => $quote['effective_rate_pct'],
                 'plan_eligible'      => $quote['plan_eligible'],
-                'deposit_due_now'    => Money::toMajor($quote['due_now_minor'], $quote['currency']),
-                'arrival_balance'    => Money::toMajor($quote['arrival_balance_minor'], $quote['currency']),
+                'deposit_due_now'    => $depositAvailable ? Money::toMajor($quote['due_now_minor'], $quote['currency']) : null,
+                'arrival_balance'    => $depositAvailable ? Money::toMajor($quote['arrival_balance_minor'], $quote['currency']) : null,
             ],
             // Deposit never needs payouts; full online always does. Said per
             // listing because payouts are country-scoped to its venue.
             'available' => [
-                'deposit' => true,
+                'deposit' => $depositAvailable,
                 'online'  => $payoutsReady,
                 'hide'    => true,
             ],

@@ -13,9 +13,6 @@ import { apiFetch } from '../lib/api.js'
 import { selectedCountry } from '../lib/customerSession.js'
 import { ref } from 'vue'
 
-/** Final fallback when the API can't be reached. */
-export const SEAT_FEE_PCT = 10
-
 export const gamesEnabled = ref(null)
 export const tournamentsEnabled = ref(null)
 export const hangoutLocationEnabled = ref(null)
@@ -66,11 +63,15 @@ export async function gameConfig(listingId = null, community = false) {
   // currency the server never named misleads the host.
   ownSpotMinFeeCurrency.value = String(data.own_spot_min_fee_currency || '')
 
+  if (!res.success || data.court_commission_pct == null || data.seat_fee_pct == null) {
+    return { paymentMethods: [], courtCommissionPct: null, seatFeePct: null }
+  }
   _config[key] = {
-    courtCommissionPct: Number(data.court_commission_pct ?? 15),
-    seatFeePct: Number(data.seat_fee_pct ?? SEAT_FEE_PCT),
+    courtCommissionPct: Number(data.court_commission_pct),
+    seatFeePct: Number(data.seat_fee_pct),
     bookbollOwned: !!data.bookboll_owned,
     paymentMethods: Array.isArray(data.payment_methods) ? data.payment_methods : [],
+    minorFactor: Number(data.minor_factor ?? 100),
     depositAmount: Number(data.deposit_amount ?? 0),
     depositPercentage: Number(data.deposit_percentage ?? 0),
   }
@@ -93,11 +94,7 @@ export async function probeHangoutLocation() {
 }
 
 // Pure helpers — the wizard uses these to preview the bill while the host types.
-export const seatFee = (amount) => Math.round((Number(amount) || 0) * SEAT_FEE_PCT / 100)
-export const seatFeeAt = (amount, pct) =>
-  Math.round((Number(amount) || 0) * (Number.isFinite(Number(pct)) ? Number(pct) : SEAT_FEE_PCT) / 100)
-export const courtDeposit = (amount, pct) =>
-  Math.round((Number(amount) || 0) * (Number.isFinite(Number(pct)) ? Number(pct) : 15) / 100)
+export const seatFeeAt = (amount, pct) => Math.round((Number(amount) || 0) * Number(pct) / 100)
 
 export async function eventSeatFeePct(listingId, { community = false } = {}) {
   return (await gameConfig(listingId, community)).seatFeePct
@@ -113,7 +110,7 @@ export async function courtCommissionPct(listingId) {
  */
 export async function courtPaymentPlan(listingId) {
   const c = await gameConfig(listingId)
-  return { methods: c.paymentMethods, depositAmount: c.depositAmount, depositPercentage: c.depositPercentage }
+  return { methods: c.paymentMethods, depositAmount: c.depositAmount, depositPercentage: c.depositPercentage, feeRate: c.courtCommissionPct, minorFactor: c.minorFactor }
 }
 
 /**
@@ -126,10 +123,11 @@ export function splitCourt(total, method, plan = {}) {
   if (method === 'cash') return { now: 0, arrival: amount }
   const flat = Number(plan.depositAmount) || 0
   const pct = Number(plan.depositPercentage) || 0
-  // No house default: an unconfigured deposit charges nothing server-side, so quoting
-  // a made-up percentage here would show the host a figure nothing collects.
-  const deposit = Math.max(0, Math.min(flat > 0 ? flat : Math.floor(amount * pct / 100), amount))
-  return { now: deposit, arrival: amount - deposit }
+  const factor = Number(plan.minorFactor) || 100
+  const totalMinor = Math.round(amount * factor)
+  const fee = Math.round(totalMinor * (Number(plan.feeRate) || 0) / 100)
+  const deposit = Math.min(Math.floor(totalMinor * 70 / 100), Math.max(fee, flat > 0 ? Math.round(flat * factor) : Math.round(totalMinor * pct / 100)))
+  return { now: deposit / factor, arrival: (totalMinor - deposit) / factor }
 }
 
 /** Labels for the host's payment choice. */

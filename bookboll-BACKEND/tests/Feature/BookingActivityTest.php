@@ -77,6 +77,9 @@ it('uses the same records for table, charts and analytics and never multiplies a
         ->and($rows['activity']['slot_blocks'])->toBe(1)->and($rows['activity']['per_customer'])->toEqual(2);
     expect(array_sum(array_column($rows['activity']['series'],'value')))->toBe(2)
         ->and(array_sum(array_column($rows['activity']['channels'],'value')))->toBe(4);
+    expect($analytics['activity']['listings'])->toHaveCount(1)
+        ->and($analytics['activity']['listings'][0]['bookings'])->toBe(2)
+        ->and($analytics['activity']['listings'][0]['customers'])->toBe(1);
     $blocks = activityReport($this,['analytics_only'=>1, 'purpose'=>'provider_slot_block'])->assertOk()->json('data.activity');
     expect($blocks['matched'])->toBe(1)->and($blocks['slot_blocks'])->toBe(1)
         ->and($blocks['active'])->toBe(0)->and($blocks['customers'])->toBe(0)->and($blocks['sales'])->toBe([])

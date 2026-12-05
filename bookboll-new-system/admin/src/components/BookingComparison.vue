@@ -1,0 +1,49 @@
+<script setup>
+import { computed, ref } from 'vue'
+import DonutChart from './viz/DonutChart.vue'
+
+const props = defineProps({ data: Object, customers: Boolean, listings: Array, venues: Array })
+defineEmits(['listing','venue'])
+const level = ref(props.customers ? 'venue' : 'listing')
+const number = value => Number(value || 0).toLocaleString()
+const venueNames = computed(() => new Map(props.venues.map(v => [String(v.id), v.name])))
+const listingInfo = computed(() => new Map(props.listings.map(l => [String(l.id), l])))
+const byListing = computed(() => (props.data.listings || []).map(row => {
+  const listing = listingInfo.value.get(row.id)
+  return { ...row, label: listing?.name || 'Listing unavailable', venue: venueNames.value.get(row.venue_id), sport: listing?.sport_category || 'Unspecified' }
+}))
+const sports = computed(() => {
+  const counts = new Map()
+  for (const row of byListing.value) counts.set(row.sport, (counts.get(row.sport) || 0) + row.bookings)
+  const colors = ['#1768bf','#13816f','#b36518','#754bb8','#477944','#be506f']
+  return [...counts].sort((a,b) => b[1]-a[1]).map(([label,value],i) => ({label,value,color:colors[i % colors.length]}))
+})
+const metric = computed(() => props.customers ? 'customers' : 'bookings')
+const rows = computed(() => {
+  const groups = level.value === 'listing' ? byListing.value : props.data.venues.map(row => ({...row,label:venueNames.value.get(row.id) || 'Venue unavailable'}))
+  return [...groups].sort((a,b) => b[metric.value] - a[metric.value] || a.label.localeCompare(b.label))
+})
+</script>
+<template>
+  <section class="comparison">
+    <div v-if="customers" class="customer-counts">
+      <div v-if="data.directory_customers != null"><span>Total customers</span><strong>{{ number(data.directory_customers) }}</strong><small>Customer directory · all time</small></div>
+      <div><span>Booking customers</span><strong>{{ number(data.customers) }}</strong><small>Distinct customers in this view</small></div>
+      <div><span>Repeat customers</span><strong>{{ number(data.repeat_customers) }}</strong><small>Two or more bookings in this view</small></div>
+      <div><span>One-time customers</span><strong>{{ number(data.customers-data.repeat_customers) }}</strong><small>One booking in this view</small></div>
+    </div>
+    <div class="compare-grid" :class="{single:customers}">
+      <section class="card"><header><h2>{{ customers ? 'Customers' : 'Bookings' }} by {{ level }}</h2><select v-model="level" aria-label="Compare by"><option value="listing">By listing</option><option value="venue">By venue</option></select></header>
+        <p v-if="customers">A customer counts once in each group they booked.</p>
+        <div class="compare-table"><table><thead><tr><th>{{ level==='listing' ? 'Listing' : 'Venue' }}</th><th>Bookings</th><th>Customers</th></tr></thead><tbody>
+          <tr v-for="r in rows" :key="[r.venue_id,r.id].join('-')"><td><button type="button" :disabled="!r.id" @click="$emit(level,r.id)">{{ r.label }}</button><small v-if="r.venue">{{ r.venue }}</small><meter :value="r[metric]" :max="rows[0][metric] || 1" :aria-label="metric" /></td><td>{{ number(r.bookings) }}</td><td>{{ number(r.customers) }}</td></tr>
+          <tr v-if="!rows.length"><td colspan="3">No customer bookings match these filters.</td></tr>
+        </tbody></table></div>
+      </section>
+      <section v-if="!customers" class="card"><h2>Bookings by sport</h2><p>Share of customer bookings in this view</p><DonutChart :slices="sports" center-label="Bookings" /></section>
+    </div>
+  </section>
+</template>
+<style scoped>
+.comparison{margin:18px 0}.compare-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}.compare-grid.single{grid-template-columns:1fr}.compare-grid .card{min-width:0;padding:20px}.compare-grid header{display:flex;align-items:center;justify-content:space-between;gap:8px}.compare-grid select{width:auto}.compare-grid h2{margin:0;font-size:16px}.comparison p,.comparison small{color:var(--text-muted);font-size:12px}.compare-table{max-height:375px;overflow:auto;margin-top:12px}.compare-table th{position:sticky;top:0;background:var(--surface);z-index:1}.compare-table td:not(:first-child),.compare-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.compare-table button{border:0;background:none;color:var(--primary);font:inherit;text-align:start;padding:0;cursor:pointer}.compare-table small,.compare-table meter{display:block}.compare-table meter{height:6px;width:85%;margin-top:5px;accent-color:#13816f}.customer-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;border:1px solid var(--border);background:var(--border);border-radius:10px;overflow:hidden;margin-bottom:16px}.customer-counts>div{padding:16px;background:var(--surface)}.customer-counts span,.customer-counts small{display:block}.customer-counts strong{display:block;font-size:26px;margin:7px 0}@media(max-width:850px){.compare-grid{grid-template-columns:1fr}}
+</style>

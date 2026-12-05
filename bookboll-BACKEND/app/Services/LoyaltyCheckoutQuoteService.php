@@ -213,7 +213,7 @@ class LoyaltyCheckoutQuoteService
             $policy = CommissionPolicy::quote($listing, $channel, $totalMinor, $currency, $method);
             $fee = $promotion['fee'];
             $policy['fee_minor'] = Money::toMinor($fee, $currency);
-            $policy['due_now_minor'] = $method === 'deposit' ? $policy['fee_minor'] : $totalMinor;
+            $policy['due_now_minor'] = $method === 'deposit' ? Money::toMinor($promotion['deposit'], $currency) : $totalMinor;
 
             return [[
                 'currency'    => $currency,

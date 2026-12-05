@@ -27,6 +27,7 @@ import { askConfirm } from '../lib/confirm.js'
 import { idIn } from '../lib/geoFilter.js'
 import { contentChanged } from '../lib/approvalState.js'
 import PhotoOrderEditor from '../components/PhotoOrderEditor.vue'
+import ListingRecommendation from '../components/ListingRecommendation.vue'
 import PricingSetupReminder from '../components/PricingSetupReminder.vue'
 import OwnSiteReviewPanel from '../components/OwnSiteReviewPanel.vue'
 import { missingPricingSetup, pricingSetupGate } from '../lib/pricingSetup.js'
@@ -37,7 +38,7 @@ import ListingStartTimes from '../components/ListingStartTimes.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
 import ListingPayments from '../components/ListingPayments.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
-import { listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
+import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
@@ -125,7 +126,7 @@ function applyListingDraft(d) {
   if (typeof d.dynamicPricing === 'boolean') dynamicPricing.value = d.dynamicPricing
   if (d.pay) {
     const draft = listingPaymentSettings(d.pay)
-    pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...pay.value, deposit_enabled: draft.deposit_enabled, ...(canChooseOnline.value ? { full_online_disabled: draft.full_online_disabled } : {}) })
+    pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...draft, full_online_disabled: canChooseOnline.value ? draft.full_online_disabled : pay.value.full_online_disabled, cash_on_arrival: pay.value.cash_on_arrival, site_cash_enabled: pay.value.site_cash_enabled })
   }
   if (Array.isArray(d.connectedAddons)) connectedAddons.value = d.connectedAddons
   if (Array.isArray(d.connectedResources)) connectedResources.value = d.connectedResources
@@ -226,6 +227,7 @@ const view = ref('list')
 // The editor's draft saver must never outlive the editor — otherwise leaving
 // the page with some OTHER dirty state would snapshot a stale listing form.
 watch(view, v => { if (v !== 'editor') registerDraftSaver(null) })
+const canSetBookingAccess = computed(() => canManageListings.value && (isSuperAdmin.value || isCountryAdmin.value || actorRole.value === 'platform_staff') && !currentOwnerUserId.value)
 const userRole = computed(() => (isSuperAdmin.value || isCountryAdmin.value || actorRole.value === 'platform_staff') ? 'admin' : 'provider')
 // A venue with no owner_user_id is Bookboll-owned → full online payment (all money is Bookboll's).
 const selectedLocBookbollOwned = computed(() => {
@@ -796,7 +798,7 @@ function skipPricingSetup() {
   if (!reminder) return
   pricingGate.skip(reminder.features)
   closePricingReminder()
-  selectListingStep(reminder.step)
+  saveAndClose()
 }
 async function setupSuggestedPricing(feature) {
   closePricingReminder()
@@ -808,6 +810,11 @@ async function setupSuggestedPricing(feature) {
   const field = [...(listingBodyEl.value?.querySelectorAll(feature === 'dynamic' ? '[aria-label="Dynamic pricing"]' : '[aria-label="Extension discount"]') || [])].find(element => element.getClientRects().length)
   field?.scrollIntoView({ behavior:'smooth', block:'center' })
   field?.focus({ preventScroll:true })
+  const target = field?.closest?.('.ext-block, .section-card') || field
+  if (target?.classList) {
+    target.classList.add('pricing-highlight')
+    setTimeout(() => target.classList.remove('pricing-highlight'), 2500)
+  }
 }
 const listingSaving = ref(false)
 const listingOpening = ref(false)
@@ -820,7 +827,16 @@ const currentListingStep = computed(() => LISTING_STEPS[listingStepIndex.value] 
 const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price. Add time-based prices, extras or shared resources if you need them.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
 const listingVenueName = computed(() => locations.value.find(loc => cid(loc.id) === cid(form.value.location_id))?.name || 'No venue selected')
 const listingDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-function listingIssue(step) { return listingStepIssue(step, { form: form.value, hours: hours.value, hoursOutOfBounds: listingHoursOutOfBounds.value, customSlotErrors: customSlotErrors.value.map(e => e.message) }) }
+function listingIssue(step) {
+  const paymentError = step === 'payments'
+    ? depositError(pay.value, '', form.value.base_price, payExample.value.feePct, payCur.value)
+      || depositError(pay.value, 'site_', form.value.base_price, payExample.value.sitePct, payCur.value)
+    : ''
+  return listingStepIssue(step, {
+    form: form.value, paymentError, hours: hours.value, hoursOutOfBounds: listingHoursOutOfBounds.value,
+    customSlotErrors: customSlotErrors.value.map(e => e.message),
+  })
+}
 const completedListingSteps = computed(() => LISTING_STEPS.filter(step => step.id !== 'review' && !listingIssue(step.id)).map(step => step.id))
 watch(openSection, section => {
   const step = listingStepFor(section)
@@ -844,11 +860,6 @@ function validateListingSteps(steps = LISTING_STEPS.filter(step => step.id !== '
 function selectListingStep(step) {
   if (listingSaving.value || !LISTING_STEPS.some(item => item.id === step)) return
   if (step === 'review' && !validateListingSteps()) return
-  if (['payments','review'].includes(step) && !['payments','review'].includes(listingStep.value)) {
-    if (!validateListingSteps(['pricing'])) return
-    const features = pricingGate.missing(missingPricingSetup({ enabled:dynamicPricing.value, groups:groups.value, form:form.value }))
-    if (features.length) { listingStep.value = 'pricing'; openSection.value = 'pricing'; pricingReminder.value = { features, step }; return }
-  }
   listingStep.value = step
   openSection.value = LISTING_STEPS.find(item => item.id === step)?.sections[0] || ''
 }
@@ -1021,7 +1032,7 @@ const ownSiteFees = computed(() => {
 })
 const payExample = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
-  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value),
+  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value, pay.value.online_deposit_pct, pay.value.site_online_deposit_pct),
     offlinePct: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : (loc?.booking_fees?.offline?.rate ?? 4),
     marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : loc?.booking_fees?.marketplace?.source,
     websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : loc?.booking_fees?.website?.source }
@@ -1398,19 +1409,14 @@ const pricingBelowBase = ref(false)
 // Dynamic pricing = different prices for different days/times. Off → every slot uses
 // the base price; on → the day/time pricing grid (Slot Grid + Groups views) is shown.
 const dynamicPricing = ref(false)
-// The step-navigation reminder checks configured prices, not just this toggle.
-async function onToggleDynamic() {
-  if (dynamicPricing.value) return
-  // Turning it off — clear any custom day/time prices (with a heads-up if there are any).
-  if (groups.value.length) {
-    const ok = await confirm({
-      title: 'Turn off dynamic pricing?',
-      message: 'This clears all custom day & time prices. Every slot will use the base price above.',
-      confirmText: 'Turn off', danger: true,
-    })
-    if (!ok) { dynamicPricing.value = true; return }
-  }
-  groups.value = []; pricingBelowBase.value = false
+// Keep edited groups available if the editor turns pricing back on before saving.
+function onToggleDynamic() {
+  markDirty()
+}
+
+async function openRecommendation(row, feature) {
+  await openEditListing(row)
+  if (view.value === 'editor' && String(editing.value?.id) === String(row.id)) await setupSuggestedPricing(feature)
 }
 
 // Placement: warn before a provider/admin turns OFF the recommended Bookboll
@@ -1488,17 +1494,17 @@ const placementComplete = computed(() =>
   form.value.show_on_marketplace !== false || form.value.show_on_provider_site !== false
 )
 
-function reviewMethods(fixed, rate, cash) {
+function reviewMethods(fixed, rate, cash, feeRate) {
   const methods = pay.value.full_online_disabled ? [] : ['Full payment online']
-  if (pay.value.deposit_enabled) {
+  if (pay.value.deposit_enabled && feeRate <= 70) {
     const deposit = fixed > 0 ? payCur.value + ' ' + fixed + ' per slot' : rate + '%'
     methods.push('Deposit + on arrival (' + deposit + ')')
   }
   if (cash) methods.push('Full payment on arrival')
   return methods
 }
-const mktPaySummary = computed(() => reviewMethods(payExample.value.fixedDeposit, payExample.value.feePct, pay.value.cash_on_arrival))
-const sitePaySummary = computed(() => reviewMethods(payExample.value.siteFixedDeposit, payExample.value.sitePct, pay.value.site_cash_enabled))
+const mktPaySummary = computed(() => reviewMethods(payExample.value.fixedDeposit, Number(pay.value.online_deposit_pct || payExample.value.feePct), pay.value.cash_on_arrival, payExample.value.feePct))
+const sitePaySummary = computed(() => reviewMethods(payExample.value.siteFixedDeposit, Number(pay.value.site_online_deposit_pct || payExample.value.sitePct), pay.value.site_cash_enabled, payExample.value.sitePct))
 const addonsComplete = computed(() => true)
 const resourcesComplete = computed(() => true)
 const imagesComplete = computed(() => (form.value.photos || []).length > 0)
@@ -1697,6 +1703,8 @@ async function save() {
   const wasEdit = editingExisting.value
   const savedDraftKey = listingDraftKey()
   if (!validateListingSteps()) return
+  const features = pricingGate.missing(missingPricingSetup({ enabled:dynamicPricing.value, groups:groups.value, form:form.value }))
+  if (features.length) { pricingReminder.value = { features }; return }
   // Both places off → the listing is invisible to customers. Prompt: pick a place,
   // or knowingly save it as hidden (a legitimate draft state).
   if (!form.value.show_on_marketplace && !form.value.show_on_provider_site) {
@@ -1748,8 +1756,7 @@ async function save() {
     // `status` is derived server-side from the two flags below; it is still sent
     // so anything reading it keeps working.
     status: form.value.status,
-    show_on_admin: form.value.show_on_admin !== false,
-    show_on_customer: form.value.show_on_customer !== false,
+    ...(canSetBookingAccess.value ? {show_on_admin: form.value.show_on_admin !== false, show_on_customer: form.value.show_on_customer !== false} : {}),
     loyalty_points: Number(form.value.loyalty_points) || 0,
     booking_color: form.value.booking_color,
     listing_type: 'per_space',   // all listings are per-space; per-person is handled via Events now
@@ -1823,7 +1830,7 @@ async function save() {
     extension_value: Number(form.value.extension_value) || 0,
     extension_max_slots: 1,
     hours: hours.value,
-    pricing_groups: groups.value,
+    pricing_groups: dynamicPricing.value ? groups.value : [],
     ...(canChooseOnline.value ? { full_online_disabled: !!pay.value.full_online_disabled } : {}),
     payment: listingPaymentPayload(pay.value, isSuperAdmin.value),
     addons: connectedAddons.value
@@ -2406,7 +2413,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 @touchstart.stop="flatTR.onTouchstart($event, l.id)" @touchmove="flatTR.onTouchmove($event)"
                 @touchend="flatTR.onTouchend($event)" @touchcancel="flatTR.onTouchend($event)"><GripVertical :size="15" /></span>
               <div class="flat-color-dot" :style="{ background: l.booking_color || '#10b981' }"></div>
-              <div class="flat-name"><button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button></div>
+              <div class="flat-name"><button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
               <div class="flat-loc">{{ locationName(l.location_id) }}</div>
               <div class="flat-sport muted">{{ l.sport_category }}</div>
               <div class="flat-price muted">{{ currencyForLocation(l.location_id) }} {{ l.base_price }}</div>
@@ -2543,7 +2550,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 @touchend="listingTR.onTouchend($event)" @touchcancel="listingTR.onTouchend($event)"><GripVertical :size="15" /></span>
               <div class="dot" :style="{ background: l.booking_color || '#10b981', flexShrink: 0 }"></div>
               <div class="listing-info">
-                <button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
+                <button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" />
                 <div class="muted">{{ l.sport_category }} &middot; {{ currencyForLocation(l.location_id) }} {{ l.base_price }}/slot</div>
               </div>
               <div class="listing-pause-block">
@@ -2623,7 +2630,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <button class="bb-drawer-close" aria-label="Close listing editor" :disabled="listingSaving" @click="requestExitEditor"><X :size="18" /></button>
       </div>
       <div class="cf-workspace" :inert="listingSaving">
-      <PricingSetupReminder :features="pricingReminder?.features || []" :base-price="Number(form.base_price)" :currency="currencyForLocation(form.location_id)" @close="closePricingReminder" @skip="skipPricingSetup" @setup="setupSuggestedPricing" />
+      <PricingSetupReminder :features="pricingReminder?.features || []" :editing="editingExisting" :removes-prices="!dynamicPricing && groups.length > 0" @close="closePricingReminder" @skip="skipPricingSetup" @setup="setupSuggestedPricing" />
       <CreationSteps :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
       <div ref="listingBodyEl" class="bb-drawer-body">
       <div class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
@@ -2750,7 +2757,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
             <!-- Who may book this listing. Separate from Placement (which decides
                  WHERE it is shown): this decides WHO may make a booking. -->
-            <div class="form-group">
+            <div v-if="canSetBookingAccess" class="form-group">
               <label class="form-label">Who can book<InfoTip text="Who can book this listing. Tick both for a normal listing. Untick Customers to keep a court for the front desk only; untick Staff to hide it from the admin booking screen. With both unticked the listing is inactive." /></label>
               <div class="vis-picker">
                 <label class="vis-check" :class="{ on: form.show_on_customer }">
@@ -3036,8 +3043,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @commission="form.commission_rate = $event; markDirty()"
           @website-commission="form.website_commission_rate = $event; markDirty()"
           @offline-commission="form.offline_commission_rate = $event; markDirty()"
-          @fixed-deposit="pay.deposit_amount = $event; markDirty()"
-          @site-fixed-deposit="pay.site_deposit_amount = $event; markDirty()" />
+          @deposit-change="changes => { Object.assign(pay, changes); markDirty() }" />
 
         <!-- CONNECTED ADD-ONS -->
         <section v-show="listingStep === 'pricing'" class="section-card" >
@@ -3214,7 +3220,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       <div v-if="listingStep === 'review'">
         <div class="cf-summary"><img v-if="form.photos?.[0]" :src="form.photos[0]" alt="Listing cover" /><div><h3>{{ form.name }}</h3><p>{{ listingVenueName }} · {{ form.sport_category }}</p><div class="cf-summary-price">{{ payCur }} {{ Number(form.base_price).toLocaleString() }} <small>/ {{ durationLabel(form.slot_duration) }}</small></div></div></div>
         <div class="cf-review">
-          <section class="cf-review-card"><div class="cf-review-head"><h3>Customer details</h3><button @click="selectListingStep('details')">Edit details</button></div><p class="cf-review-text">{{ form.description }}</p><dl style="margin-top:14px"><dt>Photos</dt><dd>{{ form.photos?.length || 0 }} added</dd><dt>Who can book</dt><dd>{{ [form.show_on_customer && 'Customers', form.show_on_admin && 'Staff'].filter(Boolean).join(' & ') || 'Nobody — inactive' }}</dd></dl></section>
+          <section class="cf-review-card"><div class="cf-review-head"><h3>Customer details</h3><button @click="selectListingStep('details')">Edit details</button></div><p class="cf-review-text">{{ form.description }}</p><dl style="margin-top:14px"><dt>Photos</dt><dd>{{ form.photos?.length || 0 }} added</dd><dt v-if="canSetBookingAccess">Who can book</dt><dd v-if="canSetBookingAccess">{{ [form.show_on_customer && 'Customers', form.show_on_admin && 'Staff'].filter(Boolean).join(' & ') || 'Nobody — inactive' }}</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Availability</h3><button @click="selectListingStep('availability')">Edit availability</button></div><dl><dt>Booking length</dt><dd>{{ durationLabel(form.slot_duration) }}</dd><dt>Buffer</dt><dd>{{ Number(form.buffer_time) ? durationLabel(form.buffer_time) : 'No gap between bookings' }}</dd><dt>Start times</dt><dd>{{ slotMode === 'flexible' ? form.fixed_start_times.length + ' quarter-hour starts' : slotMode === 'custom' ? 'Custom: ' + customSlotList.map(cs => fmtRange12(cs.start_time, cs.end_time) + ' (' + daysLabel(cs.days) + ')').join('; ') : (customStartTimes.length ? customStartTimes.map(fmt12).join(', ') : 'Generated from opening hours') }}</dd><template v-for="day in hours" :key="day.day_of_week"><dt>{{ listingDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing &amp; extras</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ dynamicPricing ? 'Enabled — custom prices override the base price' : 'Off — same base price at all times' }}</dd><dt>Session extensions</dt><dd>{{ extensionEnabled ? 'Enabled' : 'Off' }}</dd><dt>Add-ons</dt><dd>{{ connectedAddons.filter(row => row.addon_id).length }} connected</dd><dt>Resources</dt><dd>{{ connectedResources.filter(row => row.resource_id).length }} connected</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Where customers can book</h3><button @click="selectListingStep('payments')">Edit payments</button></div><dl><dt>Bookboll marketplace</dt><dd>{{ form.show_on_marketplace ? mktPaySummary.join(' · ') : 'Hidden' }}<br v-if="form.show_on_marketplace && userRole === 'provider'" /><small v-if="form.show_on_marketplace && userRole === 'provider'">New listings and content changes need Bookboll approval.</small></dd><dt>Your website</dt><dd>{{ form.show_on_provider_site ? sitePaySummary.join(' · ') : 'Hidden' }}</dd></dl></section>
@@ -3750,6 +3756,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 .btn-sm { padding:6px 12px; font-size:12px; }
 .role-toggle { display:flex; align-items:center; gap:8px; font-size:13px; color: var(--text-muted); padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #ffffff); }
 .role-toggle select { border: none; padding: 0; width: auto; font-size: 13px; color: var(--text); background: transparent; }
+.pricing-highlight { outline:3px solid var(--primary); outline-offset:2px; }
 .role-toggle select:focus { box-shadow: none; }
 
 .loc-list { display: flex; flex-direction: column; gap: 14px; }

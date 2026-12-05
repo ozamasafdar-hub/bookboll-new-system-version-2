@@ -154,7 +154,8 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     $catalog=(new ReflectionMethod(\App\Services\MarketplaceCatalogService::class,'paymentOptions'))->invoke(app(\App\Services\MarketplaceCatalogService::class), $this->listing->fresh());
     expect((float)$catalog[$surface==='site'?'site_deposit_percentage':'deposit_percentage'])->toBe($level==='fixed'?0.0:(float)$rate);
     if ($level==='fixed') expect((float)$catalog['deposit_amount'])->toBe(25.0)->and((float)$catalog['site_deposit_amount'])->toBe(40.0);
-    $fee = ($fixed ? ($surface==='site'?40:25) : $rate) * 2; // One fixed amount per slot, selected by channel.
+    $fee = $rate * 2;
+    $onlineDeposit = $fixed ? ($surface==='site'?80:50) : $fee; // One fixed amount per slot, selected by channel.
     $share = 200 - $fee;
     $deposit = $method === 'deposit_remaining_on_arrival';
     if (!$deposit && $operator === 'provider') BusinessPaymentConnection::create([
@@ -179,7 +180,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
             ->and((float)$b->commission_effective_pct)->toBe((float)$rate)
             ->and((int)$b->commission_fee_minor)->toBe((int)round($fee * 50))
             ->and((int)$b->merchant_share_minor)->toBe(10000 - (int)round($fee * 50))
-            ->and($b->commission_fee_type)->toBe($fixed?'fixed_deposit':'percentage')
+            ->and($b->commission_fee_type)->toBe('percentage')
             ->and($b->financial_context['channel'])->toBe($surface)
             ->and($b->financial_context['operator'])->toBe($operator);
     }
@@ -210,9 +211,9 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         $response->assertJsonPath('data.remaining_on_arrival', true);
     } else {
         $checkout = $this->stripeTransport->checkout;
-        expect($checkout['line_items'][0]['price_data']['unit_amount'])->toBe((int)round(($deposit?$fee:200)*100));
+        expect($checkout['line_items'][0]['price_data']['unit_amount'])->toBe((int)round(($deposit?$onlineDeposit:200)*100));
         $conversion = $response->json('data.checkout_conversion');
-        expect($conversion['value'])->toEqual($deposit?$fee:200)
+        expect($conversion['value'])->toEqual($deposit?$onlineDeposit:200)
             ->and($conversion['currency'])->toBe('QAR')
             ->and($conversion['surface'])->toBe($surface)
             ->and($conversion['num_items'])->toBe(2)
@@ -228,7 +229,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         expect(StripeSession::sole()->processed)->toBeTrue();
         // The return endpoint exposes one verified conversion for the entire charge.
         $return = $this->actingAs($this->customer)->getJson('/api/customer/payments/checkout-session/cs_test_fee_flow')->assertOk()->json('data');
-        expect($return['conversion']['value'])->toEqual($deposit?$fee:200)
+        expect($return['conversion']['value'])->toEqual($deposit?$onlineDeposit:200)
             ->and($return['conversion']['currency'])->toBe('QAR')
             ->and($return['conversion']['num_items'])->toBe(2)
             ->and($return['conversion']['event_id'])->toBe('bb_purchase_'.hash('sha256','pi_fee_flow'));
@@ -258,17 +259,17 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
     foreach ($bookings as $b) {
         expect($b->fresh()->status)->toBe('confirmed')
             ->and($b->fresh()->payment_status)->toBe($deposit?'deposit_paid':'fully_paid')
-            ->and($b->fresh()->due_amount)->toEqual($deposit?$share/2:0);
+            ->and($b->fresh()->due_amount)->toEqual($deposit?(200-$onlineDeposit)/2:0);
     }
 
     $owned = $operator === 'bookboll';
     $expected = [
-        'total_sales'=>200,'platform_fees'=>$fee,'bookboll_received'=>$owned&&!$deposit?200:$fee,
-        'provider_total_sales'=>$owned?0:200,'provider_received'=>!$owned&&!$deposit?$share:0,
-        'provider_pending'=>!$owned&&$deposit?$share:0,
-        'owned_venue_received'=>$owned&&!$deposit?$share:0,
-        'owned_pending'=>$owned&&$deposit?$share:0,
-        'owned_venue_pending'=>$owned&&$deposit?$share:0,
+        'total_sales'=>200,'platform_fees'=>$fee,'bookboll_received'=>$owned?($deposit?$onlineDeposit:200):$fee,
+        'provider_total_sales'=>$owned?0:200,'provider_received'=>$owned?0:($deposit?$onlineDeposit-$fee:$share),
+        'provider_pending'=>!$owned&&$deposit?200-$onlineDeposit:0,
+        'owned_venue_received'=>$owned?($deposit?$onlineDeposit-$fee:$share):0,
+        'owned_pending'=>$owned&&$deposit?200-$onlineDeposit:0,
+        'owned_venue_pending'=>$owned&&$deposit?200-$onlineDeposit:0,
         'owned_platform_fees'=>$owned?$fee:0,
         'external_booking_fees'=>$owned?0:$fee,
         'marketplace_fees'=>$surface==='marketplace'?$fee:0,
@@ -371,7 +372,7 @@ it('keeps sequential different-listing checkouts distinct even when payment retu
         $fee = 0;
         foreach ($case['prices'] as $index=>$price) {
             $slotGross = $price * ($case['quantity']??1) + ($index===0?($case['addon']??0):0);
-            $fee += $deposit && $surface === 'marketplace' && isset($case['fixed']) ? $case['fixed'] : round($slotGross*$rate/100,2);
+            $fee += round($slotGross*$rate/100,2);
         }
         $fee = round($fee,2);
         $discount = isset($case['promo']) ? round($gross*0.1,2) : 0;
@@ -379,7 +380,8 @@ it('keeps sequential different-listing checkouts distinct even when payment retu
         $total = round($gross-$discount,2);
         $fee = ($case['promo']??'') === 'bookboll' ? round($fee-$discount,2)
             : (isset($case['promo']) ? round($total*$rate/100,2) : $fee);
-        $amount = $deposit?$fee:$total;
+        $amount = $deposit ? $fee : $total;
+        if ($deposit && $surface === 'marketplace' && isset($case['fixed'])) $amount = min($total, max($case['fixed'], $fee));
         $before = count($this->stripeTransport->sessions);
         $response = $this->postJson('/api/customer/payments/create-checkout-session',$payload);
         if ($currency === 'PKR' && $amount < 200) {
@@ -428,3 +430,64 @@ it('keeps sequential different-listing checkouts distinct even when payment retu
     expect($failed->json('success'))->toBeFalse()->and($failed->json('data.checkout_conversion'))->toBeNull()
         ->and(count($this->stripeTransport->sessions))->toBe($count);
 })->with(['free','premium'])->with(['marketplace','site'])->with(['deposit_remaining_on_arrival','online_payment']);
+
+it('conserves a shared booking deposit in AUD and collects its arrival balance exactly once', function ($online, $depositGatewayFee) {
+    config(['business_wallet.enabled'=>true, 'business_wallet.settlement_currency'=>true, 'business_wallet.processing_fees'=>true]);
+    $this->listing->update(['commission_rate'=>7, 'payment_options' => array_merge($this->listing->payment_options, ['online_deposit_pct'=>20])]);
+    $this->actingAs($this->customer)->postJson('/api/customer/payments/create-checkout-session', [
+        'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,'surface'=>'marketplace','payment_method'=>'deposit_remaining_on_arrival',
+        'add_ons'=>[], 'slots'=>[['date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','quantity'=>1]]
+    ])->assertOk()->assertJsonPath('success',true);
+    $booking = Booking::sole();
+    $deposit = $booking->payments()->where('type','deposit')->sole();
+    $arrival = $booking->payments()->where('type','remaining')->sole();
+    expect((float)$arrival->amount)->toBe(80.0)->and((float)$deposit->amount)->toBe(20.0)
+        ->and($this->stripeTransport->checkout['line_items'][0]['price_data']['unit_amount'])->toBe(2000);
+    $this->listing->update(['commission_rate'=>33]);
+    $fulfil = function ($id) {
+        $result = app(StripeService::class)->fulfillPaidCheckoutSession($id, $this->stripeTransport->paidSession($id));
+        expect($result['processed'])->toBeTrue($result['error'] ?? '');
+    };
+    $record = function ($receipt, $gross, $fee) {
+        $charge = ['id'=>$receipt->charge_id,'currency'=>'qar','amount'=>(int) round($receipt->amount*100),'paid'=>true,'captured'=>true,
+            'balance_transaction'=>['id'=>'txn_'.$receipt->id,'currency'=>'aud','amount'=>$gross,'fee'=>$fee,'net'=>$gross-$fee,'exchange_rate'=>0.4,'fee_details'=>[]]];
+        app(\App\Services\StripeProcessingFees::class)->record($charge);
+        app(\App\Services\StripeProcessingFees::class)->record($charge);
+    };
+    $fulfil('cs_test_fee_flow');
+    $record($deposit->fresh(), 800, $depositGatewayFee);
+    $wallet = \App\Models\BusinessWallet::where('currency','AUD')->sole();
+    expect((int)$wallet->entries()->sum('amount_minor'))->toBe(520)
+        ->and((int)$deposit->ownedAllocations()->where('bucket','platform')->value('amount_minor'))->toBe(700)
+        ->and(app(\App\Services\BookbollEarnings::class)->row($deposit->fresh())['amount_minor'])->toBe(280 - $depositGatewayFee)
+        ->and(app(\App\Services\BusinessWalletLedger::class)->balances($wallet)['on_hold_minor'])->toBe(520);
+    $this->actingAs($this->owner);
+    if ($online) {
+        $link = $this->postJson('/api/admin/bookings/dashboard-payment-link', ['booking_id'=>$booking->id,'payment_id'=>$arrival->id,'amount'=>80])
+            ->assertOk()->assertJsonPath('success',true)->json('data.payment_link_id');
+        $fulfil($link);
+        $fulfil($link);
+        $record($arrival->fresh(), 3200, 110);
+        expect((int)$wallet->entries()->sum('amount_minor'))->toBe(3610)
+            ->and(app(\App\Services\BookbollEarnings::class)->row($arrival->fresh())['amount_minor'])->toBe(0);
+    } else {
+        $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$arrival->id.'/collect', ['method'=>'cash','amount'=>80])->assertOk()->assertJsonPath('success',true);
+        expect((int)$wallet->entries()->sum('amount_minor'))->toBe(520);
+    }
+    expect($arrival->fresh()->status)->toBe('paid')->and($booking->fresh()->full_payment_received)->toBeTruthy()
+        ->and(\App\Models\BusinessWalletDebt::where('booking_id',$booking->id)->count())->toBe(0);
+    $summary = collect($this->actingAs($this->platform)->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency','QAR');
+    expect($summary['collected_sales'])->toEqual(100)->and($summary['platform_fees'])->toEqual(7);
+    if ($depositGatewayFee > 280) {
+        $deposit->refresh();
+        $refund = \App\Models\PaymentRefund::create(['source_payment_id'=>$deposit->id, 'requested_by'=>$this->owner->id,
+            'charge_id'=>$deposit->charge_id, 'idempotency_key'=>'qa-deposit-reversal', 'amount_minor'=>2000, 'currency'=>'QAR',
+            'status'=>'succeeded','requested_for'=>'provider','policy_version'=>2,'reason'=>'requested_by_customer','payment_ids'=>[$deposit->id],'before'=>[]]);
+        $deposit->forceFill(['payment_refund_id'=>$refund->id, 'status'=>'refunded'])->saveQuietly();
+        $ledger = app(\App\Services\BusinessWalletLedger::class);
+        $ledger->refund($refund, 'succeeded');
+        $ledger->refund($refund, 'succeeded');
+        expect((int)$wallet->entries()->sum('amount_minor'))->toBe(0)
+            ->and(app(\App\Services\BookbollEarnings::class)->row($deposit->fresh())['amount_minor'])->toBe(-$depositGatewayFee);
+    }
+})->with([[false,65],[true,65],[false,325]]);
