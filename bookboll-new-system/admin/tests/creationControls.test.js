@@ -174,21 +174,17 @@ test('mouse click and drag paint once without the click erasing the price', t =>
   assert.deepEqual(painted(props.groups), [[150, '10:00', '11:00', '1']])
 })
 
-test('keyboard activation respects closed times and minimum price', t => {
-  const { state, props, errors } = pricing(t)
-  const closed = { day: 2, slot: '09:00', reason: 'listing' }
-  const open = { day: 1, slot: '09:00' }
-  state.explainClosed(closed)
-  assert.match(errors.at(-1), /closed in this listing/)
-  state.onClick({ detail: 0 }, closed)
-  assert.equal(props.groups.length, 0)
+test('keyboard pricing works on closed days and enforces the minimum price', t => {
+  const { state, props } = pricing(t)
+  const closedDay = { day: 2, slot: '09:15' }
+  state.interval.value = 15
   state.directPriceInput.value = 50
-  state.onClick({ detail: 0 }, open)
+  state.onClick({ detail: 0 }, closedDay)
   assert.equal(props.groups.length, 0)
   assert.equal(state.priceInputError.value, true)
   state.directPriceInput.value = 150
-  state.onClick({ detail: 0 }, open)
-  assert.deepEqual(painted(props.groups), [[150, '09:00', '10:00', '1']])
+  state.onClick({ detail: 0 }, closedDay)
+  assert.deepEqual(painted(props.groups), [[150, '09:15', '09:30', '2']])
 })
 
 test('copying hours requires confirmation and creates independent day periods', async t => {

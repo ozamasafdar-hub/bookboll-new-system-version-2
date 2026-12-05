@@ -11,7 +11,7 @@ const template=source.match(/<button v-for="s in visibleSlots"[\s\S]*?<\/button>
 const render=compile(template)
 async function slot(overrides={},extra={}) {
   const s={start_time:'6:00 PM',end_time:'7:00 PM',available:true,price:100,spacesLeft:2,capacity:4,...overrides}
-  return renderToString(createSSRApp({components:{Check},render,setup:()=>({visibleSlots:[s],selectedSet:new Set(),tierClass:()=> 'tier-mid',toggleSlot:()=>{},periodIcon:()=>Sun,dayPeriod:()=> 'night',fmtTime:t=>t,cur:'QAR',selectMode:false,isDisc:()=>false,priceFor:s=>s.price,showSpacesLeft:true,...extra})}))
+  return renderToString(createSSRApp({components:{Check},render,setup:()=>({visibleSlots:[s],selectedSet:new Set(),selectionPending:false,selectionUsesLastSpace:()=>false,tierClass:()=> 'tier-mid',toggleSlot:()=>{},periodIcon:()=>Sun,dayPeriod:()=> 'night',fmtTime:t=>t,cur:'QAR',selectMode:false,isDisc:()=>false,priceFor:s=>s.price,showSpacesLeft:true,...extra})}))
 }
 test('slots preserve both times, price, tier, day-period icon and remaining capacity', async()=>{
   const html=await slot()
@@ -36,4 +36,10 @@ test('a listing that hides remaining spaces keeps everything else on the slot', 
   const html = await slot({}, { showSpacesLeft: false })
   assert.equal(html.includes('2 left'), false)
   for (const text of ['6:00 PM', '7:00 PM', 'QAR 100', 'aria-pressed="false"']) assert.ok(html.includes(text), text)
+})
+
+test('an overlapping selection explains why the remaining place cannot be booked', async () => {
+  const html = await slot({}, { selectionUsesLastSpace: () => true })
+  assert.match(html, /disabled/)
+  assert.match(html, /Overlaps your selection/)
 })

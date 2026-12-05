@@ -38,8 +38,8 @@ async function render(props) {
   const app = createSSRApp({
     components: { PricingGrid },
     data: () => props,
-    template: `<PricingGrid :groups="groups" :base-price="basePrice" :slot-duration="slotDuration"
-                 :pattern="pattern" :hours="hours" :venue-hours="venueHours" currency="QAR" />`,
+    template: `<PricingGrid :groups="groups" :base-price="basePrice"
+                 :pattern="pattern"  currency="QAR" />`,
   })
   return renderToString(app)
 }
@@ -52,18 +52,12 @@ for (const pattern of ['A', 'B']) {
   const html = await render({ groups: groups16, basePrice: 100, slotDuration: 120, pattern, hours: hours16, venueHours: [] })
   const cells = cellsOf(html)
   const open = cells.filter(c => !c.cls.includes('closed'))
-  const closed = cells.filter(c => c.cls.includes('closed'))
   const labels = timeLabels(html)
 
   check(labels.length === 24 && labels[0] === '12:00 AM' && labels[23] === '11:00 PM', `24 hour rows, 12:00 AM → 11:00 PM (got ${labels.length})`)
-  check(open.filter(c => c.label.startsWith('Sat ')).map(c => c.label.split(' ')[1]).join(',') === '7:00,9:00,11:00,1:00,3:00,5:00,7:00,9:00,11:00',
-    'Saturday slots are 7 AM … 11 PM, matching the live API')
-  check(open.filter(c => c.label.startsWith('Sun ')).map(c => c.label.split(' ')[1]).join(',') === '3:00,5:00,7:00,9:00,11:00',
-    'Sunday slots are 3 PM … 11 PM, matching the live API')
-  check(!open.some(c => /^\w{3} 12:00 AM/.test(c.label)), 'no fake 12:00 AM slot (1-hour window cannot fit a 2-hour slot)')
-  check(open.some(c => c.label.startsWith('Sat 11:00 PM – 1:00 AM')), 'the 11 PM slot reads "11:00 PM – 1:00 AM", not "– 12:00 AM"')
-  check(closed.some(c => c.label === 'Sat 12:00 AM, closed') && closed.some(c => c.label === 'Mon 10:00 AM, closed'),
-    'closed hours are drawn as closed cells, not left blank')
+  check(open.length === 7 * 24, 'all 168 weekday/hour prices are editable')
+  check(open.some(c => c.label.startsWith('Sat 12:00 AM')) && open.some(c => c.label.startsWith('Mon 10:00 AM')),
+    'pricing remains available outside both the venue and listing hours')
   check(open.filter(c => c.label.startsWith('Mon 9:00 PM')).every(c => c.cls.includes('faded') && c.text === '100'),
     'base price shown dim where no group applies')
   const price = (lbl) => open.find(c => c.label.startsWith(lbl))
@@ -77,23 +71,12 @@ for (const pattern of ['A', 'B']) {
   check(colour('Sat 9:00 PM') === '#991b1b', 'highest price (200) is dark red')
 }
 
-console.log('\nA night that crosses midnight — 23:00 → 11:00 on Monday, 2-hour slots')
+console.log('\nQuarter-hour boundaries in saved prices')
 {
-  const hours = [day(1, [['00:00', '11:00'], ['23:00', '00:00']])]
-  const html = await render({ groups: [], basePrice: 100, slotDuration: 120, pattern: 'B', hours, venueHours: [] })
-  const starts = cellsOf(html).filter(c => !c.cls.includes('closed')).map(c => c.label.split(' ')[1] + c.label.split(' ')[2].slice(0, 2))
-  check(starts.join(',') === '12:00AM,2:00AM,4:00AM,6:00AM,8:00AM,11:00PM', `rows 12 AM, 2, 4, 6, 8 AM and 11 PM are bookable (got ${starts.join(',')})`)
-}
-
-console.log('\nVenue hours cut the listing down, the way the server does')
-{
-  const hours = [day(1, [['00:00', '11:00'], ['23:00', '00:00']])]
-  const venue = [day(1, [['06:00', '00:00']])]
-  const html = await render({ groups: [], basePrice: 100, slotDuration: 120, pattern: 'B', hours, venueHours: venue })
+  const html = await render({ groups: [{ ...groups16[0], start_time: '10:15', end_time: '10:45' }], basePrice: 100, pattern: 'B' })
   const cells = cellsOf(html)
-  const starts = cells.filter(c => !c.cls.includes('closed')).map(c => c.label.split(' ')[1] + c.label.split(' ')[2].slice(0, 2))
-  check(starts.join(',') === '6:00AM,8:00AM,11:00PM', `only 6 AM, 8 AM, 11 PM survive the venue's 06:00 opening (got ${starts.join(',')})`)
-  check(cells.some(c => c.label === 'Mon 2:00 AM, closed'), '2 AM is now a closed cell (venue shut), not a slot')
+  check(cells.some(c => c.label.startsWith('Sat 10:15 AM – 10:45 AM') && c.text === '150'), 'saved quarter-hour prices keep their exact window')
+  check(cells.some(c => c.label.startsWith('Sat 10:45 AM') && c.text === '100'), 'the period after the group stays at the base price')
 }
 
 console.log('\nBookable start times (listing 16, 2-hour slots)')
