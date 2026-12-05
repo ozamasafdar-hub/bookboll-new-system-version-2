@@ -8,6 +8,8 @@ Refund and dispute webhook handling runs before membership-specific handlers. Pe
 ## Dispute fees
 Actual dispute balance-transaction fees follow the receipt's saved original fee payer: provider-paid receipts debit the provider wallet; Bookboll-paid receipts reserve company funds. Winning a dispute restores principal, but a fee is credited back only when Stripe reports a fee return. Shared-charge fee allocation conserves minor units, replay appends nothing, and incomplete evidence preserves the previous verified amount. Principal is reserved even when separate fee evidence is invalid.
 
+Refund eligibility also checks Stripe's current dispute status and explicit is_charge_refundable flag. The historical charge.disputed flag stays true after a win and no longer blocks a verified eligible refund. Open, lost, nonrefundable and mismatched disputes remain blocked.
+
 Dispute costs are stored separately from original processing costs, shown in wallet activity and the processing-cost statement, and included once in analytics. Provider statement metadata contains only its allocation and source identifiers. Polling also covers confirmed Bookboll-paid receipts that have no provider wallet entries.
 
 ## System-fee assessment and collection
@@ -28,3 +30,12 @@ The scheduled business-wallets:reconcile-system-fees command repairs outstanding
 - Actual offline membership receipt 69: QAR 4 system fee immediately deducted AUD 1.67 at saved Stripe multiplier 0.416598, no extra online sale required; duplicate request did not re-assess it. Voiding restored exactly AUD 1.67.
 - The first dispute test exposed a charge-disputed-before-receipt race. Settlement now fetches current dispute evidence before ledger posting; unit coverage and a fresh deployed checkout verify this separately.
 - No real bank transfer was performed. Funded Bookboll fee credits, payout reservations, partial collection, void reversals and conservation were exercised with synthetic Stripe/Wise evidence in the rollback-only check.
+
+- Dispute-fee regression: 67 tests, 226 assertions passed; fee statement PDF check passed.
+- Railway dispute-fee deployment: 31 rollback-only accounting assertions passed.
+- Actual receipt 24179 won-dispute reconciliation: exactly one AUD 25 provider dispute-fee debit; principal restored, provider net AUD 9.90 before cleanup refund.
+- Actual receipt 24188 lost dispute: exactly one AUD 25 provider dispute-fee debit; principal remains deducted, provider net AUD -27.59 (original processing fee AUD 2.59 plus dispute fee AUD 25).
+- Fresh Bookboll-owned membership receipt 24199: Stripe charged AUD 25; exactly one company-ledger expense, no provider-wallet entry. Stripe test dispute subsequently lost.
+- Actual admin/provider browser checks passed for fee visibility and mobile width. QA programs are deactivated after verification; payment and accounting history is retained.
+
+- Final refund/dispute, payment-detail and Stripe-cost regression: 117 tests, 659 assertions passed, including won-dispute refunds and all ineligible-dispute blocks. Across the broad and focused runs, all 580 applicable tests pass.

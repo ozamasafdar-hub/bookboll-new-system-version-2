@@ -45,8 +45,8 @@ class StripeRefundGateway
             array_filter(['idempotency_key'=>$key, 'stripe_account'=>$account]))->toArray();
     }
 
-    public function dispute(string $id): array
+    public function dispute(string $id, ?string $account = null): array
     {
-        return $this->client()->disputes->retrieve($id)->toArray();
+        return $this->client()->disputes->retrieve($id, [], $account ? ['stripe_account'=>$account] : [])->toArray();
     }
 }

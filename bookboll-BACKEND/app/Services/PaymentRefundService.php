@@ -31,7 +31,15 @@ final class PaymentRefundService
         $account = $payment->financial_context['stripe_account_id'] ?? null;
         $charge = $this->gateway->charge($payment->charge_id, $payment->payment_intent_id, $account);
         abort_unless(($charge['paid'] ?? false) && ($charge['captured'] ?? false), 422, 'The Stripe payment has not been captured.');
-        abort_if(!empty($charge['disputed']), 422, 'This payment has an open dispute. Resolve it in Stripe first.');
+        if (!empty($charge['disputed'])) {
+            // Stripe keeps charge.disputed=true after a win. Verify the current
+            // dispute and its explicit refund eligibility, never the saved status alone.
+            $id = $payment->processor_adjustment['dispute_id'] ?? null;
+            $dispute = $id ? $this->gateway->dispute($id, $account) : null;
+            abort_unless($dispute && ($dispute['charge'] ?? null) === $charge['id']
+                && ($dispute['status'] ?? '') === 'won' && ($dispute['is_charge_refundable'] ?? false) === true,
+                422, 'Stripe has not confirmed this disputed payment is refundable. Resolve or refresh its dispute first.');
+        }
         // Separate transfers cannot be reversed safely without durable transfer links.
         abort_if(!empty($charge['transfer_group']) && empty($charge['transfer_data']['destination'])
             && ($payment->financial_context['operator'] ?? '') === 'provider', 422, 'This payment uses separate transfers. Review and reverse its transfers in Stripe before refunding.');

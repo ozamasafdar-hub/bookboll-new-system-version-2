@@ -496,3 +496,26 @@ it('polls Bookboll-paid receipts even when no provider wallet entry exists', fun
     expect($result['charges'])->toBe(1);
     expect((int)app(BookbollTreasury::class)->account('recorded')->entries()->where('type','stripe_dispute_fee')->sum('amount_minor'))->toBe(-2500);
 });
+
+it('refunds a won membership dispute only after Stripe confirms it is refundable', function () {
+    [$p,$charge,$wallet]=auditMember($this);walletStripePayoutEvidence($wallet);
+    $d=auditDisputeCost($charge,'won');$d['is_charge_refundable']=true;
+    app(\App\Services\BusinessWalletProcessor::class)->reconcile($charge,$d);$charge['disputed']=true;
+    $g=Mockery::mock(StripeRefundGateway::class);
+    $g->shouldReceive('charge')->andReturn($charge);$g->shouldReceive('dispute')->with($d['id'],null)->twice()->andReturn($d);
+    $g->shouldReceive('create')->once()->andReturn(['id'=>'re_after_win','charge'=>$charge['id'],'currency'=>'qar','amount'=>10000,'status'=>'succeeded']);
+    app()->instance(StripeRefundGateway::class,$g);$r=app(PaymentRefundService::class);
+    $preview=$r->preview($this->admin,$p->id);
+    expect($r->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider')['status'])->toBe('succeeded');
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-2713);
+});
+it('blocks refunds when current Stripe dispute evidence is not explicitly eligible', function ($status,$refundable,$matches) {
+    [$p,$charge,$wallet]=auditMember($this);
+    $d=auditDisputeCost($charge,'won');app(\App\Services\BusinessWalletProcessor::class)->reconcile($charge,$d);
+    $charge['disputed']=true;$d['status']=$status;$d['is_charge_refundable']=$refundable;
+    if(!$matches)$d['charge']='ch_another_charge';
+    $g=Mockery::mock(StripeRefundGateway::class);$g->shouldReceive('charge')->andReturn($charge);
+    $g->shouldReceive('dispute')->once()->andReturn($d);$g->shouldNotReceive('create');
+    app()->instance(StripeRefundGateway::class,$g);
+    expect(fn()=>app(PaymentRefundService::class)->preview($this->admin,$p->id))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+})->with([['needs_response',true,true],['under_review',true,true],['lost',true,true],['won',false,true],['won',true,false]]);
