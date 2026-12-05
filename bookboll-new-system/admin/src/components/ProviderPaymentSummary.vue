@@ -24,7 +24,7 @@ const bookingRow=b=>b.allocations.find(r=>r.can_view_booking!==false)||b.allocat
   </dl>
   <p v-if="directPending">Record the amount when it is received for this booking. Other bookings have their own arrival payment records.</p>
   <p v-else-if="payment.processing_pending">The net amount is provisional until Stripe confirms its processing fee.</p>
-  <p v-else-if="payment.title==='Online deposit'">This deposit is Bookboll’s fee. Your customer pays your remaining share at the venue. Bookboll covers processing costs on the deposit.</p>
+  <p v-else-if="payment.title==='Online deposit'">Bookboll takes the agreed booking fee from this deposit and covers its Stripe charge. Any provider share above that fee goes into the online wallet.</p>
   <p v-else-if="payment.method==='online'">These amounts use the payment currency. The provider wallet shows settlement amounts and bank payouts.</p>
   <p v-else-if="payment.is_adjustment">This charge reduces your online wallet. It is kept on its recorded date, separately from the customer’s payment.</p>
   <p v-else>Collected directly by your business. Any staff-booking fee is deducted from your online wallet.</p>

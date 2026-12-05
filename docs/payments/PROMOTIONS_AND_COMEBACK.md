@@ -10,11 +10,11 @@ Owner-confirmed rules, 13 November 2026. This document supersedes any earlier in
 | Provider 10% promotion | 90 | 18 | 72 |
 | Bookboll 10% promotion / comeback | 90 | 10 | 80 |
 | Bookboll 10% promotion, fee only 5% | 95 | 0 | 95 |
-| Fixed deposit 25, provider 10% promotion | 90 | 25 | 65 |
-| Fixed deposit 5, Bookboll 10% promotion | 95 | 0 | 95 |
+| Deposit 25%, provider 10% promotion | 90 | 18 | 72 |
+| Deposit 25%, Bookboll 10% promotion | 90 | 10 | 80 |
 
 - A provider promotion discounts the price first; calculate the configured percentage on that discounted price. Both marketplace and own-site bookings use their applicable rate. Rates are snapshotted when booked.
-- A configured marketplace fixed deposit remains Bookboll's fixed fee for deposit bookings. Provider discounts cannot consume that fixed amount; their maximum is the remaining venue share. Own-site deposits continue using the configured own-site percentage.
+- On either surface, calculate the agreed platform commission on the booking and collect it from the initial deposit. The provider receives the rest of the deposit and the arrival payment. A platform-funded promotion can consume only the platform commission.
 - Bookboll promotions and comeback offers reduce only Bookboll's available share. Never take the excess from the provider, create negative fees, or promise more than the fee budget. Rewards can consume only the fee left after the promo.
 - For deposits, collect the net fee online; leave the venue remainder on arrival. For full-online bookings, the charged total equals net platform fee plus venue remainder. Own-operated customer bookings retain the same internal business-unit split. Staff bookings still have zero platform fee and remain venue revenue.
 - Persist `platform_promo_discount` and `promotion_snapshot` alongside existing commission/loyalty snapshots. Reconciliation and reports subtract platform-funded discounts exactly once. Do not recalculate historical bookings using today's rate or today's promo rules.

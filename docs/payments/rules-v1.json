@@ -45,17 +45,19 @@
     },
     {
       "id": "P02_EXTERNAL_CUSTOMER_DEPOSIT",
-      "rule": "The actual paid external-provider online deposit is entirely Bookboll platform fee. The remaining arrival amount belongs to that provider. Keep marketplace and provider-site channels separate; use saved amount/rate, not today's configuration.",
+      "rule": "Providers and admins can set a percentage or fixed deposit per channel. Validate fixed amounts against the listing base price and cap the actual slot deposit at 70%, while covering the effective platform fee. The initial online deposit covers the recorded platform fee on the booking total. Credit its surplus to the provider and charge the actual deposit gateway cost to Bookboll. Collect the arrival balance separately, with no additional platform or system fee. Online arrival collection charges the actual gateway cost to the provider. Preserve historical fee-only deposits.",
       "implementation": [
         "bookboll-BACKEND/app/Support/PaymentReportRules.php",
-        "bookboll-BACKEND/app/Support/PaymentFinancialContext.php"
+        "bookboll-BACKEND/app/Support/PaymentFinancialContext.php",
+        "bookboll-BACKEND/app/Services/SettlementWalletLedger.php"
       ],
       "tests": [
         "bookboll-BACKEND/tests/payment-report-rules.php",
+        "bookboll-BACKEND/tests/Feature/BookingFeeReportingFlowTest.php",
         "bookboll-BACKEND/tests/Feature/DepositFollowsSurfaceAndCommissionTest.php",
         "bookboll-BACKEND/tests/Feature/OwnSiteCommissionPolicyTest.php"
       ],
-      "production_acceptance": "Provider cash and pending balances never enter Bookboll received, pending or debt. Disclose provider's own collections in its dashboard."
+      "production_acceptance": "Provider cash and pending balances never enter Bookboll received, pending or debt. At a QAR 100 base price and 7% fee, accept QAR 7 and QAR 70 or their percentages, reject values outside the range, and cap discounted slots individually. Verify a 20% deposit on QAR 100 at 7% commission. The provider owns QAR 13 of the deposit and QAR 80 at arrival. Check both collection methods, actual Stripe cost ownership, refunds and repeat events. Reconcile the AUD shares to Stripe net."
     },
     {
       "id": "P03_EXTERNAL_FULL_ONLINE",
@@ -72,7 +74,7 @@
     },
     {
       "id": "P04_OWN_CUSTOMER_INTERNAL_SPLIT",
-      "rule": "Own-venue customer receipts separate platform fee from venue remainder for every payment method. Deposit goes to platform and its arrival balance to venue. Full online/full arrival use saved quote. Payment method and business-unit recipient are distinct dimensions.",
+      "rule": "Own-venue customer receipts separate the recorded platform fee from venue revenue. On a shared deposit, attribute only the agreed fee to the platform and the deposit surplus and arrival balance to the venue. Use the saved payment terms for full collections and historical fee-only deposits.",
       "implementation": [
         "bookboll-BACKEND/app/Support/OwnedVenueAllocation.php",
         "bookboll-BACKEND/app/Support/PaymentReportRules.php"
@@ -403,7 +405,7 @@
     },
     {
       "id": "P27_PROVIDER_WALLET_SETTLEMENT",
-      "rule": "Full online provider sales credit the business wallet in the actual Stripe settlement currency. Deduct the saved Bookboll fee and actual gateway fee once. Bookboll bears Stripe costs on deposit-only payments. Eligible funds clear the 14-day hold for a month-end payout.",
+      "rule": "Full online provider sales credit the business wallet in the actual Stripe settlement currency. Deduct the saved Bookboll fee and actual gateway fee once. Bookboll covers Stripe costs on the initial online deposit. Credit any deposit surplus to the provider wallet. An online arrival payment carries its own gateway charge. Eligible funds clear the 14-day hold for a month-end payout.",
       "implementation": [
         "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/StripeService.php"

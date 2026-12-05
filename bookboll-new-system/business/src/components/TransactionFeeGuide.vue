@@ -14,7 +14,7 @@ defineProps({ rates: { type: Object, required: true } })
     </dl>
     <dl class="fee-rules">
       <div><dt>Full online payments</dt><dd>Your online wallet shows the customer’s payment, Bookboll’s fee, the actual Stripe fee and your net earnings. The same calculation applies to each online membership payment, including renewals and payments by link or QR code.</dd></div>
-      <div><dt>Deposit and pay on arrival</dt><dd>Bookboll keeps the deposit as its fee and pays Stripe’s charge on that deposit. You collect the rest at the venue. A listing can have a fixed deposit amount.</dd></div>
+      <div><dt>Deposit and pay on arrival</dt><dd>Choose a percentage or fixed deposit for the listing. Bookboll takes the agreed fee and covers Stripe’s deposit charge. The rest goes to your online wallet. Collect the balance on arrival or online. Stripe charges apply to an online balance payment.</dd></div>
       <div><dt>Staff-created offline bookings</dt><dd>Your wallet is charged when your team creates the booking, even if the customer pays later. Cancelling a booking keeps the original fee. Use the venue or listing schedule to block time for free.</dd></div>
       <div><dt>Offline membership payments</dt><dd>Record the amount you collect in person. The wallet fee applies to that amount each time, including a payment against a renewal. Adding an unpaid member is free.</dd></div>
       <div><dt>Approved cash-on-arrival bookings</dt><dd>When Bookboll enables full payment on arrival at customer checkout, the customer pays you directly and the booking carries no platform fee.</dd></div>

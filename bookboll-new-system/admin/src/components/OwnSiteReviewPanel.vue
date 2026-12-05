@@ -54,7 +54,7 @@ const heading = computed(() => isPlatform.value
   ? `${queue.value.total} ${queue.value.total === 1 ? 'listing' : 'listings'} can’t take bookings on their provider’s website`
   : `${queue.value.total} ${queue.value.total === 1 ? 'listing' : 'listings'} on your website can’t take bookings`)
 const explanation = computed(() => isPlatform.value
-  ? 'Payment on arrival is no longer available for bookings made on a provider’s own website. You can switch these to a deposit, or remove them from the provider’s site, on their behalf — a deposit is Bookboll’s fee, so the venue still collects the same amount on arrival. Full online payment stays the business’s own choice.'
+  ? 'Choose a deposit for these listings or remove them from the provider’s website. The deposit covers the agreed booking fee. Any surplus goes to the provider’s wallet.'
   : 'Payment on arrival is no longer available for bookings made on your own website. Choose how each listing should take payment, or remove it from your site.')
 const selectedIds = computed(() => [...selected.value])
 const allSelected = computed(() => queue.value.listings.length > 0 && selected.value.size === queue.value.listings.length)
