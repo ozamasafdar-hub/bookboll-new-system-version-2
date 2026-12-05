@@ -805,7 +805,7 @@ async function setupSuggestedPricing(feature) {
   else toggleExtension(true)
   markDirty()
   await nextTick()
-  const field = [...(listingBodyEl.value?.querySelectorAll(feature === 'dynamic' ? '[aria-label="Dynamic pricing"]' : '[aria-label="Extension discount"]') || [])].find(element => element.getClientRects().length)
+  const field = [...(listingBodyEl.value?.querySelectorAll(feature === 'dynamic' ? '[aria-label="Dynamic pricing"]' : '[aria-label="Session extension discount"]') || [])].find(element => element.getClientRects().length)
   field?.scrollIntoView({ behavior:'smooth', block:'center' })
   field?.focus({ preventScroll:true })
   const target = field?.closest?.('.ext-block, .section-card') || field
