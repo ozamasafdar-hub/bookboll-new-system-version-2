@@ -50,3 +50,9 @@ Schedule::command('uploads:prune')->dailyAt('03:10');
 // Contract uploads nobody attached to an agreement. Only unlinked rows are
 // ever considered, so a contract in use is never at risk.
 Schedule::command('contracts:prune-temporary')->dailyAt('03:25');
+
+// Card-sized copies of uploaded photos (see ImageVariantService). New uploads
+// get theirs at upload time; this catches photos written by the admin panel or
+// imports, and works through the pre-existing backlog a few hundred at a time.
+// Off the hour and withoutOverlapping for the same reasons as the Stripe sweep.
+Schedule::command('images:variants --limit=300')->hourlyAt(41)->withoutOverlapping();

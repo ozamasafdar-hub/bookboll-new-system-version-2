@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ClassProgram;
+use App\Services\ImageVariantService;
 use App\Support\HourPeriods;
 use App\Models\ClassSubscription;
 use App\Models\EntryPass;
@@ -719,7 +720,7 @@ class CustomerProgramService
             'audience'     => $p->audience ?: '',
             'gender'       => $this->effectiveGenderPolicy($p),
             'color'        => $p->color ?: '#7c3aed',
-            'image'        => $this->firstPhoto($p),
+            'image'        => app(ImageVariantService::class)->url($this->firstPhoto($p)),
             'locationName' => $venue?->name ?: '',
             'lat'          => $venue?->latitude !== null ? (float) $venue->latitude : null,
             'lng'          => $venue?->longitude !== null ? (float) $venue->longitude : null,

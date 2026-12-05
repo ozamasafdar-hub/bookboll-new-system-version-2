@@ -1,6 +1,7 @@
 <?php
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 use App\Traits\LogsModelActivity;
 use App\Traits\TracksCreator;
 
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 class PricingGroup extends Model
 {
     use LogsModelActivity, TracksCreator;
+    use BumpsCatalogCache;
 
     protected $fillable = [
         'created_by',

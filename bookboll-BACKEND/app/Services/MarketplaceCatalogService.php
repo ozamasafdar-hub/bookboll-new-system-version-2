@@ -14,8 +14,10 @@ use App\Models\Post;
 use App\Models\ProviderWallet;
 use App\Models\Setting;
 use App\Models\Venue;
+use App\Support\CatalogCache;
 use App\Support\QatarMarketGeo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Nnjeim\World\Models\City;
 use Nnjeim\World\Models\Country;
 
@@ -33,16 +35,52 @@ class MarketplaceCatalogService
     /** The platform default, read at most once per request. */
     protected ?string $platformCurrency = null;
 
+    /**
+     * How long a catalogue page may be served from cache.
+     *
+     * The home feed and the Explore tab ask for a whole city's listings and
+     * venues on every open, from every customer in the city; this takes the
+     * repeated database work off the hot path. Freshness does not depend on
+     * this number: the key below carries CatalogCache's version, which every
+     * save or delete of a listing, venue, pricing group, business or program
+     * moves forward, so an edit shows on the very next request. The TTL only
+     * bounds how long an entry can outlive a write that bypassed model events.
+     *
+     * Keyed by the full query string AND the calling surface, because
+     * `visibleToRequestSurface()` reads the `from:` header.
+     */
+    public const CATALOG_CACHE_SECONDS = 60;
+
+    protected function catalogCacheKey(string $kind, Request $request): string
+    {
+        return CatalogCache::key($kind, [
+            $request->query(),
+            (string) $request->header('from'),
+        ]);
+    }
+
     public function listings(Request $request)
+    {
+        $payload = Cache::remember(
+            $this->catalogCacheKey('listings', $request),
+            now()->addSeconds(self::CATALOG_CACHE_SECONDS),
+            fn () => $this->listingsPayload($request)
+        );
+
+        return sendSuccess('Listings fetched successfully', $payload);
+    }
+
+    /** @return array<string, mixed> */
+    protected function listingsPayload(Request $request): array
     {
         $scope = $this->resolveScope($request);
         if ($scope['empty']) {
-            return sendSuccess('Listings fetched successfully', ['listings' => []]);
+            return ['listings' => []];
         }
 
         $venues = $this->venueQuery($scope)->with(['city:id,name'])->get();
         if ($venues->isEmpty()) {
-            return sendSuccess('Listings fetched successfully', ['listings' => []]);
+            return ['listings' => []];
         }
 
         $venueById = $venues->keyBy('id');
@@ -59,12 +97,12 @@ class MarketplaceCatalogService
             }
 
             return $this->listingCard($listing, $venue);
-        })->filter()->values();
+        })->filter()->values()->all();
 
-        return sendSuccess('Listings fetched successfully', array_merge(
+        return array_merge(
             ['listings' => $cards],
             $this->categoryPopularityPayload($request, $scope)
-        ));
+        );
     }
 
     /**
@@ -122,9 +160,21 @@ class MarketplaceCatalogService
 
     public function venues(Request $request)
     {
+        $payload = Cache::remember(
+            $this->catalogCacheKey('venues', $request),
+            now()->addSeconds(self::CATALOG_CACHE_SECONDS),
+            fn () => $this->venuesPayload($request)
+        );
+
+        return sendSuccess('Venues fetched successfully', $payload);
+    }
+
+    /** @return array<string, mixed> */
+    protected function venuesPayload(Request $request): array
+    {
         $scope = $this->resolveScope($request);
         if ($scope['empty']) {
-            return sendSuccess('Venues fetched successfully', ['venues' => []]);
+            return ['venues' => []];
         }
 
         $venues = $this->venueQuery($scope)
@@ -133,7 +183,7 @@ class MarketplaceCatalogService
             ->get();
 
         if ($venues->isEmpty()) {
-            return sendSuccess('Venues fetched successfully', ['venues' => []]);
+            return ['venues' => []];
         }
 
         $listings = $this->listingQuery($scope)
@@ -153,9 +203,9 @@ class MarketplaceCatalogService
             }
 
             return $this->venueCard($venue, $courts);
-        })->filter()->values();
+        })->filter()->values()->all();
 
-        return sendSuccess('Venues fetched successfully', ['venues' => $cards]);
+        return ['venues' => $cards];
     }
 
     /**
@@ -821,7 +871,8 @@ class MarketplaceCatalogService
             'id'         => $listing->id,
             'locationId' => $listing->venue_id,
             'name'       => $listing->name,
-            'photo'      => $photos[0] ?? ($venuePhotos[0] ?? ''),
+            // The resized copy when one exists — a tile never needs the 3 MB original.
+            'photo'      => $this->variants()->url($photos[0] ?? ($venuePhotos[0] ?? '')),
             'price'      => $this->startingPrice($listing),
             'currency'   => $this->venueCurrency($venue),
             'slotMins'   => $this->slotMinutes($listing),
@@ -846,7 +897,7 @@ class MarketplaceCatalogService
         return [
             'id'         => $venue->id,
             'name'       => $venue->name,
-            'photo'      => $photos[0] ?? '',
+            'photo'      => $this->variants()->url($photos[0] ?? ''),
             'price'      => $prices->isNotEmpty() ? $prices->min() : null,
             'currency'   => $this->venueCurrency($venue),
             'sportsText' => $sports->implode(' · '),
@@ -1072,6 +1123,14 @@ class MarketplaceCatalogService
         }
 
         return array_keys($borrowed);
+    }
+
+    protected ?ImageVariantService $variants = null;
+
+    /** One instance per request, so its exists() memo spans every card in the response. */
+    protected function variants(): ImageVariantService
+    {
+        return $this->variants ??= app(ImageVariantService::class);
     }
 
     protected function publicUrl(?string $path): string

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 
 use App\Traits\GeneratesUuid;
 use App\Traits\LogsModelActivity;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class ClassProgram extends Model
 {
     use GeneratesUuid, LogsModelActivity;
+    use BumpsCatalogCache;
 
     protected $table = 'class_programs';
 

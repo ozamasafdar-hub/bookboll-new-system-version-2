@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Upload;
+use App\Services\ImageVariantService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -64,6 +65,22 @@ class UploadController extends Controller
             // a path, so a hostile filename cannot escape the upload directory.
             'original_name' => mb_substr((string) $file->getClientOriginalName(), 0, 255),
         ]);
+
+        // The card-sized copy the catalogue will serve (see ImageVariantService).
+        // Made now, while the file is fresh in the page cache, so the first
+        // customer to see this photo already gets the small one. A banner also
+        // gets its full-width copy. Never lets a resize failure fail the upload:
+        // the sweep (images:variants) will try again, and the original serves
+        // meanwhile.
+        try {
+            $variants = app(ImageVariantService::class);
+            $variants->ensure($path);
+            if (in_array($folder, ['uploads/banners', 'uploads/brand'], true)) {
+                $variants->ensure($path, ImageVariantService::BANNER);
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         return sendSuccess('Image uploaded', [
             'url'  => Storage::disk('public')->url($path),
