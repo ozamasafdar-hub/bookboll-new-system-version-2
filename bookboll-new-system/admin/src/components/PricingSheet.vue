@@ -3,32 +3,31 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { MousePointer2, Paintbrush, Undo2, Redo2, Move, Copy, Pencil } from 'lucide-vue-next'
 import { fmt12 } from '../lib/slots'
 import { markDirty } from '../lib/unsavedGuard.js'
-import { SHEET_DAYS, clock, pricingRows, priceAt, rectangle, cellsIn, contains, cellKey,
-  writePrices, clipboardMatrix, pasteEdits, rangeMatrix, fillEdits, moveEdits } from '../lib/pricingSheet.js'
+import { SHEET_DAYS, clock, HOURLY_ROWS, hourHasMixedPrices, priceAt, rectangle, cellsIn, contains, cellKey,
+  editPricing, clipboardMatrix, pasteEdits, rangeMatrix, fillEdits, moveEdits } from '../lib/pricingSheet.js'
 const props = defineProps({ groups: { type: Array, required: true }, basePrice: { type: Number, default: 0 }, currency: String })
-const emit = defineEmits(['update:groups', 'below-base'])
+const emit = defineEmits(['update:pricing'])
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const root = ref(null), scroller = ref(null), input = ref(null)
-const rows = ref(pricingRows(props.groups))
-watch(() => props.groups, groups => {
-  // Keep row addresses stable while edits remove or add a legacy boundary.
-  rows.value = [...new Set([...rows.value, ...pricingRows(groups)])].sort((a,b) => a-b)
-}, { deep: true })
+const rows = ref(HOURLY_ROWS)
 const active = ref({ r: 0, c: 0 }), anchor = ref({ r: 0, c: 0 })
 const ranges = ref([rectangle(active.value, active.value)])
+const chosenPrice = ref(Number(props.basePrice))
 const brush = ref(null), editor = ref(null), editValue = ref(''), error = ref(''), notice = ref('')
 const drag = ref(null), preview = ref(null), painted = new Map()
 const undo = ref([]), redo = ref([])
-let expected = JSON.stringify(props.groups), clipboardCut = null
-watch(() => props.groups, groups => {
-  const fingerprint = JSON.stringify(groups)
+const snapshot = () => ({base:Number(props.basePrice),groups:props.groups})
+let expected = JSON.stringify(snapshot()), clipboardCut = null
+watch(() => [props.groups, props.basePrice], () => {
+  const fingerprint = JSON.stringify(snapshot())
   if (fingerprint !== expected) { undo.value = []; redo.value = []; expected = fingerprint }
 }, { deep: true })
-watch(error, message => emit('below-base', /lower than base price/.test(message)))
+watch(() => [props.groups, props.basePrice, active.value.r, active.value.c], () => { chosenPrice.value = value(active.value.r,active.value.c) }, {deep:true})
 const primary = computed(() => ranges.value[ranges.value.length - 1])
 const selected = computed(() => new Set(ranges.value.flatMap(cellsIn).map(p => cellKey(p.r, p.c))))
 const palette = computed(() => [Number(props.basePrice), ...[...new Set(props.groups.map(g => Number(g.price)))]
   .filter(p => Number.isFinite(p) && p !== Number(props.basePrice)).sort((a,b) => a-b)])
+const mixedCells = computed(() => new Set(rows.value.flatMap((time,r) => DAYS.map((_,c) => hourHasMixedPrices(props.groups,props.basePrice,time,c) ? cellKey(r,c) : null).filter(Boolean))))
 const ladder = computed(() => palette.value.slice(1))
 const COLORS = ['#148572', '#b68012', '#c96029', '#a63a64']
 function tint(price) {
@@ -48,17 +47,18 @@ function focus() { nextTick(() => root.value?.focus({ preventScroll: true })) }
 function select(p, extend=false, add=false) {
   if (!extend) anchor.value = p
   active.value = p
+  chosenPrice.value = value(p.r,p.c)
   const range = rectangle(anchor.value, p)
   ranges.value = add ? [...ranges.value, range] : [range]
 }
 function apply(edits, message='Prices updated') {
   try {
-    const next = writePrices(props.groups, props.basePrice, rows.value, edits)
-    if (JSON.stringify(next) === JSON.stringify(props.groups)) return true
-    undo.value = [...undo.value.slice(-49), JSON.parse(JSON.stringify(props.groups))]
+    const next = editPricing(props.groups, props.basePrice, rows.value, edits)
+    if (JSON.stringify(next) === JSON.stringify(snapshot())) return true
+    undo.value = [...undo.value.slice(-49), JSON.parse(JSON.stringify(snapshot()))]
     redo.value = []
-    expected = JSON.stringify(next); emit('update:groups', next); markDirty()
-    error.value = ''; notice.value = message
+    expected = JSON.stringify(next); emit('update:pricing', next); markDirty()
+    error.value = ''; notice.value = next.base < Number(props.basePrice) ? 'Base price lowered to '+next.base+'. Other prices are unchanged.' : message
     return true
   } catch (e) { error.value = e.message; return false }
 }
@@ -66,9 +66,9 @@ function history(direction) {
   if (editor.value) return
   const from = direction==='undo' ? undo : redo, to = direction==='undo' ? redo : undo
   if (!from.value.length) return
-  to.value.push(JSON.parse(JSON.stringify(props.groups)))
+  to.value.push(JSON.parse(JSON.stringify(snapshot())))
   const next = from.value.pop()
-  expected = JSON.stringify(next); emit('update:groups', next); markDirty(); error.value=''
+  expected = JSON.stringify(next); emit('update:pricing', next); markDirty(); error.value=''
   notice.value = direction==='undo' ? 'Change undone' : 'Change redone'; focus()
 }
 function beginEdit(initial=null) {
@@ -121,7 +121,7 @@ function keydown(e) {
 function copyText(cut=false) {
   if(ranges.value.length!==1){error.value='Copy one rectangular selection at a time.';return null}
   const text=rangeMatrix(props.groups,props.basePrice,rows.value,primary.value).map(line=>line.join('\t')).join('\n')
-  clipboardCut=cut?{source:{...primary.value},text,fingerprint:JSON.stringify(props.groups)}:null
+  clipboardCut=cut?{source:{...primary.value},text,fingerprint:JSON.stringify(snapshot())}:null
   notice.value=cut?'Cut selected prices. Paste to move them.':'Prices copied';return text
 }
 function onCopy(e,cut=false) {
@@ -140,8 +140,10 @@ function onPaste(e) {
     if(ranges.value.length!==1)throw new Error('Choose one destination before pasting.')
     const text=e.clipboardData.getData('text/plain'), matrix=clipboardMatrix(text,props.basePrice)
     const edits=pasteEdits(matrix,primary.value,rows.value.length)
-    if(clipboardCut && clipboardCut.text===text && clipboardCut.fingerprint===JSON.stringify(props.groups)){
-      edits.unshift(...cellsIn(clipboardCut.source).map(cell=>({...cell,price:props.basePrice})))
+    if(clipboardCut && clipboardCut.text===text && clipboardCut.fingerprint===JSON.stringify(snapshot())){
+      const source = clipboardCut.source
+      const moved = edits.map(cell => ({r:source.r1+(cell.r-primary.value.r1)%matrix.length,c:source.c1+(cell.c-primary.value.c1)%matrix[0].length,price:props.basePrice}))
+      edits.unshift(...moved)
     }
     if(apply(edits,'Prices pasted')){
       // Destination bounds come from the paste, not from a cut source.
@@ -223,7 +225,7 @@ function finish(){
 }
 function selectColumn(c){if(editor.value&&!commit())return;ranges.value=[{r1:0,r2:rows.value.length-1,c1:c,c2:c}];active.value={r:0,c};anchor.value={...active.value};focus()}
 function selectRow(r){if(editor.value&&!commit())return;ranges.value=[{r1:r,r2:r,c1:0,c2:6}];active.value={r,c:0};anchor.value={...active.value};focus()}
-function chooseBrush(price){if(editor.value&&!commit())return;brush.value=brush.value===price?null:price;focus()}
+function chooseBrush(price){if(editor.value&&!commit())return;chosenPrice.value=price;brush.value=brush.value===price?null:price;focus()}
 onBeforeUnmount(clearDrag)
 </script>
 <template>
@@ -231,7 +233,7 @@ onBeforeUnmount(clearDrag)
     <div class="sheet-palette">
       <div class="palette-heading"><Paintbrush :size="15"/><span>Quick paint</span></div>
       <button type="button" class="price-pill select-pill" :class="{chosen:brush===null}" :aria-pressed="brush===null" @click="brush=null;focus()"><MousePointer2 :size="14"/>Select cells</button>
-      <button v-for="price in palette" :key="price" type="button" class="price-pill" :class="{chosen:brush===price}" :style="{'--price-color':tint(price)}" :aria-pressed="brush===price" @click="chooseBrush(price)">
+      <button v-for="price in palette" :key="price" type="button" class="price-pill" :class="{chosen:chosenPrice===price,brushing:brush===price}" :style="{'--price-color':tint(price)}" :aria-pressed="chosenPrice===price" @click="chooseBrush(price)">
         <span class="price-dot"></span>{{currency}} {{price}}<small v-if="price===Number(basePrice)">Base</small>
       </button>
     </div>
@@ -255,10 +257,10 @@ onBeforeUnmount(clearDrag)
         <template v-for="(time,r) in rows" :key="time">
           <button type="button" tabindex="-1" role="rowheader" class="sheet-time" :class="{hour:time%60===0}" :style="{gridRow:r+2,gridColumn:1}" @click="selectRow(r)"><small>{{r+1}}</small>{{fmt12(clock(time))}}</button>
           <div v-for="(_,c) in DAYS" :id="'price-cell-'+r+'-'+c" :key="r+':'+c" role="gridcell" class="sheet-cell" :class="{selected:selected.has(cellKey(r,c)),active:active.r===r&&active.c===c,base:value(r,c)===Number(basePrice),painted:drag?.kind==='paint'&&painted.has(cellKey(r,c))}"
-               :data-r="r" :data-c="c" :style="cellStyle(r,c)" :aria-label="title(r,c)" :aria-selected="selected.has(cellKey(r,c))"
+               :data-r="r" :data-c="c" :style="cellStyle(r,c)" :aria-label="title(r,c)" :title="mixedCells.has(cellKey(r,c)) ? 'Multiple prices within this hour. Edit here to replace the hour, or use Time group view for exact times.' : title(r,c)"  :aria-selected="selected.has(cellKey(r,c))"
                @pointerdown="start($event,{r,c})" @dblclick="select({r,c});beginEdit()">
             <input v-if="editor?.r===r&&editor?.c===c" :ref="el => input = el" v-model="editValue" inputmode="decimal" class="sheet-input" :aria-label="'Price for '+DAYS[c]+' '+fmt12(clock(time))" @pointerdown.stop @keydown="editKey" @blur="commit()"/>
-            <span v-else>{{value(r,c)}}</span>
+            <span v-else>{{value(r,c)}}<small v-if="mixedCells.has(cellKey(r,c))" class="mixed-price" aria-label="Multiple prices within this hour"> *</small></span>
           </div>
         </template>
         <div v-for="(range,i) in ranges" :key="'selection'+i" class="sheet-selection" :style="outline(range)">
@@ -272,6 +274,7 @@ onBeforeUnmount(clearDrag)
     </div>
     <div class="sheet-footer"><span>{{selected.size}} {{selected.size===1?'cell':'cells'}} selected</span><span>{{currency}} per booking · priced by start time</span></div>
     <p v-if="error" class="sheet-error" role="alert">{{error}}</p>
+    <p v-if="mixedCells.size" class="sheet-help">* Multiple prices within this hour. Use Time group view for exact times; editing a cell replaces the whole hour.</p>
     <p class="sheet-help">Double-click or type to edit · Shift / Ctrl to select · Ctrl+C / V to copy / paste · Drag the corner to fill</p>
     <span class="sr-only" role="status">{{notice}}</span>
   </div>
@@ -282,7 +285,7 @@ onBeforeUnmount(clearDrag)
 .palette-heading{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--text-muted);margin-inline-end:4px}
 .price-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;min-height:32px;font-size:12px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text)}
 .price-pill.chosen{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);background:var(--primary-soft);color:var(--primary-ink)}
-.price-pill small{font-size:10px;color:var(--text-muted);padding-inline-start:3px}.price-dot{width:7px;height:7px;background:var(--price-color);border-radius:50%}
+.price-pill.brushing{border-style:dashed}.mixed-price{font-weight:700}.price-pill small{font-size:10px;color:var(--text-muted);padding-inline-start:3px}.price-dot{width:7px;height:7px;background:var(--price-color);border-radius:50%}
 .sheet-tools{display:flex;gap:10px;align-items:center;background:var(--bg);border-block:1px solid var(--border);padding:7px 10px}
 .sheet-address{font:600 12px monospace;border:1px solid var(--border);border-radius:4px;padding:4px 8px;min-width:56px;background:var(--surface);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet-mode{font-size:12px;color:var(--text-muted)}.sheet-actions{display:flex;gap:4px;margin-inline-start:auto}.sheet-actions button{display:grid;place-items:center;width:28px;height:28px;border-radius:4px;color:var(--text-muted)}.sheet-actions button:hover:not(:disabled){color:var(--primary);background:var(--primary-soft)}.sheet-actions button:disabled{opacity:.35}

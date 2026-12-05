@@ -113,10 +113,18 @@ class CommissionPolicy
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 
+    public static function depositFloorPct(?Listing $listing, string $channel): float
+    {
+        if ($listing?->payment_options['shared_deposit'] ?? false) {
+            return max(self::effectiveRatePct($listing, self::CHANNEL_MARKETPLACE), self::effectiveRatePct($listing, self::CHANNEL_SITE));
+        }
+        return self::effectiveRatePct($listing, $channel);
+    }
+
     public static function depositRatePct(?Listing $listing, string $channel): float
     {
-        $field = $channel === self::CHANNEL_SITE ? 'site_online_deposit_pct' : 'online_deposit_pct';
-        return min(self::MAX_DEPOSIT_PERCENT, max(self::effectiveRatePct($listing, $channel), (float) ($listing?->payment_options[$field] ?? 0)));
+        $field = !($listing?->payment_options['shared_deposit'] ?? false) && $channel === self::CHANNEL_SITE ? 'site_online_deposit_pct' : 'online_deposit_pct';
+        return min(self::MAX_DEPOSIT_PERCENT, max(self::depositFloorPct($listing, $channel), (float) ($listing?->payment_options[$field] ?? 0)));
     }
 
     public static function maxDepositMinor(int $total): int
@@ -144,6 +152,7 @@ class CommissionPolicy
     public static function fixedDeposit(?Listing $listing, string $channel = self::CHANNEL_MARKETPLACE): float
     {
         $options = $listing?->payment_options ?? [];
+        if ($options['shared_deposit'] ?? false) $channel = self::CHANNEL_MARKETPLACE;
         $percentage = $channel === self::CHANNEL_SITE ? 'site_online_deposit_pct' : 'online_deposit_pct';
         if (isset($options[$percentage])) return 0;
         if ($channel === self::CHANNEL_SITE) {
@@ -212,7 +221,7 @@ class CommissionPolicy
         $dueNow = max(0, $totalMinor);
         if ($method === 'deposit') {
             $fixed = self::fixedDeposit($listing, $channel);
-            $dueNow = self::depositMinor($dueNow, $effective, self::depositRatePct($listing, $channel), Money::toMinor($fixed, $currency));
+            $dueNow = self::depositMinor($dueNow, self::depositFloorPct($listing, $channel), self::depositRatePct($listing, $channel), Money::toMinor($fixed, $currency));
         }
         $arrival = max(0, $totalMinor) - $dueNow;
         if (in_array($method,['cash','cash_on_arrival','on_arrival'],true)) {

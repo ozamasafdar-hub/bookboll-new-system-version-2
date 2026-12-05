@@ -954,8 +954,8 @@ class MarketplaceCatalogService
         $po = is_array($listing->payment_options) ? $listing->payment_options : [];
         $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
 
-        $marketRate = CommissionPolicy::standardRatePct($listing);
-        $siteRate = CommissionPolicy::effectiveRatePct($listing, 'site');
+        $marketRate = CommissionPolicy::depositFloorPct($listing, 'marketplace');
+        $siteRate = CommissionPolicy::depositFloorPct($listing, 'site');
         return [
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => $marketRate <= CommissionPolicy::MAX_DEPOSIT_PERCENT && (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),

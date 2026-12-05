@@ -73,6 +73,7 @@ export async function gameConfig(listingId = null, community = false) {
     paymentMethods: Array.isArray(data.payment_methods) ? data.payment_methods : [],
     minorFactor: Number(data.minor_factor ?? 100),
     depositAmount: Number(data.deposit_amount ?? 0),
+    depositFloorPct: Number(data.deposit_floor_pct ?? data.court_commission_pct ?? 0),
     depositPercentage: Number(data.deposit_percentage ?? 0),
   }
   return _config[key]
@@ -110,7 +111,7 @@ export async function courtCommissionPct(listingId) {
  */
 export async function courtPaymentPlan(listingId) {
   const c = await gameConfig(listingId)
-  return { methods: c.paymentMethods, depositAmount: c.depositAmount, depositPercentage: c.depositPercentage, feeRate: c.courtCommissionPct, minorFactor: c.minorFactor }
+  return { methods: c.paymentMethods, depositAmount: c.depositAmount, depositPercentage: c.depositPercentage, feeRate: c.depositFloorPct, minorFactor: c.minorFactor }
 }
 
 /**

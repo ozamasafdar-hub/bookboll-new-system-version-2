@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { Plus, Trash2, Table2, Clock3 } from 'lucide-vue-next'
 import { fmt12, toTimeStr } from '../lib/slots'
+import { rebasePrices } from '../lib/pricingSheet.js'
 import { groupDays } from '../lib/pricingSetup.js'
 import { markDirty } from '../lib/unsavedGuard.js'
 import PricingSheet from './PricingSheet.vue'
@@ -9,7 +10,7 @@ const props = defineProps({
   groups: { type: Array, required: true }, basePrice: { type: Number, default: 0 },
   pattern: { type: String, default: 'B' }, currency: { type: String, default: '' },
 })
-const emit = defineEmits(['update:groups', 'update:pattern', 'below-base'])
+const emit = defineEmits(['update:groups', 'update:pattern', 'update:pricing'])
 const DAY_NAME = { 0:'Sun', 1:'Mon', 2:'Tue', 3:'Wed', 4:'Thu', 5:'Fri', 6:'Sat' }
 const DAY_ORDER = [1,2,3,4,5,6,0]
 const ALL_TIMES = Array.from({length:96}, (_,i)=>toTimeStr(i*15))
@@ -39,7 +40,9 @@ function addGroup() {
 }
 function updateGroup(id, patch) {
   markDirty()
-  emit('update:groups', props.groups.map(g => g.id === id ? { ...g, ...patch } : g))
+  const base = patch.price > 0 ? Math.min(props.basePrice, Number(patch.price)) : props.basePrice
+  const groups = rebasePrices(props.groups, props.basePrice, base).map(g => g.id === id ? { ...g, ...patch } : g)
+  emit('update:pricing', {base, groups})
 }
 function removeGroup(id) {
   markDirty()
@@ -68,7 +71,7 @@ function removeGroup(id) {
         </div>
         <div class="form-group">
           <label class="form-label">Price per booking ({{ currency }})</label>
-          <input type="number" aria-label="Group price per booking" min="0" :value="g.price" @input="e => updateGroup(g.id, {price: Number(e.target.value)})" />
+          <input type="number" aria-label="Group price per booking" min="0" :value="g.price" @change="e => updateGroup(g.id, {price: Number(e.target.value)})" />
         </div>
         <div class="grid grid-2">
           <div class="form-group">
@@ -99,7 +102,7 @@ function removeGroup(id) {
     </div>
 
     <PricingSheet v-if="pattern==='B'" :groups="groups" :base-price="basePrice" :currency="currency"
-      @update:groups="emit('update:groups',$event)" @below-base="emit('below-base',$event)"/>
+      @update:pricing="emit('update:pricing',$event)"/>
   </div>
 </template>
 <style scoped>

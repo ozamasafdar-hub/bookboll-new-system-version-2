@@ -239,7 +239,7 @@ class OwnSiteReviewService
     {
         if ($method === 'deposit') {
             $total = Money::toMinor($listing->base_price ?? 0, CommissionPolicy::currencyFor($listing));
-            return CommissionPolicy::canCollectDeposit($total, CommissionPolicy::effectiveRatePct($listing, 'site')) ? null : 'deposit_exceeds_limit';
+            return CommissionPolicy::canCollectDeposit($total, CommissionPolicy::depositFloorPct($listing, 'site')) ? null : 'deposit_exceeds_limit';
         }
         if ($method !== 'online') {
             return null;

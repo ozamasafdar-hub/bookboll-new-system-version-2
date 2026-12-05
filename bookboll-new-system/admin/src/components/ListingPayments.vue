@@ -34,20 +34,20 @@ const channels = computed(() => [
   },
 ])
 const grantedCash = computed(() => channels.value.filter(channel => props.payment[channel.cashKey]))
-const bounds = channel => fixedDepositBounds(props.form.base_price, channel.rate, props.currency)
-const mode = channel => props.payment[channel.prefix + 'deposit_mode']
-function setMode(channel, next) {
-  if (next === mode(channel)) return
-  const prefix = channel.prefix
-  emit('deposit-change', {
-    [prefix + 'deposit_mode']: next,
-    [prefix + 'online_deposit_pct']: null,
-    [prefix + 'deposit_amount']: next === 'fixed' ? bounds(channel).min : 0,
-  })
+const minimumRate = computed(() => Math.max(props.example.feePct,props.example.sitePct))
+const bounds = computed(() => fixedDepositBounds(props.form.base_price, minimumRate.value, props.currency))
+const mode = computed(() => props.payment.deposit_mode)
+const validation = computed(() => minimumRate.value > 70 ? 'Deposits are unavailable while the platform fee exceeds 70%.' : depositError(props.payment, '', props.form.base_price, minimumRate.value, props.currency))
+function sharedChange(changes) {
+  const values = {...changes, shared_deposit:true}
+  for (const [key,value] of Object.entries(changes)) values['site_'+key] = value
+  emit('deposit-change', values)
 }
-function setValue(channel, key, value) {
-  emit('deposit-change', { [channel.prefix + key]: value })
+function setMode(next) {
+  if (next === mode.value) return
+  sharedChange({deposit_mode:next,online_deposit_pct:null,deposit_amount:next === 'fixed' ? bounds.value.min : 0})
 }
+function setValue(key,value) { sharedChange({[key]:value}) }
 function amount(value) {
   const number = Number(value).toLocaleString(undefined, { maximumFractionDigits: 3 })
   return props.currency ? props.currency + ' ' + number : number
@@ -82,33 +82,29 @@ function amount(value) {
           <span class="lp-deposit-title"><strong>Online deposit</strong><span class="lp-recommended">Recommended · Customers love this</span></span>
           <input type="checkbox" :checked="payment.deposit_enabled" @change="emit('method', 'deposit_enabled', $event.target.checked)" />
         </label>
-        <p>The deposit covers the platform fee on the booking. The rest goes to your wallet. Bookboll pays the gateway charge on the deposit.</p>
-        <div v-if="payment.deposit_enabled" class="lp-deposit-grid">
-          <section v-for="channel in channels" :key="channel.id" class="lp-deposit-editor">
-            <h4><component :is="channel.icon" :size="15"/>{{ channel.label }}</h4>
-            <fieldset class="lp-deposit-mode">
+        <div v-if="payment.deposit_enabled" class="lp-shared-deposit">
+          <div class="lp-deposit-header"><span>Customer deposit</span><small>Same on marketplace &amp; your website</small></div>
+          <div class="lp-deposit-fields">
+            <fieldset class="lp-shared-mode">
               <legend>Deposit type</legend>
-              <label v-for="option in ['percentage', 'fixed']" :key="option" :class="{ selected: mode(channel) === option }">
-                <input type="radio" :name="'deposit-mode-' + channel.id" :checked="mode(channel) === option" @change="setMode(channel, option)" />
-                {{ option === 'fixed' ? 'Fixed amount' : 'Percentage (%)' }}
+              <label v-for="option in ['percentage','fixed']" :key="option" :class="{selected:mode===option}">
+                <input type="radio" name="shared-deposit-mode" :checked="mode===option" @change="setMode(option)"/>
+                <span>{{option==='percentage' ? 'Percentage' : 'Fixed amount'}}</span>
               </label>
             </fieldset>
-            <template v-if="mode(channel) === 'fixed'">
-              <label class="lp-deposit-rate">Deposit per slot ({{ currency }})
-                <input type="number" :step="bounds(channel).step" :min="bounds(channel).min" :max="bounds(channel).max" :value="payment[channel.prefix + 'deposit_amount']" @input="setValue(channel, 'deposit_amount', $event.target.value)" />
-              </label>
-              <small v-if="example.isReal && bounds(channel).min <= bounds(channel).max">Choose {{ amount(bounds(channel).min) }} to {{ amount(bounds(channel).max) }} for this base price. If a slot’s price changes, its deposit stays between the platform fee and 70% of its price.</small>
-            </template>
-            <template v-else>
-              <label class="lp-deposit-rate">Customer deposit (%)
-                <input type="number" step="0.01" :min="channel.rate" max="70" :placeholder="String(channel.rate)" :value="payment[channel.prefix + 'online_deposit_pct']" @input="setValue(channel, 'online_deposit_pct', $event.target.value)" />
-              </label>
-              <small v-if="channel.rate <= 70">Choose {{ channel.rate }}% to 70%. Leave blank to follow the platform fee.</small>
-              <small v-else>Deposits are unavailable while the platform fee exceeds 70%.</small>
-            </template>
-            <p v-if="depositError(payment, channel.prefix, form.base_price, channel.rate, currency)" class="lp-error" aria-live="polite">{{ depositError(payment, channel.prefix, form.base_price, channel.rate, currency) }}</p>
-            <div v-if="example.isReal && channel.rate <= 70 && !depositError(payment, channel.prefix, form.base_price, channel.rate, currency)" class="lp-split"><span>Online <b>{{ amount(channel.deposit) }}</b></span><span>On arrival <b>{{ amount(channel.arrival) }}</b></span></div>
-          </section>
+            <label class="lp-shared-value" for="customer-deposit-value">{{mode==='fixed' ? 'Amount per slot' : 'Percentage'}}
+              <span class="lp-amount-field" :class="{invalid:validation}">
+                <input id="customer-deposit-value" type="number" :aria-invalid="!!validation" :aria-describedby="validation ? 'deposit-error' : undefined"
+                  :step="mode==='fixed' ? bounds.step : 0.01" :min="mode==='fixed' ? bounds.min : minimumRate" :max="mode==='fixed' ? bounds.max : 70"
+                  :placeholder="mode==='fixed' ? String(bounds.min) : String(minimumRate)"
+                  :value="mode==='fixed' ? payment.deposit_amount : payment.online_deposit_pct"
+                  @input="setValue(mode==='fixed' ? 'deposit_amount' : 'online_deposit_pct',$event.target.value)"/>
+                <span>{{mode==='fixed' ? currency : '%'}}</span>
+              </span>
+            </label>
+          </div>
+          <p v-if="validation" id="deposit-error" class="lp-error" role="alert">{{validation}}</p>
+          <div v-if="example.isReal && !validation" class="lp-split lp-shared-preview"><span>Pay online <b>{{amount(example.marketplaceDeposit)}}</b></span><span>Pay on arrival <b>{{amount(example.marketplaceArrival)}}</b></span></div>
         </div>
       </div>
       <div v-if="canManageFees || grantedCash.length" class="lp-method">
@@ -218,7 +214,24 @@ dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; font-we
 .lp-section h3 svg,.lp-deposit-editor h4 svg{color:var(--primary)}
 .lp-method{padding:12px 0;border:0}.lp-method+.lp-method{border-top:1px solid var(--border)}
 .lp-method-title input,.lp-placement input{margin-inline-start:auto}
-.lp-deposit-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.lp-recommended{color:var(--success-text,#08704a);background:var(--success-bg,#e2f5ea);padding:3px 7px;border-radius:5px;font-size:11px}
+.lp-deposit-title{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px}.lp-recommended{color:var(--success-text,#08704a);background:var(--success-bg,#e2f5ea);padding:3px 7px;border-radius:5px;font-size:11px}
 .lp-deposit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}.lp-deposit-editor{border:1px solid var(--border);border-radius:9px;padding:12px;background:var(--bg)}
 .lp-deposit-editor h4,.lp-split{display:flex;align-items:center;gap:6px;margin:0 0 8px}.lp-deposit-editor small{display:block}.lp-split{justify-content:space-between;gap:8px;margin:12px 0 0;border-top:1px solid var(--border);padding-top:8px;font-size:11px}.lp-split b{display:block;font-size:14px}.lp-example summary,.lp-offline{background:var(--surface)}
+</style>
+
+<style scoped>
+.lp-shared-deposit{margin-top:16px;border:1px solid var(--border);border-radius:10px;background:var(--bg);padding:16px}
+.lp-deposit-header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:16px;font-size:13px;font-weight:600}.lp-deposit-header small{font-size:11px;font-weight:400}
+.lp-deposit-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,180px);gap:20px;align-items:end}
+.lp-shared-mode{border:0;padding:0;margin:0;display:flex;gap:4px;min-width:0}.lp-shared-mode legend,.lp-shared-value{font-size:12px;font-weight:600;margin-bottom:7px;color:var(--text)}
+.lp-shared-mode label{position:relative;flex:1;display:grid;place-items:center;min-height:40px;padding:8px 10px;background:var(--surface);border:1px solid var(--border);border-radius:7px;cursor:pointer;font-size:12px;color:var(--text-muted)}
+.lp-shared-mode label.selected{background:var(--primary-soft);border-color:var(--primary);color:var(--primary-ink);font-weight:600}
+.lp-shared-mode input{position:absolute;opacity:0;width:1px;height:1px}.lp-shared-mode label:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+.lp-shared-value{display:flex;flex-direction:column;gap:7px;margin:0}.lp-amount-field{display:flex;align-items:center;border:1px solid var(--border);border-radius:7px;background:var(--surface);overflow:hidden;min-height:40px}.lp-amount-field input{border:0!important;border-radius:0;width:100%;min-width:0;background:transparent;padding:10px;box-shadow:none!important;outline:none!important}.lp-amount-field>span{padding-right:12px;color:var(--text-muted);font-weight:400}.lp-amount-field:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}.lp-amount-field.invalid{border-color:var(--danger-ink,#b42318);box-shadow:0 0 0 1px var(--danger-ink,#b42318)}
+.lp-method .lp-error{color:var(--danger-ink,#b42318);font-size:12px;margin:10px 0 0}.lp-shared-preview{margin-top:16px;padding-top:14px}.lp-shared-preview b{font-size:16px;margin-top:4px}
+@media(max-width:650px){.lp-deposit-header{align-items:start;flex-direction:column}.lp-deposit-fields{grid-template-columns:1fr;gap:14px}}
+</style>
+
+<style scoped>
+.lp-method-title:has(.lp-deposit-title){flex-wrap:nowrap;align-items:flex-start}.lp-method-title:has(.lp-deposit-title)>input{margin-top:3px}
 </style>

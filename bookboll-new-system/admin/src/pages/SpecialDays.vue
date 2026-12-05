@@ -44,6 +44,7 @@ const form      = ref(defaultForm())
 // Calendar state (drives the main page calendar)
 const calYear   = ref(new Date().getFullYear())
 const calMonth  = ref(new Date().getMonth())
+const calendarSelection = ref([]), calendarAnchor = ref('')
 const selDates  = ref([])   // ['YYYY-MM-DD', ...]
 
 function defaultForm() {
@@ -89,7 +90,7 @@ function openClear(preset = {}) {
   cForm.value = { location_id: venueFilter.value, listing_id: listingFilter.value, type: kindFilter.value || 'all',
     dates: period.value === 'day' ? 'selected' : period.value === 'month' ? 'range' : period.value,
     from: fmtDate(new Date(calYear.value, calMonth.value, 1)), to: fmtDate(new Date(calYear.value, calMonth.value + 1, 0)), ...preset }
-  selDates.value = period.value === 'day' ? [focusDate.value] : []
+  selDates.value = period.value === 'day' ? [...calendarSelection.value] : []
   showClear.value = true
 }
 const cListings = computed(() => listings.value.filter(l => l.location_id === cForm.value.location_id))
@@ -219,7 +220,7 @@ const filteredDays = computed(() => days.value.filter(d =>
 const dateLimit = ref(10)
 const monthKey = computed(() => fmtDate(new Date(calYear.value, calMonth.value, 1)).slice(0,7))
 const agendaDates = computed(() => Object.keys(eventsByDate.value).filter(date => {
-  if (period.value === 'day') return date === focusDate.value
+  if (period.value === 'day') return calendarSelection.value.includes(date)
   if (period.value === 'month') return date.startsWith(monthKey.value)
   return period.value === 'past' ? date < today : date >= today
 }).sort((a,b) => period.value === 'past' ? b.localeCompare(a) : a.localeCompare(b)))
@@ -255,19 +256,29 @@ async function deleteSelected() {
 function changeVenue() { listingFilter.value = '' }
 function focusDay(date) {
   const dt = parseDateLocal(date)
+  calendarSelection.value = [date]; calendarAnchor.value = date
   focusDate.value = date; calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth(); period.value = 'day'
 }
-async function openCalendarDate(date) {
-  focusDay(date)
-  if (window.matchMedia('(max-width:820px)').matches) {
-    await nextTick()
-    agendaHeading.value?.focus({ preventScroll:true })
-    agendaHeading.value?.scrollIntoView({ block:'start' })
+function openCalendarDate(date, event) {
+  if (event?.shiftKey && calendarAnchor.value) {
+    const from = [calendarAnchor.value,date].sort()[0], through = [calendarAnchor.value,date].sort()[1]
+    const dates = new Set(calendarSelection.value)
+    for (let d = parseDateLocal(from); fmtDate(d) <= through; d.setDate(d.getDate()+1)) dates.add(fmtDate(d))
+    calendarSelection.value = [...dates].sort()
+  } else {
+    const dates = new Set(period.value === 'day' ? calendarSelection.value : [])
+    dates.has(date) ? dates.delete(date) : dates.add(date)
+    calendarSelection.value = [...dates].sort()
+    calendarAnchor.value = date
   }
+  focusDate.value = date
+  period.value = calendarSelection.value.length ? 'day' : 'month'
 }
+function clearCalendarSelection() { calendarSelection.value=[];calendarAnchor.value='';period.value='month' }
 function changeMonth(offset) {
   const dt = new Date(calYear.value, calMonth.value + offset, 1)
-  calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth(); period.value = 'month'
+  calYear.value = dt.getFullYear(); calMonth.value = dt.getMonth()
+  if (!calendarSelection.value.length) period.value = 'month'
 }
 
 // ── calendar grid ─────────────────────────────────────────────────────────────
@@ -346,9 +357,10 @@ const previewWindows = computed(() => [...form.value.windows].filter(w => w.open
 const submitLabel = computed(() => editing.value ? 'Save changes' : form.value.type === 'holiday' ? 'Save closure' : 'Save custom hours')
 // ── open configure (from page selection) ──────────────────────────────────────
 function openConfigure(type = 'holiday', date) {
-  const selected = date || (period.value === 'day' ? focusDate.value : '')
+  const dates = date ? [date] : period.value === 'day' ? calendarSelection.value : []
+  const selected = dates[0] || ''
   pickerStart.value = selected || (period.value === 'month' && !today.startsWith(monthKey.value) ? monthKey.value + '-01' : today)
-  chosenDates.value = selected ? [selected] : []
+  chosenDates.value = [...dates]
   pickingRange.value = false
   editing.value = null
   const listing = listings.value.find(l => l.id === listingFilter.value)
@@ -501,26 +513,27 @@ function priceBadge(d) {
           <div class="month-grid"><span v-for="dow in DOW_SHORT" :key="dow" class="weekday">{{dow}}</span>
             <button v-for="cell in calDays" :key="cell.date" class="day-cell" :class="{outside:!cell.inMonth,current:cell.date===today}"
               :aria-label="displayDate(cell.date) + ', ' + eventsOn(cell.date).length + ' changes'"
-              :aria-current="cell.date===today?'date':undefined" :aria-pressed="period==='day' && focusDate===cell.date" @click="openCalendarDate(cell.date)">
+              :aria-current="cell.date===today?'date':undefined" :aria-pressed="period==='day' && calendarSelection.includes(cell.date)" @click="openCalendarDate(cell.date,$event)">
               <span>{{parseDateLocal(cell.date).getDate()}}</span>
               <span class="markers" aria-hidden="true"><i v-if="countKind(cell.date,true)" class="closure-dot"></i><i v-if="countKind(cell.date,false)" class="hours-dot"></i></span>
             </button>
           </div>
-          <footer><span><i class="closure-dot"></i>Closure</span><span><i class="hours-dot"></i>Custom hours</span><button class="sd-link" @click="openCalendarDate(today)">Today</button></footer>
+          <div class="calendar-selection"><span>{{calendarSelection.length ? calendarSelection.length + ' dates selected' : 'Click dates to select · Shift-click for a range'}}</span><button v-if="calendarSelection.length" class="sd-link" @click="clearCalendarSelection">Clear</button></div>
+          <footer><span><i class="closure-dot"></i>Closure</span><span><i class="hours-dot"></i>Custom hours</span><button class="sd-link" @click="focusDay(today)">Today</button></footer>
         </section>
         <section class="schedule-agenda" aria-label="Schedule changes">
-          <header class="agenda-head"><div><h2 ref="agendaHeading" tabindex="-1">{{period === 'day' ? displayDate(focusDate) : period === 'month' ? MONTH_NAMES[calMonth] + ' schedule' : period === 'past' ? 'Past changes' : 'Upcoming changes'}}</h2>
+          <header class="agenda-head"><div><h2 ref="agendaHeading" tabindex="-1">{{period === 'day' ? (calendarSelection.length === 1 ? displayDate(calendarSelection[0]) : calendarSelection.length + ' selected dates') : period === 'month' ? MONTH_NAMES[calMonth] + ' schedule' : period === 'past' ? 'Past changes' : 'Upcoming changes'}}</h2>
             <span>{{agendaCount}} schedule change{{agendaCount === 1 ? '' : 's'}}</span></div>
-            <div class="agenda-controls"><button v-if="period==='day' && agendaDates.length" class="sd-link" @click="openConfigure('holiday',focusDate)"><Plus :size="14"/> Add change</button>
-              <select v-model="period" aria-label="Dates to show"><option v-if="period === 'day'" value="day">Selected date</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></div>
+            <div class="agenda-controls"><button class="btn btn-primary btn-sm" @click="openConfigure()"><Plus :size="14"/> Add change</button>
+              <select v-model="period" aria-label="Dates to show"><option v-if="calendarSelection.length" value="day">Selected dates</option><option value="month">This calendar month</option><option value="upcoming">All upcoming</option><option value="past">Past changes</option></select></div>
           </header>
           <div v-if="visibleRows.length" class="agenda-selection" :class="{active:selectedRows.length}">
             <label><input type="checkbox" :checked="allVisibleSelected" :indeterminate="selectedRows.length>0 && !allVisibleSelected" :disabled="clearing" @change="toggleVisible($event.target.checked)" aria-label="Select visible schedule changes"/><span>{{selectedRows.length ? selectedRows.length + ' selected' : 'Select visible changes'}}</span></label>
             <template v-if="selectedRows.length"><button class="btn btn-secondary btn-sm" :disabled="clearing" @click="editSelected"><Edit2 :size="14"/> Edit selected</button><button class="btn btn-secondary btn-sm" :disabled="clearing" @click="deleteSelected"><Trash2 :size="14"/> Delete selected</button><button class="sd-link" :disabled="clearing" @click="selectedRowIds=[]">Clear selection</button></template>
           </div>
           <section v-for="date in agendaDates.slice(0,dateLimit)" :key="date" class="agenda-day" :aria-label="displayDate(date)">
-            <header v-if="period!=='day'"><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
-              <button class="sd-link" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
+            <header v-if="period!=='day' || calendarSelection.length > 1"><button class="day-heading" @click="focusDay(date)"><CalendarDays :size="15"/>{{displayDate(date)}}</button>
+              <button class="btn btn-primary btn-sm" :aria-label="'Add change on ' + displayDate(date)" @click="openConfigure('holiday',date)"><Plus :size="14"/> Add change</button></header>
             <article v-for="d in eventsOn(date)" :key="d.id" class="schedule-row" :class="{selected:selectedRowIds.includes(d.id)}">
               <input class="row-select" type="checkbox" v-model="selectedRowIds" :value="d.id" :disabled="clearing || (selectedRowIds.length>=500 && !selectedRowIds.includes(d.id))" :aria-label="'Select ' + (d.name || 'change') + ' at ' + (listingName(d.listing_id)||locationName(d.location_id)) + ' on ' + d.date"/>
               <div class="kind-icon" :class="{closed:d.is_closed}"><component :is="d.is_closed ? CalendarX : CalendarClock" :size="18"/></div>
@@ -866,3 +879,8 @@ function priceBadge(d) {
 }
 </style>
 <style scoped src="./specialDayEditor.css"></style>
+
+<style scoped>
+.calendar-selection{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-muted);padding:10px 0;min-height:36px}
+.agenda-controls .btn-primary,.agenda-day .btn-primary{white-space:nowrap;background:var(--primary);color:var(--primary-contrast,#fff)}
+</style>

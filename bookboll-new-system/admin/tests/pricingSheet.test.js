@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pricingRows, priceAt, writePrices, clipboardMatrix, pasteEdits, rangeMatrix, fillEdits, moveEdits } from '../src/lib/pricingSheet.js'
+import { pricingRows, priceAt, writePrices, clipboardMatrix, pasteEdits, rangeMatrix, fillEdits, moveEdits, editPricing, HOURLY_ROWS, hourHasMixedPrices } from '../src/lib/pricingSheet.js'
 const group=(changes={})=>({id:1,name:'Evening',price:300,start_time:'18:00',end_time:'22:00',days:'1,2',sort_order:0,...changes})
 test('start-time prices keep seam boundaries and never apply a later window to an earlier start',()=>{
  const groups=[group({start_time:'18:10',end_time:'19:05'})], rows=pricingRows(groups)
@@ -42,8 +42,8 @@ test('drag moving overlapping cells snapshots source and clears only the old sou
 })
 test('paste tiles compatible selections and rejects partial malformed or out-of-grid edits',()=>{
  assert.equal(pasteEdits([[125]],{r1:0,r2:2,c1:0,c2:2},96).length,9)
- for(const text of ['99','125\tno','125\t130\n140','-3','125.123'])assert.throws(()=>clipboardMatrix(text,100))
- assert.throws(()=>pasteEdits([[125,150]],{r1:0,r2:0,c1:6,c2:6},96))
+ for(const text of ['0','125\tno','125\t130\n140','-3','125.123'])assert.throws(()=>clipboardMatrix(text,100))
+ assert.deepEqual(pasteEdits([[125,150]],{r1:0,r2:0,c1:6,c2:6},96),[{r:0,c:6,price:125}])
  assert.throws(()=>writePrices([],100,pricingRows(),[{r:0,c:0,price:150},{r:1,c:0,price:0}]))
  assert.deepEqual(clipboardMatrix('\t125',100),[[100,125]])
 })
@@ -53,4 +53,29 @@ test('repeated sheet edits coalesce without repricing unrelated named groups',()
  groups=writePrices(groups,250,rows,[{r:1,c:0,price:400}])
  assert.equal(groups.length,1)
  assert.equal(groups[0].start_time,'00:00');assert.equal(groups[0].end_time,'00:30')
+})
+
+test('hourly edits retain every untouched quarter-hour and irregular boundary',()=>{
+ const groups=[group({start_time:'18:10',end_time:'19:05'})], rows=pricingRows(groups)
+ assert.equal(HOURLY_ROWS.length,24)
+ assert.equal(hourHasMixedPrices(groups,250,1080,0),true)
+ const next=editPricing(groups,250,HOURLY_ROWS,[{r:19,c:0,price:350}])
+ for(let r=0;r<rows.length;r++)for(let c=0;c<7;c++)
+   assert.equal(priceAt(next.groups,next.base,rows,r,c),c===0&&rows[r]>=1140&&rows[r]<1200?350:priceAt(groups,250,rows,r,c))
+})
+test('lowering a price updates the base while preserving all other prices',()=>{
+ const groups=[group()], rows=pricingRows(groups)
+ const next=editPricing(groups,250,HOURLY_ROWS,[{r:0,c:0,price:100}])
+ assert.equal(next.base,100)
+ for(let r=0;r<rows.length;r++)for(let c=0;c<7;c++)
+   assert.equal(priceAt(next.groups,next.base,rows,r,c),c===0&&rows[r]<60?100:priceAt(groups,250,rows,r,c),r+':'+c)
+ assert.throws(()=>editPricing(groups,250,HOURLY_ROWS,[{r:0,c:0,price:0}]))
+})
+test('large paste clips at bottom and right edges without wrapping or rejecting',()=>{
+ const edits=pasteEdits([[120,130,140],[150,160,170],[180,190,200]],{r1:22,r2:22,c1:5,c2:5},24)
+ assert.deepEqual(edits,[{r:22,c:5,price:120},{r:22,c:6,price:130},{r:23,c:5,price:150},{r:23,c:6,price:160}])
+ const next=editPricing([],100,HOURLY_ROWS,edits)
+ assert.equal(priceAt(next.groups,next.base,HOURLY_ROWS,23,6),160)
+ assert.equal(priceAt(next.groups,next.base,HOURLY_ROWS,23,0),100)
+ assert.throws(()=>moveEdits([],100,HOURLY_ROWS,{r1:0,r2:2,c1:0,c2:2},23,6))
 })

@@ -1201,6 +1201,7 @@ class ListingDashboardService
             : (float) $value;
 
         return [
+            'shared_deposit' => (bool) ($po['shared_deposit'] ?? false),
             'full_online_disabled'    => $l->full_online_disabled,
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
@@ -1239,6 +1240,7 @@ class ListingDashboardService
         return [
             'online_payment'  => $wallet || (bool) ($pay['online_payment_enabled'] ?? false),
             'payment_options' => [
+                'shared_deposit' => (bool) ($pay['shared_deposit'] ?? false),
                 'cash_on_arrival'         => (bool) ($pay['cash_on_arrival'] ?? false),
                 'deposit_enabled'         => $enabled,
                 'online_deposit_pct'      => $pay['online_deposit_pct'] ?? null,

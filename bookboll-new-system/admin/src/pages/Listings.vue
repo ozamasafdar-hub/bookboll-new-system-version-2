@@ -18,7 +18,7 @@ import {
   firstError as listingFirstError,
 } from '../lib/listings.js'
 import { appBaseUrl } from '../lib/appBase.js'
-import { Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, CalendarDays, GraduationCap, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
+import { TrendingUp, Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, CalendarDays, GraduationCap, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
 import { useRouter, useRoute } from 'vue-router'
 import { VENUE_CATEGORIES, SPORTS, subcategoriesFor, normCategory, categoryLabel } from '../lib/venueCategories.js'
 import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/customTypes.js'
@@ -105,7 +105,7 @@ function listingDraftKey() { return editing.value?.id ? `listing_${editing.value
 function listingDraftSnapshot() {
   return {
     form: form.value, hours: hours.value, groups: groups.value,
-    pattern: pattern.value, dynamicPricing: dynamicPricing.value, pay: pay.value,
+    pattern: pattern.value, pay: pay.value,
     connectedAddons: connectedAddons.value, connectedResources: connectedResources.value,
     openSection: openSection.value,
   }
@@ -123,7 +123,6 @@ function applyListingDraft(d) {
   if (Array.isArray(d.hours)) hours.value = d.hours
   if (Array.isArray(d.groups)) groups.value = d.groups
   if (d.pattern) pattern.value = d.pattern
-  if (typeof d.dynamicPricing === 'boolean') dynamicPricing.value = d.dynamicPricing
   if (d.pay) {
     const draft = listingPaymentSettings(d.pay)
     pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...draft, full_online_disabled: canChooseOnline.value ? draft.full_online_disabled : pay.value.full_online_disabled, cash_on_arrival: pay.value.cash_on_arrival, site_cash_enabled: pay.value.site_cash_enabled })
@@ -793,8 +792,7 @@ async function setupSavedPricing(feature) {
 async function setupSuggestedPricing(feature) {
   closePricingReminder()
   selectListingStep(feature === 'extension' ? 'extras' : 'pricing')
-  if (feature === 'dynamic') dynamicPricing.value = true
-  else toggleExtension(true)
+  if (feature === 'extension') toggleExtension(true)
   markDirty()
   await nextTick()
   const field = [...(listingBodyEl.value?.querySelectorAll(feature === 'dynamic' ? '[aria-label="Dynamic pricing"]' : '[aria-label="Session extension discount"]') || [])].find(element => element.getClientRects().length)
@@ -1022,7 +1020,7 @@ const ownSiteFees = computed(() => {
 })
 const payExample = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
-  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value, pay.value.online_deposit_pct, pay.value.site_online_deposit_pct),
+  return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value, pay.value.online_deposit_pct, pay.value.site_online_deposit_pct, true),
     offlinePct: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : (loc?.booking_fees?.offline?.rate ?? 4),
     marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : loc?.booking_fees?.marketplace?.source,
     websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : loc?.booking_fees?.website?.source }
@@ -1082,7 +1080,7 @@ async function openNewListingForm(presetLocationId) {
   syncSlotModeFromForm()
   hours.value = defaultHours()
   // Dynamic pricing is optional and can be enabled in Pricing & extras.
-  groups.value = []; pattern.value = 'B'; dynamicPricing.value = false
+  groups.value = []; pattern.value = 'B'
   pay.value = listingPaymentSettings()
   connectedAddons.value = []
   connectedResources.value = []
@@ -1196,7 +1194,6 @@ async function openEditListingForm(l) {
     // and above all it is never posted back (see the save payload).
     groups.value = dash.data.pricing_groups || []
     pattern.value = 'B'
-    dynamicPricing.value = groups.value.length > 0
     pay.value = listingPaymentSettings(dash.data.payment || {})
     // The dashboard API casts ids to strings; the catalogue endpoints hand back
     // ints, which is what the PickerSelect options carry. Normalise on the way
@@ -1208,7 +1205,6 @@ async function openEditListingForm(l) {
     hours.value = hoursFromLocation()
     groups.value = []
     pattern.value = 'B'
-    dynamicPricing.value = false
     pay.value = listingPaymentSettings()
     connectedAddons.value = []
     connectedResources.value = []
@@ -1393,14 +1389,10 @@ const pricingComplete = computed(() => Number(form.value.base_price) > 0)
 const timeslotComplete = computed(() => Number(form.value.slot_duration) > 0
   && (slotMode.value !== 'flexible' || form.value.fixed_start_times?.length > 0)
   && (slotMode.value !== 'custom' || (customSlotList.value.length > 0 && !customSlotErrors.value.length)))
-// True while the pricing grid is rejecting a price for being below the base price —
-// we flag the base-price field so the user knows that's what to change.
-const pricingBelowBase = ref(false)
-// Dynamic pricing = different prices for different days/times. Off → every slot uses
-// the base price; on → the day/time pricing grid (Slot Grid + Groups views) is shown.
-const dynamicPricing = ref(false)
-// Keep edited groups available if the editor turns pricing back on before saving.
-function onToggleDynamic() {
+const hasDynamicPricing = computed(() => !missingPricingSetup({groups:groups.value,form:form.value}).includes('dynamic'))
+function updatePricing(next) {
+  form.value.base_price = next.base
+  groups.value = next.groups
   markDirty()
 }
 
@@ -1818,7 +1810,7 @@ async function save() {
     extension_value: Number(form.value.extension_value) || 0,
     extension_max_slots: 1,
     hours: hours.value,
-    pricing_groups: dynamicPricing.value ? groups.value : [],
+    pricing_groups: groups.value,
     ...(canChooseOnline.value ? { full_online_disabled: !!pay.value.full_online_disabled } : {}),
     payment: listingPaymentPayload(pay.value, isSuperAdmin.value),
     addons: connectedAddons.value
@@ -1880,7 +1872,7 @@ async function save() {
   }
   return {
     listing: { ...form.value, ...editing.value },
-    features: missingPricingSetup({ enabled: dynamicPricing.value, groups: groups.value, form: form.value }),
+    features: missingPricingSetup({ groups: groups.value, form: form.value }),
   }
 }
 
@@ -2837,12 +2829,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             <div class="sl-cap">
               <div class="sl-cap-main">
                 <div class="sl-cap-text">
-                  <strong id="slot-capacity-name">Remaining spaces on each time slot</strong>
-                  <p id="slot-capacity-desc">
-                    You allow <b>{{ Number(form.max_bookings_per_slot) || 1 }}</b>
-                    {{ (Number(form.max_bookings_per_slot) || 1) === 1 ? 'booking' : 'bookings' }} at the same time.
-                    This only decides whether customers are told how many are still free — the limit itself never changes.
-                  </p>
+                  <strong id="slot-capacity-name">Show remaining spaces</strong>
+                  <p id="slot-capacity-desc">Display “{{ Number(form.max_bookings_per_slot) || 1 }} left” on available slots.</p>
                 </div>
                 <label class="sl-cap-control" for="slot-capacity-switch">
                   <span class="sl-cap-state" :class="{ on: form.show_slot_capacity !== false }">{{ form.show_slot_capacity !== false ? 'Shown' : 'Hidden' }}</span>
@@ -2856,21 +2844,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 </label>
               </div>
 
-              <div class="sl-cap-demo" aria-hidden="true">
-                <span class="sl-cap-demo-label">What customers see</span>
-                <div class="sl-cap-slot" :class="{ 'is-hidden': form.show_slot_capacity === false }">
-                  <div class="sl-cap-slot-time">6:00 PM<small>to 7:00 PM</small></div>
-                  <div class="sl-cap-slot-price">{{ [currencyForLocation(form.location_id), Number(form.base_price) || 100].filter(Boolean).join(' ') }}</div>
-                  <div v-if="form.show_slot_capacity !== false" class="sl-cap-slot-left">
-                    {{ Math.max(1, Number(form.max_bookings_per_slot) || 1) }} left
-                  </div>
-                </div>
-                <p class="sl-cap-demo-note">
-                  {{ form.show_slot_capacity !== false
-                    ? 'Shows urgency when a slot is filling up.'
-                    : 'Customers cannot tell how busy you are. A full slot still disappears.' }}
-                </p>
-              </div>
             </div>
 
             <div class="grid grid-2">
@@ -3001,28 +2974,21 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           <div class="section-body">
             <div class="grid grid-2" style="margin-bottom:16px;">
               <div class="form-group"><label class="form-label">Base Price per Slot ({{ currencyForLocation(form.location_id) }}) <span class="req">*</span><InfoTip text="The default price a customer pays for one slot. Override it for specific days or times with the pricing grid below." /></label>
-                <input aria-label="Base price per slot" type="number" v-model="form.base_price" placeholder="e.g. 120" :class="{ 'input-invalid': (listingTriedSave && !(Number(form.base_price) > 0)) || pricingBelowBase }" />
-                <div v-if="pricingBelowBase" class="form-hint" style="color: var(--danger-ink);">A price below is lower than this base price — lower the base price, or set a higher price in the grid.</div>
+                <input aria-label="Base price per slot" type="number" v-model="form.base_price" placeholder="e.g. 120" :class="{ 'input-invalid': (listingTriedSave && !(Number(form.base_price) > 0)) }" />
               </div>
             </div>
             <div class="dp-head">
-              <div class="dp-title">
-                Dynamic pricing
-                <span class="dp-rec">Recommended</span>
-                <InfoTip text="Charge more at peak times or on certain days. When off, every slot uses the base price above." />
-              </div>
-              <label class="dp-switch" :title="dynamicPricing ? 'On' : 'Off'">
-                <input type="checkbox" aria-label="Dynamic pricing" v-model="dynamicPricing" @change="onToggleDynamic" />
-                <span class="dp-slider"></span>
-              </label>
+              <div class="dp-heading-icon"><TrendingUp :size="22"/></div>
+              <div class="dp-title"><strong>Dynamic pricing</strong><p>Set a price for each booking start time.</p></div>
+              <span class="dp-status" :class="{configured:hasDynamicPricing}">{{hasDynamicPricing ? 'Custom prices set' : 'Base price at all times'}}</span>
             </div>
 
-            <PricingGrid v-if="dynamicPricing"
+            <PricingGrid
               :groups="groups" :base-price="Number(form.base_price)"
               :pattern="pattern"
               :currency="currencyForLocation(form.location_id)"
               @update:groups="groups = $event" @update:pattern="pattern = $event"
-              @below-base="pricingBelowBase = $event"
+              @update:pricing="updatePricing"
             />
 
           </div>
@@ -3214,7 +3180,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <div class="cf-review">
           <section class="cf-review-card"><div class="cf-review-head"><h3>Customer details</h3><button @click="selectListingStep('details')">Edit details</button></div><p class="cf-review-text">{{ form.description }}</p><dl style="margin-top:14px"><dt>Photos</dt><dd>{{ form.photos?.length || 0 }} added</dd><dt v-if="canSetBookingAccess">Who can book</dt><dd v-if="canSetBookingAccess">{{ [form.show_on_customer && 'Customers', form.show_on_admin && 'Staff'].filter(Boolean).join(' & ') || 'Nobody — inactive' }}</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Availability</h3><button @click="selectListingStep('availability')">Edit availability</button></div><dl><dt>Booking length</dt><dd>{{ durationLabel(form.slot_duration) }}</dd><dt>Buffer</dt><dd>{{ Number(form.buffer_time) ? durationLabel(form.buffer_time) : 'No gap between bookings' }}</dd><dt>Start times</dt><dd>{{ slotMode === 'flexible' ? form.fixed_start_times.length + ' quarter-hour starts' : slotMode === 'custom' ? 'Custom: ' + customSlotList.map(cs => fmtRange12(cs.start_time, cs.end_time) + ' (' + daysLabel(cs.days) + ')').join('; ') : (customStartTimes.length ? customStartTimes.map(fmt12).join(', ') : 'Generated from opening hours') }}</dd><template v-for="day in hours" :key="day.day_of_week"><dt>{{ listingDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl></section>
-          <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ dynamicPricing ? 'Enabled — custom prices override the base price' : 'Off — same base price at all times' }}</dd></dl></section>
+          <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ hasDynamicPricing ? 'Custom prices by start time' : 'Base price at all times' }}</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Add-ons &amp; resources</h3><button @click="selectListingStep('extras')">Edit extras</button></div><dl><dt>Session extensions</dt><dd>{{ extensionEnabled ? 'Enabled' : 'Off' }}</dd><dt>Add-ons</dt><dd>{{ connectedAddons.filter(row => row.addon_id).length }} connected</dd><dt>Resources</dt><dd>{{ connectedResources.filter(row => row.resource_id).length }} connected</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Where customers can book</h3><button @click="selectListingStep('payments')">Edit payments</button></div><dl><dt>Bookboll marketplace</dt><dd>{{ form.show_on_marketplace ? mktPaySummary.join(' · ') : 'Hidden' }}<br v-if="form.show_on_marketplace && userRole === 'provider'" /><small v-if="form.show_on_marketplace && userRole === 'provider'">New listings and content changes need Bookboll approval.</small></dd><dt>Your website</dt><dd>{{ form.show_on_provider_site ? sitePaySummary.join(' · ') : 'Hidden' }}</dd></dl></section>
         </div>
@@ -4460,4 +4426,16 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .sl-cap-switch input:checked + span { background: var(--primary-ink, #0f766e); }
 .sl-cap-switch input:checked + span::before { transform: translateX(18px); }
 .sl-cap-switch input:focus-visible + span { outline: 2px solid var(--primary-ink, #0f766e); outline-offset: 2px; }
+</style>
+
+<style scoped>
+.dp-head{display:flex;align-items:center;gap:12px;padding:18px;margin:8px 0 12px;border:1px solid var(--primary-border,var(--border));border-radius:10px;background:var(--primary-soft)}
+.dp-heading-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:var(--surface);color:var(--primary-ink);flex-shrink:0}
+.dp-title{display:block;flex:1;min-width:0}.dp-title strong{font-size:16px}.dp-title p{margin:4px 0 0;font-size:12px;font-weight:400;color:var(--text-muted)}
+.dp-status{font-size:11px;color:var(--text-muted);background:var(--surface);padding:6px 9px;border-radius:6px;white-space:nowrap}.dp-status.configured{color:var(--positive-ink)}
+@media(max-width:700px){.dp-head{flex-wrap:wrap}.dp-status{margin-left:54px}}
+</style>
+
+<style scoped>
+.sl-cap{display:block;padding:16px 18px}.sl-cap-main{justify-content:space-between}.sl-cap-text p{font-size:12px;line-height:1.5}.sl-cap-state{display:none}
 </style>

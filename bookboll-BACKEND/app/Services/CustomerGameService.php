@@ -133,6 +133,7 @@ class CustomerGameService
             'payment_methods'      => $plan['methods'] ?? [],
             'deposit_amount'       => $plan['deposit_amount'] ?? 0,
             'deposit_percentage'   => $plan['deposit_percentage'] ?? 0,
+            'deposit_floor_pct' => $plan['deposit_floor_pct'] ?? 0,
             'minor_factor'         => \App\Support\Money::factor($plan['currency'] ?? ''),
         ]);
     }
@@ -749,6 +750,7 @@ class CustomerGameService
             'methods'            => $methods,
             'deposit_amount' => \App\Support\CommissionPolicy::fixedDeposit($listing),
             'deposit_percentage' => \App\Support\CommissionPolicy::depositRatePct($listing, 'marketplace'),
+            'deposit_floor_pct' => \App\Support\CommissionPolicy::depositFloorPct($listing, 'marketplace'),
             'currency' => \App\Support\CommissionPolicy::currencyFor($listing),
             'fee_rate' => $rate,
         ];
@@ -773,7 +775,7 @@ class CustomerGameService
         $currency = $plan['currency'] ?? '';
         $minor = \App\Support\Money::toMinor($total, $currency);
         $due = \App\Support\CommissionPolicy::depositMinor(
-            $minor, $plan['fee_rate'] ?? 0, $plan['deposit_percentage'], \App\Support\Money::toMinor($plan['deposit_amount'], $currency)
+            $minor, $plan['deposit_floor_pct'] ?? $plan['fee_rate'] ?? 0, $plan['deposit_percentage'], \App\Support\Money::toMinor($plan['deposit_amount'], $currency)
         );
         return ['now' => \App\Support\Money::toMajor($due, $currency), 'arrival' => \App\Support\Money::toMajor($minor - $due, $currency)];
     }

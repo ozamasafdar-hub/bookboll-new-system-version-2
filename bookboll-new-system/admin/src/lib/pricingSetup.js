@@ -15,7 +15,7 @@ export function groupDays(group) {
 
 export function missingPricingSetup({ enabled, groups = [], form }) {
   const base = Number(form.base_price)
-  const hasCustomPrice = enabled && groups.some(group => {
+  const hasCustomPrice = groups.some(group => {
     const price = Number(group?.price)
     return Number.isFinite(price) && price > 0 && price !== base && groupDays(group).length > 0
   })

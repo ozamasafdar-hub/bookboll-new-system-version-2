@@ -27,7 +27,7 @@ export function validPrice(value, base) {
   if (!/^\d+(\.\d{1,2})?$/.test(String(value).trim())) throw new Error('Enter a valid price with up to two decimal places.')
   const price = Number(value)
   if (!Number.isFinite(price) || price > 99999999) throw new Error('Enter a price below 100,000,000.')
-  if (price < Number(base)) throw new Error('Prices cannot be lower than base price (' + base + ').')
+  if (price <= 0) throw new Error('Enter a price greater than zero.')
   return price
 }
 // Rebuild only affected groups. All untouched days, time boundaries, names and
@@ -96,8 +96,8 @@ export function pasteEdits(matrix, target, rowCount) {
   const height = target.r2 - target.r1 + 1, width = target.c2 - target.c1 + 1
   const tile = height % matrix.length === 0 && width % matrix[0].length === 0
   const h = tile ? height : matrix.length, w = tile ? width : matrix[0].length
-  if (target.r1 + h > rowCount || target.c1 + w > 7) throw new Error('The pasted prices extend outside the price sheet.')
-  return cellsIn({ r1: target.r1, c1: target.c1, r2: target.r1 + h - 1, c2: target.c1 + w - 1 })
+  if (target.r1 < 0 || target.c1 < 0 || target.r1 >= rowCount || target.c1 >= 7) throw new Error('Choose a cell inside the price sheet.')
+  return cellsIn({ r1: target.r1, c1: target.c1, r2: Math.min(rowCount - 1, target.r1 + h - 1), c2: Math.min(6, target.c1 + w - 1) })
     .map(({ r, c }) => ({ r, c, price: matrix[(r - target.r1) % matrix.length][(c - target.c1) % matrix[0].length] }))
 }
 export function rangeMatrix(groups, base, rows, rect) {
@@ -112,6 +112,35 @@ export function fillEdits(groups, base, rows, source, target) {
 }
 export function moveEdits(groups, base, rows, source, r, c, copy = false) {
   const target = { r1: r, c1: c, r2: r + source.r2 - source.r1, c2: c + source.c2 - source.c1 }
+  if (target.r2 >= rows.length || target.c2 >= 7 || r < 0 || c < 0) throw new Error('The moved selection extends outside the price sheet.')
   const pasted = pasteEdits(rangeMatrix(groups, base, rows, source), target, rows.length)
   return { target, edits: [...(copy ? [] : cellsIn(source).map(cell => ({ ...cell, price: base }))), ...pasted] }
+}
+
+// The sheet shows hours; precise legacy group boundaries remain intact until an
+// edit explicitly replaces that hour. Checkout still resolves the booking start.
+export const HOURLY_ROWS = Array.from({ length: 24 }, (_, i) => i * 60)
+export function rebasePrices(groups, oldBase, newBase) {
+  if (!(newBase < oldBase)) return groups
+  const rows = pricingRows(groups), fallback = []
+  for (let r = 0; r < rows.length; r++) for (let c = 0; c < 7; c++)
+    if (!priceGroupAt(groups, SHEET_DAYS[c], rows[r])) fallback.push({r,c,price:oldBase})
+  return [...groups, ...writePrices([], newBase, rows, fallback)]
+}
+export function editPricing(groups, base, displayRows, edits) {
+  const validated = edits.map(e => ({...e, price:validPrice(e.price, base)}))
+  const nextBase = Math.min(Number(base), ...validated.map(e => e.price))
+  const precise = pricingRows(groups), expanded = []
+  for (const edit of validated) {
+    if (!Number.isInteger(edit.r) || edit.r < 0 || edit.r >= displayRows.length || !Number.isInteger(edit.c) || edit.c < 0 || edit.c > 6)
+      throw new Error('The selection extends outside the price sheet.')
+    const start = displayRows[edit.r], end = displayRows[edit.r + 1] ?? 1440
+    precise.forEach((minute,r) => { if (minute >= start && minute < end) expanded.push({...edit,r}) })
+  }
+  return {base:nextBase, groups:writePrices(rebasePrices(groups, Number(base), nextBase), nextBase, precise, expanded)}
+}
+export function hourHasMixedPrices(groups, base, hour, column) {
+  const prices = pricingRows(groups).filter(t => t >= hour && t < hour + 60)
+    .map(t => Number(priceGroupAt(groups, SHEET_DAYS[column], t)?.price ?? base))
+  return new Set(prices).size > 1
 }

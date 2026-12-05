@@ -34,6 +34,7 @@ class ListingFeeControl
         Validator::make($data, ['commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
+            "$paymentKey.shared_deposit" => 'sometimes|boolean',
             "$paymentKey.online_deposit_pct" => 'nullable|numeric|between:0,70|decimal:0,2',
             "$paymentKey.site_online_deposit_pct" => 'nullable|numeric|between:0,70|decimal:0,2',
             "$paymentKey.deposit" => 'nullable|array',
@@ -60,6 +61,18 @@ class ListingFeeControl
 
         $payment = $data[$paymentKey] ?? [];
         $saved = $listing?->payment_options ?? [];
+        // One deposit is used on both storefronts for listings saved by the
+        // shared editor. Preserve legacy records until they are edited.
+        $shared = (bool) ($saved['shared_deposit'] ?? false) || (bool) ($payment['shared_deposit'] ?? false);
+        if ($shared) {
+            $payment['shared_deposit'] = true;
+            foreach (['deposit_mode', 'online_deposit_pct', 'deposit_amount'] as $key) {
+                $value = array_key_exists($key, $payment) ? $payment[$key] : ($saved[$key] ?? null);
+                if ($key === 'deposit_mode' && $value === null) continue;
+                if ($key === 'deposit_amount') $value = $payment['deposit']['amount'] ?? $value ?? CommissionPolicy::fixedDeposit($listing);
+                $payment[$key] = $payment['site_'.$key] = $value;
+            }
+        }
         foreach (['cash_on_arrival', 'site_cash_enabled'] as $flag) {
             $old = (bool) ($saved[$flag] ?? false);
             abort_unless($superadmin || !array_key_exists($flag, $payment) || (bool) $payment[$flag] === $old, 403, 'Only superadmins can enable fee-exempt customer cash bookings.');
@@ -79,7 +92,9 @@ class ListingFeeControl
             if ($mode === 'fixed') $pct = null;
             if ($mode === 'percentage' || $pct !== null) $fixed = 0;
 
-            $minimum = CommissionPolicy::effectiveRatePct($candidate, $channel);
+            $minimum = $shared
+                ? max(CommissionPolicy::effectiveRatePct($candidate, 'marketplace'), CommissionPolicy::effectiveRatePct($candidate, 'site'))
+                : CommissionPolicy::effectiveRatePct($candidate, $channel);
             if ($pct !== null && ((float) $pct < $minimum || (float) $pct > CommissionPolicy::MAX_DEPOSIT_PERCENT)) {
                 throw ValidationException::withMessages(["$paymentKey.$pctKey" => "The deposit must cover the $minimum% platform fee and cannot exceed 70%."]);
             }
