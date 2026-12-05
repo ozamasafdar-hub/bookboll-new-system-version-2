@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Community;
+use App\Services\ImageVariantService;
 use App\Support\CommunityPlace;
 use App\Models\CommunityMember;
 use App\Support\CommunityPermissions;
@@ -1296,8 +1297,10 @@ class CustomerCommunityService
             'country_id'        => $c->country_id ? (string) $c->country_id : null,
             // Names beside the ids: "Doha, Qatar" is what a reader needs.
             ...CommunityPlace::names($c->city_id, $c->country_id),
-            'cover_image'       => $c->cover_image ?? '',
-            'avatar_image'      => $c->avatar_image ?? '',
+            // Card-sized copies when they exist (see ImageVariantService); the
+            // detail screen's gallery keeps `images` at full size.
+            'cover_image'       => app(ImageVariantService::class)->url($c->cover_image ?? ''),
+            'avatar_image'      => app(ImageVariantService::class)->url($c->avatar_image ?? ''),
             'images'            => $c->images ?? [],
             'is_private'        => (bool) $c->is_private,
             // Always explicit. An absent permission is indistinguishable from

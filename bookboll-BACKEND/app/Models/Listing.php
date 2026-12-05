@@ -1,6 +1,7 @@
 <?php
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 use App\Traits\LogsModelActivity;
 use App\Traits\TracksCreator;
 
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
 class Listing extends Model
 {
     use LogsModelActivity, HasFactory, TracksCreator;
+    use BumpsCatalogCache;
 
     public function getPaymentOptionsAttribute($value): array
     {

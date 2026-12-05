@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 use App\Traits\LogsModelActivity;
 use App\Traits\TracksCreator;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class Asset extends Model
 {
     use LogsModelActivity, HasFactory, TracksCreator;
+    use BumpsCatalogCache;
 
     public const TYPE_IMAGE    = 'image';
     public const TYPE_VIDEO    = 'video';

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Booking;
+use App\Services\ImageVariantService;
 use App\Models\Community;
 use App\Models\CommunityMember;
 use App\Support\CommunityPermissions;
@@ -2793,22 +2794,31 @@ class CustomerGameService
         // A list can mix communities, so load them all rather than assume one.
         $communities = Community::whereIn('id', $games->pluck('community_id')->filter()->unique())->get()->keyBy('id');
 
-        return $games->map(function (HostedGame $g) use ($requests, $venues, $hosts, $communities) {
+        $variants = app(ImageVariantService::class);
+
+        return $games->map(function (HostedGame $g) use ($requests, $venues, $hosts, $communities, $variants) {
             $community = $g->community_id ? $communities->get($g->community_id) : null;
             $going = $requests->where('game_id', $g->id);
             $host  = $hosts->get($g->host_customer_id);
             $venue = $g->location_id ? $venues->get($g->location_id) : null;
 
-            return $this->mapGame($g, $communities) + [
+            $card = $this->mapGame($g, $communities);
+            $images = is_array($card['images']) ? array_values(array_filter($card['images'], 'is_string')) : [];
+
+            return $card + [
+                // The first photo at card width (see ImageVariantService). `images`
+                // stays as stored: decorateGames() also feeds show(), whose gallery
+                // wants the originals, and the web reads images[0] unchanged.
+                'cover'           => $variants->url($images[0] ?? ''),
                 'locationName'    => $venue?->name ?? '',
                 'locationAddress' => $venue?->address ?? '',
                 'joinedCount'     => $going->count(),
                 // Legacy rows point at customers that were never migrated, so the
                 // name saved on the row is the dependable one.
                 'hostName'        => $host?->name ?: (string) $g->host_name,
-                'hostAvatar'      => $host?->image ?: '',
+                'hostAvatar'      => $variants->url($host?->image ?: ''),
                 'communityName'   => $community?->name ?? '',
-                'communityAvatar' => $community?->avatar_image ?? '',
+                'communityAvatar' => $variants->url($community?->avatar_image ?? ''),
                 'goingAvatars'    => $going->take(5)->map(fn ($r) => [
                     'name'   => (string) $r->joiner_name,
                     'avatar' => '',

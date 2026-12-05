@@ -4,21 +4,36 @@ This guide will help you set up cron jobs in cPanel to run Laravel's scheduled t
 
 ## Quick Start - Copy & Paste Commands
 
-**For your setup (project in `backend.osamasafdar.com`):**
+**For your setup (project in `/home/osamwgct/backend.bookboll.com`):**
 
 ### Cron Job 1: Laravel Scheduler
-**Frequency:** Every Minute (`* * * * *`)
+**Frequency:** Every 5 minutes (`*/5 * * * *`)
 **Command:**
 ```bash
-/usr/local/bin/php /home/osamwgct/backend.osamasafdar.com/artisan schedule:run >> /dev/null 2>&1
+/usr/local/bin/php /home/osamwgct/backend.bookboll.com/artisan schedule:run >> /dev/null 2>&1
 ```
 
 ### Cron Job 2: Queue Worker
-**Frequency:** Every Minute (`* * * * *`)
+**Frequency:** Every 5 minutes (`*/5 * * * *`)
 **Command:**
 ```bash
-flock -n /home/osamwgct/backend.bookboll.com/storage/queue-worker.lock /usr/local/bin/php /home/osamwgct/backend.bookboll.com/artisan queue:work --stop-when-empty --max-time=55 --tries=3 --sleep=1 >> /dev/null 2>&1
+flock -n /home/osamwgct/backend.bookboll.com/storage/queue-worker.lock /usr/local/bin/php /home/osamwgct/backend.bookboll.com/artisan queue:work --queue=high,default --stop-when-empty --max-time=280 --tries=3 --sleep=3 >> /dev/null 2>&1
 ```
+
+`--queue=high,default` works the `high` queue first; the other way round would
+drain `default` before touching anything urgent. `--max-time=280` ends the worker
+before the next five-minute slot starts.
+
+## The five-minute floor
+
+Namecheap's shared cron cannot run more often than every five minutes, so
+`schedule:run` only ever sees minutes :00, :05, :10 ... :55. **Every task in
+`routes/console.php` must be scheduled on a multiple of five.** A task at
+`hourlyAt(17)` or `dailyAt('00:22')` is never due at any minute cron offers and
+is skipped silently, for ever — the scheduler does not catch up on missed runs.
+`everyMinute()` tasks simply run every five minutes instead, which is fine.
+`tests/Feature/ScheduleFitsFiveMinuteCronTest.php` fails the build if a task
+drifts off the grid.
 
 **`flock` is not optional.** A worker started every minute that takes longer than a
 minute to drain leaves the previous one running, and each live worker holds a MySQL
