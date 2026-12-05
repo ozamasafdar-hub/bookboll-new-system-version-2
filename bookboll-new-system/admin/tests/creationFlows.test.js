@@ -216,17 +216,39 @@ test('listing review validates every required group and keeps optional extras op
 // Exercise the component's real final-action handler with a delayed save.
 const listingScript = parse(readFileSync(new URL('../src/pages/Listings.vue',import.meta.url),'utf8')).descriptor.scriptSetup.content
 const handler = parseJs(listingScript, {sourceType:'module'}).program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'saveAndClose')
-test('listing final action prevents duplicate saves and only closes after success', async () => {
-  const listingSaving = vue.ref(false), savedFlag = vue.ref(false), view = vue.ref('editor'), listingSaveError = vue.ref('')
-  let writes = 0, finish
-  const save = () => { writes++; return new Promise(resolve => { finish = () => { savedFlag.value = true; resolve() } }) }
-  const submit = new Function('listingSaving','imageUploading','savedFlag','view','listingSaveError','save','toast', listingScript.slice(handler.start,handler.end)+'; return saveAndClose')(listingSaving,vue.ref(false),savedFlag,view,listingSaveError,save,{error:()=>{}})
-  const pending = submit()
-  await submit()
+function listingSubmit(save, refresh = async () => {}) {
+  const listingSaving = vue.ref(false), view = vue.ref('editor'), listingSaveError = vue.ref(''), pricingReminder = vue.ref(null)
+  const submit = new Function('listingSaving','imageUploading','view','listingSaveError','save','toast','nextTick','pricingReminder','loadList',
+    listingScript.slice(handler.start,handler.end)+'; return saveAndClose')(
+    listingSaving,vue.ref(false),view,listingSaveError,save,{error:()=>{}},vue.nextTick,pricingReminder,refresh)
+  return {submit, listingSaving, view, listingSaveError, pricingReminder}
+}
+test('listing saves once and closes before showing recommendations, even while the list refreshes', async () => {
+  let writes = 0, finish, finishRefresh
+  const result = {listing:{id:17, name:'Saved court'}, features:['dynamic']}
+  const state = listingSubmit(
+    () => { writes++; return new Promise(resolve => { finish = () => resolve(result) }) },
+    () => new Promise(resolve => { finishRefresh = resolve }),
+  )
+  const pending = state.submit()
+  await state.submit()
   assert.equal(writes,1)
-  assert.equal(view.value,'editor')
+  assert.equal(state.view.value,'editor')
+  assert.equal(state.pricingReminder.value,null)
   finish()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.view.value,'list')
+  assert.deepEqual(state.pricingReminder.value,result)
+  finishRefresh()
   await pending
-  assert.equal(view.value,'list')
-  assert.equal(listingSaving.value,false)
+  assert.equal(state.listingSaving.value,false)
+})
+test('validation failures and rejected saves keep the listing open without a success recommendation', async () => {
+  for (const save of [async () => undefined, async () => { throw new Error('Save failed') }]) {
+    const state = listingSubmit(save)
+    await state.submit()
+    assert.equal(state.view.value,'editor')
+    assert.equal(state.pricingReminder.value,null)
+    assert.equal(state.listingSaving.value,false)
+  }
 })

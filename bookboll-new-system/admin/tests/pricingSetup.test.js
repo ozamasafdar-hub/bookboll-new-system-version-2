@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { missingPricingSetup, pricingSetupGate } from '../src/lib/pricingSetup.js'
+import { missingPricingSetup } from '../src/lib/pricingSetup.js'
 const base = () => ({ enabled:false, groups:[], form:{base_price:100,extension_pricing:'none',extension_value:0} })
 test('enabling toggles without configuring prices still needs the reminder', () => {
   const state=base(); state.enabled=true; state.form.extension_pricing='percent'
@@ -22,13 +22,4 @@ test('painted prices and named groups with weekdays count towards setup, alongsi
   assert.deepEqual(missingPricingSetup(state),[])
   state.enabled=false
   assert.deepEqual(missingPricingSetup(state),['dynamic'])
-})
-test('skip is remembered for the open editor and reset for another listing', () => {
-  const gate=pricingSetupGate()
-  gate.skip(['dynamic'])
-  assert.deepEqual(gate.missing(['dynamic','extension']),['extension'])
-  gate.skip(['extension'])
-  assert.deepEqual(gate.missing(['dynamic','extension']),[])
-  gate.reset()
-  assert.deepEqual(gate.missing(['dynamic','extension']),['dynamic','extension'])
 })

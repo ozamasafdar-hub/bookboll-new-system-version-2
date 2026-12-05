@@ -27,16 +27,6 @@ export function missingPricingSetup({ enabled, groups = [], form }) {
   return [...(!hasCustomPrice ? ['dynamic'] : []), ...(!hasExtension ? ['extension'] : [])]
 }
 
-// A skip applies only to the current editor session. Opening another listing resets it.
-export function pricingSetupGate() {
-  const dismissed = new Set()
-  return {
-    missing: features => features.filter(feature => !dismissed.has(feature)),
-    skip: features => features.forEach(feature => dismissed.add(feature)),
-    reset: () => dismissed.clear(),
-  }
-}
-
 export const pricingRecommendations = {
   dynamic: { title: 'Dynamic pricing', description: 'Set a different price for peak hours or quieter days.' },
   extension: { title: 'Session extension discount', description: 'Offer a discount when customers book the next available slot.' },

@@ -30,7 +30,7 @@ import PhotoOrderEditor from '../components/PhotoOrderEditor.vue'
 import ListingRecommendation from '../components/ListingRecommendation.vue'
 import PricingSetupReminder from '../components/PricingSetupReminder.vue'
 import OwnSiteReviewPanel from '../components/OwnSiteReviewPanel.vue'
-import { missingPricingSetup, pricingSetupGate } from '../lib/pricingSetup.js'
+import { missingPricingSetup } from '../lib/pricingSetup.js'
 import StorefrontOrderSettings from '../components/StorefrontOrderSettings.vue'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
@@ -786,19 +786,17 @@ const locationIsBookbollOwned = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   return isBookbollVenue(loc)
 })
-const savedFlag = ref(false)
 const listingSaveError = ref('')
 const openSection = ref('basic')
 const listingStep = ref('details')
-const pricingGate = pricingSetupGate()
 const pricingReminder = ref(null)
 function closePricingReminder() { pricingReminder.value = null }
-function skipPricingSetup() {
+async function setupSavedPricing(feature) {
   const reminder = pricingReminder.value
-  if (!reminder) return
-  pricingGate.skip(reminder.features)
+  if (!reminder || listingOpening.value) return
   closePricingReminder()
-  saveAndClose()
+  await openRecommendation(reminder.listing, feature)
+  if (view.value !== 'editor') pricingReminder.value = reminder
 }
 async function setupSuggestedPricing(feature) {
   closePricingReminder()
@@ -1083,7 +1081,7 @@ async function openNewListingForm(presetLocationId) {
   if (!presetLocationId && !hasUsableLocation.value) { needLocationModal.value = true; return }
   const initialLocationId = presetLocationId || (listingFormLocations.value.length === 1 ? listingFormLocations.value[0].id : '')
   listingStep.value = 'details'
-  pricingGate.reset(); closePricingReminder()
+  closePricingReminder()
   editing.value = null
   editingExisting.value = false
   contentUnderReview.value = false
@@ -1112,7 +1110,7 @@ async function openNewListingForm(presetLocationId) {
 
 async function openEditListingForm(l) {
   listingStep.value = 'details'
-  pricingGate.reset(); closePricingReminder()
+  closePricingReminder()
   editing.value = l
   editingExisting.value = true
   form.value = {
@@ -1703,8 +1701,6 @@ async function save() {
   const wasEdit = editingExisting.value
   const savedDraftKey = listingDraftKey()
   if (!validateListingSteps()) return
-  const features = pricingGate.missing(missingPricingSetup({ enabled:dynamicPricing.value, groups:groups.value, form:form.value }))
-  if (features.length) { pricingReminder.value = { features }; return }
   // Both places off → the listing is invisible to customers. Prompt: pick a place,
   // or knowingly save it as hidden (a legitimate draft state).
   if (!form.value.show_on_marketplace && !form.value.show_on_provider_site) {
@@ -1869,8 +1865,6 @@ async function save() {
     })
   }
 
-  savedFlag.value = true
-  setTimeout(() => (savedFlag.value = false), 2000)
   notifySetupChanged()   // moves the setup guide past "Add your first listing"
   clearDirty()
   clearFormDraft(savedDraftKey)   // a real save supersedes any local draft
@@ -1892,17 +1886,23 @@ async function save() {
   } else {
     toast.success(wasEdit ? 'Listing saved' : 'Listing created')
   }
-  await loadList()
+  return {
+    listing: { ...form.value, ...editing.value },
+    features: missingPricingSetup({ enabled: dynamicPricing.value, groups: groups.value, form: form.value }),
+  }
 }
 
 // Only the final confirmation writes the listing; guard against duplicate clicks.
 async function saveAndClose() {
   if (listingSaving.value || imageUploading.value) return
   listingSaving.value = true
-  savedFlag.value = false
   try {
-    await save()
-    if (savedFlag.value) view.value = 'list'
+    const result = await save()
+    if (!result) return
+    view.value = 'list'
+    await nextTick()
+    if (result.features.length) pricingReminder.value = result
+    await loadList()
   } catch (error) {
     listingSaveError.value = error?.message || 'Could not save the listing. Please try again.'
     toast.error(listingSaveError.value)
@@ -2413,7 +2413,9 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 @touchstart.stop="flatTR.onTouchstart($event, l.id)" @touchmove="flatTR.onTouchmove($event)"
                 @touchend="flatTR.onTouchend($event)" @touchcancel="flatTR.onTouchend($event)"><GripVertical :size="15" /></span>
               <div class="flat-color-dot" :style="{ background: l.booking_color || '#10b981' }"></div>
-              <div class="flat-name"><button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
+              <div class="flat-name"><button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
+                <div class="listing-recommendation"><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
+              </div>
               <div class="flat-loc">{{ locationName(l.location_id) }}</div>
               <div class="flat-sport muted">{{ l.sport_category }}</div>
               <div class="flat-price muted">{{ currencyForLocation(l.location_id) }} {{ l.base_price }}</div>
@@ -2550,8 +2552,9 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 @touchend="listingTR.onTouchend($event)" @touchcancel="listingTR.onTouchend($event)"><GripVertical :size="15" /></span>
               <div class="dot" :style="{ background: l.booking_color || '#10b981', flexShrink: 0 }"></div>
               <div class="listing-info">
-                <button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" />
+                <button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
                 <div class="muted">{{ l.sport_category }} &middot; {{ currencyForLocation(l.location_id) }} {{ l.base_price }}/slot</div>
+                <div class="listing-recommendation"><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
               </div>
               <div class="listing-pause-block">
                 <span class="vis-badge" :class="visibilityBadge(l).cls" :title="visibilityBadge(l).tip">
@@ -2618,10 +2621,12 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       </template>
     </template>
 
+    <PricingSetupReminder v-if="view === 'list' && !submittedInfo" :features="pricingReminder?.features || []" :listing-name="pricingReminder?.listing.name || ''" @close="closePricingReminder" @setup="setupSavedPricing" />
+
     <!-- EDITOR DRAWER (slides in from the right) -->
     <teleport to="body">
     <div v-if="view === 'editor'" class="bb-drawer-backdrop" style="z-index:3000" @click.self="requestExitEditor">
-    <div ref="listingDialogEl" class="bb-drawer lf-drawer creation-drawer" :style="adminBrandVars" :inert="!!pricingReminder" role="dialog" aria-modal="true" aria-labelledby="listing-editor-title" @keydown="listingEditorKeydown" @keydown.esc.stop="requestExitEditor" @input="markDirty" @change="markDirty">
+    <div ref="listingDialogEl" class="bb-drawer lf-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="listing-editor-title" @keydown="listingEditorKeydown" @keydown.esc.stop="requestExitEditor" @input="markDirty" @change="markDirty">
       <div class="bb-drawer-header">
         <div>
           <div id="listing-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit listing' : 'Create a listing' }}</div>
@@ -2630,7 +2635,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <button class="bb-drawer-close" aria-label="Close listing editor" :disabled="listingSaving" @click="requestExitEditor"><X :size="18" /></button>
       </div>
       <div class="cf-workspace" :inert="listingSaving">
-      <PricingSetupReminder :features="pricingReminder?.features || []" :editing="editingExisting" :removes-prices="!dynamicPricing && groups.length > 0" @close="closePricingReminder" @skip="skipPricingSetup" @setup="setupSuggestedPricing" />
       <CreationSteps :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
       <div ref="listingBodyEl" class="bb-drawer-body">
       <div class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
@@ -2889,10 +2893,10 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               </div>
             </div>
 
-            <div class="form-group start-control">
+            <div class="form-group start-control" :class="{ enabled: slotMode !== 'auto' }">
               <div class="ext-block-row">
-                <div><strong id="custom-start-label">Custom start times</strong>
-                  <p class="section-sub">{{ slotMode === 'auto' ? 'Start times follow the booking duration.' : slotMode === 'flexible' ? 'Choose which quarter-hour starts to offer.' : 'Using the start times saved for this listing.' }}</p></div>
+                <div class="start-control-title"><Clock :size="18" aria-hidden="true"/><div><strong id="custom-start-label">Custom start times</strong>
+                  <p class="section-sub">{{ slotMode === 'auto' ? 'Start times follow the booking duration.' : slotMode === 'flexible' ? 'Choose which quarter-hour starts to offer.' : 'Using the start times saved for this listing.' }}</p></div></div>
                 <label class="dp-switch"><input type="checkbox" role="switch" aria-labelledby="custom-start-label" :checked="slotMode !== 'auto'" @change="toggleCustomStarts($event.target.checked)" /><span class="dp-slider"></span></label>
               </div>
               <ListingStartTimes v-if="slotMode === 'flexible'" v-model="form.fixed_start_times" @update:model-value="markDirty"/>
@@ -4199,7 +4203,16 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .fixed-time-chip button { display:inline-flex; width:16px; height:16px; border-radius:4px; background:var(--bg, #f1f5f9); color:var(--text-muted); align-items:center; justify-content:center; }
 .fixed-time-chip button:hover { background:var(--danger-bg, #fee2e2); color:var(--danger-ink, #dc2626); }
 .fixed-times-empty { margin-top:10px; font-size:12px; color:var(--warning-ink, #b45309); }
-.start-control { gap: 12px; }
+.start-control { gap:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.start-control > .ext-block-row { padding:16px; }
+.start-control.enabled > .ext-block-row { background:var(--bg); border-radius:10px 10px 0 0; }
+.start-control-title { display:flex; align-items:flex-start; gap:10px; }
+.start-control-title > svg { margin-top:2px; color:var(--primary-ink); flex-shrink:0; }
+.start-control-title strong { font-size:14px; }
+.start-control > .ft-preview { margin:0; padding:16px; }
+.start-control > .link-btn { align-self:flex-start; margin:0 16px 16px; }
+.listing-recommendation { display:flex; margin-top:8px; }
+.listing-recommendation:empty { display:none; }
 .start-control > .ext-block-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .start-control p { margin: 3px 0 0; }
 /* Fixed start-times: hour & minute pickers + live preview */
