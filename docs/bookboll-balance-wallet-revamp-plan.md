@@ -100,3 +100,37 @@ Before switching the Bookboll page, compare both projections against existing re
 - Currency rounding, shared charges, concurrent withdrawals and negative balances are covered.
 - Only superadmins can transfer Bookboll funds; transfer retries cannot send twice.
 - Preview evidence distinguishes rollback fixtures, actual Stripe sandbox checks and any untested live bank transfer behavior.
+
+## Implementation and verification — 6 December 2026
+
+Implemented on Railway preview with shared wallet overview, table and transaction drawer components. Bookboll now has Available for payout, Under process, and Bank transfers cards. Provider monthly scheduling remains separate; company withdrawals require a superadmin's manual request.
+
+The company projection includes saved fee allocations for external providers and full online receipts for Bookboll-owned services, less the costs assigned to Bookboll. Stripe charge and balance-transaction identity plus successful automatic-payout membership control clearing. Neither the pooled payout amount nor the calendar manufactures company income. Verified historical Wise deposits can supply equivalent clearing evidence without posting income twice.
+
+Original receipts and legacy audit entries remain intact. Principal reversals, original processing costs, dispute fees, collected system fees, transfer debits and returns have separate accounting treatment. Positive FX adjustments await their own clearing proof; negative adjustments reduce spendable funds immediately. Negative balances remain visible and offset future receipts.
+
+Manual payout review refreshes payment evidence and checks entitlement before requesting a quote. Confirmation locks the shared pool, rechecks the balance and reserves the amount. Company and provider requests cannot independently reserve the same Wise cash. Persisted transfer and funding keys prevent duplicate sends. A selected bank does not create an opening credit in the recorded wallet.
+
+### Verified
+
+- Broad local accounting regression: 1,025 tests and 46,267 assertions passed.
+- Final company payout suite after the bank-selection audit fix: 105 tests and 666 assertions passed.
+- Admin production build passed.
+- Railway deployment ran 38 existing accounting assertions and 44 new company-wallet assertions. All fixtures rolled back; these checks made no external API calls.
+- The company verifier covers 15 combinations of module, origin and ownership, pooled clearing, incomplete/failed clearing, partial/full reversals, restored principal, dispute expense, manual reservation, single debit, replay and confirmed return with retained transfer fee.
+- All 92 preview statement rows reconciled: 85 confirmed receipts, six unverified receipts and one separate dispute-fee entry. No duplicate statement keys or unexplained allocation differences.
+- Recorded net AUD 210.89 equals AUD 245.68 under process minus AUD 34.79 of recoverable costs. Available for payout remains AUD 0.00. The costs comprise AUD 25.00 dispute expense and AUD 9.79 processing costs; they are not an unexplained missing amount.
+- Existing Stripe sandbox refund records 24165 and 24179 were refreshed through the deployed API and remain succeeded. Membership received balances, cancelled booking financial flags, Bookboll-owned classification and historical cancellation-fee presentation still pass.
+- Desktop/mobile company layout and the provider overview, statement and historical-fee drawer were inspected in the actual preview browser.
+- The company bank-selection endpoint exposed an audit-ID error during deployed testing. It was fixed, and repeated bank selection now has regression coverage without creating company funds.
+- Final deployed commit f1872402 (Railway deployment 939a896f-76a7-4e39-82a5-7ac23d1dbf75) is healthy. Both rollback verification suites passed again.
+- The deployed recorded-wallet quote rejected AUD 10.00 with HTTP 422 because its available balance was zero. Bank selection succeeded first, and the temporary QA bank was removed afterward.
+- Repeated confirmation of the actual Wise sandbox transfer reused external ID 2150134406 and retained exactly one AUD 10.00 reservation.
+
+### External test boundary
+
+Wise sandbox transfer 22 / 2150134406 was created for AUD 10.00. Wise requires account-holder authorization to fund it; its external state is incoming_payment_waiting, with no completed funding payment. The application keeps the amount reserved, creates no sent debit, and rejects the sandbox status-advance request until funding is proven.
+
+The sent/returned lifecycle passed automated gateway tests and Railway rollback accounting checks. An actual Wise sandbox sent/returned lifecycle remains pending funding authorization. The recorded company wallet has no cleared funds, so a successful recorded-wallet bank transfer cannot honestly be demonstrated with its current receipts. No fake Stripe clearing or company opening balance was added to enable one.
+
+Production money movement remains disabled. Preview permissions do not constitute production rollout approval.
