@@ -132,6 +132,16 @@ const cascadedListingOptions = computed(() => scopedListings.value
   .filter(l=>scopedLocations.value.some(v=>v.id===l.location_id))
   .filter(l => !filterVenue.value.length || filterVenue.value.includes(l.location_id))
   .map(l => ({ value: l.id, label: l.name })))
+const comparisonVenues = computed(() => scopedLocations.value.filter(v =>
+  (!filterCountry.value.length || filterCountry.value.includes(v.country_id)) &&
+  (!filterCity.value.length || filterCity.value.includes(v.city_id)) &&
+  (!filterVenue.value.length || filterVenue.value.includes(v.id)) &&
+  (!filterListing.value.length || scopedListings.value.some(l => l.location_id === v.id && filterListing.value.includes(l.id)))
+))
+const comparisonListings = computed(() => {
+  const venueIds = new Set(comparisonVenues.value.map(v => v.id))
+  return scopedListings.value.filter(l => venueIds.has(l.location_id) && (!filterListing.value.length || filterListing.value.includes(l.id)))
+})
 watch(filterVenue, () => {
   if (!locations.value.length) return // Keep deep-linked filters until lookup options arrive.
   if (!filterListing.value.length) return
@@ -629,7 +639,7 @@ async function exportCSV(useFilters) {
     </div>
 
     <p v-if="invalidDates || loadError" class="bk-error" role="alert">{{ invalidDates || loadError }} <button v-if="loadError" class="btn" @click="load">Try again</button></p>
-    <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><template v-else-if="activity && !invalidDates && !loadError"><BookingComparison :data="activity" :customers="customerAnalytics" :listings="listings" :venues="locations" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" /><BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template></template>
+    <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><template v-else-if="activity && !invalidDates && !loadError"><BookingComparison :data="activity" :customers="customerAnalytics" :listings="comparisonListings" :venues="comparisonVenues" :search="search" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" /><BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template></template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
       <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p></div><router-link to="/dashboard">Activity analytics</router-link></div>

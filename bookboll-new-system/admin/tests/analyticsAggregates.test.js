@@ -118,7 +118,7 @@ function activeDashboard(data) {
     return ok(data)
   }, 'bookings.js', 'fetchBookingsDashboard').fetchBookingsDashboard
 }
-const selected = { with_activity: 1, status: ['confirmed'], venue_id: [2, 1] }
+const selected = { with_directory_count: 1, with_activity: 1, status: ['confirmed'], venue_id: [2, 1] }
 
 test('the active report normalizes multi-select IDs and enums while preserving commas inside customer search', async () => {
   const search = 'Santos, Maria'

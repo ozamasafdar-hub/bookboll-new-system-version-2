@@ -34,7 +34,7 @@ export async function fetchBookingsDashboard(params = {}) {
 }
 
 const filterDefaults = { date_basis: 'booking', sort: 'created_at', sort_dir: 'desc' }
-const reportControls = new Set(['page', 'per_page', 'analytics_only', 'with_activity', 'with_customers'])
+const reportControls = new Set(['page', 'per_page', 'analytics_only', 'with_activity', 'with_customers', 'with_directory_count'])
 const selectionFilters = new Set(['status','payment_status','payment_method','currency','kind','channel','purpose',
   'business_id','listing_id','venue_id','country_id','city_id'])
 
