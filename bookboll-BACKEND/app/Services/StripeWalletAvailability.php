@@ -88,7 +88,6 @@ class StripeWalletAvailability
                 $this->recordCharge($charge);
                 $memberships = Payment::where('charge_id', $id)->where('source_type', 'membership')->get();
                 $savedDispute = Payment::where('charge_id', $id)->get()->first(fn ($p) => !empty($p->processor_adjustment['dispute_id']));
-                if ($memberships->isEmpty() && empty($charge['disputed']) && !$savedDispute) return;
                 Cache::lock('stripe-refund:'.$id, 90)->block(10, function () use ($id, $charge, $memberships, $savedDispute) {
                     foreach (\App\Models\PaymentRefund::where('charge_id', $id)->get() as $refund) {
                         app(PaymentRefundService::class)->sync($refund, $charge);

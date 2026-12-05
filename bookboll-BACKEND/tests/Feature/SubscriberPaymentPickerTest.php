@@ -52,106 +52,16 @@ function subscriptionOf(User $owner, ?User $customer = null): ClassSubscription
     ]);
 }
 
-it('lists only that customer own saved cards, and never the Stripe token', function () {
-    $owner = provider();
-    $customer = User::factory()->create();
-    $stranger = User::factory()->create();
-    $sub = subscriptionOf($owner, $customer);
-
-    PaymentMethod::create([
-        'user_id' => $customer->id, 'brand' => 'visa', 'last_four' => '4242',
-        'exp_month' => 12, 'exp_year' => 2030, 'stripe_payment_method_id' => 'pm_SECRET', 'default' => true,
-    ]);
-    PaymentMethod::create([
-        'user_id' => $stranger->id, 'brand' => 'mastercard', 'last_four' => '9999',
-        'exp_month' => 1, 'exp_year' => 2031, 'stripe_payment_method_id' => 'pm_OTHER',
-    ]);
-
-    $res = $this->actingAs($owner)
-        ->getJson("/api/admin/subscriptions/dashboard/{$sub->id}/payment-methods")->assertOk();
-
-    $methods = $res->json('data.payment_methods');
-
-    expect($methods)->toHaveCount(1)
-        ->and($methods[0]['last_four'])->toBe('4242')
-        // The token stays on the server; the dashboard picks by our own id.
-        ->and(json_encode($methods))->not->toContain('pm_SECRET')
-        ->and(json_encode($methods))->not->toContain('9999');
-});
-
-it('refuses a saved card that belongs to someone else', function () {
-    $owner = provider();
-    $sub = subscriptionOf($owner);
-    $strangersCard = PaymentMethod::create([
-        'user_id' => User::factory()->create()->id, 'brand' => 'visa', 'last_four' => '1111',
-        'exp_month' => 12, 'exp_year' => 2030, 'stripe_payment_method_id' => 'pm_x',
-    ]);
-
-    $this->actingAs($owner)
-        ->postJson("/api/admin/subscriptions/dashboard/{$sub->id}/charge",
-            ['payment_method_id' => $strangersCard->id])
-        ->assertStatus(422)
-        ->assertJsonValidationErrors('payment_method_id');
-});
-
-it('does not accept raw token text as authorisation', function () {
-    $owner = provider();
-    $sub = subscriptionOf($owner);
-
-    // A Stripe-looking string is not an id of anything this customer owns.
-    $this->actingAs($owner)
-        ->postJson("/api/admin/subscriptions/dashboard/{$sub->id}/charge",
-            ['payment_method_id' => 'pm_live_whatever'])
-        ->assertStatus(422);
-});
-
-it('will not let one provider charge another business subscriber', function () {
-    $mine = provider();
-    $theirs = provider();
-    $sub = subscriptionOf($theirs);          // not mine
-
-    // Same 404 as a missing row: confirming it exists is itself a leak.
-    $this->actingAs($mine)
-        ->postJson("/api/admin/subscriptions/dashboard/{$sub->id}/charge", [])
-        ->assertStatus(404);
-});
-
-it('will not let one provider cancel or read another business subscriber', function () {
-    $mine = provider();
-    $sub = subscriptionOf(provider());
-
-    $this->actingAs($mine)->getJson("/api/admin/subscriptions/dashboard/{$sub->id}/payment-methods")->assertStatus(404);
-    $this->actingAs($mine)->postJson("/api/admin/subscriptions/dashboard/{$sub->id}/cancel", [])->assertStatus(404);
-    $this->actingAs($mine)->postJson("/api/admin/subscriptions/dashboard/{$sub->id}/pause", [])->assertStatus(404);
-});
-
-it('does not let a bulk action reach what the single-id endpoints refuse', function () {
-    $mine = provider();
-    $sub = subscriptionOf(provider());
-
-    $this->actingAs($mine)
-        ->postJson('/api/admin/subscriptions/dashboard/bulk-cancel', ['ids' => [$sub->id]])
-        ->assertOk();
-
-    // Untouched: a bulk endpoint must not be the way around the scope check.
-    expect($sub->fresh()->status)->toBe('active');
-});
-
-it('still lets the owning provider act on their own subscriber', function () {
-    $owner = provider();
-    $sub = subscriptionOf($owner);
-
-    $this->actingAs($owner)
-        ->getJson("/api/admin/subscriptions/dashboard/{$sub->id}/payment-methods")
-        ->assertOk();
-});
-
-it('leaves platform admins unscoped', function () {
-    $platform = User::factory()->create(['status' => User::ACTIVE]);
-    $platform->assignRole('super_admin');
-    $sub = subscriptionOf(provider());
-
-    $this->actingAs($platform->fresh())
-        ->getJson("/api/admin/subscriptions/dashboard/{$sub->id}/payment-methods")
-        ->assertOk();
-});
+it('keeps retired subscriber payment routes closed without changing subscriptions or exposing saved cards', function (string $role, string $action) {
+    \Illuminate\Support\Facades\Http::preventStrayRequests();
+    $actor=User::factory()->create(['status'=>User::ACTIVE]);$actor->assignRole($role);
+    $owner=provider();$sub=subscriptionOf($owner);
+    $card=PaymentMethod::create(['user_id'=>User::where('uuid',$sub->customer_id)->value('id'),
+        'brand'=>'visa','last_four'=>'4242','exp_month'=>12,'exp_year'=>2030,'stripe_payment_method_id'=>'pm_RETIRED_SECRET']);
+    $path='/api/admin/subscriptions/dashboard/'.($action==='bulk-cancel'?'bulk-cancel':$sub->id.'/'.$action);
+    $response=$action==='payment-methods' ? $this->actingAs($actor)->getJson($path)
+        : $this->actingAs($actor)->postJson($path,['ids'=>[$sub->id],'payment_method_id'=>$card->id]);
+    $response->assertStatus(410);
+    expect($response->getContent())->not->toContain('pm_RETIRED_SECRET')
+        ->and($sub->fresh()->status)->toBe('active');
+})->with(['super_admin','provider_admin'])->with(['payment-methods','charge','cancel','pause','bulk-cancel']);

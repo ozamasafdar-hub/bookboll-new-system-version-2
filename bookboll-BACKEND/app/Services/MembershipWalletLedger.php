@@ -44,9 +44,9 @@ class MembershipWalletLedger
                 abort_unless(strtoupper($dispute['currency'] ?? '') === $p->currency
                     && (!isset($dispute['charge']) || $dispute['charge'] === $p->charge_id), 409, 'Dispute does not match the membership receipt.');
                 $prior = ['dispute_id'=>$dispute['id'], 'dispute_status'=>$dispute['status'],
-                    'dispute_amount_minor'=>(int) $dispute['amount']];
+                    'dispute_amount_minor'=>(int) $dispute['amount'], 'dispute_return_pending'=>StripeReversalMovements::awaitingDisputeReturn($dispute)];
             }
-            $disputed = in_array($prior['dispute_status'] ?? '', ['needs_response','under_review','lost'], true)
+            $disputed = (in_array($prior['dispute_status'] ?? '', ['needs_response','under_review','lost'], true) || ($prior['dispute_return_pending']??false))
                 ? (int) ($prior['dispute_amount_minor'] ?? 0) : 0;
             $loss = min($total, $externalRefund + $pending + $disputed);
             $feeLoss = (int) round((int) ($p->financial_context['net_fee_minor'] ?? 0) * $loss / max(1, $total));
@@ -55,20 +55,24 @@ class MembershipWalletLedger
                 'state'=>$disputed ? 'disputed' : ($pending ? 'pending' : 'refunded'),
                 'external_refunded_minor'=>$externalRefund, 'external_pending_minor'=>$pending,
                 'dispute_id'=>$prior['dispute_id'] ?? null, 'dispute_status'=>$prior['dispute_status'] ?? null,
-                'dispute_amount_minor'=>$prior['dispute_amount_minor'] ?? 0,
+                'dispute_amount_minor'=>$prior['dispute_amount_minor'] ?? 0, 'dispute_return_pending'=>$prior['dispute_return_pending'] ?? false,
             ];
             // Keep the resolved dispute identity so a later refund event can fetch its current state.
             $adjustment = $loss || $adjustment['dispute_id'] ? $adjustment : null;
             $internalSucceeded = $p->payment_refund_id && PaymentRefund::whereKey($p->payment_refund_id)->where('status', 'succeeded')->exists();
             $p->forceFill(['processor_adjustment'=>$adjustment, 'status'=>$returned === $total || $internalSucceeded ? 'refunded' : 'paid'])->saveQuietly();
             $this->post($p);
+            app(MembershipReceiptReconciliation::class)->sync($p);
         });
     }
 
     /** Refund creation calls this before contacting Stripe; unknown outcomes keep their hold. */
     public function sync(Payment $payment): void
     {
-        if (self::uses($payment)) $this->locked($payment, fn (Payment $p) => $this->post($p));
+        if (self::uses($payment)) $this->locked($payment, function (Payment $p) {
+            $this->post($p);
+            app(MembershipReceiptReconciliation::class)->sync($p);
+        });
     }
 
     private function locked(Payment $payment, callable $action): void

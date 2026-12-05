@@ -160,6 +160,11 @@ onBeforeUnmount(() => { request++ })
           <details class="pay-refund-context"><summary>Refund details</summary><RefundAttribution :refund="refund"/></details>
           <div class="pay-refund-links"><a v-if="receiptUrl" class="btn pay-stripe-receipt" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16"/> Stripe refund receipt <ArrowUpRight :size="14"/></a><span v-else class="pay-muted-action">{{refund.status==='succeeded'?'Stripe receipt is not available for this record.':'Receipt available after Stripe confirmation.'}}</span><button v-if="canRefund&&data.can_refresh_refund" class="btn" :disabled="refundBusy||reviewBusy" @click="refreshRefund"><RefreshCw :size="14"/> Check status</button></div>
         </section>
+        <section v-if="data?.wallet_adjustments?.length" class="pay-detail-section" aria-label="Wallet charges">
+          <h3>Wallet charges</h3><dl class="pay-detail-facts">
+            <div v-for="(fee,index) in data.wallet_adjustments" :key="index"><dt>{{fee.label}}<small>{{fee.status}}</small></dt><dd>{{money(fee.amount,fee.currency)}}</dd></div>
+          </dl>
+        </section>
         <TransactionCustomer v-for="(contact,index) in contacts" :key="contact.booking_customer_id || contact.member_id || index" :record="contact" @navigate="emit('close',{navigating:true})"/>
         <section v-if="data?.document && bookingCount<=1" class="pay-detail-section">
           <h3>Customer receipt</h3><p>{{data.document.reference}} · {{money(data.document.amount,data.document.currency)}}</p>

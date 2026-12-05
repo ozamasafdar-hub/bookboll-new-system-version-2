@@ -29,7 +29,7 @@ class BusinessWalletProcessor
         }
         Cache::lock('stripe-refund:'.$chargeId, 60)->block(10, function () use ($chargeId, $event, $object) {
             $charge = $this->gateway->charge($chargeId, null);
-            $saved = Payment::where('charge_id', $chargeId)->whereIn('financial_context->wallet_version', [1, 2])->first()?->processor_adjustment;
+            $saved = Payment::where('charge_id', $chargeId)->get()->first(fn ($p) => !empty($p->processor_adjustment['dispute_id']))?->processor_adjustment;
             $disputeId = str_starts_with($event->type, 'charge.dispute.') ? $object->id : ($saved['dispute_id'] ?? null);
             $dispute = $disputeId ? $this->gateway->dispute($disputeId) : null;
             $this->reconcile($charge, $dispute);
@@ -38,9 +38,14 @@ class BusinessWalletProcessor
 
     public function reconcile(array $charge, ?array $dispute = null): void
     {
+        $before=Payment::where('charge_id',$charge['id'])->get()->mapWithKeys(fn($p)=>[$p->id=>json_encode([$p->status,$p->processor_adjustment])]);
         // Reserve principal first, even if cost evidence still needs reconciliation.
         $this->reconcilePrincipal($charge, $dispute);
         app(StripeDisputeFees::class)->reconcile($charge, $dispute);
+        app(StripeReversalMovements::class)->reconcile($charge, $dispute);
+        foreach (Payment::where('charge_id', $charge['id'])->whereNotNull('booking_id')->with('booking')->get()->filter(fn($p)=>$before->get($p->id)!==json_encode([$p->status,$p->processor_adjustment]))->unique('booking_id') as $p) {
+            if ($p->booking) app(\App\Support\BookingPaymentSync::class)->reversal($p->booking);
+        }
     }
 
     private function reconcilePrincipal(array $charge, ?array $dispute): void
@@ -49,7 +54,7 @@ class BusinessWalletProcessor
             app(MembershipWalletLedger::class)->reconcile($membership, $charge, $dispute);
         }
         $payments = Payment::where('charge_id', $charge['id'])->where('method', 'online')->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])->with('booking')->orderBy('id')->get()
-            ->filter(fn ($p) => $p->booking && BusinessWalletLedger::uses($p->booking));
+            ->filter(fn ($p) => $p->source_type !== 'membership' && ($p->booking || ($p->financial_context['operator'] ?? '') === 'bookboll'));
         if ($payments->isEmpty()) {
             return;
         }
@@ -66,7 +71,18 @@ class BusinessWalletProcessor
             ($r['id'] ?? '') === $saved->stripe_refund_id || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key))->sum('amount_minor');
         $refunded = max(0, (int) ($charge['amount_refunded'] ?? 0) - $internalReturned);
         $pending = $processorRefunds->reject($known)->whereIn('status', ['pending','requires_action'])->sum('amount');
-        $activeDispute = $dispute && in_array($dispute['status'] ?? '', ['needs_response', 'under_review', 'lost'], true);
+        if (!$dispute) {
+            $saved = $payments->first(fn ($p) => !empty($p->processor_adjustment['dispute_id']));
+            if ($saved && !empty($saved->processor_adjustment['dispute_status'])) $dispute = [
+                'id'=>$saved->processor_adjustment['dispute_id'], 'status'=>$saved->processor_adjustment['dispute_status'],
+                'amount'=>$saved->processor_adjustment['dispute_amount_minor'] ?? 0, 'return_pending'=>$saved->processor_adjustment['dispute_return_pending'] ?? false,
+            ];
+            elseif ($saved && ($saved->processor_adjustment['state'] ?? '') === 'disputed') return;
+        }
+        if ($dispute) abort_unless((!isset($dispute['charge']) || $dispute['charge']===$charge['id'])
+            && (!isset($dispute['currency']) || strtoupper($dispute['currency'])===$currency),409,'Dispute does not match its receipts.');
+        $activeDispute = $dispute && (in_array($dispute['status'] ?? '', ['needs_response', 'under_review', 'lost'], true)
+            || StripeReversalMovements::awaitingDisputeReturn($dispute) || ($dispute['return_pending'] ?? false));
         $disputed = $activeDispute ? (int) $dispute['amount'] : 0;
         $coveredIds = $internal->flatMap(fn ($refund) => $refund->payment_ids)->unique()->all();
         $payments = $payments->whereNotIn('id', $coveredIds);
@@ -81,11 +97,18 @@ class BusinessWalletProcessor
             $part = intdiv(min($total, $cursor + $amount) * $loss, $total) - intdiv(min($total, $cursor) * $loss, $total);
             $cursor += $amount;
             DB::transaction(function () use ($p, $part, $dispute, $state) {
+                if (($p->financial_context['operator'] ?? '') === 'bookboll') {
+                    $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
+                    $p->forceFill(['processor_adjustment'=>['loss_minor'=>$part, 'state'=>$state,
+                        'dispute_id'=>$dispute['id'] ?? ($p->processor_adjustment['dispute_id'] ?? null),
+                        'dispute_status'=>$dispute['status'] ?? null, 'dispute_amount_minor'=>$dispute['amount'] ?? 0, 'dispute_return_pending'=>$dispute ? (StripeReversalMovements::awaitingDisputeReturn($dispute) || ($dispute['return_pending']??false)) : false]])->saveQuietly();
+                    return;
+                }
                 if (SettlementWalletLedger::uses($p->booking)) {
                     Business::whereKey($p->financial_context['business_id'])->lockForUpdate()->firstOrFail();
                     $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
                     $feeLoss = min(SettlementWalletLedger::bookingFee($p), (int) round($part * SettlementWalletLedger::bookingFee($p) / max(1, Money::toMinor($p->amount, $p->currency))));
-                    $adjustment = ['loss_minor' => $part, 'fee_loss_minor' => $feeLoss, 'provider_loss_minor' => $part - $feeLoss, 'state' => $state, 'dispute_id' => $dispute['id'] ?? null];
+                    $adjustment = ['loss_minor' => $part, 'fee_loss_minor' => $feeLoss, 'provider_loss_minor' => $part - $feeLoss, 'state' => $state, 'dispute_id' => $dispute['id'] ?? null, 'dispute_status'=>$dispute['status'] ?? null, 'dispute_amount_minor'=>$dispute['amount'] ?? 0, 'dispute_return_pending'=>$dispute ? (StripeReversalMovements::awaitingDisputeReturn($dispute) || ($dispute['return_pending']??false)) : false];
                     if ($p->processor_adjustment !== $adjustment) {
                         $p->forceFill(['processor_adjustment' => $adjustment])->saveQuietly();
                     }
@@ -96,7 +119,7 @@ class BusinessWalletProcessor
                 $w = $this->ledger->wallet($p->booking->financial_context['business_id'], $p->currency);
                 BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
                 $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
-                $this->ledger->processorPayment($w, $p, ['loss_minor' => $part, 'state' => $state, 'dispute_id' => $dispute['id'] ?? null]);
+                $this->ledger->processorPayment($w, $p, ['loss_minor' => $part, 'state' => $state, 'dispute_id' => $dispute['id'] ?? null, 'dispute_status'=>$dispute['status'] ?? null, 'dispute_amount_minor'=>$dispute['amount'] ?? 0, 'dispute_return_pending'=>$dispute ? (StripeReversalMovements::awaitingDisputeReturn($dispute) || ($dispute['return_pending']??false)) : false]);
             });
         }
         // Payment writes invalidate the report cache after commit.

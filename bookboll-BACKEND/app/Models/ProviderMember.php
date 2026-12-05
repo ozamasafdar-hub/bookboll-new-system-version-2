@@ -10,6 +10,8 @@ class ProviderMember extends Model {
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
     public function trialEnrollment() { return $this->hasOne(MembershipCollection::class, 'member_id')->where('status','trial'); }
     public function requireActiveAttendance(): void {
+        abort_if(app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($this), 422,
+            'Membership payment was refunded or disputed. Resolve the payment before recording attendance.');
         abort_if($this->status !== 'active', 422, $this->automatic_contract_id && $this->status === 'paused'
             ? 'Membership access is paused. The member can check the payment in My memberships.'
             : 'Attendance requires an active membership.');
@@ -36,6 +38,7 @@ class ProviderMember extends Model {
         if ($this->starts_on > $today) return $this->automatic_contract_id && $this->status === 'paused' ? 'paused' : 'upcoming';
         if ($this->ends_on && $this->ends_on < $today) return 'expired';
         if ($this->status === 'paused') return 'paused';
+        if (app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($this, $today)) return 'paused';
         $limit = $this->access_terms['session_count'] ?? null;
         return $limit && $this->presentVisits() >= $limit ? 'exhausted' : 'active';
     }

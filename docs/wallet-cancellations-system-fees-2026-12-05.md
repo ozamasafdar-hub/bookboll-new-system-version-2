@@ -41,3 +41,32 @@ The scheduled business-wallets:reconcile-system-fees command repairs outstanding
 - Final refund/dispute, payment-detail and Stripe-cost regression: 117 tests, 659 assertions passed, including won-dispute refunds and all ineligible-dispute blocks. Across the broad and focused runs, all 580 applicable tests pass.
 
 - Final preview commit 9994ae97 passed all 31 deployed rollback assertions. The actual won-dispute payment 24179 then refunded successfully; provider net AUD -27.59 retained exactly the AUD 2.59 original processing fee and AUD 25 dispute fee. Repeated refund refresh created no duplicate entries. QA membership programs 43, 44, 51 and 58 were deactivated; accounting history was retained.
+
+## Follow-up audit repairs
+
+The follow-up audit reproduced eight failures and the historical cancellation-fee display issue. The fixes preserve original receipts and append or project adjustments from verified evidence:
+
+1. Refunded membership payments reduce the member's received balance. Access is held only for an affected current billing period with an unpaid balance; winning a dispute or replacing the payment can restore it.
+2. External refunds of Bookboll-owned receipts reduce company entitlement, including receipts with no provider wallet.
+3. Regular Stripe status polling also reconciles booking refunds, so a missed refund webhook cannot leave provider entitlement unchanged.
+4. Known refund/dispute balance transactions can be included in mixed automatic payouts. Unknown adjustments remain blocked for review instead of being guessed.
+5. Own-spot event fees retain their charge and payment-intent references and participate in confirmed cost accounting.
+6. Refund and dispute FX gains/losses follow the original saved processing-fee payer. Separate original processing fees, dispute fees and FX adjustments are not counted twice. Multiple partial reversals use cumulative minor-unit rounding.
+7. Refunding the payment that funded a collected system fee reverses unsupported company collection while retaining one provider debt. Later eligible receipts can fund it again.
+8. Booking financial flags are rebuilt after reversals, without reviving a cancelled booking or sending a fresh confirmation.
+
+A won dispute with a known withdrawal remains reserved until Stripe supplies the principal return transaction. Historical original-currency provider wallets translate FX costs using their receipt's frozen settlement ratio and retain the exact settlement-currency evidence.
+
+The historical cancellation fee now appears in both its original payment and its separate fee payment. The displayed amount nets fee returns. A completed local fee deduction no longer carries an unrelated “Stripe balance unknown” warning. Unverified payment funds remain under process.
+
+A separate reporting defect found during verification is also repaired: Bookboll-owned membership income and reversals no longer require an external-provider split to be classified. Partial reversals preserve saved internal owned-venue reporting proportions.
+
+The new Bookboll wallet interface and shared clearing revamp are specified in [the wallet revamp plan](bookboll-balance-wallet-revamp-plan.md); they are not implemented by this accounting patch.
+
+### Local verification of the follow-up
+
+- Broad accounting regression: 989 tests, 46,091 assertions passed.
+- Final rounding, legacy-currency, repair command and payment-detail run: 96 tests, 680 assertions passed.
+- Admin production build passed.
+- Real Stripe sandbox charge retrieval confirmed that expanded refund balance transactions include the actual settlement currency, amount, fee and net used by the reversal reconciler.
+- Final report, owned-revenue, payment-detail and reversal regression: 102 tests, 1,440 assertions passed.

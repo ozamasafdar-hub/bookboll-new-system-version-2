@@ -34,7 +34,13 @@ class SystemFeeCollections
                 $debts = BusinessWalletDebt::where('business_id', $businessId)->whereIn('wallet_entry_id',
                     $wallet->entries()->select('id'))->orderBy('id')->lockForUpdate()->get();
                 foreach ($debts->filter(fn ($d) => $d->voided_at) as $debt) {
-                    $credits = $account->entries()->where('type', 'system_fee_collection')->where('metadata->system_fee_debt_id', $debt->id)->get();
+                    $all = $account->entries()->whereIn('type', ['system_fee_collection','system_fee_reversal'])
+                        ->where('metadata->system_fee_debt_id', $debt->id)->get();
+                    $credits = $all->groupBy('payment_id')->map(function ($entries) {
+                        $source = clone $entries->first();
+                        $source->amount_minor = max(0,(int)$entries->sum('amount_minor'));
+                        return $source;
+                    })->filter(fn ($entry) => $entry->amount_minor > 0);
                     foreach ($credits as $credit) {
                         $key = $credit->event_key.':void';
                         if ($account->entries()->where('event_key', $key)->exists()) continue;
@@ -42,6 +48,24 @@ class SystemFeeCollections
                         $changed -= $credit->amount_minor;
                     }
                     $this->markCollected($debt, 0);
+                }
+                // A refunded/disputed funding receipt no longer proves collection.
+                // Reverse company cash only; the provider's original debt stays assessed once.
+                foreach ($debts->reject(fn ($d) => $d->voided_at) as $debt) {
+                    $funding = $account->entries()->where('metadata->system_fee_debt_id', $debt->id)
+                        ->whereIn('type', ['system_fee_collection','system_fee_reversal'])->get()->groupBy('payment_id');
+                    foreach ($funding as $paymentId => $entries) {
+                        $net = (int)$entries->sum('amount_minor');
+                        if ($net <= 0) continue;
+                        $receipt = Payment::find($paymentId);
+                        if ($receipt && $receipt->status === 'paid' && app(BookbollEarnings::class)->row($receipt)['state'] === 'Reconciled in Wise') continue;
+                        $source = $entries->first();
+                        $this->post($account, $debt, $source, 'system-fee-unfunded:'.$debt->id.':'.$source->id.':'.$entries->count(),
+                            -$net, 'system_fee_reversal');
+                        $changed -= $net;
+                    }
+                    $this->markCollected($debt, (int)$account->entries()->where('metadata->system_fee_debt_id',$debt->id)
+                        ->whereIn('type',['system_fee_collection','system_fee_reversal'])->sum('amount_minor'));
                 }
                 $active = $debts->reject(fn ($d) => $d->voided_at);
                 $owed = [];
@@ -90,7 +114,7 @@ class SystemFeeCollections
     {
         $account->entries()->create(['event_key'=>$key, 'type'=>$type, 'payment_id'=>$source->payment_id,
             'wise_deposit_id'=>$source->wise_deposit_id, 'amount_minor'=>$amount,
-            'description'=>$amount > 0 ? 'Collected system fee' : 'Voided system fee returned to provider',
+            'description'=>$amount > 0 ? 'Collected system fee' : 'System fee collection reversed',
             'metadata'=>['system_fee_debt_id'=>$debt->id, 'provider_entry_id'=>$debt->wallet_entry_id,
                 'business_id'=>$debt->business_id, 'original_currency'=>$debt->currency, 'original_amount_minor'=>$debt->amount_minor,
                 'conversion'=>$debt->conversion, 'funding_entry_id'=>$source->id]]);

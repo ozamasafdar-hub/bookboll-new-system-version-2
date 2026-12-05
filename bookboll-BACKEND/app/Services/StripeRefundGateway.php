@@ -24,10 +24,10 @@ class StripeRefundGateway
             $chargeId = is_string($intent->latest_charge) ? $intent->latest_charge : $intent->latest_charge?->id;
         }
         abort_unless($chargeId, 422, 'Stripe has no captured charge for this payment.');
-        $charge = $client->charges->retrieve($chargeId, ['expand'=>['refunds']], $options)->toArray();
+        $charge = $client->charges->retrieve($chargeId, ['expand'=>['refunds.data.balance_transaction','refunds.data.failure_balance_transaction']], $options)->toArray();
         if (!empty($charge['refunds']['has_more'])) {
             $charge['refunds']['data'] = [];
-            foreach ($client->refunds->all(['charge' => $chargeId, 'limit' => 100], $options)->autoPagingIterator() as $refund) {
+            foreach ($client->refunds->all(['charge' => $chargeId, 'limit' => 100, 'expand'=>['data.balance_transaction','data.failure_balance_transaction']], $options)->autoPagingIterator() as $refund) {
                 $charge['refunds']['data'][] = $refund->toArray();
             }
         }
@@ -37,7 +37,7 @@ class StripeRefundGateway
     public function create(array $charge, string $reason, string $key, ?string $account): array
     {
         $params = ['charge'=>$charge['id'], 'amount'=>$charge['refund_amount'] ?? $charge['amount'], 'reason'=>$reason,
-            'metadata'=>['bookboll_refund_key'=>$key]];
+            'metadata'=>['bookboll_refund_key'=>$key], 'expand'=>['balance_transaction','failure_balance_transaction']];
         // Destination charges must reverse the provider transfer as well as the fee.
         if (!empty($charge['transfer_data']['destination'])) $params['reverse_transfer'] = true;
         if (!empty($charge['application_fee'])) $params['refund_application_fee'] = true;

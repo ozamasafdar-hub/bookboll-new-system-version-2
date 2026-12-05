@@ -296,6 +296,7 @@ final class PaymentRefundService
             foreach (Payment::whereIn('id', $locked->payment_ids)->lockForUpdate()->get() as $payment) {
                 Payment::withoutTimestamps(fn () => $payment->forceFill(['status'=>'refunded',
                     'stripe_receipt_url'=>$url ?: $payment->stripe_receipt_url])->saveQuietly());
+                app(MembershipReceiptReconciliation::class)->sync($payment);
             }
             // New deposit refunds end the reservation as well as its online payment.
             // Preserve historical requests and all money already collected on site.
@@ -314,7 +315,11 @@ final class PaymentRefundService
                     processBookingCancellation($booking,$locked->requested_by,$reason,false,$previousStatus,$previousPaymentStatus);
                 }
             }
+            foreach ($bookings as $booking) app(\App\Support\BookingPaymentSync::class)->reversal($booking->fresh());
         });
+        $evidence=$charge;
+        $evidence['refunds']['data']=collect($charge['refunds']['data']??[])->reject(fn($r)=>($r['id']??null)===$result['id'])->push($result)->all();
+        app(StripeReversalMovements::class)->reconcile($evidence);
     }
 
     public function webhook(\Stripe\Event $event): void

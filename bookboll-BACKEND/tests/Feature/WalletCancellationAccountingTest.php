@@ -388,9 +388,12 @@ it('charges actual membership dispute fees to the provider and returns only fees
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(-2713);
     expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(1);
     $d['status']='won';$service->reconcile($charge,$d);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-2713);
+    $d['balance_transactions'][]=['id'=>'txn_principal_return','source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>0,'net'=>4200];
+    $service->reconcile($charge,$d);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(1067);
     expect(\App\Services\StripeDisputeFees::total($p->fresh()))->toBe(2500);
-    $d['balance_transactions'][]=['id'=>'txn_fee_return','source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>-2500,'net'=>6700];
+    $d['balance_transactions'][]=['id'=>'txn_fee_return','source'=>$d['id'],'currency'=>'aud','amount'=>0,'fee'=>-2500,'net'=>2500];
     $service->reconcile($charge,$d);$service->reconcile($charge,$d);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(3567);
     expect($wallet->entries()->where('type','dispute_fee')->count())->toBe(2);

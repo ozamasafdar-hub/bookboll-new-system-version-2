@@ -18,12 +18,19 @@ class StripeProcessingFees
 
     public static function eligible(Payment $p): bool
     {
-        return ($p->financial_context['processing_fee_policy'] ?? '') === self::POLICY
+        return (($p->financial_context['processing_fee_policy'] ?? '') === self::POLICY || self::ownSpot($p))
             && $p->method === 'online' && in_array($p->type, ['full', 'remaining', 'deposit', 'commission'], true);
+    }
+
+    public static function ownSpot(Payment $p): bool
+    {
+        return $p->source_type === 'hosted_game' && !$p->booking_id && $p->type === 'commission'
+            && $p->recipient === '@bookboll';
     }
 
     public static function payer(Payment $p): string
     {
+        if (in_array($p->processing_cost['payer'] ?? '', ['provider','bookboll'], true)) return $p->processing_cost['payer'];
         // A deposit is Bookboll's fee. It never carries a provider processing charge,
         // including when that deposit is refunded. Later online balances are distinct receipts.
         return in_array($p->type, ['full', 'remaining'], true) && $p->booking && BusinessWalletLedger::uses($p->booking)
@@ -32,7 +39,7 @@ class StripeProcessingFees
 
     public function sync(string $chargeId): void
     {
-        if (! Payment::where('charge_id', $chargeId)->where('financial_context->processing_fee_policy', self::POLICY)->exists()) {
+        if (! Payment::where('charge_id', $chargeId)->get()->contains(fn ($p) => self::eligible($p))) {
             return;
         }
         Cache::lock('stripe-processing-cost:'.$chargeId, 60)->block(10, fn () => $this->record($this->gateway->charge($chargeId)));
@@ -44,6 +51,12 @@ class StripeProcessingFees
             ->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])->with('booking')->orderBy('id')->get();
         if (! $payments->contains(fn ($p) => self::eligible($p))) {
             return;
+        }
+        foreach ($payments as $p) {
+            if (self::ownSpot($p)) $p->forceFill(['financial_context'=>array_merge($p->financial_context ?? [], [
+                'operator'=>'bookboll', 'processing_fee_policy'=>self::POLICY,
+                'total_minor'=>Money::toMinor($p->amount,$p->currency), 'net_fee_minor'=>Money::toMinor($p->amount,$p->currency),
+            ])])->saveQuietly();
         }
         $currency = strtoupper($charge['currency']);
         $total = (int) $charge['amount'];

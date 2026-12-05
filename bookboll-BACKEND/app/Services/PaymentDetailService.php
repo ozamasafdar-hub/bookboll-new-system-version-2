@@ -183,6 +183,7 @@ final class PaymentDetailService
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
+            'wallet_adjustments'=>$this->walletAdjustments($actor, $source),
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
             'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
@@ -194,6 +195,27 @@ final class PaymentDetailService
                 || ($selected->method === 'online' && $p->method === 'online' && $p->charge_id === $source->charge_id)))
                 ->map(fn ($p) => \App\Support\PaymentActionEvidence::collection($p))->values()->all(),
             'refund'=> $refund ? $this->refundSummary($refund) : null];
+    }
+
+    /** Historical fees use the wallet's posted amount, including any subsequent reversal. */
+    private function walletAdjustments($actor, Payment $source): array
+    {
+        $entries=\App\Models\BusinessWalletEntry::where(fn($q)=>$q->where('payment_id',$source->id)
+                ->orWhere('metadata->charge_record_id',$source->id))
+            ->where('type','retained_fee')->with('wallet')
+            ->when(!AccessScope::isPlatform($actor),fn($q)=>$q->whereHas('wallet',
+                fn($q)=>$q->where('business_id',AccessScope::businessId($actor) ?: 0)))->get();
+        return $entries->unique(fn($entry)=>$entry->metadata['settlement_key'] ?? $entry->event_key)->values()->map(function($entry) {
+            $returned=(int)\App\Models\BusinessWalletEntry::where('wallet_id',$entry->wallet_id)
+                ->where('event_key',$entry->event_key.':release')->sum('amount_minor');
+            $net=isset($entry->metadata['settlement_key'])
+                ? (int)\App\Models\BusinessWalletEntry::where('wallet_id',$entry->wallet_id)
+                    ->where('metadata->settlement_key',$entry->metadata['settlement_key'])->sum('amount_minor')
+                : (int)$entry->amount_minor+$returned;
+            return ['type'=>'cancellation_fee','label'=>'Cancellation fee · earlier refund policy',
+                'currency'=>$entry->wallet->currency,'amount'=>Money::toMajor(max(0,-$net),$entry->wallet->currency),
+                'status'=>$net<0?'Deducted':'Reversed','recorded_at'=>$entry->created_at?->toIso8601String()];
+        })->all();
     }
 
     public function refundSummary(PaymentRefund $r): array

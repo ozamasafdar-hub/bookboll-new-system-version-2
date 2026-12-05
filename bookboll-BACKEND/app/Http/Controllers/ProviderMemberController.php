@@ -28,7 +28,7 @@ class ProviderMemberController extends Controller {
     }
     public function index(Request $r) {
         $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
-        $q=$this->members($r)->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],'amount')->withCount('attendance');
+        $q=$this->members($r)->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
         if ($s=$d['status']??null) {
@@ -326,7 +326,7 @@ class ProviderMemberController extends Controller {
             if (!$existing) {
                 $charge=!empty($d['charge_id'])?$m->charges()->findOrFail($d['charge_id']):($m->billing_interval==='once'?$m->charges()->first():null);
                 abort_unless($charge,422,'Select the fee period this payment covers.');
-                $remaining=round((float)$charge->amount-(float)$charge->payments()->whereNull('voided_at')->sum('amount'),2);
+                $remaining=round((float)$charge->amount-(float)$charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount')),2);
                 abort_if(round((float)$d['amount'],2)>$remaining,422,'The amount exceeds this period’s outstanding fee.');
                 abort_if(\App\Models\MembershipCollection::where('charge_id',$charge->id)->where('status','open')->exists(),409,'An online link is open for this period. Close the link before collecting offline.');
                 $d['charge_id']=$charge->id;

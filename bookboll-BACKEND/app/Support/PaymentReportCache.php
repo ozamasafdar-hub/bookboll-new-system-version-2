@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 final class PaymentReportCache
 {
     private const TABLES = ['payments','payment_allocations','bookings','venues','listings','users',
-        'businesses','business_memberships','class_subscriptions','class_programs','model_has_roles','user_venue','payment_refunds','payment_review_decisions','payment_bulk_actions','payment_bulk_action_items'];
+        'businesses','business_memberships','class_subscriptions','class_programs','model_has_roles','user_venue','payment_refunds','payment_review_decisions','payment_bulk_actions','payment_bulk_action_items','stripe_reversal_movements','business_wallet_entries'];
 
     private static function prefix(): string
     {

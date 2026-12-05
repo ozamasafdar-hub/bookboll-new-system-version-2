@@ -73,8 +73,11 @@ class VerifyWalletAccountingPreview extends Command
             $processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
             $this->same($ledger->balances($wallet)['available_minor'],-2713,'Provider dispute fee deducted once');
             $d['status']='won';$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],-2713,'Won dispute waits for principal return evidence');
+            $d['balance_transactions'][]=['id'=>'txn_qaprincipal'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>0,'net'=>4200];
+            $processor->reconcile($charge,$d);
             $this->same($ledger->balances($wallet)['available_minor'],1067,'Winning restores principal, not retained dispute fees');
-            $d['balance_transactions'][]=['id'=>'txn_qareturn'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>-2500,'net'=>6700];
+            $d['balance_transactions'][]=['id'=>'txn_qareturn'.Str::random(12),'source'=>$d['id'],'currency'=>'aud','amount'=>0,'fee'=>-2500,'net'=>2500];
             $processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
             $this->same($ledger->balances($wallet)['available_minor'],3567,'Actual Stripe fee return credited once');
 
@@ -108,6 +111,28 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($debt->conversion['amount_minor'],168,'Stored Stripe rate applied once');
             $this->same($bank->reconcile(...$this->bankEvidence($p,$charge)),588,'Converted fee allocated to company');
             $this->same($ledger->balances($wallet)['available_minor'],3399,'Only provider share remains');
+
+            [$p,$charge,$wallet]=$this->membership();
+            $charge['amount_refunded']=10000;
+            $rid='re_qafx'.Str::random(12);$btid='txn_qafx'.Str::random(12);
+            $charge['refunds']['data']=[['id'=>$rid,'charge'=>$p->charge_id,'amount'=>10000,'currency'=>'qar','status'=>'succeeded',
+                'balance_transaction'=>['id'=>$btid,'source'=>$rid,'currency'=>'aud','amount'=>-4500,'fee'=>0,'net'=>-4500]]];
+            $processor->reconcile($charge);$count=$wallet->entries()->count();$processor->reconcile($charge);
+            $this->same($ledger->balances($wallet)['balance_minor'],-513,'Provider bears original fee and refund FX loss');
+            $this->same($wallet->entries()->count(),$count,'FX replay posts no duplicate');
+            $member=ProviderMember::findOrFail($p->financial_context['member_id']);
+            $this->same(app(ProviderMemberLedger::class)->summary($member)['received'],0.0,'Member receipt reversed');
+            $this->same($member->effectiveStatus(),'paused','Refunded access period paused');
+
+            [$next,$nextCharge,$nextWallet]=$this->membership('AUD');
+            $evidence=$this->bankEvidence($next,$nextCharge);
+            $evidence[0]['transactions'][0]['amount']['value']=52;
+            $evidence[3]['amount']=5200;
+            $evidence[4][]=$charge['refunds']['data'][0]['balance_transaction']+['type'=>'refund'];
+            $company=$bank->reconcile(...$evidence);
+            $this->same($company,580,'Mixed payout preserves payment-specific company ownership');
+            $this->same($bank->reconcile(...$evidence),580,'Mixed payout replay is idempotent');
+
             $this->info(json_encode(['wallet_accounting'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;

@@ -97,7 +97,8 @@ Schedule::call(function () {
 })->everyMinute()->name('business-support-expiry')->withoutOverlapping();
 
 Artisan::command('payments:sync-processing-costs {--limit=50}', function () {
-    $ids = \App\Models\Payment::where('financial_context->processing_fee_policy', \App\Services\StripeProcessingFees::POLICY)
+    $ids = \App\Models\Payment::where(fn($q)=>$q->where('financial_context->processing_fee_policy', \App\Services\StripeProcessingFees::POLICY)
+        ->orWhere(fn($q)=>$q->where('source_type','hosted_game')->whereNull('booking_id')->where('type','commission')->where('recipient','@bookboll')))
         ->where('method','online')->whereNotNull('charge_id')->whereIn('type',['full','remaining','deposit','commission'])
         ->where(fn($q)=>$q->whereNull('processing_cost')->orWhere('processing_cost->status','!=','confirmed'))
         ->orderBy('id')->limit(min(200,max(1,(int)$this->option('limit'))))->pluck('charge_id')->unique();

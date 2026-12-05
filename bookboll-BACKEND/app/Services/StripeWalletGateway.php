@@ -25,10 +25,10 @@ class StripeWalletGateway
     public function charge(string $id): array
     {
         $client = $this->client();
-        $charge = $this->checked($client->charges->retrieve($id, ['expand'=>['balance_transaction','refunds']])->toArray());
+        $charge = $this->checked($client->charges->retrieve($id, ['expand'=>['balance_transaction','refunds.data.balance_transaction','refunds.data.failure_balance_transaction']])->toArray());
         if (!empty($charge['refunds']['has_more'])) {
             $charge['refunds']['data'] = [];
-            foreach ($client->refunds->all(['charge'=>$id, 'limit'=>100])->autoPagingIterator() as $refund) {
+            foreach ($client->refunds->all(['charge'=>$id, 'limit'=>100, 'expand'=>['data.balance_transaction','data.failure_balance_transaction']])->autoPagingIterator() as $refund) {
                 $charge['refunds']['data'][] = $refund->toArray();
             }
         }

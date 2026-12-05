@@ -48,6 +48,9 @@ final class OwnedVenueAllocation
     public static function expand(array $row): array
     {
         if ($row['operator'] !== 'bookboll' || !in_array($row['category'], ['owned_online','owned_onsite'], true)) return [$row];
+        if (($row['source_type']??'')==='membership' && ($row['financial_context']['wallet_version']??0)===2) {
+            return [array_merge($row,['recipient_label'=>'Bookboll','allocation_basis'=>'owned_membership'])];
+        }
         if ($row['channel'] === 'admin') return [array_merge($row, ['recipient_label'=>'Bookboll venue',
             'fee_rate'=>0, 'allocation_basis'=>'manual_no_fee'])];
         $allocations = $row['owned_allocations'] ?? [];
@@ -69,9 +72,9 @@ final class OwnedVenueAllocation
                 'review_reason'=>'The platform/venue split has not been recorded or no longer matches this receipt.'])];
         }
         return array_map(fn ($a) => array_merge($row, [
-            'id'=>$row['id'].':'.$a['bucket'], 'source_payment_id'=>$row['id'],
+            'id'=>$row['id'].':'.$a['bucket'], 'source_payment_id'=>$row['source_payment_id']??$row['id'],
             'allocation_id'=>$a['id'] ?? null, 'receipt_amount'=>$row['amount'],
-            'source_receipt_ids'=>[$row['id']],
+            'source_receipt_ids'=>[$row['source_payment_id']??$row['id']],
             'amount'=>Money::toMajor((int) $a['amount_minor'], $row['currency']),
             'category'=>$a['bucket'] === 'platform' ? 'owned_platform_fee' : $row['category'],
             'recipient_label'=>$a['bucket'] === 'platform' ? 'Bookboll platform' : 'Bookboll venue',

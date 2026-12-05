@@ -26,11 +26,20 @@ class WiseDepositReconciliation
                 // Withhold a posted allocation if a later refund, dispute or change of evidence makes it unsafe to spend.
                 $entry = $receipt->wiseDepositShare;
                 $row = $this->earnings->row($receipt);
-                $current = $row['amount_minor'];
+                $current = $row['amount_minor'] === null ? null : $row['amount_minor'] - ($row['fx_adjustment_minor'] ?? 0);
                 if ($row['state'] !== 'Reconciled in Wise' || $receipt->status !== 'paid') {
                     $current = min($current ?? 0, -(int) ($entry->metadata['company_processing_minor'] ?? 0));
                 }
-                $hold += max(0, $entry->amount_minor - $current);
+                $posted = (int)$account->entries()->where('payment_id',$receipt->id)->where('type','wise_reversal_share')->sum('amount_minor');
+                $hold += max(0, $entry->amount_minor + $posted - $current);
+            }
+            $feeFunding = $account->entries()->whereIn('type',['system_fee_collection','system_fee_reversal'])
+                ->get()->groupBy('payment_id');
+            foreach ($feeFunding as $paymentId => $entries) {
+                $net = max(0,(int)$entries->sum('amount_minor'));
+                if (!$net) continue;
+                $receipt = Payment::find($paymentId);
+                if (!$receipt || $receipt->status !== 'paid' || $this->earnings->row($receipt)['state'] !== 'Reconciled in Wise') $hold += $net;
             }
             return ['cash_minor'=>$cash, 'available_minor'=>max(0, $cash - $reserved - $hold - $account->reserve_minor),
                 'reserved_minor'=>$reserved, 'reserve_minor'=>$account->reserve_minor, 'adjustment_hold_minor'=>$hold,
@@ -88,6 +97,10 @@ class WiseDepositReconciliation
                 'created_at'=>now(), 'updated_at'=>now()]);
             $company = 0;
             foreach ($items as $item) {
+                if (!in_array($item['type'] ?? '', ['charge','payment'], true)) {
+                    $company += $this->reversal($account, $deposit, $item);
+                    continue;
+                }
                 abort_unless(in_array($item['type'] ?? '', ['charge', 'payment'], true) && ($item['currency'] ?? '') === 'aud'
                     && is_string($item['source'] ?? null) && !empty($item['id']) && $item['amount'] > 0 && $item['fee'] >= 0
                     && $item['amount'] - $item['fee'] === $item['net'], 409, 'This payout contains an item requiring reconciliation review.');
@@ -95,7 +108,12 @@ class WiseDepositReconciliation
                 $gross = $fees = 0;
                 foreach ($receipts as $payment) {
                     $row = $this->earnings->row($payment);
-                    abort_unless($row['state'] === 'Awaiting Wise reconciliation' && $row['stripe_transaction'] === $item['id']
+                    // Deposit ownership is the saved original receipt allocation. Subsequent
+                    // reversals are separate movements/holds, including in the very same payout.
+                    $row['amount_minor'] = ($payment->financial_context['operator'] ?? '') === 'bookboll'
+                        ? $row['gross_minor'] - $row['bookboll_processing_minor']
+                        : $row['commission_minor'] - $row['bookboll_processing_minor'];
+                    abort_unless(in_array($row['state'], ['Awaiting Wise reconciliation','Refund / adjustment review'], true) && $row['stripe_transaction'] === $item['id']
                         && in_array($row['fee_payer'], ['provider','bookboll'], true)
                         && in_array($payment->financial_context['operator'] ?? '', ['provider','bookboll'], true)
                         && $row['gross_minor'] >= 0 && $row['commission_minor'] >= 0 && $row['commission_minor'] <= $row['gross_minor']
@@ -118,6 +136,41 @@ class WiseDepositReconciliation
             $this->collectFees($deposit);
             return (int) $deposits->where('id', $deposit)->value('company_minor');
         }, 3);
+    }
+
+    private function reversal(BookbollTreasuryAccount $account, int $deposit, array $item): int
+    {
+        $movement = DB::table('stripe_reversal_movements')->where('id',$item['id'] ?? '')->lockForUpdate()->first();
+        abort_unless($movement && ($item['currency']??'')==='aud'
+            && $movement->source_id===($item['source']??null)
+            && (!$movement->wise_deposit_id || (int)$movement->wise_deposit_id===$deposit),
+            409,'This payout adjustment needs linked refund or dispute evidence.');
+        abort_if(DB::table('stripe_reversal_movements')->where('charge_id',$movement->charge_id)
+            ->where('sequence','<',$movement->sequence)->whereNull('allocations')->exists(),409,'Earlier reversal evidence is incomplete.');
+        $service=app(StripeReversalMovements::class);
+        $service->confirm($movement->id,$item);
+        $service->post($movement->charge_id);
+        $movement=DB::table('stripe_reversal_movements')->where('id',$movement->id)->first();
+        $allocations=json_decode($movement->allocations,true);
+        $company=0;
+        foreach($allocations as $paymentId=>$part) {
+            $account->entries()->create(['wise_deposit_id'=>$deposit,'event_key'=>'wise-reversal:'.$movement->id.':'.$paymentId,
+                'type'=>'wise_reversal_share','payment_id'=>$paymentId,'amount_minor'=>$part['principal_company_minor'],
+                'description'=>'Bookboll share of processor reversal',
+                'metadata'=>['stripe_transaction'=>$movement->id,'source_id'=>$movement->source_id,
+                    'provider_share_minor'=>$part['provider_minor']]]);
+            // FX gains become spendable only with bank reconciliation, just like receipt income.
+            $account->entries()->where('payment_id',$paymentId)->where('type','stripe_fx_adjustment')
+                ->whereNull('wise_deposit_id')->whereJsonContains('metadata->movement_ids',$movement->id)
+                ->update(['wise_deposit_id'=>$deposit]);
+            $company+=(int)$part['company_minor'];
+        }
+        DB::table('stripe_reversal_movements')->where('id',$movement->id)->update(['wise_deposit_id'=>$deposit]);
+        $service->post($movement->charge_id);
+        foreach (array_keys($allocations) as $paymentId) $account->entries()->where('payment_id',$paymentId)
+            ->where('type','stripe_fx_adjustment')->whereNull('wise_deposit_id')
+            ->whereJsonContains('metadata->movement_ids',$movement->id)->update(['wise_deposit_id'=>$deposit]);
+        return $company;
     }
 
     private function collectFees(int $deposit): void

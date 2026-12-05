@@ -165,7 +165,7 @@ class MembershipCollections
         $member = ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
         abort_if($member->automatic_contract_id, 409, 'Stripe collects this automatic membership. Use the subscription invoice for any outstanding payment.');
         $charge = $member->charges()->findOrFail($chargeId);
-        $balance = (float) $charge->amount - (float) $charge->payments()->whereNull('voided_at')->sum('amount');
+        $balance = (float) $charge->amount - (float) $charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount'));
         abort_unless($balance > 0, 409, 'This period is already paid.');
         $existing = MembershipCollection::where('charge_id', $charge->id)->where('status', 'open')->first();
         if ($existing) {
@@ -261,6 +261,10 @@ class MembershipCollections
         abort_if(!empty($charge['disputed']) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
 
         return DB::transaction(function () use ($order, $charge, $pi, $dispute) {
+            if ($dispute || !empty($charge['refunds']['data'])) {
+                $account=app(BookbollTreasury::class)->account('recorded');
+                \App\Models\BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
+            }
             $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;
             $order = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $paidAt = Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone'));
@@ -349,6 +353,7 @@ class MembershipCollections
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
             app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']], $dispute);
             app(StripeDisputeFees::class)->reconcile($charge + ['amount'=>$charge['amount_captured']], $dispute);
+            app(StripeReversalMovements::class)->reconcile($charge + ['amount'=>$charge['amount_captured']], $dispute);
             $order->update(['status' => 'paid']);
 
             return 'paid';

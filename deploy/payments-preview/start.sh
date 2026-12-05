@@ -28,6 +28,7 @@ php artisan bookings:reconcile-creators --apply
 php artisan payments:reconcile-owned-history --apply
 php artisan payments:reconcile-retained-deposits --apply
 php artisan workspace:sync-media
+php artisan payments:reconcile-refund-projections --apply
 php artisan payments:warm-report
 php artisan payments:release-check --allow-workspace
 php artisan preview:verify-wallet-accounting

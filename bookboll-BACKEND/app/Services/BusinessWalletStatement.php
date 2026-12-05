@@ -94,7 +94,7 @@ class BusinessWalletStatement
             $entry->setAttribute('statement_id',$group->statement_key);
             $entry->setAttribute('kind',$group->kind);
             $entry->setAttribute('statement_status',$status);
-            $entry->setAttribute('stripe_availability',$stripeStates[$group->payment_id] ?? null);
+            $entry->setAttribute('stripe_availability',$group->kind === 'payment' ? ($stripeStates[$group->payment_id] ?? null) : null);
             $entry->setAttribute('created_at',$group->recorded_at);
             foreach (['gross_minor','platform_minor','processing_minor','refunded_minor','returned_fee_minor','retained_fee_minor','balance_after_minor'] as $field) $entry->setAttribute($field,(int)$group->$field);
             return $entry;

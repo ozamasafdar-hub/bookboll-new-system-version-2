@@ -210,9 +210,9 @@ class SettlementWalletLedger
 
     private function processor(BusinessWallet $w, Payment $p, int $gross, int $fee, $at, array $extra, bool $internalActive = false): void
     {
-        $loss = $internalActive ? 0 : (int) ($p->processor_adjustment['provider_loss_minor'] ?? 0);
-        $originalNet = max(1, Money::toMinor($p->amount, $p->currency) - self::bookingFee($p));
-        $amount = (int) round(($gross - $fee) * min($loss, $originalNet) / $originalNet);
+        $loss = $internalActive ? 0 : (int) ($p->processor_adjustment['loss_minor'] ?? 0);
+        $originalTotal = max(1, Money::toMinor($p->amount, $p->currency));
+        $amount = (int) round(($gross - $fee) * min($loss, $originalTotal) / $originalTotal);
         $this->delta($w, 'settlement-processor:'.$p->id, 'processor_reversal', -$amount, $at, array_replace($extra, ['description' => 'Stripe reversal · '.$p->booking->booking_id]));
     }
 

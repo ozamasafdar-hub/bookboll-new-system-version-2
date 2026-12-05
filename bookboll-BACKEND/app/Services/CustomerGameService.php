@@ -1269,7 +1269,10 @@ class CustomerGameService
         }
 
         $context = \Illuminate\Support\Facades\Schema::hasColumn('payments', 'financial_context')
-            ? ['financial_context' => ['event_fee_rate' => $charge['eventFeeRate'] ?? null, 'channel' => 'marketplace']] : [];
+            ? ['financial_context' => ['event_fee_rate' => $charge['eventFeeRate'] ?? null, 'channel' => 'marketplace',
+                'operator'=>'bookboll', 'processing_fee_policy'=>StripeProcessingFees::POLICY,
+                'total_minor'=>\App\Support\Money::toMinor($amount,$currency),
+                'net_fee_minor'=>\App\Support\Money::toMinor($amount,$currency)]] : [];
         Payment::create($context + [
             'payment_id'  => $this->ownSpotFeeKey($game),
             'user_id'     => $host->id,
@@ -1455,7 +1458,8 @@ class CustomerGameService
         // above — settle it by the key it was written under.
         Payment::where('payment_id', $this->ownSpotFeeKey($game))
             ->where('status', PaymentStatus::PENDING)
-            ->update(['status' => PaymentStatus::PAID, 'paid_at' => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now()]);
+            ->update(['status' => PaymentStatus::PAID, 'charge_id'=>$chargeId, 'payment_intent_id'=>$paymentIntentId,
+                'paid_at' => $paidAt ? $paidAt->copy()->setTimezone(config('app.timezone')) : now()]);
 
         $charge = is_array($game->charge) ? $game->charge : [];
         $host   = User::where('uuid', $game->host_customer_id)->first();

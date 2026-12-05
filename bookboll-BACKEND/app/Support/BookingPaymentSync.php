@@ -45,7 +45,7 @@ final class BookingPaymentSync
         return (float) $booking->payments()
             ->whereIn('type', self::CUSTOMER_TYPES)
             ->where('status', PaymentStatus::PAID)
-            ->sum('amount');
+            ->get()->sum(fn (Payment $p) => max(0, (float)$p->amount - Money::toMajor((int)($p->processor_adjustment['loss_minor'] ?? 0), $p->currency)));
     }
 
     /** The payment_status the receipts imply, or null to leave it alone. */
@@ -95,6 +95,18 @@ final class BookingPaymentSync
         return true;
     }
 
+    /** Refunds change financial state without reactivating bookings or sending confirmation mail. */
+    public function reversal(Booking $booking): void
+    {
+        $paid = self::collected($booking);
+        $full = $paid >= (float)$booking->total_price && (float)$booking->total_price > 0;
+        $status = $booking->status === BookingStatus::CANCELLED ? BookingPaymentStatus::CANCELLED
+            : ($full ? BookingPaymentStatus::FULLY_PAID : ($paid > 0 ? BookingPaymentStatus::DEPOSIT_PAID : BookingPaymentStatus::PENDING));
+        if ($booking->payment_status === BookingPaymentStatus::PAYMENT_SKIPPED) return;
+        $booking->forceFill(['payment_status'=>$status, 'full_payment_received'=>$full])->saveQuietly();
+        if (!$this->invoiceIsCurrent($booking)) regenerateBookingInvoice($booking);
+    }
+
     /** Status, confirmation, invoice — everything a payment change implies for its booking. */
     public function run(Booking $booking): void
     {
@@ -139,8 +151,8 @@ final class BookingPaymentSync
             $booking->payments()
                 ->whereIn('type', self::CUSTOMER_TYPES)
                 ->orderBy('id')
-                ->get(['id', 'status', 'amount'])
-                ->map(fn (Payment $p) => [$p->id, $p->status, (string) $p->amount])
+                ->get(['id', 'status', 'amount', 'processor_adjustment'])
+                ->map(fn (Payment $p) => [$p->id, $p->status, (string) $p->amount, $p->processor_adjustment])
                 ->all()
         ));
     }

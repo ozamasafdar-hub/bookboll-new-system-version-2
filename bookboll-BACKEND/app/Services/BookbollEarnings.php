@@ -51,6 +51,8 @@ class BookbollEarnings
         if ($state === 'Awaiting Wise reconciliation' && $p->wiseDepositShare) {
             $state = 'Reconciled in Wise';
         }
+        $fx = StripeReversalMovements::companyFx($p);
+        if ($earnings !== null) $earnings += $fx;
         // Display the original agreement when available. Payouts use AUD ledger amounts.
         $originalCommission = $p->financial_context['net_fee_minor'] ?? null;
         if ($p->source_type !== 'membership' && isset($originalCommission)) {
@@ -65,7 +67,7 @@ class BookbollEarnings
             'venue_name'=>$p->booking?->venue?->name, 'created_at'=>$p->paid_at ?? $p->created_at,
             'description'=>$p->source_type==='membership' ? ($owned?'Membership income':'Membership commission') : ($owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission')),
             'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
-            'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
+            'fx_adjustment_minor'=>$fx, 'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,
             'provider_share_minor'=>$confirmed && !$owned ? $gross - $commission - (($cost['payer'] ?? '') === 'provider' ? $processing : 0) : 0,
             'original_currency'=>$p->currency, 'original_minor'=>$originalGross,
