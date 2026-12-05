@@ -9,7 +9,7 @@ import { useSeo, productLd } from '../../lib/seo.js'
 import { facilityPath } from '../../lib/cityPages.js'
 import { hostDraft } from '../../customer/hostDraft.js'
 import { loadListing } from '../../customer/data.js'
-import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, extensionMaxSlots, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
+import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
 import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
 import { validatePromo } from '../../lib/promocodes.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
@@ -239,15 +239,12 @@ const dayQuote = computed(() => quoteBooking(l.value, selected.value, [], player
 const slotPriceMap = computed(() => {
   const m = {}
   if (!canExtend.value) return m
-  const maxExt = extensionMaxSlots(l.value)
   for (const b of dayQuote.value.blocks) {
-    // index 0 = base (full); 1..maxExt = discounted; beyond that back to full price.
     b.slots.forEach((s, i) => {
-      const disc = i >= 1 && i <= maxExt
+      const disc = i === 1
       m[s.start_time] = disc ? { price: extensionSlotPrice(l.value, s.price), disc: true } : { price: Number(s.price), disc: false }
     })
-    // The next free slot is only a discounted extension while the run is still under the cap.
-    if (b.slots.length <= maxExt) {
+    if (b.slots.length === 1) {
       const next = slots.value.find(x => x.start_time === b.end && x.available && !selectedSet.value.has(x.start_time))
       if (next) { const ext = extensionSlotPrice(l.value, Number(next.price)); m[next.start_time] = { price: ext, disc: ext < Number(next.price) } }
     }
@@ -279,10 +276,9 @@ function tierClass(s) {
 // One offer per contiguous run on the current day (handles gaps → multiple offers).
 const offers = computed(() => {
   if (!canExtend.value) return []
-  const maxExt = extensionMaxSlots(l.value)
   const out = []
   for (const b of dayQuote.value.blocks) {
-    if (b.slots.length > maxExt) continue   // this run already hit its discount cap
+    if (b.slots.length > 1) continue   // this run already hit its discount cap
     const next = slots.value.find(x => x.start_time === b.end && x.available && !selectedSet.value.has(x.start_time))
     if (next) { const full = Number(next.price), ext = extensionSlotPrice(l.value, full); out.push({ slot: { start_time: next.start_time, end_time: next.end_time, price: next.price }, fullPrice: full, extPrice: ext, savings: Math.max(0, full - ext), savePct: full > 0 ? Math.round((1 - ext / full) * 100) : 0 }) }
   }
@@ -608,8 +604,30 @@ function setDay(day, arr) { selectedByDate.value = { ...selectedByDate.value, [d
 const periodIcon = (t) => (dayPeriod(t) === 'day' ? Sun : Moon)
 
 const selectionPending = ref(false)
+function selectionUsesLastSpace(slot) {
+  if (selectedSet.value.has(slot.start_time)) return false
+  const start = toMinutes(slot.start_time)
+  const end = toMinutes(slot.end_time)
+  const finish = end > start ? end : end + 1440
+  const changes = new Map()
+  for (const pick of selected.value) {
+    const from = toMinutes(pick.start_time)
+    const until = toMinutes(pick.end_time)
+    const enters = Math.max(start, from)
+    const leaves = Math.min(finish, until > from ? until : until + 1440)
+    if (enters >= leaves) continue
+    changes.set(enters, (changes.get(enters) || 0) + 1)
+    changes.set(leaves, (changes.get(leaves) || 0) - 1)
+  }
+  let used = 0
+  for (const [, change] of [...changes].sort(([a], [b]) => a - b)) {
+    used += change
+    if (used >= (slot.spacesLeft ?? 1)) return true
+  }
+  return false
+}
 async function toggleSlot(s, userAction = true) {
-  if (!s.available || selectionPending.value) return
+  if (!s.available || selectionPending.value || selectionUsesLastSpace(s)) return
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
   selectionPending.value = true
   const generation = listingLoad, selectedDay = date.value
@@ -827,7 +845,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             <div class="ld-time-label">
               {{ selectMode ? `Pick the time(s) to book for your ${selectKind}` : 'Tap one or more times' }} <span class="ld-h2-sub">· {{ dateLabel }}</span>
-              <span v-if="canExtend && !selectMode" class="ld-ext-hint"><Sparkles :size="13" /> adjacent times are discounted</span>
+              <span v-if="canExtend && !selectMode" class="ld-ext-hint"><Sparkles :size="13" /> First adjacent slot discounted</span>
             </div>
             <div v-if="selectMode" class="ld-select-hint"><Info :size="13" /> Pick one or more times on this day — your {{ selectKind }}'s length is set by what you book (same day only).</div>
             <div v-if="loadingSlots" class="ld-slots-msg"><Loader :size="16" class="ld-spin" /> Loading times…</div>
@@ -844,11 +862,12 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
             <div v-if="!loadingSlots && !daySched?.closed && visibleSlots.length" class="ld-slots">
               <button v-for="s in visibleSlots" :key="s.start_time" class="ld-slot"
-                :class="[{ on: selectedSet.has(s.start_time), taken: !s.available }, s.available ? tierClass(s) : '']"
-                :disabled="!s.available || selectionPending" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
+                :class="[{ on: selectedSet.has(s.start_time), taken: !s.available || selectionUsesLastSpace(s) }, s.available ? tierClass(s) : '']"
+                :disabled="!s.available || selectionPending || selectionUsesLastSpace(s)" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
                 <span class="ld-slot-heading"><span class="ld-slot-time"><component :is="periodIcon(s.start_time)" :size="14" class="ld-slot-sun" :class="`p-${dayPeriod(s.start_time)}`" />{{ fmtTime(s.start_time) }}</span><span class="ld-slot-choice" aria-hidden="true"><Check v-if="selectedSet.has(s.start_time)" :size="13" /></span></span>
                 <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}</span>
-                <template v-if="s.available">
+                <span v-if="selectionUsesLastSpace(s) && s.available" class="ld-slot-x">Overlaps your selection</span>
+                <template v-else-if="s.available">
                   <span class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="!selectMode && isDisc(s)" class="ld-slot-was">{{ Number(s.price).toLocaleString() }}</s></span>
                   <span class="ld-slot-meta"><span v-if="!selectMode && isDisc(s)" class="ld-slot-discount">↓ Extension</span><span v-if="showSpacesLeft && s.capacity > 1" class="ld-slot-left">{{ s.spacesLeft }} left</span></span>
                 </template>

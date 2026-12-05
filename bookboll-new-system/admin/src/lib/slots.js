@@ -124,12 +124,12 @@ export function generateSlots(listing, openMins = 6 * 60, closeMins = 23 * 60, d
   }
 
   // ── Fixed start times: provider defined an explicit list ──
-  if (listing?.start_time_mode === 'fixed' && Array.isArray(listing?.fixed_start_times) && listing.fixed_start_times.length) {
-    return listing.fixed_start_times
+  if (listing?.start_time_mode === 'flexible' || (listing?.start_time_mode === 'fixed' && listing.fixed_start_times?.length)) {
+    return (listing.fixed_start_times || [])
       .map(t => toMinutes(t))
       .filter(s => s >= openMins && s + duration <= closeMins)
       .sort((a, b) => a - b)
-      .map(s => ({ start_time: toTimeStr(s), end_time: toTimeStr(s + duration) }))
+      .map(s => ({ start_time: toTimeStr(s), end_time: toTimeStr((s + duration) % 1440) }))
   }
 
   // ── Automatic: every bookable slot, stepping by duration + buffer ──

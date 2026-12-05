@@ -28,16 +28,10 @@ class CustomerBookingQuoteService
         return max(0, $fullPrice);
     }
 
-    public function extensionMaxSlots(Listing $listing): int
+    public function isExtensionIndex(Listing $listing, int $index): bool
     {
-        return max(1, (int) floor((float) ($listing->extension_max_slots ?? 1)));
-    }
-
-    public function isExtensionIndex(Listing $listing, int $index, ?int $maxSlots = null): bool
-    {
-        $maxSlots = $maxSlots ?? $this->extensionMaxSlots($listing);
-
-        return $index >= 1 && $index <= $maxSlots;
+        return $index === 1 && in_array($listing->extension_pricing, ['flat', 'percent'], true)
+            && $listing->extension_value > 0;
     }
 
     public function isPerPerson(Listing $listing): bool
@@ -108,7 +102,6 @@ class CustomerBookingQuoteService
             throw new \InvalidArgumentException('Invalid time block: could not resolve slot windows.');
         }
 
-        $maxExt     = $this->extensionMaxSlots($listing);
         $slotsTotal = 0.0;
         $fullTotal  = 0.0;
 
@@ -123,7 +116,7 @@ class CustomerBookingQuoteService
 
             $fullTotal += $fullPrice;
 
-            $slotPrice = $this->isExtensionIndex($listing, $index, $maxExt)
+            $slotPrice = $this->isExtensionIndex($listing, $index)
                 ? $this->extensionSlotPrice($listing, $fullPrice)
                 : $fullPrice;
 
@@ -276,7 +269,6 @@ class CustomerBookingQuoteService
 
         $specialDays  = [];
         $quotedSlots  = [];
-        $maxExt       = $this->extensionMaxSlots($listing);
         $isFirstSlot  = true;
 
         foreach ($byDate as $date => $daySlots) {
@@ -303,7 +295,7 @@ class CustomerBookingQuoteService
                         $specialDays[$date]
                     );
 
-                    $slotPrice = $this->isExtensionIndex($listing, $index, $maxExt)
+                    $slotPrice = $this->isExtensionIndex($listing, $index)
                         ? $this->extensionSlotPrice($listing, $fullPrice)
                         : $fullPrice;
 
@@ -317,7 +309,7 @@ class CustomerBookingQuoteService
                         'end_time'         => $endTime,
                         'quantity'         => $quantity,
                         'extension_index'  => $index,
-                        'is_extension'     => $this->isExtensionIndex($listing, $index, $maxExt),
+                        'is_extension'     => $this->isExtensionIndex($listing, $index),
                         'slots_total'      => $slotsTotal,
                         'full_total'       => $fullTotal,
                         'savings'          => max(0, round($fullTotal - $slotsTotal, 2)),

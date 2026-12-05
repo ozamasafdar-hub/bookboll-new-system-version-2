@@ -108,6 +108,7 @@ class Listing extends Model
 
     // How a listing decides which slots it sells — see startTimeMode().
     public const START_TIME_AUTO   = 'auto';
+    public const START_TIME_FLEXIBLE = 'flexible';
     public const START_TIME_FIXED  = 'fixed';
     public const START_TIME_CUSTOM = 'custom';
 
@@ -270,6 +271,9 @@ class Listing extends Model
     public function startTimeMode(): string
     {
         $mode = strtolower(trim((string) ($this->start_time_mode ?: self::START_TIME_AUTO)));
+        if ($mode === self::START_TIME_FLEXIBLE) {
+            return $mode;
+        }
         if ($mode === self::START_TIME_FIXED) {
             return $this->fixedStartTimes() ? $mode : self::START_TIME_AUTO;
         }

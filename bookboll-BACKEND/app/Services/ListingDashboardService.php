@@ -1143,7 +1143,7 @@ class ListingDashboardService
             'show_slot_capacity'      => $l->show_slot_capacity !== false,
             'extension_pricing'       => $l->extension_pricing ?? 'none',
             'extension_value'         => (float) ($l->extension_value ?? 0),
-            'extension_max_slots'     => (int) ($l->extension_max_slots ?? 1),
+            'extension_max_slots'     => 1,
             'booking_hold_minutes'    => (int) ($l->booking_hold_minutes ?? 0),
             'sort_order'              => (int) ($l->sort_order ?? 0),
             'submitted_at'            => $l->submitted_at?->toIso8601String(),
@@ -1321,7 +1321,7 @@ class ListingDashboardService
             'show_on_customer'      => array_key_exists('show_on_customer', $v) ? (bool) $v['show_on_customer'] : true,
             'extension_pricing'     => $v['extension_pricing'] ?? 'none',
             'extension_value'       => $v['extension_value'] ?? 0,
-            'extension_max_slots'   => $v['extension_max_slots'] ?? 1,
+            'extension_max_slots'   => 1,
             'booking_hold_minutes'  => $v['booking_hold_minutes'] ?? null,
             'submitted_at'          => array_key_exists('submitted_at', $v) ? $v['submitted_at'] : null,
             'submitted_by_name'     => array_key_exists('submitted_by_name', $v) ? $v['submitted_by_name'] : null,
@@ -1438,8 +1438,10 @@ class ListingDashboardService
             'base_price'              => 'nullable|numeric|min:0',
             'slot_duration'           => 'nullable|integer|min:5',
             'buffer_time'             => 'nullable|integer|min:0',
-            'start_time_mode'         => 'nullable|in:auto,fixed,custom',
-            'fixed_start_times'       => 'nullable|array',
+            'start_time_mode'         => 'nullable|in:auto,fixed,custom,flexible',
+            'fixed_start_times'       => $request->input('start_time_mode') === Listing::START_TIME_FLEXIBLE ? 'required|array|min:1|max:96' : 'nullable|array',
+            'fixed_start_times.*'     => $request->input('start_time_mode') === Listing::START_TIME_FLEXIBLE
+                ? ['required', 'string', 'distinct', 'regex:/^(?:[01][0-9]|2[0-3]):(?:00|15|30|45)$/D'] : [],
             'custom_slots'            => 'nullable|array|max:200',
             // Shape only - Listing::normalizeClock does the real parsing, and
             // customSlotsProblem() rejects whatever it cannot read. date_format:H:i

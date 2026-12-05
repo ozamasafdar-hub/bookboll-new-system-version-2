@@ -30,15 +30,9 @@ export function extensionsEnabled(listing) {
   return (listing?.extension_pricing === 'percent' || listing?.extension_pricing === 'flat') && Number(listing?.extension_value) > 0
 }
 
-// How many adjacent slots AFTER the first in a contiguous run may be discounted as
-// extensions (default 1). e.g. 1 → 6pm full, 7pm discounted, 8pm back to full price.
-export function extensionMaxSlots(listing) {
-  return Math.max(1, Math.floor(Number(listing?.extension_max_slots) || 1))
-}
-// Within a contiguous run, is the slot at 0-based index `i` a discounted extension?
-// Index 0 is the base (full price); indices 1..maxSlots are discounted; beyond that full price.
-export function isExtensionIndex(listing, i, maxSlots = extensionMaxSlots(listing)) {
-  return i >= 1 && i <= maxSlots
+// Only the first extension in each contiguous run is discounted.
+export function isExtensionIndex(listing, index) {
+  return index === 1 && extensionsEnabled(listing)
 }
 
 /**
@@ -170,11 +164,10 @@ export function quoteBooking(listing, selectedSlots, addonsSelected = [], player
   const slots = [...(selectedSlots || [])].sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
   const perPerson = isPerPerson(listing)
   const ppl = perPerson ? Math.max(1, players) : 1
-  const maxExt = extensionMaxSlots(listing)
   const blocks = groupBlocks(slots).map(block => {
     let total = 0
     // Index 0 = base (full); 1..maxExt = discounted extensions; beyond that back to full price.
-    block.forEach((s, i) => { total += (isExtensionIndex(listing, i, maxExt) ? extensionSlotPrice(listing, s.price) : (Number(s.price) || 0)) })
+    block.forEach((s, i) => { total += (isExtensionIndex(listing, i) ? extensionSlotPrice(listing, s.price) : (Number(s.price) || 0)) })
     total *= ppl
     return { slots: block, start: block[0].start_time, end: block[block.length - 1].end_time, total }
   })

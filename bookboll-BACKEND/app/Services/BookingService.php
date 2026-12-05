@@ -34,6 +34,7 @@ use BookingStatus;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
+use App\Support\SlotOccupancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -1180,7 +1181,7 @@ class BookingService
         // Inside the hours is not enough for a custom-slot listing: the window
         // must be one of the slots the provider actually sells.
         if ($editingId === null && ! isset($errors['date']) && ! isset($errors['start_time'])
-            && ($slotError = $this->customSlotError($listing, $dayOfWeek, $bookingStart, $bookingEnd))) {
+            && ($slotError = $this->customSlotError($listing, $bookingDate, $dayOfWeek, $bookingStart, $bookingEnd))) {
             $errors['start_time'] = $slotError;
         }
 
@@ -1193,8 +1194,12 @@ class BookingService
      * so 18:00–20:00 is valid when 18:00–19:00 and 19:00–20:00 are both sold.
      * Null for automatic/fixed listings, whose grid is enforced by the hours.
      */
-    private function customSlotError(Listing $listing, string $weekday, string $start, string $end): ?string
+    private function customSlotError(Listing $listing, string $date, string $weekday, string $start, string $end): ?string
     {
+        if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+            return app(ListingService::class)->offersFlexibleWindow($listing, Carbon::parse($date), $start, $end, true)
+                ? null : 'Choose a configured start time within opening hours.';
+        }
         if ($listing->startTimeMode() !== Listing::START_TIME_CUSTOM) {
             return null;
         }
@@ -1339,13 +1344,15 @@ class BookingService
             $errors['resources'] = implode(', ', $resourceConflicts);
         }
 
-        $overlaps = $this->bookingModel::where('listing_id', $data['listing_id'])
+        $bookingQuery = $this->bookingModel::where('listing_id', $data['listing_id'])
             ->where('id', '!=', $editingId)
             ->where('status', '!=', BookingStatus::CANCELLED)
             ->where(function ($q) use ($data) {
                 applyBookingOverlapWhere($q, $data['date'], $data['start_time'], $data['end_time']);
-            })
-            ->count();
+            });
+        $overlaps = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE
+            ? SlotOccupancy::peak($bookingQuery->get(['date', 'start_time', 'end_time']), $data['date'], $data['start_time'], $data['end_time'])
+            : $bookingQuery->count();
 
         $bookingQuantity = $data['quantity'] ?? 1;
         $maxBookings     = $listing->max_bookings_per_slot ?? 1;
@@ -2589,11 +2596,21 @@ class BookingService
             $slot['end_time']
         );
 
-        $heldByAnother = SlotLock::where('listing_id', $listingId)
+        $otherHolds = SlotLock::where('listing_id', $listingId)
             ->where('session_id', '!=', $sessionId)
             ->active()
-            ->where($overlapping)
-            ->exists();
+            ->where($overlapping);
+        $heldByAnother = $otherHolds->exists();
+        if ($heldByAnother) {
+            $listing = Listing::find($listingId);
+            if ($listing?->startTimeMode() === Listing::START_TIME_FLEXIBLE && $listing->max_bookings_per_slot > 1) {
+                $fields = ['date', 'start_time', 'end_time'];
+                $bookings = Booking::where('listing_id', $listingId)->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
+                    ->where($overlapping)->get($fields);
+                $peak = SlotOccupancy::peak($bookings->concat($otherHolds->get($fields)), $slot['date'], $slot['start_time'], $slot['end_time']);
+                $heldByAnother = $peak + ($slot['quantity'] ?? 1) > $listing->max_bookings_per_slot;
+            }
+        }
 
         if ($heldByAnother) {
             return 'Someone else is checking out with this time right now. Please pick another slot.';
@@ -5884,7 +5901,9 @@ class BookingService
         $custom = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
 
         foreach ($dayNames as $dow => $weekday) {
-            if ($custom) {
+            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+                $pairs = array_map(fn ($time) => [$time, Carbon::parse($time)->addMinutes($slotMins)->format('H:i')], $listing->fixedStartTimes());
+            } elseif ($custom) {
                 // The provider's own slots, each priced over its own window.
                 $pairs = array_map(fn ($s) => [$s['start_time'], $s['end_time']], $listing->customSlotsForWeekday($weekday));
             } else {

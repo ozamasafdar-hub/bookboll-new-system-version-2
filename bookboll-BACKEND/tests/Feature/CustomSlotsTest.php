@@ -162,3 +162,52 @@ it('leaves automatic listings to the hours check alone', function () {
     expect(bookingErrors('18:00', '19:00'))->not->toHaveKey('start_time')
         ->and(bookingErrors('18:30', '19:30'))->not->toHaveKey('start_time');
 });
+
+it('offers full-duration quarter-hour starts and protects overlapping capacity', function () {
+    $this->listing->update(['start_time_mode' => 'flexible',
+        'fixed_start_times' => ['17:45', '18:00', '18:15', '18:30', '19:15', '22:15']]);
+    $slots = customSlotsFor();
+    expect(array_keys($slots))->toBe(['18:00', '18:15', '18:30', '19:15'])
+        ->and($slots['18:15']['end_time'])->toBe('19:15')
+        ->and(bookingErrors('18:15', '20:15'))->not->toHaveKey('start_time')
+        ->and(bookingErrors('18:45', '19:45'))->toHaveKey('start_time')
+        ->and(bookingErrors('18:15', '18:45'))->toHaveKey('start_time');
+    $base = ['listing_id' => $this->listing->id, 'date' => $this->date->toDateString()];
+    $this->withHeaders(['User-Agent' => 'quarter-one'])->postJson('/api/lock-slot', $base + ['start_time' => '18:15', 'end_time' => '19:15'])
+        ->assertJsonPath('success', true);
+    $this->postJson('/api/lock-slot', $base + ['start_time' => '18:30', 'end_time' => '19:30'])->assertJsonPath('success', false);
+    $this->postJson('/api/lock-slot', $base + ['start_time' => '18:15', 'end_time' => '19:15'])->assertJsonPath('success', true);
+    foreach ([['18:30','19:30',false], ['19:15','20:15',true], ['18:45','19:45',false], ['22:15','23:15',false]] as [$from,$until,$offered]) {
+        $this->withHeaders(['User-Agent' => 'quarter-two'])->postJson('/api/check-slot-availability', $base + ['start_time' => $from, 'end_time' => $until])
+            ->assertJsonPath('data.available', $offered);
+    }
+    $this->postJson('/api/lock-slot', $base + ['start_time' => '18:45', 'end_time' => '19:45'])->assertJsonPath('success', false);
+});
+
+it('uses a price set outside normal hours when a special day opens them', function () {
+    $this->listing->update(['start_time_mode' => 'flexible', 'fixed_start_times' => ['12:15', '13:15', '14:15'],
+        'extension_pricing' => 'percent', 'extension_value' => 10, 'extension_max_slots' => 3]);
+    App\Models\PricingGroup::create(['listing_id' => $this->listing->id, 'name' => 'Midday',
+        'start_time' => '12:00', 'end_time' => '16:00', 'price_per_hour' => 300, 'days' => ['monday'], 'sort_order' => 0]);
+    expect(customSlotsFor())->toBe([]);
+    $special = App\Models\SpecialDay::create(['venue_id' => $this->venue->id, 'listing_id' => $this->listing->id,
+        'date' => $this->date->toDateString(), 'type' => 'special', 'status' => 'active']);
+    $special->timeBlocks()->create(['start_time' => '12:00', 'end_time' => '16:00']);
+    $slots = customSlotsFor();
+    expect(array_keys($slots))->toBe(['12:15', '13:15', '14:15'])
+        ->and((float) $slots['12:15']['price'])->toBe(300.0);
+    $quote = app(App\Services\CustomerBookingQuoteService::class)->quoteBlock($this->listing->fresh(), $this->date->toDateString(), '12:15', '15:15', 1, $special);
+    expect($quote['full_total'])->toBe(900.0)->and($quote['slots_total'])->toBe(870.0);
+});
+
+it('leaves room when two adjacent holds use one of two spaces', function () {
+    $this->listing->update(['start_time_mode' => 'flexible', 'max_bookings_per_slot' => 2, 'fixed_start_times' => ['18:00','18:30','19:00']]);
+    $base = ['listing_id' => $this->listing->id, 'date' => $this->date->toDateString()];
+    foreach ([['first','18:00','19:00'], ['second','19:00','20:00']] as [$agent,$start,$end]) {
+        $this->withHeaders(['User-Agent' => $agent])->postJson('/api/lock-slot', $base + ['start_time' => $start, 'end_time' => $end])->assertJsonPath('success', true);
+    }
+    $third = $base + ['start_time' => '18:30', 'end_time' => '19:30'];
+    $this->withHeaders(['User-Agent' => 'third'])->postJson('/api/check-slot-availability', $third)->assertJsonPath('data.available_spots', 1);
+    $this->postJson('/api/lock-slot', $third)->assertJsonPath('success', true);
+    $this->withHeaders(['User-Agent' => 'fourth'])->postJson('/api/lock-slot', $third)->assertJsonPath('success', false);
+});

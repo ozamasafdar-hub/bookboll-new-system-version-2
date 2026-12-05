@@ -18,6 +18,7 @@ use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use App\Support\SlotOccupancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -1288,27 +1289,6 @@ class ListingService
         $weekday     = strtolower($date->format('l'));
         $slotMinutes = $listing->slotDurationMinutes();
 
-        $venueSchedules = $listing->venue?->schedules
-            ->where('day', $weekday)
-            ->where('is_open', true)
-            ->whereNotNull('start_time')
-            ->whereNotNull('end_time')
-            ->sortBy('start_time')
-            ->values();
-
-        $listingSchedules = $listing->schedules
-            ->where('day', $weekday)
-            ->where('is_open', true)
-            ->whereNotNull('start_time')
-            ->whereNotNull('end_time')
-            ->sortBy('start_time')
-            ->values();
-
-        // A custom-slot listing is open exactly when its slots are: its weekly
-        // rows no longer gate anything. The venue's hours still do — a court
-        // cannot sell while the venue itself is shut.
-        $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
-
         $specialDay = SpecialDay::forBookingDate($listing, $date);
 
         $isHoliday = $specialDay?->type === 'holiday';
@@ -1317,22 +1297,7 @@ class ListingService
             return sendSuccess('No available schedule for this day (Holiday)', ['timeSlots' => [], 'currency' => $currency]);
         }
 
-        if ($specialDay && $specialDay->timeBlocks->isNotEmpty()) {
-            $availableBlocks = $specialDay->timeBlocks
-                ->sortBy('start_time')
-                ->map(function ($block) {
-                    return [
-                        'start_time' => $block->start_time,
-                        'end_time'   => $block->end_time,
-                    ];
-                })
-                ->values();
-        } else {
-            $availableBlocks = $this->findOverlappingScheduleBlocks(
-                $customSlots ? $venueSchedules : $listingSchedules,
-                $venueSchedules
-            );
-        }
+        $availableBlocks = $this->effectiveScheduleBlocks($listing, $weekday, $specialDay);
 
         if ($availableBlocks->isEmpty()) {
             return sendSuccess('No available schedule for this day', ['timeSlots' => [], 'currency' => $currency]);
@@ -1342,7 +1307,8 @@ class ListingService
         // midnight into today (e.g. yesterday's 23:00 -> 01:00 slot spilling
         // into today 00:00-01:00), advance today's first block past that
         // spillover so today's slots never physically overlap yesterday's tail.
-        $prevSpilloverMinutes = $this->computePrevDaySpilloverMinutes($listing, $date, $slotMinutes);
+        $prevSpilloverMinutes = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE
+            ? 0 : $this->computePrevDaySpilloverMinutes($listing, $date, $slotMinutes);
         if ($prevSpilloverMinutes > 0) {
             $availableBlocks = $this->trimBlocksByLeadingMinutes($availableBlocks, $prevSpilloverMinutes);
             if ($availableBlocks->isEmpty()) {
@@ -1403,6 +1369,7 @@ class ListingService
 
         $prevDayCrossMidnightLocks->each(function ($lock) {
             $lock->start_time = '00:00';
+            $lock->date = null;
         });
 
         $venueLocks = $venueLocks->concat($prevDayCrossMidnightLocks);
@@ -1639,6 +1606,79 @@ class ListingService
         })->filter()->values();
     }
 
+    private function effectiveScheduleBlocks(Listing $listing, string $weekday, ?SpecialDay $specialDay)
+    {
+        if ($specialDay?->type === 'holiday') {
+            return collect();
+        }
+        $venueSchedules = $listing->venue?->schedules
+            ->where('day', $weekday)
+            ->where('is_open', true)
+            ->whereNotNull('start_time')
+            ->whereNotNull('end_time')
+            ->sortBy('start_time')
+            ->values();
+
+        $listingSchedules = $listing->schedules
+            ->where('day', $weekday)
+            ->where('is_open', true)
+            ->whereNotNull('start_time')
+            ->whereNotNull('end_time')
+            ->sortBy('start_time')
+            ->values();
+
+        // A custom-slot listing is open exactly when its slots are: its weekly
+        // rows no longer gate anything. The venue's hours still do — a court
+        // cannot sell while the venue itself is shut.
+        $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
+
+        if ($specialDay && $specialDay->timeBlocks->isNotEmpty()) {
+            return $specialDay->timeBlocks
+                ->sortBy('start_time')
+                ->map(function ($block) {
+                    return [
+                        'start_time' => $block->start_time,
+                        'end_time'   => $block->end_time,
+                    ];
+                })
+                ->values();
+        }
+        return $this->findOverlappingScheduleBlocks($customSlots ? $venueSchedules : $listingSchedules, $venueSchedules);
+    }
+
+    public function offersFlexibleWindow(Listing $listing, Carbon $date, string $start, string $end, bool $allowAdjacent = false): bool
+    {
+        $startMinute = $this->timeToMinutes($start);
+        $endMinute = $this->timeToMinutes($end);
+        if ($endMinute <= $startMinute) {
+            $endMinute += 1440;
+        }
+        $duration = $listing->slotDurationMinutes();
+        $length = $endMinute - $startMinute;
+        if ($length % $duration !== 0 || (! $allowAdjacent && $length !== $duration)) {
+            return false;
+        }
+
+        $allowed = array_flip($listing->fixedStartTimes());
+        for ($minute = $startMinute; $minute < $endMinute; $minute += $duration) {
+            $clock = sprintf('%02d:%02d', intdiv($minute, 60) % 24, $minute % 60);
+            if (! isset($allowed[$clock])) {
+                return false;
+            }
+        }
+
+        $weekday = strtolower($date->format('l'));
+        $blocks = $this->effectiveScheduleBlocks($listing, $weekday, SpecialDay::forBookingDate($listing, $date));
+        return $blocks->contains(function ($block) use ($startMinute, $endMinute) {
+            $opens = $this->timeToMinutes($block['start_time']);
+            $closes = $this->timeToMinutes($block['end_time']);
+            if ($closes <= $opens) {
+                $closes += 1440;
+            }
+            return $startMinute >= $opens && $endMinute <= $closes;
+        });
+    }
+
     protected function findOverlappingScheduleBlocks($listingSchedules, $venueSchedules)
     {
         $overlappingBlocks = collect();
@@ -1798,6 +1838,10 @@ class ListingService
             }
 
             $occupiedSpots = $bookedCount + $lockedCount;
+            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE && $occupiedSpots > 1) {
+                $uses = $slotBookings->concat($slotLocks)->where('listing_id', $listing->id);
+                $occupiedSpots = SlotOccupancy::peak($uses, Carbon::parse($date)->toDateString(), $slotStart, $slotEnd);
+            }
 
             // What the shared pool still has left after every listing that draws on it.
             $resourceAvailability = $this->calculateResourceAvailability($listingResources, $slotBookings, $slotLocks);
@@ -1918,6 +1962,17 @@ class ListingService
                 $out[] = [$s, $e, (int) $s->diffInMinutes($e)];
             }
 
+            return $out;
+        }
+
+        if ($mode === Listing::START_TIME_FLEXIBLE) {
+            foreach ($listing->fixedStartTimes() as $clock) {
+                $candidate = $start->copy()->setTimeFromTimeString($clock);
+                $finish = $candidate->copy()->addMinutes($slotMinutes);
+                if ($candidate->gte($start) && $finish->lte($end)) {
+                    $out[] = [$candidate, $finish, $slotMinutes];
+                }
+            }
             return $out;
         }
 
@@ -2060,6 +2115,10 @@ class ListingService
                 $bookedCount   = $countOverlaps($bookingIntervals, $windowStart, $windowEnd);
                 $lockedCount   = $countOverlaps($lockIntervals, $windowStart, $windowEnd);
                 $occupiedSpots = $bookedCount + $lockedCount;
+            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE && $occupiedSpots > 1) {
+                $uses = $slotBookings->concat($slotLocks)->where('listing_id', $listing->id);
+                $occupiedSpots = SlotOccupancy::peak($uses, Carbon::parse($date)->toDateString(), $slotStart, $slotEnd);
+            }
                 $weekday       = strtolower($currentDate->format('l'));
 
                 $venueSchedules = $listing->venue?->schedules
@@ -2082,7 +2141,9 @@ class ListingService
                     || ($venueSchedules->isNotEmpty() && $listingSchedules->isNotEmpty());
 
                 $isTimeSlotAvailable = false;
-                if ($isOpenOnDay && ! $isHoliday) {
+                if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+                    $isTimeSlotAvailable = $this->offersFlexibleWindow($listing, Carbon::parse($dateStr), $startTime, $endTime);
+                } elseif ($isOpenOnDay && ! $isHoliday) {
                     if ($specialDay && $specialDay->timeBlocks->isNotEmpty()) {
                         $isTimeSlotAvailable = $specialDay->timeBlocks->contains(function ($block) use ($startTime, $endTime) {
                             $blockStart = $block->start_time;
@@ -2239,110 +2300,133 @@ class ListingService
         ]);
 
         try {
-
-            $user      = auth()->user();
-            $ipAddress = $request->ip();
-            $sessionId = getSessionId();
-            $listingId = $request->listing_id;
-            $startTime = $request->start_time;
-            $endTime   = $request->end_time;
-            $date      = Carbon::parse($request->date);
-
-            $requestFrom = $request->header('from');
-            if ($requestFrom === 'frontend-web' && ! isDateAvailableForBooking($date)) {
-                return sendError(slotsNotOpenYetMessage($date), [
-                    'reason'   => 'not_open_yet',
-                    'opens_on' => nextMonthBookingsOpenOn()->toDateString(),
-                ]);
-            }
-
-            $listing = $this->listingModel->with('venue')->findOrFail($listingId);
-
-            if (! $listing->isVisibleToRequestSurface() || ! $listing->venue || $listing->venue->status !== 'active') {
-                return sendError('Listing is not available for booking');
-            }
-
-            if ($minAdvanceError = minAdvanceBookingError($listing, $date, $startTime)) {
-                return sendError($minAdvanceError);
-            }
-
-            $maxBookingsPerSlot = (int) $listing->max_bookings_per_slot;
-
-            $existingBookingCount = Booking::where('listing_id', $listingId)
-                ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-                ->where(function ($q) use ($date, $startTime, $endTime) {
-                    applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                })
-                ->count();
-
-            $existingLockCount = SlotLock::where('listing_id', $listingId)
-                ->where('session_id', '!=', $sessionId)
-                ->active()
-                ->where(function ($q) use ($date, $startTime, $endTime) {
-                    applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                })
-                ->count();
-
-            $occupiedSpots = $existingBookingCount + $existingLockCount;
-
-            if ($maxBookingsPerSlot === 1) {
-                if ($existingLockCount > 0) {
-                    return sendError('This slot is currently locked by another user. Please try again in a moment.');
-                }
-                if ($existingBookingCount >= $maxBookingsPerSlot) {
-                    return sendError('This slot is already fully booked.');
-                }
-            } else {
-                if ($occupiedSpots >= $maxBookingsPerSlot) {
-                    return sendError('This slot is already fully booked. All spots are taken.');
-                }
-            }
-
-            // The listing has room, but the pool it shares with other listings may not.
-            $resourceCapacity = $this->remainingResourceCapacityForSlot(
-                $listing,
-                $date->toDateString(),
-                $startTime,
-                $endTime,
-                $sessionId
-            );
-
-            if ($resourceCapacity !== null && $resourceCapacity < 1) {
-                return sendError('This slot is no longer available. All courts are taken for this time.');
-            }
-
-            $lockDuration = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
-
-            $lock = SlotLock::updateOrCreate(
-                [
-                    'start_time' => $startTime,
-                    'end_time'   => $endTime,
-                    'session_id' => $sessionId,
-                    'listing_id' => $listingId,
-                    'date'       => $date->toDateString(),
-                ],
-                [
-                    'user_id'      => $user?->id,
-                    'ip_address'   => $ipAddress,
-                    'locked_until' => now()->addMinutes($lockDuration),
-                ]
-            );
-
-            return sendSuccess('Slot locked successfully', [
-                'lock_id'      => $lock->id,
-                'listing_id'   => $listingId,
-                'start_time'   => $startTime,
-                'end_time'     => $endTime,
-                'date'         => $date->toDateString(),
-                'locked_until' => $lock->locked_until->toIso8601String(),
-            ]);
-
+            return DB::transaction(fn () => $this->reserveSlot($request), 3);
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             return sendError('Listing not found', [], 404);
         } catch (Exception $e) {
             Log::error('Failed to lock slot: ' . $e->getMessage(), ['exception' => $e]);
             return sendError('Failed to lock slot: ' . $e->getMessage());
         }
+    }
+
+    private function reserveSlot($request)
+    {
+        $user      = auth()->user();
+        $ipAddress = $request->ip();
+        $sessionId = getSessionId();
+        $listingId = $request->listing_id;
+        $startTime = $request->start_time;
+        $endTime   = $request->end_time;
+        $date      = Carbon::parse($request->date);
+
+        $requestFrom = $request->header('from');
+        if ($requestFrom === 'frontend-web' && ! isDateAvailableForBooking($date)) {
+            return sendError(slotsNotOpenYetMessage($date), [
+                'reason'   => 'not_open_yet',
+                'opens_on' => nextMonthBookingsOpenOn()->toDateString(),
+            ]);
+        }
+
+        $listing = $this->listingModel->with('venue')->lockForUpdate()->findOrFail($listingId);
+
+        if (! $listing->isVisibleToRequestSurface() || ! $listing->venue || $listing->venue->status !== 'active') {
+            return sendError('Listing is not available for booking');
+        }
+
+        if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE && ! $this->offersFlexibleWindow($listing, $date, $startTime, $endTime)) {
+            return sendError('This start time is not offered for that date.');
+        }
+
+        if ($minAdvanceError = minAdvanceBookingError($listing, $date, $startTime)) {
+            return sendError($minAdvanceError);
+        }
+
+        $maxBookingsPerSlot = (int) $listing->max_bookings_per_slot;
+
+        $bookingQuery = Booking::where('listing_id', $listingId)
+            ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
+            ->where(function ($q) use ($date, $startTime, $endTime) {
+                applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
+            });
+
+        $lockQuery = SlotLock::where('listing_id', $listingId)
+            ->where(function ($q) use ($listing, $sessionId, $startTime, $endTime, $date) {
+                $q->where('session_id', '!=', $sessionId);
+                if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+                    // Refreshing this exact hold is idempotent. Other holds in this cart consume capacity.
+                    $q->orWhere('start_time', '!=', $startTime)->orWhere('end_time', '!=', $endTime)
+                        ->orWhere('date', '!=', $date->toDateString());
+                }
+            })
+            ->active()
+            ->where(function ($q) use ($date, $startTime, $endTime) {
+                applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
+            });
+
+        if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+            $fields = ['date', 'start_time', 'end_time'];
+            $bookings = $bookingQuery->get($fields);
+            $locks = $lockQuery->get($fields);
+            $existingBookingCount = $bookings->count();
+            $existingLockCount = $locks->count();
+            $occupiedSpots = SlotOccupancy::peak($bookings->concat($locks), $date->toDateString(), $startTime, $endTime);
+        } else {
+            $existingBookingCount = $bookingQuery->count();
+            $existingLockCount = $lockQuery->count();
+            $occupiedSpots = $existingBookingCount + $existingLockCount;
+        }
+
+        if ($maxBookingsPerSlot === 1) {
+            if ($existingLockCount > 0) {
+                return sendError('This slot is currently locked by another user. Please try again in a moment.');
+            }
+            if ($existingBookingCount >= $maxBookingsPerSlot) {
+                return sendError('This slot is already fully booked.');
+            }
+        } else {
+            if ($occupiedSpots >= $maxBookingsPerSlot) {
+                return sendError('This slot is already fully booked. All spots are taken.');
+            }
+        }
+
+        // The listing has room, but the pool it shares with other listings may not.
+        $resourceCapacity = $this->remainingResourceCapacityForSlot(
+            $listing,
+            $date->toDateString(),
+            $startTime,
+            $endTime,
+            $sessionId
+        );
+
+        if ($resourceCapacity !== null && $resourceCapacity < 1) {
+            return sendError('This slot is no longer available. All courts are taken for this time.');
+        }
+
+        $lockDuration = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
+
+        $lock = SlotLock::updateOrCreate(
+            [
+                'start_time' => $startTime,
+                'end_time'   => $endTime,
+                'session_id' => $sessionId,
+                'listing_id' => $listingId,
+                'date'       => $date->toDateString(),
+            ],
+            [
+                'user_id'      => $user?->id,
+                'ip_address'   => $ipAddress,
+                'locked_until' => now()->addMinutes($lockDuration),
+            ]
+        );
+
+        return sendSuccess('Slot locked successfully', [
+            'lock_id'      => $lock->id,
+            'listing_id'   => $listingId,
+            'start_time'   => $startTime,
+            'end_time'     => $endTime,
+            'date'         => $date->toDateString(),
+            'locked_until' => $lock->locked_until->toIso8601String(),
+        ]);
     }
 
     public function lockSlots($request)
@@ -2583,6 +2667,10 @@ class ListingService
                 ]);
             }
 
+            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE && ! $this->offersFlexibleWindow($listing, $date, $startTime, $endTime)) {
+                return sendSuccess('Slot availability checked', ['available' => false, 'reason' => 'This start time is not offered for that date.']);
+            }
+
             if ($minAdvanceError = minAdvanceBookingError($listing, $date, $startTime)) {
                 return sendSuccess('Slot availability checked', [
                     'available' => false,
@@ -2592,22 +2680,31 @@ class ListingService
 
             $maxBookingsPerSlot = (int) $listing->max_bookings_per_slot;
 
-            $existingBookingCount = Booking::where('listing_id', $listingId)
+            $bookingQuery = Booking::where('listing_id', $listingId)
                 ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
                 ->where(function ($q) use ($date, $startTime, $endTime) {
                     applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                })
-                ->count();
+                });
 
-            $existingLockCount = SlotLock::where('listing_id', $listingId)
+            $lockQuery = SlotLock::where('listing_id', $listingId)
                 ->where('session_id', '!=', $sessionId)
                 ->active()
                 ->where(function ($q) use ($date, $startTime, $endTime) {
                     applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                })
-                ->count();
+                });
 
-            $occupiedSpots  = $existingBookingCount + $existingLockCount;
+            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
+                $fields = ['date', 'start_time', 'end_time'];
+                $bookings = $bookingQuery->get($fields);
+                $locks = $lockQuery->get($fields);
+                $existingBookingCount = $bookings->count();
+                $existingLockCount = $locks->count();
+                $occupiedSpots = SlotOccupancy::peak($bookings->concat($locks), $date->toDateString(), $startTime, $endTime);
+            } else {
+                $existingBookingCount = $bookingQuery->count();
+                $existingLockCount = $lockQuery->count();
+                $occupiedSpots = $existingBookingCount + $existingLockCount;
+            }
             $availableSpots = max(0, $maxBookingsPerSlot - $occupiedSpots);
 
             // Keep this in step with fetch-time-slots: the shared pool can be the tighter limit.

@@ -33,6 +33,7 @@ import { missingPricingSetup, pricingSetupGate } from '../lib/pricingSetup.js'
 import StorefrontOrderSettings from '../components/StorefrontOrderSettings.vue'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
+import ListingStartTimes from '../components/ListingStartTimes.vue'
 import ListingPayments from '../components/ListingPayments.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
@@ -199,30 +200,22 @@ function toggleExtension(on) {
   else { form.value.extension_pricing = 'none' }
 }
 
-// Worked example for the extension discount. A cap is hard to picture from a
-// number alone, so the preview runs one slot past it — the first full-price
-// slot is what the setting actually decides.
 const extensionPreview = computed(() => {
   const base = Math.max(0, Number(form.value.base_price) || 100)
   const dur = Number(form.value.slot_duration) || 60
-  const max = Math.min(12, Math.max(1, Number(form.value.extension_max_slots) || 1))
   const val = Math.max(0, Number(form.value.extension_value) || 0)
   const extra = form.value.extension_pricing === 'flat'
-    ? Math.max(0, base - val)
+    ? (val > 0 ? val : base)
     : Math.max(0, base * (1 - Math.min(100, val) / 100))
   const round = n => Math.round(n * 100) / 100
   const at = i => fmt12((18 * 60 + i * dur) % 1440)
-  const shown = Math.min(max, 3)
-  const rows = [{ time: at(0), price: round(base), tag: 'Slot they booked', kind: 'first' }]
-  for (let i = 1; i <= shown; i++) rows.push({ time: at(i), price: round(extra), tag: 'Extension — discounted', kind: 'disc' })
-  if (max > shown) rows.push({ time: '…', price: null, tag: `+${max - shown} more discounted`, kind: 'more' })
-  rows.push({ time: at(max + 1), price: round(base), tag: 'Beyond the cap — full price', kind: 'full' })
   return {
-    rows, max,
+    rows: [
+      { time: at(0), price: round(base), tag: 'First slot', kind: 'first' },
+      { time: at(1), price: round(extra), tag: 'Adjacent slot', kind: 'disc' },
+      { time: at(2), price: round(base), tag: 'Full price', kind: 'full' },
+    ],
     currency: currencyForLocation(form.value.location_id) || '',
-    chainTotal: round(base + max * extra),
-    fullTotal: round(base * (max + 1)),
-    saving: round(max * (base - extra)),
   }
 })
 
@@ -887,9 +880,9 @@ function toggleStartTime(t) {
   set.sort()
   // Collapse back to "offer all" when every slot is selected (keeps data clean).
   customStartTimes.value = set.length === autoStartTimes.value.length ? [] : set
+  form.value.fixed_start_times = customStartTimes.value
+  if (!customStartTimes.value.length) form.value.start_time_mode = 'auto'
 }
-// Persisted list: the chosen subset, or [] (= automatic) when nothing is customised.
-const fixedStartTimes = computed(() => customStartTimes.value.length ? autoStartTimes.value.filter(isStartOffered) : [])
 // Load a saved list into the selection (on edit).
 function syncFixedFromTimes(times) {
   customStartTimes.value = Array.isArray(times) ? [...times] : []
@@ -900,7 +893,7 @@ function syncFixedFromTimes(times) {
 // (the Slot Duration field), so changing the duration reshapes them all. Kept
 // on the form (drafts carry it) and normalised on the way in. ──
 const SLOT_TIME_OPTIONS = Array.from({ length: 96 }, (_, i) => toTimeStr(i * 15))
-const slotMode = computed(() => form.value.start_time_mode === 'custom' ? 'custom' : 'auto')
+const slotMode = computed(() => form.value.start_time_mode || 'auto')
 const slotStep = computed(() => (Number(form.value.slot_duration) > 0 ? Number(form.value.slot_duration) : 60))
 const customSlotRows = computed(() => Array.isArray(form.value.custom_slots) ? form.value.custom_slots : [])
 /** What is actually sold: each start with its end derived from the current duration, start-sorted. */
@@ -910,12 +903,12 @@ const customSlotList = computed(() => normalizeCustomSlots(customSlotRows.value.
 function syncSlotModeFromForm() {
   syncFixedFromTimes(form.value.fixed_start_times)
   form.value.custom_slots = normalizeCustomSlots(form.value.custom_slots)
-  if (form.value.start_time_mode !== 'custom') form.value.start_time_mode = customStartTimes.value.length ? 'fixed' : 'auto'
+  if (!['custom', 'flexible'].includes(slotMode.value)) form.value.start_time_mode = customStartTimes.value.length ? 'fixed' : 'auto'
 }
-function setSlotMode(mode) {
-  if (slotMode.value === mode) return
-  form.value.start_time_mode = mode === 'custom' ? 'custom' : (customStartTimes.value.length ? 'fixed' : 'auto')
-  if (mode === 'custom' && !Array.isArray(form.value.custom_slots)) form.value.custom_slots = []
+function toggleCustomStarts(enabled) {
+  form.value.start_time_mode = enabled ? 'flexible' : 'auto'
+  form.value.fixed_start_times = enabled ? [...SLOT_TIME_OPTIONS] : []
+  customStartTimes.value = []
   markDirty()
 }
 // Custom slots do not follow this listing's weekly schedule — only the venue's
@@ -1117,7 +1110,7 @@ async function openEditListingForm(l) {
     listing_type: l.listing_type || 'per_space',
     max_bookings_per_slot: l.max_bookings_per_slot ?? 1,
     show_slot_capacity: l.show_slot_capacity !== false,
-    extension_max_slots: Math.max(1, Number(l.extension_max_slots) || 1),
+    extension_max_slots: 1,
     show_on_marketplace: l.show_on_marketplace !== false,
     show_on_provider_site: l.show_on_provider_site !== false,
     show_on_admin: l.show_on_admin !== false,
@@ -1153,7 +1146,7 @@ async function openEditListingForm(l) {
         listing_type: det.listing_type || form.value.listing_type || 'per_space',
         max_bookings_per_slot: det.max_bookings_per_slot ?? form.value.max_bookings_per_slot ?? 1,
         show_slot_capacity: det.show_slot_capacity !== false,
-        extension_max_slots: Math.max(1, Number(det.extension_max_slots ?? form.value.extension_max_slots) || 1),
+        extension_max_slots: 1,
         show_on_marketplace: det.show_on_marketplace !== false,
         show_on_provider_site: det.show_on_provider_site !== false,
         show_on_admin: det.show_on_admin !== false,
@@ -1337,7 +1330,6 @@ const locationHoursGrouped = computed(() => {
 watch([slotMode, openDayList], () => { if (slotMode.value === 'custom' && !newSlot.value.start_time) resetNewSlot() }, { immediate: true })
 
 // Listings keep their own concrete hours, so the "merged" list is just the hours.
-const mergedHoursList = computed(() => hours.value)
 
 // Automatic start times: the SINGLE bookable grid customers actually get — generateSlots
 // (slot length + buffer, one consistent daily window). Drives the always-on "Offered to
@@ -1396,6 +1388,7 @@ const basicComplete = computed(() => !!form.value.name && !!form.value.location_
 const scheduleComplete = computed(() => hours.value.some(h => h.is_open))
 const pricingComplete = computed(() => Number(form.value.base_price) > 0)
 const timeslotComplete = computed(() => Number(form.value.slot_duration) > 0
+  && (slotMode.value !== 'flexible' || form.value.fixed_start_times?.length > 0)
   && (slotMode.value !== 'custom' || (customSlotList.value.length > 0 && !customSlotErrors.value.length)))
 // True while the pricing grid is rejecting a price for being below the base price —
 // we flag the base-price field so the user knows that's what to change.
@@ -1744,8 +1737,8 @@ async function save() {
     buffer_time: Number(form.value.buffer_time) || 0,
     // 'custom' when the provider wrote their own slots; else 'fixed' only when
     // some automatic slots were deselected; otherwise 'auto'.
-    start_time_mode: slotMode.value === 'custom' ? 'custom' : (customStartTimes.value.length ? 'fixed' : 'auto'),
-    fixed_start_times: slotMode.value === 'custom' ? [] : fixedStartTimes.value,
+    start_time_mode: slotMode.value,
+    fixed_start_times: slotMode.value === 'flexible' ? form.value.fixed_start_times : slotMode.value === 'fixed' ? customStartTimes.value : [],
     custom_slots: slotMode.value === 'custom' ? customSlotList.value : [],
     capacity: Number(form.value.capacity),
     // `status` is derived server-side from the two flags below; it is still sent
@@ -1824,7 +1817,7 @@ async function save() {
     show_on_provider_site: form.value.show_on_provider_site !== false,
     extension_pricing: form.value.extension_pricing || 'none',
     extension_value: Number(form.value.extension_value) || 0,
-    extension_max_slots: Math.max(1, Number(form.value.extension_max_slots) || 1),
+    extension_max_slots: 1,
     hours: hours.value,
     pricing_groups: groups.value,
     payment: listingPaymentPayload(pay.value, isSuperAdmin.value),
@@ -2628,7 +2621,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       <PricingSetupReminder :features="pricingReminder?.features || []" :base-price="Number(form.base_price)" :currency="currencyForLocation(form.location_id)" @close="closePricingReminder" @skip="skipPricingSetup" @setup="setupSuggestedPricing" />
       <CreationSteps :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
       <div ref="listingBodyEl" class="bb-drawer-body">
-      <div class="cf-context"><h2>{{ currentListingStep.label }}</h2><p>{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
+      <div class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
       <!-- editor state notice -->
       <template v-if="editing && rowState(form) !== 'active'">
         <div v-if="rowState(form) === 'resubmitted'" class="eligibility-notice notice-review" style="margin-bottom:16px;">
@@ -2823,7 +2816,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           </div>
           <div class="section-body">
             <div class="grid grid-2">
-              <div class="form-group"><label class="form-label">Max Bookings per Time Slot <span class="req">*</span><InfoTip text="How many separate bookings can share the same start time — e.g. set to 3 if you have 3 identical courts." /></label>
+              <div class="form-group"><label class="form-label">Max Bookings per Time Slot <span class="req">*</span><InfoTip text="How many separate bookings can overlap — e.g. set to 3 if you have 3 identical courts." /></label>
                 <input aria-label="Maximum bookings at the same time" type="number" min="1" v-model="form.max_bookings_per_slot" />
               </div>
               <div class="form-group"><label class="form-label">Slot Duration <span class="req">*</span><InfoTip text="How long one bookable slot lasts. Customers book in blocks of this length (e.g. 1 hour). Options go in 15-minute steps." /></label>
@@ -2884,15 +2877,14 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               </div>
             </div>
 
-            <!-- Bookable start times — automatic (cut from the schedule; tap to exclude)
-                 or custom (the provider's own list of start / end / days). -->
-            <div class="form-group" style="margin-top:4px">
-              <label class="form-label">Bookable start times<InfoTip text="Automatic: every slot your weekly schedule produces, each one booking long — tap one to stop offering it. Custom: write your own slots, each with its own start, end and days; only those are offered." /></label>
-              <div class="slot-mode" role="group" aria-label="How time slots are created">
-                <button type="button" :class="{ on: slotMode === 'auto' }" :aria-pressed="slotMode === 'auto'" @click="setSlotMode('auto')"><strong>Automatic</strong><small>Cut from your opening hours, {{ durationLabel(form.slot_duration) }} each</small></button>
-                <button type="button" :class="{ on: slotMode === 'custom' }" :aria-pressed="slotMode === 'custom'" @click="setSlotMode('custom')"><strong>Custom slots</strong><small>You set each slot's start, end and days</small></button>
+            <div class="form-group start-control">
+              <div class="ext-block-row">
+                <div><strong id="custom-start-label">Custom start times</strong>
+                  <p class="section-sub">{{ slotMode === 'auto' ? 'Start times follow the booking duration.' : slotMode === 'flexible' ? 'Choose which quarter-hour starts to offer.' : 'Using the start times saved for this listing.' }}</p></div>
+                <label class="dp-switch"><input type="checkbox" role="switch" aria-labelledby="custom-start-label" :checked="slotMode !== 'auto'" @change="toggleCustomStarts($event.target.checked)" /><span class="dp-slider"></span></label>
               </div>
-
+              <ListingStartTimes v-if="slotMode === 'flexible'" v-model="form.fixed_start_times" @update:model-value="markDirty"/>
+              <button v-if="['fixed','custom'].includes(slotMode)" type="button" class="link-btn" @click="toggleCustomStarts(true)">Use quarter-hour start times</button>
               <div v-if="slotMode === 'custom'" class="ft-preview">
                 <div class="csl-note">
                   <Info :size="14" />
@@ -2933,7 +2925,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 </template>
               </div>
 
-              <div v-else class="ft-preview">
+              <div v-if="slotMode === 'fixed'" class="ft-preview">
                 <div class="ft-preview-head"><Clock :size="13" /> Offered to customers<span class="ft-preview-count">{{ displayedStartTimes.length }}</span></div>
                 <div v-if="!autoStartTimes.length" class="fixed-times-empty">No bookable times yet — set open hours in the <button type="button" class="link-btn" @click.stop="goToSchedule">Weekly schedule</button> above.</div>
                 <template v-else>
@@ -2964,25 +2956,18 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <div v-if="extensionEnabled" class="ext-block-body">
                 <div class="ext-type-toggle">
                   <button type="button" :class="{ on: form.extension_pricing === 'percent' }" @click="form.extension_pricing = 'percent'">% discount</button>
-                  <button type="button" :class="{ on: form.extension_pricing === 'flat' }" @click="form.extension_pricing = 'flat'">Flat discount</button>
+                  <button type="button" :class="{ on: form.extension_pricing === 'flat' }" @click="form.extension_pricing = 'flat'">Fixed price</button>
                 </div>
                 <!-- Label first, field second, one row each — the setting reads as a sentence. -->
                 <label class="ext-field">
-                  <span class="ext-field-label">Discount on each extra slot</span>
+                  <span class="ext-field-label">{{ form.extension_pricing === 'flat' ? 'Price for the first adjacent slot' : 'Discount on the first adjacent slot' }}</span>
                   <span class="ext-field-control">
                     <input type="number" min="0" v-model="form.extension_value" class="ext-value-input" />
-                    <span class="ext-field-unit">{{ form.extension_pricing === 'flat' ? currencyForLocation(form.location_id) + ' off' : '% off' }}</span>
-                  </span>
-                </label>
-                <label class="ext-field">
-                  <span class="ext-field-label">How many adjacent slots get the discount</span>
-                  <span class="ext-field-control">
-                    <input type="number" min="1" max="12" v-model.number="form.extension_max_slots" class="ext-value-input" />
-                    <span class="ext-field-unit">slot{{ Number(form.extension_max_slots) === 1 ? '' : 's' }} after the first</span>
+                    <span class="ext-field-unit">{{ form.extension_pricing === 'flat' ? currencyForLocation(form.location_id) : '% off' }}</span>
                   </span>
                 </label>
                 <div class="ext-preview">
-                  <div class="ext-preview-head">Example — a customer books {{ extensionPreview.rows[0].time }} and keeps extending</div>
+                  <div class="ext-preview-head">Example — a customer books {{ extensionPreview.rows[0].time }} and adds two slots</div>
                   <ul class="ext-pv-rows">
                     <li v-for="(r, i) in extensionPreview.rows" :key="i" class="ext-pv-row" :class="r.kind">
                       <span class="ext-pv-time">{{ r.time }}</span>
@@ -2990,10 +2975,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                       <span class="ext-pv-tag">{{ r.tag }}</span>
                     </li>
                   </ul>
-                  <p class="ext-preview-note">
-                    The next {{ extensionPreview.max }} slot{{ extensionPreview.max === 1 ? '' : 's' }} after the booked one {{ extensionPreview.max === 1 ? 'is' : 'are' }} discounted; anything beyond that is full price.
-                    A full chain costs {{ extensionPreview.currency }} {{ extensionPreview.chainTotal }} instead of {{ extensionPreview.currency }} {{ extensionPreview.fullTotal }} — the customer saves {{ extensionPreview.currency }} {{ extensionPreview.saving }}.
-                  </p>
                 </div>
               </div>
             </div>
@@ -3033,9 +3014,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
             <PricingGrid v-if="dynamicPricing"
               :groups="groups" :base-price="Number(form.base_price)"
-              :slot-duration="Number(form.slot_duration)" :pattern="pattern" :hours="mergedHoursList"
-              :start-time-mode="slotMode" :custom-slots="customSlotList"
-              :venue-hours="locationHoursGrouped"
+              :pattern="pattern"
               :currency="currencyForLocation(form.location_id)"
               @update:groups="groups = $event" @update:pattern="pattern = $event"
               @below-base="pricingBelowBase = $event"
@@ -3105,25 +3084,18 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 <div v-if="extensionEnabled" class="ext-block-body">
                   <div class="ext-type-toggle">
                     <button type="button" :class="{ on: form.extension_pricing === 'percent' }" @click="form.extension_pricing = 'percent'">% discount</button>
-                    <button type="button" :class="{ on: form.extension_pricing === 'flat' }" @click="form.extension_pricing = 'flat'">Flat discount</button>
+                    <button type="button" :class="{ on: form.extension_pricing === 'flat' }" @click="form.extension_pricing = 'flat'">Fixed price</button>
                   </div>
                   <!-- Label first, field second, one row each — the setting reads as a sentence. -->
                   <label class="ext-field">
-                    <span class="ext-field-label">Discount on each extra slot</span>
+                    <span class="ext-field-label">{{ form.extension_pricing === 'flat' ? 'Price for the first adjacent slot' : 'Discount on the first adjacent slot' }}</span>
                     <span class="ext-field-control">
                       <input type="number" min="0" v-model="form.extension_value" class="ext-value-input" />
-                      <span class="ext-field-unit">{{ form.extension_pricing === 'flat' ? currencyForLocation(form.location_id) + ' off' : '% off' }}</span>
-                    </span>
-                  </label>
-                  <label class="ext-field">
-                    <span class="ext-field-label">How many adjacent slots get the discount</span>
-                    <span class="ext-field-control">
-                      <input type="number" min="1" max="12" v-model.number="form.extension_max_slots" class="ext-value-input" />
-                      <span class="ext-field-unit">slot{{ Number(form.extension_max_slots) === 1 ? '' : 's' }} after the first</span>
+                      <span class="ext-field-unit">{{ form.extension_pricing === 'flat' ? currencyForLocation(form.location_id) : '% off' }}</span>
                     </span>
                   </label>
                   <div class="ext-preview">
-                    <div class="ext-preview-head">Example — a customer books {{ extensionPreview.rows[0].time }} and keeps extending</div>
+                    <div class="ext-preview-head">Example — a customer books {{ extensionPreview.rows[0].time }} and adds two slots</div>
                     <ul class="ext-pv-rows">
                       <li v-for="(r, i) in extensionPreview.rows" :key="i" class="ext-pv-row" :class="r.kind">
                         <span class="ext-pv-time">{{ r.time }}</span>
@@ -3131,10 +3103,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                         <span class="ext-pv-tag">{{ r.tag }}</span>
                       </li>
                     </ul>
-                    <p class="ext-preview-note">
-                      The next {{ extensionPreview.max }} slot{{ extensionPreview.max === 1 ? '' : 's' }} after the booked one {{ extensionPreview.max === 1 ? 'is' : 'are' }} discounted; anything beyond that is full price.
-                      A full chain costs {{ extensionPreview.currency }} {{ extensionPreview.chainTotal }} instead of {{ extensionPreview.currency }} {{ extensionPreview.fullTotal }} — the customer saves {{ extensionPreview.currency }} {{ extensionPreview.saving }}.
-                    </p>
                   </div>
                 </div>
               </div>
@@ -3242,7 +3210,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <div class="cf-summary"><img v-if="form.photos?.[0]" :src="form.photos[0]" alt="Listing cover" /><div><h3>{{ form.name }}</h3><p>{{ listingVenueName }} · {{ form.sport_category }}</p><div class="cf-summary-price">{{ payCur }} {{ Number(form.base_price).toLocaleString() }} <small>/ {{ durationLabel(form.slot_duration) }}</small></div></div></div>
         <div class="cf-review">
           <section class="cf-review-card"><div class="cf-review-head"><h3>Customer details</h3><button @click="selectListingStep('details')">Edit details</button></div><p class="cf-review-text">{{ form.description }}</p><dl style="margin-top:14px"><dt>Photos</dt><dd>{{ form.photos?.length || 0 }} added</dd><dt>Who can book</dt><dd>{{ [form.show_on_customer && 'Customers', form.show_on_admin && 'Staff'].filter(Boolean).join(' & ') || 'Nobody — inactive' }}</dd></dl></section>
-          <section class="cf-review-card"><div class="cf-review-head"><h3>Availability</h3><button @click="selectListingStep('availability')">Edit availability</button></div><dl><dt>Booking length</dt><dd>{{ durationLabel(form.slot_duration) }}</dd><dt>Buffer</dt><dd>{{ Number(form.buffer_time) ? durationLabel(form.buffer_time) : 'No gap between bookings' }}</dd><dt>Start times</dt><dd>{{ slotMode === 'custom' ? 'Custom: ' + customSlotList.map(cs => fmtRange12(cs.start_time, cs.end_time) + ' (' + daysLabel(cs.days) + ')').join('; ') : (customStartTimes.length ? customStartTimes.map(fmt12).join(', ') : 'Generated from opening hours') }}</dd><template v-for="day in hours" :key="day.day_of_week"><dt>{{ listingDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl></section>
+          <section class="cf-review-card"><div class="cf-review-head"><h3>Availability</h3><button @click="selectListingStep('availability')">Edit availability</button></div><dl><dt>Booking length</dt><dd>{{ durationLabel(form.slot_duration) }}</dd><dt>Buffer</dt><dd>{{ Number(form.buffer_time) ? durationLabel(form.buffer_time) : 'No gap between bookings' }}</dd><dt>Start times</dt><dd>{{ slotMode === 'flexible' ? form.fixed_start_times.length + ' quarter-hour starts' : slotMode === 'custom' ? 'Custom: ' + customSlotList.map(cs => fmtRange12(cs.start_time, cs.end_time) + ' (' + daysLabel(cs.days) + ')').join('; ') : (customStartTimes.length ? customStartTimes.map(fmt12).join(', ') : 'Generated from opening hours') }}</dd><template v-for="day in hours" :key="day.day_of_week"><dt>{{ listingDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Pricing &amp; extras</h3><button @click="selectListingStep('pricing')">Edit pricing</button></div><dl><dt>Base price</dt><dd>{{ payCur }} {{ form.base_price }} per {{ durationLabel(form.slot_duration) }}</dd><dt>Time-based prices</dt><dd>{{ dynamicPricing ? 'Enabled — custom prices override the base price' : 'Off — same base price at all times' }}</dd><dt>Session extensions</dt><dd>{{ extensionEnabled ? 'Enabled' : 'Off' }}</dd><dt>Add-ons</dt><dd>{{ connectedAddons.filter(row => row.addon_id).length }} connected</dd><dt>Resources</dt><dd>{{ connectedResources.filter(row => row.resource_id).length }} connected</dd></dl></section>
           <section class="cf-review-card"><div class="cf-review-head"><h3>Where customers can book</h3><button @click="selectListingStep('payments')">Edit payments</button></div><dl><dt>Bookboll marketplace</dt><dd>{{ form.show_on_marketplace ? mktPaySummary.join(' · ') : 'Hidden' }}<br v-if="form.show_on_marketplace && userRole === 'provider'" /><small v-if="form.show_on_marketplace && userRole === 'provider'">New listings and content changes need Bookboll approval.</small></dd><dt>Your website</dt><dd>{{ form.show_on_provider_site ? sitePaySummary.join(' · ') : 'Hidden' }}</dd></dl></section>
         </div>
@@ -4219,6 +4187,9 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .fixed-time-chip button { display:inline-flex; width:16px; height:16px; border-radius:4px; background:var(--bg, #f1f5f9); color:var(--text-muted); align-items:center; justify-content:center; }
 .fixed-time-chip button:hover { background:var(--danger-bg, #fee2e2); color:var(--danger-ink, #dc2626); }
 .fixed-times-empty { margin-top:10px; font-size:12px; color:var(--warning-ink, #b45309); }
+.start-control { gap: 12px; }
+.start-control > .ext-block-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.start-control p { margin: 3px 0 0; }
 /* Fixed start-times: hour & minute pickers + live preview */
 .ft-pickers { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
 @media (max-width:600px){ .ft-pickers { grid-template-columns:1fr; } }

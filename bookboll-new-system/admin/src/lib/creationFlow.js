@@ -25,6 +25,7 @@ export function listingStepIssue(step, { form, hours = [], hoursOutOfBounds = []
     if (!customSlots && !hours.some(day => day.is_open && day.periods?.length)) return { section: 'schedule', message: 'Open at least one day and add its opening hours.' }
     if (!customSlots && hoursOutOfBounds.length) return { section: 'schedule', message: `These hours are outside the venue schedule: ${hoursOutOfBounds[0]}. Adjust the listing or venue hours.` }
     if (!Number.isFinite(Number(form.slot_duration)) || Number(form.slot_duration) <= 0) return { section: 'timeslot', message: 'Choose how long one booking lasts.' }
+    if (form.start_time_mode === 'flexible' && !form.fixed_start_times?.length) return { section: 'timeslot', message: 'Select at least one custom start time.' }
     if (form.start_time_mode === 'custom') {
       if (!(Array.isArray(form.custom_slots) && form.custom_slots.length)) return { section: 'timeslot', message: 'Add at least one custom time slot, or switch back to automatic slots.' }
       if (customSlotErrors.length) return { section: 'timeslot', message: customSlotErrors[0] }
