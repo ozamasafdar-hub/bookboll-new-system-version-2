@@ -88,7 +88,7 @@ async function dismissForever() {
 
 // Hide on the pages the current CTA points to? No — the coach is a map, keep it.
 // But never render for non-providers, before state loads, or when dismissed.
-const visible = computed(() => isProvider.value && mode.value !== 'off' && loaded.value)
+const visible = computed(() => route.path !== '/brand' && isProvider.value && mode.value !== 'off' && loaded.value)
 
 // The listing step asks WHICH kind first (inline chooser), then deep-links
 // straight into that form via /listings?add=… — no hunting on the page.

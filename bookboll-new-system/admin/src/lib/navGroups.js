@@ -63,7 +63,7 @@ export const NAV_GROUPS = [
       'Embed & Widgets drops a booking button into any website you already have.',
     ],
     items: [
-    { path: '/brand', label: 'Site', icon: Store, desc: 'Branding, pages & publishing' },
+    { path: '/brand', label: 'Site Editor', icon: Store, desc: 'Branding, pages & publishing' },
     { path: '/website-domain', label: 'Custom domain', icon: Link2, desc: 'Use your own web address' },
     { path: '/banners', label: 'Home banners', icon: Images, desc: 'Hero slides on your homepage' },
     { path: '/website-blog', label: 'Blog', icon: Newspaper, desc: 'Posts on your own site' },

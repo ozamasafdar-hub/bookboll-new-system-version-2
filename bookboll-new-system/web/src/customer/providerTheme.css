@@ -1,7 +1,6 @@
 /* Provider websites share the marketplace's reading width and mobile controls,
    while keeping each business's configured logo, color and enabled pages. */
 .cust.cust-provider { padding-inline: 0; --customer-sticky-offset: 132px; }
-html.cust-shell:not(.cust-dark) .cust-provider { --brand-ink: color-mix(in srgb, var(--brand) 55%, #142132); }
 .cust-provider .cust-header, .cust-provider .cust-footer { width: 100%; margin-inline: 0; box-shadow: none; }
 .cust-provider .cust-header-inner { max-width: 1200px; padding: 14px 24px; }
 .cust-provider .cust-logo-name { font-size: 19px; font-weight: 700; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,3 +83,13 @@ html.cust-shell:not(.cust-dark) .cust-provider { --brand-ink: color-mix(in srgb,
 @media (max-width: 430px) {
   .cust-provider .cust-logo-name { display: none; }
 }
+
+/* Solid brand fills always use the palette-calculated foreground, including dialogs teleported outside the shell. */
+html.cust-provider-site :is(.ab-cta, .academy-call, .acc-btn, .acc-cam, .ag-go, .catalog-done, .catalog-search-submit, .cd-composer-send, .chat-prefs button, .chat-send, .cr-apply, .crc-go, .cv-chip-cat.on, .cv-chip.on, .fac-chips button.on, .fac-done, .fac-filter-n, .fc-check, .feature-events > .host-earn-cta, .gd-chat-msg.mine .gd-chat-bubble, .gd-chat-send, .gd-dock-btn, .gd-edit-save, .gd-host-av, .gd-join, .gd-nudge-go, .gd-reqlink-badge, .gd-review, .jm-send, .ld-book-btn, .ld-step.on .ld-step-n, .mm-count, .mm-cta, .mm-signin, .mp-member-nophoto, .ms-badge, .ms-bubble.mine, .ms-compose button, .ms-permission-actions .ms-permission-save, .ms-signin-btn, .pay-action, .pb-btn, .pc-btn-primary, .pp-compose-post, .pp-editbtn, .pp-follow, .pp-req-accept, .pp-reqs-n, .search-submit, .td-btn, .ty-btn-primary, .unsub-btn, .vb-done, .venue-book, .venue-types button.active, .vu-book, .welcome, .wm-agree, .gd-chatfab) { color: var(--brand-on); }
+html.cust-provider-site .btn-primary { color:var(--brand-on); background:var(--brand); }
+
+html.cust-provider-site .cust-logo-mark { background:var(--brand); color:var(--brand-on); }
+html.cust-provider-site[data-site-theme=studio] :is(.cust-logo-name,.sr-title,.vu-h2,.bz-h2) { font-family:Georgia,'Times New Roman',serif; font-weight:400; }
+html.cust-provider-site[data-site-theme=studio] :is(.venue-card,.program-card,.vu,.bz-post,.catalog-search) { border-radius:3px; }
+html.cust-provider-site[data-site-theme=spotlight] :is(.sr-title,.vu-h2,.bz-h2) { font-weight:800; letter-spacing:-.6px; }
+html.cust-provider-site[data-site-theme=compact] .cust-main { max-width:1060px; }

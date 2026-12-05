@@ -54,3 +54,25 @@ it('matches the dashboard list of editable sections', function () {
     expect(Brand::HOME_SECTIONS)
         ->toBe(['hero', 'listings', 'programs', 'about', 'blog', 'locations', 'contact']);
 });
+
+it('projects provider theme colours and a complete deduplicated section order', function () {
+    $business = new \App\Models\Business;
+    $business->site_pages = ['home' => [
+        'design' => ['theme' => 'studio', 'background' => '#151c25'],
+        'order' => ['contact', 'contact', 'unrecognised', 'hero'],
+    ]];
+    $method = new ReflectionMethod(Brand::class, 'pages');
+    $pages = $method->invoke(new Brand, $business);
+    expect($pages['home']['design'])->toBe(['theme' => 'studio', 'background' => '#151c25'])
+        ->and($pages['home']['order'])->toBe(['contact', 'hero', 'listings', 'programs', 'about', 'blog', 'locations']);
+});
+it('defaults malformed or older provider designs safely', function () {
+    $method = new ReflectionMethod(Brand::class, 'pages');
+    foreach ([[], ['design' => 'broken'], ['design' => ['theme' => 'unknown', 'background' => []], 'order' => [[], 'about']]] as $home) {
+        $business = new \App\Models\Business;
+        $business->site_pages = ['home' => $home];
+        $pages = $method->invoke(new Brand, $business);
+        expect($pages['home']['design'])->toBe(['theme' => 'clubhouse', 'background' => '#ffffff'])
+            ->and($pages['home']['order'])->toHaveCount(7);
+    }
+});

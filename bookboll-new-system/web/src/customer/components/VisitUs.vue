@@ -5,7 +5,7 @@
  * (derived from listing hours; falls back to the provider's typed hours)
  * and a Directions link. Used on the business home page AND /contact.
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { loadBrandLocations } from '../../customer/data.js'
 import { activeBrand, brandShows, brandSectionEnabled } from '../../lib/brand.js'
 import { fmt12 } from '../../lib/slots.js'
@@ -28,15 +28,17 @@ function scheduleLine(hours) {
   return `${span} · ${fmt12(from)} – ${fmt12(to)}`
 }
 
-onMounted(async () => {
-  if (!brand.value.ownerUserId || !brandSectionEnabled('locations')) return
+async function loadLocations() {
+  if (!brand.value.ownerUserId || !brandSectionEnabled('locations') || venues.value.length) return
   const list = await loadBrandLocations()
   venues.value = list.map(loc => ({
     ...loc,
     google_maps_url: loc.mapsUrl || '',
     sched: scheduleLine(loc.hours),
   }))
-})
+}
+onMounted(loadLocations)
+watch(() => brandSectionEnabled('locations'), loadLocations)
 </script>
 
 <template>

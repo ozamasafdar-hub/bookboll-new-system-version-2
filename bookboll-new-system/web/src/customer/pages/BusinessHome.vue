@@ -1,9 +1,10 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { siteDesign, sectionOrder } from '../../lib/siteDesign.js'
 import { selectedCity, selectedCountry, isCustomer } from '../../lib/customerSession.js'
 import { loadFacilities, loadPrograms } from '../../customer/data.js'
 import { activeBrand, brandShows, brandPageEnabled, brandSectionEnabled } from '../../lib/brand.js'
-import { visibleBanners, normalizeBanners } from '../../lib/heroBanners.js'
+import { visibleBanners } from '../../lib/heroBanners.js'
 import { catalogCategories, sampleListingPhotos } from '../../lib/browseCatalog.js'
 import { loadPublishedPosts, fmtPostDate } from '../../lib/blog.js'
 import { useSeo } from '../../lib/seo.js'
@@ -39,6 +40,8 @@ onMounted(async () => {
   if (brandShows('blog') && brandSectionEnabled('blog')) blogPosts.value = await loadPublishedPosts({ limit: 3 })
 })
 watch(() => selectedCity.value?.id, load)
+watch([() => brandSectionEnabled('listings'), () => brandSectionEnabled('programs')], load)
+watch(() => brandSectionEnabled('blog'), async enabled => { if (enabled && brandShows('blog') && !blogPosts.value.length) blogPosts.value = await loadPublishedPosts({ limit: 3 }) })
 const venueCategories = computed(() => [
   { key: 'all', label: 'All listings', count: facilities.value.length, photos: sampleListingPhotos(facilities.value), to: '/facilities' },
   ...catalogCategories(facilities.value).map(c => ({
@@ -46,23 +49,19 @@ const venueCategories = computed(() => [
     to: { path: '/facilities', query: { category: c.category, ...(c.type ? { type: c.type } : {}) } },
   })),
 ])
+const design = computed(() => siteDesign(brand.value.pages?.home?.design))
+const order = key => ({ order: sectionOrder(brand.value.pages?.home?.order).indexOf(key) * 2 })
+const heroInitials = computed(() => String(brand.value.name || 'Your club').split(' ').slice(0,2).map(s => s[0]).join(''))
 const heroImage = computed(() => String(brand.value.pages?.home?.hero_image || ''))
-const heroBgStyle = computed(() => heroImage.value
+const heroBgStyle = computed(() => design.value.theme === 'spotlight' && heroImage.value
   ? { backgroundImage: `linear-gradient(90deg, rgba(9,14,28,.8), rgba(9,14,28,.3)), url(${heroImage.value})` }
   : {})
-const defaultSlide = computed(() => normalizeBanners([{
-  id: 'default-hero', heading: brand.value.name || '',
-  subheading: brand.value.tagline || `Explore what's available and book with ${brand.value.name}.`,
-  image: heroImage.value, layout: 'left', show_logo: true,
-  actions: [...(brandShows('venues') ? ['book_venue'] : []), ...(brandShows('programs') ? ['get_membership'] : [])],
-  button_text: brandShows('venues') ? 'Browse listings' : '',
-}])[0])
 // Preserve provider banners, including audience and city targeting.
 const slides = computed(() => {
   const customs = visibleBanners(brand.value.banners || [], {
     signedIn: isCustomer.value, countryId: selectedCountry.value?.id, cityId: selectedCity.value?.id,
   }).filter(b => !(b.heading === (brand.value.name || '') && /^Book your next session at /.test(b.subheading || '')))
-  return customs.length ? [defaultSlide.value, ...customs] : []
+  return customs
 })
 const aboutTeaser = computed(() => {
   const text = String(brand.value.pages?.about?.text || '').trim()
@@ -74,33 +73,35 @@ const waLink = computed(() => `https://wa.me/${String(contact.value.whatsapp || 
 </script>
 
 <template>
-  <div class="bz">
+  <div class="bz" :data-theme="design.theme">
     <h1 v-if="!brandSectionEnabled('hero')" class="bz-page-title">{{ brand.name }}</h1>
-    <HeroSlideshow v-if="brandSectionEnabled('hero') && slides.length" class="bz-banners" :banners="slides" :city="selectedCity?.name" />
-    <section v-else-if="brandSectionEnabled('hero')" class="bz-hero" :style="heroBgStyle">
+    <section v-if="brandSectionEnabled('hero')" class="bz-hero" :style="[heroBgStyle, order('hero')]" :class="{'has-photo': !!heroImage}">
       <div class="bz-hero-inner">
+        <span class="bz-eyebrow">WELCOME TO</span>
         <h1>{{ brand.name }}</h1>
-        <p>{{ brand.tagline || `Explore what's available and book with ${brand.name}.` }}</p>
+        <p>{{ brand.tagline || 'Find your next session. Make time for what you love.' }}</p>
         <div class="bz-hero-actions">
-          <router-link v-if="brandShows('venues')" to="/facilities" class="bz-btn light"><CalendarCheck :size="18" /> Browse listings</router-link>
+          <router-link v-if="brandShows('venues')" to="/facilities" class="bz-btn light"><CalendarCheck :size="18" /> Browse listings <ArrowRight :size="17" /></router-link>
           <router-link v-if="brandShows('programs')" to="/programs" class="bz-btn ghost"><Dumbbell :size="18" /> Memberships</router-link>
         </div>
       </div>
+      <div class="bz-hero-art" :class="{'has-image': heroImage || brand.logo}" aria-hidden="true"><img v-if="heroImage || brand.logo" :src="heroImage || brand.logo" :class="{logo: !heroImage}" alt="" /><template v-else><span class="bz-court"><i /></span><strong>{{ heroInitials }}</strong></template></div>
     </section>
-    <div v-if="loading" class="bz-loading" role="status">Loading listings and memberships…</div>
+    <HeroSlideshow v-if="brandSectionEnabled('hero') && slides.length" class="bz-banners" :style="{order: order('hero').order + 1}" :banners="slides" :city="selectedCity?.name" />
+    <div v-if="loading" class="bz-loading" :style="order('listings')" role="status">Loading listings and memberships…</div>
     <template v-else>
-      <ServiceRow v-if="brandShows('venues') && brandSectionEnabled('listings')" title="Explore our listings" subtitle="Choose a category, find your listing, then pick a time." show-subtitle view-all="/facilities">
+      <ServiceRow v-if="brandShows('venues') && brandSectionEnabled('listings')" :style="order('listings')" title="Explore our listings" subtitle="Choose a category, find your listing, then pick a time." show-subtitle view-all="/facilities">
         <VenueCategoryCard v-for="category in venueCategories" :key="category.key" :category="category" />
       </ServiceRow>
-      <ServiceRow v-if="brandShows('programs') && brandSectionEnabled('programs')" title="Memberships & programs" subtitle="Find a membership that fits your routine." show-subtitle view-all="/programs">
+      <ServiceRow v-if="brandShows('programs') && brandSectionEnabled('programs')" :style="order('programs')" title="Memberships & programs" subtitle="Find a membership that fits your routine." show-subtitle view-all="/programs">
         <ProgramCard v-for="program in programs.slice(0, 6)" :key="program.id" :program="{ ...program, cityName: selectedCity?.name }" />
         <div v-if="!programs.length" class="bz-empty"><Dumbbell :size="26" /><div><h3>Memberships are coming soon</h3><p>Passes, classes and programs will appear here as they become available.</p><router-link v-if="hasContact" to="/contact">Ask about memberships <ArrowRight :size="15" /></router-link></div></div>
       </ServiceRow>
-      <section v-if="aboutTeaser && brandSectionEnabled('about')" class="bz-about">
+      <section v-if="aboutTeaser && brandSectionEnabled('about')" class="bz-about" :style="order('about')">
         <div><h2 class="bz-h2">About {{ brand.name }}</h2><p>{{ aboutTeaser }}</p><router-link to="/about" class="bz-text-link">Read more <ArrowRight :size="16" /></router-link></div>
         <img v-if="brand.logo" :src="brand.logo" :alt="brand.name" loading="lazy" />
       </section>
-      <section v-if="brandShows('blog') && brandSectionEnabled('blog')" class="bz-news">
+      <section v-if="brandShows('blog') && brandSectionEnabled('blog')" class="bz-news" :style="order('blog')">
         <div class="bz-section-head"><div><h2 class="bz-h2">News & updates</h2><p>The latest from {{ brand.name }}.</p></div><router-link to="/blog" class="bz-text-link">View all <ArrowRight :size="16" /></router-link></div>
         <div v-if="blogPosts.length" class="bz-blog">
           <router-link v-for="post in blogPosts" :key="post.id" :to="`/post/${post.slug}`" class="bz-post">
@@ -110,8 +111,8 @@ const waLink = computed(() => `https://wa.me/${String(contact.value.whatsapp || 
         </div>
         <div v-else class="bz-empty"><Newspaper :size="26" /><div><h3>More from us soon</h3><p>Check back for news, announcements and updates.</p></div></div>
       </section>
-      <VisitUs />
-      <section v-if="hasContact && brandSectionEnabled('contact')" class="bz-contact">
+      <VisitUs :style="order('locations')" />
+      <section v-if="hasContact && brandSectionEnabled('contact')" class="bz-contact" :style="order('contact')">
         <div><h2 class="bz-h2">How can we help?</h2><p>Get in touch with {{ brand.name }}.</p><router-link to="/contact" class="bz-text-link">Contact details <ArrowRight :size="16" /></router-link></div>
         <div class="bz-contact-actions">
           <a v-if="contact.whatsapp" :href="waLink" target="_blank" rel="noopener" class="bz-contact-link wa"><MessageCircle :size="20" /> WhatsApp us</a>
@@ -186,5 +187,30 @@ const waLink = computed(() => `https://wa.me/${String(contact.value.whatsapp || 
   .bz-contact-actions { width: 100%; max-width: none; }
   .bz-contact-link { flex: 1 1 auto; justify-content: center; }
   .bz-empty { padding: 18px; gap: 12px; }
+}
+
+/* Four layouts share the same content and palette. */
+.bz-hero { position:relative; display:grid; grid-template-columns:1.1fr 1fr; gap:48px; padding:48px; min-height:360px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:22px; overflow:hidden; }
+.bz-hero-inner { position:relative; z-index:1; max-width:600px; }
+.bz-eyebrow { display:block; font-size:10px; font-weight:750; letter-spacing:2px; color:var(--brand-ink); margin-bottom:18px; }
+.bz-hero h1 { color:var(--text); font-size:clamp(32px,4.4vw,58px); letter-spacing:-1.8px; overflow-wrap:anywhere; }
+.bz-hero p { color:var(--text-secondary); font-size:15px; line-height:1.7; }
+.bz-btn.light { color:var(--brand-on); background:var(--brand); border:1px solid var(--brand); }
+.bz-btn.ghost { color:var(--text); border-color:var(--border-strong); background:transparent; }
+.bz-hero-art { min-width:0; position:relative; align-self:stretch; display:grid; place-items:center; min-height:280px; background:var(--brand); color:var(--brand-on); border-radius:80px 18px 80px 18px; overflow:hidden; }
+.bz-hero-art img { width:100%; height:100%; position:absolute; object-fit:cover; }.bz-hero-art img.logo { object-fit:contain; padding:40px; background:var(--surface); }
+.bz-hero-art strong { font-size:54px; letter-spacing:-3px; position:relative; }.bz-court { position:absolute; inset:25px; border:1px solid currentColor; opacity:.35; border-radius:3px; }.bz-court:before { content:''; position:absolute; left:0; right:0; top:50%; border-top:1px solid currentColor; }.bz-court i { position:absolute; width:55%; aspect-ratio:1; border:1px solid currentColor; border-radius:50%; left:50%; top:50%; transform:translate(-50%,-50%); }
+.bz[data-theme=spotlight] .bz-hero { min-height:430px; padding:60px; grid-template-columns:1.3fr 1fr; border:0; border-radius:8px; background-color:var(--brand); color:var(--brand-on); }
+.bz[data-theme=spotlight] .bz-hero :is(h1,p,.bz-eyebrow) { color:inherit; }.bz[data-theme=spotlight] .bz-hero h1 { font-size:clamp(38px,5vw,66px); font-weight:850; line-height:1; }
+.bz[data-theme=spotlight] .bz-hero-art { background:transparent; color:inherit; border-radius:50%; min-height:260px; }.bz[data-theme=spotlight] .bz-hero-art.has-image { display:none; }.bz[data-theme=spotlight] .bz-hero.has-photo { display:flex; color:#fff; }.bz[data-theme=spotlight] .bz-hero.has-photo .bz-hero-inner { max-width:620px; }
+.bz[data-theme=spotlight] .bz-btn.light { background:var(--brand-on); color:var(--brand); border-color:var(--brand-on); }.bz[data-theme=spotlight] .bz-btn.ghost { color:inherit; border-color:currentColor; }.bz[data-theme=spotlight] .has-photo .bz-btn.light { color:var(--brand-on); background:var(--brand); border-color:var(--brand); }
+.bz[data-theme=studio] { gap:60px; }.bz[data-theme=studio] .bz-hero { display:flex; flex-direction:column; text-align:center; border:0; padding:36px 0 0; border-radius:0; gap:32px; background:transparent; }.bz[data-theme=studio] .bz-hero-inner { max-width:760px; }.bz[data-theme=studio] .bz-hero h1 { font-family:Georgia,'Times New Roman',serif; font-weight:400; font-size:clamp(38px,5vw,68px); letter-spacing:-1.8px; }.bz[data-theme=studio] .bz-hero p { margin-inline:auto; }.bz[data-theme=studio] .bz-hero-actions { justify-content:center; }.bz[data-theme=studio] .bz-hero-art { width:100%; height:290px; min-height:0; border-radius:2px; }.bz[data-theme=studio] .bz-btn { border-radius:2px; padding-inline:24px; }
+.bz[data-theme=studio] :is(.bz-h2,.sr-title) { font-family:Georgia,serif; font-weight:400; font-size:30px; }
+.bz[data-theme=compact] { gap:28px; }.bz[data-theme=compact] .bz-hero { min-height:220px; grid-template-columns:1fr 150px; gap:30px; padding:28px 32px; border-radius:12px; }.bz[data-theme=compact] .bz-hero h1 { font-size:32px; letter-spacing:-.7px; }.bz[data-theme=compact] .bz-hero-art { min-height:150px; border-radius:12px; }.bz[data-theme=compact] .bz-eyebrow { margin-bottom:10px; }.bz[data-theme=compact] .bz-hero p { font-size:14px; margin-bottom:18px; }.bz[data-theme=compact] .bz-hero-art img.logo { padding:20px; }
+@media(max-width:700px) {
+  .bz-hero { padding:24px; gap:24px; grid-template-columns:1fr; }.bz-hero-art { min-height:220px; border-radius:50px 12px 50px 12px; }.bz-hero h1 { font-size:36px; letter-spacing:-1px; }.bz-hero p { font-size:14px; }
+  .bz[data-theme=spotlight] .bz-hero { display:flex; flex-direction:column; align-items:stretch; padding:32px 24px; min-height:380px; }.bz[data-theme=spotlight] .bz-hero h1 { font-size:44px; }.bz[data-theme=spotlight] .bz-hero-art { min-height:160px; }
+  .bz[data-theme=studio] { gap:36px; }.bz[data-theme=studio] .bz-hero { padding-top:20px; }.bz[data-theme=studio] .bz-hero-art { height:200px; }.bz[data-theme=studio] .bz-hero h1 { font-size:42px; }
+  .bz[data-theme=compact] .bz-hero { display:flex; flex-direction:column-reverse; align-items:flex-start; padding:24px; gap:18px; }.bz[data-theme=compact] .bz-hero-art { min-height:70px; height:70px; width:70px; }.bz[data-theme=compact] .bz-hero-art strong { font-size:24px; }.bz[data-theme=compact] .bz-court { inset:8px; }.bz[data-theme=compact] .bz-hero-art img.logo { padding:7px; }
 }
 </style>

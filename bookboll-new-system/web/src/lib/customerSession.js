@@ -1,3 +1,4 @@
+import { siteColorTokens } from './siteDesign.js'
 /**
  * customerSession.js — state for the public customer-facing site.
  *
@@ -158,7 +159,18 @@ export function timeDefaultTheme(d = new Date()) {
 }
 export const customerTheme = ref(localStorage.getItem(THEME_KEY) || timeDefaultTheme())
 export function applyCustomerTheme() {
-  if (typeof document !== 'undefined') document.documentElement.classList.toggle('cust-dark', customerTheme.value === 'dark')
+  if (typeof document !== 'undefined' && document.documentElement.classList.contains('cust-provider-site')) return
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement, dark = customerTheme.value === 'dark'
+    if (root.dataset.siteBackground) {
+      const primary = root.style.getPropertyValue('--brand')
+      const configured = siteColorTokens(root.dataset.siteBackground, primary)
+      const palette = configured.dark === dark ? configured : siteColorTokens(dark ? '#0d1421' : '#f8fafc', primary)
+      Object.entries(palette.tokens).forEach(([key,value]) => root.style.setProperty(key,value))
+      root.style.colorScheme = dark ? 'dark' : 'light'
+    }
+    root.classList.toggle('cust-dark', dark)
+  }
 }
 export function toggleCustomerTheme() {
   customerTheme.value = customerTheme.value === 'dark' ? 'light' : 'dark'

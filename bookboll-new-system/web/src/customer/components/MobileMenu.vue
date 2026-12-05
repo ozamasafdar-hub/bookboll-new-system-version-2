@@ -90,7 +90,7 @@ onBeforeUnmount(() => { desktop?.removeEventListener('change', onResize); unlock
 
         <section class="mm-section" aria-labelledby="mm-preferences-title">
           <h3 id="mm-preferences-title">Preferences</h3>
-          <button type="button" class="mm-row mm-theme" role="switch" :aria-checked="customerTheme === 'dark'" aria-label="Dark mode" @click="toggleCustomerTheme"><Moon :size="20" /><span>Dark mode</span><span class="mm-switch" :class="{ on: customerTheme === 'dark' }"><span /></span></button>
+          <button v-if="!isWhiteLabel" type="button" class="mm-row mm-theme" role="switch" :aria-checked="customerTheme === 'dark'" aria-label="Dark mode" @click="toggleCustomerTheme"><Moon :size="20" /><span>Dark mode</span><span class="mm-switch" :class="{ on: customerTheme === 'dark' }"><span /></span></button>
           <div class="mm-language"><span>Language</span><LanguageSwitcher /></div>
         </section>
         <a v-if="!isWhiteLabel" :href="businessHomeUrl('/')" class="mm-business"><span><strong>Bookboll for businesses</strong><small>Add your business and reach more customers</small></span><ArrowUpRight :size="20" /></a>

@@ -118,7 +118,7 @@ async function removeDomain() {
         <h1 class="page-title">Custom domain</h1>
         <div class="page-subtitle">Put your website on your own address instead of a Bookboll one.</div>
       </div>
-      <router-link to="/brand" class="btn btn-secondary btn-sm"><ArrowLeft :size="14" /> Back to Site</router-link>
+      <router-link to="/brand" class="btn btn-secondary btn-sm"><ArrowLeft :size="14" /> Back to Site Editor</router-link>
     </div>
 
     <div v-if="!ownerId" class="wd-empty">

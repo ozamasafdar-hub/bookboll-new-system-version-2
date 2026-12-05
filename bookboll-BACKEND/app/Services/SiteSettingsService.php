@@ -43,7 +43,7 @@ class SiteSettingsService
 
     /** Fields a PLATFORM ADMIN may edit — key in settings. */
     protected const PLATFORM_FIELDS = [
-        'brand_name', 'brand_tagline', 'brand_logo_url', 'brand_primary', 'brand_accent',
+        'brand_name', 'brand_tagline', 'brand_logo_url', 'brand_primary', 'brand_accent', 'brand_background',
         'brand_meta_title', 'brand_meta_description',
         'admin_logo_url', 'admin_primary',
         'hero_banners',

@@ -6,9 +6,9 @@
  * Platform mode persists via Laravel /api/admin/settings; provider mode via
  * /api/admin/site-settings, scoped to the caller's own business.
  */
-import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { BRAND_PALETTES } from '../lib/brandPalettes.js'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { SITE_THEMES, SITE_PALETTES, siteDesign, normalizeColor, sectionOrder, contrastText } from '../lib/siteDesign.js'
 import { loadSiteSettings, saveSiteSettings, loadPublicSitePages } from '../lib/siteSettings.js'
 import { WEBSITE_SECTIONS, readWebsiteSections, withWebsiteSections, websiteSectionMismatches } from '../lib/websiteSections.js'
 import { appBaseUrl } from '../lib/appBase.js'
@@ -24,8 +24,8 @@ import BrandMark from '../components/BrandMark.vue'
 import { adminBrand, DEFAULT_ADMIN_PRIMARY, saveAdminBrand } from '../lib/adminBrand.js'
 import {
   Globe2, Upload, Image as ImageIcon, Copy, ExternalLink, Check, X,
-  Loader, Store, Dumbbell, Trophy, GraduationCap, Home, Newspaper, Plus, ArrowRight, CircleCheck,
-  Search, Monitor, Smartphone, RefreshCw, Link2, ShieldCheck, CreditCard, Sparkles, Lock, Languages, LayoutDashboard, Settings, Images, MapPin, Mail,
+  Loader, Store, Dumbbell, GraduationCap, Newspaper, ArrowRight,
+  Search, Monitor, Smartphone, RefreshCw, Link2, Languages, LayoutDashboard, Settings, Images, MapPin, Mail, Palette, Eye, EyeOff, Pencil, GripVertical, ChevronUp, ChevronDown,
 } from 'lucide-vue-next'
 
 const { currentOwnerUserId, currentUsername, isSuperAdmin, role: actorRole, allUsers } = useCurrentUser()
@@ -34,6 +34,7 @@ const toast = useToast()
 const DOMAIN_FEE = 119
 
 const loading = ref(true)
+const loadError = ref('')
 const saving = ref(false)
 const uploading = ref(false)
 const ownerId = computed(() => currentOwnerUserId.value)
@@ -84,11 +85,13 @@ const adminActivePrimary = computed(() => f.admin_primary || DEFAULT_ADMIN_PRIMA
 const publishing = ref(false)
 async function setPublished(on) {
   if (!ownerId.value || publishing.value) return
+  if (on && !await save()) return
   publishing.value = true
   const res = await saveSiteSettings({ brand_enabled: on })
   publishing.value = false
   if (!res.success) { toast.error(res.message || 'Could not update.'); return }
   f.brand_enabled = on
+  markSaved()
   // Keep the in-memory user cache in sync so the dashboard-wide publish
   // banner reacts immediately (it reads allUsers, not this form).
   const cached = allUsers.value.find(u => u.id === ownerId.value)
@@ -108,29 +111,25 @@ async function toggleWhitelabel() {
   wlbSaving.value = false
   if (!res.success) { toast.error(res.message || 'Could not update.'); return }
   f.brand_whitelabel = next
+  savedSnapshot.value = snapshot.value
   toast.success(next ? 'Bookboll badge hidden — only the small footer credit remains.' : 'Bookboll badge is showing again.')
 }
 const username = ref('')
 const previewDevice = ref('desktop')   // 'desktop' | 'mobile'
 const iframeKey = ref(0)               // bump to reload the preview iframe
-const websiteTab = ref('branding')
+const websiteTab = ref('appearance')
 const websiteTabs = computed(() => [
-  { key: 'branding', label: 'Branding', icon: Store },
-  ...(!isPlatformMode.value ? [
-    { key: 'sections', label: 'Sections', icon: LayoutDashboard },
-    { key: 'content', label: 'Pages & content', icon: Newspaper },
-  ] : []),
-  { key: 'settings', label: 'Site settings', icon: Settings },
+  { key: 'appearance', label: 'Appearance', icon: Palette },
+  { key: 'images', label: 'Images', icon: Images },
+  ...(!isPlatformMode.value ? [{ key: 'content', label: 'Content', icon: LayoutDashboard }] : []),
+  { key: 'settings', label: 'Settings', icon: Settings },
 ])
 const route = useRoute()
 watch([() => route.query.tab, websiteTabs], ([tab, tabs]) => {
-  if (tabs.some(item => item.key === tab)) websiteTab.value = tab
+  const mapped = { branding: 'appearance', sections: 'content' }[tab] || tab
+  if (tabs.some(item => item.key === mapped)) websiteTab.value = mapped
 }, { immediate: true })
 
-const sectionGroups = [
-  { name: 'Bookings & discovery', description: 'Help visitors find something to book.', keys: ['hero', 'listings', 'programs'] },
-  { name: 'Your business', description: 'Introduce your business and help people reach you.', keys: ['about', 'blog', 'locations', 'contact'] },
-]
 const sectionTools = {
   hero: { icon: Images, to: '/banners', action: 'Edit banners' },
   listings: { icon: Dumbbell, to: '/listings', action: 'Manage listings' },
@@ -164,16 +163,6 @@ async function loadModuleCounts() {
   } catch { /* leave at 0 */ }
 }
 
-// Modules shown on the storefront, with their live state + where to add the first one.
-const siteModules = computed(() => [
-  { key: 'venues',   icon: Dumbbell,       name: 'Listings', count: venuesCount.value,
-    desc: 'Customers browse your listings and book a time.', addTo: '/listings', addLabel: 'Add a listing' },
-  { key: 'programs', icon: GraduationCap,  name: 'Memberships',   count: programsCount.value,
-    desc: 'Gym, class & academy programs people subscribe to.', addTo: '/memberships', addLabel: 'Add a program' },
-  { key: 'blog',     icon: Newspaper,      name: 'Blog',          count: postsCount.value,
-    desc: 'Articles & updates that bring visitors to your site.', addTo: '/website-blog', addLabel: 'Write a post' },
-])
-
 // ── Simple site pages (About / Contact) — live once they have content ─────────
 const pageModal = ref('')        // '' | 'about' | 'contact'
 const pagesSaving = ref(false)
@@ -186,17 +175,6 @@ const sections = ref(readWebsiteSections())
 const sectionsSaving = ref(false)
 const sectionsVerification = ref('checking') // checking | applied | mismatch | unavailable
 const sectionsMismatched = ref([])
-const sectionsStatus = computed(() => {
-  if (sectionsDirty.value) return 'Unsaved changes'
-  if (sectionsVerification.value === 'checking') return 'Checking website…'
-  if (sectionsVerification.value === 'applied') return 'Saved and applied'
-  if (sectionsVerification.value === 'mismatch') return 'Saved · not applied to website'
-  return 'Saved · website check unavailable'
-})
-const sectionsDirty = computed(() => {
-  const saved = readWebsiteSections(pages.value)
-  return WEBSITE_SECTIONS.some(({ key }) => sections.value[key] !== saved[key])
-})
 async function checkWebsiteSections() {
   const checkingOwnerId = ownerId.value
   if (!checkingOwnerId || isPlatformMode.value) return false
@@ -208,6 +186,8 @@ async function checkWebsiteSections() {
     return false
   }
   sectionsMismatched.value = websiteSectionMismatches(pages.value, publicSite.pages)
+  if (JSON.stringify(siteDesign(pages.value.home?.design)) !== JSON.stringify(siteDesign(publicSite.pages?.home?.design)) ||
+      JSON.stringify(sectionOrder(pages.value.home?.order)) !== JSON.stringify(sectionOrder(publicSite.pages?.home?.order))) sectionsMismatched.value.push('design')
   sectionsVerification.value = sectionsMismatched.value.length ? 'mismatch' : 'applied'
   return sectionsVerification.value === 'applied'
 }
@@ -221,7 +201,12 @@ async function confirmSectionsSaved(nextPages) {
     toast.error('Could not verify your section settings. Your changes are still here — please try saving again.')
     return false
   }
-  pages.value = withWebsiteSections(pages.value, expected)
+  if (JSON.stringify(siteDesign(stored.settings?.site_pages?.home?.design)) !== JSON.stringify(siteDesign(nextPages.home?.design)) ||
+      JSON.stringify(sectionOrder(stored.settings?.site_pages?.home?.order)) !== JSON.stringify(sectionOrder(nextPages.home?.order))) {
+    toast.error('Your website design could not be verified. Please try saving again.')
+    return false
+  }
+  pages.value = nextPages
   iframeKey.value++
   if (!await checkWebsiteSections()) {
     toast.error(sectionsVerification.value === 'mismatch'
@@ -230,16 +215,6 @@ async function confirmSectionsSaved(nextPages) {
     return false
   }
   return true
-}
-async function saveSections() {
-  if (!ownerId.value || sectionsSaving.value || saving.value || pagesSaving.value || heroBgUploading.value) return
-  sectionsSaving.value = true
-  const nextPages = withWebsiteSections(pages.value, { ...sections.value })
-  try {
-    const res = await saveSiteSettings({ site_pages: nextPages })
-    if (!res.success) { toast.error(res.message || 'Could not save sections.'); return }
-    if (await confirmSectionsSaved(nextPages)) toast.success('Website sections saved.')
-  } finally { sectionsSaving.value = false }
 }
 // Page-banner image upload (shared by both page modals)
 const heroUploading = ref(false)
@@ -269,48 +244,28 @@ async function onHeroBgPick(e) {
   if (error) { toast.error(error); return }
   pages.value.home.hero_image = url
   if (heroBgInput.value) heroBgInput.value.value = ''
-  await saveHomeHero('Hero background saved — it\'s live on your homepage.')
 }
 async function removeHeroBg() {
   if (pagesSaving.value || sectionsSaving.value || saving.value || heroBgUploading.value) return
   pages.value.home.hero_image = ''
-  await saveHomeHero('Hero background removed — your homepage uses your brand colors again.')
 }
-async function saveHomeHero(okMsg) {
-  if (!ownerId.value) return
-  pagesSaving.value = true
-  try {
-    const res = await saveSiteSettings({ site_pages: pages.value })
-    if (!res.success) toast.error(res.message || 'Could not save.')
-    else toast.success(okMsg)
-  } finally { pagesSaving.value = false }
-}
-
-const aboutLive = computed(() => !!pages.value.about.text.trim())
-const contactLive = computed(() => ['phone', 'whatsapp', 'email', 'address', 'maps_url', 'hours']
-  .some(k => String(pages.value.contact[k] || '').trim()))
-async function savePages() {
-  if (!ownerId.value || pagesSaving.value || sectionsSaving.value || saving.value || heroBgUploading.value) return
-  pagesSaving.value = true
-  const res = await saveSiteSettings({ site_pages: pages.value })
-  pagesSaving.value = false
-  if (!res.success) { toast.error(res.message || 'Could not save.'); return }
-  toast.success('Page saved — it\'s live on your site.')
-  pageModal.value = ''
-}
+function savePages() { pageModal.value = '' }
 
 // Home hero banners now live on their own page (Banners.vue, /banners).
 
 // ── load ────────────────────────────────────────────────────────────────────────
 async function load() {
   loading.value = true
+  loadError.value = ''
+  savedSnapshot.value = ''
   sectionsVerification.value = 'checking'
   sectionsMismatched.value = []
   // Marketplace (platform) mode → Laravel settings (brand_* / admin_*).
   if (isPlatformMode.value) {
     const res = await fetchSettings()
     if (!res?.success) {
-      toast.error(settingsError(res, 'Could not load branding.'))
+      loadError.value = settingsError(res, 'Could not load your website.')
+      toast.error(loadError.value)
       loading.value = false
       return
     }
@@ -320,6 +275,7 @@ async function load() {
     f.brand_logo_url = m.brand_logo_url || ''
     f.brand_primary  = m.brand_primary || DEFAULT_PRIMARY
     f.brand_accent   = m.brand_accent  || DEFAULT_ACCENT
+    design.value = siteDesign({ background: m.brand_background })
     f.brand_meta_title       = m.brand_meta_title || ''
     f.brand_meta_description = m.brand_meta_description || ''
     f.admin_logo_url = m.admin_logo_url || ''
@@ -328,7 +284,8 @@ async function load() {
     return
   }
   if (!ownerId.value) { loading.value = false; return }
-  const { settings: data, username: uname } = await loadSiteSettings()
+  const { settings: data, username: uname, success } = await loadSiteSettings()
+  if (!success) { loadError.value = 'Could not load your website. Try again.'; loading.value = false; return }
   if (data) {
     username.value = uname || ''
     f.brand_enabled   = !!data.brand_enabled
@@ -368,6 +325,8 @@ async function load() {
       },
     }
     sections.value = readWebsiteSections(pages.value)
+    design.value = siteDesign(sp.home?.design)
+    order.value = sectionOrder(sp.home?.order)
     await checkWebsiteSections()
   }
   await loadModuleCounts()
@@ -381,7 +340,7 @@ watch(ownerId, load)
 // it is NOT editable here (avoids link rot on shared links/QRs and marketplace confusion).
 // The only alternative address is a paid custom domain (block below). ensureProviderSubdomain
 // (on load) still auto-fills it for accounts created before usernames existed.
-const canSave = computed(() => isPlatformMode.value || !!ownerId.value)
+const canSave = computed(() => (isPlatformMode.value || !!ownerId.value) && validColours.value)
 const liveHost = computed(() => brandHost(f.brand_subdomain || username.value))
 
 // ── storefront languages ─────────────────────────────────────────────────────
@@ -437,6 +396,7 @@ function resetAdminPrimary() { f.admin_primary = ''; persistAdminBrand() }
 
 // ── save ──────────────────────────────────────────────────────────────────────
 async function save() {
+  if (!canSave.value) { toast.error('Enter a valid hex colour, such as #2563eb.'); return false }
   if (saving.value || sectionsSaving.value || pagesSaving.value || heroBgUploading.value) return
   // Marketplace (platform) mode → Laravel settings + dual-write Supabase.
   if (isPlatformMode.value) {
@@ -446,7 +406,8 @@ async function save() {
       { key: 'brand_tagline',  value: f.brand_tagline?.trim() || '' },
       { key: 'brand_logo_url', value: f.brand_logo_url || '' },
       { key: 'brand_primary',  value: f.brand_primary || DEFAULT_PRIMARY },
-      { key: 'brand_accent',   value: f.brand_accent || DEFAULT_ACCENT },
+      { key: 'brand_accent',   value: f.brand_primary || DEFAULT_PRIMARY },
+      { key: 'brand_background', value: normalizeColor(design.value.background) },
       { key: 'brand_meta_title',       value: f.brand_meta_title?.trim() || '' },
       { key: 'brand_meta_description', value: f.brand_meta_description?.trim() || '' },
       { key: 'admin_logo_url', value: f.admin_logo_url || '' },
@@ -464,8 +425,10 @@ async function save() {
     applyBrandTheme(platformBrand.value.primary, platformBrand.value.accent)
     // Admin-dashboard chrome updates live via the shared ref (sidebar/rail recolour).
     adminBrand.value = { logo: f.admin_logo_url || '', primary: f.admin_primary || '' }
-    toast.success('Branding saved.')
-    return
+    markSaved()
+    reloadPreview()
+    toast.success('Site changes saved.')
+    return true
   }
   if (!ownerId.value) return
   saving.value = true
@@ -477,7 +440,7 @@ async function save() {
     brand_tagline: f.brand_tagline?.trim() || null,
     brand_logo_url: f.brand_logo_url || null,
     brand_primary: f.brand_primary || null,
-    brand_accent: f.brand_accent || null,
+    brand_accent: normalizeColor(f.brand_primary, DEFAULT_PRIMARY),
     brand_show_venues: f.brand_show_venues,
     brand_show_events: f.brand_show_events,
     brand_show_programs: f.brand_show_programs,
@@ -487,13 +450,16 @@ async function save() {
   }
   // Languages go in the same save — there is no pre-migration column to dodge.
   patch.brand_languages = f.brand_languages?.length ? f.brand_languages : []
-  const nextPages = sectionsDirty.value ? withWebsiteSections(pages.value, { ...sections.value }) : null
+  const nextPages = draftPages.value
   if (nextPages) patch.site_pages = nextPages
   const res = await saveSiteSettings(patch)
   if (!res.success) { saving.value = false; toast.error(res.message || 'Could not save.'); return }
   if (nextPages && !await confirmSectionsSaved(nextPages)) { saving.value = false; return }
   saving.value = false
-  toast.success('White-label site saved.')
+  markSaved()
+  reloadPreview()
+  toast.success('Site changes saved.')
+  return true
 }
 
 // The address a customer would actually type: the custom domain once it's verified,
@@ -527,7 +493,7 @@ function openMarketplace() { window.open(siteOrigin.value + '/', '_blank') }
 // f.brand_custom_domain/status stay loaded here for the address CTA + SEO snippet.
 
 // ── Preview iframe ──────────────────────────────────────────────────────────────
-const iframeSrc = computed(() => isPlatformMode.value ? (siteOrigin.value + '/?preview=1') : previewById.value)
+const iframeSrc = computed(() => (isPlatformMode.value ? (siteOrigin.value + '/?preview=1') : previewById.value) + '&editor=1')
 function reloadPreview() { iframeKey.value++ }
 
 // ── SEO snippet preview ─────────────────────────────────────────────────────────
@@ -537,194 +503,188 @@ const seoUrl = computed(() => isPlatformMode.value
   ? siteOrigin.value.replace(/^https?:\/\//, '')
   : (f.brand_domain_status === 'active' && f.brand_custom_domain ? f.brand_custom_domain : liveHost.value))
 
-const previewNav = computed(() => [
-  { icon: Home, label: 'Home' },
-  f.brand_show_venues   && { icon: Dumbbell, label: 'Venues' },
-  f.brand_show_events   && { icon: Trophy, label: 'Events' },
-  f.brand_show_programs && { icon: GraduationCap, label: 'Memberships' },
-].filter(Boolean))
-function initials(n) { return (n || '?').trim().split(' ').map(s => s[0]).slice(0, 2).join('').toUpperCase() }
+const design = ref(siteDesign())
+const order = ref(sectionOrder())
+const orderedSections = computed(() => order.value.map(sectionByKey).filter(Boolean))
+const validColours = computed(() => !!normalizeColor(design.value.background, '') && !!normalizeColor(f.brand_primary, ''))
+const draftPages = computed(() => {
+  const next = withWebsiteSections(pages.value, { ...sections.value })
+  return { ...next, home: { ...next.home, design: { ...design.value, background: normalizeColor(design.value.background) }, order: [...order.value] } }
+})
+const savedSnapshot = ref('')
+const snapshot = computed(() => JSON.stringify({ f: { ...f, brand_enabled: undefined, brand_whitelabel: undefined }, pages: draftPages.value }))
+const dirty = computed(() => !!savedSnapshot.value && snapshot.value !== savedSnapshot.value)
+onBeforeRouteLeave(() => !dirty.value || window.confirm('Leave Site Editor? Your unsaved changes will be lost.'))
+function markSaved() { savedSnapshot.value = snapshot.value }
+watch(loading, async value => { if (!value && !loadError.value) { markSaved(); await nextTick(); observePreview(); sendDraft() } })
+function pickPalette(palette) { design.value.background = palette.background; f.brand_primary = palette.primary }
+function paletteStyle(palette) { return { background: palette.background, color: contrastText(palette.background), '--swatch': palette.primary } }
+const thumbnailStyle = computed(() => ({ background: normalizeColor(design.value.background), color: contrastText(design.value.background), '--theme-primary': normalizeColor(f.brand_primary), '--theme-on': contrastText(f.brand_primary) }))
+const draggedSection = ref('')
+function moveSection(key, delta) {
+  const from = order.value.indexOf(key), to = from + delta
+  if (to < 0 || to >= order.value.length) return
+  const next = [...order.value]; next.splice(from, 1); next.splice(to, 0, key); order.value = next
+}
+function dropSection(key) {
+  if (!draggedSection.value || key === draggedSection.value) return
+  const next = order.value.filter(k => k !== draggedSection.value)
+  next.splice(next.indexOf(key), 0, draggedSection.value); order.value = next; draggedSection.value = ''
+}
+const pageDraftBackup = ref(null)
+watch(pageModal, key => { if (key) pageDraftBackup.value = JSON.parse(JSON.stringify(pages.value[key])) })
+function cancelPageEdit() { if (pageModal.value && pageDraftBackup.value) pages.value[pageModal.value] = pageDraftBackup.value; pageModal.value = '' }
+const previewFrame = ref(null), previewStage = ref(null)
+const previewScale = ref(.6), previewHeight = ref(800)
+const viewportWidth = computed(() => previewDevice.value === 'mobile' ? 390 : 1120)
+function sizePreview() {
+  if (!previewStage.value) return
+  previewScale.value = Math.min(1, Math.max(.2, (previewStage.value.clientWidth - 40) / viewportWidth.value))
+  previewHeight.value = Math.max(500, (previewStage.value.clientHeight - 40) / previewScale.value)
+}
+let previewObserver, draftTimer
+function observePreview() {
+  previewObserver?.disconnect()
+  if (previewStage.value) { previewObserver = new ResizeObserver(sizePreview); previewObserver.observe(previewStage.value); sizePreview() }
+}
+watch(previewDevice, () => nextTick(sizePreview))
+function sendDraft() {
+  if (loading.value || !validColours.value || !previewFrame.value?.contentWindow) return
+  previewFrame.value.contentWindow.postMessage(JSON.parse(JSON.stringify({
+    type: 'bookboll-site-draft', ownerId: isPlatformMode.value ? '' : ownerId.value,
+    draft: { name: f.brand_name, tagline: f.brand_tagline, logo: f.brand_logo_url, primary: f.brand_primary, design: design.value, pages: draftPages.value },
+  })), new URL(iframeSrc.value).origin)
+}
+watch(snapshot, () => { clearTimeout(draftTimer); draftTimer = setTimeout(sendDraft, 100) })
+function onPreviewReady(event) {
+  if (event.source === previewFrame.value?.contentWindow && event.origin === new URL(iframeSrc.value).origin && event.data?.type === 'bookboll-site-ready') sendDraft()
+}
+function beforeUnload(event) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
+onMounted(() => { window.addEventListener('message', onPreviewReady); window.addEventListener('beforeunload', beforeUnload) })
+onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); clearTimeout(adminSaveTimer); window.removeEventListener('message', onPreviewReady); window.removeEventListener('beforeunload', beforeUnload) })
 </script>
+
+
 
 <template>
   <div class="page website-page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">{{ isPlatformMode ? 'Bookboll Marketplace' : 'My Website' }}</h1>
-        <div class="page-subtitle">{{ isPlatformMode ? 'Manage the marketplace brand and appearance.' : 'Make your website feel like your business.' }}</div>
+    <header class="se-header">
+      <div class="se-heading"><span class="se-icon"><Globe2 :size="23" /></span><div><h1>Site Editor</h1><p>{{ isPlatformMode ? 'Bookboll marketplace' : (f.brand_name || 'Your business website') }}</p></div></div>
+      <div class="se-header-actions"><span class="se-save-status" role="status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved' }}</span>
+        <button class="wl-btn wl-btn-soft" @click="isPlatformMode ? openMarketplace() : openPreview()"><ExternalLink :size="15" /> Open</button>
+        <button v-if="!isPlatformMode && !f.brand_enabled" class="wl-btn wl-btn-soft" :disabled="saving || !canSave || uploading || heroBgUploading || !dirty" @click="save">Save changes</button>
+        <button v-if="!isPlatformMode && !f.brand_enabled" class="wl-btn wl-btn-primary" :disabled="saving || publishing || !canSave || uploading || heroBgUploading" @click="setPublished(true)">Publish site</button>
+        <button v-else class="wl-btn wl-btn-primary" :disabled="saving || !canSave || uploading || heroBgUploading || !dirty" @click="save"><Check :size="16" /> Save changes</button>
       </div>
-      <div v-if="!loading && (ownerId || isPlatformMode)" class="wl-head-actions">
-        <button v-if="!isPlatformMode" class="wl-btn" :class="f.brand_enabled ? 'wl-btn-ghost' : 'wl-btn-publish'" :disabled="publishing" @click="setPublished(!f.brand_enabled)">
-          <Loader v-if="publishing" :size="15" class="spin" /><Globe2 v-else-if="!f.brand_enabled" :size="15" />
-          {{ publishing ? '…' : (f.brand_enabled ? 'Unpublish' : 'Publish my site') }}
-        </button>
-        <button class="wl-btn wl-btn-primary" :disabled="saving || sectionsSaving || pagesSaving || heroBgUploading || !canSave" @click="save">
-          <Loader v-if="saving" :size="15" class="spin" /><Check v-else :size="15" />
-          {{ saving ? 'Saving…' : 'Save changes' }}
-        </button>
-      </div>
-    </div>
+    </header>
+    <div v-if="loading" class="se-loading" role="status"><Loader :size="24" class="spin" /> Loading your website…</div>
+    <div v-else-if="loadError" class="wl-empty"><h3>{{ loadError }}</h3><button class="wl-btn wl-btn-primary" @click="load">Try again</button></div>
+    <div v-else-if="!isPlatformMode && !ownerId" class="wl-empty"><Globe2 :size="30" /><h3>Select a business to edit its website.</h3></div>
+    <div v-else class="se-workspace">
+      <aside class="se-panel" aria-label="Website controls">
+        <nav class="se-tabs" aria-label="Site Editor sections">
+          <button v-for="tab in websiteTabs" :key="tab.key" :class="{active: websiteTab === tab.key}" :aria-pressed="websiteTab === tab.key" @click="websiteTab = tab.key"><component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span></button>
+        </nav>
+        <div class="se-panel-scroll">
+          <section v-show="websiteTab === 'appearance'" class="wl-card se-site-card">
+            <div class="se-row"><h2>{{ isPlatformMode ? 'Marketplace website' : 'Business website' }}</h2><span class="se-status" :class="{live: isPlatformMode || f.brand_enabled}"><i />{{ isPlatformMode || f.brand_enabled ? 'Live' : 'Unpublished' }}</span></div>
+            <p>Your colours, photos and content. Preview every change before saving.</p>
+            <div class="se-address"><Globe2 :size="15" /><span>{{ isPlatformMode ? seoUrl : liveHost }}</span><button v-if="!isPlatformMode" class="wl-icon-btn" aria-label="Copy website address" @click="copyLink"><Copy :size="14" /></button></div>
+            <router-link v-if="!isPlatformMode" to="/website-domain" class="wl-btn wl-btn-soft se-wide"><Link2 :size="15" /> Connect your domain <ArrowRight :size="14" /></router-link>
+          </section>
 
-    <!-- Non-super-admin staff with no provider context -->
-    <div v-if="!ownerId && !isPlatformMode" class="wl-empty">
-      <Globe2 :size="34" />
-      <h3>Pick a provider to brand</h3>
-      <p>White-label sites belong to a provider business. Switch to a provider with the role switcher (top bar) to set up their site.</p>
-    </div>
-
-    <div v-else-if="loading" class="wl-empty"><Loader :size="22" class="spin" /> Loading…</div>
-
-    <div v-else class="wl-layout">
-      <nav class="wl-tabs" aria-label="Website settings sections">
-        <button v-for="tab in websiteTabs" :key="tab.key" type="button" :aria-pressed="websiteTab === tab.key"
-          :class="{ active: websiteTab === tab.key }" @click="websiteTab = tab.key">
-          <component :is="tab.icon" :size="17" />{{ tab.label }}
-          <span v-if="tab.key === 'sections' && sectionsVerification === 'mismatch'" class="wl-tab-alert" title="Website settings need attention" aria-label="Needs attention">!</span>
-        </button>
-      </nav>
-      <!-- ── Settings ── -->
-      <div class="wl-col wl-settings" :class="`wl-tab-${websiteTab}`">
-        <!-- Marketplace note (platform mode) -->
-        <div v-if="isPlatformMode" v-show="websiteTab === 'branding'" class="wl-card">
-          <div class="wl-card-title">Public marketplace</div>
-          <div class="wl-card-sub">This is the main Bookboll site every customer sees by default. Your changes here apply to the whole marketplace.</div>
-          <div class="wl-linkrow">
-            <Globe2 :size="16" />
-            <span class="wl-link">{{ siteOrigin }}</span>
-            <button class="wl-icon-btn" title="Open site" @click="openMarketplace"><ExternalLink :size="15" /></button>
-          </div>
-        </div>
-
-        <!-- Your website — status, address, publish, branding, domain. One clean
-             column: rows separated by hairlines, no boxes-inside-boxes. -->
-        <div v-if="!isPlatformMode" v-show="websiteTab === 'branding'" class="wl-card wl-site">
-          <div class="wl-site-head">
-            <div class="wl-card-title">Your website</div>
-            <span class="wl-state" :class="{ on: f.brand_enabled }"><span class="wl-state-dot"></span>{{ f.brand_enabled ? 'Live' : 'Draft' }}</span>
-          </div>
-
-          <!-- The address, front and center -->
-          <div class="wl-addr" data-no-translate>
-            <Globe2 :size="16" class="wl-addr-ico" />
-            <span class="wl-addr-host">{{ liveHost }}</span>
-            <button class="wl-icon-btn" title="Copy link" @click="copyLink"><Copy :size="15" /></button>
-            <button class="wl-icon-btn" :title="openSiteLabel" @click="openPreview"><ExternalLink :size="15" /></button>
-          </div>
-
-          <!-- Publishing lives with Save at the top & bottom of the page; the card
-               only signals the state (Live/Draft pill + this hint while draft). -->
-          <div v-if="!f.brand_enabled" class="wl-pub-hint">Only you can see it until you publish (top-right button). The preview always works, and you can unpublish anytime.</div>
-          <div class="wl-hr"></div>
-
-          <!-- Custom domain → its own page (right under the site address it replaces) -->
-          <router-link to="/website-domain" class="wl-row wl-row-link">
-            <div class="wl-row-txt">
-              <div class="wl-row-name"><Link2 :size="14" /> {{ f.brand_custom_domain || 'Use your own domain' }}</div>
-              <div class="wl-row-desc">{{ f.brand_custom_domain ? (f.brand_domain_status === 'active' ? 'Connected — manage it' : 'Pending DNS — finish setup') : 'e.g. book.myclub.com' }}</div>
-            </div>
-            <ArrowRight :size="15" class="wl-row-arrow" />
-          </router-link>
-
-          <div class="wl-hr"></div>
-
-          <!-- White-label branding (Premium) — instant toggle -->
-          <div class="wl-row">
-            <div class="wl-row-txt">
-              <div class="wl-row-name">White-label branding <em class="wl-row-name-sub">(remove Bookboll branding)</em> <span class="prem-lock">Premium</span></div>
-              <div class="wl-row-desc">{{ f.brand_whitelabel ? 'Bookboll branding removed — only the small footer credit shows.' : 'Hide the “Powered by Bookboll” badge (a small footer credit remains).' }}</div>
-            </div>
-            <label class="wl-switch" :class="{ busy: wlbSaving }" @click.prevent="toggleWhitelabel">
-              <input type="checkbox" :checked="f.brand_whitelabel" readonly />
-              <span class="wl-slider"></span>
-            </label>
-          </div>
-        </div>
-
-        <!-- Identity -->
-        <div v-show="websiteTab === 'branding'" class="wl-card wl-identity">
-          <div class="wl-card-title">Logo &amp; name</div>
-
-          <div class="wl-logo-row">
-            <div class="wl-logo-prev" :class="{ img: f.brand_logo_url }" :style="f.brand_logo_url ? { backgroundImage: `url(${f.brand_logo_url})` } : {}">
-              <span v-if="!f.brand_logo_url">{{ initials(f.brand_name) }}</span>
-            </div>
-            <div class="wl-logo-actions">
-              <button class="wl-btn wl-btn-soft" :disabled="uploading" @click="logoInput?.click()">
-                <Loader v-if="uploading" :size="15" class="spin" /><Upload v-else :size="15" />
-                {{ uploading ? 'Uploading…' : (f.brand_logo_url ? 'Replace logo' : 'Upload logo') }}
-              </button>
-              <button v-if="f.brand_logo_url" class="wl-btn wl-btn-ghost" @click="f.brand_logo_url = ''">Remove</button>
-              <input ref="logoInput" type="file" accept="image/*" hidden @change="onLogoPick" />
-              <div v-if="!imageUploadConfigured()" class="wl-warn">Image upload isn’t available right now.</div>
-            </div>
-          </div>
-
-          <!-- Homepage hero background — the default hero uses logo + this image +
-               name + tagline; extra banners come from Home banners. -->
-          <div v-if="!isPlatformMode" class="wl-herobg">
-            <div class="wl-herobg-prev" :class="{ img: pages.home.hero_image }"
-                 :style="pages.home.hero_image ? { backgroundImage: `url(${pages.home.hero_image})` } : {}">
-              <span v-if="!pages.home.hero_image">Brand colors</span>
-            </div>
-            <div class="wl-logo-actions">
-              <div class="wl-herobg-label">Homepage hero background <em>(optional)</em></div>
-              <div class="wl-herobg-hint">Shown behind your name &amp; tagline at the top of your homepage. Without one, your brand colors are used.</div>
-              <div class="wl-herobg-btns">
-                <button class="wl-btn wl-btn-soft" :disabled="heroBgUploading || pagesSaving || sectionsSaving || saving" @click="heroBgInput?.click()">
-                  <Loader v-if="heroBgUploading" :size="15" class="spin" /><Upload v-else :size="15" />
-                  {{ heroBgUploading ? 'Uploading…' : (pages.home.hero_image ? 'Replace image' : 'Upload image') }}
+          <section v-show="websiteTab === 'appearance'" class="wl-card se-appearance">
+            <header class="se-card-heading"><span class="se-icon"><Palette :size="21" /></span><div><h2>Appearance</h2><p>Theme and colours</p></div></header>
+            <div v-if="!isPlatformMode" class="se-card-part">
+              <h3>Choose your style</h3><p>Change the look. Keep your content.</p>
+              <div class="se-theme-grid">
+                <button v-for="theme in SITE_THEMES" :key="theme.id" class="se-theme" :class="{selected: design.theme === theme.id}" :aria-pressed="design.theme === theme.id" @click="design.theme = theme.id">
+                  <span class="se-theme-preview" :class="theme.id" :style="thumbnailStyle" aria-hidden="true"><span class="mini-nav"><i />•••</span><span class="mini-hero"><span class="mini-copy"><b>Your <br />next session.</b><i /><span class="mini-button"></span></span><span class="mini-art"><i /><i /></span></span><span class="mini-cards"><i /><i /><i /></span></span>
+                  <span class="se-theme-name">{{ theme.name }}<Check v-if="design.theme === theme.id" :size="16" /></span><small>{{ theme.description }}</small>
                 </button>
-                <button v-if="pages.home.hero_image" class="wl-btn wl-btn-ghost" :disabled="heroBgUploading || pagesSaving || sectionsSaving || saving" @click="removeHeroBg">Remove</button>
               </div>
-              <input ref="heroBgInput" type="file" accept="image/*" hidden @change="onHeroBgPick" />
             </div>
-          </div>
+            <div class="se-card-part">
+              <h3>Colours</h3><p>Start with a palette, or make it your own.</p>
+              <div class="se-palettes">
+                <button v-for="palette in SITE_PALETTES" :key="palette.name" :aria-label="'Use ' + palette.name + ' palette'" :aria-pressed="design.background === palette.background && f.brand_primary === palette.primary" @click="pickPalette(palette)">
+                  <span :style="paletteStyle(palette)"><b>Aa</b><i /></span><small>{{ palette.name }}</small>
+                </button>
+              </div>
+              <div class="se-colour-field"><label for="site-background">Background<small>The page behind your content</small></label><div class="se-colour-input"><input type="color" :value="normalizeColor(design.background)" @input="design.background = $event.target.value" aria-label="Choose background colour" /><input id="site-background" v-model="design.background" maxlength="7" aria-label="Background hex colour" spellcheck="false" /></div></div>
+              <div class="se-colour-field"><label for="site-primary">Primary<small>Buttons and highlights</small></label><div class="se-colour-input"><input type="color" :value="normalizeColor(f.brand_primary)" @input="f.brand_primary = $event.target.value" aria-label="Choose primary colour" /><input id="site-primary" v-model="f.brand_primary" maxlength="7" aria-label="Primary hex colour" spellcheck="false" /></div></div>
+              <p v-if="!validColours" class="se-error" role="alert">Enter a hex colour, such as #2563eb.</p>
+              <div class="se-colour-note"><Check :size="16" /> Text, cards and button labels adjust automatically.</div>
+            </div>
+          </section>
 
-          <label class="wl-field">
-            <span class="wl-label">{{ isPlatformMode ? 'Marketplace name' : 'Business name' }}</span>
-            <input class="wl-input" v-model="f.brand_name" :placeholder="isPlatformMode ? 'e.g. Bookboll' : 'e.g. Cairo Elite Sports'" maxlength="60" />
-          </label>
-          <label class="wl-field">
-            <span class="wl-label">Tagline <em>(optional)</em></span>
-            <input class="wl-input" v-model="f.brand_tagline" placeholder="e.g. Book courts &amp; join games in Cairo" maxlength="90" />
-          </label>
+          <section v-show="websiteTab === 'images'" class="wl-card">
+            <header class="se-card-heading"><span class="se-icon rose"><Images :size="21" /></span><div><h2>Logo &amp; banner</h2><p>Your brand, front and centre</p></div></header>
+            <div class="se-card-part">
+              <div class="se-image-fields"><div><h3>Logo</h3><button class="se-image-upload logo" :disabled="uploading" @click="logoInput?.click()"><img v-if="f.brand_logo_url" :src="f.brand_logo_url" alt="Website logo" /><Upload v-else :size="25" /><span>{{ uploading ? 'Uploading…' : f.brand_logo_url ? 'Replace logo' : 'Add logo' }}</span></button><button v-if="f.brand_logo_url" class="se-text-btn" @click="f.brand_logo_url = ''">Remove</button></div>
+                <div v-if="!isPlatformMode"><h3>Welcome banner</h3><button class="se-image-upload banner" :disabled="heroBgUploading" @click="heroBgInput?.click()"><img v-if="pages.home.hero_image" :src="pages.home.hero_image" alt="Welcome banner" /><ImageIcon v-else :size="25" /><span>{{ heroBgUploading ? 'Uploading…' : pages.home.hero_image ? 'Replace banner' : 'Add banner' }}</span></button><button v-if="pages.home.hero_image" class="se-text-btn" @click="removeHeroBg">Remove</button></div></div>
+              <input ref="logoInput" type="file" accept="image/*" hidden @change="onLogoPick" /><input ref="heroBgInput" type="file" accept="image/*" hidden @change="onHeroBgPick" />
+              <p>Images go live when you save changes.</p>
+              <router-link to="/banners" class="wl-btn wl-btn-soft se-wide"><Images :size="15" /> Manage additional banners <ArrowRight :size="14" /></router-link>
+            </div>
+          </section>
+          <section v-show="websiteTab === 'images' || (isPlatformMode && websiteTab === 'appearance')" class="wl-card">
+            <h2>Website identity</h2><label class="wl-field"><span class="wl-label">Website name</span><input class="wl-input" v-model="f.brand_name" maxlength="160" /></label><label class="wl-field"><span class="wl-label">Tagline</span><textarea class="wl-input" rows="2" v-model="f.brand_tagline" maxlength="500" /></label>
+          </section>
+
+          <section v-if="!isPlatformMode" v-show="websiteTab === 'content'" class="wl-card">
+            <header class="se-card-heading"><span class="se-icon violet"><LayoutDashboard :size="21" /></span><div><h2>Sections &amp; content</h2><p>Arrange what customers see</p></div></header>
+            <div class="se-card-part"><div class="se-row"><h3>Your sections</h3><span class="se-count">{{ sectionCount }} / {{ WEBSITE_SECTIONS.length }}</span></div><p>Drag to reorder, or use the arrow buttons.</p>
+              <div class="se-sections">
+                <article v-for="(section,index) in orderedSections" :key="section.key" class="se-section" :class="{hidden: !sections[section.key]}" @dragover.prevent @drop.prevent="dropSection(section.key)">
+                  <div class="se-section-main"><span class="se-grip" draggable="true" @dragstart="draggedSection = section.key" @dragend="draggedSection = ''" :aria-label="'Drag ' + section.name"><GripVertical :size="17" /></span><span class="se-section-icon"><component :is="sectionTools[section.key].icon" :size="21" /></span><div><h3>{{ section.name }}</h3><small>{{ sectionContentHint(section.key) || section.description }}</small></div></div>
+                  <div class="se-section-actions"><button class="wl-icon-btn" :disabled="index === 0" :aria-label="'Move ' + section.name + ' up'" @click="moveSection(section.key,-1)"><ChevronUp :size="17" /></button><button class="wl-icon-btn" :disabled="index === orderedSections.length - 1" :aria-label="'Move ' + section.name + ' down'" @click="moveSection(section.key,1)"><ChevronDown :size="17" /></button><span />
+                    <button class="wl-btn wl-btn-soft" :aria-pressed="sections[section.key]" :aria-label="'Toggle ' + section.name + ' visibility'" @click="sections[section.key] = !sections[section.key]"><Eye v-if="sections[section.key]" :size="16" /><EyeOff v-else :size="16" />{{ sections[section.key] ? 'Visible' : 'Hidden' }}</button>
+                    <button v-if="section.key === 'hero'" class="wl-btn wl-btn-soft" @click="websiteTab = 'images'"><Pencil :size="15" /> Edit</button>
+                    <button v-else-if="sectionTools[section.key].page" class="wl-btn wl-btn-soft" @click="pageModal = sectionTools[section.key].page"><Pencil :size="15" /> Edit</button>
+                    <router-link v-else class="wl-btn wl-btn-soft" :to="sectionTools[section.key].to"><Pencil :size="15" /> Edit</router-link>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="!isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card"><h2>Publishing &amp; branding</h2><p>{{ f.brand_enabled ? 'Your website is available to customers.' : 'Your website is only available in preview.' }}</p><button class="wl-btn wl-btn-soft se-wide" :disabled="publishing || saving" @click="setPublished(!f.brand_enabled)">{{ f.brand_enabled ? 'Unpublish site' : 'Publish site' }}</button><div class="se-row se-branding-row"><div><h3>Bookboll branding</h3><p>Show the powered-by badge.</p></div><button class="se-switch" role="switch" :aria-checked="!f.brand_whitelabel" aria-label="Show Bookboll branding" :disabled="wlbSaving" @click="toggleWhitelabel"><i /></button></div></section>
+        <!-- Languages (provider storefront only) — one dropdown + compact code pills -->
+        <div v-if="!isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card">
+          <div class="wl-card-title"><Languages :size="14" style="vertical-align:-2px" /> Site languages</div>
+          <div class="wl-card-sub">Pick the languages your site offers — leave empty to offer all {{ SUPPORTED_LOCALES.length }}. Everything is translated automatically.</div>
+          <div class="wl-lang-row" data-no-translate>
+            <MultiSelect v-model="f.brand_languages" :options="langOptions" placeholder="All languages (default)" :max-display="2" />
+          </div>
+          <div class="wl-lang-minis" data-no-translate>
+            <span class="wl-lang-mini locked" title="English is always available">EN</span>
+            <span v-for="c in f.brand_languages" :key="c" class="wl-lang-mini">{{ langShort(c) }}</span>
+            <span v-if="langAll" class="wl-lang-mini all">+ all {{ SUPPORTED_LOCALES.length - 1 }} more</span>
+          </div>
         </div>
 
-        <!-- Colors -->
-        <div v-show="websiteTab === 'branding'" class="wl-card wl-palette">
-          <div class="wl-card-title">Brand colors</div>
-          <template v-if="!isPlatformMode">
-            <p class="wl-card-sub">Try Qatar’s burgundy, desert sands or oasis greens. You can also use your own colours.</p>
-            <div class="wl-brand-presets" aria-label="Brand colour palettes">
-              <button v-for="palette in BRAND_PALETTES" :key="palette.name" type="button"
-                :aria-pressed="f.brand_primary === palette.primary && f.brand_accent === palette.accent"
-                @click="f.brand_primary = palette.primary; f.brand_accent = palette.accent">
-                <span :style="{ background: palette.primary }"></span><span :style="{ background: palette.accent }"></span>{{ palette.name }}
-              </button>
-            </div>
-          </template>
-          <div class="wl-colors">
-            <div class="wl-color">
-              <span class="wl-label">Primary</span>
-              <div class="wl-color-row">
-                <input type="color" class="wl-swatch" v-model="f.brand_primary" />
-                <input class="wl-input wl-hex" v-model="f.brand_primary" spellcheck="false" maxlength="7" />
-              </div>
-            </div>
-            <div class="wl-color">
-              <span class="wl-label">Accent</span>
-              <div class="wl-color-row">
-                <input type="color" class="wl-swatch" v-model="f.brand_accent" />
-                <input class="wl-input wl-hex" v-model="f.brand_accent" spellcheck="false" maxlength="7" />
-              </div>
-            </div>
+        <!-- SEO -->
+        <div v-show="websiteTab === 'settings'" class="wl-card">
+          <div class="wl-card-title"><Search :size="14" style="vertical-align:-2px" /> Search engine listing (SEO)</div>
+          <div class="wl-card-sub">How your {{ isPlatformMode ? 'marketplace' : 'site' }} appears in Google. Leave blank to use your name &amp; tagline.</div>
+          <label class="wl-field">
+            <span class="wl-label">Meta title <em>{{ (f.brand_meta_title || '').length }}/60</em></span>
+            <input class="wl-input" v-model="f.brand_meta_title" maxlength="60" placeholder="e.g. Cairo Elite Sports — Book courts &amp; classes" />
+          </label>
+          <label class="wl-field">
+            <span class="wl-label">Meta description <em>{{ (f.brand_meta_description || '').length }}/160</em></span>
+            <textarea class="wl-input wl-textarea" v-model="f.brand_meta_description" maxlength="160" rows="2" placeholder="A short sentence describing your site for search results."></textarea>
+          </label>
+          <div class="seo-snippet">
+            <div class="seo-snip-url">{{ seoUrl }}</div>
+            <div class="seo-snip-title">{{ seoTitle }}</div>
+            <div class="seo-snip-desc">{{ seoDesc }}</div>
           </div>
-          <button class="wl-btn wl-btn-ghost wl-reset" @click="f.brand_primary = DEFAULT_PRIMARY; f.brand_accent = DEFAULT_ACCENT">Reset to Bookboll teal</button>
         </div>
 
-        <!-- ── Admin dashboard branding (platform mode) — the INTERNAL back-office
-             chrome, separate from the marketplace brand above. -->
-        <div v-if="isPlatformMode" v-show="websiteTab === 'branding'" class="wl-card wl-admincard">
+
+        <div v-if="isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card wl-admincard">
           <div class="wl-card-title"><LayoutDashboard :size="14" style="vertical-align:-2px" /> Admin dashboard</div>
           <div class="wl-card-sub">The logo &amp; accent colour of the internal dashboard your team uses — separate from the customer marketplace above. Changes here apply instantly.</div>
 
@@ -773,177 +733,22 @@ function initials(n) { return (n || '?').trim().split(' ').map(s => s[0]).slice(
           <button class="wl-btn wl-btn-ghost wl-reset" @click="resetAdminPrimary">Reset dashboard colour</button>
         </div>
 
-        <!-- Home banners moved to their own page (My Website → Home banners / /banners) -->
 
-        <section v-if="!isPlatformMode" v-show="websiteTab === 'sections'" class="wl-card wl-sections" aria-labelledby="website-sections-title">
-          <div class="wl-sections-heading"><div><h2 id="website-sections-title" class="wl-card-title">Build your homepage</h2><p class="wl-card-sub">Choose what to show, then add or edit its content.</p></div><span>{{ sectionCount }} of {{ WEBSITE_SECTIONS.length }} enabled</span></div>
-          <div class="wl-section-groups">
-          <section v-for="group in sectionGroups" :key="group.name" class="wl-section-group">
-            <header><h3>{{ group.name }}</h3><p>{{ group.description }}</p></header>
-            <div class="wl-section-list">
-              <div v-for="key in group.keys" :key="key" class="wl-section-row" :class="{ 'is-hidden': !sections[key] }">
-                <span class="wl-section-icon"><component :is="sectionTools[key].icon" :size="20" /></span>
-                <span class="wl-section-copy">
-                  <label class="wl-section-name" :for="`section-switch-${key}`" :id="`section-name-${key}`">{{ sectionByKey(key).name }}</label>
-                  <span class="wl-section-desc" :id="`section-desc-${key}`">{{ sectionByKey(key).description }}</span>
-                  <span v-if="sections[key] && sectionContentHint(key)" class="wl-section-content-hint">{{ sectionContentHint(key) }}</span>
-                  <router-link v-if="sectionTools[key].to" :to="sectionTools[key].to" class="wl-section-edit">{{ sectionTools[key].action }}<ArrowRight :size="12" /></router-link>
-                  <button v-else type="button" class="wl-section-edit" @click="pageModal = sectionTools[key].page">{{ sectionTools[key].action }}<ArrowRight :size="12" /></button>
-                </span>
-                <label class="wl-section-control" :for="`section-switch-${key}`">
-                  <span class="wl-section-state">{{ sections[key] ? 'Enabled' : 'Hidden' }}</span>
-                  <span class="wl-section-switch">
-                    <input :id="`section-switch-${key}`" type="checkbox" role="switch" v-model="sections[key]"
-                      :aria-labelledby="`section-name-${key}`" :aria-describedby="`section-desc-${key}`"
-                      :disabled="sectionsSaving || saving || pagesSaving || heroBgUploading" />
-                    <span aria-hidden="true"></span>
-                  </span>
-                </label>
-              </div>
-            </div>
-          </section>
-          </div>
-          <p class="wl-hint">Hidden sections keep their content. Enabled sections appear once you add content. These switches do not remove your booking pages or venue details.</p>
-          <div v-if="sectionsVerification === 'mismatch' || sectionsVerification === 'unavailable'" class="wl-section-notice" role="alert">
-            <strong>{{ sectionsVerification === 'mismatch' ? 'Your website has not applied these settings' : 'We could not check your website' }}</strong>
-            <p v-if="sectionsVerification === 'mismatch'">Your choices are saved, but these sections still have different visibility on the website: {{ sectionsMismatched.map(section => section.name).join(', ') }}. Bookboll needs to update the website settings connection.</p>
-            <p v-else>Your choices are saved. Check again to confirm what visitors see.</p>
-            <button type="button" class="wl-btn wl-btn-ghost" :disabled="sectionsSaving || saving" @click="checkWebsiteSections">Check website again</button>
-          </div>
-          <div class="wl-section-actions">
-            <span role="status">{{ sectionsStatus }}</span>
-            <button type="button" class="wl-btn wl-btn-primary" :disabled="!sectionsDirty || sectionsSaving || saving || pagesSaving || heroBgUploading" @click="saveSections">
-              <Loader v-if="sectionsSaving" :size="15" class="spin" /><Check v-else :size="15" />
-              {{ sectionsSaving ? 'Saving…' : 'Save sections' }}
-            </button>
-          </div>
-        </section>
-
-        <!-- Content management is separate from homepage visibility. -->
-        <div v-if="!isPlatformMode" v-show="websiteTab === 'content'" class="wl-card wl-content">
-          <div class="wl-card-title"><Sparkles :size="14" style="vertical-align:-2px" /> Website content</div>
-          <div class="wl-card-sub">Manage your pages, listings and updates. Use Website sections to control their homepage visibility.</div>
-          <div class="wl-mods">
-            <!-- Simple pages: live as soon as they have content, edited right here -->
-            <div class="wl-mod2" :class="{ on: aboutLive }">
-              <span class="wl-mod-ico"><Newspaper :size="16" /></span>
-              <div class="wl-mod-body">
-                <div class="wl-mod-name">About us
-                  <span v-if="aboutLive" class="wl-mod-on"><CircleCheck :size="12" /> Page ready</span>
-                  <span v-else class="wl-mod-off">Not showing yet</span>
-                </div>
-                <div class="wl-mod-desc">A few lines about your business.</div>
-              </div>
-              <button type="button" class="wl-mod-add" :class="{ ghost: aboutLive }" @click="pageModal = 'about'">
-                <Plus v-if="!aboutLive" :size="13" /> {{ aboutLive ? 'Edit' : 'Write it' }}
-              </button>
-            </div>
-            <div class="wl-mod2" :class="{ on: contactLive }">
-              <span class="wl-mod-ico"><Store :size="16" /></span>
-              <div class="wl-mod-body">
-                <div class="wl-mod-name">Contact us
-                  <span v-if="contactLive" class="wl-mod-on"><CircleCheck :size="12" /> Page ready</span>
-                  <span v-else class="wl-mod-off">Not showing yet</span>
-                </div>
-                <div class="wl-mod-desc">Phone, WhatsApp, email &amp; directions.</div>
-              </div>
-              <button type="button" class="wl-mod-add" :class="{ ghost: contactLive }" @click="pageModal = 'contact'">
-                <Plus v-if="!contactLive" :size="13" /> {{ contactLive ? 'Edit' : 'Add details' }}
-              </button>
-            </div>
-            <div v-for="m in siteModules" :key="m.key" class="wl-mod2" :class="{ on: m.count > 0 }">
-              <span class="wl-mod-ico"><component :is="m.icon" :size="16" /></span>
-              <div class="wl-mod-body">
-                <div class="wl-mod-name">
-                  {{ m.name }}
-                  <span v-if="m.count > 0" class="wl-mod-on"><CircleCheck :size="12" /> {{ m.count }} added</span>
-                  <span v-else class="wl-mod-off">Not showing yet</span>
-                </div>
-                <div class="wl-mod-desc">{{ m.desc }}</div>
-              </div>
-              <router-link :to="m.addTo" class="wl-mod-add" :class="{ ghost: m.count > 0 }">
-                <Plus :size="13" /> {{ m.count > 0 ? 'Add more' : m.addLabel }}
-              </router-link>
-            </div>
-          </div>
         </div>
-
-        <!-- Languages (provider storefront only) — one dropdown + compact code pills -->
-        <div v-if="!isPlatformMode" v-show="websiteTab === 'settings'" class="wl-card">
-          <div class="wl-card-title"><Languages :size="14" style="vertical-align:-2px" /> Site languages</div>
-          <div class="wl-card-sub">Pick the languages your site offers — leave empty to offer all {{ SUPPORTED_LOCALES.length }}. Everything is translated automatically.</div>
-          <div class="wl-lang-row" data-no-translate>
-            <MultiSelect v-model="f.brand_languages" :options="langOptions" placeholder="All languages (default)" :max-display="2" />
-          </div>
-          <div class="wl-lang-minis" data-no-translate>
-            <span class="wl-lang-mini locked" title="English is always available">EN</span>
-            <span v-for="c in f.brand_languages" :key="c" class="wl-lang-mini">{{ langShort(c) }}</span>
-            <span v-if="langAll" class="wl-lang-mini all">+ all {{ SUPPORTED_LOCALES.length - 1 }} more</span>
-          </div>
-        </div>
-
-        <!-- SEO -->
-        <div v-show="websiteTab === 'settings'" class="wl-card">
-          <div class="wl-card-title"><Search :size="14" style="vertical-align:-2px" /> Search engine listing (SEO)</div>
-          <div class="wl-card-sub">How your {{ isPlatformMode ? 'marketplace' : 'site' }} appears in Google. Leave blank to use your name &amp; tagline.</div>
-          <label class="wl-field">
-            <span class="wl-label">Meta title <em>{{ (f.brand_meta_title || '').length }}/60</em></span>
-            <input class="wl-input" v-model="f.brand_meta_title" maxlength="60" placeholder="e.g. Cairo Elite Sports — Book courts &amp; classes" />
-          </label>
-          <label class="wl-field">
-            <span class="wl-label">Meta description <em>{{ (f.brand_meta_description || '').length }}/160</em></span>
-            <textarea class="wl-input wl-textarea" v-model="f.brand_meta_description" maxlength="160" rows="2" placeholder="A short sentence describing your site for search results."></textarea>
-          </label>
-          <div class="seo-snippet">
-            <div class="seo-snip-url">{{ seoUrl }}</div>
-            <div class="seo-snip-title">{{ seoTitle }}</div>
-            <div class="seo-snip-desc">{{ seoDesc }}</div>
-          </div>
-        </div>
-
-        <!-- Custom domain now lives on its own page: My Website → Custom domain (/website-domain) -->
-
-        <div v-show="websiteTab === 'branding' || websiteTab === 'settings'" class="wl-save">
-          <button v-if="!isPlatformMode" class="wl-btn" :class="f.brand_enabled ? 'wl-btn-ghost' : 'wl-btn-publish'" :disabled="publishing" @click="setPublished(!f.brand_enabled)">
-            <Loader v-if="publishing" :size="16" class="spin" /><Globe2 v-else-if="!f.brand_enabled" :size="16" />
-            {{ publishing ? '…' : (f.brand_enabled ? 'Unpublish site' : 'Publish my site') }}
-          </button>
-          <button class="wl-btn wl-btn-primary" :disabled="saving || sectionsSaving || pagesSaving || heroBgUploading || !canSave" @click="save">
-            <Loader v-if="saving" :size="16" class="spin" /><Check v-else :size="16" />
-            {{ saving ? 'Saving…' : 'Save changes' }}
-          </button>
-        </div>
-      </div>
-
-      <!-- ── Live preview (real storefront, at the bottom) ── -->
-      <section class="wl-preview-bottom" aria-labelledby="site-preview-title">
-        <div class="wl-preview-head">
-          <div>
-            <h2 id="site-preview-title" class="wl-preview-label">Live preview</h2>
-            <p class="wl-preview-description">Your saved {{ isPlatformMode ? 'marketplace' : 'website' }}. Save changes, then refresh to see the latest version.</p>
-          </div>
-          <div class="wl-preview-tools">
-            <div class="wl-device-toggle">
-              <button type="button" :class="{ on: previewDevice === 'desktop' }" :aria-pressed="previewDevice === 'desktop'" @click="previewDevice = 'desktop'" title="Desktop preview"><Monitor :size="16" /><span>Desktop</span></button>
-              <button type="button" :class="{ on: previewDevice === 'mobile' }" :aria-pressed="previewDevice === 'mobile'" @click="previewDevice = 'mobile'" title="Mobile preview"><Smartphone :size="16" /><span>Mobile</span></button>
-            </div>
-            <button class="wl-icon-btn" title="Reload preview" @click="reloadPreview"><RefreshCw :size="15" /></button>
-            <button class="wl-icon-btn" :title="isPlatformMode ? 'Open site' : openSiteLabel" @click="isPlatformMode ? openMarketplace() : openPreview()"><ExternalLink :size="15" /></button>
-          </div>
-        </div>
-        <div class="wl-frame-wrap" :class="previewDevice">
-          <iframe :key="iframeKey" :src="iframeSrc" class="wl-frame" title="Storefront preview" loading="eager"></iframe>
-        </div>
+      </aside>
+      <section class="se-preview" aria-label="Website preview">
+        <header class="se-preview-toolbar"><span class="se-preview-label"><i /> Live preview</span><div class="se-device-switch"><button :class="{active: previewDevice === 'desktop'}" :aria-pressed="previewDevice === 'desktop'" @click="previewDevice = 'desktop'"><Monitor :size="16" /><span>Desktop</span></button><button :class="{active: previewDevice === 'mobile'}" :aria-pressed="previewDevice === 'mobile'" @click="previewDevice = 'mobile'"><Smartphone :size="16" /><span>Mobile</span></button></div><button class="se-refresh" @click="reloadPreview" aria-label="Refresh preview"><RefreshCw :size="16" /></button></header>
+        <div ref="previewStage" class="se-preview-stage"><div class="se-frame-wrap" :class="previewDevice" :style="{width: viewportWidth * previewScale + 'px', height: previewHeight * previewScale + 'px'}"><iframe ref="previewFrame" :key="iframeKey" :src="iframeSrc" @load="sendDraft" title="Website live preview" :style="{width: viewportWidth + 'px', height: previewHeight + 'px', transform: 'scale(' + previewScale + ')'}"></iframe></div></div>
+        <footer class="se-preview-footer">Preview of your {{ dirty ? 'unsaved changes' : 'saved website' }} <span>·</span> {{ !isPlatformMode && !f.brand_enabled ? 'Publish when you’re ready' : 'Save changes to update your website' }}</footer>
       </section>
     </div>
-
     <!-- About page editor — one box of text, that's the whole setup -->
-    <div v-if="pageModal === 'about'" class="modal-backdrop" @click.self="pageModal = ''">
-      <div class="modal wl-page-modal" v-dialog="() => pageModal = ''">
+    <div v-if="pageModal === 'about'" class="modal-backdrop" @click.self="cancelPageEdit">
+      <div class="modal wl-page-modal" v-dialog="cancelPageEdit">
         <div class="modal-header"><div class="modal-title">About us</div>
-          <button class="wl-icon-btn" @click="pageModal = ''" aria-label="Close"><X :size="16" /></button></div>
+          <button class="wl-icon-btn" @click="cancelPageEdit" aria-label="Close"><X :size="16" /></button></div>
         <div class="modal-body">
-          <p class="wl-pm-hint">Tell customers who you are — 2 or 3 short paragraphs is perfect. It goes live the moment you save.</p>
+          <p class="wl-pm-hint">Tell customers who you are — 2 or 3 short paragraphs is perfect. Use Save changes when you’re ready to publish your edits.</p>
           <textarea v-model="pages.about.text" rows="8" aria-label="About your business" class="wl-input wl-textarea"
             placeholder="We're a family-run sports club in Doha, open since 2015…"></textarea>
 
@@ -966,17 +771,17 @@ function initials(n) { return (n || '?').trim().split(' ').map(s => s[0]).slice(
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" @click="pageModal = ''">Cancel</button>
-          <button class="btn btn-primary" :disabled="pagesSaving" @click="savePages"><Check :size="14" />{{ pagesSaving ? 'Saving…' : 'Save' }}</button>
+          <button class="btn btn-secondary" @click="cancelPageEdit">Cancel</button>
+          <button class="btn btn-primary" :disabled="pagesSaving" @click="savePages"><Check :size="14" />Done</button>
         </div>
       </div>
     </div>
 
     <!-- Contact page editor — fill any field; empty ones simply don't show -->
-    <div v-if="pageModal === 'contact'" class="modal-backdrop" @click.self="pageModal = ''">
-      <div class="modal wl-page-modal" v-dialog="() => pageModal = ''">
+    <div v-if="pageModal === 'contact'" class="modal-backdrop" @click.self="cancelPageEdit">
+      <div class="modal wl-page-modal" v-dialog="cancelPageEdit">
         <div class="modal-header"><div class="modal-title">Contact us</div>
-          <button class="wl-icon-btn" @click="pageModal = ''" aria-label="Close"><X :size="16" /></button></div>
+          <button class="wl-icon-btn" @click="cancelPageEdit" aria-label="Close"><X :size="16" /></button></div>
         <div class="modal-body">
           <p class="wl-pm-hint">Fill in what you have — empty fields just don't appear on the page.</p>
           <div class="wl-pm-grid">
@@ -1007,14 +812,13 @@ function initials(n) { return (n || '?').trim().split(' ').map(s => s[0]).slice(
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" @click="pageModal = ''">Cancel</button>
-          <button class="btn btn-primary" :disabled="pagesSaving" @click="savePages"><Check :size="14" />{{ pagesSaving ? 'Saving…' : 'Save' }}</button>
+          <button class="btn btn-secondary" @click="cancelPageEdit">Cancel</button>
+          <button class="btn btn-primary" :disabled="pagesSaving" @click="savePages"><Check :size="14" />Done</button>
         </div>
       </div>
     </div>
   </div>
 </template>
-
 <style scoped>
 .wl-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 60px 24px; color: var(--text-muted); background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 16px; }
 .wl-empty h3 { margin: 4px 0 0; color: var(--text); font-size: 17px; }
@@ -1344,4 +1148,62 @@ function initials(n) { return (n || '?').trim().split(' ').map(s => s[0]).slice(
 .wl-section-control { min-height:44px; cursor:pointer; flex-shrink:0; }.wl-sections .wl-section-state { font-size:12px; min-width:48px; }
 .wl-sections .wl-section-actions { padding-top:20px; border-top:1px solid var(--border); }
 @media(max-width:600px) { .wl-sections .wl-section-row { gap:10px; }.wl-section-icon { display:none; }.wl-sections .wl-section-state { display:block; min-width:0; font-size:11px; }.wl-section-control { flex-direction:column-reverse; gap:5px; }.wl-section-edit { min-height:40px; } }
+
+/* Editor workspace: neutral controls, independent of the customer's palette. */
+.website-page { padding: 0; max-width: none; --text:#172a38; --text-muted:#607589; --text-secondary:#496074; --surface:#fff; --border:#dfe6ed; --primary:#245cf4; --bg:#f4f7f9; }
+.se-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 22px; background:#fff; border:1px solid #dfe6ed; border-radius:16px 16px 0 0; }
+.se-heading,.se-header-actions,.se-row { display:flex; align-items:center; gap:12px; }
+.se-row { justify-content:space-between; }
+.se-heading h1 { font-size:21px; line-height:1.3; margin:0; color:#172a38; }
+.se-heading p { font-size:12px; margin:3px 0 0; color:#607589; }
+.se-icon { width:42px; height:42px; border-radius:13px; display:grid; place-items:center; flex:none; background:#e9f3fa; color:#087f8c; }
+.se-icon.rose { background:#fff0f3; color:#ba305b; }.se-icon.violet { background:#f1edff; color:#6646cf; }
+.se-save-status { font-size:12px; color:#607589; }
+.se-workspace { display:grid; grid-template-columns:390px minmax(0,1fr); height:calc(100dvh - 188px); min-height:650px; border-radius:0 0 16px 16px; overflow:hidden; }
+.se-panel { display:flex; flex-direction:column; min-height:0; border-right:1px solid #435164; background:#1b2839; }
+.se-tabs { display:flex; padding:12px 10px; gap:3px; border-bottom:1px solid #435164; flex:none; }
+.se-tabs button { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 3px; color:#c8d3e0; border:1px solid transparent; background:transparent; border-radius:9px; cursor:pointer; font-size:11px; font-weight:600; }
+.se-tabs button.active { color:#fff; background:#344459; border-color:#687c94; }.se-tabs button:hover { background:#304155; }
+.se-panel-scroll { overflow:auto; padding:16px; scrollbar-color:#65758a #1b2839; }
+.se-panel .wl-card { margin:0 0 16px; padding:20px; border-radius:15px; border:1px solid #dbe3eb; background:#fff; color:#172a38; }
+.se-panel h2 { font-size:16px; font-weight:700; margin:0; color:#172a38; }.se-panel h3 { font-size:13px; font-weight:650; margin:0; color:#172a38; }
+.se-panel p { color:#607589; font-size:12px; line-height:1.6; margin:7px 0 14px; }
+.se-card-heading { display:flex; align-items:center; gap:12px; padding:0 0 18px; margin-bottom:0; border-bottom:1px solid #e7edf3; }.se-card-heading p { margin:3px 0 0; }
+.se-card-part { padding-top:20px; }.se-card-part + .se-card-part { margin-top:22px; border-top:1px solid #e7edf3; }
+.se-status { display:inline-flex; gap:5px; align-items:center; padding:5px 8px; border-radius:7px; font-size:10px; background:#f1f4f7; color:#607589; }.se-status.live { background:#e9f7ef; color:#216446; }.se-status i,.se-preview-label i { height:6px; width:6px; border-radius:50%; background:currentColor; }
+.se-address { display:flex; gap:8px; align-items:center; background:#f4f7fa; border:1px solid #e7edf3; padding:10px; border-radius:8px; color:#386377; font-size:12px; margin:14px 0 10px; }.se-address span { flex:1; overflow-wrap:anywhere; min-width:0; }
+.se-wide { width:100%; justify-content:center; }.se-theme-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.se-theme { text-align:left; border:1px solid #dce5ed; border-radius:12px; padding:9px; background:#fff; cursor:pointer; color:#172a38; display:flex; flex-direction:column; gap:8px; }
+.se-theme.selected { border-color:#087f8c; box-shadow:0 0 0 1px #087f8c; background:#f2fafb; }.se-theme:hover { border-color:#087f8c; }
+.se-theme-preview { position:relative; display:flex; flex-direction:column; gap:11px; width:100%; height:144px; padding:11px; border-radius:7px; overflow:hidden; border:1px solid #0000000a; }
+.mini-nav { display:flex; align-items:center; justify-content:space-between; height:10px; font-size:8px; opacity:.7; }.mini-nav i { height:3px; width:24px; background:currentColor; }
+.mini-hero { display:flex; gap:8px; flex:1; align-items:center; }.mini-copy { flex:1; }.mini-copy b { font-size:14px; line-height:1.05; letter-spacing:-.4px; display:block; }.mini-copy>i { display:block; height:2px; width:80%; margin:8px 0; background:currentColor; opacity:.3; }.mini-button { display:block; width:28px; height:8px; border-radius:3px; background:var(--theme-primary); }
+.mini-art { width:45%; height:74px; display:grid; place-items:center; position:relative; background:var(--theme-primary); border-radius:22px 6px 22px 6px; overflow:hidden; }.mini-art i { position:absolute; width:70%; height:70%; border:1px solid var(--theme-on); border-radius:50%; opacity:.6; }.mini-art i+i { height:1px; width:100%; border-radius:0; }
+.mini-cards { display:flex; gap:5px; }.mini-cards i { height:12px; background:currentColor; opacity:.1; flex:1; border-radius:3px; }
+.se-theme-preview.spotlight .mini-hero { background:var(--theme-primary); color:var(--theme-on); margin:0 -11px; padding:9px 10px; }.se-theme-preview.spotlight .mini-button { background:var(--theme-on); }.se-theme-preview.spotlight .mini-art { border-radius:50%; background:transparent; }
+.se-theme-preview.studio .mini-hero { flex-direction:column; gap:7px; }.se-theme-preview.studio .mini-copy { text-align:center; }.se-theme-preview.studio .mini-copy b { font-family:Georgia,serif; font-size:17px; }.se-theme-preview.studio .mini-copy br { display:none; }.se-theme-preview.studio .mini-copy>i { display:none; }.se-theme-preview.studio .mini-button { margin:7px auto 0; }.se-theme-preview.studio .mini-art { width:100%; height:28px; border-radius:0; }.se-theme-preview.studio .mini-cards { display:none; }
+.se-theme-preview.compact .mini-hero { align-items:flex-start; }.se-theme-preview.compact .mini-art { height:35px; width:35px; border-radius:8px; }.se-theme-preview.compact .mini-cards { flex-direction:column; }.se-theme-preview.compact .mini-cards i { flex:none; height:9px; }
+.se-theme-name { display:flex; justify-content:space-between; gap:4px; font-size:12px; font-weight:700; }.se-theme small { display:block; font-size:10.5px; line-height:1.5; color:#607589; }
+.se-palettes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:20px; }
+.se-palettes button { padding:4px; border:1px solid #dae4ee; border-radius:10px; background:#fff; cursor:pointer; }.se-palettes button[aria-pressed=true] { border-color:#087f8c; box-shadow:0 0 0 1px #087f8c; }.se-palettes button>span { padding:12px 8px; display:flex; justify-content:space-between; align-items:center; border-radius:7px; }.se-palettes b { font-size:21px; }.se-palettes i { width:18px; height:18px; background:var(--swatch); border-radius:50%; }.se-palettes small { display:block; font-size:10px; color:#345268; padding:6px 0; }
+.se-colour-field { display:flex; align-items:center; gap:8px; justify-content:space-between; margin:15px 0; }.se-colour-field label { font-size:12px; font-weight:650; }.se-colour-field small { display:block; font-size:10px; font-weight:400; color:#607589; margin-top:4px; }.se-colour-input { display:flex; gap:6px; padding:6px; border:1px solid #d6e1ec; border-radius:9px; width:120px; flex:none; align-items:center; }.se-colour-input input[type=color] { border:0; padding:0; background:none; width:28px; height:28px; cursor:pointer; }.se-colour-input input:not([type=color]) { width:70px; border:0; padding:0; color:#172a38; background:#fff; font-size:11px; font-family:monospace; }
+.se-colour-note { display:flex; gap:7px; align-items:center; padding:11px; background:#eff6f8; border-radius:9px; color:#456779; font-size:11px; line-height:1.5; }.se-colour-note svg { flex:none; color:#087f8c; }.se-error { color:#bc2637!important; }
+.se-image-fields { display:grid; grid-template-columns:1fr 1.4fr; gap:14px; }.se-image-fields h3 { margin-bottom:10px; }.se-image-upload { width:100%; height:130px; border:1px dashed #b7cbdf; border-radius:12px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:#f5f8fb; color:#4c667c; overflow:hidden; position:relative; cursor:pointer; }.se-image-upload img { position:absolute; width:100%; height:100%; object-fit:cover; }.se-image-upload.logo img { object-fit:contain; padding:9px; }.se-image-upload span { z-index:1; font-size:10px; border-radius:5px; padding:5px; background:#fff; color:#345268; }.se-image-upload img+span { margin-top:auto; margin-bottom:7px; }.se-text-btn { border:0; background:transparent; color:#2856be; font-size:11px; margin-top:8px; padding:3px; cursor:pointer; }
+.se-count { background:#f1f5f9; border-radius:6px; padding:4px 7px; color:#607589; font-size:11px; }
+.se-sections { display:flex; flex-direction:column; gap:12px; }.se-section { border:1px solid #dfe6ed; border-radius:12px; padding:12px; }.se-section.hidden { background:#f8fafc; }.se-section-main { display:flex; gap:9px; align-items:center; }.se-grip { color:#94a4b4; cursor:grab; }.se-section-icon { display:grid; place-items:center; background:#f0f3f7; color:#677d92; border-radius:10px; width:36px; height:36px; flex:none; }.se-section small { font-size:10px; color:#607589; line-height:1.5; display:block; margin-top:4px; }.se-section-actions { margin-top:13px; padding-top:11px; border-top:1px solid #e9eef3; display:flex; align-items:center; gap:5px; }.se-section-actions>span { flex:1; }.se-section-actions .wl-btn { padding:7px 8px; font-size:10px; gap:5px; }.se-section-actions .wl-icon-btn { width:24px; height:28px; }
+.se-branding-row { border-top:1px solid #e7edf3; margin-top:18px; padding-top:18px; }.se-branding-row p { margin:4px 0 0; }.se-switch { border:0; border-radius:20px; width:40px; height:24px; padding:3px; background:#bdc9d7; cursor:pointer; }.se-switch i { display:block; width:18px; height:18px; border-radius:50%; background:#fff; }.se-switch[aria-checked=true] { background:#087f8c; }.se-switch[aria-checked=true] i { transform:translateX(16px); }
+.se-preview { display:flex; flex-direction:column; min-width:0; min-height:0; background:#111b2a; }
+.se-preview-toolbar { display:flex; align-items:center; gap:10px; padding:15px 18px; border-bottom:1px solid #354355; color:#dce6f3; min-height:77px; }
+.se-preview-label { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:12px; font-weight:600; }.se-preview-label i { background:#60d8dd; }
+.se-device-switch { display:flex; gap:3px; border:1px solid #4c5e75; border-radius:10px; padding:3px; background:#1e2b3d; }.se-device-switch button,.se-refresh { display:flex; align-items:center; justify-content:center; gap:7px; padding:9px 10px; border:1px solid transparent; border-radius:7px; background:transparent; color:#cbd6e4; font-size:11px; cursor:pointer; }.se-device-switch button.active { background:#35475c; color:#fff; border-color:#6a7e98; }.se-refresh { border-color:#4c5e75; }
+.se-preview-stage { flex:1; min-height:0; overflow:auto; display:flex; align-items:flex-start; justify-content:center; padding:20px; background-image:radial-gradient(#59677a55 .65px, transparent .65px); background-size:18px 18px; }
+.se-frame-wrap { flex:none; position:relative; background:#fff; border-radius:13px; overflow:hidden; box-shadow:0 16px 50px #0004; }.se-frame-wrap.mobile { border-radius:24px; box-shadow:0 0 0 5px #465469,0 16px 50px #0004; }.se-frame-wrap iframe { position:absolute; left:0; top:0; transform-origin:top left; border:0; background:#fff; }
+.se-preview-footer { padding:11px; text-align:center; color:#b2c2d5; font-size:10px; border-top:1px solid #354355; }.se-preview-footer span { padding:0 6px; }
+.se-loading { padding:70px 20px; display:flex; gap:12px; justify-content:center; color:#607589; }
+.website-page .wl-btn-primary { background:#245cf4; border-color:#245cf4; color:#fff; }.website-page .wl-btn-soft { background:#fff; border:1px solid #dce5ed; color:#345268; }.website-page button:disabled { opacity:.5; cursor:default; }.website-page :focus-visible { outline:3px solid #63b4f9; outline-offset:2px; }
+@media(min-width:1700px) { .se-workspace { grid-template-columns:450px minmax(0,1fr); }.se-panel-scroll { padding:22px; }.se-theme-preview { height:170px; }.se-theme small { font-size:12px; } }
+@media(max-width:1100px) { .se-workspace { grid-template-columns:340px minmax(0,1fr); }.se-panel-scroll { padding:12px; }.se-panel .wl-card { padding:16px; }.se-save-status { display:none; }.se-preview-label { font-size:0; }.se-device-switch button span { display:none; }.se-colour-field small { max-width:110px; }.se-header { padding:15px; } }
+@media(max-width:760px) { .se-header { flex-wrap:wrap; }.se-header-actions { width:100%; justify-content:flex-end; }.se-workspace { display:flex; flex-direction:column; height:auto; overflow:visible; }.se-panel { max-height:none; border-right:0; }.se-panel-scroll { max-height:none; overflow:visible; }.se-tabs { position:sticky; top:0; z-index:3; background:#1b2839; }.se-tabs button { flex-direction:row; justify-content:center; }.se-preview { min-height:650px; height:80dvh; }.se-preview-stage { min-height:500px; }.se-preview-label { font-size:12px; }.se-theme-preview { height:165px; }.se-header .wl-btn { min-height:40px; } }
+@media(max-width:760px) { .se-tabs button { flex-direction:column; font-size:10px; padding:8px 2px; }.se-tabs svg { flex-shrink:0; }.se-header-actions { gap:8px; }.se-header-actions .wl-btn { padding:9px 10px; font-size:11px; white-space:nowrap; } }
+@media(prefers-reduced-motion:reduce) { .website-page * { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
 </style>

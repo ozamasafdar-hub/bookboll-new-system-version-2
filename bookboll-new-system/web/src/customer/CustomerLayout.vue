@@ -81,7 +81,8 @@ const bookbollCityUrl = computed(() => marketplaceUrl(selectedCity.value ? `/ven
 const LEGAL_PATHS = ['/terms', '/privacy-policy']
 const onLegalPage = computed(() => LEGAL_PATHS.includes(route.path.replace(/^\/ar(?=\/|$)/, '')))
 onMounted(() => router.isReady().then(() => {
-  if (!isWhiteLabel.value && !locationPrompted.value && !onLegalPage.value) showGate.value = true
+  const editorPreview = window.parent !== window && route.query.preview === '1' && route.query.editor === '1'
+  if (!editorPreview && !isWhiteLabel.value && !locationPrompted.value && !onLegalPage.value) showGate.value = true
 }))
 
 // Unread DM badge — poll lightly while signed in on the apex marketplace (social = apex only).
@@ -135,7 +136,7 @@ function signOut() { customerSignOut(); menuOpen.value = false; router.push('/')
 
         <div class="cust-header-right">
           <LanguageSwitcher class="cust-language" compact />
-          <button class="cust-theme" @click="toggleCustomerTheme" :title="customerTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :aria-label="customerTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'">
+          <button v-if="!isWhiteLabel" class="cust-theme" @click="toggleCustomerTheme" :title="customerTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :aria-label="customerTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'">
             <Sun v-if="customerTheme === 'dark'" :size="18" />
             <Moon v-else :size="18" />
           </button>

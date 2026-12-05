@@ -20,6 +20,8 @@ import { resolveStorefrontSort } from './storefrontSort.js'
 import { ref, computed } from 'vue'
 import { websiteSectionEnabled } from './websiteSections.js'
 import { apiFetch } from './api.js'
+import { siteColorTokens, siteDesign, normalizeColor, sectionOrder } from './siteDesign.js'
+import { adminBaseUrl } from './appBase.js'
 import { appBaseUrl } from './appBase.js'
 import { setBrandScope, loadServedRegions } from '../customer/data.js'
 import { normalizeBanners } from './heroBanners.js'
@@ -84,6 +86,7 @@ export async function loadPlatformBrand() {
       logo:    m.brand_logo_url || '',
       primary: m.brand_primary || DEFAULT_PRIMARY,
       accent:  m.brand_accent  || DEFAULT_ACCENT,
+      background: m.brand_background || '',
       metaTitle:       m.brand_meta_title || '',
       metaDescription: m.brand_meta_description || '',
       sortSpace: m.storefront_sort_space || 'recommended',
@@ -305,6 +308,11 @@ export async function resolveBrand() {
   async function applyPlatformBrand() {
     await loadPlatformBrand()
     applyBrandTheme(platformBrand.value.primary, platformBrand.value.accent)
+    if (platformBrand.value.background) {
+      applySiteAppearance(platformBrand.value.background, platformBrand.value.primary)
+      if (!isEditorFrame() && localStorage.getItem('bb_customer_theme')) (await import('./customerSession.js')).applyCustomerTheme()
+    }
+    signalEditorReady()
     const ptitle = platformBrand.value.metaTitle || (platformBrand.value.name !== 'Bookboll' ? platformBrand.value.name : '')
     if (ptitle) document.title = ptitle
     setMetaDescription(platformBrand.value.metaDescription || platformBrand.value.tagline)
@@ -350,6 +358,9 @@ export async function resolveBrand() {
     activeBrand.value = brand
     setBrandScope(brand.ownerUserId)
     applyBrandTheme(brand.primary, brand.accent)
+    applySiteAppearance(siteDesign(brand.pages?.home?.design).background, brand.primary, true)
+    document.documentElement.dataset.siteTheme = siteDesign(brand.pages?.home?.design).theme
+    signalEditorReady()
     document.title = brand.metaTitle || brand.name || 'Bookboll'
     setMetaDescription(brand.metaDescription || brand.tagline)
     setFavicon(brand.logo)   // provider's own logo on their white-label site
@@ -380,3 +391,48 @@ export function brandPreviewUrl(slug, { preview = false } = {}) {
 export function brandPreviewById(ownerId) {
   return `${appBaseUrl()}/?bid=${encodeURIComponent(ownerId || '')}&preview=1`
 }
+
+// Palette tokens live on <html> so checkout and teleported dialogs inherit them.
+export function applySiteAppearance(background, primary, provider = false) {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  const { dark, tokens } = siteColorTokens(background, primary)
+  Object.entries(tokens).forEach(([key, value]) => root.style.setProperty(key, value))
+  root.style.colorScheme = dark ? 'dark' : 'light'
+  root.classList.toggle('cust-dark', dark)
+  root.classList.toggle('cust-provider-site', provider)
+  if (!provider) root.dataset.siteBackground = normalizeColor(background)
+}
+// A draft only exists in the editor iframe. No mutation or credentials cross this bridge.
+function editorOrigin() { try { return new URL(adminBaseUrl()).origin } catch { return '' } }
+function isEditorFrame() {
+  return typeof window !== 'undefined' && window.parent !== window && isBrandPreview() && new URLSearchParams(window.location.search).get('editor') === '1'
+}
+function signalEditorReady() {
+  if (isEditorFrame()) window.parent.postMessage({ type: 'bookboll-site-ready' }, editorOrigin())
+}
+function safeImage(value) {
+  try { const u = new URL(String(value)); return ['https:', 'http:'].includes(u.protocol) ? u.href : '' } catch { return '' }
+}
+if (typeof window !== 'undefined') window.addEventListener('message', event => {
+  if (!isEditorFrame() || event.source !== window.parent || event.origin !== editorOrigin() || event.data?.type !== 'bookboll-site-draft') return
+  const draft = event.data.draft
+  if (!draft || typeof draft !== 'object' || String(event.data.ownerId || '') !== String(activeBrand.value?.ownerUserId || '')) return
+  const current = activeBrand.value || platformBrand.value
+  const next = { ...current, name: String(draft.name || '').slice(0, 160), tagline: String(draft.tagline || '').slice(0, 500),
+    logo: safeImage(draft.logo), primary: normalizeColor(draft.primary, DEFAULT_PRIMARY) }
+  const design = siteDesign(draft.design)
+  if (activeBrand.value) {
+    const source = draft.pages && typeof draft.pages === 'object' ? draft.pages : {}
+    const clean = (page, keys) => Object.fromEntries(keys.map(k => [k, k.includes('image') ? safeImage(source[page]?.[k]) : String(source[page]?.[k] || '').slice(0, 15000)]))
+    next.pages = {
+      home: { ...current.pages?.home, hero_image: safeImage(source.home?.hero_image), design, order: sectionOrder(source.home?.order),
+        sections: Object.fromEntries(sectionOrder().map(k => [k, source.home?.sections?.[k] !== false])) },
+      about: clean('about', ['text', 'hero_title', 'hero_sub', 'hero_image']),
+      contact: clean('contact', ['phone', 'whatsapp', 'email', 'address', 'maps_url', 'hours', 'hero_title', 'hero_sub', 'hero_image']),
+    }
+    activeBrand.value = next
+  } else platformBrand.value = next
+  applySiteAppearance(design.background, next.primary, !!activeBrand.value)
+  if (activeBrand.value) document.documentElement.dataset.siteTheme = design.theme
+})

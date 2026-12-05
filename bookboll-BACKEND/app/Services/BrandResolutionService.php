@@ -320,11 +320,22 @@ class BrandResolutionService
         $about   = is_array($pg['about'] ?? null) ? $pg['about'] : [];
         $contact = is_array($pg['contact'] ?? null) ? $pg['contact'] : [];
         $home    = is_array($pg['home'] ?? null) ? $pg['home'] : [];
+        $design = is_array($home['design'] ?? null) ? $home['design'] : [];
+        $background = is_string($design['background'] ?? null) ? $design['background'] : '';
+        $order = array_filter(is_array($home['order'] ?? null) ? $home['order'] : [], 'is_string');
 
         return [
             'home'    => [
                 'hero_image' => (string) ($home['hero_image'] ?? ''),
                 'sections'   => self::homeSections($home),
+                'design' => [
+                    'theme' => in_array($design['theme'] ?? '', ['clubhouse', 'spotlight', 'studio', 'compact'], true) ? $design['theme'] : 'clubhouse',
+                    'background' => preg_match('/^#[a-f0-9]{6}$/i', $background) ? $background : '#ffffff',
+                ],
+                'order' => array_values(array_unique(array_merge(
+                    array_values(array_intersect($order, ['hero', 'listings', 'programs', 'about', 'blog', 'locations', 'contact'])),
+                    ['hero', 'listings', 'programs', 'about', 'blog', 'locations', 'contact']
+                ))),
             ],
             'about'   => array_merge(['text' => (string) ($about['text'] ?? '')], $hero($about)),
             'contact' => array_merge([
