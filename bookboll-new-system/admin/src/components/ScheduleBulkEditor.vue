@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { CalendarClock, Plus, Trash2, X, Layers } from 'lucide-vue-next'
 import PickerSelect from './PickerSelect.vue'
+import { adminBrandVars } from '../lib/adminBrand.js'
 import { updateSpecialDays, firstError } from '../lib/specialDays.js'
 import { toMinutes, endMinutes } from '../lib/slots.js'
 const props = defineProps({ rows: { type:Array, required:true } })
@@ -43,8 +44,8 @@ async function save() {
 <template>
   <Teleport to="body">
     <div class="modal-backdrop" @click.self="close">
-      <section class="modal bulk-editor" v-dialog="close" aria-labelledby="bulk-schedule-title">
-        <header class="bulk-head"><div class="bulk-icon"><Layers :size="22"/></div><div><h2 id="bulk-schedule-title">Edit {{rows.length}} schedule changes</h2><p>Dates, venues and listings stay the same.</p></div><button class="btn btn-secondary btn-icon" aria-label="Close bulk edit" :disabled="saving" @click="close"><X :size="18"/></button></header>
+      <section class="modal bulk-editor" :style="adminBrandVars" v-dialog="close" aria-labelledby="bulk-schedule-title">
+        <header class="bulk-head"><div class="bulk-icon"><Layers :size="22"/></div><div><h2 id="bulk-schedule-title">Edit {{rows.length}} schedule {{rows.length===1 ? 'change' : 'changes'}}</h2><p>Dates, venues and listings stay the same.</p></div><button class="btn btn-secondary btn-icon" aria-label="Close bulk edit" :disabled="saving" @click="close"><X :size="18"/></button></header>
         <form id="schedule-bulk-form" class="bulk-body" @submit.prevent="save">
           <fieldset :disabled="saving">
             <section><h3>Hours &amp; pricing</h3>
@@ -64,11 +65,11 @@ async function save() {
               <p v-if="schedule==='holiday'" class="bulk-note">Closes the selected venues or listings for the day. Existing bookings are kept. Listing-specific rules still take priority over venue-wide changes.</p>
             </section>
             <section><label class="bulk-check"><input v-model="changeLabel" type="checkbox"/> Change calendar label</label><input v-if="changeLabel" v-model="label" maxlength="500" aria-label="New calendar label" placeholder="New label (leave blank to remove)"/></section>
-            <details class="bulk-selection"><summary>{{rows.length}} selected changes</summary><ul><li v-for="row in rows" :key="row.id"><CalendarClock :size="15"/><span><strong>{{row.target}}</strong><small>{{row.date}} · {{row.place}}</small></span></li></ul></details>
+            <details class="bulk-selection"><summary>{{rows.length}} selected {{rows.length===1 ? 'change' : 'changes'}}</summary><ul><li v-for="row in rows" :key="row.id"><CalendarClock :size="15"/><span><strong>{{row.target}}</strong><small>{{row.date}} · {{row.place}}</small></span></li></ul></details>
           </fieldset>
           <p v-if="error" class="bulk-error" role="alert">{{error}}</p>
         </form>
-        <footer class="bulk-footer"><span aria-live="polite">{{problem || 'Only the chosen settings will change.'}}</span><button class="btn btn-secondary" :disabled="saving" @click="close">Cancel</button><button type="submit" form="schedule-bulk-form" class="btn btn-primary" :disabled="saving || !!problem">{{saving ? 'Saving…' : 'Save '+rows.length+' changes'}}</button></footer>
+        <footer class="bulk-footer"><span aria-live="polite">{{problem || 'Only the chosen settings will change.'}}</span><button class="btn btn-secondary" :disabled="saving" @click="close">Cancel</button><button type="submit" form="schedule-bulk-form" class="btn btn-primary" :disabled="saving || !!problem">{{saving ? 'Saving…' : 'Save '+rows.length+(rows.length===1 ? ' change' : ' changes')}}</button></footer>
       </section>
     </div>
   </Teleport>
