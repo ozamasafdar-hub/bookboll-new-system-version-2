@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RefreshCw, Search } from 'lucide-vue-next'
+import { ArrowUpRight, RefreshCw, Search } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
+import { useCurrentUser } from '../lib/currentUser.js'
+import { canAccessPage } from '../lib/permissions.js'
 import { periods, periodDates, dateError } from '../lib/bookingActivity.js'
 import { eventActivity, membershipActivity, filtersForActivity, locationMatches } from '../lib/programActivity.js'
 import HBarChart from './viz/HBarChart.vue'
@@ -10,6 +12,10 @@ import TrendChart from './viz/TrendChart.vue'
 const props = defineProps({section:{type:String,required:true}})
 const period = ref('all'), page = ref(1)
 const isMember = computed(() => props.section === 'programs')
+const {currentUser}=useCurrentUser()
+const recordsSection=ref(null)
+const recordPath=computed(()=>isMember.value ? '/subscriptions' : '/moderation')
+const canOpenRecords=computed(()=>canAccessPage(recordPath.value,currentUser.value?.role,currentUser.value?.custom_permissions))
 const filters = reactive(filtersForActivity())
 const data = ref(null), loading = ref(true), error = ref('')
 let sequence = 0
@@ -49,7 +55,8 @@ watch(pages,limit => { if (page.value>limit) page.value=limit })
   <section class="program-activity" :aria-label="isMember ? 'Membership analytics' : 'Event analytics'">
     <div class="pr-head">
       <h2>{{ isMember ? 'Membership analytics' : 'Event analytics' }}</h2>
-      <button class="btn" :disabled="loading" @click="load"><RefreshCw :size="15" />Refresh</button>
+      <div class="pr-actions"><button class="btn" :disabled="loading" @click="load"><RefreshCw :size="15" />Refresh</button>
+      <router-link v-if="canOpenRecords" class="btn btn-primary" :to="recordPath">{{ isMember ? 'View members' : 'View events' }}<ArrowUpRight :size="15"/></router-link><button v-else class="btn btn-primary" :disabled="!activity" @click="recordsSection?.scrollIntoView({behavior:'smooth',block:'start'})">{{ isMember ? 'View membership records' : 'View event registrations' }}<ArrowUpRight :size="15"/></button></div>
     </div>
     <p v-if="loading" role="status">Loading activity…</p>
     <p v-else-if="error" class="pr-error" role="alert">{{ error }} <button class="btn" @click="load">Try again</button></p>
@@ -81,7 +88,7 @@ watch(pages,limit => { if (page.value>limit) page.value=limit })
             <section class="pr-panel"><h3>{{ isMember ? 'Current membership status' : 'Event status' }}</h3><HBarChart :rows="activity.states" :color="isMember ? '#3564cc' : '#078275'" /></section>
           </div>
           <section v-if="!isMember && activity.registrations.some(r => r.value)" class="pr-panel"><h3>Registration demand</h3><HBarChart :rows="activity.registrations" color="var(--primary)" /></section>
-          <section class="pr-panel pr-table"><h3>{{ isMember ? 'Membership listing performance' : 'Event registrations' }}</h3>
+          <section ref="recordsSection" class="pr-panel pr-table"><h3>{{ isMember ? 'Membership listing performance' : 'Event registrations' }}</h3>
             <p>{{ isMember ? 'Current status and all recorded present visits for memberships that started in the selected period.' : 'Totals use registrations at non-cancelled events. Cancelled rows retain their recorded roster. Seat fill counts accepted players at events with a capacity.' }}</p>
             <div class="pr-scroll"><table v-if="isMember"><thead><tr><th>Membership listing</th><th>Enrolments</th><th>Active now</th><th>Present visits</th></tr></thead><tbody><tr v-for="r in pageRows" :key="r.id"><td><strong>{{ r.name }}</strong><small>{{ r.venue }}</small></td><td>{{ showNumber(r.members) }}</td><td>{{ showNumber(r.active) }}</td><td>{{ showNumber(r.visits) }}</td></tr></tbody></table>
             <table v-else><thead><tr><th>Event</th><th>Status</th><th>Accepted</th><th>Pending</th><th>Waitlisted</th><th>Seats filled</th></tr></thead><tbody><tr v-for="r in pageRows" :key="r.id"><td><strong>{{ r.title || r.sport }}</strong><small>{{ r.game_date?.slice(0,10) }} · {{ r.sport }}</small></td><td><span class="pr-status" :class="{cancelled:r.status==='cancelled'}">{{ r.status }}</span></td><td>{{ r.accepted }}</td><td>{{ r.pending }}</td><td>{{ r.waitlisted }}</td><td><template v-if="r.status!=='cancelled' && r.max_players>0"><b>{{ Math.round(100*r.accepted/r.max_players) }}%</b><small>{{ r.accepted }} of {{ r.max_players }}</small></template><span v-else>—</span></td></tr></tbody></table></div>
@@ -94,5 +101,6 @@ watch(pages,limit => { if (page.value>limit) page.value=limit })
 </template>
 
 <style scoped>
+.pr-actions{display:flex;gap:10px;flex-wrap:wrap}
 .program-activity{display:grid;gap:16px;min-width:0}.pr-head,.pr-pager{display:flex;align-items:center;gap:8px}.pr-head{justify-content:space-between}.pr-head h2{margin:0;font-size:19px}.pr-cards small{display:block;margin-top:6px;color:var(--muted);font-size:12px}.pr-status{display:inline-block;padding:3px 8px;border-radius:6px;background:var(--info-bg);color:var(--info-ink);text-transform:capitalize}.pr-status.cancelled{background:var(--warning-bg);color:var(--warning-ink)}.pr-panel,.pr-cards article{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px}.pr-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));align-items:end}.pr-fields label{display:grid;gap:5px;font-size:12px;font-weight:600;min-width:0}.pr-fields select,.pr-fields input,.pr-search{box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:7px;padding:8px;font:inherit}.pr-search{display:flex;align-items:center;gap:8px;margin-bottom:14px;max-width:420px;color:var(--muted)}.pr-search input{width:100%;min-width:0;border:0;font:inherit;font-size:13px;color:var(--text);background:transparent}.pr-reset{background:none;border:0;color:var(--primary);font:inherit;font-size:12px;text-decoration:underline;cursor:pointer;padding:8px}.pr-cards,.pr-charts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.pr-charts{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.pr-cards article:first-child{background:var(--info-bg);border-color:var(--info-line,var(--border))}.pr-cards.events article:first-child{background:var(--success-bg)}.program-activity h3{font-size:15px;margin:0 0 14px}.pr-cards h3{font-size:13px;margin-bottom:10px}.pr-cards strong{font-size:clamp(22px,3vw,31px);line-height:1.2;font-variant-numeric:tabular-nums}.program-activity p,.pr-pager{font-size:13px;color:var(--muted);line-height:1.5}.pr-empty{text-align:center;padding:32px}.pr-scroll{overflow:auto}.pr-table table{width:100%;border-collapse:collapse;font-size:13px}.pr-table th,.pr-table td{text-align:end;padding:12px 8px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}.pr-table th{font-size:12px;color:var(--muted)}.pr-table :is(td,th):first-child{text-align:start}.pr-table small{display:block;color:var(--muted);margin-top:4px}.pr-pager{justify-content:flex-end;margin-top:12px}.pr-error{color:var(--danger)!important}@media(max-width:760px){.pr-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-charts{grid-template-columns:1fr}.pr-panel,.pr-cards article{padding:14px}}
 </style>

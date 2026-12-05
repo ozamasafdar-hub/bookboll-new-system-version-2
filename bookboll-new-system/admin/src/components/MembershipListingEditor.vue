@@ -29,6 +29,7 @@ function venueCreated(value) {
   form.value.location_id = String(value.id)
   emit('venue-created', value)
 }
+const calendarColours = ['#10b981','#2563eb','#0891b2','#7c3aed','#d97706','#dc2626','#db2777','#475569']
 const form = ref(editMembership(props.program))
 const terms = computed(() => form.value.listing_details)
 const format = ref(currentMembershipFormat(form.value))
@@ -418,6 +419,10 @@ async function save(draft) {
               </div>
               <IconSelect label="Category" v-model="form.category" :options="categoryOptions"/>
               <label class="wide">About this membership<textarea v-model.trim="form.description" rows="3" placeholder="What will members do or learn?"/></label>
+              <fieldset class="wide me-colours"><legend>Calendar colour</legend><div>
+                <button v-for="colour in calendarColours" :key="colour" type="button" :style="{'--swatch':colour}" :aria-label="'Calendar colour ' + colour" :aria-pressed="form.color===colour" @click="form.color=colour"><span v-if="form.color===colour">✓</span></button>
+                <label class="me-custom-colour" title="Custom calendar colour"><Palette :size="18"/><input v-model="form.color" type="color" aria-label="Custom calendar colour"/></label>
+              </div></fieldset>
               <div class="wide me-field"><span>Listing photos</span><small v-if="!form.images.length">Choose a cover photo and any additional images.</small><MembershipPhotos :model-value="form.images" @update:model-value="setPhotos" @busy="photoBusy"/></div>
             </div>
             <div v-else-if="step.id==='pricing'" class="me-pricing">
@@ -580,6 +585,8 @@ async function save(draft) {
 <Teleport to="body"><LocationModal :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
 </template>
 <style scoped>
+.me-colours{border:0;padding:0;margin:0}.me-colours legend{font-size:13px;font-weight:600;margin-bottom:10px}.me-colours>div{display:flex;gap:9px;flex-wrap:wrap}.me-colours button,.me-custom-colour{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:8px;border:2px solid var(--surface);background:var(--swatch);box-shadow:0 0 0 1px var(--border);color:white;cursor:pointer}.me-colours button[aria-pressed=true]{outline:2px solid var(--primary);outline-offset:2px}.me-custom-colour{color:var(--text);background:var(--surface)}.me-custom-colour input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+
 .me-field{display:grid;gap:7px;align-content:start;min-width:0}.me-field>span{font-size:13px;font-weight:600}.me-inline-add{display:flex;flex-wrap:wrap;align-items:end;gap:6px}.me-inline-add label{flex:1 1 160px}
 .me-overlay { position:fixed; inset:0; z-index:1200; display:flex; justify-content:flex-end; background:#08132470; }
 .me-dialog { width:min(1100px,100%); height:100dvh; display:flex; flex-direction:column; background:var(--surface); color:var(--text); box-shadow:-8px 0 40px #11182726; }

@@ -51,6 +51,7 @@ import Privacy from './customer/pages/Privacy.vue'
 import AboutSite from './customer/pages/AboutSite.vue'
 import ContactSite from './customer/pages/ContactSite.vue'
 import PayBooking from './customer/pages/PayBooking.vue'
+import ClaimBooking from './customer/pages/ClaimBooking.vue'
 import MarketplaceSearch from './customer/pages/Search.vue'
 
 const customer = (path, component) => ({ path, component, alias: path === '/' ? '/ar' : `/ar${path}`, meta: { area: 'customer' } })
@@ -133,6 +134,7 @@ const router = createRouter({
     customer('/contact', ContactSite),
     { path: '/pass', redirect: '/my-memberships' },
     customer('/pay/:id', PayBooking),
+    customer('/claim-booking', ClaimBooking),
 
     // B2B surface moved to business.bookboll.com
     {

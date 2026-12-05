@@ -4495,7 +4495,7 @@ class BookingService
     protected function dashboardBookingQuery(array $f)
     {
         $query = $this->bookingModel::query()
-            ->with(['user:id,name,email,phone', 'listing:id,name,venue_id', 'venue:id,name,city_id,country_id,currency_override,owner_user_id', 'payments.ownedAllocations', 'promocode']);
+            ->with(['claimInvitation', 'user:id,name,email,phone', 'listing:id,name,venue_id', 'venue:id,name,city_id,country_id,currency_override,owner_user_id', 'payments.ownedAllocations', 'promocode']);
 
         // Membership calendar blocks are reservations, not customer bookings.
         if (Schema::hasColumn('bookings', 'origin')) {
@@ -5010,6 +5010,8 @@ class BookingService
             'listing_id'     => 'required|exists:listings,id',
             'location_id'    => 'required|exists:venues,id',
             'customer_id'    => 'nullable|exists:users,id',
+            'walk_in_channel' => 'nullable|in:phone,email',
+            'walk_in_contact' => 'required_with:walk_in_channel|nullable|string|max:191',
             'booking_date'   => 'required|date',
             'start_time'     => 'required',
             'end_time'       => 'required',
@@ -5031,8 +5033,12 @@ class BookingService
         $allowed = AccessScope::allowedVenueIds(auth()->user());
         if (($allowed !== null && !in_array((int)$data['location_id'], $allowed, true))
             || (int)$listing->venue_id !== (int)$data['location_id']) return sendError('The listing and venue must be within your access.', [], 403);
+        $claimContact = BookingClaimService::contact($data);
         $user    = $this->resolveDashboardCustomer($data['customer_id'] ?? null);
         $mapped  = $this->fromDashboardPaymentMethod($data['payment_method']);
+        if ($claimContact && $mapped['status'] === BookingPaymentStatus::PAYMENT_SKIPPED) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['payment_method'=>'Choose a customer payment method for a walk-in booking.']);
+        }
         $total   = (float) ($data['total'] ?? 0);
         $discount = (float) ($data['discount'] ?? 0);
         $subtotal = max(0, $total + $discount);
@@ -5136,12 +5142,15 @@ class BookingService
                 'description' => 'Booking created in admin dashboard by ' . (\App\Models\User::find(\App\Support\BusinessSupport::actorId())?->name ?? 'staff') . (\App\Support\BusinessSupport::session() ? ' (business support)' : ''),
             ]);
 
+            $invitation = $claimContact ? app(BookingClaimService::class)->create($booking,$claimContact) : null;
             DB::commit();
+            $delivery = $invitation ? app(BookingClaimService::class)->deliver(...$invitation) : null;
 
             $booking->load(['user', 'listing', 'venue', 'payments']);
 
             return sendSuccess('Booking created', [
                 'booking' => $this->mapDashboardBooking($booking),
+                'claim_delivery' => $delivery,
             ], 201);
         } catch (Exception $e) {
             DB::rollBack();
@@ -5568,6 +5577,7 @@ class BookingService
             'booking_id'     => $b->booking_id,
             'customer_id'    => $b->user_id ? (string) $b->user_id : null,
             'customer_name'  => $b->user?->name,
+            'claim_invitation' => $b->claimInvitation ? $b->claimInvitation->only(['channel','contact','delivery_status','claimed_at','expires_at']) : null,
             'listing_id'     => $b->listing_id ? (string) $b->listing_id : null,
             'location_id'    => $b->venue_id ? (string) $b->venue_id : null,
             'booking_date'   => $date,

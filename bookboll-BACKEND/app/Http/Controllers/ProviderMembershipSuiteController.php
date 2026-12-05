@@ -68,7 +68,7 @@ class ProviderMembershipSuiteController extends Controller {
 
         $programs = $this->programs($r)->with($scheduleOnly ? 'venue:id,name,timezone_override' : 'venue')
             ->when(!empty($d['program_id']), fn($q) => $q->whereKey($d['program_id']))
-            ->orderBy('name')->get($scheduleOnly ? ['id', 'name', 'venue_id'] : ['*'])->keyBy('id');
+            ->orderBy('name')->get($scheduleOnly ? ['id', 'name', 'venue_id', 'color'] : ['*'])->keyBy('id');
         $classes = ProviderMemberClass::whereIn('program_id', $programs->keys())
             ->where('starts_on', '<=', $d['to'])
             ->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $d['from']))
@@ -97,7 +97,7 @@ class ProviderMembershipSuiteController extends Controller {
         $data = ['sessions' => collect($sessions)->sortBy(fn($s) => $s['held_on'].$s['starts_at'])->values()];
         if ($scheduleOnly) {
             $data['programs'] = $programs->map(fn($p) => [
-                'id' => $p->id, 'name' => $p->name, 'venue_id' => $p->venue_id, 'venue_name' => $p->venue?->name,
+                'id' => $p->id, 'name' => $p->name, 'color' => $p->color, 'venue_id' => $p->venue_id, 'venue_name' => $p->venue?->name,
             ])->values();
         }
         return sendSuccess('Membership calendar loaded', $data);

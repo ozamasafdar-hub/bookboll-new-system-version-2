@@ -21,6 +21,7 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
 import { localCalendarDate } from '../lib/calendarDate.js'
 import { CAP } from '../lib/permissions.js'
+import { pushToast } from '../lib/toast.js'
 
 const { isProviderScoped, role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, can } = useCurrentUser()
 const isBookbollSide = computed(() => isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
@@ -435,7 +436,14 @@ const recurringTotal = computed(() => grandTotal.value * allBookingDates.value.l
 
 // ── Save ──────────────────────────────────────────────────────────────────────
 async function save() {
-  saveError.value = ''
+  saveError.value = ''; walkInError.value = ''
+  if (walkIn.value) {
+    const value = walkInContact.value.trim()
+    if (walkInChannel.value==='phone' ? !/^\+[1-9]\d{7,14}$/.test(value.replace(/[\s().-]/g,'')) : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      walkInError.value=walkInChannel.value==='phone' ? 'Enter a phone number with its country code.' : 'Enter a valid email address.'
+      return
+    }
+  } else if (!customerId.value) { saveError.value='Choose a customer or Walk-in customer.'; return }
   if (!venueId.value)       { saveError.value = 'Please select a venue.'; return }
   if (!isBookbollSide.value && !venueOptions.value.some(l => l.id === venueId.value)) {
     saveError.value = 'You can only create bookings for your own venues.'; return
@@ -464,6 +472,7 @@ async function save() {
   const curr      = location?.currency_override || ''
 
   const dates      = allBookingDates.value
+  const deliveries = []
   const createdIds = []
   const createdRefs = []   // the bookings' own references, for the confirmation email
 
@@ -472,6 +481,7 @@ async function save() {
       listing_id:     listingId.value,
       location_id:    venueId.value,
       customer_id:    customerId.value || null,
+      ...(walkIn.value ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
       booking_date:   date,
       start_time:     selectedSlot.value.start_time,
       end_time:       selectedSlot.value.end_time,
@@ -496,6 +506,7 @@ async function save() {
       return
     }
 
+    if (res.data?.claim_delivery) deliveries.push(res.data.claim_delivery)
     createdIds.push(res.data?.booking?.id)
     createdRefs.push(res.data?.booking?.booking_id || '')
   }
@@ -521,6 +532,10 @@ async function save() {
 
   saving.value = false
   clearDirty()
+  if (deliveries.length) {
+    const failed=deliveries.some(d=>d.status==='failed'), preview=deliveries.some(d=>d.status==='preview')
+    pushToast(failed ? 'Booking saved. Claim invitation failed; retry from the booking.' : preview ? 'Booking saved. Claim messages are disabled in preview.' : 'Booking saved. Claim invitation sent.',failed ? 'error' : 'success',8000)
+  }
   emit('saved', createdIds)
 }
 
@@ -530,6 +545,7 @@ async function requestClose() {
 }
 
 function resetForm() {
+  walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
   offlineAccepted.value=false; scheduleChoice.value=false
   clearDirty()
   venueId.value = ''; listingId.value = ''; customerId.value = ''
@@ -543,19 +559,23 @@ function resetForm() {
 }
 
 // ── Customer search ───────────────────────────────────────────────────────────
+const walkIn = ref(false), walkInChannel = ref('phone'), walkInContact = ref(''), walkInError = ref('')
+function chooseWalkIn() { walkIn.value=true; customerId.value=''; showAddCustomer.value=false; showCustomerDropdown.value=false }
 const customerSearch       = ref('')
 const showCustomerDropdown = ref(false)
 
 const filteredCustomers = computed(() => {
   const q = customerSearch.value.toLowerCase()
-  return q ? customers.value.filter(c =>
+  const directory=customers.value.filter(c=>c.email!=='walkin@bookboll.local')
+  return q ? directory.filter(c =>
     c.full_name.toLowerCase().includes(q) || c.phone?.includes(q) || c.email?.toLowerCase().includes(q)
-  ) : customers.value
+  ) : directory
 })
 
 const selectedCustomer = computed(() => customers.value.find(c => c.id === customerId.value))
 
 function selectCustomer(c) {
+  walkIn.value=false
   customerId.value = c.id
   customerSearch.value = ''
   showCustomerDropdown.value = false
@@ -633,7 +653,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
           <div class="nbm-field">
             <div class="nbm-label-row">
               <label class="nbm-label">Customer <span class="nbm-req">*</span></label>
-              <button class="nbm-add-link" @click="showAddCustomer = !showAddCustomer">
+              <button class="nbm-add-link" @click="showAddCustomer = !showAddCustomer; walkIn = false">
                 <Plus :size="13" />{{ showAddCustomer ? 'Cancel' : 'Add New' }}
               </button>
             </div>
@@ -649,7 +669,16 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
               </button>
             </div>
 
+            <div v-else-if="walkIn" class="nbm-walkin">
+              <div class="nbm-walkin-head"><User :size="18"/><strong>Walk-in customer</strong><button type="button" class="nbm-add-link" @click="walkIn=false; showCustomerDropdown=true">Change</button></div>
+              <div class="nbm-contact-method" role="group" aria-label="Send claim link by"><button v-for="method in ['phone','email']" :key="method" type="button" :aria-pressed="walkInChannel===method" @click="walkInChannel=method; walkInContact=''; walkInError=''">{{ method==='phone' ? 'WhatsApp' : 'Email' }}</button></div>
+              <label class="nbm-label" for="walk-in-contact">{{walkInChannel==='phone' ? 'Customer phone number' : 'Customer email'}}</label>
+              <input id="walk-in-contact" v-model="walkInContact" class="nbm-input" :type="walkInChannel==='phone' ? 'tel' : 'email'" :placeholder="walkInChannel==='phone' ? '+974 1234 5678' : 'customer@example.com'" :aria-invalid="!!walkInError" aria-describedby="walk-in-help" @input="walkInError=''"/>
+              <p v-if="walkInError" class="nbm-walkin-error" role="alert">{{walkInError}}</p>
+              <p id="walk-in-help">We’ll send a private claim link. Until claimed, this stays under Walk-in customer.</p>
+            </div>
             <div v-else class="nbm-customer-picker">
+              <button v-if="!selectedCustomer" class="nbm-walkin-choice" type="button" @click="chooseWalkIn"><User :size="16"/>Walk-in customer<span>Send a claim link</span></button>
               <div v-if="selectedCustomer" class="nbm-customer-selected" @click="customerId = ''; showCustomerDropdown = true">
                 <div class="nbm-customer-avatar">{{ selectedCustomer.full_name.split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
                 <div class="nbm-customer-info">
@@ -951,6 +980,8 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
 </template>
 
 <style>
+.nbm-walkin{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}.nbm-walkin-head{display:flex;gap:8px;align-items:center;margin-bottom:14px}.nbm-walkin-head .nbm-add-link{margin-inline-start:auto}.nbm-contact-method{display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:8px;margin-bottom:14px}.nbm-contact-method button{flex:1;border:0;padding:8px;border-radius:6px;background:transparent;color:var(--text);font:inherit;cursor:pointer}.nbm-contact-method button[aria-pressed=true]{background:var(--primary);color:white}.nbm-walkin p{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0 0}.nbm-walkin .nbm-walkin-error{color:#dc2626}.nbm-panel .nbm-walkin input[aria-invalid=true]{border-color:#dc2626}.nbm-walkin-choice{display:flex;width:100%;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;background:var(--surface);font:inherit;color:var(--text);cursor:pointer}.nbm-walkin-choice span{margin-inline-start:auto;color:var(--text-muted);font-size:12px}
+
 /* ── Backdrop & Panel ─────────────────────────────────────────────────────── */
 .nbm-backdrop {
   position: fixed; inset: 0; background: rgba(15,23,42,.45);

@@ -102,6 +102,7 @@ export function editMembership(program = {}) {
     .filter(url => typeof url === 'string' && url.trim()).map(url => url.trim()))]
   return {
     ...form,
+    color: /^#[0-9a-f]{6}$/i.test(form.color || '') ? form.color : '#7c3aed',
     name: form.name || '', monthly_price: form.monthly_price ?? '', location_id: String(form.location_id || form.venue_id || ''),
     category: form.category || 'academy', sport_category: form.sport_category || '', currency: form.currency || '',
     billing_interval: form.billing_interval || 'monthly', images: photos, photo_url: photos[0] || '',

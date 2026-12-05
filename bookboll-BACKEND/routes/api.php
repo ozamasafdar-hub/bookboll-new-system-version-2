@@ -746,7 +746,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('bookings/dashboard', [BookingController::class, 'dashboard'])->name('bookings.dashboard');
             Route::get('bookings/occupancy', [BookingController::class, 'occupancy'])->name('bookings.occupancy');
             Route::get('bookings/special-days', [BookingController::class, 'dashboardSpecialDays'])->name('bookings.special-days');
-            Route::post('bookings/dashboard', [BookingController::class, 'dashboardStore'])->name('bookings.dashboard.store');
+            Route::post('bookings/dashboard', [BookingController::class, 'dashboardStore'])->middleware('capability:manage_bookings')->name('bookings.dashboard.store');
+            Route::post('bookings/{id}/claim-invitation', [\App\Services\BookingClaimService::class, 'resend'])->middleware(['capability:manage_bookings','throttle:3,10']);
             Route::post('bookings/dashboard-cancel', [BookingController::class, 'dashboardCancel'])->name('bookings.dashboard.cancel');
             Route::post('bookings/dashboard-payment-link', [BookingController::class, 'dashboardPaymentLink'])->name('bookings.dashboard.payment-link');
             Route::get('bookings/{id}/crm', [BookingController::class, 'crm'])->name('bookings.crm');
@@ -830,6 +831,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
     });
 
     Route::prefix('customer')->group(function () {
+    Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
+    Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
+
 
         Route::get('my-reviews', [ReviewController::class, 'myReviews'])->name('customer.my-reviews');
         Route::patch('reviews/{review}/helpful', [ReviewController::class, 'helpful'])->name('reviews.helpful');
@@ -876,6 +880,9 @@ Route::prefix('auth')->group(function () {
 });
 
 Route::prefix('customer')->group(function () {
+    Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
+    Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
+
 
     Route::get('reviews', [ReviewController::class, 'index'])->name('customer.reviews.index');
     Route::get('reviews/my', [ReviewController::class, 'myReviews'])->name('customer.reviews.my');

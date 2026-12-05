@@ -413,6 +413,7 @@ class ProgramSaveService
             'name' => $d['name'], 'description' => $d['description'] ?? '',
             'contact_phone' => $d['contact_phone'] ?? '', 'schedule_description' => $d['schedule_description'] ?? '',
             'listing_details' => $d['listing_details'] ?? [],
+            ...(array_key_exists('color', $d) ? ['color' => $d['color']] : []),
             'sport_category' => $d['sport_category'] ?? '', 'coach_name' => $d['coach_name'] ?? '',
             // The base price is used by online checkout unless a public plan is selected.
             'monthly_price' => $d['monthly_price'] ?? 0, 'currency' => strtoupper($d['currency'] ?? ''),
@@ -552,6 +553,7 @@ class ProgramSaveService
     {
         $timeRequired = $request->boolean('is_draft') ? 'nullable' : 'required';
         return $request->validate([
+            'color' => ['sometimes', 'required', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'name' => 'required|string|max:150', 'location_id' => 'nullable|integer|exists:venues,id',
             ...array_fill_keys(['marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate'], 'sometimes|nullable|numeric|between:0,100|decimal:0,2'),
             'call_to_subscribe' => 'sometimes|boolean', 'subscription_phone' => 'sometimes|nullable|string|max:40',

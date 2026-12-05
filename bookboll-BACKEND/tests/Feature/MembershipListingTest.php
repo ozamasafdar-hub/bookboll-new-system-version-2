@@ -398,3 +398,16 @@ it('offers contact-only enrolment on both storefronts and enforces it on new pur
     $this->business->forceFill(['allow_optional_online_payment' => false])->save();
     $this->getJson($public)->assertOk()->assertJsonPath('data.program.membership_model', 'online_enrolment');
 });
+
+
+it('saves membership calendar colours and returns them in the scoped schedule feed', function () {
+    $endpoint='/api/admin/subscriptions/programs/'.$this->program->id;
+    $body=['name'=>$this->program->name,'is_draft'=>true,'location_id'=>$this->venue->id,'color'=>'#db2777'];
+    $this->putJson($endpoint,$body)->assertOk()->assertJsonPath('data.program.color','#db2777');
+    expect($this->program->fresh()->color)->toBe('#db2777');
+    $this->getJson('/api/admin/membership-schedule?from=2027-01-01&to=2027-01-07&schedule_only=1')->assertOk()->assertJsonFragment(['color'=>'#db2777']);
+    $this->putJson($endpoint,array_replace($body,['color'=>'url(javascript:bad)']))->assertUnprocessable();
+    unset($body['color']);
+    $this->putJson($endpoint,$body)->assertOk();
+    expect($this->program->fresh()->color)->toBe('#db2777');
+});

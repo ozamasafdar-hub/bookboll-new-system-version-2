@@ -21,6 +21,7 @@ import { recordRedemption, validatePromo } from '../lib/promocodes.js'
 import { hasActivePayoutMethodFor, isAutomaticPayout, isWalletReady } from '../lib/walletSetup.js'
 import { appBaseUrl } from '../lib/appBase.js'
 import { pushToast } from '../lib/toast.js'
+import { apiFetch } from '../lib/api.js'
 import QRCode from 'qrcode'
 
 const { can } = useCurrentUser()
@@ -39,6 +40,18 @@ const props = defineProps({
 const emit = defineEmits(['close', 'viewBooking', 'updated'])
 
 // ── Data ──────────────────────────────────────────────────────────────────────
+const claimBusy=ref(false), claimPreview=ref('')
+watch(() => props.bookingId,()=>{claimPreview.value=''})
+async function resendClaim() {
+  claimBusy.value=true
+  const result=await apiFetch('/admin/bookings/'+booking.value.id+'/claim-invitation',{method:'POST',body:{}})
+  claimBusy.value=false
+  if(!result.success){pushToast(firstError(result,'Could not resend invitation.'),'error');return}
+  const delivery=result.data.claim_delivery
+  booking.value.claim_invitation.delivery_status=delivery.status
+  claimPreview.value=delivery.preview_url || ''
+  pushToast(delivery.message,delivery.status==='failed' ? 'error' : 'success',8000)
+}
 const booking    = ref(null)
 const customer   = ref(null)
 const contact    = ref(null)
@@ -949,6 +962,12 @@ function sendConfirmationEmail() {
           </section>
 
           <!-- ── Customer ───────────────────────────────────────── -->
+          <section v-if="booking.claim_invitation && !booking.claim_invitation.claimed_at && customer?.email==='walkin@bookboll.local'" class="bdm-section bdm-claim">
+            <h3>Walk-in invitation</h3><p>{{booking.claim_invitation.contact}}</p>
+            <p>{{booking.claim_invitation.delivery_status==='failed' ? 'Invitation not sent. Please retry.' : booking.claim_invitation.delivery_status==='preview' ? 'Preview only · Messages are disabled' : 'Waiting for the customer to claim this booking.'}}</p>
+            <button v-if="can(CAP.MANAGE_BOOKINGS) && activeBooking" class="btn btn-secondary" :disabled="claimBusy" @click="resendClaim">{{claimBusy ? 'Sending…' : booking.claim_invitation.delivery_status==='preview' ? 'Get preview claim link' : 'Resend claim link'}}</button>
+            <a v-if="claimPreview" :href="claimPreview" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open preview claim</a>
+          </section>
           <section v-if="customer" class="bdm-section bdm-customer">
             <TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/>
             <small class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points ?? 0}} points</small>

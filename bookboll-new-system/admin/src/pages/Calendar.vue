@@ -280,7 +280,7 @@ const classEvents = computed(() => classes.value
   }))
 const events = computed(() => [...bookings.value, ...classEvents.value])
 function bookingColor(booking) {
-  if (booking.session) return booking.session.cancelled ? '#64748b' : '#087e78'
+  if (booking.session) return /^#[0-9a-f]{6}$/i.test(booking.program?.color || '') ? booking.program.color : '#7c3aed'
   const lst = listingById(booking.listing_id)
   if (lst?.booking_color) return lst.booking_color
   return { confirmed: '#3b82f6', completed: '#10b981', cancelled: '#94a3b8', pending: '#f59e0b' }[booking.booking_status] || '#64748b'
@@ -818,9 +818,9 @@ function hasPendingPayment(bk) {
           <span class="leg-dot" :style="{ background: lst.booking_color || '#94a3b8' }"></span>
           {{ lst.name }}
         </div>
-        <div class="legend-item">
-          <span class="leg-dot" style="background:#087e78"></span>
-          Membership class
+        <div v-for="program in memberships.filter(p => classEvents.some(e => String(e.program?.id)===String(p.id)))" :key="'program-'+program.id" class="legend-item">
+          <span class="leg-dot" :style="{background: program.color || '#7c3aed'}"></span>
+          {{ program.name }}
         </div>
         <div v-if="!membershipOnly" class="legend-sep"></div>
         <div v-if="!membershipOnly" class="legend-item">
@@ -1221,7 +1221,8 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
   display: flex; align-items: center; gap: 4px;
   border: 0; border-radius: 3px; padding: 1px 5px;
   font-size: 11px; font-weight: 500; color: var(--text);
-  background: var(--bg, #f3f4f6);
+  background: color-mix(in srgb, var(--c) 12%, var(--surface));
+  border-inline-start: 3px solid var(--c);
   overflow: hidden;
   cursor: pointer;
 }

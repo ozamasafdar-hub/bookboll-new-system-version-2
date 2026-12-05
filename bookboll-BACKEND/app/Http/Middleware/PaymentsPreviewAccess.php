@@ -55,6 +55,9 @@ class PaymentsPreviewAccess
             }
             return $next($request);
         }
+        // Claim links authenticate their own random capability; the service rejects
+        // copied identities and deliveries remain disabled in the workspace.
+        if ($request->is('api/customer/booking-claims/inspect', 'api/customer/booking-claims/claim')) return $next($request);
         $user = Auth::guard('sanctum')->user();
         if (!$user && !in_array($request->method(), ['GET','HEAD','OPTIONS'], true)) {
             return response()->json(['success'=>false,'message'=>'Sign in with a workspace account to save changes.'],401);

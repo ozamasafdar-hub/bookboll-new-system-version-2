@@ -532,7 +532,7 @@ async function exportCSV(useFilters) {
       <label>Period<select v-model="period" aria-label="Booking period" @change="setPeriod"><option v-for="[value,label] in periods" :key="value" :value="value">{{ label }}</option></select></label>
       <label>Date basis<select v-model="dateBasis" aria-label="Booking date basis"><option value="booking">Reservation date</option><option value="created">Date booked</option></select></label>
       <template v-if="period === 'custom'"><label>From<input type="date" v-model="filterDateFrom" aria-label="Booking date from" /></label><label>To<input type="date" v-model="filterDateTo" :min="filterDateFrom || undefined" aria-label="Booking date to" /></label></template>
-      <div class="bk-period-actions"><button class="btn btn-secondary" :disabled="loading" @click="load"><RotateCcw :size="14" /> Refresh</button><button v-if="analytics" class="btn btn-secondary" @click="openRecords">View matching bookings</button></div>
+      <div class="bk-period-actions"><button class="btn btn-secondary" :disabled="loading" @click="load"><RotateCcw :size="14" /> Refresh</button><router-link v-if="customerAnalytics" class="btn btn-primary" to="/customers">View customers</router-link><button v-else-if="analytics" class="btn btn-primary" @click="openRecords">View bookings</button></div>
       <p>Every total follows your filters.<br />One record per reserved slot.</p>
     </section>
     <p v-if="activityError && !loading && !invalidDates" class="bk-error" role="alert">{{ activityError }} <button class="btn" @click="load">Try again</button></p>

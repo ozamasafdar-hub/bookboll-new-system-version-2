@@ -192,6 +192,8 @@ class Booking extends Model
         return $this->hasOne(Invoice::class)->latestOfMany();
     }
 
+    public function claimInvitation() { return $this->hasOne(BookingClaim::class); }
+
     public function history()
     {
         return $this->hasMany(BookingHistory::class, 'booking_id');
