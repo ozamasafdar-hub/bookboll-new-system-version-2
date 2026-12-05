@@ -147,6 +147,10 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
           <router-link class="academy-call" to="/my-memberships">{{ currentMembership.payment_action?.kind === 'renew' ? 'View renewal payment' : 'Manage membership' }}</router-link>
         </template>
         <p v-else-if="program.sales_closed && termDates" role="status">Enrolment has closed for this programme.</p>
+        <div v-else-if="program.membership_model === 'contact_only'">
+          <p>Contact the provider to arrange your membership.</p>
+          <a v-if="program.subscription_phone" class="academy-call" :href="'tel:' + program.subscription_phone.replace(/[^+\d]/g, '')">Call to subscribe · {{ program.subscription_phone }}</a>
+        </div>
         <MembershipCheckoutPanel v-else-if="Number(plan?.amount ?? program.monthly_price) > 0" :program-id="program.id" :plan-id="planId" :package-terms="packageTerms" :standard-monthly-price="Number(program.monthly_price)" :currency="program.currency" :has-trial="canStartTrial" :previous-trial="!plan && Boolean(previousTrial)" :checking-memberships="checkingMemberships"/>
         <p v-else>Online enrolment is currently unavailable.</p>
       </aside></div>

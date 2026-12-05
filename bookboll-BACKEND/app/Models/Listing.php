@@ -15,11 +15,24 @@ class Listing extends Model
     public function getPaymentOptionsAttribute($value): array
     {
         $options=is_array($value)?$value:(json_decode($value ?: '[]',true) ?: []);
-        return \App\Support\ListingPaymentMethods::options($options);
+        $options = \App\Support\ListingPaymentMethods::options($options);
+        if ($this->full_online_disabled) {
+            $options['site_online_enabled'] = false;
+            $options['online_payment_enabled'] = false;
+        }
+        return $options;
     }
     public function getOnlinePaymentAttribute($value): bool
     {
-        return \App\Services\BusinessWalletLedger::enabled() || (bool)$value;
+        return !$this->full_online_disabled && (\App\Services\BusinessWalletLedger::enabled() || (bool) $value);
+    }
+
+    protected $hidden = ['offline_payment_authority'];
+
+    public function getFullOnlineDisabledAttribute(): bool
+    {
+        $authority = $this->offline_payment_authority;
+        return $authority === 'platform' || ($authority && \App\Support\BusinessPaymentPolicy::isOffline($authority, $this->venue));
     }
 
     protected $fillable = [

@@ -34,6 +34,7 @@ import StorefrontOrderSettings from '../components/StorefrontOrderSettings.vue'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
 import ListingStartTimes from '../components/ListingStartTimes.vue'
+import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
 import ListingPayments from '../components/ListingPayments.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
@@ -124,7 +125,7 @@ function applyListingDraft(d) {
   if (typeof d.dynamicPricing === 'boolean') dynamicPricing.value = d.dynamicPricing
   if (d.pay) {
     const draft = listingPaymentSettings(d.pay)
-    pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...pay.value, deposit_enabled: draft.deposit_enabled })
+    pay.value = isSuperAdmin.value ? draft : listingPaymentSettings({ ...pay.value, deposit_enabled: draft.deposit_enabled, ...(canChooseOnline.value ? { full_online_disabled: draft.full_online_disabled } : {}) })
   }
   if (Array.isArray(d.connectedAddons)) connectedAddons.value = d.connectedAddons
   if (Array.isArray(d.connectedResources)) connectedResources.value = d.connectedResources
@@ -770,6 +771,7 @@ const locationHours = ref([])
 const groups = ref([])
 const pattern = ref('B')
 const pay = ref(listingPaymentSettings())
+const canChooseOnline = useListingPaymentPermission(() => form.value.location_id, () => isSuperAdmin.value)
 const connectedAddons = ref([])        /* [{id?, addon_id, sort_order}] */
 const connectedResources = ref([])     /* [{id?, resource_id, quantity}] */
 /* Add-on / resource ids as the dropdown options carry them (numeric). */
@@ -1439,6 +1441,8 @@ function updatePaymentMethod(key, value) {
   if (key === 'deposit_enabled') {
     pay.value.deposit_enabled = value
     pay.value.site_deposit_enabled = value
+  } else if (key === 'full_online_disabled' && canChooseOnline.value) {
+    pay.value.full_online_disabled = value
   } else if (isSuperAdmin.value && ['cash_on_arrival', 'site_cash_enabled'].includes(key)) {
     pay.value[key] = value
   } else {
@@ -1485,7 +1489,7 @@ const placementComplete = computed(() =>
 )
 
 function reviewMethods(fixed, rate, cash) {
-  const methods = ['Full payment online']
+  const methods = pay.value.full_online_disabled ? [] : ['Full payment online']
   if (pay.value.deposit_enabled) {
     const deposit = fixed > 0 ? payCur.value + ' ' + fixed + ' per slot' : rate + '%'
     methods.push('Deposit + on arrival (' + deposit + ')')
@@ -1820,6 +1824,7 @@ async function save() {
     extension_max_slots: 1,
     hours: hours.value,
     pricing_groups: groups.value,
+    ...(canChooseOnline.value ? { full_online_disabled: !!pay.value.full_online_disabled } : {}),
     payment: listingPaymentPayload(pay.value, isSuperAdmin.value),
     addons: connectedAddons.value
       .filter(a => a.addon_id)
@@ -3026,7 +3031,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <!-- PLACEMENT & PAYMENT -->
         <ListingPayments v-show="listingStep === 'payments'"
           :form="form" :payment="pay" :example="payExample" :currency="payCur"
-          :bookboll-owned="locationIsBookbollOwned" :can-manage-fees="isSuperAdmin"
+          :bookboll-owned="locationIsBookbollOwned" :can-manage-fees="isSuperAdmin" :can-choose-online="canChooseOnline"
           @placement="updatePaymentPlacement" @method="updatePaymentMethod"
           @commission="form.commission_rate = $event; markDirty()"
           @website-commission="form.website_commission_rate = $event; markDirty()"

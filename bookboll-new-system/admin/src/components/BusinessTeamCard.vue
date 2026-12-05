@@ -1,5 +1,6 @@
 <script setup>
 import { Building2, ChevronDown, Plus, ExternalLink, Phone, MessageCircle, Pencil, KeyRound, Trash2, Crown, Copy, UsersRound } from 'lucide-vue-next'
+import BusinessPaymentPermission from './BusinessPaymentPermission.vue'
 import { roleLabel } from '../lib/permissions.js'
 import { ownerAccessWarning } from '../lib/businessTeam.js'
 const props=defineProps({ group:Object, expanded:Boolean, superadmin:Boolean, currentUserId:[Number,String], website:String, country:String, premium:Boolean, scopeLabel:Function, lastSeen:Function })
@@ -62,7 +63,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
         <button v-if="group.provider.contact" class="btn btn-sm btn-secondary" @click="$emit('copyPhone')"><Copy :size="14" />Copy phone</button>
         <button class="btn btn-sm btn-secondary" @click="$emit('assign')"><UsersRound :size="14" />Move platform account here</button>
         <button v-if="superadmin && group.provider.id" class="btn btn-sm btn-secondary" @click="$emit('edit',group.provider)"><Pencil :size="14" />Business details</button>
-      </div><p>Moving an existing platform account requires a review of its new business access.</p></details>
+      </div><p>Moving an existing platform account requires a review of its new business access.</p><BusinessPaymentPermission v-if="superadmin && group.provider.business_id" :business-id="group.provider.business_id" /></details>
     </section>
   </article>
 </template>

@@ -2186,7 +2186,7 @@ class BookingService
         $depositEnabled = (bool) ($po[$site ? 'site_deposit_enabled' : 'deposit_enabled'] ?? false);
         $onlineEnabled  = (bool) ($po[$site ? 'site_online_enabled' : 'online_payment_enabled'] ?? $listing->online_payment);
 
-        if (! $depositEnabled && ! $onlineEnabled) {
+        if (! $depositEnabled && ! $onlineEnabled && !($po[$site ? 'site_cash_enabled' : 'cash_on_arrival'] ?? false)) {
             return ['payment_method' => ['Online booking is not available for this listing yet.']];
         }
 

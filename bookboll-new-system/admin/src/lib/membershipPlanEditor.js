@@ -186,6 +186,8 @@ export function membershipPayload(form, currency, draft) {
   const payload = { ...form, audience, gender_policy: gender, currency, is_draft: draft, status: draft ? 'inactive' : 'active',
     monthly_price: Number(form.monthly_price || 0), location_id: form.location_id || null, listing_details:terms,
     coach_name: terms.coaches[0]?.name || '' }
+  delete payload.call_to_subscribe
+  delete payload.subscription_phone
   delete payload.contact_phone
   return payload
 }

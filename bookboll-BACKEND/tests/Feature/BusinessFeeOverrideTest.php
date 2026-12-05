@@ -254,3 +254,33 @@ it('protects direct membership listing fees and rejects selecting a membership f
     $this->actingAs($this->superadmin);
     $this->postJson($url.'/preview', feeScopePayload($this,$url,['scope'=>'selected','membership_ids'=>[$program['id']]]))->assertUnprocessable();
 });
+
+it('enforces the business grant and direct platform exceptions on both booking channels', function () {
+    config(['business_wallet.enabled' => true]);
+    $grant = '/api/admin/businesses/'.$this->business->id.'/listing-payment-permission';
+    $permission = '/api/admin/venues/'.$this->venue->id.'/listing-payment-permission';
+    $url = '/api/admin/listings/dashboard/'.$this->listing->id;
+    $off = ['full_online_disabled' => true];
+    $this->actingAs($this->owner)->getJson($permission)->assertOk()->assertJsonPath('data.allowed', false);
+    $this->putJson($grant, ['allowed' => true])->assertForbidden();
+    $this->putJson($url, $off)->assertForbidden();
+    expect($this->listing->fresh()->online_payment)->toBeTrue();
+
+    $this->actingAs($this->superadmin)->putJson($grant, ['allowed' => true])->assertOk();
+    $this->actingAs($this->owner)->getJson($permission)->assertOk()->assertJsonPath('data.allowed', true);
+    $this->putJson($url, $off)->assertOk()->assertJsonPath('data.payment.full_online_disabled', true);
+    $listing = $this->listing->fresh();
+    foreach (['marketplace','site'] as $surface) {
+        $validate = new \ReflectionMethod(\App\Services\BookingService::class, 'ownSiteMethodError');
+        expect($validate->invoke(app(\App\Services\BookingService::class), $listing, ['surface'=>$surface,'payment_method'=>'online_payment']))->toHaveKey('payment_method')
+            ->and($validate->invoke(app(\App\Services\BookingService::class), $listing, ['surface'=>$surface,'payment_method'=>'deposit_remaining_on_arrival']))->toBeNull();
+    }
+    $this->actingAs($this->superadmin)->putJson($grant, ['allowed' => false])->assertOk();
+    expect($this->listing->fresh()->online_payment)->toBeTrue();
+    $this->putJson($url, $off)->assertOk()->assertJsonPath('data.payment.site_online_enabled', false);
+    $this->actingAs($this->owner)->putJson($url, ['full_online_disabled' => false])->assertForbidden();
+    $this->putJson($url, ['payment'=>['deposit_enabled'=>false]])->assertOk();
+    expect($this->listing->fresh()->online_payment)->toBeFalse();
+    $this->actingAs($this->superadmin)->putJson($url, ['full_online_disabled' => false])->assertOk();
+    expect($this->listing->fresh()->online_payment)->toBeTrue();
+});

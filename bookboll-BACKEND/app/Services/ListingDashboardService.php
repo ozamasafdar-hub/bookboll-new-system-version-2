@@ -593,8 +593,12 @@ class ListingDashboardService
             return $err;
         }
 
+        $setPaymentPolicy = array_key_exists('full_online_disabled', $validated);
         DB::beginTransaction();
         try {
+            $authority = $setPaymentPolicy ? \App\Support\BusinessPaymentPolicy::authority(
+                $request->user(), \App\Models\Venue::findOrFail($venueId), (bool) $validated['full_online_disabled'], null
+            ) : null;
             $attrs = $this->normalizeListingAttrs($validated);
             $attrs['venue_id'] = $venueId;
             $attrs['sort_order'] = (int) ($this->listingModel->where('venue_id', $venueId)->max('sort_order') ?? -1) + 1;
@@ -615,6 +619,7 @@ class ListingDashboardService
             }
 
             $listing = $this->listingModel::create($attrs);
+            if ($setPaymentPolicy) $listing->forceFill(['offline_payment_authority' => $authority])->save();
             $this->syncChildren($listing, $validated);
 
             DB::commit();
@@ -624,6 +629,7 @@ class ListingDashboardService
             return $this->show($listing->id);
         } catch (\Throwable $e) {
             DB::rollBack();
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) throw $e;
             Log::error('listing dashboardStore failed: ' . $e->getMessage(), ['exception' => $e]);
 
             return sendError('Failed to create listing');
@@ -656,8 +662,12 @@ class ListingDashboardService
             return $err;
         }
 
+        $setPaymentPolicy = array_key_exists('full_online_disabled', $validated);
         DB::beginTransaction();
         try {
+            $authority = $setPaymentPolicy ? \App\Support\BusinessPaymentPolicy::authority(
+                $request->user(), \App\Models\Venue::findOrFail($venueId), (bool) $validated['full_online_disabled'], $listing->offline_payment_authority
+            ) : null;
             $wasPending = ($listing->approval_status ?? null) === Listing::APPROVAL_PENDING;
 
             $attrs = $this->normalizeListingAttrs($validated);
@@ -670,6 +680,7 @@ class ListingDashboardService
                 if (!$sent) unset($attrs[$key]);
             }
             $attrs['venue_id'] = $venueId;
+            if ($setPaymentPolicy) $listing->offline_payment_authority = $authority;
             $listing->update($attrs);
             $this->syncChildren($listing->fresh(), $validated);
 
@@ -684,6 +695,7 @@ class ListingDashboardService
             return $this->show($listing->id);
         } catch (\Throwable $e) {
             DB::rollBack();
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) throw $e;
             Log::error('listing dashboardUpdate failed: ' . $e->getMessage(), ['exception' => $e]);
 
             return sendError('Failed to update listing');
@@ -1176,7 +1188,7 @@ class ListingDashboardService
 
     protected function mapPaymentOut(Listing $l): array
     {
-        $po = \App\Support\ListingPaymentMethods::options($l->payment_options ?? []);
+        $po = $l->payment_options ?? [];
         $deposit = is_array($po['deposit'] ?? null) ? $po['deposit'] : [];
 
         // Blank, zero and missing all mean the same thing: no override. The
@@ -1186,6 +1198,7 @@ class ListingDashboardService
             : (float) $value;
 
         return [
+            'full_online_disabled'    => $l->full_online_disabled,
             'cash_on_arrival'         => (bool) ($po['cash_on_arrival'] ?? false),
             'deposit_enabled'         => (bool) ($po['deposit_enabled'] ?? ($deposit['enabled'] ?? ! empty($deposit))),
             'deposit_amount'          => \App\Support\CommissionPolicy::fixedDeposit($l),
@@ -1484,6 +1497,7 @@ class ListingDashboardService
             'hours'                   => 'nullable|array',
             'pricing_groups'          => 'nullable|array',
             'pricing_cells'           => 'nullable|array',
+            'full_online_disabled' => 'sometimes|boolean',
             'payment'                 => 'nullable|array',
             'addons'                  => 'nullable|array',
             'resources'               => 'nullable|array',

@@ -15,6 +15,15 @@ class ClassProgram extends Model
 
     protected $table = 'class_programs';
 
+    protected $hidden = ['offline_payment_authority'];
+    protected $appends = ['call_to_subscribe'];
+
+    public function getCallToSubscribeAttribute(): bool
+    {
+        $authority = $this->offline_payment_authority;
+        return $authority === 'platform' || ($authority && \App\Support\BusinessPaymentPolicy::isOffline($authority, $this->venue));
+    }
+
     protected $fillable = [
         'uuid',
         'provider_id',

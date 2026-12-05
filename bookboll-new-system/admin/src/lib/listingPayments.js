@@ -5,6 +5,7 @@ function enabled(value) {
 export function listingPaymentSettings(saved = {}) {
   const deposit = enabled(saved.deposit_enabled ?? saved.deposit?.enabled ?? saved.site_deposit_enabled ?? true)
   return {
+    ...(enabled(saved.full_online_disabled) ? { full_online_disabled: true } : {}),
     deposit_enabled: deposit,
     site_deposit_enabled: deposit,
     online_payment_enabled: true,

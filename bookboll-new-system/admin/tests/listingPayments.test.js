@@ -121,7 +121,7 @@ test('provider draft restores preserve current grants and fees from the server',
   const pay = ref(listingPaymentSettings({ deposit_amount: 67, site_cash_enabled: true }))
   const form = ref({location_id: 7, commission_rate: 15, website_commission_rate: 11, offline_commission_rate: 0})
   const restore = actualFunction('applyListingDraft', {
-    pay, form, isSuperAdmin: ref(false), listingPaymentSettings, syncSlotModeFromForm() {}, prevLocationId: ref(''),
+    pay, form, isSuperAdmin: ref(false), canChooseOnline: ref(false), listingPaymentSettings, syncSlotModeFromForm() {}, prevLocationId: ref(''),
   })
   restore({ form: {commission_rate: 0, offline_commission_rate: 4, name: 'Restored title'}, pay: {deposit_enabled: false, site_cash_enabled: false, deposit_amount: 0} })
   assert.deepEqual(form.value, {location_id: 7, commission_rate: 15, website_commission_rate: 11, offline_commission_rate: 0, name: 'Restored title'})
@@ -186,4 +186,19 @@ test('the listing save boundary uses the permission-aware payload and omits per-
   const provider = write(example, ref(false), listingPaymentPayload)
   assert.equal(provider.online_payment_enabled, true)
   for (const key of ['cash_on_arrival','site_cash_enabled','deposit_amount','site_deposit_amount']) assert.equal(key in provider, false)
+})
+
+test('only an authorized editor can switch off full online payment without changing deposit or cash', () => {
+  const pay = ref(listingPaymentSettings())
+  const canChooseOnline = ref(false)
+  const change = actualFunction('updatePaymentMethod', { pay, canChooseOnline, isSuperAdmin: ref(false), markDirty() {} })
+  change('full_online_disabled', true)
+  assert.ok(!pay.value.full_online_disabled)
+  canChooseOnline.value = true
+  change('full_online_disabled', true)
+  assert.equal(listingPaymentSettings(pay.value).full_online_disabled, true)
+  assert.equal(pay.value.deposit_enabled, true)
+  assert.equal(pay.value.cash_on_arrival, false)
+  change('full_online_disabled', false)
+  assert.ok(!listingPaymentSettings(pay.value).full_online_disabled)
 })

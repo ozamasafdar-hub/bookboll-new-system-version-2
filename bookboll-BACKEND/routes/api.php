@@ -510,6 +510,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('subscriptions/dashboard/{id}/winback', [ClassMembershipController::class, 'winback'])->name('subscriptions.dashboard.winback');
         });
 
+        Route::get('venues/{id}/listing-payment-permission', [\App\Http\Controllers\Admin\BusinessPaymentPolicyController::class, 'venue'])->whereNumber('id');
+
         // Team & account administration. The dashboard hides these behind
         // CAP.MANAGE_TEAM (PAGE_CAP '/team'); without the same gate here the
         // check was cosmetic — any signed-in admin-area role could call the API
@@ -526,6 +528,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::get('users/{id}/security', [\App\Http\Controllers\Admin\AccountManagementController::class, 'account']);
             Route::post('users/{id}/security', [\App\Http\Controllers\Admin\AccountManagementController::class, 'security'])->middleware('throttle:10,1');
             Route::get('businesses/{id}/plan-management', [\App\Http\Controllers\Admin\AccountManagementController::class, 'plan']);
+            Route::get('businesses/{id}/listing-payment-permission', [\App\Http\Controllers\Admin\BusinessPaymentPolicyController::class, 'show']);
+            Route::put('businesses/{id}/listing-payment-permission', [\App\Http\Controllers\Admin\BusinessPaymentPolicyController::class, 'update']);
             Route::get('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'show']);
             Route::post('businesses/{id}/booking-fees/preview', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'preview']);
             Route::put('businesses/{id}/booking-fees', [\App\Http\Controllers\Admin\BusinessFeeController::class, 'update']);

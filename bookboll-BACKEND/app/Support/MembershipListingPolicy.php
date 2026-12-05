@@ -16,7 +16,8 @@ class MembershipListingPolicy
             : Business::forOwnerId(ctype_digit((string) $owner) ? (int) $owner : null);
     }
     public static function phone(ClassProgram $p): string { return trim((string) ($p->contact_phone ?: $p->venue?->phone)); }
-    public static function phoneReady(ClassProgram $p): bool { return preg_match('/^\+?[0-9 ()-]{7,40}$/', self::phone($p)) === 1 && strlen(preg_replace('/\D/', '', self::phone($p))) >= 7; }
+    public static function phoneReady(ClassProgram $p): bool { return self::validPhone(self::phone($p)); }
+    public static function validPhone(string $phone): bool { return preg_match('/^\+?[0-9 ()-]{7,40}$/', $phone) === 1 && strlen(preg_replace('/\D/', '', $phone)) >= 7; }
     public static function monthlyPrice(ClassProgram $p): float
     {
         return 0.0;
@@ -49,6 +50,11 @@ class MembershipListingPolicy
         }
         return $p->show_on_marketplace && ($p->approval_status ?: 'approved') === 'approved' && self::marketplaceEntitled($p);
     }
+    public static function requireOnlineEnrolment(ClassProgram $p): void
+    {
+        abort_if($p->call_to_subscribe, 409, 'Call the provider to subscribe to this membership.');
+    }
+
     public static function scope($query, $user)
     {
         $venues = AccessScope::allowedVenueIds($user);

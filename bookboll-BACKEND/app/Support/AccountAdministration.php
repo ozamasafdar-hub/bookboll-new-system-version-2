@@ -32,7 +32,7 @@ class AccountAdministration
     public static function history(string $resource, int $id)
     {
         return AuditLog::where('resource', $resource)->where('resource_id', (string) $id)
-            ->whereIn('action', ['account.password', 'account.reset_email', 'account.revoke_sessions', 'account.access_updated', 'business.plan_changed', 'business.plan_expired', 'business.fees_changed'])
+            ->whereIn('action', ['account.password', 'account.reset_email', 'account.revoke_sessions', 'account.access_updated', 'business.plan_changed', 'business.plan_expired', 'business.fees_changed', 'business.listing_payment_permission_changed'])
             ->latest('id')->limit(10)->get(['id', 'action', 'actor_email', 'timestamp', 'details']);
     }
 

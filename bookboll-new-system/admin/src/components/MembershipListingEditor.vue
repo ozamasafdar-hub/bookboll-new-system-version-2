@@ -12,6 +12,7 @@ import MembershipDatedSchedule from './MembershipDatedSchedule.vue'
 import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalmentDate, termDateLabel } from '../lib/membershipSchedule.js'
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
+import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
 import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
 import { ageGroups, audiences, captureMembershipTerms, changeMembershipFormat, currencyDigits, currentMembershipFormat, editMembership, isDatedCourse, membershipFormats, membershipPayload, percentagePrice, planIntervals, prepaidFormats, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
@@ -88,6 +89,10 @@ const trialMaximum = computed(() => ({days:90,weeks:12,months:3})[trialUnit.valu
 const newActivity = ref(null), activityAdded = ref('')
 const catalogActivities = computed(() => [...SPORTS, ...subcategoriesFor('sports'), ...MEMBERSHIP_CATEGORIES.flatMap(c=>c.subcategories), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name)])
 const sportOptions = computed(() => [...new Set([...catalogActivities.value,props.program.sport_category,activityAdded.value].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(name=>({value:name,label:name})))
+const canChooseOnline = useListingPaymentPermission(() => form.value.location_id, () => props.canManageFees)
+const callToSubscribe = ref(!!props.program.call_to_subscribe)
+const subscriptionPhone = ref(props.program.contact_phone || '')
+watch(() => form.value.location_id, () => { subscriptionPhone.value = venue.value?.phone || '' })
 const venueOptions = computed(() => props.venues.map(v=>({value:String(v.id), label:v.name})))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
 const formatIcons = {ongoing:RefreshCw,time_pass:CalendarDays,drop_in:Ticket,pack:Tickets,course:GraduationCap,camp:Tent,fixed_package:Package}
@@ -301,6 +306,10 @@ function payload(draft) {
   if (!hasCommitment.value) result.listing_details.commitment_months=null
   else if (!draft && supportsPackage.value && !isPackage.value && !terms.value.commitment_months) result.listing_details.commitment_months=0
   if (!includeSchedule.value) result.listing_details.schedule=[]
+  if (canChooseOnline.value) {
+    result.call_to_subscribe = callToSubscribe.value
+    if (callToSubscribe.value) result.subscription_phone = subscriptionPhone.value || venue.value?.phone || ''
+  }
   return membershipFeePayload(result, props.program, props.canManageFees)
 }
 function go(index) {
@@ -402,6 +411,11 @@ async function save(draft) {
               <div class="wide me-field"><span>Listing photos</span><small v-if="!form.images.length">Choose a cover photo and any additional images.</small><MembershipPhotos :model-value="form.images" @update:model-value="setPhotos" @busy="photoBusy"/></div>
             </div>
             <div v-else-if="step.id==='pricing'" class="me-pricing">
+              <fieldset v-if="canChooseOnline" class="me-publish"><legend>Enrolment method</legend>
+                <label><input v-model="callToSubscribe" type="checkbox"/>Call to subscribe</label>
+                <label v-if="callToSubscribe">Customer contact number<input v-model.trim="subscriptionPhone" type="tel" :placeholder="venue?.phone || '+974…'"/></label>
+                <small>{{ callToSubscribe ? 'Both storefronts show a call button for new members.' : 'Customers can join and pay online.' }}</small>
+              </fieldset>
               <div class="me-format-line"><b>{{formatLabel}}</b><button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Change format</button></div>
               <div class="me-fields">
                 <IconSelect v-if="cohort" class="wide" label="Term payment options" :model-value="termPayment" :options="termPaymentOptions" @update:model-value="setTermPayment"/>
@@ -517,7 +531,8 @@ async function save(draft) {
             <div v-else class="me-review">
               <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{formatLabel}}</b></div></div>
               <h4>Customer payment terms</h4>
-              <dl><template v-if="termPackage">
+              <dl v-if="callToSubscribe"><div><dt>Enrolment</dt><dd>Call to subscribe · {{ subscriptionPhone || venue?.phone || 'Phone number required' }}</dd></div><div><dt>Membership price</dt><dd>{{ amount(form.monthly_price) }}</dd></div></dl>
+              <dl v-else><template v-if="termPackage">
                   <div><dt>Regular full-term price</dt><dd>{{amount(form.monthly_price)}}</dd></div>
                   <div v-if="upfrontOption"><dt>Pay upfront</dt><dd>{{amount(terms.package_upfront_price)}} at enrolment for access through {{calendarDateLabel(terms.term_ends_on) || 'the last programme date'}}. Refunds are handled separately.</dd></div>
                   <div v-if="monthlyOption"><dt>Pay in instalments</dt><dd>{{terms.package_months || '—'}} monthly payments of {{amount(terms.package_monthly_price)}} · {{terms.package_monthly_price>0 && terms.package_months>0 ? amount(monthlyTotal) : 'Set total'}} for the term. The first payment is due at enrolment. The last must fall on or before the last programme date.</dd></div>

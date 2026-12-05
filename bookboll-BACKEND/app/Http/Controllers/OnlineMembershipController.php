@@ -25,6 +25,7 @@ class OnlineMembershipController extends Controller
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
             $program = ClassProgram::where('uuid', $uuid)->lockForUpdate()->firstOrFail();
             abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
+            MembershipListingPolicy::requireOnlineEnrolment($program);
             $terms = $program->listing_details ?? [];
             abort_if(($terms['trial_policy'] ?? '') === 'auto_charge', 422, 'Start this trial through Stripe to authorize the first charge.');
             $quote = MembershipBillingQuote::for($program, null, true);
@@ -95,7 +96,7 @@ class OnlineMembershipController extends Controller
             $status = $trial && !empty($order->terms['converted_member_id']) ? 'converted' : $member->effectiveStatus($savedZone);
             $action = null;
             $nextDue = null;
-            if ($trial && $visible && in_array($status, ['active', 'expired'], true)) {
+            if ($trial && $visible && !$member->program->call_to_subscribe && in_array($status, ['active', 'expired'], true)) {
                 $action = ['kind' => 'convert_trial'];
             } elseif (!$trial && !$member->automatic_contract_id && $member->status === 'active' && $member->billing_interval !== 'once') {
                 // Dues have the same venue-local cut-off as the provider register.
@@ -121,7 +122,7 @@ class OnlineMembershipController extends Controller
                 $available = \App\Support\DatedMembershipPayments::choices($terms, $zone) + \App\Support\PrepaidMembershipAccess::window($terms, $zone);
                 $automatic = $access + ['sessions_used'=>$limit ? $member->presentVisits() : null,
                     'sessions_remaining'=>$limit ? max(0, $limit - $member->presentVisits()) : null,
-                    'can_repurchase'=>$visible && $ended && empty($available['sales_closed']) && !$activePasses->has($member->program_id.':'.$member->plan_id),
+                    'can_repurchase'=>$visible && !$member->program->call_to_subscribe && $ended && empty($available['sales_closed']) && !$activePasses->has($member->program_id.':'.$member->plan_id),
                     'can_pause'=>in_array($status, ['active','paused'], true) && ($access['pause_mode'] ?? 'disabled') === 'allowed',
                     'can_cancel'=>!$ended && $access['cancel_mode'] === 'immediate'];
             } elseif ($access) {

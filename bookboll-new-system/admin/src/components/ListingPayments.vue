@@ -9,6 +9,7 @@ const props = defineProps({
   currency: String,
   bookbollOwned: Boolean,
   canManageFees: Boolean,
+  canChooseOnline: Boolean,
 })
 const emit = defineEmits(['placement', 'method', 'commission', 'website-commission', 'offline-commission', 'fixed-deposit', 'site-fixed-deposit'])
 const channels = computed(() => [
@@ -54,8 +55,12 @@ function amount(value) {
     <section class="lp-section" aria-labelledby="lp-methods">
       <h3 id="lp-methods">Payment methods</h3>
       <div class="lp-method">
-        <div class="lp-method-title"><strong>Pay in full online</strong><span class="lp-tag lp-always"><Check :size="13"/> Always on</span></div>
-        <p>Platform fee and Stripe processing fees apply.</p>
+        <label v-if="canChooseOnline" class="lp-method-title"><strong>Pay in full online</strong>
+          <input type="checkbox" :checked="!payment.full_online_disabled" @change="emit('method', 'full_online_disabled', !$event.target.checked)" />
+        </label>
+        <div v-else class="lp-method-title"><strong>Pay in full online</strong><span class="lp-tag lp-always"><Check v-if="!payment.full_online_disabled" :size="13"/> {{ payment.full_online_disabled ? 'Disabled by Bookboll' : 'Always on' }}</span></div>
+        <p v-if="!payment.full_online_disabled">Platform fee and Stripe processing fees apply.</p>
+        <p v-else-if="!payment.deposit_enabled && channels.some(channel => channel.visible && !payment[channel.cashKey])">Customers can book only on channels with a deposit or payment on arrival enabled.</p>
       </div>
       <div class="lp-method">
         <label class="lp-method-title">
@@ -84,8 +89,8 @@ function amount(value) {
         <details v-for="channel in channels" :key="channel.id" class="lp-example">
           <summary><component :is="channel.icon" :size="16" aria-hidden="true" /><strong>{{ channel.label }}</strong><b>{{ channel.rate }}%</b><ChevronDown :size="16" aria-hidden="true"/></summary>
           <p v-if="channel.source" class="lp-help">Platform fee · {{ channel.source }} rate</p>
-          <strong class="lp-subhead">Full payment online</strong>
-          <dl><div><dt>Bookboll fee</dt><dd>{{ amount(channel.fee) }}</dd></div><div><dt>{{ bookbollOwned ? 'Venue share' : 'Your share' }} before Stripe fees</dt><dd>{{ amount(channel.share) }}</dd></div></dl>
+          <template v-if="!payment.full_online_disabled"><strong class="lp-subhead">Full payment online</strong>
+          <dl><div><dt>Bookboll fee</dt><dd>{{ amount(channel.fee) }}</dd></div><div><dt>{{ bookbollOwned ? 'Venue share' : 'Your share' }} before Stripe fees</dt><dd>{{ amount(channel.share) }}</dd></div></dl></template>
           <template v-if="payment.deposit_enabled">
             <strong class="lp-subhead">Deposit + on arrival</strong>
             <small v-if="Number(channel.fixed) > 0">Fixed deposit of {{ amount(channel.fixed) }} per slot, capped at the slot price.</small>

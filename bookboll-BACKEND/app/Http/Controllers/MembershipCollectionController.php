@@ -33,6 +33,7 @@ class MembershipCollectionController extends Controller
         $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1', 'start_trial' => 'sometimes|boolean', 'payment_option' => 'nullable|in:monthly,upfront']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
         abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
+        MembershipListingPolicy::requireOnlineEnrolment($program);
         $plan = empty($data['plan_id']) ? null : ProviderMemberPlan::where('program_id', $program->id)
             ->where('public_sale', true)->where('active', true)->findOrFail($data['plan_id']);
         return sendSuccess('Membership terms', MembershipBillingQuote::for($program, $plan, $request->boolean('start_trial'), $data['payment_option'] ?? null));

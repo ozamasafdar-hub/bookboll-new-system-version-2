@@ -27,10 +27,12 @@ class MembershipCollections
     public function purchase(ClassProgram $program, User $customer, ?string $brand, string $reference, ?int $planId = null, array $consent = []): string
     {
         abort_unless(Policy::visible($program, $brand), 404);
+        Policy::requireOnlineEnrolment($program);
         $reserve = function () use ($program, $customer, $brand, $reference, $planId, $consent, &$stale) {
             User::whereKey($customer->id)->lockForUpdate()->firstOrFail();
             $program = ClassProgram::whereKey($program->id)->lockForUpdate()->firstOrFail();
             abort_unless(Policy::visible($program, $brand), 404);
+            Policy::requireOnlineEnrolment($program);
             $channel = $brand ? 'provider_site' : 'marketplace';
             $plan = $planId ? ProviderMemberPlan::where('program_id', $program->id)->where('active', true)->where('public_sale', true)->findOrFail($planId) : null;
             $terms = $program->listing_details ?? [];

@@ -147,7 +147,18 @@ class ProgramSaveService
         // Ownership follows the venue, never an arbitrary browser-supplied owner.
         $ownerId = $venue ? ((int) $venue->owner_user_id ?: null) : $ownerId;
         $data['currency'] = strtoupper(CommissionPolicy::venueCurrency($venue));
-        $data['contact_phone'] = $venue?->phone ?? '';
+        $setPaymentPolicy = array_key_exists('call_to_subscribe', $data);
+        $authority = $existing?->offline_payment_authority;
+        abort_if($setPaymentPolicy && !\App\Support\BusinessPaymentPolicy::canChoose($user, $venue), 403, 'Bookboll must allow this business to choose its listing payment methods.');
+        $offline = $setPaymentPolicy ? (bool) $data['call_to_subscribe'] : \App\Support\BusinessPaymentPolicy::isOffline($authority, $venue);
+        abort_if(array_key_exists('subscription_phone', $data) && (!$setPaymentPolicy || !$offline), 403);
+        $previousPhone = $existing && (int) $existing->venue_id === (int) $venueId ? $existing->contact_phone : null;
+        $data['contact_phone'] = $offline
+            ? trim((string) ($data['subscription_phone'] ?? ($previousPhone ?: $venue?->phone)))
+            : ($venue?->phone ?? '');
+        if ($offline && !$isDraft) {
+            abort_unless(\App\Support\MembershipListingPolicy::validPhone($data['contact_phone']), 422, 'Enter a phone number for customers to call before publishing.');
+        }
 
         if (!$isDraft) {
             abort_unless($venue, 422, 'Choose a venue before publishing.');
@@ -203,13 +214,21 @@ class ProgramSaveService
         $wasPending = ($existing?->approval_status ?? null) === 'pending';
         $entersReview = false;
 
-        $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, &$entersReview) {
+        $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, $setPaymentPolicy, $authority, $venue, &$entersReview) {
+            if ($setPaymentPolicy) {
+                $authority = \App\Support\BusinessPaymentPolicy::authority($request->user(), $venue, (bool) $data['call_to_subscribe'], $existing?->offline_payment_authority);
+            }
             if ($existing) {
                 $existing = ClassProgram::lockForUpdate()->findOrFail($existing->id);
             }
             [$program, $stageMode] = $existing
                 ? $this->applyUpdate($existing, $base, $content, $isAdmin, $isDraft)
                 : $this->applyCreate($base, $isAdmin, $isDraft);
+
+            if ($setPaymentPolicy) {
+                $program->offline_payment_authority = $authority;
+                if ($authority) $program->contact_phone = $data['contact_phone'];
+            }
 
             // Staged content only survives on the 'content' path; every other
             // outcome clears it so a stale stage can't resurface.
@@ -535,6 +554,7 @@ class ProgramSaveService
         return $request->validate([
             'name' => 'required|string|max:150', 'location_id' => 'nullable|integer|exists:venues,id',
             ...array_fill_keys(['marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate'], 'sometimes|nullable|numeric|between:0,100|decimal:0,2'),
+            'call_to_subscribe' => 'sometimes|boolean', 'subscription_phone' => 'sometimes|nullable|string|max:40',
             'description' => 'nullable|string|max:10000', 'contact_phone' => 'nullable|string|max:40',
             'schedule_description' => 'nullable|string|max:2000', 'sport_category' => 'nullable|string|max:100',
             'coach_name' => 'nullable|string|max:150', 'monthly_price' => 'nullable|numeric|min:0|max:1000000',

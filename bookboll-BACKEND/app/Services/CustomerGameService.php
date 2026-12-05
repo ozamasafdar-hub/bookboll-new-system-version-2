@@ -729,7 +729,7 @@ class CustomerGameService
             $methods[] = 'online';
         }
 
-        if ($deposit !== [] || filter_var($options['deposit_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+        if (filter_var($options['deposit_enabled'] ?? $deposit['enabled'] ?? ($deposit !== []), FILTER_VALIDATE_BOOLEAN)) {
             $methods[] = 'deposit';
         }
 
@@ -738,7 +738,7 @@ class CustomerGameService
         }
 
         // Nothing configured yet — fall back on ownership, as the booking flow does.
-        if ($methods === []) {
+        if ($methods === [] && !$listing->full_online_disabled) {
             $methods = $venue?->owner_user_id ? ['deposit'] : ['online'];
         }
 
@@ -820,7 +820,7 @@ class CustomerGameService
             }
         }
 
-        return 'cash';
+        abort(422, 'This listing has no booking payment method available.');
     }
 
     /**

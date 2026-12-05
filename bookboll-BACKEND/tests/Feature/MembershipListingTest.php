@@ -372,3 +372,29 @@ it('discovers memberships by their own venue country, never another venue of the
  }
  $this->getJson('/api/marketplace/programs?country_iso=QA')->assertOk()->assertJsonCount(1,'data.programs')->assertJsonPath('data.programs.0.name','QA Football');
 });
+
+it('offers contact-only enrolment on both storefronts and enforces it on new purchases and trials', function () {
+    $edit = '/api/admin/subscriptions/programs/'.$this->program->id;
+    $public = '/api/marketplace/programs/'.$this->program->uuid;
+    $form = ['name'=>$this->program->name, 'monthly_price'=>100, 'location_id'=>$this->venue->id, 'call_to_subscribe'=>true];
+    $this->actingAs($this->owner)->putJson($edit, $form)->assertForbidden();
+    $this->actingAs($this->admin)->putJson($edit, $form + ['subscription_phone'=>'invalid'])->assertUnprocessable();
+    $this->putJson($edit, $form + ['subscription_phone'=>'+97455556789'])->assertOk()->assertJsonPath('data.program.call_to_subscribe', true);
+    foreach (['', '?brand_owner='.$this->owner->id] as $channel) {
+        $this->getJson($public.$channel)->assertOk()->assertJsonPath('data.program.membership_model', 'contact_only')
+            ->assertJsonPath('data.program.subscription_phone', '+97455556789');
+        $this->getJson($public.'/billing-quote'.$channel)->assertStatus(409);
+        $this->postJson($public.'/purchase'.$channel, ['request_id'=>(string) \Illuminate\Support\Str::uuid()])->assertStatus(409);
+        $this->postJson($public.'/trial'.$channel)->assertStatus(409);
+    }
+    $form['call_to_subscribe'] = false;
+    $this->putJson($edit, $form)->assertOk();
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.membership_model', 'online_enrolment');
+    $this->getJson($public.'/billing-quote')->assertOk();
+    $this->business->forceFill(['allow_optional_online_payment' => true])->save();
+    $form['call_to_subscribe'] = true;
+    $this->actingAs($this->owner)->putJson($edit, $form)->assertOk()->assertJsonPath('data.program.call_to_subscribe', true);
+    expect($this->program->fresh()->offline_payment_authority)->toBe((string) $this->business->id);
+    $this->business->forceFill(['allow_optional_online_payment' => false])->save();
+    $this->getJson($public)->assertOk()->assertJsonPath('data.program.membership_model', 'online_enrolment');
+});

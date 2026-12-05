@@ -964,6 +964,7 @@ class MarketplaceCatalogService
             // quotes one figure and Stripe takes another. The stored value is only a
             // record of what the rate was when the listing was last saved.
             'deposit_percentage'      => $this->marketplaceDepositPct($listing, $po, $deposit),
+            'requireConfiguredMethods' => $listing->full_online_disabled,
             'online_payment_enabled'  => (bool) ($listing->online_payment || ($po['online_payment_enabled'] ?? false)),
             'site_deposit_enabled'    => (bool) ($po['site_deposit_enabled'] ?? false),
             // Independent, superadmin-controlled fixed deposit for this channel.
