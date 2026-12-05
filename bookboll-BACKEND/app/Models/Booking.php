@@ -110,6 +110,19 @@ class Booking extends Model
         return $this->customer_status;
     }
 
+    /**
+     * The calendar/list colour state (App\Support\BookingPaymentState).
+     *
+     * Appended by the endpoints that paint it — bookingsForCalendar, the
+     * mobile list, getBooking — with `payments` eager-loaded, rather than
+     * listed in $appends: it reads the payments relation, and every other
+     * serialisation of a booking would otherwise pay a query for it.
+     */
+    public function getPaymentStateAttribute(): array
+    {
+        return \App\Support\BookingPaymentState::for($this);
+    }
+
     public function getDueAmountAttribute()
     {
         if ($this->is_free) {

@@ -165,7 +165,7 @@ class BookingService
             'resourcesAllocated',
             'history.user:id,name',
             'user:id,name,email,phone',
-        ])->findOrFail($booking_id);
+        ])->findOrFail($booking_id)->append('payment_state');
 
         return sendSuccess("Booking fetched successfully", compact('booking'));
     }
@@ -1376,6 +1376,9 @@ class BookingService
             'user:id,name',
             'venue:id,name',
             'listing:id,name,calendar_color',
+            // For payment_state (and the due_amount it reads) without a query
+            // per booking: a busy day is a hundred of them.
+            'payments',
         ]);
 
         if ($request->boolean('week_view')) {
@@ -1437,7 +1440,7 @@ class BookingService
             $query->where('status', '!=', BookingStatus::CANCELLED);
         }
 
-        $bookings = $query->get();
+        $bookings = $query->get()->append('payment_state');
 
         return sendSuccess("Bookings fetched successfully", compact('bookings'));
     }
@@ -3797,6 +3800,7 @@ class BookingService
         }
 
         $bookings = $query->paginate($recordsPerPage);
+        $bookings->getCollection()->append('payment_state');
 
         return sendSuccess('Bookings fetched successfully', [
             'bookings'   => $bookings->items(),

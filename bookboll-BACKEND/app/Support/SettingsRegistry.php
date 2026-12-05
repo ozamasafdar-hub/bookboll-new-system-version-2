@@ -48,6 +48,10 @@ final class SettingsRegistry
             'label' => 'Feature switches',
             'description' => 'Optional modules. Turning one off hides it across the platform.',
         ],
+        'mobile_app' => [
+            'label' => 'Mobile app updates',
+            'description' => 'Which versions of the Bookboll Business app may run on each platform, and where to send people for the update.',
+        ],
         'other' => [
             'label' => 'Other',
             'description' => 'Keys not yet described in SettingsRegistry. Edited using the type recorded in the database.',
@@ -217,7 +221,52 @@ final class SettingsRegistry
         'addons' => [
             'group' => 'features', 'input' => 'boolean', 'label' => 'Add-ons',
         ],
+
+        // ---- Mobile app updates ----------------------------------------------
+        // Read by App\Support\AdminAppUpdate for GET /api/admin-app/version.
+        // Minimum and latest are kept per platform because Google Play and the
+        // App Store go live at different times.
+        'admin_app_updates_enabled' => [
+            'group' => 'mobile_app', 'input' => 'boolean', 'label' => 'Update prompts',
+            'help' => 'Off means the app never asks anyone to update, whatever the versions below say. Use it to pause prompts while a bad release is being pulled.',
+        ],
+        'admin_app_android_min_version' => [
+            'group' => 'mobile_app', 'input' => 'text', 'label' => 'Android: minimum version',
+            'help' => 'Older versions are blocked until they update. Leave blank to force nothing. Format 2.1.0.',
+            'rules' => self::VERSION_RULES,
+        ],
+        'admin_app_android_latest_version' => [
+            'group' => 'mobile_app', 'input' => 'text', 'label' => 'Android: latest version',
+            'help' => 'The version live on Google Play. Older versions are offered an optional update. Format 2.1.0.',
+            'rules' => self::VERSION_RULES,
+        ],
+        'admin_app_android_store_url' => [
+            'group' => 'mobile_app', 'input' => 'url', 'label' => 'Android: Google Play link',
+            'rules' => ['nullable', 'url', 'max:2048'],
+        ],
+        'admin_app_ios_min_version' => [
+            'group' => 'mobile_app', 'input' => 'text', 'label' => 'iOS: minimum version',
+            'help' => 'Older versions are blocked until they update. Leave blank to force nothing. Format 2.1.0.',
+            'rules' => self::VERSION_RULES,
+        ],
+        'admin_app_ios_latest_version' => [
+            'group' => 'mobile_app', 'input' => 'text', 'label' => 'iOS: latest version',
+            'help' => 'The version live on the App Store. Older versions are offered an optional update. Format 2.1.0.',
+            'rules' => self::VERSION_RULES,
+        ],
+        'admin_app_ios_store_url' => [
+            'group' => 'mobile_app', 'input' => 'url', 'label' => 'iOS: App Store link',
+            'rules' => ['nullable', 'url', 'max:2048'],
+        ],
+        'admin_app_update_message' => [
+            'group' => 'mobile_app', 'input' => 'textarea', 'label' => 'Message on the update screen',
+            'help' => 'Shown to the person who has to update. Leave blank for the app\'s own wording.',
+            'rules' => ['nullable', 'string', 'max:500'],
+        ],
     ];
+
+    /** A dotted app version such as 2.1.0; blank forces nothing. */
+    private const VERSION_RULES = ['nullable', 'string', 'max:20', 'regex:/^\d+(\.\d+){1,3}$/'];
 
     /** @return array<string, array{label: string, description: string}> */
     public static function groups(): array

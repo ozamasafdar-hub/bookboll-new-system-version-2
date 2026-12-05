@@ -11,6 +11,7 @@ use App\Livewire\Admin\Activities\Show as ActivitiesShow;
 use App\Livewire\Admin\Backups\Index as BackupsIndex;
 use App\Livewire\Admin\Dashboard;
 use App\Livewire\Admin\DeliveryTests\Index as DeliveryTestsIndex;
+use App\Livewire\Admin\MobileApps\Index as MobileAppsIndex;
 use App\Livewire\Admin\Profile\Edit as ProfileEdit;
 use App\Livewire\Admin\Sessions\Index as SessionsIndex;
 use App\Livewire\Admin\Settings\Index as SettingsIndex;
@@ -41,6 +42,8 @@ Route::prefix('admin')->middleware(['auth', 'checkRoles:super_admin'])->group(fu
     Route::get('settings-000009', SettingsIndex::class)->name('platform-settings.index');
 
     Route::get('slot-locks-000009', SlotLocksIndex::class)->name('slot-locks.index');
+
+    Route::get('mobile-apps-000009', MobileAppsIndex::class)->name('mobile-apps.index');
 
     Route::get('sessions-000009', SessionsIndex::class)->name('sessions.index');
 

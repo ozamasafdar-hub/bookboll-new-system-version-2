@@ -61,6 +61,7 @@ use App\Http\Controllers\SettingController;
 use App\Http\Controllers\SpecialDayController;
 use App\Http\Controllers\SportsCategoryController;
 use App\Http\Controllers\SportsTypeController;
+use App\Http\Controllers\AdminAppUpdateController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\MarketingController;
 use App\Http\Controllers\MarketplaceCatalogController;
@@ -101,6 +102,12 @@ Route::post('admin-app/forgot-password', [UserController::class, 'adminAppForgot
     ->middleware('throttle:8,10')->name('admin-app.forgot-password');
 Route::post('admin-app/reset-password', [UserController::class, 'adminAppResetPassword'])
     ->middleware('throttle:10,10')->name('admin-app.reset-password');
+
+// The Bookboll Business app asks this on every launch, before login, to learn
+// whether its version may still run (App\Support\AdminAppUpdate). Read-only,
+// driven by the "Mobile app updates" section of the admin panel's Settings page.
+Route::get('admin-app/version', AdminAppUpdateController::class)
+    ->middleware('throttle:60,1')->name('admin-app.version');
 
 // Bookboll for Business — public provider signup
 Route::prefix('business')->name('business.')->group(function () {
