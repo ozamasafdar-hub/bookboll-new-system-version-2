@@ -91,7 +91,6 @@ async function setPublished(on) {
   publishing.value = false
   if (!res.success) { toast.error(res.message || 'Could not update.'); return }
   f.brand_enabled = on
-  markSaved()
   // Keep the in-memory user cache in sync so the dashboard-wide publish
   // banner reacts immediately (it reads allUsers, not this form).
   const cached = allUsers.value.find(u => u.id === ownerId.value)
@@ -111,7 +110,6 @@ async function toggleWhitelabel() {
   wlbSaving.value = false
   if (!res.success) { toast.error(res.message || 'Could not update.'); return }
   f.brand_whitelabel = next
-  savedSnapshot.value = snapshot.value
   toast.success(next ? 'Bookboll badge hidden — only the small footer credit remains.' : 'Bookboll badge is showing again.')
 }
 const username = ref('')
@@ -397,7 +395,7 @@ function resetAdminPrimary() { f.admin_primary = ''; persistAdminBrand() }
 // ── save ──────────────────────────────────────────────────────────────────────
 async function save() {
   if (!canSave.value) { toast.error('Enter a valid hex colour, such as #2563eb.'); return false }
-  if (saving.value || sectionsSaving.value || pagesSaving.value || heroBgUploading.value) return
+  if (saving.value || sectionsSaving.value || pagesSaving.value || heroBgUploading.value || uploading.value || heroUploading.value) return
   // Marketplace (platform) mode → Laravel settings + dual-write Supabase.
   if (isPlatformMode.value) {
     saving.value = true
@@ -581,7 +579,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
     <div v-else-if="loadError" class="wl-empty"><h3>{{ loadError }}</h3><button class="wl-btn wl-btn-primary" @click="load">Try again</button></div>
     <div v-else-if="!isPlatformMode && !ownerId" class="wl-empty"><Globe2 :size="30" /><h3>Select a business to edit its website.</h3></div>
     <div v-else class="se-workspace">
-      <aside class="se-panel" aria-label="Website controls">
+      <aside class="se-panel" aria-label="Website controls" :inert="saving || publishing" :aria-busy="saving || publishing">
         <nav class="se-tabs" aria-label="Site Editor sections">
           <button v-for="tab in websiteTabs" :key="tab.key" :class="{active: websiteTab === tab.key}" :aria-pressed="websiteTab === tab.key" @click="websiteTab = tab.key"><component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span></button>
         </nav>
