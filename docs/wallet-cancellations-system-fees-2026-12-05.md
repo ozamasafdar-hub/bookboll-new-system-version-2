@@ -39,3 +39,5 @@ The scheduled business-wallets:reconcile-system-fees command repairs outstanding
 - Actual admin/provider browser checks passed for fee visibility and mobile width. QA programs are deactivated after verification; payment and accounting history is retained.
 
 - Final refund/dispute, payment-detail and Stripe-cost regression: 117 tests, 659 assertions passed, including won-dispute refunds and all ineligible-dispute blocks. Across the broad and focused runs, all 580 applicable tests pass.
+
+- Final preview commit 9994ae97 passed all 31 deployed rollback assertions. The actual won-dispute payment 24179 then refunded successfully; provider net AUD -27.59 retained exactly the AUD 2.59 original processing fee and AUD 25 dispute fee. Repeated refund refresh created no duplicate entries. QA membership programs 43, 44, 51 and 58 were deactivated; accounting history was retained.
