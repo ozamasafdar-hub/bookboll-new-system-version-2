@@ -145,7 +145,7 @@ class BookingClaimService
             $claim->update(['claimed_at'=>now(),'claimed_by'=>$user->id]);
             $booking->history()->create(['action'=>'booking_claimed','user_id'=>$user->id,'description'=>'Walk-in booking claimed by the customer.']);
             return sendSuccess('Booking claimed', ['booking_id'=>$booking->id,
-                ...($issueToken ? ['token'=>$user->createToken('bookboll-customer-claim')->plainTextToken,'user'=>$user->fresh()] : [])])->header('Cache-Control','no-store');
+                ...($issueToken ? ['token'=>$user->createToken('bookboll-customer-login-api-token')->plainTextToken,'user'=>$user->fresh()] : [])])->header('Cache-Control','no-store');
         });
     }
 }

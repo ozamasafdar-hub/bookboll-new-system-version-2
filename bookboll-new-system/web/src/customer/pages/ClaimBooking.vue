@@ -14,7 +14,7 @@ const token=new URLSearchParams(route.hash.slice(1)).get('token') || window.hist
 if (token) window.history.replaceState({...window.history.state,bookingClaimToken:token},'',window.location.pathname)
 const booking=ref(null), loading=ref(true), busy=ref(false), error=ref(''), name=ref(''), claimed=ref(false)
 onMounted(async()=>{
-  const result=await apiFetch('/customer/booking-claims/inspect',{method:'POST',body:{token}})
+  const result=await apiFetch('/customer/booking-claims/inspect',{method:'POST',token:'',body:{token}})
   loading.value=false
   if(result.success) booking.value=result.data
   else error.value=result.message || 'This invitation is unavailable.'
@@ -37,7 +37,7 @@ async function claim() {
     }
     window.history.replaceState({...window.history.state,bookingClaimToken:null},'',window.location.pathname)
     claimed.value=true
-  } else error.value=result.errors ? Object.values(result.errors).flat()[0] : result.message || 'Could not claim booking.'
+  } else error.value=Object.values(result.errors || {}).flat()[0] || result.message || 'Could not claim booking.'
   busy.value=false
 }
 </script>

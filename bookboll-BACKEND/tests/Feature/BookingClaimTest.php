@@ -36,6 +36,8 @@ it('signs existing customer-only accounts in by email without granting staff acc
     $user=User::factory()->create(['email'=>$this->contact['contact']]);$user->assignRole('customer');
     $this->postJson('/api/customer/booking-claims/claim',['token'=>$this->token])->assertOk()->assertJsonPath('data.user.id',$user->id);
     expect($user->tokens()->count())->toBe(1);
+    // Customer status/password changes revoke this established session type.
+    expect($user->tokens()->first()->name)->toBe('bookboll-customer-login-api-token');
 });
 it('requires regular authentication for privileged accounts',function(){
     $user=User::factory()->create(['email'=>$this->contact['contact']]);$user->assignRole(['customer','super_admin']);
