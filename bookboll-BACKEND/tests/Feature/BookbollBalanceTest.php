@@ -698,6 +698,12 @@ it('sends a reviewed sandbox transfer to a saved third-party bank and reuses its
     $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertOk();
     $this->postJson("$url/sandbox", ['bank_id'=>$id])->assertOk();
     $this->getJson("$url?mode=wise_sandbox")->assertOk()->assertJsonPath('data.bank.saved_bank_id',$id)->assertJsonPath('data.bank.last4','5678');
+    config(['bookboll_balance.wallet_payouts_enabled'=>true]);
+    $this->postJson("$url/prepare-payout", ['bank_id'=>$id])->assertOk();
+    $this->postJson("$url/prepare-payout", ['bank_id'=>$id])->assertOk();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.bank.saved_bank_id',$id)->assertJsonPath('data.balances.available_minor',0);
+    expect($this->treasury->account('recorded')->entries()->count())->toBe(0);
+    $this->postJson("$url/quotes", ['mode'=>'recorded','amount_minor'=>1000,'bank_id'=>$id])->assertUnprocessable();
     $quote = ['mode'=>'wise_sandbox','amount_minor'=>10000,'bank_id'=>$id];
     $this->postJson("$url/quotes", array_replace($quote, ['bank_id'=>(string)\Illuminate\Support\Str::uuid()]))->assertConflict();
     $review = $this->postJson("$url/quotes", $quote)->assertOk()->json('data');

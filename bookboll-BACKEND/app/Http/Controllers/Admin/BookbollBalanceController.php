@@ -130,8 +130,8 @@ class BookbollBalanceController extends Controller
     {
         $this->authorizeActor($r);
         $d=$r->validate(['bank_id'=>'required|uuid']);
-        $service->prepareRecordedBank($d['bank_id']);
-        AccountAdministration::audit($r,'treasury.payout_bank_selected','treasury',null,['bank_id'=>$d['bank_id']]);
+        $account = $service->prepareRecordedBank($d['bank_id']);
+        AccountAdministration::audit($r,'treasury.payout_bank_selected','treasury',$account->id,['bank_id'=>$d['bank_id']]);
         return sendSuccess('Payout bank selected');
     }
 
