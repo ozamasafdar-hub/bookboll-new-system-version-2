@@ -171,7 +171,14 @@ const activeGroupKey = computed(() => {
 
 const expandedGroup = ref('')
 watch(activeGroupKey, key => { expandedGroup.value = key }, { immediate: true })
-function toggleNavGroup(key) { expandedGroup.value = expandedGroup.value === key ? '' : key }
+function toggleNavGroup(key) {
+  if (railCollapsed.value) {
+    railCollapsed.value = false
+    expandedGroup.value = key
+    return
+  }
+  expandedGroup.value = expandedGroup.value === key ? '' : key
+}
 
 // Account menu (top-right of the topbar).
 const accountOpen = ref(false)
@@ -230,29 +237,29 @@ const initials = computed(() => {
   <!-- Admin dashboard shell -->
   <div v-else class="app" :class="{ 'app--site-editor': isSiteEditor, 'app--nav-collapsed': railCollapsed }" :style="adminBrandVars">
     <!-- Labeled desktop navigation; groups open by click and keyboard. -->
-    <aside id="dashboard-rail" class="rail" :inert="railCollapsed" aria-label="Dashboard navigation">
-      <router-link to="/admin" class="rail-home">
+    <aside id="dashboard-rail" class="rail" aria-label="Dashboard navigation">
+      <router-link to="/admin" class="rail-home" aria-label="Bookboll dashboard" :title="railCollapsed ? 'Bookboll dashboard' : undefined">
         <span class="rail-brand" :style="adminLogoSquareStyle"><img v-if="adminBrand.logo" :src="adminBrand.logo" alt="" /><BrandMark v-else /></span>
         <span class="rail-wordmark">Bookboll<small>for Business</small></span>
       </router-link>
       <nav class="rail-nav" aria-label="Main navigation">
         <div v-for="g in groups" :key="g.key" class="rail-group">
-          <router-link v-if="g.to" :to="g.to" class="rail-btn" :class="{ active: activeGroupKey === g.key }">
+          <router-link v-if="g.to" :to="g.to" class="rail-btn" :aria-label="g.label" :title="railCollapsed ? g.label : undefined" :class="{ active: activeGroupKey === g.key }">
             <component :is="g.icon" :size="20" /><span class="rail-label">{{ g.label }}</span>
           </router-link>
           <template v-else>
-            <button type="button" class="rail-btn" :class="{ active: activeGroupKey === g.key }"
-              :aria-expanded="expandedGroup === g.key" :aria-controls="'nav-' + g.key" @click="toggleNavGroup(g.key)">
+            <button type="button" class="rail-btn" :aria-label="g.label" :title="railCollapsed ? g.label : undefined" :class="{ active: activeGroupKey === g.key }"
+              :aria-expanded="!railCollapsed && expandedGroup === g.key" :aria-controls="'nav-' + g.key" @click="toggleNavGroup(g.key)">
               <component :is="g.icon" :size="20" /><span class="rail-label">{{ g.label }}</span>
               <ChevronDown :size="15" class="rail-chevron" :class="{ expanded: expandedGroup === g.key }" />
             </button>
-            <div v-if="expandedGroup === g.key" :id="'nav-' + g.key" class="rail-subnav">
+            <div v-if="!railCollapsed && expandedGroup === g.key" :id="'nav-' + g.key" class="rail-subnav">
               <router-link v-for="item in g.items" :key="item.path" :to="item.path" active-class="active">{{ item.label }}</router-link>
             </div>
           </template>
         </div>
       </nav>
-      <div class="rail-business"><span class="rail-business-avatar">{{ initials }}</span><div><strong>{{ currentBusinessName || currentUser?.full_name || 'Your workspace' }}</strong><small>{{ roleLabel[role] || role }}</small></div></div>
+      <div class="rail-business" :title="currentBusinessName || currentUser?.full_name || 'Your workspace'"><span class="rail-business-avatar">{{ initials }}</span><div><strong>{{ currentBusinessName || currentUser?.full_name || 'Your workspace' }}</strong><small>{{ roleLabel[role] || role }}</small></div></div>
     </aside>
 
     <button class="rail-toggle" :aria-label="railCollapsed ? 'Expand dashboard navigation' : 'Collapse dashboard navigation'" :aria-expanded="!railCollapsed" aria-controls="dashboard-rail" @click="toggleDashboardNavigation">
@@ -486,9 +493,15 @@ const initials = computed(() => {
 <style>
 #app .app { --dashboard-rail-width: 232px; }
 #app .app .rail { width: var(--dashboard-rail-width); }
-#app .app.app--nav-collapsed .rail { width: 0; padding: 0; border: 0; overflow: hidden; visibility: hidden; }
+#app .app.app--nav-collapsed { --dashboard-rail-width: 72px; }
+#app .app.app--nav-collapsed .rail { padding: 22px 10px 16px; gap: 24px; align-items: center; }
+#app .app.app--nav-collapsed .rail-home { padding: 0; }
+#app .app.app--nav-collapsed :is(.rail-wordmark, .rail-label, .rail-chevron, .rail-business > div) { display: none; }
+#app .app.app--nav-collapsed .rail-nav { align-items: center; }
+#app .app.app--nav-collapsed .rail-group { align-items: center; }
+#app .app.app--nav-collapsed .rail-btn { width: 44px; min-height: 44px; padding: 12px; justify-content: center; gap: 0; }
+#app .app.app--nav-collapsed .rail-business { width: 100%; justify-content: center; padding-inline: 0; }
 #app .app .rail-toggle { position: fixed; top: 50%; inset-inline-start: var(--dashboard-rail-width); z-index: 41; display: grid; place-items: center; width: 25px; height: 56px; border: 1px solid var(--border); border-inline-start: 0; border-radius: 0 10px 10px 0; background: var(--surface); color: var(--text-secondary); box-shadow: 3px 1px 10px #10203012; cursor: pointer; }
-#app .app.app--nav-collapsed .rail-toggle { inset-inline-start: 0; }
 #app .app .rail-toggle .reversed { transform: rotate(180deg); }
 #app .app.app--site-editor { height: calc(100dvh - var(--business-support-height, 0px)); min-height: 0; }
 #app .app.app--site-editor .main, #app .app.app--site-editor .content { min-height: 0; }

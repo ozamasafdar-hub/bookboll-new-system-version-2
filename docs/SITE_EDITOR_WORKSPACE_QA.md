@@ -5,7 +5,7 @@ Verified December 5, 2026 on Railway preview. Implementation: 5bd56855.
 ## Site Editor workspace
 
 - /brand uses the full available viewport. The ordinary dashboard top bar and setup/download prompts are hidden on this route; the business support banner remains available.
-- Dashboard navigation collapses on entry and expands on leaving. The desktop edge handle also collapses/expands navigation on other pages. A mobile menu button retains access to the drawer.
+- Dashboard navigation collapses to a 72px icon rail on entry and expands on leaving. All top-level icons remain clickable, labelled for assistive technology, and named on hover. Group icons expand the appropriate submenu; direct links navigate immediately. The desktop edge handle also collapses/expands navigation on other pages. A mobile menu button retains access to the drawer.
 - Appearance, Images, Content (provider), and Settings scroll within one continuous controls panel. The active section tracks scrolling, including the final section at the bottom.
 - The address has accessible copy and new-tab actions. Both use the same resolved URL, including the working preview address when wildcard provider domains are unavailable.
 - Verified platform and provider accounts at 1607 x 1230 and 390 x 844: viewport bounds, no horizontal overflow, all cards available, section jumps, scroll tracking, desktop/mobile exits, sidebar restoration, clipboard contents, and new-tab target. No browser page errors.
@@ -37,3 +37,9 @@ Verified December 5, 2026 on Railway preview. Implementation: 5bd56855.
 - Browser scripts outside git: editor-browser.mjs and editor-saved-seo.mjs in the local payment-qa-output folder.
 - Both Railway admin and marketplace deployments of 5bd56855 reached SUCCESS. The unchanged business app was skipped.
 - An authentication check briefly encountered a 502 while the admin/API service restarted. Repeating it after deployment succeeded.
+
+## Compact navigation follow-up
+
+- Updated the collapsed state to keep navigation icons visible instead of hiding the entire sidebar.
+- Local browser checks passed for platform and provider accounts: 72px rail and 44px controls, accessible names/tooltips, current-group and other-group expansion, keyboard Enter, direct navigation restoring the full sidebar, a 1024px viewport, and the mobile drawer.
+- Admin production build passed.
