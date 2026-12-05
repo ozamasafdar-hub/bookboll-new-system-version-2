@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 use App\Traits\LogsModelActivity;
 use App\Traits\TracksCreator;
 use Illuminate\Database\Eloquent\Model;
@@ -23,6 +24,7 @@ use Nnjeim\World\Models\State;
 class Venue extends Model
 {
     use LogsModelActivity, TracksCreator;
+    use BumpsCatalogCache;
 
     public const ACTIVE   = 'active';
     public const INACTIVE = 'inactive';

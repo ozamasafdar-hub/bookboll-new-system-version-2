@@ -7,6 +7,8 @@ use App\Models\ClassProgram;
 use App\Models\Listing;
 use App\Models\Venue;
 use Illuminate\Http\Request;
+use App\Support\CatalogCache;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Nnjeim\World\Models\City;
 use Nnjeim\World\Models\Country;
@@ -121,7 +123,29 @@ class MarketplaceGeoService
         ]);
     }
 
+    /**
+     * The directory is a platform-wide aggregate — every active venue, listing
+     * and program is read to count them per city — and the customer app asks
+     * for it on every home open, from every customer. The key carries the
+     * catalogue version (see CatalogCache), so a new venue or listing shows
+     * on the next request; five minutes only bounds writes that bypass
+     * model events.
+     */
+    public const DIRECTORY_CACHE_SECONDS = 300;
+
     public function directory()
+    {
+        $payload = Cache::remember(
+            CatalogCache::key('directory'),
+            now()->addSeconds(self::DIRECTORY_CACHE_SECONDS),
+            fn () => $this->directoryPayload()
+        );
+
+        return sendSuccess('Directory fetched successfully', $payload);
+    }
+
+    /** @return array{groups: array<int, mixed>} */
+    protected function directoryPayload(): array
     {
         $venueRows = Venue::query()
             ->where('status', Venue::ACTIVE)
@@ -130,7 +154,7 @@ class MarketplaceGeoService
             ->get();
 
         if ($venueRows->isEmpty()) {
-            return sendSuccess('Directory fetched successfully', ['groups' => []]);
+            return ['groups' => []];
         }
 
         $venueIds = $venueRows->pluck('id');
@@ -225,7 +249,7 @@ class MarketplaceGeoService
         }
 
         if (! $cityAgg) {
-            return sendSuccess('Directory fetched successfully', ['groups' => []]);
+            return ['groups' => []];
         }
 
         $cities = $this->activeCitiesQuery()
@@ -285,7 +309,7 @@ class MarketplaceGeoService
             ->values()
             ->all();
 
-        return sendSuccess('Directory fetched successfully', ['groups' => $groups]);
+        return ['groups' => $groups];
     }
 
     public function defaultCity(Request $request)

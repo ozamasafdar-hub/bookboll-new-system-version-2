@@ -67,6 +67,12 @@ Schedule::command('business-wallets:sync-wise')->everyFiveMinutes()->withoutOver
 
 Schedule::command('backup:run --only-db')->daily()->at('01:30');
 
+// Every scheduled minute in this file is a multiple of five. The host's cron cannot fire more
+// often than every five minutes, so schedule:run only ever sees :00, :05, :10
+// and so on; a task due at :17 or :41 is never due at any of them and is
+// silently skipped for ever. tests/Feature/ScheduleFitsFiveMinuteCronTest.php
+// pins this.
+
 // Stripe's hosted invoice/receipt link for payments it collected. Membership
 // invoices store theirs straight from the webhook; one-off charges are resolved
 // here instead of during checkout, so a booking can never fail because a Stripe
@@ -74,7 +80,7 @@ Schedule::command('backup:run --only-db')->daily()->at('01:30');
 // history fills in over the first passes. Off the hour, and capped at 100 rows
 // (up to two Stripe calls each), so a pass stays well under a minute and never
 // lands on top of the midnight tasks.
-Schedule::command('payments:backfill-stripe-urls --limit=100')->hourlyAt(17)->withoutOverlapping();
+Schedule::command('payments:backfill-stripe-urls --limit=100')->hourlyAt(35)->withoutOverlapping();
 
 // Upload records whose file is already gone. Deletes no files, so it is safe to
 // run unattended. The unreferenced-file sweep is deliberately NOT scheduled:
@@ -130,3 +136,9 @@ Artisan::command('business-wallets:reconcile-system-fees {--business=}', functio
     return $result['errors'] ? 1 : 0;
 })->purpose('Post system fees once and reconcile collected fees into company cash without moving money');
 Schedule::command('business-wallets:reconcile-system-fees')->everyFiveMinutes()->withoutOverlapping();
+
+// Card-sized copies of uploaded photos (see ImageVariantService). New uploads
+// get theirs at upload time; this catches photos written by the admin panel or
+// imports, and works through the pre-existing backlog a few hundred at a time.
+// Off the hour and withoutOverlapping for the same reasons as the Stripe sweep.
+Schedule::command('images:variants --limit=300')->hourlyAt(45)->withoutOverlapping();

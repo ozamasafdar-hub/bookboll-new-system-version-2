@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BumpsCatalogCache;
 use App\Traits\LogsModelActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +13,7 @@ use Nnjeim\World\Models\Country;
 class Business extends Model
 {
     use LogsModelActivity;
+    use BumpsCatalogCache;
 
     protected $hidden = ['wallet_bank_profile'];
 
