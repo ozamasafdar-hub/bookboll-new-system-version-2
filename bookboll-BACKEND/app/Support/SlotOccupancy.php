@@ -30,7 +30,7 @@ final class SlotOccupancy
         return $peak;
     }
 
-    private static function interval(string $date, string $start, string $end): array
+    public static function interval(string $date, string $start, string $end): array
     {
         $from = Carbon::parse($date.' '.$start);
         $until = Carbon::parse($date.' '.$end);

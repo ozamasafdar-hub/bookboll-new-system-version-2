@@ -211,3 +211,26 @@ it('leaves room when two adjacent holds use one of two spaces', function () {
     $this->postJson('/api/lock-slot', $third)->assertJsonPath('success', true);
     $this->withHeaders(['User-Agent' => 'fourth'])->postJson('/api/lock-slot', $third)->assertJsonPath('success', false);
 });
+
+it('offers all 96 starts on a continuously open day and checks the following date for closures and holds', function () {
+    $this->listing->update(['start_time_mode' => 'flexible', 'fixed_start_times' => array_map(
+        fn ($i) => sprintf('%02d:%02d', intdiv($i, 4), 15 * ($i % 4)), range(0, 95))]);
+    Schedule::query()->update(['start_time' => '00:00', 'end_time' => '00:00']);
+    $day = $this->date->toDateString();
+    $next = $this->date->copy()->addDay()->toDateString();
+    expect(customSlotsFor())->toHaveCount(96)->and(customSlotsFor()['23:45']['end_time'])->toBe('00:45')
+        ->and(bookingErrors('23:45', '00:45'))->not->toHaveKey('start_time');
+    $this->withHeaders(['User-Agent' => 'after-midnight'])->postJson('/api/lock-slot', [
+        'listing_id' => $this->listing->id, 'date' => $next, 'start_time' => '00:15', 'end_time' => '01:15',
+    ])->assertJsonPath('success', true);
+    $slots = collect($this->withHeaders(['User-Agent' => 'evening'])->getJson('/api/fetch-time-slots?'.http_build_query([
+        'listing_id' => $this->listing->id, 'date' => $day,
+    ]))->assertJsonPath('success', true)->json('data.timeSlots'))->keyBy('start_time');
+    expect($slots['23:45']['available'])->toBeFalse()->and($slots['00:15']['available'])->toBeTrue();
+    $this->withHeaders(['User-Agent' => 'evening'])->postJson('/api/lock-slot', [
+        'listing_id' => $this->listing->id, 'date' => $day, 'start_time' => '23:45', 'end_time' => '00:45',
+    ])->assertJsonPath('success', false);
+    App\Models\SpecialDay::create(['venue_id' => $this->venue->id, 'listing_id' => $this->listing->id,
+        'date' => $next, 'type' => 'holiday', 'status' => 'active']);
+    expect(customSlotsFor())->not->toHaveKey('23:45')->and(bookingErrors('23:45', '00:45'))->toHaveKey('start_time');
+});

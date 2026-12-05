@@ -152,7 +152,21 @@ export function resolveSpecialDay(rows, { date, locationId, listingId }) {
  * @param specialRows special_days rows covering the listing's venue
  * @returns { closed, special, name, windows: [{ openMins, closeMins }] }
  */
-export function dayWindows({ date, listing, hoursRows, specialRows }) {
+export function dayWindows(options) {
+  const day = calendarDayWindows(options)
+  if (options.listing?.start_time_mode !== 'flexible' || !day.windows.some(w => w.closeMins === 1440)) return day
+  const next = new Date(options.date + 'T00:00:00Z')
+  next.setUTCDate(next.getUTCDate() + 1)
+  const tomorrow = calendarDayWindows({ ...options, date: next.toISOString().slice(0, 10) })
+  let continuation = 0
+  for (const w of [...tomorrow.windows].sort((a, b) => a.openMins - b.openMins)) {
+    if (w.openMins > continuation) break
+    continuation = Math.max(continuation, w.closeMins)
+  }
+  return { ...day, windows: day.windows.map(w => w.closeMins === 1440 ? { ...w, flexibleCloseMins: 1440 + continuation } : w) }
+}
+
+function calendarDayWindows({ date, listing, hoursRows, specialRows }) {
   const sd = resolveSpecialDay(specialRows, {
     date, locationId: listing?.location_id, listingId: listing?.id,
   })
@@ -199,7 +213,7 @@ export function slotsForWindows(listing, windows, date = null) {
   const out = []
   const dow = date ? new Date(date + 'T00:00:00').getDay() : null
   for (const w of windows || []) {
-    for (const s of generateSlots(listing, w.openMins, w.closeMins, dow)) {
+    for (const s of generateSlots(listing, w.openMins, w.flexibleCloseMins ?? w.closeMins, dow)) {
       if (!seen.has(s.start_time)) { seen.add(s.start_time); out.push(s) }
     }
   }
@@ -209,7 +223,9 @@ export function slotsForWindows(listing, windows, date = null) {
 /** Does [start_time, end_time] fit fully inside one of the windows? */
 export function slotInWindows(slot, windows) {
   const s = toMinutes(slot.start_time), e = endMinutes(slot.end_time)
-  return (windows || []).some(w => s >= w.openMins && e <= w.closeMins)
+  return (windows || []).some(w => s >= w.openMins && (w.flexibleCloseMins == null
+    ? e <= w.closeMins
+    : (e <= s ? e + 1440 : e) <= w.flexibleCloseMins))
 }
 
 /**
