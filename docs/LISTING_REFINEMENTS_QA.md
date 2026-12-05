@@ -8,8 +8,12 @@ The calendar supports cumulative date selection and Shift-click ranges, includin
 
 Validation:
 - 13 pricing/deposit JavaScript tests pass.
-- Shared checkout policy feature tests cover percentage, fixed, inherited defaults, differing channel fees, several booking prices, storefront projections, normalization, round-trip persistence and invalid inputs.
+- Shared checkout policy feature tests pass (2 tests, 63 assertions) and cover percentage, fixed, inherited defaults, differing channel fees, several booking prices, storefront projections, normalization, round-trip persistence and invalid inputs.
 - Existing deposit override and surface/commission regression suites pass (19 tests).
 - Admin and marketplace production builds pass.
 - Browser checks cover admin and provider, hourly rows, selected pill, lower base and undo/redo, edge paste/cut, shared deposit controls, invalid/red-field feedback, mobile layout and multiple-date transfer into the modal.
-- Railway preview verification and fixture cleanup are recorded after deployment.
+- Railway admin and marketplace deployed successfully at 325579c4.
+- Actual admin and provider browser saves passed on Railway, including persisted lower base and equal deposit values on reload.
+- Public marketplace and website responses matched for 30%, fixed QAR 35 and inherited 20% deposits, despite respective 20%/10% channel fees. Start-time prices remained QAR 100 before 18:30 and QAR 300 afterward.
+- Verified the simplified capacity switch, no recommendation modal during editing, and a dynamic-pricing recommendation after save that reopens the relevant section.
+- The temporary QA listing (103) was deleted. No customer booking or payment was created. Schedule selection checks did not change existing schedules.
