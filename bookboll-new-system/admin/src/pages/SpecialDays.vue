@@ -228,10 +228,6 @@ const bulkRows = ref(null)
 const visibleRows = computed(() => agendaDates.value.slice(0,dateLimit.value).flatMap(date => eventsOn(date)))
 const selectedRows = computed(() => visibleRows.value.filter(row => selectedRowIds.value.includes(row.id)))
 const allVisibleSelected = computed(() => visibleRows.value.length > 0 && visibleRows.value.every(row => selectedRowIds.value.includes(row.id)))
-watch(visibleRows, rows => {
-  const ids = new Set(rows.map(row => row.id))
-  selectedRowIds.value = selectedRowIds.value.filter(id => ids.has(id))
-})
 function toggleVisible(checked) { selectedRowIds.value = checked ? visibleRows.value.slice(0,500).map(row => row.id) : [] }
 function editSelected() {
   bulkRows.value = selectedRows.value.map(row => ({...row, target:listingName(row.listing_id) || locationName(row.location_id), place:row.listing_id ? locationName(row.location_id) : 'Entire venue'}))
@@ -281,6 +277,10 @@ const eventsByDate = computed(() => {
     locationName(a.location_id).localeCompare(locationName(b.location_id)) ||
     (listingName(a.listing_id) || '').localeCompare(listingName(b.listing_id) || '') || a.name.localeCompare(b.name))
   return map
+})
+watch(visibleRows, rows => {
+  const ids = new Set(rows.map(row => row.id))
+  selectedRowIds.value = selectedRowIds.value.filter(id => ids.has(id))
 })
 function eventsOn(date) { return eventsByDate.value[date] || [] }
 function countKind(date, closed) { return eventsOn(date).filter(d => d.is_closed === closed).length }
