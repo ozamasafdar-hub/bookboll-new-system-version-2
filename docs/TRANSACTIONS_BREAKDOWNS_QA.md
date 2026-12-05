@@ -21,4 +21,7 @@ December 5, 2026.
 - Provider and platform local browser checks passed, including analytics filter handoff, icon actions, wallet navigation, desktop/mobile refund details and mobile overflow.
 - Removed filter is excluded even when returned by the API; saved obsolete filter selections are cleared.
 - Processing-fee regression: 33 passed, 221 assertions.
-- Railway verification pending.
+- Railway preview deployed at 973287ab. Provider and platform browser checks passed for the deployed interface, navigation, analytics filter handoff and desktop/mobile payment details.
+- Live all-time breakdowns reconcile for the provider's QAR records and the platform's AUD, PKR and QAR records. Filtered analytics totals also reconcile.
+- Provider example: QAR 375 bookings + 4,505 memberships = 4,880 sales; QAR 467.75 platform fees + 15 system fees = 482.75 Bookboll fees; QAR 261.25 gateway fees + 96.17 cancellation costs = 357.42 bank charges; net revenue is QAR 4,039.83.
+- Preview verification was read-only. No payments, refunds, messages or payout requests were created.
