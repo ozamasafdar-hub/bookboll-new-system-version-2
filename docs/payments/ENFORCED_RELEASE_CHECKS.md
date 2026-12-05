@@ -12,7 +12,7 @@ The gate requires all 30 rule IDs from the [payment policy](rules-v1.json). P29 
 | Payment analytics | For each checkout currency and role, compare the filtered receipts with Total Sales, Bookboll Fees, Bank Charges and Your Revenue. Use actual Stripe cost evidence and its recorded checkout equivalent. Check a confirmed zero, an unknown fee, and a refund with a retained gateway cost. Net sales equal collected sales less the two charges. |
 | Wallet and pooled cash | Trace the charge and Stripe balance transaction to the provider’s net AUD wallet entry. Verify the fee payer on deposits, offline fee conversion and refund debits. Reconcile provider liabilities and Bookboll’s own cash separately to the AUD pool. See [treasury reconciliation](BOOKBOLL_BALANCE.md). |
 | Configurable online deposits | Test a QAR 100 listing with a 7% platform fee and QAR 20 deposit in both fixed and percentage modes. Verify QAR 7 in platform fees, QAR 13 in the provider wallet, and QAR 80 pending. Check the inherited minimum, the 70% limit and a discounted slot. Collect the balance offline and online in separate bookings. Replay settlement and refund events and reconcile both wallets to Stripe. |
-| Month-end and Wise | Use a Stripe test payment late in December whose 336-hour hold clears in January. Capture eligibility on both dashboards, the January reservation and Wise sandbox reference. Repeat month-end generation, funding retries and status sync. Verify one transfer and one wallet debit. Reconcile a return against actual returned funds. |
+| Month-end and Wise | Use Stripe test payments that remain pending, become available, and belong to a reconciled successful automatic payout across December/January. Capture status and provider-share eligibility on both dashboards. Verify a failed payout removes eligibility and a late successful transfer stays outside the closed month. Capture the monthly reservation and Wise sandbox reference. Repeat month-end generation, funding retries and status sync. Verify one transfer and one wallet debit. Reconcile a return against actual returned funds. |
 | Live payout readiness | Review incoming Stripe-to-Wise statement reconciliation, opening cash and provider liabilities. Verify the live adapter and operational sign-off described in the treasury handoff. Retain external sandbox transfer evidence alongside automated test results. |
 
 ## Runtime checks
@@ -82,7 +82,7 @@ Three signed artifacts also require the following entries in their JSON `passed_
 | --- | --- | --- |
 | `financial_regression` | `collected_receipts_once`, `all_bookboll_fees`, `checkout_currency_gateway_costs`, `net_sales_by_role` | Include all policy IDs under `passed_rule_ids` |
 | `provider_wallet_settlement` | `aud_settlement_reconciled`, `offline_fee_debit_once`, `provider_and_company_funds_separated` | `stripe_mode` = `test` |
-| `wallet_payout_reconciliation` | `december_hold_clears_in_january`, `approved_transfer_once_on_replay`, `returned_funds_reconciled` | `stripe_mode` = `test` and `wise_mode` = `sandbox` |
+| `wallet_payout_reconciliation` | `stripe_status_and_payout_membership`, `failed_stripe_payout_reheld`, `late_transfer_excluded_from_closed_month`, `approved_transfer_once_on_replay`, `returned_funds_reconciled` | `stripe_mode` = `test` and `wise_mode` = `sandbox` |
 
 The `membership_management` artifact also requires Stripe test mode. Exercise online and offline enrolment, finite instalments, failed-payment recovery and single-credit replay on both checkout surfaces.
 

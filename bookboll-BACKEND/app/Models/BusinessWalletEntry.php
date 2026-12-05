@@ -10,7 +10,30 @@ class BusinessWalletEntry extends Model
 {
     protected $guarded = ['id'];
 
-    protected $casts = ['metadata' => 'array', 'amount_minor' => 'integer', 'available_at' => 'datetime'];
+    protected $casts = ['metadata' => 'array', 'amount_minor' => 'integer', 'available_at' => 'datetime', 'stripe_settlement_required'=>'boolean'];
+
+    public function scopeReleasedBy(Builder $query, $cutoff): Builder
+    {
+        $cutoff = CarbonImmutable::parse($cutoff)->setTimezone(config('app.timezone'));
+        return $query->where(function ($q) use ($cutoff) {
+            $q->where(fn ($local) => $local->where('stripe_settlement_required', false)->where('available_at', '<=', $cutoff))
+                ->orWhere(fn ($stripe) => $stripe->where('stripe_settlement_required', true)
+                    ->where('business_wallet_entries.created_at', '<=', $cutoff)
+                    ->whereExists(\App\Services\StripeWalletAvailability::releaseQuery($cutoff)));
+        });
+    }
+
+    public function scopeProcessingAt(Builder $query, $cutoff): Builder
+    {
+        $cutoff = CarbonImmutable::parse($cutoff)->setTimezone(config('app.timezone'));
+        return $query->where(function ($q) use ($cutoff) {
+            $q->where(fn ($local) => $local->where('stripe_settlement_required', false)->where('available_at', '>', $cutoff))
+                ->orWhere(fn ($stripe) => $stripe->where('stripe_settlement_required', true)->where(function ($pending) use ($cutoff) {
+                    $pending->where('business_wallet_entries.created_at', '>', $cutoff)
+                        ->orWhereNotExists(\App\Services\StripeWalletAvailability::releaseQuery($cutoff));
+                }));
+        });
+    }
 
     public function scopeClearingInMonth(Builder $query, CarbonImmutable $month): Builder
     {

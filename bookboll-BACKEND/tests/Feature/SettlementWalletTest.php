@@ -68,7 +68,7 @@ it('shows one net payment and one net refund with an accurate statement balance'
     $this->actingAs($this->owner)->getJson($url)->assertOk()
         ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.amount_minor',3455)
         ->assertJsonPath('data.entries.data.0.balance_after_minor',3455)
-        ->assertJsonPath('data.entries.data.0.statement_status','On hold');
+        ->assertJsonPath('data.entries.data.0.statement_status','Awaiting Stripe confirmation');
     $this->travel(1)->hours();
     $r = settlementRefund($b,$p,$by);
     $r->update(['status'=>'succeeded']);
@@ -161,6 +161,8 @@ it('waits for Stripe then reconciles actual AUD gross, fee, cost and fourteen-da
     $this->travelTo(CarbonImmutable::parse('2026-11-24 09:29:59', 'UTC'));
     expect($this->ledger->balances($w)['available_minor'])->toBe(0);
     $this->travelTo(CarbonImmutable::parse('2026-11-24 09:30:00', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(0);
+    walletStripePayoutEvidence($w);
     expect($this->ledger->balances($w)['available_minor'])->toBe(3455);
     $this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries')->assertOk()->assertJsonPath('data.entries.data.0.original_minor_factor', 100);
     $report = $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data.summary');
@@ -397,6 +399,7 @@ it('blocks monthly payout until pending offline fees are converted, then snapsho
     expect($this->ledger->requestMonthEnd($w))->toBeNull();
     $next = settlementReceipt(settlementBooking($this), 10, 'deposit');
     $this->fees->record(settlementCharge([$next], 413, 52));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC', [$p->id]);
     $payout = $this->ledger->requestMonthEnd($w);
     expect($payout->amount_minor)->toBe(3290)->and($payout->bank_snapshot['account'])->toBe('12345678');
     $w->update(['bank_details' => ['country' => 'AU', 'account' => '87654321']]);

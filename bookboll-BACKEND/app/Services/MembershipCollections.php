@@ -316,6 +316,7 @@ class MembershipCollections
             if (! is_array($bt)) {
                 return $order->status;
             }
+            app(StripeWalletAvailability::class)->recordCharge($charge);
             $gross = (int) $bt['amount'];
             $gatewayFee = (int) $bt['fee'];
             $currency = strtoupper($bt['currency']);
@@ -329,7 +330,7 @@ class MembershipCollections
                 $walletChannel = match ($order->channel) { 'provider_site' => 'site', 'dashboard' => 'admin', default => $order->channel };
                 $extra = ['payment_id' => $order->payment_id, 'channel' => $walletChannel, 'metadata' => $metadata, 'description' => $order->title];
                 foreach (['online_payment' => $gross, 'platform_fee' => -$platformFee, 'processing_fee' => -$gatewayFee] as $type => $value) {
-                    $this->wallets->entry($wallet, 'membership:'.$order->id.':'.$type, $type, $value, $paidAt->copy()->addHours(336), $extra);
+                    $this->wallets->entry($wallet, 'membership:'.$order->id.':'.$type, $type, $value, $paidAt->copy(), $extra);
                 }
                 app(SettlementWalletLedger::class)->convertDebts($wallet, Payment::findOrFail($order->payment_id), [
                     'payment_recorded_at' => $paidAt->format('Y-m-d H:i:s'), 'balance_transaction_id' => $bt['id'],
@@ -337,10 +338,16 @@ class MembershipCollections
                 $refunded = min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0));
                 if ($refunded > 0) {
                     $loss = (int) round(($gross - $platformFee) * $refunded / $order->amount_minor);
+                    // Refunds unwind the same held share. Non-returned gateway fees
+                    // remain payable now, exactly once, even before Stripe pays out.
+                    $this->wallets->entry($wallet, 'membership:'.$order->id.':cost-release', 'processing_fee', $gatewayFee, $paidAt,
+                        array_replace($extra, ['stripe_settlement_required'=>true]));
+                    $this->wallets->entry($wallet, 'membership:'.$order->id.':cost-immediate', 'processing_fee', -$gatewayFee, now(),
+                        array_replace($extra, ['stripe_settlement_required'=>false]));
                     $prefix = 'membership:'.$order->id.':refund:';
                     $previous = -(int) $wallet->entries()->where('event_key', 'like', $prefix.'%')->sum('amount_minor');
                     if ($loss > $previous) {
-                        $this->wallets->entry($wallet, $prefix.$refunded, 'refund', -($loss - $previous), now(), $extra);
+                        $this->wallets->entry($wallet, $prefix.$refunded, 'refund', -($loss - $previous), now(), $extra + ['stripe_settlement_required'=>true]);
                     }
                 }
             }

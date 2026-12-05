@@ -38,13 +38,13 @@ class PaymentReleaseGate
         'legacy_membership_retirement'=>'Legacy customer membership renewals ended and verified',
         'promotion_funding'=>'Provider, platform and fixed-deposit promo allocations verified',
         'provider_wallet_settlement'=>'Pooled AUD, provider wallets and offline fees reconciled',
-        'wallet_payout_reconciliation'=>'January hold cutoff, single Wise transfer and returned funds verified',
+        'wallet_payout_reconciliation'=>'Stripe availability and automatic payouts, single Wise transfer and returned funds verified',
         'comeback_delivery'=>'Comeback timing, consent and duplicate prevention verified',
     ];
     public const REQUIRED_CASES = [
         'financial_regression' => ['collected_receipts_once', 'all_bookboll_fees', 'checkout_currency_gateway_costs', 'net_sales_by_role'],
         'provider_wallet_settlement' => ['aud_settlement_reconciled', 'offline_fee_debit_once', 'provider_and_company_funds_separated'],
-        'wallet_payout_reconciliation' => ['december_hold_clears_in_january', 'approved_transfer_once_on_replay', 'returned_funds_reconciled'],
+        'wallet_payout_reconciliation' => ['stripe_status_and_payout_membership', 'failed_stripe_payout_reheld', 'late_transfer_excluded_from_closed_month', 'approved_transfer_once_on_replay', 'returned_funds_reconciled'],
     ];
     public const REFUNDS = [
         'stripe_test_mode'=>'Stripe refunds tested in test mode',

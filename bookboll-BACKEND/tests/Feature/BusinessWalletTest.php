@@ -58,7 +58,7 @@ function walletRefund($b, $p, $requested = 'bookboll')
 {
     return PaymentRefund::create(['source_payment_id' => $p->id, 'requested_by' => $b->user_id, 'charge_id' => $p->charge_id, 'idempotency_key' => uniqid(), 'amount_minor' => (int) round($p->amount * 100), 'currency' => 'QAR', 'status' => 'pending', 'requested_for' => $requested, 'reason' => 'requested_by_customer', 'payment_ids' => [$p->id], 'before' => []]);
 }
-it('credits each receipt once and matures at exactly fourteen days', function () {
+it('credits each receipt once and releases only after confirmed Stripe payout', function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-10 09:30:00', 'UTC'));
     $b = walletBooking($this);
     $p = walletReceipt($b);
@@ -69,6 +69,8 @@ it('credits each receipt once and matures at exactly fourteen days', function ()
     $this->travelTo(CarbonImmutable::parse('2026-11-24 09:29:59', 'UTC'));
     expect($this->ledger->balances($w)['available_minor'])->toBe(0);
     $this->travelTo(CarbonImmutable::parse('2026-11-24 09:30:00', 'UTC'));
+    expect($this->ledger->balances($w)['available_minor'])->toBe(0);
+    walletStripePayoutEvidence($w);
     expect($this->ledger->balances($w)['available_minor'])->toBe(9000);
     expect(app(ProviderStripeService::class)->checkoutData([$b->id], 'full', 100))->toBe([]);
 });
@@ -150,6 +152,7 @@ it('requests only matured month-end funds and preserves the bank snapshot', func
     $p2 = walletReceipt($b2);
     $this->ledger->online($b2, [$p2->id]);
     $this->travelTo(CarbonImmutable::parse('2026-12-01 01:00:00', 'UTC'));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC', [$p->id]);
     $request = $this->ledger->requestMonthEnd($w);
     expect($request->amount_minor)->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull()->and($this->ledger->balances($w)['on_hold_minor'])->toBe(9000);
     $w->update(['bank_details' => ['country' => 'US', 'account' => 'new-account']]);
@@ -166,6 +169,7 @@ it('prevents a payout after a refund reduces reserved funds', function () {
     $w = BusinessWallet::first();
     $w->update(['bank_details' => ['country' => 'QA', 'account' => '123456']]);
     $this->travelTo(CarbonImmutable::parse('2026-12-01', 'UTC'));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC');
     $payout = $this->ledger->requestMonthEnd($w);
     $this->ledger->refund(walletRefund($b, $p), 'pending');
     expect(fn () => $this->ledger->markPaid($payout, $this->owner->id, 'invalid', null))->toThrow(HttpException::class);
@@ -177,12 +181,15 @@ it('does not pay the same month-end earnings twice when an older request is paid
     $wallet = BusinessWallet::firstOrFail();
     $wallet->update(['bank_details' => ['country' => 'AU', 'account' => '12345678']]);
     $this->travelTo(CarbonImmutable::parse('2026-11-01', 'UTC'));
+    walletStripePayoutEvidence($wallet, '2026-10-28 12:00:00 UTC');
     $october = $this->ledger->requestMonthEnd($wallet);
     expect($october->amount_minor)->toBe(9000);
     $this->travelTo(CarbonImmutable::parse('2026-11-20', 'UTC'));
     $newBooking = walletBooking($this);
-    $this->ledger->online($newBooking, [walletReceipt($newBooking)->id]);
+    $newReceipt = walletReceipt($newBooking);
+    $this->ledger->online($newBooking, [$newReceipt->id]);
     $this->travelTo(CarbonImmutable::parse('2026-12-05', 'UTC'));
+    walletStripePayoutEvidence($wallet, now(), [$newReceipt->id]);
     $this->ledger->markPaid($october, $this->owner->id, 'Delayed October transfer', null);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(9000)
         ->and($this->ledger->requestMonthEnd($wallet))->toBeNull();
@@ -390,6 +397,7 @@ it('protects payout review, private receipts and duplicate submissions', functio
     $w = BusinessWallet::first();
     $w->update(['bank_details' => ['country' => 'US', 'account' => '123456789', 'holder' => 'QA owner']]);
     $this->travelTo(CarbonImmutable::parse('2026-12-01 03:00', 'UTC'));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC');
     $payout = $this->ledger->requestMonthEnd($w);
     $url = '/api/admin/business-payouts/'.$payout->id;
     $this->actingAs($this->owner)->getJson($url)->assertForbidden();
@@ -409,7 +417,7 @@ it('protects payout review, private receipts and duplicate submissions', functio
     $this->actingAs($admin)->postJson($url.'/paid', ['fingerprint' => $review['fingerprint'], 'confirmed' => true])->assertConflict();
 });
 
-it('uses Stripe payment time for the hold even if fulfilment is delayed', function () {
+it('records Stripe payment time while requiring separate payout confirmation', function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-20 12:00:00', 'UTC'));
     $b = walletBooking($this);
     $p = walletReceipt($b);
@@ -419,7 +427,7 @@ it('uses Stripe payment time for the hold even if fulfilment is delayed', functi
     $paid = CarbonImmutable::parse('2026-11-10 09:00:00', 'UTC');
     $method->invoke($service, [$b->id], $this->owner->id, 'full', $p->charge_id, 'pi_qa_delayed', $paid);
     $credit = BusinessWalletEntry::where('type', 'online_payment')->firstOrFail();
-    expect($credit->available_at->utc()->format('Y-m-d H:i:s'))->toBe('2026-11-24 09:00:00');
+    expect($credit->available_at->utc()->format('Y-m-d H:i:s'))->toBe('2026-11-10 09:00:00');
 });
 it('verifies signed Stripe reversal webhooks and reconciles current processor state on replay', function () {
     config(['services.stripe.webhook_secret' => 'whsec_local_wallet_only']);
@@ -456,35 +464,22 @@ it('excludes funds that mature after the local month-end cutoff',function () {
     $w = BusinessWallet::first();
     $w->update(['bank_details' => ['country' => 'QA', 'account' => 'QA only']]);
     $this->travelTo(CarbonImmutable::parse('2026-12-01 02:00:00','Asia/Qatar'));
+    walletStripePayoutEvidence($w, now());
     expect($this->ledger->balances($w)['available_minor'])->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull();
 });
 
-it('splits known earnings at wallet-local month boundaries and carries forward only an uncovered debt', function () {
+it('excludes future local credits from the monthly payout and applies current debts', function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-20 10:00:00', 'Asia/Qatar'));
-    $w = $this->ledger->wallet($this->business->id, 'AUD');
+    $w=$this->ledger->wallet($this->business->id,'AUD');
     $w->update(['timezone'=>'Australia/Sydney']);
-    $at = fn ($date) => CarbonImmutable::parse($date, $w->timezone);
-    $this->ledger->entry($w, 'balance-owed', 'offline_fee', -4395, now());
-    $this->ledger->entry($w, 'dec-release', 'opening', 140663, $at('2026-12-31 23:59:59'));
-    $balances = $this->ledger->balances($w);
-    expect($balances['month_end_minor'])->toBe(136268)
-        ->and($balances['clearing_this_month_minor'])->toBe(140663)
-        ->and($balances['next_month_minor'])->toBe(0);
-
-    $this->ledger->entry($w, 'jan-release', 'opening', 8000, $at('2027-01-01 00:00:00'));
-    $this->ledger->entry($w, 'jan-last-release', 'opening', 2000, $at('2027-01-31 23:59:59'));
-    $this->ledger->entry($w, 'feb-release', 'opening', 900, $at('2027-02-01 00:00:00'));
+    $this->ledger->entry($w,'balance-owed','offline_fee',-4395,now());
+    $this->ledger->entry($w,'future-credit','opening',140663,CarbonImmutable::parse('2026-12-31 23:59:59',$w->timezone));
+    expect($this->ledger->balances($w)['month_end_minor'])->toBe(0)
+        ->and($this->ledger->balances($w)['available_minor'])->toBe(-4395);
+    $this->travelTo(CarbonImmutable::parse('2026-12-31 23:59:59',$w->timezone));
+    expect($this->ledger->balances($w)['month_end_minor'])->toBe(136268);
     $w->payouts()->create(['cycle'=>'2026-11','amount_minor'=>2000,'bank_snapshot'=>[]]);
-    $url='/api/admin/business-wallets/'.$w->id.'/entries?state=next_month';
-    $this->actingAs($this->owner);
-    $this->getJson($url)->assertOk()->assertJsonCount(2,'data.entries.data');
-    $this->getJson($url.'&statement=1')->assertOk()->assertJsonCount(2,'data.entries.data')
-        ->assertJsonPath('data.statement_summary.net_minor',10000)
-        ->assertJsonPath('data.balances.month_end_minor',134268)
-        ->assertJsonPath('data.balances.next_month_minor',10000);
-    $this->ledger->entry($w, 'posted-debit', 'offline_fee', -140000, now());
-    $balances=$this->ledger->balances($w);
-    expect($balances['month_end_minor'])->toBe(0)->and($balances['next_month_minor'])->toBe(4268);
-    $this->ledger->entry($w, 'additional-debit', 'offline_fee', -5000, now());
-    expect($this->ledger->balances($w)['next_month_minor'])->toBe(0);
+    expect($this->ledger->balances($w)['month_end_minor'])->toBe(134268);
+    $this->ledger->entry($w,'posted-debit','offline_fee',-140000,now());
+    expect($this->ledger->balances($w)['month_end_minor'])->toBe(0);
 });

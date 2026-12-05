@@ -136,6 +136,7 @@ it('waits for actual fees before requesting or paying out and accepts a genuine 
     app(StripeProcessingFees::class)->record($c);
     expect($this->ledger->requestMonthEnd($w))->toBeNull()->and($this->ledger->balances($w)['processing_costs_pending'])->toBe(1);
     app(StripeProcessingFees::class)->record(costCharge([$p], 0));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC');
     $payout = $this->ledger->requestMonthEnd($w);
     expect($payout->amount_minor)->toBe(9000);
     app(StripeProcessingFees::class)->record($c);

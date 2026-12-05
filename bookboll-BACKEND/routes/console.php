@@ -114,3 +114,11 @@ Artisan::command('payments:sync-customer-refunds', function () {
     }
 })->purpose('Reconcile outstanding customer booking refunds');
 Schedule::command('payments:sync-customer-refunds')->everyMinute()->withoutOverlapping();
+
+// Polling covers missed webhooks and Stripe clearing changes. This only reads Stripe.
+Artisan::command('business-wallets:sync-stripe {--limit=100}', function () {
+    $result = app(\App\Services\StripeWalletAvailability::class)->reconcile(min(500, max(1, (int)$this->option('limit'))));
+    $this->info(json_encode($result));
+    return $result['errors'] ? 1 : 0;
+})->purpose('Reconcile wallet receipt availability and automatic Stripe payouts without moving money');
+Schedule::command('business-wallets:sync-stripe')->everyFiveMinutes()->withoutOverlapping();

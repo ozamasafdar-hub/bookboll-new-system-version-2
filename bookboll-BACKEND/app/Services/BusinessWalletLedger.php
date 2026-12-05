@@ -65,6 +65,12 @@ class BusinessWalletLedger
     {
         $available = CarbonImmutable::parse($available)->setTimezone(config('app.timezone'));
 
+        if (!array_key_exists('stripe_settlement_required', $extra)) {
+            $extra['stripe_settlement_required'] = !empty($extra['payment_id']) && in_array($type, [
+                'online_payment', 'platform_fee', 'processing_fee', 'refund', 'fee_reversal', 'processor_reversal', 'processor_recovery',
+            ], true) && ($extra['metadata']['timing'] ?? 'held') !== 'immediate';
+        }
+
         return BusinessWalletEntry::firstOrCreate(['event_key' => $key], $extra + ['wallet_id' => $w->id, 'type' => $type, 'amount_minor' => $amount, 'available_at' => $available, 'description' => $type]);
     }
 
@@ -111,8 +117,8 @@ class BusinessWalletLedger
                 $amount = Money::toMinor($p->amount, $p->currency);
                 $part = min($fee, $amount);
                 $fee -= $part;
-                $at = ($p->paid_at ?? $p->updated_at)->copy()->addHours(336);
-                $extra = ['booking_id' => $b->id, 'payment_id' => $p->id, 'channel' => $b->financial_context['channel'] ?? 'marketplace', 'metadata' => ['charge_id' => $p->charge_id, 'fee_minor' => $part, 'hold_days' => 14]];
+                $at = ($p->paid_at ?? $p->updated_at)->copy();
+                $extra = ['booking_id' => $b->id, 'payment_id' => $p->id, 'channel' => $b->financial_context['channel'] ?? 'marketplace', 'metadata' => ['charge_id' => $p->charge_id, 'fee_minor' => $part, 'release_policy' => 'stripe_automatic_payout']];
                 $this->entry($w, 'receipt:'.$p->id, 'online_payment', $amount, $at, $extra + ['description' => 'Online payment · '.$b->booking_id]);
                 $this->entry($w, 'fee:'.$p->id, 'platform_fee', -$part, $at, $extra + ['description' => 'Bookboll fee · '.$b->booking_id]);
                 if ($p->processor_adjustment) {
@@ -200,7 +206,7 @@ class BusinessWalletLedger
                     if ($failed) {
                         if ($held) {
                             foreach ($w->entries()->whereIn('event_key', [$key, $key.':fee', $key.':retained'])->get() as $entry) {
-                                $this->entry($w, $entry->event_key.':release', 'refund_failed', -$entry->amount_minor, $entry->available_at, ['booking_id' => $p->booking_id, 'payment_id' => $p->id, 'description' => 'Refund failed · balance restored']);
+                                $this->entry($w, $entry->event_key.':release', 'refund_failed', -$entry->amount_minor, $entry->available_at, ['stripe_settlement_required'=>$entry->stripe_settlement_required, 'booking_id' => $p->booking_id, 'payment_id' => $p->id, 'description' => 'Refund failed · balance restored']);
                             }
                         }
 
@@ -230,19 +236,22 @@ class BusinessWalletLedger
     public function balances(BusinessWallet $w, $cutoff = null): array
     {
         $cutoff = CarbonImmutable::parse($cutoff ?? now())->setTimezone(config('app.timezone'));
-        $eligible = (int) $w->entries()->where('available_at', '<=', $cutoff)->sum('amount_minor');
-        $hold = (int) $w->entries()->where('available_at', '>', $cutoff)->sum('amount_minor');
+        $released = $w->entries()->releasedBy($cutoff)->select('business_wallet_entries.id');
+        // One database snapshot: a concurrent Stripe update must not count the
+        // same share in both cards, or temporarily drop it from the wallet total.
+        $totals = $w->entries()->selectRaw('COALESCE(SUM(amount_minor),0) AS total_minor,
+            COALESCE(SUM(CASE WHEN id IN ('.$released->toSql().') THEN amount_minor ELSE 0 END),0) AS eligible_minor',
+            $released->getBindings())->first();
+        $eligible = (int) $totals->eligible_minor;
+        $hold = (int) $totals->total_minor - $eligible;
         $reserved = (int) $w->payouts()->where('status', 'pending')->sum('amount_minor');
         $transferring = (int) $w->payouts()->where('status', 'pending')->whereHas('wiseTransfer', fn ($q) => $q->whereNotNull('submitted_at'))->sum('amount_minor');
         $sent = (int) $w->payouts()->where('status', 'paid')->whereDoesntHave('wiseTransfer', fn ($q) => $q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
         $returnPending = (int)$w->payouts()->where('status','paid')->whereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review']))->sum('amount_minor');
         $nextMonth = $w->nextPayoutMonth();
         $end = $nextMonth->subMicrosecond()->setTimezone(config('app.timezone'));
-        $forecast = (int) $w->entries()->where('available_at', '<=', $end)->sum('amount_minor') - $reserved;
-
-        $clearingNextMonth = (int) $w->entries()->clearingInMonth($nextMonth)->sum('amount_minor');
-        // Only a shortfall rolls forward. A positive current estimate already belongs to this month.
-        $nextEstimate = max(0, $clearingNextMonth + min(0, $forecast));
+        $forecast = $eligible - $reserved;
+        $availability = app(StripeWalletAvailability::class)->forecast($w, $cutoff);
 
         return [
             'balance_minor' => $eligible + $hold,
@@ -250,17 +259,18 @@ class BusinessWalletLedger
             'on_hold_minor' => $hold,
             'month_end' => $end->utc()->toIso8601String(),
             'month_end_minor' => max(0, $forecast),
-            'clearing_this_month_minor' => $forecast - ($eligible - $reserved),
+            'clearing_this_month_minor' => 0,
             'next_month_end' => $nextMonth->endOfMonth()->utc()->toIso8601String(),
-            'next_month_minor' => $nextEstimate,
-            'next_month_hold_minor' => (int) $w->entries()->where('available_at', '>', $end)->sum('amount_minor'),
+            'next_month_minor' => 0,
+            'next_month_hold_minor' => 0,
+            'under_process_minor' => max(0, $hold),
             'awaiting_payout_minor' => $reserved,
             'payout_review_minor' => $reserved - $transferring,
             'payout_processing_minor' => $transferring,
             'payout_sent_minor' => $sent,
             'payout_return_pending_minor' => $returnPending,
             'processing_costs_pending' => $this->pendingProcessingCosts($w),
-        ];
+        ] + $availability;
     }
 
     public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout

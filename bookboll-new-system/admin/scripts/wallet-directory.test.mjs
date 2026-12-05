@@ -9,8 +9,8 @@ const data = {
   can_manage_payouts: true,
   businesses: [{ id: 1, name: 'First Club' }, { id: 2, name: 'Second Club' }, { id: 3, name: 'New Club' }],
   wallets: [
-    { id: 11, business_id: 1, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 6000, on_hold_minor: 3400, next_month_minor: 1200, awaiting_payout_minor: 10000 } },
-    { id: 12, business_id: 1, currency: 'JPY', minor_factor: 1, balances: { month_end_minor: 2500, on_hold_minor: 800, next_month_minor: 150, awaiting_payout_minor: 0 } },
+    { id: 11, business_id: 1, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 6000, on_hold_minor: 3400, under_process_minor: 1200, awaiting_payout_minor: 10000 } },
+    { id: 12, business_id: 1, currency: 'JPY', minor_factor: 1, balances: { month_end_minor: 2500, on_hold_minor: 800, under_process_minor: 150, awaiting_payout_minor: 0 } },
     { id: 21, business_id: 2, currency: 'AUD', minor_factor: 100, balances: { month_end_minor: 0, on_hold_minor: 0, awaiting_payout_minor: 6000, available_minor: -300 } },
   ],
   pending_debts: [{ business_id: 3, currency: 'QAR', amount_minor: 300 }],
@@ -67,9 +67,9 @@ test('the directory shows AUD amounts and links for businesses awaiting their fi
     assert.match(html, /1 offline fees awaiting conversion/)
     assert.match(html, /1 payments settling/)
     assert.doesNotMatch(html, /balance owed/)
-    assert.match(html, /For next month’s payout/)
-    assert.match(html, /About this month’s estimate/)
-    assert.match(html, /About next month’s funds/)
+    assert.match(html, /Under process/)
+    assert.match(html, /About this month’s payout/)
+    assert.match(html, /About funds under process/)
     assert.match(html, /AUD\s*60\.00/)
   } finally { await vite.close() }
 })

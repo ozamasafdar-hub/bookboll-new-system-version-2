@@ -54,14 +54,11 @@ class BusinessWalletStatement
             }
         }
         if (!empty($filters['type'])) $query->where('kind', $filters['type']);
-        if (($filters['state'] ?? '') === 'next_month') {
-            $releaseIds = $wallet->entries()->clearingInMonth($wallet->nextPayoutMonth())->select('id');
-            $keys = DB::query()->fromSub(clone $base, 'releases')->whereIn('id', $releaseIds->toBase())->select('statement_key');
-            $query->whereIn('statement_key', $keys);
-        } elseif (!empty($filters['state'])) {
-            $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->where('available_at','>',now())->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
+        if (!empty($filters['state'])) {
+            $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->processingAt(now())
+                ->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
             $query->where(function ($q) use ($filters, $heldPayments) {
-                if ($filters['state']==='held') $q->where('kind','payment')->whereIn('payment_id',$heldPayments);
+                if (in_array($filters['state'], ['held','next_month'], true)) $q->where('kind','payment')->whereIn('payment_id',$heldPayments);
                 else $q->where('kind','!=','payment')->orWhereNotIn('payment_id',$heldPayments);
             });
         }
@@ -77,9 +74,10 @@ class BusinessWalletStatement
             'payment:id,payment_id,type,status,processing_cost,financial_context,amount,currency,processor_adjustment,payment_refund_id',
         ])->get()->keyBy('id');
         $paymentIds = $page->getCollection()->pluck('payment_id')->filter()->unique();
-        $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->where('available_at','>',now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
+        $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->processingAt(now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
+        $stripeStates = app(StripeWalletAvailability::class)->paymentStates($paymentIds->all());
         $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds) {
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates) {
             $entry = $rows[$group->entry_id];
             $refund = $refunds->get($entry->payment?->payment_refund_id);
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
@@ -87,7 +85,7 @@ class BusinessWalletStatement
             $status = 'Completed';
             if ($group->kind==='payment') {
                 $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
-                    : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ((int)($held[$group->payment_id]??0)>0?'On hold':'Hold cleared'));
+                    : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ($stripeStates[$group->payment_id]['status'] ?? 'Awaiting Stripe confirmation'));
             } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {
                 $status = $group->net_minor>0?'Reversed':($activeRefund && $refund->status!=='succeeded'?'Pending':'Completed');
             }
@@ -95,6 +93,7 @@ class BusinessWalletStatement
             $entry->setAttribute('statement_id',$group->statement_key);
             $entry->setAttribute('kind',$group->kind);
             $entry->setAttribute('statement_status',$status);
+            $entry->setAttribute('stripe_availability',$stripeStates[$group->payment_id] ?? null);
             $entry->setAttribute('created_at',$group->recorded_at);
             foreach (['gross_minor','platform_minor','processing_minor','refunded_minor','returned_fee_minor','retained_fee_minor','balance_after_minor'] as $field) $entry->setAttribute($field,(int)$group->$field);
             return $entry;

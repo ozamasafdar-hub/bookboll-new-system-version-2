@@ -193,3 +193,24 @@ function qaBusinessBank(): array {
     \Nnjeim\World\Models\Country::firstOrCreate(['iso2'=>'US'],['name'=>'United States','iso3'=>'USA','phone_code'=>'1','region'=>'Americas','subregion'=>'Northern America','status'=>1]);
     return ['country'=>'US','bank_name'=>'QA bank','holder'=>'QA business','account'=>'123456789','routing'=>'021000021'];
 }
+
+/** Explicit Stripe evidence for wallet payout-control fixtures (no network or money movement). */
+function walletStripePayoutEvidence(\App\Models\BusinessWallet $wallet, $paidAt = null, ?array $paymentIds = null): void
+{
+    $at = \Carbon\CarbonImmutable::parse($paidAt ?? now())->setTimezone(config('app.timezone'));
+    $ids = $paymentIds ?? $wallet->entries()->where('type','online_payment')->pluck('payment_id')->filter()->all();
+    foreach (\App\Models\Payment::whereIn('id',$ids)->get() as $payment) {
+        $charge = $payment->charge_id;
+        $bt = 'txn_evidence_'.substr(hash('sha256',$charge),0,16);
+        $po = 'po_evidence_'.substr(hash('sha256',$charge),0,16);
+        \Illuminate\Support\Facades\DB::table('stripe_wallet_charges')->updateOrInsert(['charge_id'=>$charge],[
+            'balance_transaction_id'=>$bt,'currency'=>$wallet->currency,'status'=>'available','available_on'=>$at,
+            'checked_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+        \Illuminate\Support\Facades\DB::table('stripe_wallet_payouts')->updateOrInsert(['payout_id'=>$po],[
+            'automatic'=>true,'currency'=>$wallet->currency,'status'=>'paid','reconciliation_status'=>'completed',
+            'payout_created_at'=>$at,'arrival_at'=>$at,'paid_at'=>$at,'checked_at'=>now(),'transactions_synced_at'=>now(),
+            'created_at'=>now(),'updated_at'=>now()]);
+        \Illuminate\Support\Facades\DB::table('stripe_wallet_payout_items')->insertOrIgnore([
+            'payout_id'=>$po,'balance_transaction_id'=>$bt,'charge_id'=>$charge,'currency'=>$wallet->currency]);
+    }
+}

@@ -65,12 +65,11 @@ const displayWallet=computed(()=>wallet.value||{id:'unsettled',business_id:busin
 const payoutBank=computed(()=>wallet.value||business.value||{})
 const monthEnd=computed(()=>balances.value.month_end||new Date(new Date().getFullYear(),new Date().getMonth()+1,0,12).toISOString())
 const payoutMonth = computed(() => new Date(monthEnd.value).toLocaleDateString(undefined, {month:'long',timeZone:wallet.value?.timezone || undefined}))
-const nextMonthEnd = computed(() => balances.value.next_month_end)
-const nextMonth = computed(() => nextMonthEnd.value ? new Date(nextMonthEnd.value).toLocaleDateString(undefined, {month:'long',timeZone:wallet.value?.timezone || undefined}) : 'next month')
+const nextWednesdayLabel = computed(() => balances.value.next_wednesday ? new Date(balances.value.next_wednesday+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',timeZone:'UTC'}) : 'Wednesday')
 const walletTabs=ref(null)
-async function showNextMonth() {
+async function showUnderProcess() {
   tab.value='ledger'
-  filters.value={from:'',to:'',channel:'',type:'',state:'next_month',search:'',booking_id:'',page:1}
+  filters.value={from:'',to:'',channel:'',type:'',state:'held',search:'',booking_id:'',page:1}
   await nextTick()
   walletTabs.value?.scrollIntoView({behavior:'smooth',block:'start'})
 }
@@ -106,20 +105,22 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
      <button v-if="business.can_edit_bank" type="button" :class="payoutBank.bank_last4?'wallet-text-button':'btn btn-primary'" @click="editBank">{{payoutBank.bank_last4?'Manage bank details':'Add bank account'}}</button>
      <button class="wallet-text-button wallet-rules-trigger" :aria-expanded="rulesOpen" @click="rulesOpen=!rulesOpen">How payouts work <ChevronDown :size="14"/></button>
    </section>
-   <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Online earnings stay on hold for 14 days from payment. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Separate dispute fees are not charged to providers.</p><p>Wallet balances are in AUD. Open a transaction to see the amount and currency originally paid. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
+   <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Stripe confirms when each payment clears. Your share moves into the monthly payout after its automatic transfer to the pooled bank account succeeds. Transfers are scheduled on Wednesdays; bank delays can change when they finish. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Separate dispute fees are not charged to providers.</p><p>Wallet balances are in AUD. Open a transaction to see the amount and currency originally paid. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
    <section class="wallet-overview" aria-label="Monthly payouts and wallet balance">
     <article class="wallet-balance">
-      <div class="metric-heading">Estimated {{payoutMonth}} payout
-        <InfoTip label="About this month’s estimated payout" :text="payoutBank.auto_payout===false ? 'What should be ready by the end of the month, after refunds and fees. Automatic payouts are paused.' : payoutHelp.current" :width="290"/>
+      <div class="metric-heading">{{payoutMonth}} payout
+        <InfoTip label="About this month’s payout" :text="payoutBank.auto_payout===false ? 'Cleared provider earnings after refunds and fees. Automatic provider payouts are paused.' : payoutHelp.current" :width="290"/>
       </div>
       <strong>{{money(balances.month_end_minor)}}</strong>
-      <small>Ready by {{shortDate(monthEnd)}}</small>
+      <small>Cleared funds · requested after {{shortDate(monthEnd)}}</small>
     </article>
     <article class="wallet-metric">
-      <div class="metric-heading">For {{nextMonth}} payout <InfoTip label="About next month’s funds" :text="payoutHelp.next" :width="300"/></div>
-      <strong>{{money(balances.next_month_minor)}}</strong>
-      <small>{{nextMonthEnd ? 'Clears in '+nextMonth : 'From payments already recorded'}}</small>
-      <button v-if="wallet" class="wallet-text-button" @click="showNextMonth">View transactions <ArrowUpRight :size="13"/></button>
+      <div class="metric-heading">Under process <InfoTip label="About funds under process" :text="payoutHelp.next" :width="300"/></div>
+      <strong>{{money(balances.under_process_minor)}}</strong>
+      <small class="wallet-next-release">Becoming available, {{nextWednesdayLabel}}: <b>{{money(balances.next_wednesday_minor)}}</b></small>
+      <small v-if="balances.stripe_transfer_minor">{{money(balances.stripe_transfer_minor)}} transfer in progress</small>
+      <small v-if="balances.availability_unconfirmed_minor">{{money(balances.availability_unconfirmed_minor)}} awaiting Stripe confirmation</small>
+      <button v-if="wallet" class="wallet-text-button" @click="showUnderProcess">View transactions <ArrowUpRight :size="13"/></button>
     </article>
     <article class="wallet-metric">
       <div class="metric-heading">Payouts in progress <InfoTip label="About payouts in progress" :text="payoutHelp.pending"/></div>

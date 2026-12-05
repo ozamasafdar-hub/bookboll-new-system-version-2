@@ -158,9 +158,9 @@ class BusinessWalletController extends Controller
             }
         }
         if (($d['state'] ?? '') === 'next_month') {
-            $q->clearingInMonth($w->nextPayoutMonth());
+            $q->processingAt(now());
         } elseif (! empty($d['state'])) {
-            $q->where('available_at', $d['state'] === 'held' ? '>' : '<=', now());
+            $d['state'] === 'held' ? $q->processingAt(now()) : $q->releasedBy(now());
         }
         $entries = $q->paginate(50);
         }

@@ -56,6 +56,7 @@ class StripeProcessingFees
             abort_unless((int) $bt['amount'] > 0 && (int) $bt['fee'] >= 0
                 && (int) $bt['amount'] - (int) $bt['fee'] === (int) $bt['net'], 409, 'Stripe balance transaction does not reconcile.');
         }
+        app(StripeWalletAvailability::class)->recordCharge($charge);
         // Actual settlement ratio converts the fee back to booking minor units;
         // cumulative allocation conserves every minor unit across multi-slot receipts.
         $feeTotal = $confirmed ? (int) round((int) $bt['fee'] * $total / (int) $bt['amount']) : 0;

@@ -80,9 +80,10 @@ class SeedProviderPayoutQa extends Command
                     $w->update(['bank_details'=>['country'=>'AU', 'bank_name'=>'QA simulated bank — no transfer', 'holder'=>$business->name, 'account'=>$key==='a'?'12345678':'23456789', 'routing'=>'062000'], 'bank_country'=>'AU', 'bank_last4'=>$key==='a'?'5678':'6789', 'auto_payout'=>true]);
                     $before = $ledger->balances($w);
                     $payout = $ledger->requestMonthEnd($w);
-                    if (!$payout) throw new \RuntimeException('Fixture did not generate its expected payout request.');
+                    // Synthetic charges are deliberately not Stripe clearing evidence.
+                    // They stay under process until independently verified; never invent a bank payout.
                     $result['providers'][] = ['key'=>$key, 'business_id'=>$business->id, 'owner_id'=>$owner->id, 'email'=>$email, 'venue_id'=>$venue->id, 'listing_id'=>$listing->id,
-                        'wallet_id'=>$w->id, 'payout_id'=>$payout->id, 'offline_booking_id'=>$offline->id, 'cases'=>$rows, 'recent_booking_id'=>$recent->id, 'recent_payment_id'=>$recentPayment->id,
+                        'wallet_id'=>$w->id, 'payout_id'=>$payout?->id, 'offline_booking_id'=>$offline->id, 'cases'=>$rows, 'recent_booking_id'=>$recent->id, 'recent_payment_id'=>$recentPayment->id,
                         'before_request'=>$before, 'after_request'=>$ledger->balances($w)];
                 }
                 return $result;

@@ -11,8 +11,8 @@ export function businessAudWallets(data, businessId) {
 }
 
 export const payoutHelp = {
-  current: 'What should be ready for the automatic month-end payout. It includes payments that clear by the last day of the month, after refunds and fees.',
-  next: 'These payments are still in the 14-day processing period. They are expected to clear in time for next month’s payout.',
+  current: 'Your cleared share after Bookboll fees, processing costs and refunds. Only payments matched to a successful automatic Stripe bank payout are included. Provider payout requests are created after month-end.',
+  next: 'Your share is still clearing or awaiting the automatic Stripe transfer. Wednesday amounts are expected from Stripe’s availability dates; only a confirmed successful transfer adds them to the monthly payout.',
   pending: 'Money already set aside for a payout. The request is waiting for approval or the bank transfer is underway.',
   sent: 'Money sent to your bank, after any returned transfers. Your bank determines when it reaches your account.',
 }
@@ -48,9 +48,9 @@ export function walletCurrencyTotals(rows) {
     if (!groups.has(key)) groups.set(key, { key, currency: wallet.currency, factor, monthEnd: 0, nextMonth: 0, inProgress: 0 })
     const group = groups.get(key), balance = wallet.balances || {}
     // Each wallet has already calculated its own eligibility; one business's debt
-    // must never reduce another business's estimated payout.
+    // must never reduce another business's payout.
     group.monthEnd += Math.max(0, Number(balance.month_end_minor || 0))
-    group.nextMonth += Number(balance.next_month_minor || 0)
+    group.nextMonth += Number(balance.under_process_minor || 0)
     group.inProgress += Number(balance.awaiting_payout_minor || 0)
   }
   return [...groups.values()].sort((a, b) => a.currency.localeCompare(b.currency))

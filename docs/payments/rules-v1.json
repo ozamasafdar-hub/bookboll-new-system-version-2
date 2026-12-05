@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "policy_version": "bookboll-payments-pooled-aud-v2",
-  "updated_on": "2026-12-04",
+  "updated_on": "2026-12-05",
   "purpose": "Versioned inventory of approved policy, implementation references and production acceptance obligations. Consumed by the release gate for identity and required rule coverage; does not mutate historical data.",
   "status": {
     "application_reads_this_file": true,
@@ -405,7 +405,7 @@
     },
     {
       "id": "P27_PROVIDER_WALLET_SETTLEMENT",
-      "rule": "Full online provider sales credit the business wallet in the actual Stripe settlement currency. Deduct the saved Bookboll fee and actual gateway fee once. Bookboll covers Stripe costs on the initial online deposit. Credit any deposit surplus to the provider wallet. An online arrival payment carries its own gateway charge. Eligible funds clear the 14-day hold for a month-end payout.",
+      "rule": "Full online provider sales credit the business wallet in the actual Stripe settlement currency. Deduct the saved Bookboll fee and actual gateway fee once. Bookboll covers Stripe costs on the initial online deposit. Credit any deposit surplus to the provider wallet. An online arrival payment carries its own gateway charge. Provider shares remain under process until the linked Stripe balance transaction is available and belongs to a successfully paid automatic bank payout. Wednesday forecasts use Stripe availability dates; they do not release funds. Missing evidence stays pending.",
       "implementation": [
         "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/StripeService.php"
@@ -471,7 +471,7 @@
     },
     {
       "id": "P30_AUD_POOLED_PAYOUTS",
-      "rule": "Reconcile pooled AUD settlement to separate provider wallet liabilities and Bookboll treasury. Net provider funds clear the 336-hour hold before month-end eligibility. Reserve eligible funds once, approve and fund a Wise transfer, then reconcile its final outcome and any evidenced return.",
+      "rule": "Reconcile pooled AUD settlement to separate provider wallet liabilities and Bookboll treasury. Only net provider funds with verified Stripe clearing and successful automatic payout membership enter month-end eligibility. Reconcile failed or reversed payouts and preserve transaction amounts; never use the pooled Stripe payout amount as provider entitlement. Reserve eligible funds once, approve and fund a Wise transfer, then reconcile its final outcome and any evidenced return.",
       "implementation": [
         "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/ProviderWisePayouts.php",
@@ -620,7 +620,7 @@
       "Independent persisted-data verification and compensating reversal rehearsal",
       "Cutover write pause, durable processor-event handling and safe reopening record",
       "Confirmed platform Stripe test settlements and checkout-currency payment analytics for both roles",
-      "AUD pool reconciliation, 336-hour cutoff across year-end, one Wise sandbox transfer on replay, and evidenced returns"
+      "AUD pool reconciliation, Stripe clearing and successful Wednesday payout membership across year-end, failed payout recovery, one Wise sandbox transfer on replay, and evidenced returns"
     ]
   }
 }

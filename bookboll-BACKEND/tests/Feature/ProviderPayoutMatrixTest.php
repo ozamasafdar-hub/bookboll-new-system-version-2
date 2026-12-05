@@ -24,6 +24,13 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
     Role::findOrCreate('super_admin','web');
     $admin = User::factory()->create(['status'=>'active']); $admin->assignRole('super_admin');
     foreach ($report['providers'] as $i => $fixture) {
+        // The preview seed has no real processor evidence and must not auto-release.
+        expect($fixture['payout_id'])->toBeNull();
+        $fixtureWallet = BusinessWallet::findOrFail($fixture['wallet_id']);
+        walletStripePayoutEvidence($fixtureWallet, '2026-10-28 12:00:00 UTC', array_column($fixture['cases'],'payment_id'));
+        $fixture['before_request']=$ledger->balances($fixtureWallet);
+        $fixture['payout_id']=$ledger->requestMonthEnd($fixtureWallet)->id;
+        $fixture['after_request']=$ledger->balances($fixtureWallet);
         // The assessed offline charge on QAR 100 is QAR 4, or AUD 1.60 at the fixture's 0.40 settlement rate.
         $amount = ($i === 0 ? 2800 : 5800) - 160;
         expect($fixture['before_request']['available_minor'])->toBe($amount)

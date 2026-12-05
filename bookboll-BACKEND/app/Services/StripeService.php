@@ -166,6 +166,10 @@ class StripeService
 
     public function handleWebhookEvent(\Stripe\Event $event): void
     {
+        if (!($event->account ?? null) && str_starts_with($event->type, 'payout.')) {
+            app(StripeWalletAvailability::class)->syncPayout($event->data->object->id);
+            return;
+        }
         if (app(AutomaticMembershipBilling::class)->webhook($event)) return;
         $object=$event->data->object;
         if (!($event->account ?? null) && ($object->metadata['source'] ?? null)==='member_dues') {

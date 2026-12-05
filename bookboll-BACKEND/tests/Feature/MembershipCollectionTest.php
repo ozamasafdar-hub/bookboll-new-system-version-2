@@ -1317,3 +1317,20 @@ it('rejects hidden listings, unrelated storefronts and another provider’s memb
     $this->actingAs($other)->postJson('/api/admin/provider-members/'.$member->id.'/online-link', ['charge_id' => $member->charges()->sole()->id])->assertNotFound();
     expect(MembershipCollection::count())->toBe(0);
 });
+
+it('keeps a membership share under process until its Stripe transaction has a successful bank payout', function () {
+    config(['preview.workspace'=>false]);
+    membershipOpen($this);
+    $this->actingAs($this->buyer)->postJson($this->publicPath, ['request_id'=>(string) Str::uuid()])->assertOk();
+    $order=MembershipCollection::sole();
+    $session=membershipSession($order);
+    $session['payment_intent']['latest_charge']['balance_transaction'] += ['status'=>'available','available_on'=>now()->subDay()->timestamp];
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    app(MembershipCollections::class)->refresh($order);
+    $wallet=\App\Models\BusinessWallet::sole();
+    $ledger=app(\App\Services\BusinessWalletLedger::class);
+    expect($ledger->balances($wallet)['under_process_minor'])->toBe(3567)
+        ->and($ledger->balances($wallet)['month_end_minor'])->toBe(0);
+    walletStripePayoutEvidence($wallet);
+    expect($ledger->balances($wallet)['month_end_minor'])->toBe(3567);
+});

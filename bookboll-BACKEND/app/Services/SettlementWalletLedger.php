@@ -81,11 +81,11 @@ class SettlementWalletLedger
             BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
             $gross = (int) $c['settlement_payment_minor'];
             $fee = (int) $c['settlement_bookboll_fee_minor'];
-            $at = ($p->paid_at ?? $p->created_at)->copy()->addHours(336);
+            $at = ($p->paid_at ?? $p->created_at)->copy();
             $meta = ['settlement_version' => 2, 'charge_id' => $p->charge_id, 'balance_transaction_id' => $c['balance_transaction_id'],
                 'original_currency' => $p->currency, 'original_amount_minor' => Money::toMinor($p->amount, $p->currency),
                 'original_fee_minor' => self::bookingFee($p), 'fee_minor' => $fee, 'processing_minor' => (int) $c['settlement_fee_minor'],
-                'exchange_rate' => $c['exchange_rate'], 'hold_days' => 14];
+                'exchange_rate' => $c['exchange_rate'], 'release_policy' => 'stripe_automatic_payout'];
             $extra = ['booking_id' => $p->booking_id, 'payment_id' => $p->id, 'channel' => $p->financial_context['channel'], 'metadata' => $meta];
             if ($full) {
                 $this->ledger->entry($w, 'receipt:'.$p->id, 'online_payment', $gross, $at, $extra + ['description' => 'Online payment · '.$p->booking->booking_id]);
@@ -147,7 +147,7 @@ class SettlementWalletLedger
         foreach (['held', 'immediate'] as $timing) {
             $target = ($timing === 'immediate') === (bool) $reversed ? -(int) $p->processing_cost['settlement_fee_minor'] : 0;
             $this->delta($w, 'settlement-cost:'.$p->id.':'.$timing, 'processing_fee', $target, $timing === 'held' ? $at : now(),
-                array_replace($extra, ['description' => 'Stripe processing cost · '.$p->booking->booking_id]));
+                array_replace($extra, ['stripe_settlement_required'=>$timing === 'held', 'description' => 'Stripe processing cost · '.$p->booking->booking_id]));
         }
     }
 

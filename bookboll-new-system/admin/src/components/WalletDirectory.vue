@@ -22,8 +22,8 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
       <article v-for="total in totals" :key="total.key">
         <h3>{{total.currency}}</h3>
         <dl>
-          <div><dt>Estimated this month <InfoTip label="About this month’s estimate" :text="payoutHelp.current"/></dt><dd>{{money(total.monthEnd,total.currency,total.factor)}}</dd></div>
-          <div><dt>For next month’s payout <InfoTip label="About next month’s funds" :text="payoutHelp.next"/></dt><dd>{{money(total.nextMonth,total.currency,total.factor)}}</dd></div>
+          <div><dt>Monthly payout <InfoTip label="About this month’s payout" :text="payoutHelp.current"/></dt><dd>{{money(total.monthEnd,total.currency,total.factor)}}</dd></div>
+          <div><dt>Under process <InfoTip label="About funds under process" :text="payoutHelp.next"/></dt><dd>{{money(total.nextMonth,total.currency,total.factor)}}</dd></div>
           <div><dt>Payouts in progress <InfoTip label="About payouts in progress" :text="payoutHelp.pending"/></dt><dd>{{money(total.inProgress,total.currency,total.factor)}}</dd></div>
         </dl>
       </article>
@@ -31,12 +31,12 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
     <p v-if="totals.length" class="directory-note">Totals for the businesses shown.</p>
     <div class="directory-table" tabindex="0" role="region" aria-label="Business wallet balances">
       <table>
-        <thead><tr><th>Business</th><th class="number">Estimated month-end</th><th class="number">Available next month</th><th class="number">Payouts in progress</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th>Business</th><th class="number">Monthly payout</th><th class="number">Under process</th><th class="number">Payouts in progress</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="`${row.business.id}:${row.wallet?.id || 'unsettled'}`">
             <td><strong>{{row.business.name}}</strong><small v-if="!row.wallet">No AUD settlements yet</small><small v-if="row.pendingSettlements">{{row.pendingSettlements}} payments settling</small><small v-if="row.pendingFees">{{row.pendingFees}} offline fees awaiting conversion</small></td>
             <td class="number">{{amount(row,'month_end_minor')}}</td>
-            <td class="number">{{amount(row,'next_month_minor')}}</td>
+            <td class="number">{{amount(row,'under_process_minor')}}</td>
             <td class="number">{{amount(row,'awaiting_payout_minor')}}</td>
             <td><button class="btn btn-secondary" :aria-label="`Open wallet for ${row.business.name}${row.wallet?' in '+row.wallet.currency:''}`" @click="emit('open',row)">Open wallet</button></td>
           </tr>
