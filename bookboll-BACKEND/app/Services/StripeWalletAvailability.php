@@ -83,7 +83,23 @@ class StripeWalletAvailability
             return;
         }
         try {
-            Cache::lock('wallet-stripe-charge:'.$id, 90)->block(10, fn () => $this->recordCharge($this->gateway->charge($id)));
+            Cache::lock('wallet-stripe-charge:'.$id, 90)->block(10, function () use ($id) {
+                $charge = $this->gateway->charge($id);
+                $this->recordCharge($charge);
+                $memberships = Payment::where('charge_id', $id)->where('source_type', 'membership')->get();
+                if ($memberships->isEmpty()) return;
+                Cache::lock('stripe-refund:'.$id, 90)->block(10, function () use ($id, $charge, $memberships) {
+                    foreach (\App\Models\PaymentRefund::where('charge_id', $id)->get() as $refund) {
+                        app(PaymentRefundService::class)->sync($refund, $charge);
+                    }
+                    foreach ($memberships as $p) {
+                        $disputeId = $p->processor_adjustment['dispute_id'] ?? null;
+                        $dispute = ($disputeId || ($charge['disputed'] ?? false)) ? $this->gateway->dispute($id, $disputeId) : null;
+                        abort_if(($charge['disputed'] ?? false) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
+                        app(MembershipWalletLedger::class)->reconcile($p, $charge, $dispute);
+                    }
+                });
+            });
         } catch (\Throwable $e) {
             DB::table('stripe_wallet_charges')->updateOrInsert(['charge_id'=>$id], [
                 'next_check_at'=>now()->addMinutes(30), 'error_code'=>'lookup_failed', 'updated_at'=>now(),

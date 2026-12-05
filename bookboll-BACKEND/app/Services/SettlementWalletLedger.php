@@ -53,6 +53,7 @@ class SettlementWalletLedger
                 $p = $this->chargeRecord($b, 'DEBT-'.$d->id, 'offline_fee', $fee, ['wallet_debt_id' => $d->id, 'conversion_pending' => true]);
                 $d->update(['charge_record_id' => $p->id]);
             }
+            $this->postKnownDebt($d);
         });
     }
 
@@ -122,23 +123,63 @@ class SettlementWalletLedger
             // never repriced on cancellation, payment changes or future FX.
             $rate = $c['exchange_rate'] ?? ($c['settlement_amount_minor'] / $c['charge_amount_minor']);
             $converted = (int) round($debt->amount_minor * $rate);
-            $conversion = ['settlement_version' => 2, 'source_payment_id' => $p->id, 'charge_id' => $p->charge_id, 'balance_transaction_id' => $c['balance_transaction_id'],
-                'fee_type'=>$debt->type,
-                'original_currency' => $debt->currency, 'original_amount_minor' => $debt->amount_minor,
-                'currency' => $w->currency, 'amount_minor' => $converted, 'exchange_rate' => $rate,
-                'charge_amount_minor' => $c['charge_amount_minor'], 'settlement_amount_minor' => $c['settlement_amount_minor']];
-            if ($debt->type === 'membership_fee' && str_starts_with($debt->event_key, 'member-offline:')) {
-                $conversion['member_payment_id'] = (int) substr($debt->event_key, strlen('member-offline:'));
-            }
-            $entry = $this->ledger->entry($w, 'debt:'.$debt->id, 'offline_fee', -$converted, now(), [
-                'booking_id' => $debt->booking_id, 'channel' => 'admin', 'description' => $debt->type==='membership_fee' ? 'Offline membership fee' : 'Offline booking fee · '.$debt->booking?->booking_id, 'metadata' => $conversion]);
-            $debt->update(['wallet_entry_id' => $entry->id, 'conversion' => $conversion, 'converted_at' => now()]);
-            if ($debt->charge_record_id) {
-                $record = Payment::find($debt->charge_record_id);
-                $record?->forceFill(['notes'=>'Offline booking fee · converted using Stripe settlement '.$c['balance_transaction_id'],
-                    'financial_context' => array_merge($record->financial_context, ['conversion_pending' => false, 'wallet_conversion' => $conversion])])->saveQuietly();
-            }
+            $this->postDebt($w, $debt, $converted, [
+                'source_payment_id'=>$p->id, 'charge_id'=>$p->charge_id, 'balance_transaction_id'=>$c['balance_transaction_id'],
+                'exchange_rate'=>$rate, 'rate_source'=>'stripe_settlement',
+                'charge_amount_minor'=>$c['charge_amount_minor'], 'settlement_amount_minor'=>$c['settlement_amount_minor'],
+            ]);
         }
+    }
+
+    /** Assessment uses identity conversion or the latest already verified rate for this business/pair. */
+    public function postKnownDebt(BusinessWalletDebt $debt): void
+    {
+        if ($debt->wallet_entry_id || $debt->voided_at) return;
+        $wallet = BusinessWallet::where('business_id', $debt->business_id)
+            ->whereHas('entries', fn ($q) => $q->where('type', 'online_payment')->where('metadata->settlement_version', 2))
+            ->where('currency', $debt->currency)->lockForUpdate()->first();
+        if ($wallet) {
+            $this->postDebt($wallet, $debt, (int) $debt->amount_minor, ['exchange_rate'=>1, 'rate_source'=>'same_currency']);
+            return;
+        }
+        $p = Payment::where('financial_context->business_id', $debt->business_id)->where('currency', $debt->currency)
+            ->where('method', 'online')->whereNotNull('charge_id')->where('processing_cost->status', 'confirmed')
+            ->whereNotNull('processing_cost->balance_transaction_id')->whereNotNull('processing_cost->settlement_currency')
+            ->whereNotNull('processing_cost->exchange_rate')->where('created_at', '<=', $debt->created_at)
+            ->orderByDesc('paid_at')->orderByDesc('id')->first();
+        if (!$p || !is_numeric($p->processing_cost['exchange_rate']) || $p->processing_cost['exchange_rate'] <= 0) return;
+        $wallet = BusinessWallet::where('business_id', $debt->business_id)->where('currency', $p->processing_cost['settlement_currency'])->lockForUpdate()->first();
+        if (!$wallet) return;
+        $c = $p->processing_cost;
+        $this->postDebt($wallet, $debt, (int) round($debt->amount_minor * $c['exchange_rate']), [
+            'source_payment_id'=>$p->id, 'charge_id'=>$p->charge_id, 'balance_transaction_id'=>$c['balance_transaction_id'],
+            'exchange_rate'=>$c['exchange_rate'], 'rate_source'=>'latest_confirmed_stripe_rate',
+            'rate_verified_at'=>$c['verified_at'] ?? null,
+            'charge_amount_minor'=>$c['charge_amount_minor'], 'settlement_amount_minor'=>$c['settlement_amount_minor'],
+        ]);
+    }
+
+    /** Caller holds the business and wallet locks. The immutable fee is posted exactly once. */
+    private function postDebt(BusinessWallet $w, BusinessWalletDebt $debt, int $converted, array $evidence): void
+    {
+        if ($debt->wallet_entry_id || $debt->voided_at) return;
+        $conversion = $evidence + ['settlement_version'=>2, 'fee_type'=>$debt->type, 'original_currency'=>$debt->currency,
+            'original_amount_minor'=>$debt->amount_minor, 'currency'=>$w->currency, 'amount_minor'=>$converted];
+        if ($debt->type === 'membership_fee' && str_starts_with($debt->event_key, 'member-offline:')) {
+            $conversion['member_payment_id'] = (int) substr($debt->event_key, strlen('member-offline:'));
+        }
+        $entry = $this->ledger->entry($w, 'debt:'.$debt->id, 'offline_fee', -$converted, now(), [
+            'booking_id'=>$debt->booking_id, 'channel'=>'admin',
+            'description'=>$debt->type==='membership_fee' ? 'Offline membership fee' : 'Offline booking fee · '.$debt->booking?->booking_id,
+            'metadata'=>$conversion]);
+        $debt->update(['wallet_entry_id'=>$entry->id, 'conversion'=>$conversion, 'converted_at'=>now()]);
+        if ($debt->charge_record_id) {
+            $record = Payment::find($debt->charge_record_id);
+            $record?->forceFill(['status'=>'unpaid', 'paid_at'=>null,
+                'notes'=>'System fee assessed · awaiting collection from cleared provider funds',
+                'financial_context'=>array_merge($record->financial_context, ['conversion_pending'=>false, 'wallet_conversion'=>$conversion])])->saveQuietly();
+        }
+        SystemFeeCollections::schedule($w->business_id);
     }
 
     private function processing(BusinessWallet $w, Payment $p, $at, array $extra, ?PaymentRefund $refund, ?string $state): void
@@ -199,9 +240,9 @@ class SettlementWalletLedger
     {
         return Payment::withoutEvents(fn () => Payment::firstOrCreate(['payment_id' => 'WALLET-'.$reference], [
             'user_id' => Business::find($b->financial_context['business_id'])?->owner_id ?: ($b->created_by ?: $b->user_id),
-            'created_by' => auth()->id(), 'type' => $type, 'source_type' => 'wallet_fee', 'date' => now()->toDateString(), 'paid_at' => now(),
-            'amount' => Money::toMajor($fee, $b->currency), 'currency' => $b->currency, 'recipient' => '@bookboll', 'method' => 'wallet', 'status' => 'paid',
-            'notes' => $type === 'offline_fee' ? 'Offline booking fee · waiting for the next actual Stripe conversion rate' : 'Provider-requested refund · Bookboll fee retained',
+            'created_by' => auth()->id(), 'type' => $type, 'source_type' => 'wallet_fee', 'date' => now()->toDateString(), 'paid_at' => $type === 'offline_fee' ? null : now(),
+            'amount' => Money::toMajor($fee, $b->currency), 'currency' => $b->currency, 'recipient' => '@bookboll', 'method' => 'wallet', 'status' => $type === 'offline_fee' ? 'unpaid' : 'paid',
+            'notes' => $type === 'offline_fee' ? 'Offline booking fee · waiting for a verified Stripe conversion rate' : 'Provider-requested refund · Bookboll fee retained',
             'financial_context' => array_merge($b->financial_context, $extra, ['wallet_charge' => true, 'wallet_booking_id' => $b->id, 'booking_ref' => $b->booking_id,
                 'venue_name' => $b->venue?->name, 'listing_id' => $b->listing_id, 'listing_name' => $b->listing?->name,
                 'fee_rate' => $type === 'offline_fee' ? $b->financial_context['offline_fee_rate'] : ($b->financial_context['fee_rate'] ?? null)])]));

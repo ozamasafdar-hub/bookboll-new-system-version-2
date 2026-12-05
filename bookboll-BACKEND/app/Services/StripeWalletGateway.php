@@ -24,7 +24,22 @@ class StripeWalletGateway
 
     public function charge(string $id): array
     {
-        return $this->checked($this->client()->charges->retrieve($id, ['expand'=>['balance_transaction']])->toArray());
+        $client = $this->client();
+        $charge = $this->checked($client->charges->retrieve($id, ['expand'=>['balance_transaction','refunds']])->toArray());
+        if (!empty($charge['refunds']['has_more'])) {
+            $charge['refunds']['data'] = [];
+            foreach ($client->refunds->all(['charge'=>$id, 'limit'=>100])->autoPagingIterator() as $refund) {
+                $charge['refunds']['data'][] = $refund->toArray();
+            }
+        }
+        return $charge;
+    }
+
+    public function dispute(string $charge, ?string $id = null): ?array
+    {
+        if ($id) return $this->checked($this->client()->disputes->retrieve($id)->toArray());
+        $items = $this->client()->disputes->all(['charge'=>$charge, 'limit'=>1])->data;
+        return $items ? $this->checked($items[0]->toArray()) : null;
     }
 
     public function payout(string $id): array

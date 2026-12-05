@@ -1,0 +1,160 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\{Booking, Business, BusinessWallet, BusinessWalletDebt, ClassProgram, MembershipCollection, Payment, PaymentRefund, ProviderMember, User, Venue};
+use App\Services\{BookbollTreasury, BusinessWalletLedger, BusinessWalletProcessor, MembershipCollections, PaymentRefundService, ProviderMemberLedger, StripeRefundGateway, SystemFeeCollections, WiseDepositReconciliation};
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\{DB, Http};
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+
+/** Verify deployed code against disposable rows; all writes roll back and no processor is called. */
+class VerifyWalletAccountingPreview extends Command
+{
+    protected $signature = 'preview:verify-wallet-accounting';
+    protected $description = 'Run rollback-only wallet accounting checks in the isolated Railway preview';
+    private int $checks = 0;
+
+    public function handle(): int
+    {
+        if (!config('preview.enabled') || !config('preview.workspace')
+            || config('database.connections.mysql.database') !== 'bookboll_preview') {
+            $this->error('Only the isolated bookboll_preview workspace is allowed.');
+            return self::FAILURE;
+        }
+        Http::preventStrayRequests();
+        $level = DB::transactionLevel();
+        DB::beginTransaction();
+        try {
+            $admin = User::withoutEvents(fn () => User::create(['name'=>'QA wallet verification', 'email'=>'qa-wallet-'.Str::uuid().'@example.com',
+                'password'=>bcrypt(Str::random(40)), 'status'=>'active']));
+            Role::findOrCreate('super_admin','web');$admin->assignRole('super_admin');
+            $ledger = app(BusinessWalletLedger::class);
+            foreach (['pending','succeeded','unknown'] as $state) {
+                [$p,$charge,$wallet] = $this->membership();
+                $this->cleared($p,$wallet,$charge);
+                $check = fn () => $this->same($ledger->balances($wallet)['available_minor'], -213, 'Refund reserved before Stripe');
+                app()->instance(StripeRefundGateway::class, new class($charge,$state,$check) extends StripeRefundGateway {
+                    public function __construct(private array $value, private string $state, private $check) {}
+                    public function charge(?string $chargeId, ?string $intentId, ?string $account = null): array { return $this->value; }
+                    public function create(array $charge, string $reason, string $key, ?string $account): array {
+                        ($this->check)();
+                        if ($this->state === 'unknown') throw new \RuntimeException('QA simulated timeout; no processor called');
+                        return ['id'=>'re_qa'.Str::random(12), 'charge'=>$charge['id'],'currency'=>$charge['currency'],
+                            'amount'=>$charge['amount'], 'status'=>$this->state];
+                    }
+                });
+                $refunds=app(PaymentRefundService::class);$preview=$refunds->preview($admin,$p->id);
+                $result=$refunds->refund($admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
+                $this->same($result['status'],$state,'Refund state');
+                $this->same($ledger->balances($wallet)['available_minor'],-213,'Refund stays reserved');
+                $r=PaymentRefund::where('source_payment_id',$p->id)->firstOrFail();
+                $count=$wallet->entries()->count();$ledger->refund($r,$state);
+                $this->same($wallet->entries()->count(),$count,'Duplicate refund');
+                if ($state==='pending') {
+                    $r->update(['status'=>'failed']);$ledger->refund($r,'failed');
+                    $this->same($ledger->balances($wallet)['available_minor'],3567,'Failed refund released');
+                }
+            }
+            [$p,$charge,$wallet]=$this->membership();$this->cleared($p,$wallet,$charge);
+            $processor=app(BusinessWalletProcessor::class);
+            $d=['id'=>'dp_qa'.Str::random(12),'charge'=>$p->charge_id,'currency'=>'qar','amount'=>2500,'status'=>'needs_response'];
+            $processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],2622,'Partial dispute reserved');
+            $d['status']='lost';$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],2622,'Lost dispute retained');
+            $d['status']='won';$processor->reconcile($charge,$d);$processor->reconcile($charge,$d);
+            $this->same($ledger->balances($wallet)['available_minor'],3567,'Won dispute restored once');
+
+            [$p,$charge,$wallet]=$this->membership('AUD');
+            $this->cleared($p,$wallet,$charge);
+            $debt=$this->fee($p,$wallet,'AUD',400);
+            $this->same($ledger->balances($wallet)['available_minor'],8300,'AUD system fee posted immediately');
+            $this->same($ledger->pendingProcessingCosts($wallet),0,'No currency conversion required');
+            $collector=app(SystemFeeCollections::class);
+            $this->same($collector->collect($wallet->business_id),0,'Unreconciled funds cannot become company cash');
+            $bank=app(WiseDepositReconciliation::class);$evidence=$this->bankEvidence($p,$charge);
+            $this->same($bank->reconcile(...$evidence),1400,'Company receives commission plus collected fee');
+            $this->same($bank->reconcile(...$evidence),1400,'Deposit replay does not double collect');
+            $this->same($debt->fresh()->conversion['collected_minor'],400,'Fee collection linked to provider debit');
+
+            [$p,$charge,$wallet]=$this->membership();
+            $this->cleared($p,$wallet,$charge);$debt=$this->fee($p,$wallet,'QAR',400);
+            $this->same($debt->conversion['amount_minor'],168,'Stored Stripe rate applied once');
+            $this->same($bank->reconcile(...$this->bankEvidence($p,$charge)),588,'Converted fee allocated to company');
+            $this->same($ledger->balances($wallet)['available_minor'],3399,'Only provider share remains');
+            $this->info(json_encode(['wallet_accounting'=>'passed','assertions'=>$this->checks,
+                'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
+            return self::SUCCESS;
+        } catch (\Throwable $e) {
+            $this->error('Wallet accounting verification failed: '.$e->getMessage());
+            return self::FAILURE;
+        } finally {
+            while (DB::transactionLevel()>$level) DB::rollBack();
+        }
+    }
+
+    private function same($actual,$expected,string $label): void
+    {
+        if ($actual!==$expected) throw new \RuntimeException($label.': '.json_encode(['actual'=>$actual,'expected'=>$expected]));
+        $this->checks++;
+    }
+
+    private function membership(string $currency='QAR'): array
+    {
+        $id=Str::lower(Str::random(16));
+        $owner=User::withoutEvents(fn()=>User::create(['name'=>'QA wallet rollback','email'=>'qa-wallet-'.$id.'@example.com',
+            'password'=>bcrypt(Str::random(40)),'status'=>'active']));
+        $business=Business::create(['name'=>'QA wallet rollback '.$id,'username'=>'qa-wallet-'.$id,'owner_id'=>$owner->id,'status'=>'active']);
+        $venue=Venue::forceCreate(['name'=>'QA wallet rollback','business_id'=>$business->id,'owner_user_id'=>$owner->id,
+            'operator_type'=>'provider','status'=>'active','currency_override'=>$currency,'timezone_override'=>'Asia/Qatar']);
+        $program=ClassProgram::create(['name'=>'QA wallet rollback membership','venue_id'=>$venue->id,'owner_user_id'=>(string)$owner->id,
+            'mapped_owner_user_id'=>$owner->id,'status'=>'active','currency'=>$currency,'monthly_price'=>100,'billing_interval'=>'monthly']);
+        $member=ProviderMember::create(['program_id'=>$program->id,'name'=>'QA wallet rollback member','currency'=>$currency,
+            'starts_on'=>now()->toDateString(),'agreed_fee'=>100,'billing_interval'=>'monthly','status'=>'active','created_by'=>$owner->id]);
+        $member=app(ProviderMemberLedger::class)->sync($member);
+        $order=MembershipCollection::create(['reference'=>(string)Str::uuid(),'program_id'=>$program->id,'business_id'=>$business->id,
+            'customer_id'=>$owner->id,'actor_id'=>$owner->id,'member_id'=>$member->id,'charge_id'=>$member->charges()->firstOrFail()->id,
+            'channel'=>'marketplace','title'=>'QA wallet rollback membership','interval'=>'monthly','currency'=>$currency,'amount_minor'=>10000,'status'=>'open']);
+        $gross=$currency==='AUD'?10000:4200;$fee=$currency==='AUD'?300:213;
+        $charge=['id'=>'ch_qa'.$id,'currency'=>strtolower($currency),'amount'=>10000,'amount_captured'=>10000,'created'=>now()->timestamp,
+            'paid'=>true,'captured'=>true,'amount_refunded'=>0,'refunds'=>['data'=>[]],'balance_transaction'=>[
+                'id'=>'txn_qa'.$id,'source'=>'ch_qa'.$id,'currency'=>'aud','amount'=>$gross,'fee'=>$fee,'net'=>$gross-$fee,
+                'status'=>'available','available_on'=>now()->timestamp,'exchange_rate'=>$currency==='AUD'?null:0.42]];
+        app(MembershipCollections::class)->settle($order,['id'=>'pi_qa'.$id,'status'=>'succeeded','latest_charge'=>$charge]);
+        return [Payment::findOrFail($order->fresh()->payment_id),$charge,BusinessWallet::where('business_id',$business->id)->where('currency','AUD')->firstOrFail()];
+    }
+
+    private function cleared(Payment $p,BusinessWallet $wallet,array $charge): void
+    {
+        $po='po_qaclear'.$p->id;
+        DB::table('stripe_wallet_payouts')->insert(['payout_id'=>$po,'automatic'=>true,'currency'=>'AUD','status'=>'paid',
+            'reconciliation_status'=>'completed','payout_created_at'=>now(),'arrival_at'=>now(),'paid_at'=>now(),
+            'checked_at'=>now(),'transactions_synced_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('stripe_wallet_payout_items')->insert(['payout_id'=>$po,'balance_transaction_id'=>$charge['balance_transaction']['id'],
+            'charge_id'=>$p->charge_id,'currency'=>'AUD']);
+    }
+
+    private function fee(Payment $p,BusinessWallet $wallet,string $currency,int $minor): BusinessWalletDebt
+    {
+        $business=Business::findOrFail($wallet->business_id);
+        $venue=Venue::where('business_id',$business->id)->firstOrFail();
+        $booking=Booking::withoutEvents(fn()=>Booking::forceCreate(['booking_id'=>'QA-WALLET-'.Str::random(12), 'user_id'=>$business->owner_id,'venue_id'=>$venue->id,
+            'date'=>now()->addDay()->toDateString(),'start_time'=>'17:00','end_time'=>'18:00','subtotal'=>100,'total_price'=>100,
+            'currency'=>$currency,'status'=>'pending','origin'=>'manual_admin','payment_method'=>'cash_on_arrival',
+            'financial_context'=>['business_id'=>$business->id,'operator'=>'provider','wallet_version'=>2,
+                'offline_fee_assessed'=>true,'offline_fee_minor'=>$minor,'offline_fee_rate'=>4,'channel'=>'admin']]));
+        app(BusinessWalletLedger::class)->offline($booking);
+        return BusinessWalletDebt::where('booking_id',$booking->id)->firstOrFail();
+    }
+
+    private function bankEvidence(Payment $p,array $charge): array
+    {
+        $po='po_qabank'.$p->id;$reference='QA-ROLLBACK-'.$p->id;$net=$charge['balance_transaction']['net'];
+        return [['query'=>['currency'=>'AUD','accountId'=>42],'transactions'=>[['referenceNumber'=>$reference,'type'=>'CREDIT',
+            'amount'=>['value'=>$net/100,'currency'=>'AUD'],'date'=>now()->toIso8601String(),'details'=>['paymentReference'=>'Stripe '.$po]]]],
+            '42',$reference,['id'=>$po,'automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','amount'=>$net,'currency'=>'aud'],
+            [$charge['balance_transaction']+['type'=>'charge']]];
+    }
+}

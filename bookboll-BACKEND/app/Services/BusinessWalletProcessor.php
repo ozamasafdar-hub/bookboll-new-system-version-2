@@ -37,6 +37,9 @@ class BusinessWalletProcessor
 
     public function reconcile(array $charge, ?array $dispute = null): void
     {
+        foreach (Payment::where('charge_id', $charge['id'])->where('source_type', 'membership')->get() as $membership) {
+            app(MembershipWalletLedger::class)->reconcile($membership, $charge, $dispute);
+        }
         $payments = Payment::where('charge_id', $charge['id'])->where('method', 'online')->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])->with('booking')->orderBy('id')->get()
             ->filter(fn ($p) => $p->booking && BusinessWalletLedger::uses($p->booking));
         if ($payments->isEmpty()) {

@@ -167,6 +167,7 @@ final class PaymentRefundService
             }
             abort_if($plan['payments']->contains(fn ($p) => $p->status !== 'paid'), 409, 'A connected payment is no longer paid.');
             $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason, $requestedFor) {
+                $this->lockMembershipBusinesses($plan['payments']);
                 Booking::whereIn('id', $plan['payments']->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
                 $locked = Payment::whereIn('id', $plan['payments']->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
@@ -259,11 +260,20 @@ final class PaymentRefundService
         if ($result) $this->record($refund, $result, $charge);
     }
 
+    private function lockMembershipBusinesses($payments): void
+    {
+        // Match membership settlement and payout lock order before changing receipt/refund rows.
+        $ids = $payments->filter(fn ($p) => MembershipWalletLedger::uses($p))
+            ->map(fn ($p) => $p->financial_context['business_id'] ?? null)->filter()->unique()->sort()->values();
+        if ($ids->isNotEmpty()) \App\Models\Business::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+    }
+
     private function record(PaymentRefund $refund, array $result, array $charge): void
     {
         abort_unless(($result['charge'] ?? null) === $refund->charge_id && (int)($result['amount'] ?? 0) === (int)$refund->amount_minor
             && strtoupper($result['currency'] ?? '') === $refund->currency, 409, 'Stripe refund does not match the requested payment.');
         DB::transaction(function () use ($refund, $result, $charge) {
+            $this->lockMembershipBusinesses(Payment::whereIn('id', $refund->payment_ids)->get());
             $bookings = Booking::whereIn('id', Payment::whereIn('id',$refund->payment_ids)->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
             $locked = PaymentRefund::lockForUpdate()->findOrFail($refund->id);
             // A late pending event cannot undo a successful refund.

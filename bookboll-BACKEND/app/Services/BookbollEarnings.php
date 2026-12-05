@@ -35,7 +35,7 @@ class BookbollEarnings
         $state = $confirmed ? 'Awaiting Wise reconciliation' : 'Awaiting Stripe evidence';
         $refund = $p->paymentRefund;
         $adjustment = 0;
-        if (($refund && !in_array($refund->status, ['failed', 'canceled', 'cancelled'], true)) || !empty($p->processor_adjustment) || $p->status === 'refunded') {
+        if (($refund && !in_array($refund->status, ['failed', 'canceled', 'cancelled'], true)) || (int) ($p->processor_adjustment['loss_minor'] ?? 0) > 0 || $p->status === 'refunded') {
             // A retained fee can be a provider debt, not received cash. Never make it withdrawable.
             $state = 'Refund / adjustment review';
             // Reverse the earnings allocated to this receipt. Its original processing cost stays with its payer.

@@ -80,7 +80,8 @@ class WiseDepositReconciliation
                 $deposit = $prior->first();
                 abort_unless($prior->count() === 1 && $deposit->wise_reference === $reference && $deposit->stripe_payout === $payout['id']
                     && $deposit->wise_balance === $balance && (int) $deposit->received_minor === $payout['amount'], 409, 'The deposit or payout already has a different match.');
-                return (int) $deposit->company_minor;
+                $this->collectFees((int) $deposit->id);
+                return (int) DB::table('bookboll_wise_deposits')->where('id', $deposit->id)->value('company_minor');
             }
             $deposit = $deposits->insertGetId(['account_id'=>$account->id, 'wise_reference'=>$reference, 'wise_balance'=>$balance,
                 'stripe_payout'=>$payout['id'], 'received_minor'=>$payout['amount'], 'received_at'=>$received, 'company_minor'=>0,
@@ -114,7 +115,15 @@ class WiseDepositReconciliation
                 abort_unless($gross === $item['amount'] && $fees === $item['fee'], 409, 'The recorded receipts do not cover the complete Stripe charge.');
             }
             $deposits->where('id', $deposit)->update(['company_minor'=>$company]);
-            return $company;
+            $this->collectFees($deposit);
+            return (int) $deposits->where('id', $deposit)->value('company_minor');
         }, 3);
+    }
+
+    private function collectFees(int $deposit): void
+    {
+        $ids = Payment::whereIn('id', DB::table('bookboll_treasury_entries')->where('wise_deposit_id', $deposit)->select('payment_id'))
+            ->get()->map(fn ($p) => $p->financial_context['business_id'] ?? null)->filter()->unique();
+        foreach ($ids as $id) app(SystemFeeCollections::class)->collect((int) $id);
     }
 }

@@ -30,6 +30,7 @@ php artisan payments:reconcile-retained-deposits --apply
 php artisan workspace:sync-media
 php artisan payments:warm-report
 php artisan payments:release-check --allow-workspace
+php artisan preview:verify-wallet-accounting
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable
@@ -44,6 +45,7 @@ su -s /bin/sh www-data -c '
         php artisan payments:sync-customer-refunds || echo "Customer refund reconciliation pending; inspect application logs"
         php artisan memberships:sync-payments || echo "Membership payment reconciliation pending; inspect application logs"
         php artisan business-wallets:sync-stripe --limit=200 || echo "Stripe wallet availability refresh pending; inspect application logs"
+        php artisan business-wallets:reconcile-system-fees || echo "System fee reconciliation pending; inspect application logs"
         php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"
         php artisan business-wallets:sync-wise --limit=10 || echo "Provider Wise status refresh pending; inspect application logs"
         sleep 60

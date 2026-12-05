@@ -170,6 +170,16 @@ class StripeService
             app(StripeWalletAvailability::class)->syncPayout($event->data->object->id);
             return;
         }
+        // Financial reversals must run even when a membership handler claims the event.
+        if (in_array($event->type, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed'], true)) {
+            app(PaymentRefundService::class)->webhook($event);
+            app(BusinessWalletProcessor::class)->webhook($event);
+            if ($event->type !== 'charge.refunded') return;
+        }
+        if (str_starts_with($event->type, 'charge.dispute.')) {
+            app(BusinessWalletProcessor::class)->webhook($event);
+            return;
+        }
         if (app(AutomaticMembershipBilling::class)->webhook($event)) return;
         $object=$event->data->object;
         if (!($event->account ?? null) && ($object->metadata['source'] ?? null)==='member_dues') {
@@ -190,15 +200,7 @@ class StripeService
             if ($type !== 'charge.refunded') return;
         }
 
-        if (in_array($type, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed'], true)) {
-            app(PaymentRefundService::class)->webhook($event);
-            app(BusinessWalletProcessor::class)->webhook($event);
-            return;
-        }
-        if (str_starts_with($type,'charge.dispute.')) {
-            app(BusinessWalletProcessor::class)->webhook($event);
-            return;
-        }
+        if ($type === 'charge.refunded') return;
 
         // Membership subscriptions are billed by Stripe; bookings are one-off payments.
         $membership = app(MembershipBillingService::class);

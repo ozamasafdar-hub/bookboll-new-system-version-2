@@ -335,29 +335,14 @@ class MembershipCollections
                 app(SettlementWalletLedger::class)->convertDebts($wallet, Payment::findOrFail($order->payment_id), [
                     'payment_recorded_at' => $paidAt->format('Y-m-d H:i:s'), 'balance_transaction_id' => $bt['id'],
                     'charge_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'exchange_rate' => $bt['exchange_rate'] ?? null]);
-                $refunded = min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0));
-                if ($refunded > 0) {
-                    $loss = (int) round(($gross - $platformFee) * $refunded / $order->amount_minor);
-                    // Refunds unwind the same held share. Non-returned gateway fees
-                    // remain payable now, exactly once, even before Stripe pays out.
-                    $this->wallets->entry($wallet, 'membership:'.$order->id.':cost-release', 'processing_fee', $gatewayFee, $paidAt,
-                        array_replace($extra, ['stripe_settlement_required'=>true]));
-                    $this->wallets->entry($wallet, 'membership:'.$order->id.':cost-immediate', 'processing_fee', -$gatewayFee, now(),
-                        array_replace($extra, ['stripe_settlement_required'=>false]));
-                    $prefix = 'membership:'.$order->id.':refund:';
-                    $previous = -(int) $wallet->entries()->where('event_key', 'like', $prefix.'%')->sum('amount_minor');
-                    if ($loss > $previous) {
-                        $this->wallets->entry($wallet, $prefix.$refunded, 'refund', -($loss - $previous), now(), $extra + ['stripe_settlement_required'=>true]);
-                    }
-                }
             }
             $payment = Payment::findOrFail($order->payment_id);
-            $refunded = max((int) ($payment->processor_adjustment['loss_minor'] ?? 0), min($order->amount_minor, (int) ($charge['amount_refunded'] ?? 0)));
-            $payment->forceFill(['status' => $refunded === $order->amount_minor ? 'refunded' : 'paid', 'processor_adjustment' => $refunded ? ['loss_minor' => $refunded] : null, 'processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $order->amount_minor / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
+            $payment->forceFill(['processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $order->amount_minor / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
                 'settlement_payment_minor' => $gross, 'settlement_fee_minor' => $gatewayFee, 'settlement_bookboll_fee_minor' => $platformFee,
                 'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String(), 'charge_amount_minor' => $order->amount_minor,
                 'payment_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
+            app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']]);
             $order->update(['status' => 'paid']);
 
             return 'paid';

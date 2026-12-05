@@ -122,3 +122,10 @@ Artisan::command('business-wallets:sync-stripe {--limit=100}', function () {
     return $result['errors'] ? 1 : 0;
 })->purpose('Reconcile wallet receipt availability and automatic Stripe payouts without moving money');
 Schedule::command('business-wallets:sync-stripe')->everyFiveMinutes()->withoutOverlapping();
+
+Artisan::command('business-wallets:reconcile-system-fees {--business=}', function () {
+    $result = app(\App\Services\SystemFeeCollections::class)->reconcile($this->option('business') ? (int) $this->option('business') : null);
+    $this->info(json_encode($result));
+    return $result['errors'] ? 1 : 0;
+})->purpose('Post system fees once and reconcile collected fees into company cash without moving money');
+Schedule::command('business-wallets:reconcile-system-fees')->everyFiveMinutes()->withoutOverlapping();

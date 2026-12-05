@@ -26,14 +26,8 @@ class MembershipOfflineFees
         Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
         $debt = BusinessWalletDebt::create(['business_id' => $business->id, 'event_key' => 'member-offline:'.$receipt->id,
             'type' => 'membership_fee', 'currency' => $member->currency, 'amount_minor' => $fee]);
-        $wallet = BusinessWallet::where('business_id', $business->id)->where('currency', $member->currency)
-            ->whereHas('entries', fn ($q) => $q->where('type', 'online_payment')->where('metadata->settlement_version', 2))
-            ->lockForUpdate()->first();
-        if ($wallet) {
-            $entry = app(BusinessWalletLedger::class)->entry($wallet, 'debt:'.$debt->id, 'offline_fee', -$fee, now(), [
-                'description' => 'Offline membership fee', 'channel' => 'admin', 'metadata' => ['fee_type'=>'membership_fee','member_payment_id' => $receipt->id, 'fee_rate' => $terms['rate']]]);
-            $debt->update(['wallet_entry_id' => $entry->id, 'converted_at' => now(), 'conversion' => ['currency' => $member->currency, 'amount_minor' => $fee, 'exchange_rate' => 1]]);
-        }
+        app(SettlementWalletLedger::class)->postKnownDebt($debt);
+
     }
 
     public function void(ProviderMember $member, ProviderMemberPayment $receipt): void
@@ -52,5 +46,6 @@ class MembershipOfflineFees
                 'description' => 'Voided membership collection', 'channel' => 'admin', 'metadata' => $entry->metadata]);
         }
         $debt->update(['voided_at' => now()]);
+        SystemFeeCollections::schedule($businessId);
     }
 }

@@ -14,7 +14,7 @@ class BookbollTreasuryAccount extends Model
         $entries = $this->entries();
         if ($this->mode === 'recorded') {
             $entries->where(fn ($q) => $q
-                ->where(fn ($q) => $q->where('type', 'wise_deposit_share')->whereNotNull('wise_deposit_id')->whereNotNull('payment_id'))
+                ->where(fn ($q) => $q->whereIn('type', ['wise_deposit_share','system_fee_collection','system_fee_reversal'])->whereNotNull('wise_deposit_id')->whereNotNull('payment_id'))
                 ->orWhere(fn ($q) => $q->whereIn('type', ['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')));
         }
         return $entries;

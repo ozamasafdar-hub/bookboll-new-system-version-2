@@ -201,7 +201,7 @@ function walletStripePayoutEvidence(\App\Models\BusinessWallet $wallet, $paidAt 
     $ids = $paymentIds ?? $wallet->entries()->where('type','online_payment')->pluck('payment_id')->filter()->all();
     foreach (\App\Models\Payment::whereIn('id',$ids)->get() as $payment) {
         $charge = $payment->charge_id;
-        $bt = 'txn_evidence_'.substr(hash('sha256',$charge),0,16);
+        $bt = $payment->processing_cost['balance_transaction_id'] ?? 'txn_evidence_'.substr(hash('sha256',$charge),0,16);
         $po = 'po_evidence_'.substr(hash('sha256',$charge),0,16);
         \Illuminate\Support\Facades\DB::table('stripe_wallet_charges')->updateOrInsert(['charge_id'=>$charge],[
             'balance_transaction_id'=>$bt,'currency'=>$wallet->currency,'status'=>'available','available_on'=>$at,

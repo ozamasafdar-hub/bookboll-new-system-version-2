@@ -189,6 +189,9 @@ class BusinessWalletLedger
     /** Refunds reserve balance while Stripe is pending; failure appends a release. */
     public function refund(PaymentRefund $refund, string $state): void
     {
+        foreach (Payment::whereIn('id', $refund->payment_ids)->where('source_type', 'membership')->get() as $membership) {
+            app(MembershipWalletLedger::class)->sync($membership);
+        }
         $payments = Payment::whereIn('id', $refund->payment_ids)->with('booking')->get()->filter(fn ($p) => $p->booking && self::uses($p->booking) && $p->method === 'online' && in_array($p->type, ['full', 'remaining', 'deposit'], true));
         foreach ($payments->filter(fn ($p) => SettlementWalletLedger::uses($p->booking)) as $p) {
             app(SettlementWalletLedger::class)->sync($p, $refund, $state);
