@@ -834,7 +834,7 @@ if (! function_exists('matchingPricingGroupForSlot')) {
      * The group that owns this slot. Deterministic: a slot straddling the seam
      * between two adjacent groups (17:00-18:00 against 06:00-17:30 and
      * 17:30-23:00) used to take whichever group the unordered hasMany happened
-     * to yield first. Prefer the group containing the slot's start, then the
+     * to yield first. Only match the group containing the slot's start, then use the
      * dashboard's own sort_order, then id.
      */
     function matchingPricingGroupForSlot($listing, $weekday, $slotStart, $slotEnd)
@@ -843,35 +843,14 @@ if (! function_exists('matchingPricingGroupForSlot')) {
             $listing->loadMissing('pricingGroups');
         }
 
+        $startMinutes = timeToMinutes(substr((string) $slotStart, 0, 5));
         $candidates = collect($listing->pricingGroups ?? [])
             ->filter(fn($group) => pricingGroupCoversWeekday($group, $weekday))
-            ->filter(fn($group) => timeSlotFallsInRange($slotStart, $slotEnd, $group->start_time, $group->end_time));
+            ->filter(fn($group) => slotStartInsidePricingGroup($startMinutes, $group));
 
-        if ($candidates->isEmpty()) {
-            return null;
-        }
-
-        $startMinutes = timeToMinutes(substr((string) $slotStart, 0, 5));
-
-        /*
-         * Overlapping groups are legal (nothing validates against them on the
-         * dashboard save path), so the tiebreak decides the price the customer
-         * pays: prefer the group the slot STARTS inside, then the lowest
-         * sort_order, then the lowest id.
-         *
-         * This was written as `sortBy([fn, fn, fn])`. Collection::sortByMany()
-         * calls a callable comparison as `$prop($a, $b)` — it treats each
-         * closure as a full COMPARATOR, not a key extractor — so these returned
-         * `$a`'s own sort_order/id as if it were the <=> result. Any non-zero
-         * value read as "$a is greater", which pushed the group with the LOWEST
-         * sort_order to the end and picked an effectively arbitrary group
-         * whenever two covered the same hour. Compare the ranks explicitly.
-         */
-        $rank = fn($group) => [
-            slotStartInsidePricingGroup($startMinutes, $group) ? 0 : 1,
-            (int) ($group->sort_order ?? 0),
-            (int) $group->id,
-        ];
+        // The booking's start alone sets its price, regardless of its duration.
+        // Existing overlapping rules retain their explicit precedence.
+        $rank = fn($group) => [(int) ($group->sort_order ?? 0), (int) $group->id];
 
         return $candidates
             ->sort(fn($a, $b) => $rank($a) <=> $rank($b))

@@ -7,7 +7,7 @@
  * Nav IA (redesigned 2026-07-05): task-based groups, ONE canonical home per page —
  * no page appears in two menus. The mental model:
  *   run the day    → Calendar · Bookings
- *   what you sell  → Listings · Special days & closures
+ *   what you sell  → Listings · Schedule exceptions
  *   who buys       → Customers (customer profiles)
  *   your money     → Payments & Wallets (payments + both payout wallets)
  *   your presence  → My Website
@@ -33,7 +33,7 @@ export const NAV_GROUPS = [
       { path: '/membership-calendar', label: 'Class calendar', icon: CalendarDays, desc: 'Scheduled classes and attendance registers' },
     ]},
   { key: 'listings', label: 'Listings', icon: Building2, to: '/listings' },
-  { key: 'special-days', label: 'Special days & closures', icon: CalendarDays, to: '/special-days' },
+  { key: 'special-days', label: 'Schedule exceptions', icon: CalendarDays, to: '/special-days' },
   { key: 'customers', label: 'Customers', icon: Users,
     blurb: 'The people who book with you and join your programs — profiles, contact details and booking history.',
     tips: [

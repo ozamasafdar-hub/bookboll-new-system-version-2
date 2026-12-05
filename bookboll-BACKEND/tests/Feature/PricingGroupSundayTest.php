@@ -159,3 +159,17 @@ it('prefers the group the slot starts inside over one it merely overlaps', funct
         // 23:00 starts inside BOTH, so there sort_order decides after all.
         ->and(matchingPricingGroupForSlot($listing, 'sunday', '23:00', '00:00')?->name)->toBe('Half-past');
 });
+
+
+it('uses base price for a booking that starts before a later pricing group regardless of duration', function () {
+    $this->listing->pricingGroups()->create([
+        'name' => 'Later price', 'price_per_hour' => 400, 'currency' => 'QAR',
+        'start_time' => '18:30', 'end_time' => '20:00', 'days' => ['monday'], 'sort_order' => 0,
+    ]);
+    $listing = $this->listing->fresh('pricingGroups');
+    expect(determineSlotPrice($listing, 'monday', '18:00', '19:00', null))->toBe(250.0)
+        ->and(determineSlotPrice($listing, 'monday', '18:15', '20:15', null))->toBe(250.0)
+        ->and(determineSlotPrice($listing, 'monday', '18:30', '19:30', null))->toBe(400.0)
+        ->and(determineSlotPrice($listing, 'monday', '19:45', '21:45', null))->toBe(400.0)
+        ->and(determineSlotPrice($listing, 'monday', '20:00', '21:00', null))->toBe(250.0);
+});

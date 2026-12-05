@@ -1195,7 +1195,7 @@ async function openEditListingForm(l) {
     // sends a derived `pricing_cells` for older clients — it is not read here,
     // and above all it is never posted back (see the save payload).
     groups.value = dash.data.pricing_groups || []
-    pattern.value = 'A'
+    pattern.value = 'B'
     dynamicPricing.value = groups.value.length > 0
     pay.value = listingPaymentSettings(dash.data.payment || {})
     // The dashboard API casts ids to strings; the catalogue endpoints hand back
@@ -1207,7 +1207,7 @@ async function openEditListingForm(l) {
     // Succeeded but carried no detail — a genuinely empty listing. Defaults are right.
     hours.value = hoursFromLocation()
     groups.value = []
-    pattern.value = 'A'
+    pattern.value = 'B'
     dynamicPricing.value = false
     pay.value = listingPaymentSettings()
     connectedAddons.value = []

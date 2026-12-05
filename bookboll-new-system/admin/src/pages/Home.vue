@@ -66,7 +66,7 @@ const ALL_CARDS = [
   { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and monthly payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
   { to: '/payments', icon: LayoutDashboard, title: 'Payments', desc: 'Collect and reconcile payments.' },
-  { to: '/special-days', icon: CalendarDays, title: 'Special Days', desc: 'Set holidays and one-off hours or closures.' },
+  { to: '/special-days', icon: CalendarDays, title: 'Schedule exceptions', desc: 'Set holidays and one-off hours or closures.' },
   { to: '/approvals', icon: CheckSquare, title: 'Approvals', desc: 'Review listings and programs awaiting approval.' },
   { to: '/moderation', icon: Flag, title: 'Event Moderation', desc: 'Keep player-hosted games safe and on-brand.' },
   { to: '/countries', icon: Globe2, title: 'Countries & Cities', desc: 'Manage where Bookboll operates.' },

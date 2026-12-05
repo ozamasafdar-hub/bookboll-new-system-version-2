@@ -18,6 +18,7 @@ import {
   CalendarDays, X, Trash2, Pencil as Edit2,
   ChevronLeft, ChevronRight, Plus, Layers, ListFilter,
   MapPin, AlertTriangle, Info, CalendarX, CalendarClock,
+  Users, ArrowUpRight,
 } from 'lucide-vue-next'
 import { useCurrentUser } from '../lib/currentUser.js'
 import MultiSelect from '../components/MultiSelect.vue'
@@ -26,7 +27,8 @@ import ScheduleBulkEditor from '../components/ScheduleBulkEditor.vue'
 import ScheduleDatePicker from '../components/ScheduleDatePicker.vue'
 import { calendarMonth, groupCalendarDates, localCalendarDate as fmtDate } from '../lib/calendarDate.js'
 
-const { isSuperAdmin, isCountryAdmin, currentOwnerUserId, isProviderScoped, scopeLocations } = useCurrentUser()
+const { isSuperAdmin, isCountryAdmin, currentOwnerUserId, isProviderScoped, scopeLocations, can } = useCurrentUser()
+const canViewMembershipCalendar = computed(() => can("view_subscriptions") || can("manage_subscriptions"))
 const isPlatformAdmin = computed(() => isSuperAdmin.value || isCountryAdmin.value)
 
 // ── data ──────────────────────────────────────────────────────────────────────
@@ -472,10 +474,14 @@ function priceBadge(d) {
 <template>
   <div class="page">
     <div class="page-header">
-      <div><h1 class="page-title">Special days &amp; closures</h1>
-        <p class="page-subtitle">Manage closures, opening hours and special prices by venue and listing.</p></div>
+      <div><h1 class="page-title">Schedule exceptions</h1>
+        <p class="page-subtitle">One-off closures, opening hours and prices for venue bookings.</p></div>
       <button class="btn btn-primary" :disabled="loading || !!loadError || !locations.length" @click="openConfigure()"><Plus :size="16"/> Add change</button>
     </div>
+    <nav class="schedule-scope" aria-label="Schedule type">
+      <span aria-current="page"><CalendarDays :size="16"/>Venue bookings</span>
+      <RouterLink v-if="canViewMembershipCalendar" to="/membership-calendar"><Users :size="16"/>Membership classes <ArrowUpRight :size="14"/></RouterLink>
+    </nav>
     <div v-if="loading" class="sd-state" role="status">Loading schedule…</div>
     <div v-else-if="loadError" class="sd-state" role="alert">{{loadError}} <button class="btn btn-secondary" @click="load">Try again</button></div>
     <template v-else>
@@ -529,7 +535,7 @@ function priceBadge(d) {
             </article>
           </section>
           <div v-if="!agendaDates.length" class="agenda-empty"><CalendarDays :size="26"/><h3>No schedule changes here</h3><p>Choose another date or add a closure or custom hours.</p>
-            <button class="btn btn-secondary" :disabled="!locations.length" @click="openConfigure()"><Plus :size="14"/> Add change</button></div>
+            <button class="btn btn-primary" :disabled="!locations.length" @click="openConfigure()"><Plus :size="14"/> Add change</button></div>
           <footer class="agenda-footer"><button v-if="agendaDates.length > dateLimit" class="sd-link" @click="dateLimit += 10">Show more dates</button>
             <button v-if="days.length" class="sd-link manage-clear" @click="openClear()"><Trash2 :size="13"/> Bulk remove…</button></footer>
         </section>
@@ -586,10 +592,10 @@ function priceBadge(d) {
                   <option v-for="l in listingsForLocation" :key="l.id" :value="l.id">{{l.name}}</option>
                 </select>
               </label>
-              <div v-else class="ce-field"><span>Listings <small class="ce-optional">Optional</small></span>
+              <div v-else class="ce-field"><span>Venue booking listings <small class="ce-optional">Optional</small></span>
                 <MultiSelect v-model="selListingIds" placeholder="Choose listings" :disabled="!selectedVenues.length" :options="listingOptions" @update:modelValue="markDirty"/>
               </div>
-              <p class="ce-note">Leave the listing selection empty to apply the change venue-wide.</p>
+              <p class="ce-note">Leave empty for all venue bookings. Manage membership class cancellations in the <RouterLink v-if="canViewMembershipCalendar" to="/membership-calendar">class calendar</RouterLink><span v-else>class calendar</span>.</p>
               <div v-if="conflictCount" class="ce-notice"><AlertTriangle :size="16"/>
                 <div><strong>{{conflictCount}} existing booking{{conflictCount===1?'':'s'}}</strong> in this selection. Existing bookings stay scheduled. <router-link to="/bookings">Review bookings</router-link></div>
               </div>
@@ -739,6 +745,12 @@ function priceBadge(d) {
 </template>
 
 <style scoped>
+.schedule-scope{display:flex;gap:6px;margin-bottom:18px;border-bottom:1px solid var(--border)}
+.schedule-scope > *{display:flex;align-items:center;gap:7px;padding:10px 14px;font-size:13px;color:var(--text-muted);border-bottom:2px solid transparent}
+.schedule-scope > span{color:var(--primary-ink);border-bottom-color:var(--primary);font-weight:600}
+.schedule-scope > a:hover{color:var(--primary-ink);background:var(--primary-soft)}
+@media(max-width:600px){.schedule-scope > *{padding:10px 8px;font-size:12px}}
+
 .page { max-width: 100%; overflow-x: clip; }
 
 /* Calendar and day agenda */

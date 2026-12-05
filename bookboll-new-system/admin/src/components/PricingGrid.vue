@@ -1,393 +1,28 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { Plus, Trash2 } from 'lucide-vue-next'
-import { fmt12, toMinutes, toTimeStr } from '../lib/slots'
+import { ref, computed } from 'vue'
+import { Plus, Trash2, Table2, Clock3 } from 'lucide-vue-next'
+import { fmt12, toTimeStr } from '../lib/slots'
 import { groupDays } from '../lib/pricingSetup.js'
 import { markDirty } from '../lib/unsavedGuard.js'
-import { useToast } from '../lib/toast.js'
-
-/*
- * One store, two views.
- *
- * Dynamic pricing lives in `pricing_groups` and nowhere else. The grid below is a
- * VIEW of those groups — every square is resolved from the group windows the same
- * way the server resolves a customer's slot — and painting a square rewrites the
- * group. There is no second table to drift from, so what the admin sees here is
- * what the customer is charged.
- */
-
-const DAY_NAME = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' }
-const DAY_SHORT = { 0: 'SUN', 1: 'MON', 2: 'TUE', 3: 'WED', 4: 'THU', 5: 'FRI', 6: 'SAT' }
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
-
-const ALL_TIMES = Array.from({ length: 24 * 4 }, (_, i) => toTimeStr(i * 15))
-
+import PricingSheet from './PricingSheet.vue'
 const props = defineProps({
-  groups: { type: Array, required: true },
-  basePrice: { type: Number, default: 0 },
-  pattern: { type: String, default: 'A' },
-  currency: { type: String, default: '' },
+  groups: { type: Array, required: true }, basePrice: { type: Number, default: 0 },
+  pattern: { type: String, default: 'B' }, currency: { type: String, default: '' },
 })
 const emit = defineEmits(['update:groups', 'update:pattern', 'below-base'])
-
-const toast = useToast()
+const DAY_NAME = { 0:'Sun', 1:'Mon', 2:'Tue', 3:'Wed', 4:'Thu', 5:'Fri', 6:'Sat' }
+const DAY_ORDER = [1,2,3,4,5,6,0]
+const ALL_TIMES = Array.from({length:96}, (_,i)=>toTimeStr(i*15))
 const activeGroupId = ref(null)
-const directPriceInput = ref(null)
-const priceInputError = ref(false)
-const priceErrorMsg = ref('')
-// Tell the parent when the error is specifically "below base price" so it can
-// highlight the base-price field — the thing the user actually has to change.
-watch([priceInputError, priceErrorMsg], () => {
-  emit('below-base', priceInputError.value && /lower than base price/i.test(priceErrorMsg.value))
-})
-
-// ── Time arithmetic ──────────────────────────────────────────────────────────
-const minutesOf = (t) => toMinutes(t)
-const hm = (m) => (m >= 24 * 60 ? '00:00' : toTimeStr(m))
-
-// These are pricing windows. The booking calendar separately resolves opening hours.
-const interval = ref(60)
-const rowTimes = computed(() => {
-  const boundaries = new Set(Array.from({length: 1440 / interval.value}, (_, i) => i * interval.value))
-  for (const group of props.groups) {
-    if (group.start_time) boundaries.add(minutesOf(group.start_time))
-    if (group.end_time) boundaries.add(minutesOf(group.end_time))
-  }
-  return [...boundaries].filter(m => m >= 0 && m < 1440).sort((a, b) => a - b)
-})
-const windowLengths = computed(() => new Map(rowTimes.value.map((start, i, times) => [start, (times[i + 1] ?? 1440) - start])))
-const slotLen = (_day, start) => windowLengths.value.get(minutesOf(start))
-const dayTimes = computed(() => rowTimes.value.map(toTimeStr))
-const columns = computed(() => DAY_ORDER.map(day => dayTimes.value.map((slot, row) => ({ day, slot, row }))))
-const gridStyle = computed(() => ({
-  gridTemplateColumns: '60px repeat(7, minmax(60px, 1fr))',
-  gridTemplateRows: 'auto repeat(' + rowTimes.value.length + ', var(--pg-row))',
-}))
-const cellPlacement = c => ({ gridColumn: DAY_ORDER.indexOf(c.day) + 2, gridRow: c.row + 2 })
-
-// ── Pricing group days ───────────────────────────────────────────────────────
-function groupHasDay(g, d) { return groupDays(g).includes(d) }
-function toggleGroupDay(g, d) {
-  const set = new Set(groupDays(g))
-  if (set.has(d)) set.delete(d)
-  else set.add(d)
-  updateGroup(g.id, { days: [...set].sort((a, b) => a - b).join(',') })
+function groupHasDay(g,d){return groupDays(g).includes(d)}
+function toggleGroupDay(g,d){
+  const days=new Set(groupDays(g));days.has(d)?days.delete(d):days.add(d)
+  updateGroup(g.id,{days:[...days].sort((a,b)=>a-b).join(',')})
 }
-
-// ── Colour: by price, lowest green … highest dark red ────────────────────────
-/*
- * A square's colour says how expensive it is relative to this listing's other
- * prices: the cheapest dynamic price is green, the dearest is dark red, and the
- * rest spread across yellow and orange between them. Two groups at the same
- * price look the same, because to a customer they ARE the same.
- */
-const PRICE_COLORS = ['#16a34a', '#ca8a04', '#ea580c', '#991b1b']
-const priceLadder = computed(() =>
-  [...new Set(props.groups.map(g => Number(g.price)).filter(n => Number.isFinite(n)))].sort((a, b) => a - b))
-function colorForPrice(price) {
-  const ladder = priceLadder.value
-  const idx = ladder.indexOf(Number(price))
-  if (idx < 0 || ladder.length < 2) return PRICE_COLORS[0]
-  return PRICE_COLORS[Math.round((idx * (PRICE_COLORS.length - 1)) / (ladder.length - 1))]
+const ladder=computed(()=>[...new Set(props.groups.map(g=>Number(g.price)))].sort((a,b)=>a-b))
+function groupColor(g){
+  return ['#148572','#b68012','#c96029','#a63a64'][Math.round(Math.max(0,ladder.value.indexOf(Number(g.price)))*3/Math.max(1,ladder.value.length-1))]
 }
-const groupColor = (g) => colorForPrice(g?.price)
-
-// ── Resolving a square, exactly as the server does ───────────────────────────
-function groupEndMin(g) {
-  const m = minutesOf(g.end_time || '00:00')
-  return m === 0 ? 24 * 60 : m   // midnight as an END is end-of-day
-}
-/** Does this group's window touch the slot starting at (day, slot)? */
-function groupCoversSlot(g, day, slot) {
-  if (!groupDays(g).includes(day)) return false
-  const s = minutesOf(slot)
-  return s < groupEndMin(g) && s + slotLen(day, slot) > minutesOf(g.start_time || '00:00')
-}
-/*
- * Which group wins a square — resolved as matchingPricingGroupForSlot() does:
- * prefer the group the slot STARTS inside, then the lowest sort_order, then the
- * lowest id. The two must agree, or the admin is shown a price the customer will
- * not be charged.
- */
-function windowGroupFor(day, slot) {
-  const covering = props.groups.filter(g => groupCoversSlot(g, day, slot))
-  if (!covering.length) return null
-  const s = minutesOf(slot)
-  // An unsaved group has a `tmp-g-…` id; the server will give it the highest id
-  // of the save, so rank it last on that tiebreak rather than first.
-  const idRank = (g) => (Number.isFinite(Number(g.id)) ? Number(g.id) : Number.MAX_SAFE_INTEGER)
-  const rank = (g) => [
-    (s >= minutesOf(g.start_time || '00:00') && s < groupEndMin(g)) ? 0 : 1,
-    Number(g.sort_order) || 0,
-    idRank(g),
-  ]
-  return [...covering].sort((a, b) => {
-    const ra = rank(a), rb = rank(b)
-    for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i]
-    return 0
-  })[0]
-}
-/** The group pricing this square, and what it costs. */
-function resolvedCell(day, slot) {
-  const g = windowGroupFor(day, slot)
-  return { group: g || null, price: g ? Number(g.price) : Number(props.basePrice) }
-}
-function cellStyle(c) {
-  const { group } = resolvedCell(c.day, c.slot)
-  if (!group) return {}
-  const col = colorForPrice(group.price)
-  return { background: col + '26', borderLeft: `3px solid ${col}`, color: col }
-}
-function cellLabel(c) {
-  return resolvedCell(c.day, c.slot).price
-}
-function cellTitle(c) {
-  const { group, price } = resolvedCell(c.day, c.slot)
-  // The END of a slot that runs past midnight is a real clock time on the next
-  // day (23:00 + 2h reads "1:00 AM"), unlike a group window's end, where 00:00
-  // means end-of-day.
-  const end = toTimeStr((minutesOf(c.slot) + slotLen(c.day, c.slot)) % (24 * 60))
-  return `${DAY_NAME[c.day]} ${fmt12(c.slot)} – ${fmt12(end)} · ${props.currency} ${price}${group ? ` · ${group.name}` : ' · base price'}`
-}
-
-// ── Painting: rewrite the GROUP, because the group is the only thing stored ──
-/*
- * A group is a rectangle: one hour range across a set of days. An arbitrary set
- * of painted squares is not, so a square cannot simply be "folded in" — widening
- * start_time to swallow it would silently re-price every hour in between, which
- * on a live listing is somebody's money. Instead the group's squares are
- * recomputed and cut back into rectangles: contiguous hour runs, with the days
- * that share an identical run collected together. A tidy block stays one group;
- * a scattered paint honestly becomes two or three rather than quietly covering
- * hours nobody picked.
- */
-function squaresOf(g) {
-  const out = new Set()
-  const gs = minutesOf(g.start_time || '00:00')
-  const ge = groupEndMin(g)
-  for (const d of groupDays(g)) {
-    for (const slot of dayTimes.value) {
-      const m = minutesOf(slot)
-      if (m >= gs && m < ge) out.add(d + '|' + slot)
-    }
-  }
-  return out
-}
-/** Cut a square set back into the fewest rectangles that cover exactly it. */
-function rectanglesOf(squares) {
-  const byDay = new Map()
-  for (const key of squares) {
-    const [d, slot] = key.split('|')
-    if (!byDay.has(d)) byDay.set(d, [])
-    byDay.get(d).push(minutesOf(slot))
-  }
-  const daysByRun = new Map()
-  for (const [d, mins] of byDay) {
-    mins.sort((a, b) => a - b)
-    let from = null, prevEnd = null
-    const close = () => {
-      const key = from + '-' + prevEnd
-      if (!daysByRun.has(key)) daysByRun.set(key, [])
-      daysByRun.get(key).push(Number(d))
-    }
-    for (const m of mins) {
-      const end = m + slotLen(Number(d), toTimeStr(m))
-      if (from === null) { from = m; prevEnd = end; continue }
-      if (m === prevEnd) { prevEnd = end; continue }
-      close(); from = m; prevEnd = end
-    }
-    if (from !== null) close()
-  }
-  // End-of-day is 00:00 by this model's convention; hm() clamps a run that ends
-  // past midnight instead of wrapping it into a window that matches nothing.
-  return [...daysByRun.entries()]
-    .map(([run, days]) => {
-      const [a, b] = run.split('-').map(Number)
-      return { _from: a, start_time: hm(a), end_time: hm(b), days: [...new Set(days)].sort((x, y) => x - y).join(',') }
-    })
-    .sort((x, y) => x._from - y._from)
-}
-// A split group keeps ONE name with a part number. Strip it before re-splitting,
-// or every paint compounds the suffix and two different groups collide on "· 2".
-const PART = / · \d+$/
-const baseName = (n) => String(n || 'Group').replace(PART, '')
-/** Rebuild one group from its squares, splitting when they are not one block.
- *  The FIRST rectangle keeps the original row's id, so a selected group stays
- *  selected and the server updates it in place instead of churning a new row. */
-function rebuild(g, squares) {
-  const rects = rectanglesOf(squares)
-  const base = baseName(g.name)
-  return rects.map((r, i) => {
-    const { _from, ...rect } = r
-    return { ...g, ...rect, id: i === 0 ? g.id : `tmp-g-${g.id}-${rect.days}-${rect.start_time}`, name: base }
-  })
-}
-/** Number the pieces of a split group, but only where there is more than one. */
-function numberParts(list) {
-  const seen = new Map()
-  for (const g of list) seen.set(baseName(g.name), (seen.get(baseName(g.name)) || 0) + 1)
-  const n = new Map()
-  return list.map(g => {
-    const base = baseName(g.name)
-    if (seen.get(base) < 2) return { ...g, name: base }
-    n.set(base, (n.get(base) || 0) + 1)
-    return { ...g, name: `${base} · ${n.get(base)}` }
-  })
-}
-const touchesAny = (g, keys) => keys.some(key => {
-  const [d, slot] = key.split('|')
-  return groupCoversSlot(g, Number(d), slot)
-})
-/**
- * Apply a square change, touching ONLY the groups that edit concerns. A group
- * whose window the grid cannot draw (23:00-00:00 on a two-hour grid) maps to no
- * squares, and rebuilding it would delete it — so anything the paint does not
- * concern is passed through byte-identical.
- */
-function applyPaint(keys, targetId, mutate) {
-  markDirty()
-  const wasActive = props.groups.find(g => g.id === activeGroupId.value)
-  const out = []
-  for (const g of props.groups) {
-    if (g.id !== targetId && !touchesAny(g, keys)) { out.push(g); continue }
-    const sq = squaresOf(g)
-    mutate(g, sq)
-    out.push(...rebuild(g, sq))
-  }
-  emit('update:groups', numberParts(out))
-  // Erasing a group's last square removes its row; fall back to whatever is left
-  // of the same group rather than leaving the brush pointing at nothing.
-  if (!out.some(g => g.id === activeGroupId.value)) {
-    const kin = wasActive && out.find(g => baseName(g.name) === baseName(wasActive.name))
-    activeGroupId.value = kin ? kin.id : (out[0]?.id ?? null)
-  }
-}
-/* Price painting matches ONLY against groups this grid created ("Grid <price>").
-   The old converter matched EVERY group by price and collapsed three different
-   300 groups into one; a group the user named is never a candidate here. */
-const isGridGroup = (g) => /^Grid\s/.test(baseName(g.name))
-function paintWithPrice(keys, price) {
-  markDirty()
-  const erase = price === Number(props.basePrice)
-  // Every "Grid <price>" row is one logical brush — pool their squares so
-  // neighbouring ones merge instead of piling up as one-hour groups.
-  const mine = erase ? [] : props.groups.filter(g => isGridGroup(g) && Number(g.price) === price)
-  const out = []
-  for (const g of props.groups) {
-    if (mine.includes(g)) continue
-    if (!touchesAny(g, keys)) { out.push(g); continue }
-    const sq = squaresOf(g)
-    for (const key of keys) sq.delete(key)   // one price per square
-    out.push(...rebuild(g, sq))
-  }
-  if (!erase) {
-    const pooled = new Set()
-    for (const g of mine) for (const key of squaresOf(g)) pooled.add(key)
-    for (const key of keys) pooled.add(key)
-    const template = mine[0] ?? { id: `tmp-g-grid-${price}-${Date.now()}`, name: `Grid ${price}`, sort_order: out.length }
-    out.push(...rebuild({ ...template, name: `Grid ${price}`, price }, pooled))
-  }
-  emit('update:groups', numberParts(out))
-}
-const priceInputEl = ref(null)
-/*
- * A click with no usable price has to say so where the user is LOOKING. The
- * price box sits above a 24-row grid; by the 9 PM row it has scrolled out of
- * view, so an inline error next to it was invisible and the click looked dead.
- * Toast it, bring the box back on screen, and put the cursor in it.
- */
-function rejectPrice(message) {
-  priceInputError.value = true
-  priceErrorMsg.value = message
-  toast.error(message)
-  const el = priceInputEl.value
-  if (el?.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  el?.focus?.()
-  return null
-}
-/** The typed price, or null with the error shown if it cannot be used. */
-function typedPrice() {
-  const v = directPriceInput.value
-  if (v == null || v === '' || !Number.isFinite(Number(v))) return rejectPrice('Enter a price first, then click or drag the slots to apply it.')
-  const price = Number(v)
-  if (price < Number(props.basePrice)) return rejectPrice(`Price cannot be lower than the base price (${props.basePrice}). Change the base price first.`)
-  priceInputError.value = false
-  priceErrorMsg.value = ''
-  return price
-}
-function paintCell(day, slot, mode) {
-  const key = day + '|' + slot
-  if (props.pattern === 'B') {
-    const price = typedPrice()
-    if (price === null) return
-    paintWithPrice([key], mode === 'erase' ? Number(props.basePrice) : price)
-    return
-  }
-  if (!activeGroupId.value) return
-  applyPaint([key], activeGroupId.value, (g, sq) => {
-    if (g.id !== activeGroupId.value) sq.delete(key)
-    else if (mode === 'erase') sq.delete(key)
-    else sq.add(key)
-  })
-}
-function fillDay(day) {
-  const mine = dayTimes.value.map(slot => day + '|' + slot)
-  if (!mine.length) return
-  if (props.pattern === 'B') {
-    const price = typedPrice()
-    if (price === null) return
-    paintWithPrice(mine, price)
-    return
-  }
-  if (!activeGroupId.value) { toast.error('Select a group above first, then apply it to the whole day.'); return }
-  applyPaint(mine, activeGroupId.value, (g, sq) => {
-    for (const key of mine) g.id === activeGroupId.value ? sq.add(key) : sq.delete(key)
-  })
-}
-
-// ── Drag to paint ────────────────────────────────────────────────────────────
-const painting = ref(false)
-const paintMode = ref('paint')
-let mousePressHandled = false
-function beginPaint(day, slot) {
-  const owner = resolvedCell(day, slot).group
-  if (props.pattern === 'B') {
-    // Repainting a square with the price it already shows clears it, which is
-    // also what painting the base price does.
-    const price = typedPrice()
-    if (price === null) return
-    paintMode.value = (owner && Number(owner.price) === price) ? 'erase' : 'paint'
-  } else {
-    if (!activeGroupId.value) { toast.error('Select a group above first, then click or drag across the grid.'); return }
-    paintMode.value = (owner && owner.id === activeGroupId.value) ? 'erase' : 'paint'
-  }
-  painting.value = true
-  paintCell(day, slot, paintMode.value)
-}
-function endPaint() { painting.value = false }
-function onPointerDown(event, c) {
-  mousePressHandled = event.pointerType === 'mouse' && event.button === 0
-  if (!mousePressHandled) return
-  event.preventDefault()
-  beginPaint(c.day, c.slot)
-}
-function onPointerEnter(event, c) {
-  if (painting.value && event.pointerType === 'mouse') {
-    if (event.buttons & 1) paintCell(c.day, c.slot, paintMode.value)
-    else endPaint()
-  }
-}
-function onClick(event, c) {
-  // Some browsers dispatch click as a MouseEvent with no pointerType, including
-  // after touch. Only skip a click if its mouse press already handled the edit.
-  const alreadyPainted = mousePressHandled && event.detail > 0
-  mousePressHandled = false
-  if (alreadyPainted) return
-  beginPaint(c.day, c.slot)
-  endPaint()
-}
-
-// ── Group cards ──────────────────────────────────────────────────────────────
 function addGroup() {
   markDirty()
   const next = [...props.groups, {
@@ -412,15 +47,14 @@ function removeGroup(id) {
   if (activeGroupId.value === id) activeGroupId.value = null
 }
 </script>
-
 <template>
   <div class="pg">
     <div class="pg-top">
-      <div class="view-toggle">
-        <button type="button" class="vt-btn" :class="{active: pattern==='A'}" @click="emit('update:pattern','A')">Groups</button>
-        <button type="button" class="vt-btn" :class="{active: pattern==='B'}" @click="emit('update:pattern','B')">Slot Grid</button>
+      <div class="view-toggle" role="group" aria-label="Pricing editor view">
+        <button type="button" class="vt-btn" :class="{active: pattern==='B'}" :aria-pressed="pattern==='B'" @click="emit('update:pattern','B')"><Table2 :size="18"/><span>Sheet view<small>Edit prices by start time</small></span></button>
+        <button type="button" class="vt-btn" :class="{active: pattern==='A'}" :aria-pressed="pattern==='A'" @click="emit('update:pattern','A')"><Clock3 :size="18"/><span>Time group view<small>Set rules for time ranges</small></span></button>
       </div>
-      <button v-if="pattern==='A'" type="button" class="btn btn-secondary btn-sm" @click="addGroup"><Plus :size="14" />Add Group</button>
+      <button v-if="pattern==='A'" type="button" class="btn btn-secondary btn-sm" @click="addGroup"><Plus :size="14" />Add time group</button>
     </div>
 
     <div v-if="pattern==='A'" class="groups-list">
@@ -433,8 +67,8 @@ function removeGroup(id) {
           <button type="button" class="icon-del" :aria-label="`Remove ${g.name}`" @click.stop="removeGroup(g.id)"><Trash2 :size="16" /></button>
         </div>
         <div class="form-group">
-          <label class="form-label">Price per Hour ({{ currency }})</label>
-          <input type="number" aria-label="Group price per hour" min="0" :value="g.price" @input="e => updateGroup(g.id, {price: Number(e.target.value)})" />
+          <label class="form-label">Price per booking ({{ currency }})</label>
+          <input type="number" aria-label="Group price per booking" min="0" :value="g.price" @input="e => updateGroup(g.id, {price: Number(e.target.value)})" />
         </div>
         <div class="grid grid-2">
           <div class="form-group">
@@ -460,79 +94,27 @@ function removeGroup(id) {
           </div>
         </div>
       </div>
-      <div v-if="!groups.length" class="empty-groups">No pricing groups yet. Click Add Group to define time-range pricing.</div>
+      <div v-if="!groups.length" class="empty-groups">No pricing groups yet. Click Add time group to define time-range pricing.</div>
 
     </div>
 
-    <!-- Slot Grid: type a price, click or drag it onto squares. The number becomes
-         a pricing group of its own, so there is still only one place a price lives. -->
-    <div v-if="pattern==='B'" class="pg-toolbar">
-      <div class="price-input">
-        <label>Price ({{ currency }})</label>
-        <input ref="priceInputEl" type="number" aria-label="Price to apply to slots" v-model.number="directPriceInput" placeholder="Enter price"
-               :class="{'price-err': priceInputError}"
-               @input="priceInputError = false"
-               style="width: 140px;" />
-        <span v-if="priceInputError" class="price-err-msg">{{ priceErrorMsg }}</span>
-        <span v-else class="price-hint">Paint the base price ({{ basePrice }}) to erase</span>
-      </div>
-    </div>
-
-    <div v-if="pattern==='B'" class="pg-interval"><label>Price intervals <select v-model.number="interval"><option :value="60">1 hour</option><option :value="15">15 minutes</option></select></label>
-      <span>Prices also apply when a special day opens these hours.</span></div>
-
-    <div v-if="pattern==='B'" class="grid-wrap" @pointerup="endPaint" @pointerleave="endPaint" @pointercancel="endPaint">
-      <div class="pg-grid" :style="gridStyle">
-        <div class="grid-corner"></div>
-        <div v-for="d in DAY_ORDER" :key="'h' + d" class="grid-day" :style="{ gridColumn: DAY_ORDER.indexOf(d) + 2, gridRow: 1 }">
-          {{ DAY_SHORT[d] }}
-          <button type="button" class="fill-btn" @click="fillDay(d)" :aria-label="`Apply price to all ${DAY_NAME[d]} times`" title="Apply to the whole day">Apply all</button>
-        </div>
-
-        <div v-for="(m, i) in rowTimes" :key="'t' + m" class="grid-time" :class="{ hour: m % 60 === 0 }" :style="{ gridColumn: 1, gridRow: i + 2 }">
-          <span>{{ fmt12(toTimeStr(m)) }}</span>
-        </div>
-
-        <template v-for="col in columns" :key="'c' + col[0]?.day">
-          <template v-for="c in col" :key="c.day + '|' + c.slot">
-            <button type="button" class="grid-cell"
-                    :class="{ faded: !resolvedCell(c.day, c.slot).group }"
-                    :style="{ ...cellPlacement(c), ...cellStyle(c) }"
-                    :title="cellTitle(c)"
-                    :aria-label="cellTitle(c)"
-                    @pointerdown="onPointerDown($event, c)"
-                    @pointerenter="onPointerEnter($event, c)"
-                    @click="onClick($event, c)">
-              {{ cellLabel(c) }}
-            </button>
-          </template>
-        </template>
-      </div>
-    </div>
+    <PricingSheet v-if="pattern==='B'" :groups="groups" :base-price="basePrice" :currency="currency"
+      @update:groups="emit('update:groups',$event)" @below-base="emit('below-base',$event)"/>
   </div>
 </template>
-
 <style scoped>
-.pg-interval { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; margin:12px 0; font-size:12px; color:var(--text-muted); }
-.pg-interval select { width:auto; margin-inline-start:6px; }
 .pg { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--surface, #ffffff); }
 
-.pg-top { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 14px; }
-.view-toggle { display: inline-flex; background: var(--bg, #f1f5f9); border-radius: 8px; padding: 3px; }
-.vt-btn { padding: 6px 14px; font-size: 13px; font-weight: 500; border-radius: 6px; color: var(--text-muted); }
-.vt-btn.active { background: var(--surface, #ffffff); color: var(--text); box-shadow: var(--shadow-sm); }
+.pg-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+.view-toggle { display:flex; gap:6px; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:5px; flex:1; }
+.vt-btn { flex:1; display:flex; align-items:center; gap:10px; text-align:left; padding:12px 14px; font-size:14px; font-weight:600; border-radius:7px; color:var(--text-muted); border:1px solid transparent; }
+.vt-btn small { display:block; margin-top:3px; font-size:11px; font-weight:400; }
+.vt-btn.active { background:var(--surface); color:var(--primary-ink); border-color:var(--border); box-shadow:var(--shadow-sm); }
 
-.pg-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
-.price-input { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
-.price-input label { color: var(--text-muted); }
-.price-err { border-color: #b91c1c !important; background: var(--danger-bg, #fef2f2) !important; }
-.price-err-msg { color: var(--danger-ink, #b91c1c); font-size: 12px; }
-.price-hint { color: var(--text-muted); font-size: 12px; }
 
 .groups-list { display: flex; flex-direction: column; gap: 14px; margin-bottom: 12px; }
 .group-card { border: 1px solid var(--border); border-radius: 8px; padding: 18px; background: var(--surface, #ffffff); cursor: pointer; transition: border-color .12s, box-shadow .12s; }
 .group-card.active { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(15,118,110,.12); }
-.pg-paint-hint { font-size: 12.5px; color: var(--text-muted); margin-top: 4px; }
 .gc-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .gc-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .gc-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
@@ -545,36 +127,6 @@ function removeGroup(id) {
 .day-chip:hover:not(.selected) { border-color: var(--primary); color: var(--primary-ink); }
 .empty-groups { text-align: center; padding: 40px 20px; color: var(--text-muted); font-size: 14px; border: 1px dashed var(--border); border-radius: 8px; }
 
-.pg-scroll-hint { color: var(--text-muted); font-size: 12px; line-height: 1.6; margin: 0 0 8px; }
 
-.grid-wrap { border: 1px solid var(--border); border-radius: 6px; overflow: auto; user-select: none; max-height: 480px; }
-/* Not `.grid` — the global form-layout `.grid { gap:16px }` would gutter every cell. */
-.pg-grid { --pg-row: 30px; display: grid; min-width: 620px; }
-.grid-corner { position: sticky; top: 0; left: 0; z-index: 3; background: var(--bg); grid-column: 1; grid-row: 1; }
-.grid-day { padding: 8px; font-size: 12px; font-weight: 600; text-align: center; color: var(--text-muted); border-left: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.fill-btn { font-size: 10px; color: var(--primary-ink); background: none; padding: 1px 4px; border-radius: 3px; }
-.fill-btn:hover { background: var(--primary-soft, #ccfbf1); }
-
-.grid-time { padding: 4px 8px; font-size: 11px; font-family: 'SF Mono', Monaco, monospace; color: var(--text-muted); background: var(--bg); text-align: right; position: sticky; left: 0; z-index: 1; border-top: 1px solid var(--border); line-height: 1.3; }
-
-.grid-cell { border: 0; border-radius: 0; border-left: 1px solid var(--border); border-top: 1px solid var(--border); padding: 0; min-height: var(--pg-row); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; cursor: pointer; transition: opacity 0.1s; background: var(--surface, #ffffff); color: var(--text); }
-.grid-cell:hover { opacity: 0.75; }
-/* Base price: present, bookable, but nothing special — read it as a quiet number. */
-.grid-cell.faded { color: var(--text-muted) !important; font-weight: 400; }
-.grid-cell.faded:hover { color: var(--primary-ink) !important; background: var(--primary-soft, #f0fdfa) !important; }
-/* Closed: flat grey, clearly not a slot. Still clickable, so the click can say
-   WHICH schedule to open. */
-.grid-cell:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; z-index: 1; }
-.day-chip.selected { color: var(--primary-ink); background: var(--primary-soft); border-color: var(--primary); }
-
-@media (max-width: 760px) {
-  .pg { padding: 12px; }
-  .pg-top { justify-content: space-between; flex-wrap: wrap; }
-  .group-card { padding: 12px; }
-  .pg :is(.vt-btn,.day-chip,.icon-del,.fill-btn) { min-height: 44px; }
-  .icon-del { min-width: 44px; flex-shrink: 0; }
-  .price-hint, .price-err-msg { flex-basis: 100%; }
-  .pg-grid { --pg-row: 44px; }
-  .grid-time { display: flex; align-items: center; justify-content: flex-end; font-size: 10px; padding: 4px; }
-}
+@media(max-width:760px){.pg{padding:10px}.pg-top{flex-wrap:wrap}.view-toggle{width:100%}.vt-btn{flex:1;padding:10px;gap:8px}.vt-btn small{display:none}.group-card{padding:12px}}
 </style>
