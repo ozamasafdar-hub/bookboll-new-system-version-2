@@ -49,21 +49,60 @@ class ProviderMembershipSuiteController extends Controller {
     }
     private function stopped(ProviderMemberClass $c,string $date): bool { return !$c->active && (!$c->stopped_on || $date >= $c->stopped_on); }
     public function calendar(Request $r) {
-        $d=$r->validate(['from'=>'required|date_format:Y-m-d','to'=>'required|date_format:Y-m-d|after_or_equal:from','program_id'=>'nullable|integer']);
-        abort_if(CarbonImmutable::parse($d['from'])->diffInDays(CarbonImmutable::parse($d['to']))>31,422,'Choose a range of up to 31 days.');
-        $query=$this->classes($r)->with('program.venue')->where('starts_on','<=',$d['to'])->where(fn($q)=>$q->whereNull('ends_on')->orWhere('ends_on','>=',$d['from']));
-        if (!empty($d['program_id'])) $query->where('program_id',$d['program_id']);
-        $rows=[];
-        foreach ($query->get() as $c) {
-            $overrides=DB::table('provider_member_class_dates')->where('class_id',$c->id)->whereBetween('held_on',[$d['from'],$d['to']])->get()->keyBy('held_on');
-            for($date=CarbonImmutable::parse($d['from']);$date->toDateString()<=$d['to'];$date=$date->addDay()) {
-                $day=$date->toDateString(); if (!$this->occurs($c,$day)) continue;
-                $override=$overrides->get($day);
-                $rows[]=array_merge($c->toArray(),['held_on'=>$day,'cancelled'=>$this->stopped($c,$day) || (bool)$override?->cancelled,'reason'=>$override?->reason,'timezone'=>$c->program?->venue?->timezone_override ?: config('app.timezone')]);
+        return $this->calendarResponse($r, false);
+    }
+
+    public function schedule(Request $r) {
+        return $this->calendarResponse($r, true);
+    }
+
+    private function calendarResponse(Request $r, bool $scheduleOnly) {
+        $d = $r->validate([
+            'from' => 'required|date_format:Y-m-d',
+            'to' => 'required|date_format:Y-m-d|after_or_equal:from',
+            'program_id' => 'nullable|integer',
+        ]);
+        $from = CarbonImmutable::parse($d['from']);
+        $to = CarbonImmutable::parse($d['to']);
+        abort_if($from->diffInDays($to) > 41, 422, 'Choose a range of up to six weeks.');
+
+        $programs = $this->programs($r)->with($scheduleOnly ? 'venue:id,name,timezone_override' : 'venue')
+            ->when(!empty($d['program_id']), fn($q) => $q->whereKey($d['program_id']))
+            ->orderBy('name')->get($scheduleOnly ? ['id', 'name', 'venue_id'] : ['*'])->keyBy('id');
+        $classes = ProviderMemberClass::whereIn('program_id', $programs->keys())
+            ->where('starts_on', '<=', $d['to'])
+            ->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $d['from']))
+            ->get();
+        $overrides = DB::table('provider_member_class_dates')->whereIn('class_id', $classes->modelKeys())
+            ->whereBetween('held_on', [$d['from'], $d['to']])->get()->groupBy('class_id');
+        $sessions = [];
+        foreach ($classes as $class) {
+            $program = $programs->get($class->program_id);
+            $dates = $overrides->get($class->id, collect())->keyBy('held_on');
+            for ($date = $from; $date <= $to; $date = $date->addDay()) {
+                $day = $date->toDateString();
+                if (!$this->occurs($class, $day)) continue;
+                $override = $dates->get($day);
+                $occurrence = [
+                    'held_on' => $day,
+                    'cancelled' => $this->stopped($class, $day) || (bool)$override?->cancelled,
+                    'timezone' => $program->venue?->timezone_override ?: config('app.timezone'),
+                ];
+                // Calendar viewers only need the slot. Rosters and attendance have separate permissions.
+                $sessions[] = $scheduleOnly
+                    ? $class->only(['id', 'program_id', 'name', 'starts_at', 'ends_at']) + $occurrence
+                    : $class->toArray() + $occurrence + ['program' => $program, 'reason' => $override?->reason];
             }
         }
-        return sendSuccess('Membership calendar loaded',['sessions'=>collect($rows)->sortBy(fn($x)=>$x['held_on'].$x['starts_at'])->values()]);
+        $data = ['sessions' => collect($sessions)->sortBy(fn($s) => $s['held_on'].$s['starts_at'])->values()];
+        if ($scheduleOnly) {
+            $data['programs'] = $programs->map(fn($p) => [
+                'id' => $p->id, 'name' => $p->name, 'venue_id' => $p->venue_id, 'venue_name' => $p->venue?->name,
+            ])->values();
+        }
+        return sendSuccess('Membership calendar loaded', $data);
     }
+
     private function occurrence(Request $r,int $id,string $date): array {
         \Illuminate\Support\Facades\Validator::make(['date'=>$date],['date'=>'required|date_format:Y-m-d'])->validate();
         $c=$this->classes($r)->with('program.venue')->findOrFail($id);

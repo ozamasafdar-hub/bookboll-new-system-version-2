@@ -119,3 +119,22 @@ it('enforces tenant and viewer scope for plans schedules rosters attendance and 
     foreach(['/api/admin/membership-plans','/api/admin/membership-classes',$url.'/state',$url.'/attendance'] as $endpoint)$this->postJson($endpoint,[])->assertForbidden();
     $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);$this->getJson($url)->assertOk();
 });
+
+it('returns scoped class slots across a six-week calendar grid and preserves the dated cancellation', function () {
+    $class = suiteClass($this);
+    $foreignOwner = User::factory()->create();
+    $foreignVenue = Venue::create(['name'=>'Other venue', 'owner_user_id'=>$foreignOwner->id, 'status'=>'active']);
+    $foreignProgram = ClassProgram::create(['name'=>'Other program', 'venue_id'=>$foreignVenue->id, 'owner_user_id'=>(string)$foreignOwner->id]);
+    suiteClass($this, ['program_id'=>$foreignProgram->id]);
+    $this->postJson("/api/admin/membership-classes/{$class->id}/2026-01-31/state", [
+        'cancelled'=>true, 'reason'=>'Coach away',
+    ])->assertOk();
+
+    $response = $this->getJson('/api/admin/membership-schedule?from=2026-01-26&to=2026-03-08')
+        ->assertOk()->assertJsonCount(6, 'data.sessions')->assertJsonCount(1, 'data.programs')
+        ->assertJsonPath('data.programs.0.venue_name', 'Suite venue')
+        ->assertJsonPath('data.sessions.0.held_on', '2026-01-31')->assertJsonPath('data.sessions.0.cancelled', true)
+        ->assertJsonPath('data.sessions.1.cancelled', false);
+    expect($response->json('data.sessions.0'))->not->toHaveKeys(['members', 'reason', 'created_by']);
+    $this->getJson('/api/admin/membership-schedule?from=2026-01-26&to=2026-03-09')->assertUnprocessable();
+});

@@ -458,6 +458,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
         });
 
         Route::get('membership-listings', [\App\Http\Controllers\MembershipListingController::class, 'index'])->middleware('capability:view_listings,manage_listings');
+        Route::get('membership-schedule', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'schedule'])
+            ->middleware('capability:view_calendar,view_subscriptions,manage_subscriptions');
         Route::middleware('capability:view_subscriptions,manage_subscriptions')->group(function () {
             Route::get('membership-suite', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'index']);
             Route::get('membership-calendar', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'calendar']);

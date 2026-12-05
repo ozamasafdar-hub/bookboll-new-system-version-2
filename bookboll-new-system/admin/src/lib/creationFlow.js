@@ -2,7 +2,7 @@ export const LISTING_STEPS = [
   { id: 'details', label: 'Listing details', hint: 'Name, category & photos', sections: ['basic', 'images'] },
   { id: 'availability', label: 'Availability', hint: 'Booking length & opening hours', sections: ['timeslot', 'schedule'] },
   { id: 'pricing', label: 'Pricing & extras', hint: 'Price, add-ons & resources', sections: ['pricing', 'addons', 'resources'] },
-  { id: 'payments', label: 'Booking & payments', hint: 'Where to book & how to pay', sections: ['placement'] },
+  { id: 'payments', label: 'Placements and payments', hint: 'Where to book & how to pay', sections: ['placement'] },
   { id: 'review', label: 'Review', hint: 'Check before you save', sections: [] },
 ]
 export const VENUE_STEPS = [

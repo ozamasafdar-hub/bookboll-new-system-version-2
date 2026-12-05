@@ -1019,7 +1019,7 @@ const effectiveCommissionRate = computed(() => {
   return loc?.booking_fees?.marketplace?.rate ?? city?.commission_rates?.facility ?? commissionRates.value[countryId]?.facility ?? 10
 })
 
-/* ── Live money example for Booking & payments ───────────────
+/* ── Live money example for Placements and payments ───────────────
    Percentages confuse people; a real split of a real booking doesn't. Uses the
    listing's slot price when set (else a round 100) so every payment option can
    show "who gets what, where" in actual money. */
@@ -1712,7 +1712,7 @@ async function save() {
     const saveHidden = await askConfirm({
       danger: false,
       title: 'Customers can’t book this yet',
-      message: 'Both places are still off, so this listing won’t appear on the Bookboll Marketplace or on your website. Turn one on in "Booking & payments", or save it as a hidden listing for now.',
+      message: 'Both places are still off, so this listing won’t appear on the Bookboll Marketplace or on your website. Turn one on in "Placements and payments", or save it as a hidden listing for now.',
       confirmText: 'Save as hidden',
       cancelText: 'Choose where',
     })
@@ -3868,7 +3868,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 .pay-note { display:flex; align-items:flex-start; gap:6px; font-size:12px; color: var(--text-muted); margin-top:14px; padding-top:11px; border-top:1px dashed var(--border); }
 .pay-note svg { flex-shrink:0; margin-top:1px; }
 
-/* ── Booking & payments: guided steps + money-split visuals ── */
+/* ── Placements and payments: guided steps + money-split visuals ── */
 .pp-step { display:flex; align-items:center; gap:9px; font-size:14.5px; font-weight:800; color:var(--text); margin:2px 0 3px; }
 .pp-step-n { width:22px; height:22px; border-radius:50%; background:var(--primary); color:#fff; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
 .pp-step-sub { font-size:12.5px; color:var(--text-muted); margin:0 0 12px 31px; }

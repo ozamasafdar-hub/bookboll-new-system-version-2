@@ -146,7 +146,7 @@ function amount(value) {
       </div>
       <div v-if="!bookbollOwned" class="lp-offline">
         <strong>Staff-created offline bookings · {{ example.offlinePct }}%</strong>
-        <p v-if="Number(example.offlinePct) > 0">Charged to your wallet when booked, including bookings later cancelled.</p>
+        <p v-if="Number(example.offlinePct) > 0">Charged to your wallet when booked.</p>
         <p v-else>No fee for staff bookings.</p>
         <details v-if="canManageFees" class="lp-overrides"><summary>Offline booking fee override</summary>
           <label>Percentage fee (%)<input type="number" min="0" max="100" step="0.01" :value="form.offline_commission_rate" placeholder="Inherit rate" @input="emit('offline-commission', $event.target.value)" /></label>

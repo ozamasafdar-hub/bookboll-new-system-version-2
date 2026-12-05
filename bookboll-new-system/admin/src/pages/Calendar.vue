@@ -1,7 +1,11 @@
 <script setup>
 import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { apiFetch } from '../lib/api.js'
+import MembershipClassRoster from '../components/MembershipClassRoster.vue'
+import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import AdminAppDownloadButton from '../components/AdminAppDownloadButton.vue'
-import { ChevronLeft, ChevronRight, Plus, CalendarDays, MapPin, X, Users, Mail, Phone, Clock, GraduationCap, GripVertical, Lock } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Plus, CalendarDays, MapPin, RefreshCw, GraduationCap, GripVertical, Lock } from 'lucide-vue-next'
 import { useCurrentUser, activeUserId } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import BookingDetailModal from '../components/BookingDetailModal.vue'
@@ -12,21 +16,40 @@ import { resolveSpecialDay } from '../lib/specialDays.js'
 import { fetchCalendarDashboard } from '../lib/calendar.js'
 import { CalendarX, CalendarClock } from 'lucide-vue-next'
 import { createTouchReorder } from '../lib/touchReorder.js'
-import { generateProgramSessions, windDownMap } from '../lib/programSessions.js'
 import { pushToast } from '../lib/toast.js'
 import { bookingMinutes, layoutCalendarColumn, calendarFocusMinute } from '../lib/calendarLayout.js'
 import { localCalendarDate as ymd } from '../lib/calendarDate.js'
 
-const { isProviderScoped, currentOwnerUserId, can, scopeLocations, scopePrograms } = useCurrentUser()
+const props = defineProps({ membershipOnly: Boolean })
+const route = useRoute()
+const router = useRouter()
+const { isProviderScoped, currentOwnerUserId, can, scopeLocations } = useCurrentUser()
 
 const bookings  = ref([])
 const listings  = ref([])
-const locations = ref([])
+const bookingLocations = ref([])
 const locationHours = ref([])   // [{location_id, day_of_week, is_open, open_time, close_time}] — for closed-slot shading
 const specialDays = ref([])     // special_days rows for the shown venues (closures / custom hours)
-const programs  = ref([])   // full recurrence — the source of truth for reserved slots
-const programExceptions = ref(new Set())   // `${program_id}|${date}` one-off cancellations
-const subscriptions = ref([])   // (program_id, status, next_billing_at) — for wind-down
+const memberships = ref([])
+const classes = ref([])
+const programFilter = ref('')
+const classError = ref('')
+const bookingError = ref('')
+const selectedClass = ref(null)
+const canOpenRoster = computed(() => can(CAP.VIEW_SUBSCRIPTIONS) || can(CAP.MANAGE_SUBSCRIPTIONS))
+const programById = computed(() => new Map(memberships.value.map(p => [p.id, p])))
+function classVenueId(program) { return String(program?.venue_id || 'unassigned') }
+const locations = computed(() => {
+  const venues = new Map(bookingLocations.value.map(v => [v.id, v]))
+  const programs = props.membershipOnly
+    ? memberships.value.filter(p => !programFilter.value || String(p.id) === programFilter.value)
+    : classEvents.value.map(e => e.program)
+  for (const program of programs) {
+    const id = classVenueId(program)
+    if (!venues.has(id)) venues.set(id, { id, name: program?.venue_name || 'Unassigned venue' })
+  }
+  return [...venues.values()]
+})
 const viewingBookingId = ref(null)
 const selectedDate = ref(ymd(new Date()))
 const view = ref('day')
@@ -35,44 +58,33 @@ let loadVersion = 0
 
 async function load() {
   const version = ++loadVersion
-  loading.value = true
-  const range = visibleRangeForFetch()
-  const res = await fetchCalendarDashboard({
-    from: range.from,
-    to: range.to,
-  })
-  // A slow response for a previous day must not replace the current schedule.
-  if (version !== loadVersion) return
-
-  if (!res.success) {
-    loading.value = false
-    pushToast(res.message || 'Could not load calendar.', 'error')
-    bookings.value = []
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate.value)) {
+    selectedDate.value = ymd(new Date())
     return
   }
+  loading.value = true
+  const range = visibleRangeForFetch()
+  const [venue, schedule] = await Promise.all([
+    props.membershipOnly ? null : fetchCalendarDashboard(range),
+    apiFetch('/admin/membership-schedule', {query: range}),
+  ])
+  if (version !== loadVersion) return
 
-  const d = res.data || {}
-  locations.value = d.locations || []
+  classError.value = schedule.success ? '' : (schedule.message || 'Could not load membership classes.')
+  bookingError.value = venue && !venue.success ? (venue.message || 'Could not load bookings.') : ''
+  classes.value = schedule.data?.sessions || []
+  memberships.value = schedule.data?.programs || []
+  const d = venue?.data || {}
+  bookingLocations.value = d.locations || []
   listings.value = d.listings || []
   bookings.value = d.bookings || []
   locationHours.value = d.location_hours || []
   specialDays.value = d.special_days || []
-  programs.value = d.programs || []
-  subscriptions.value = d.subscriptions || []
-  programExceptions.value = new Set(
-    (d.program_exceptions || [])
-      .filter(r => r.program_id && r.booking_date)
-      .map(r => `${r.program_id}|${r.booking_date}`)
-  )
-
-  // Provider scope: narrow to assigned venues, then cascade.
   if (isProviderScoped.value && currentOwnerUserId.value) {
-    locations.value = scopeLocations(locations.value)
-    const ownedLocIds = new Set(locations.value.map(l => l.id))
+    bookingLocations.value = scopeLocations(bookingLocations.value)
+    const ownedLocIds = new Set(bookingLocations.value.map(l => l.id))
     bookings.value = bookings.value.filter(b => ownedLocIds.has(resolvedLocationId(b)))
     listings.value = listings.value.filter(l => ownedLocIds.has(l.location_id))
-    programs.value = scopePrograms(programs.value.filter(p =>
-      p.owner_user_id === currentOwnerUserId.value && ownedLocIds.has(p.location_id)))
   }
   loading.value = false
   await nextTick()
@@ -81,30 +93,13 @@ async function load() {
 
 /** Visible date window for the current view (day / week / month). */
 function visibleRangeForFetch() {
-  if (view.value === 'week') {
-    const d = new Date(selectedDate.value + 'T00:00:00')
-    const monday = new Date(d)
-    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7))
-    const sunday = new Date(monday)
-    sunday.setDate(monday.getDate() + 6)
-    return { from: ymd(monday), to: ymd(sunday) }
-  }
-  if (view.value === 'month') {
-    const d = new Date(selectedDate.value + 'T00:00:00')
-    const year = d.getFullYear(), month = d.getMonth()
-    const firstDay = new Date(year, month, 1)
-    const lastDay = new Date(year, month + 1, 0)
-    const startPad = (firstDay.getDay() + 6) % 7
-    const start = new Date(year, month, 1 - startPad)
-    const endPad = (7 - ((lastDay.getDay() + 6) % 7) - 1 + 7) % 7
-    const end = new Date(year, month, lastDay.getDate() + endPad)
-    return { from: ymd(start), to: ymd(end) }
-  }
+  if (view.value === 'week') return { from: weekDates.value[0], to: weekDates.value.at(-1) }
+  if (view.value === 'month') return { from: monthDates.value[0].date, to: monthDates.value.at(-1).date }
   return { from: selectedDate.value, to: selectedDate.value }
 }
 
 // ── Quick add booking (from the "Quick Booking" button or a calendar slot) ───
-const canBook = computed(() => can(CAP.MANAGE_BOOKINGS))
+const canBook = computed(() => !props.membershipOnly && can(CAP.MANAGE_BOOKINGS))
 const showNewBooking = ref(false)
 const presetVenueId   = ref('')
 const presetListingId = ref('')
@@ -145,37 +140,35 @@ function onBookingSaved() {
   load()
 }
 
-// ── Program session drill-down: show subscribers/attendees ───────────────────
-const sessionModal = ref(null)   // { bk, program, subscribers, loading }
-async function openProgramSession(bk) {
-  // Class programs / subscriptions are not on Laravel yet — show an empty sheet.
-  sessionModal.value = {
-    bk,
-    program: programs.value.find(p => p.id === bk.program_id) || { name: bk.notes || 'Program' },
-    subscribers: (subscriptions.value || []).filter(s =>
-      s.program_id === bk.program_id && (s.status === 'active' || s.trial_status === 'in_trial')),
-    loading: false,
+function onEventClick(event) {
+  if (event.session) {
+    if (canOpenRoster.value) selectedClass.value = event.session
+  } else viewingBookingId.value = event.id
+}
+function closeRoster() {
+  selectedClass.value = null
+  if (route.query.class) {
+    const query = { ...route.query }
+    delete query.class
+    delete query.member
+    router.replace({query})
   }
 }
-function closeSession() { sessionModal.value = null }
-
-const canManagePrograms = computed(() => can(CAP.MANAGE_LISTINGS))
-// Cancel a single occurrence — deferred until class programs live on Laravel.
-async function cancelProgramSession() {
-  pushToast('Program session cancel is not available until programs are migrated to Laravel.', 'error')
-}
-
-// Route a calendar click to the right modal: program block → session; else booking detail
-function onEventClick(bk) {
-  if (bk.origin === 'class_program' && bk.program_id) openProgramSession(bk)
-  else viewingBookingId.value = bk.id
-}
+watch(() => [route.query.date, route.query.program, route.query.class, route.query.member], ([date, program, id]) => {
+  if (!props.membershipOnly) return
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date || '')) selectedDate.value = date
+  programFilter.value = /^\d+$/.test(program || '') ? String(program) : ''
+  selectedClass.value = id && date && canOpenRoster.value ? {id, held_on: date} : null
+}, {immediate: true})
 onMounted(load)
-// Reload when the active user/business changes (demo role-switcher) so the
-// calendar never shows another business's venues or bookings.
-watch(currentOwnerUserId, load)
-// Refetch when the visible date window changes (day / week / month navigation).
-watch([selectedDate, view], () => { load() })
+watch([currentOwnerUserId, activeUserId], () => {
+  selectedClass.value = null
+  viewingBookingId.value = null
+  classes.value = []; memberships.value = []; bookings.value = []; bookingLocations.value = []
+  listings.value = []; specialDays.value = []; locationHours.value = []
+  load()
+})
+watch([selectedDate, view], load)
 
 // Day-view time granularity (60 / 30 / 15 min). The grid always covers the full
 // 24-hour day (00:00–24:00) so every slot is reachable; closed hours are shaded.
@@ -274,29 +267,20 @@ function resolvedLocationId(booking) {
   return booking.location_id || listingById(booking.listing_id)?.location_id
 }
 
-const programColorById = computed(() => {
-  const m = {}
-  for (const p of programs.value) if (p.color) m[p.id] = p.color
-  return m
-})
-
-// ── Rule-based program sessions: derive for the visible range, merge with real
-// bookings. No materialised rows, so reservations never lapse and always reflect
-// the current schedule. ──
-const visibleRange = computed(() => {
-  if (view.value === 'week')  return { from: weekDates.value[0], to: weekDates.value[6] }
-  if (view.value === 'month') return { from: monthDates.value[0].date, to: monthDates.value[monthDates.value.length - 1].date }
-  return { from: selectedDate.value, to: selectedDate.value }
-})
-const windDownUntil = computed(() => windDownMap(subscriptions.value))
-const derivedSessions = computed(() =>
-  generateProgramSessions(programs.value, visibleRange.value.from, visibleRange.value.to, {
-    listings: listings.value, exceptions: programExceptions.value, windDownUntil: windDownUntil.value,
-  })
-)
-const events = computed(() => [...bookings.value, ...derivedSessions.value])
+const classEvents = computed(() => classes.value
+  .filter(c => !props.membershipOnly || !programFilter.value || String(c.program_id) === programFilter.value)
+  .map(session => {
+    const program = programById.value.get(session.program_id)
+    return {
+      id: 'class-' + session.id + '-' + session.held_on, session, program,
+      location_id: classVenueId(program), booking_date: session.held_on,
+      start_time: session.starts_at, end_time: session.ends_at,
+      booking_status: session.cancelled ? 'cancelled' : 'scheduled',
+    }
+  }))
+const events = computed(() => [...bookings.value, ...classEvents.value])
 function bookingColor(booking) {
-  if (booking.origin === 'class_program') return programColorById.value[booking.program_id] || '#d97706'
+  if (booking.session) return booking.session.cancelled ? '#64748b' : '#087e78'
   const lst = listingById(booking.listing_id)
   if (lst?.booking_color) return lst.booking_color
   return { confirmed: '#3b82f6', completed: '#10b981', cancelled: '#94a3b8', pending: '#f59e0b' }[booking.booking_status] || '#64748b'
@@ -315,7 +299,7 @@ function contrastText(hex) {
   return lum > 0.6 ? '#0f172a' : '#ffffff'
 }
 function bookingLabel(booking) {
-  if (booking.origin === 'class_program') return booking.notes || 'Program Block'
+  if (booking.session) return booking.session.name
   return listingById(booking.listing_id)?.name || '—'
 }
 
@@ -331,7 +315,9 @@ const dayPixelHeight = computed(() => (dayBounds.value.end - dayBounds.value.sta
 const dayLayouts = computed(() => Object.fromEntries(locations.value.map(loc => [loc.id,
   layoutCalendarColumn(events.value.filter(b => resolvedLocationId(b) === loc.id && b.booking_date === selectedDate.value), pxPerMin.value, dayBounds.value.start)
 ])))
-function customerLabel(b) { return b.customer_name || (b.customer_id ? 'Customer name unavailable' : 'Walk-in customer') }
+function customerLabel(b) {
+  if (b.session) return b.session.cancelled ? 'Cancelled class' : 'Membership class'
+  return b.customer_name || (b.customer_id ? 'Customer name unavailable' : 'Walk-in customer') }
 function eventTime(b) { return fmtRange12(b.start_time, b.end_time) + (bookingMinutes(b).end > 1440 ? ' (+1 day)' : '') }
 
 // ── Operating hours → closed-slot shading (day view) ──────────────────────────
@@ -434,7 +420,7 @@ function clearColHover() { hoverCol.value = null }
 const colOrderKey = computed(() => `bb_cal_col_order_${activeUserId.value || 'anon'}`)
 // Venue filter — narrows the day/week columns (a super admin sees EVERY business's
 // venues otherwise). Persisted per user beside the column order.
-const venueFilterKey = computed(() => `bb_cal_venue_filter_${activeUserId.value || 'anon'}`)
+const venueFilterKey = computed(() => `bb_${props.membershipOnly ? 'class' : 'cal'}_venue_filter_${activeUserId.value || 'anon'}`)
 const venueFilter = ref([])
 function loadVenueFilter() {
   try { venueFilter.value = JSON.parse(localStorage.getItem(venueFilterKey.value) || '[]') || [] }
@@ -442,7 +428,10 @@ function loadVenueFilter() {
 }
 watch(activeUserId, loadVenueFilter, { immediate: true })
 watch(venueFilter, v => { try { localStorage.setItem(venueFilterKey.value, JSON.stringify(v)) } catch {} }, { deep: true })
-const venueOptions = computed(() => locations.value.map(l => ({ value: l.id, label: l.name })))
+// Keep the full venue filter available while narrowing to one membership.
+const venueOptions = computed(() => props.membershipOnly
+  ? Array.from(new Map(memberships.value.map(p => [classVenueId(p), {value: classVenueId(p), label: p.venue_name || 'Unassigned venue'}])).values())
+  : locations.value.map(l => ({ value: l.id, label: l.name })))
 const savedColOrder = ref([])
 function loadColOrder() {
   try { savedColOrder.value = JSON.parse(localStorage.getItem(colOrderKey.value) || '[]') || [] }
@@ -464,10 +453,18 @@ const visibleDayBookings = computed(() => {
   const ids = new Set(orderedLocations.value.map(loc => loc.id))
   return events.value.filter(b => b.booking_date === selectedDate.value && ids.has(resolvedLocationId(b)))
 })
+const daySummary = computed(() => {
+  if (loading.value) return 'Loading schedule…'
+  const classCount = visibleDayBookings.value.filter(b => b.session).length
+  const bookingCount = visibleDayBookings.value.length - classCount
+  const totals = []
+  if (!props.membershipOnly && !bookingError.value) totals.push(bookingCount + (bookingCount === 1 ? ' booking' : ' bookings'))
+  if (!classError.value) totals.push(classCount + (classCount === 1 ? ' class' : ' classes'))
+  return totals.join(' · ')
+})
 const dayFocusMinute = computed(() => calendarFocusMinute(visibleDayBookings.value,
   orderedLocations.value.flatMap(loc => (openIntervalsByLoc.value[loc.id]?.open || []).map(iv => iv.startM))))
 const jumpHours = computed(() => daySlots.value.filter(h => h.endsWith(':00')))
-const earlierBookings = computed(() => visibleDayBookings.value.filter(b => b.start_time && b.end_time && bookingMinutes(b).start < dayFocusMinute.value))
 function scrollDayToMinute(minute) {
   if (dayScrollEl.value && view.value === 'day') {
     dayScrollEl.value.scrollTop = Math.max(0, (minute - dayBounds.value.start) * pxPerMin.value)
@@ -490,7 +487,7 @@ function jumpToTime(event) {
   scrollDayToMinute(toMinutes(event.target.value))
   event.target.value = ''
 }
-watch([dayGranularity, venueFilter], () => {
+watch([dayGranularity, venueFilter, programFilter], () => {
   if (!loading.value) nextTick(scrollDayToActivity)
 }, { deep: true })
 const dragColId = ref(null)
@@ -534,19 +531,19 @@ function bookingsOnDay(locationId, date) {
   )
 }
 function bookingsOnDate(date) {
-  return events.value.filter(b => b.booking_date === date)
+  return events.value.filter(b => b.booking_date === date && orderedLocations.value.some(loc => loc.id === resolvedLocationId(b)))
 }
 function isToday(date) {
   return date === ymd(new Date())
 }
 
-const STATUS_COLORS = { confirmed: '#3b82f6', completed: '#10b981', cancelled: '#94a3b8', pending: '#f59e0b' }
 function statusLabel(s) {
-  return { confirmed: 'Confirmed', completed: 'Done', cancelled: 'Cancelled', pending: 'Pending' }[s] || s
+  return { confirmed: 'Confirmed', completed: 'Done', cancelled: 'Cancelled', pending: 'Pending', scheduled: 'Scheduled' }[s] || s
 }
 
 // Returns true when a booking has an outstanding / un-collected payment
 function hasPendingPayment(bk) {
+  if (bk.session) return false
   if (bk.booking_status === 'cancelled') return false
   if (bk.payment_method === 'payment_skipped') return false
   // payment_status values: 'paid' = done; 'deposit_paid' = partial; null/'pending' = nothing collected
@@ -559,15 +556,17 @@ function hasPendingPayment(bk) {
   <div class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">Calendar</h1>
-        <div class="page-subtitle">Booking schedule by location &amp; listing</div>
+        <h1 class="page-title">{{ membershipOnly ? 'Membership class calendar' : 'Venue calendar' }}</h1>
+        <div class="page-subtitle">{{ membershipOnly ? 'Class times and attendance by venue.' : 'Bookings and membership classes by venue.' }}</div>
       </div>
       <div class="cal-head-actions">
-        <AdminAppDownloadButton />
+        <AdminAppDownloadButton v-if="!membershipOnly" />
+        <button class="btn btn-secondary" :disabled="loading" @click="load"><RefreshCw :size="15"/>Refresh</button>
         <button v-if="canBook" class="btn btn-primary" @click="openQuickBooking"><Plus :size="16" />Quick Booking</button>
       </div>
     </div>
 
+    <MembershipWorkspaceNav v-if="membershipOnly" />
     <div class="card cal-card">
       <!-- Toolbar -->
       <div class="cal-toolbar">
@@ -584,7 +583,7 @@ function hasPendingPayment(bk) {
             <button class="btn-icon" aria-label="Previous week" @click="shiftWeek(-1)"><ChevronLeft :size="18" /></button>
             <label class="date-label date-picker" title="Jump to a date">
               <CalendarDays :size="15" />{{ weekLabel }}
-              <input type="date" v-model="selectedDate" class="date-picker-input" />
+              <input type="date" v-model="selectedDate" class="date-picker-input" aria-label="Calendar date" />
             </label>
             <button class="btn-icon" aria-label="Next week" @click="shiftWeek(1)"><ChevronRight :size="18" /></button>
           </template>
@@ -592,7 +591,7 @@ function hasPendingPayment(bk) {
             <button class="btn-icon" aria-label="Previous month" @click="shiftMonth(-1)"><ChevronLeft :size="18" /></button>
             <label class="date-label date-picker" title="Jump to a date">
               <CalendarDays :size="15" />{{ monthLabel }}
-              <input type="date" v-model="selectedDate" class="date-picker-input" />
+              <input type="date" v-model="selectedDate" class="date-picker-input" aria-label="Calendar date" />
             </label>
             <button class="btn-icon" aria-label="Next month" @click="shiftMonth(1)"><ChevronRight :size="18" /></button>
           </template>
@@ -606,6 +605,10 @@ function hasPendingPayment(bk) {
               @click="dayGranularity = g.value"
             >{{ g.label }}</button>
           </div>
+          <select v-if="membershipOnly" class="cal-membership-filter" aria-label="Membership" v-model="programFilter">
+            <option value="">All memberships</option>
+            <option v-for="p in memberships" :key="p.id" :value="String(p.id)">{{ p.name }} · {{ p.venue_name || 'Unassigned venue' }}</option>
+          </select>
           <MultiSelect v-if="venueOptions.length > 1" v-model="venueFilter" placeholder="All venues" :options="venueOptions" class="cal-venue-filter" />
           <div class="view-toggle">
             <button :class="{ active: view === 'day' }"   @click="view='day'">Day</button>
@@ -616,16 +619,21 @@ function hasPendingPayment(bk) {
         </div>
       </div>
 
+      <div v-if="classError || bookingError" class="cal-error" role="alert">
+        <span v-if="classError">Membership classes unavailable. {{ classError }}</span>
+        <span v-if="bookingError">Bookings unavailable. {{ bookingError }}</span>
+        <button type="button" class="btn btn-secondary" :disabled="loading" @click="load">Try again</button>
+      </div>
       <div v-if="view === 'day'" class="day-navigation">
-        <span aria-live="polite">{{ loading ? 'Loading schedule…' : `${visibleDayBookings.length} bookings across ${orderedLocations.length} venues` }}<span class="day-scroll-hint"> · Scroll sideways for more venues</span></span>
+        <span aria-live="polite">{{ daySummary }}<span v-if="orderedLocations.length > 3" class="day-scroll-hint"> · Scroll sideways for more venues</span></span>
         <div class="day-jump-controls">
-          <button type="button" :disabled="loading || !visibleDayBookings.length" @click="scrollToFirstBooking">{{ earlierBookings.length ? `${earlierBookings.length} early booking${earlierBookings.length === 1 ? '' : 's'}` : 'First booking' }}</button>
+          <button type="button" :disabled="loading || !visibleDayBookings.length" @click="scrollToFirstBooking">{{ membershipOnly ? 'First class' : 'First activity' }}</button>
           <select aria-label="Go to time" @change="jumpToTime"><option value="" disabled selected>Go to time</option><option v-for="h in jumpHours" :key="h" :value="h">{{ fmt12(h) }}{{ toMinutes(h) >= 1440 ? ' (next day)' : '' }}</option></select>
         </div>
       </div>
       <!-- ── DAY VIEW (positioned event blocks) ────────────────────────── -->
       <div v-if="view === 'day'" ref="dayScrollEl" class="cal-scroll" :aria-busy="loading" aria-label="Day schedule" tabindex="0">
-        <div v-if="locations.length" class="day-grid" :class="`gran-${dayGranularity}`">
+        <div v-if="orderedLocations.length" class="day-grid" :class="`gran-${dayGranularity}`">
           <!-- Time gutter -->
           <div class="day-gutter">
             <div class="day-corner"></div>
@@ -689,11 +697,11 @@ function hasPendingPayment(bk) {
                 <button v-for="ev in dayLayouts[loc.id].events" :key="ev.bk.id"
                   type="button" class="day-event" :class="{ 'short-event': ev.height < 56 }"
                   :style="{ top: ev.top + 'px', height: ev.height + 'px', left: `calc(${ev.leftPct}% + 2px)`, width: `calc(${ev.widthPct}% - 4px)`, '--c': bookingColor(ev.bk) }"
-                  :title="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)} · ${statusLabel(ev.bk.booking_status)}`"
+                  :disabled="!!ev.bk.session && !canOpenRoster" :title="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)} · ${statusLabel(ev.bk.booking_status)}`"
                   @click.stop="onEventClick(ev.bk)">
                   <span class="day-event-inner">
-                    <strong class="day-event-customer">{{ ev.bk.origin === 'class_program' ? 'Program session' : customerLabel(ev.bk) }}</strong>
-                    <span class="day-event-name">{{ bookingLabel(ev.bk) }}</span>
+                    <strong class="day-event-customer">{{ ev.bk.session ? bookingLabel(ev.bk) : customerLabel(ev.bk) }}</strong>
+                    <span class="day-event-name">{{ ev.bk.session ? customerLabel(ev.bk) + ' · ' + (ev.bk.program?.name || '') : bookingLabel(ev.bk) }}</span>
                     <span class="day-event-time">{{ eventTime(ev.bk) }}</span>
                   </span>
                   <span v-if="hasPendingPayment(ev.bk)" class="pay-dot" title="Balance to collect"></span>
@@ -702,7 +710,7 @@ function hasPendingPayment(bk) {
             </div>
           </div>
         </div>
-        <div v-else class="cal-empty-note">No active locations found.</div>
+        <div v-else class="cal-empty-note">{{ loading ? 'Loading schedule…' : (classError || bookingError ? 'Schedule unavailable' : 'No venues in this view.') }}</div>
       </div>
 
       <!-- ── WEEK VIEW ─────────────────────────────────────────────────── -->
@@ -726,7 +734,7 @@ function hasPendingPayment(bk) {
                 <div class="wk-loc-name"><MapPin :size="11" />{{ loc.name }}</div>
               </td>
               <td v-for="d in weekDates" :key="d" class="week-td-day" :class="{ today: isToday(d) }">
-                <div
+                <button type="button" :disabled="!!bk.session && !canOpenRoster"
                   v-for="bk in bookingsOnDay(loc.id, d)" :key="bk.id"
                   class="week-chip"
                   :style="{ '--c': bookingColor(bk), '--tc': contrastText(bookingColor(bk)) }"
@@ -734,15 +742,15 @@ function hasPendingPayment(bk) {
                   @click.stop="onEventClick(bk)"
                 >
                   <span class="wk-inner">
-                    <span class="wk-customer">{{ customerLabel(bk) }}</span><span class="wk-name"><GraduationCap v-if="bk.origin === 'class_program'" :size="10" class="ev-prog-icon" />{{ bookingLabel(bk) }}</span>
+                    <span class="wk-customer">{{ customerLabel(bk) }}</span><span class="wk-name"><GraduationCap v-if="bk.session" :size="10" class="ev-prog-icon" />{{ bookingLabel(bk) }}</span>
                     <span class="wk-time">{{ fmt12(bk.start_time) }}</span>
                   </span>
                   <span v-if="hasPendingPayment(bk)" class="pay-dot wk-pay-dot" title="Payment pending"></span>
-                </div>
+                </button>
               </td>
             </tr>
-            <tr v-if="!locations.length">
-              <td colspan="8" class="no-data">No active locations found.</td>
+            <tr v-if="!orderedLocations.length">
+              <td colspan="8" class="no-data">{{ loading ? 'Loading schedule…' : (classError || bookingError ? 'Schedule unavailable' : 'No venues in this view.') }}</td>
             </tr>
           </tbody>
         </table>
@@ -766,18 +774,18 @@ function hasPendingPayment(bk) {
               <span class="month-sd-label">{{ specialsOn(cell.date)[0].name || (specialsOn(cell.date)[0].is_closed ? 'Closed' : 'Special') }}</span>
             </div>
             <div class="month-events">
-              <div
+              <button type="button" :disabled="!!bk.session && !canOpenRoster"
                 v-for="bk in bookingsOnDate(cell.date).slice(0, 4)" :key="bk.id"
                 class="month-event"
                 :style="{ '--c': bookingColor(bk) }"
                 :title="`${bookingLabel(bk)} · ${fmt12(bk.start_time)}${hasPendingPayment(bk) ? ' · ⚠ Payment pending' : ''}`"
                 @click.stop="onEventClick(bk)"
               >
-                <GraduationCap v-if="bk.origin === 'class_program'" :size="10" class="me-prog-icon" />
+                <GraduationCap v-if="bk.session" :size="10" class="me-prog-icon" />
                 <span v-else class="me-dot"></span>
-                <span class="me-label">{{ bookingLabel(bk) }}</span>
+                <span class="me-label">{{ bk.session?.cancelled ? 'Cancelled · ' : '' }}{{ bookingLabel(bk) }}</span>
                 <span v-if="hasPendingPayment(bk)" class="me-pay-dot" title="Payment pending"></span>
-              </div>
+              </button>
               <div v-if="bookingsOnDate(cell.date).length > 4" class="month-more">
                 +{{ bookingsOnDate(cell.date).length - 4 }} more
               </div>
@@ -786,14 +794,14 @@ function hasPendingPayment(bk) {
         </div>
       </div>
 
-      <BookingDetailModal
+      <BookingDetailModal v-if="!membershipOnly"
         :bookingId="viewingBookingId"
         @close="viewingBookingId = null"
         @viewBooking="viewingBookingId = $event"
       />
 
       <!-- Quick-add booking drawer (from Quick Booking button or a calendar slot) -->
-      <NewBookingDrawer
+      <NewBookingDrawer v-if="!membershipOnly"
         :open="showNewBooking"
         :presetVenueId="presetVenueId"
         :presetListingId="presetListingId"
@@ -803,66 +811,19 @@ function hasPendingPayment(bk) {
         @saved="onBookingSaved"
       />
 
-      <!-- Program session → subscribers/attendees -->
-      <Teleport to="body">
-        <div v-if="sessionModal" class="sess-backdrop" @click.self="closeSession">
-          <div class="sess-panel" v-dialog>
-            <div class="sess-header">
-              <div>
-                <div class="sess-title"><GraduationCap :size="16" />{{ sessionModal.program?.name || sessionModal.bk.notes || 'Program Session' }}</div>
-                <div class="sess-sub">
-                  <Clock :size="12" />{{ fmtRange12(sessionModal.bk.start_time, sessionModal.bk.end_time) }}
-                  · {{ new Date(sessionModal.bk.booking_date + 'T00:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) }}
-                </div>
-              </div>
-              <button class="sess-close" @click="closeSession" aria-label="Close"><X :size="18" /></button>
-            </div>
-            <div class="sess-body">
-              <div v-if="sessionModal.loading" class="sess-empty">Loading attendees…</div>
-              <template v-else>
-                <div class="sess-count">
-                  <Users :size="14" />
-                  <strong>{{ sessionModal.subscribers.length }}</strong> attending
-                  <span v-if="sessionModal.program?.capacity"> / {{ sessionModal.program.capacity }} capacity</span>
-                </div>
-                <div v-if="!sessionModal.subscribers.length" class="sess-empty">No active members for this program yet.</div>
-                <div v-else class="sess-list">
-                  <div v-for="s in sessionModal.subscribers" :key="s.id" class="sess-row">
-                    <div class="sess-avatar">{{ (s.customer_name || s.customer_email || '?')[0].toUpperCase() }}</div>
-                    <div class="sess-info">
-                      <div class="sess-name">{{ s.customer_name || '—' }}</div>
-                      <div class="sess-contact">
-                        <span v-if="s.customer_email"><Mail :size="11" />{{ s.customer_email }}</span>
-                      </div>
-                    </div>
-                    <span class="sess-badge" :class="s.trial_status === 'in_trial' ? 'badge-warning' : 'badge-success'">
-                      {{ s.trial_status === 'in_trial' ? 'In trial' : 'Active' }}
-                    </span>
-                  </div>
-                </div>
-                <a v-if="sessionModal.program" :href="`/memberships?edit=${sessionModal.program.id}`" class="sess-link" @click="closeSession">
-                  Open in Membership Programs →
-                </a>
-                <button v-if="canManagePrograms" class="sess-cancel-btn" @click="cancelProgramSession">
-                  <X :size="14" /> Cancel this session
-                </button>
-              </template>
-            </div>
-          </div>
-        </div>
-      </Teleport>
+      <MembershipClassRoster v-if="selectedClass && canOpenRoster" :session="selectedClass" @close="closeRoster" @changed="load" />
 
-      <div v-if="listings.length" class="legend">
+      <div v-if="listings.length || classEvents.length" class="legend">
         <div v-for="lst in listings" :key="lst.id" class="legend-item">
           <span class="leg-dot" :style="{ background: lst.booking_color || '#94a3b8' }"></span>
           {{ lst.name }}
         </div>
         <div class="legend-item">
-          <span class="leg-dot" style="background:#d97706"></span>
-          Membership Program Block
+          <span class="leg-dot" style="background:#087e78"></span>
+          Membership class
         </div>
-        <div class="legend-sep"></div>
-        <div class="legend-item">
+        <div v-if="!membershipOnly" class="legend-sep"></div>
+        <div v-if="!membershipOnly" class="legend-item">
           <span class="leg-pay-dot"></span>
           Payment pending
         </div>
@@ -872,6 +833,11 @@ function hasPendingPayment(bk) {
 </template>
 
 <style scoped>
+.cal-membership-filter { color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:8px; max-width:min(240px,100%); font:inherit; }
+.cal-error { padding:12px 20px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:var(--warning-bg); color:var(--warning-ink); }
+button.week-chip, button.month-event { font-family:inherit; text-align:start; width:100%; }
+.cal-controls { flex-wrap:wrap; }
+
 .cal-head-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 600px) { .cal-head-actions { width: 100%; }.cal-head-actions :deep(.btn) { flex: 1 1 auto; justify-content: center; } }
 /* ── Shared ───────────────────────────────────────────────────────────────── */
@@ -1136,30 +1102,6 @@ function hasPendingPayment(bk) {
 }
 .day-hover-band.closed { background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.5); }
 
-/* Program session modal */
-.sess-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1000; display: flex; justify-content: flex-end; backdrop-filter: blur(2px); }
-.sess-panel { width: 100%; max-width: 440px; height: 100%; background: var(--surface, #ffffff); display: flex; flex-direction: column; box-shadow: -8px 0 40px rgba(0,0,0,.18); animation: slideInRight .22s cubic-bezier(.22,1,.36,1); }
-@keyframes slideInRight { from { transform: translateX(40px); opacity: 0 } to { transform: translateX(0); opacity: 1 } }
-.sess-header { display: flex; align-items: flex-start; justify-content: space-between; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
-.sess-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
-.sess-sub { font-size: 12.5px; color: var(--text-muted); display: flex; align-items: center; gap: 5px; margin-top: 4px; }
-.sess-close { width: 32px; height: 32px; border-radius: 8px; border: none; background: var(--bg, #f1f5f9); display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-muted, #64748b); }
-.sess-close:hover { background: var(--border, #e2e8f0); }
-.sess-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
-.sess-count { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); margin-bottom: 14px; }
-.sess-empty { color: var(--text-muted); font-size: 13px; padding: 20px 0; text-align: center; }
-.sess-list { display: flex; flex-direction: column; gap: 8px; }
-.sess-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg); border-radius: 10px; }
-.sess-avatar { width: 34px; height: 34px; border-radius: 50%; background: #0f172a; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; flex-shrink: 0; }
-.sess-info { flex: 1; min-width: 0; }
-.sess-name { font-size: 13.5px; font-weight: 600; }
-.sess-contact { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 4px; }
-.sess-contact span { display: inline-flex; align-items: center; gap: 3px; }
-.sess-badge { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; }
-.sess-link { display: inline-block; margin-top: 14px; font-size: 13px; font-weight: 600; color: var(--primary-ink); }
-.sess-cancel-btn { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 8px 12px; width: 100%; justify-content: center; border: 1px solid var(--danger-border, #fecaca); background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #dc2626); border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .12s; }
-.sess-cancel-btn:hover { background: var(--danger-bg, #fee2e2); }
-
 /* Gridlines */
 .day-gridline {
   position: absolute; left: 0; right: 0; height: 0; pointer-events: none;
@@ -1277,7 +1219,7 @@ function hasPendingPayment(bk) {
 .month-events { display: flex; flex-direction: column; gap: 2px; }
 .month-event {
   display: flex; align-items: center; gap: 4px;
-  border-radius: 3px; padding: 1px 5px;
+  border: 0; border-radius: 3px; padding: 1px 5px;
   font-size: 11px; font-weight: 500; color: var(--text);
   background: var(--bg, #f3f4f6);
   overflow: hidden;
@@ -1328,19 +1270,9 @@ function hasPendingPayment(bk) {
   /* Tap targets ≥44px */
   .view-toggle button, .gran-toggle button { padding-top: 10px; padding-bottom: 10px; }
   .btn-icon { padding: 12px; }
-  .sess-cancel-btn { min-height: 44px; }
-  .sess-close { width: 40px; height: 40px; }
 
   /* iOS zoom guard — input is opacity:0, no visual change */
   .date-picker-input { font-size: 16px; }
-
-  /* Program-session panel → bottom sheet per app convention */
-  .sess-backdrop { align-items: flex-end; justify-content: stretch; }
-  .sess-panel {
-    max-width: none; height: 92vh; height: 92dvh; align-self: flex-end;
-    border-radius: 16px 16px 0 0; animation: none;
-  }
-  .sess-header, .sess-body { padding-left: 14px; padding-right: 14px; }
 
   /* Month view: shorter cells, dots instead of truncated 1-2 char labels */
   .month-cell { min-height: 72px; padding: 4px; }
@@ -1351,7 +1283,6 @@ function hasPendingPayment(bk) {
   .bk-time, .wk-time { font-size: 11px; }
   .day-gutter-slot { font-size: 11px; }
   .day-event-time { font-size: 11px; }
-  .sess-badge { font-size: 11px; }
 
   /* Day view: narrower gutter + columns keep more of the event area visible */
   .day-col { min-width: 170px; }
