@@ -159,9 +159,11 @@ const groups = computed(() =>
 )
 // Flat list (for the breadcrumb title) + the group the current route belongs to.
 const allItems = computed(() => groups.value.flatMap(g => g.items || (g.to ? [{ path: g.to, label: g.label }] : [])))
+const navItemActive = item => item.path === route.path && (!item.query || Object.entries(item.query).every(([key,value]) => (route.query[key] || (key==='type'?'venue':'')) === value))
 const activeGroupKey = computed(() => {
   // A group's landing page (/nav/<key>) highlights that group.
   if (route.path.startsWith('/nav/')) return route.path.slice(5)
+  if (route.path === '/listings') return 'listings'
   for (const g of groups.value) {
     // single-link groups match their path OR any sub-route (e.g. /wallet/subscription → My Wallets)
     if (g.to && (g.to === route.path || route.path.startsWith(g.to + '/'))) return g.key
@@ -197,7 +199,7 @@ watch([role, () => route.path, currentUser], () => {
   } else if (!canAccessPage(route.path, role.value, currentOverrides.value)) router.replace('/admin')
 }, { immediate: true })
 
-const currentTitle = computed(() => allItems.value.find(i => i.path === route.path)?.label || 'Bookboll')
+const currentTitle = computed(() => allItems.value.find(navItemActive)?.label || 'Bookboll')
 
 // Breadcrumb: Bookboll (→ home) › nav group (→ its landing page /nav/<key>) ›
 // current page. Mirrors the sidebar hierarchy so the trail is the REAL path to
@@ -255,7 +257,7 @@ const initials = computed(() => {
               <ChevronDown :size="15" class="rail-chevron" :class="{ expanded: expandedGroup === g.key }" />
             </button>
             <div v-if="!railCollapsed && expandedGroup === g.key" :id="'nav-' + g.key" class="rail-subnav">
-              <router-link v-for="item in g.items" :key="item.path" :to="item.path" active-class="active">{{ item.label }}</router-link>
+              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" active-class="" exact-active-class="" :class="{active:navItemActive(item)}">{{ item.label }}</router-link>
             </div>
           </template>
         </div>
@@ -284,7 +286,7 @@ const initials = computed(() => {
           </router-link>
           <div v-else class="nav-section">
             <router-link :to="`/nav/${g.key}`" class="nav-section-title nav-section-link" @click="sidebarOpen=false">{{ g.label }}</router-link>
-            <router-link v-for="item in g.items" :key="item.path" :to="item.path" class="nav-item" active-class="active" @click="sidebarOpen=false">
+            <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" @click="sidebarOpen=false">
               <component :is="item.icon" :size="18" /><span>{{ item.label }}</span>
             </router-link>
           </div>

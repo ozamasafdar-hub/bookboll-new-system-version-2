@@ -55,3 +55,22 @@ export function datedScheduleIssue(rows, weekly, terms) {
   }
   return ''
 }
+
+export function classesOnDate(date, dated, weekly, terms = {}) {
+  if (!isCalendarDate(date) || (terms.access_window === 'fixed' && (date < terms.term_starts_on || date > terms.term_ends_on))) return []
+  const weekday = new Date(date + 'T12:00:00Z').getUTCDay() || 7
+  return [...(dated || []).filter(row => row.date === date).map(row => ({...row, source:row, weekly:false})),
+    ...(weekly || []).filter(row => Number(row.weekday) === weekday && row.start_time && row.end_time)
+      .map(row => ({...row, date, source:row, weekly:true}))].sort((a,b) => a.start_time.localeCompare(b.start_time))
+}
+
+export function addDatedClasses(existing, dates, start, end, weekly, terms, editing = null) {
+  const rows = existing.filter(row => row !== editing)
+  for (const date of [...new Set(dates)].sort()) {
+    if (!rows.some(row => row.date === date && row.start_time === start && row.end_time === end)) rows.push({date, start_time:start, end_time:end})
+  }
+  if (!dates.length) return {error:'Select at least one date.'}
+  if (rows.length > 60) return {error:'A listing can have up to 60 individual classes. Select fewer dates.'}
+  const error = datedScheduleIssue(rows, weekly, terms)
+  return error ? {error} : {rows:chronologicalSessions(rows)}
+}

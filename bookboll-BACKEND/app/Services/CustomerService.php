@@ -425,7 +425,7 @@ class CustomerService
 
         return sendSuccess('Customer profile fetched', [
             'customer'        => $customerPayload,
-            'loyalty'         => [
+            'loyalty'         => !(AccessScope::isPlatform(auth()->user()) && !\App\Support\BusinessSupport::session()) ? null : [
                 'points_balance'      => $balance,
                 'tier'                => $loyaltyTier,
                 'points_to_next_tier' => (int) $customer->points_to_next_tier,
@@ -705,7 +705,7 @@ class CustomerService
                 'export_max' => self::EXPORT_MAX,
             ];
         $lookups['bookings'] = $bookings;
-        $lookups['customer_loyalty'] = CustomerLoyalty::query()
+        $lookups['customer_loyalty'] = !(AccessScope::isPlatform(auth()->user()) && !\App\Support\BusinessSupport::session()) ? [] : CustomerLoyalty::query()
             ->whereIn($loyaltyKey, $customerIdSource)
             ->get()
             ->map(fn (CustomerLoyalty $row) => $this->mapLoyaltyRow($row))
@@ -766,7 +766,7 @@ class CustomerService
             'memberships' => $memberships,
             'customer'          => $this->mapDashboardCustomer($customer),
             'bookings'          => $bookings,
-            'customer_loyalty'  => $loyalty,
+            'customer_loyalty'  => AccessScope::isPlatform($actor) && !\App\Support\BusinessSupport::session() ? $loyalty : [],
             'programs'          => [],
             // The detail modal grades a customer against their COUNTRY's ladder;
             // these were hardcoded empty, so it always fell back to a preset set
@@ -1360,8 +1360,9 @@ class CustomerService
             'country_id'         => $u->country_id ? (string) $u->country_id : null,
             'status'             => $u->status ?: User::ACTIVE,
             'tags'               => (string) $tags,
-            'loyalty_tier'       => $u->loyaltyTier?->name ?: 'Rookie',
-            'loyalty_points'     => $loyaltyPoints,
+            ...(AccessScope::isPlatform(auth()->user()) && !\App\Support\BusinessSupport::session() ? [
+                'loyalty_tier' => $u->loyaltyTier?->name ?: 'Rookie', 'loyalty_points' => $loyaltyPoints,
+            ] : []),
             'marketing_email'    => (bool) ($u->marketing_email ?? $notify['marketing_emails'] ?? $notify['marketing'] ?? false),
             'marketing_sms'      => (bool) ($u->marketing_sms ?? $notify['sms_reminders'] ?? false),
             'marketing_whatsapp' => (bool) ($u->marketing_whatsapp ?? false),

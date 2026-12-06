@@ -119,13 +119,19 @@ class BusinessWalletController extends Controller
     {
         $admin = PaymentRefundAccess::allows($r->user());
         abort_unless($admin || AccessScope::isProviderScoped($r->user()),403);
-        $entry = \App\Models\BusinessWalletEntry::with('wallet:id,business_id,currency')
+        $entries = \App\Models\BusinessWalletEntry::with('wallet:id,business_id,currency')
             ->when(!$admin,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',AccessScope::businessId($r->user()) ?: 0)))
             ->where(function($q) use ($id) {
                 $q->where('payment_id',$id)->orWhere('metadata->charge_record_id',$id)
                     ->orWhereIn('id',\App\Models\BusinessWalletDebt::where('charge_record_id',$id)->select('wallet_entry_id'));
-            })->orderByRaw("CASE WHEN type = 'online_payment' THEN 0 ELSE 1 END")->oldest('id')->first();
-        return sendSuccess('Payment wallet',['wallet'=>$entry ? ['id'=>$entry->wallet_id,'entry'=>$entry->id,'business_id'=>$entry->wallet->business_id,'currency'=>$entry->wallet->currency] : null]);
+            })->orderByRaw("CASE WHEN type = 'online_payment' THEN 0 ELSE 1 END")->oldest('id')->get();
+        $entry = $entries->first();
+        $labels = ['refund'=>'Refund adjustment','refund_failed'=>'Refund reversal','retained_fee'=>'Cancellation fee adjustment',
+            'processor_reversal'=>'Processor adjustment','processor_recovery'=>'Processor recovery','dispute_fee'=>'Dispute fee adjustment','adjustment'=>'Wallet adjustment'];
+        return sendSuccess('Payment wallet',['wallet'=>$entry ? ['id'=>$entry->wallet_id,'entry'=>$entry->id,'business_id'=>$entry->wallet->business_id,'currency'=>$entry->wallet->currency] : null,
+            'adjustments'=>$entries->filter(fn($row)=>isset($labels[$row->type]))->map(fn($row)=>[
+                'entry'=>$row->id,'id'=>$row->wallet_id,'business_id'=>$row->wallet->business_id,'currency'=>$row->wallet->currency,'label'=>$labels[$row->type],
+            ])->values()->all()]);
     }
 
     public function entries(Request $r, int $id, BusinessWalletLedger $ledger)

@@ -4938,7 +4938,7 @@ class BookingService
             'gender'          => $booking->user->gender,
             'status'          => $booking->user->status,
             'created_at'      => $booking->user->created_at?->toIso8601String(),
-            'loyalty_points'  => (int) LoyaltyPoint::balance($booking->user->id),
+            ...(AccessScope::isPlatform(auth()->user()) && !\App\Support\BusinessSupport::session() ? ['loyalty_points' => (int) LoyaltyPoint::balance($booking->user->id)] : []),
         ] : null;
 
         $listing  = $this->mapDashboardListing($booking->listing);

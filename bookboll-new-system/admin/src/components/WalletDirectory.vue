@@ -1,11 +1,15 @@
 <script setup>
 import { computed, ref } from 'vue'
 import InfoTip from './InfoTip.vue'
-import { payoutHelp, walletDirectoryRows, walletCurrencyTotals, walletMoney } from '../lib/walletDirectory.js'
+import { payoutHelp, walletDirectoryRows, walletCurrencyTotals, walletMoney, sortWalletDirectory } from '../lib/walletDirectory.js'
+import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-vue-next'
 const props = defineProps({ data: { type: Object, required: true } })
 const emit = defineEmits(['open'])
 const search = ref('')
-const rows = computed(() => walletDirectoryRows(props.data).filter(row => row.business.name.toLowerCase().includes(search.value.trim().toLowerCase())))
+const sort = ref('business'), direction = ref('asc')
+const columns = [{key:'business',label:'Business'}, {key:'month_end_minor',label:'Monthly payout'}, {key:'under_process_minor',label:'Under process'}, {key:'awaiting_payout_minor',label:'Payouts in progress'}]
+function setSort(key) { direction.value = sort.value === key ? (direction.value === 'asc' ? 'desc' : 'asc') : (key === 'business' ? 'asc' : 'desc'); sort.value = key }
+const rows = computed(() => sortWalletDirectory(walletDirectoryRows(props.data).filter(row => row.business.name.toLowerCase().includes(search.value.trim().toLowerCase())), sort.value, direction.value))
 const totals = computed(() => walletCurrencyTotals(rows.value))
 const count = computed(() => new Set(rows.value.map(row => row.business.id)).size)
 const money = walletMoney
@@ -31,7 +35,7 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
     <p v-if="totals.length" class="directory-note">Totals for the businesses shown.</p>
     <div class="directory-table" tabindex="0" role="region" aria-label="Business wallet balances">
       <table>
-        <thead><tr><th>Business</th><th class="number">Monthly payout</th><th class="number">Under process</th><th class="number">Payouts in progress</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th v-for="column in columns" :key="column.key" :class="{number:column.key!=='business'}" :aria-sort="sort===column.key ? (direction==='asc'?'ascending':'descending') : 'none'"><button class="directory-sort" @click="setSort(column.key)">{{column.label}} <component :is="sort===column.key ? (direction==='asc'?ArrowUp:ArrowDown) : ArrowUpDown" :size="14"/></button></th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="`${row.business.id}:${row.wallet?.id || 'unsettled'}`">
             <td><strong>{{row.business.name}}</strong><small v-if="!row.wallet">No AUD settlements yet</small><small v-if="row.pendingSettlements">{{row.pendingSettlements}} payments settling</small><small v-if="row.pendingFees">{{row.pendingFees}} offline fees awaiting conversion</small></td>
@@ -50,4 +54,5 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
 <style scoped>
 .wallet-directory{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}.directory-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px}.directory-heading h2{font-size:18px;margin:0}.directory-heading p,.directory-note{font-size:12px;color:var(--text-muted);line-height:1.6}.directory-heading p{margin:7px 0 0}.directory-heading label{display:grid;gap:7px;font-size:12px;color:var(--text-secondary);min-width:220px}.directory-totals{padding:0 22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.directory-totals article{padding:18px;background:var(--bg);border:1px solid var(--border);border-radius:8px}.directory-totals h3{font-size:12px;margin:0 0 14px;color:var(--primary)}.directory-totals dl{display:grid;gap:12px;margin:0}.directory-totals dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.directory-totals dt{font-size:12px;color:var(--text-secondary)}.directory-totals dd{margin:0;font-size:17px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}.directory-note{margin:14px 22px 20px}.directory-table{overflow:auto}.directory-table table{width:100%;border-collapse:collapse;font-size:12px}.directory-table th,.directory-table td{text-align:left;padding:16px 20px;border-top:1px solid var(--border);vertical-align:middle}.directory-table th{font-weight:500;color:var(--text-muted);background:var(--bg);white-space:nowrap}.directory-table strong{font-weight:600}.directory-table small{display:block;margin-top:6px;color:var(--text-muted);font-size:11px;line-height:1.5}.directory-table .number{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.directory-table .btn{white-space:nowrap}.directory-table .directory-debt{color:var(--warning-ink)}.directory-empty{text-align:center!important;padding:32px!important;color:var(--text-muted)}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}@media(max-width:650px){.directory-heading{align-items:stretch;flex-direction:column}.directory-totals{grid-template-columns:1fr}.directory-heading label{min-width:0}.directory-table table{min-width:800px}}
 .directory-totals dt :deep(.infotip){width:26px;height:26px}
+.directory-sort{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:6px 0;color:inherit;font:inherit;cursor:pointer}.directory-sort:focus-visible{outline:2px solid var(--primary);outline-offset:4px}th[aria-sort=ascending],th[aria-sort=descending]{color:var(--primary)}
 </style>

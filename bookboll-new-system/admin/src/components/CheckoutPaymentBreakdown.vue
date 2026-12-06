@@ -14,12 +14,17 @@ const feeCategories = ['provider_booking_fee','owned_platform_fee','provider_mem
 const allocationLabel = row => ({provider_booking_fee:'Bookboll fee',owned_platform_fee:'Bookboll fee',provider_online:'Provider share',owned_online:'Venue share',provider_arrival:'Pay on arrival',provider_manual:'Direct collection',owned_onsite:'Direct collection'}[row.category] || labelFor(paymentCategories,row.category))
 const visibleBookingRow = booking => booking.allocations.find(row => row.can_view_booking !== false)
 const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.status))].length===1 ? booking.allocations[0]?.status : null
+const refundTotal = booking => {
+  const receipts = [...new Map(booking.allocations.filter(row=>row.refund_evidence).map(row=>[row.refund_evidence.payment_id,row.refund_evidence])).values()]
+  return receipts.length && new Set(receipts.map(row=>row.currency)).size===1 ? {amount:receipts.reduce((sum,row)=>sum+Number(row.amount),0),currency:receipts[0].currency} : null
+}
 </script>
 
 <template>
   <div class="pay-booking-breakdowns">
     <section v-for="booking in sections" :key="booking.id" class="pay-booking-breakdown">
       <header class="pay-booking-heading"><div><strong>{{ booking.listing_name || booking.venue_name }}</strong><small>{{booking.reference}}</small></div><span v-if="sharedStatus(booking)" class="pay-status" :class="'pay-status-'+sharedStatus(booking)">{{labelFor(statusOptions,sharedStatus(booking))}}</span></header>
+      <div v-if="refundTotal(booking)" class="pay-refunded-total"><span>Refunded to customer</span><strong>{{money(refundTotal(booking).amount,refundTotal(booking).currency)}}</strong></div>
       <PromotionBreakdown :promotion="booking.allocations.find(row=>row.promotion)?.promotion" :currency="booking.allocations[0]?.currency"/>
       <template v-for="row in booking.allocations" :key="row.id">
       <div class="pay-group-allocation">
@@ -47,5 +52,6 @@ const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.sta
 
 <style scoped>
 .pay-provider-net { border-top: 1px solid var(--border); }
+.pay-refunded-total{display:flex;justify-content:space-between;gap:16px;padding:12px;margin:12px 0;background:var(--primary-soft,#eef4ff);border-radius:8px;font-size:13px}.pay-refunded-total strong{font-variant-numeric:tabular-nums}
 .pay-gateway-fee > div:last-child, .pay-provider-net > div:last-child { text-align: end; }
 </style>

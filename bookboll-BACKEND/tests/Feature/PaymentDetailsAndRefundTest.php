@@ -397,3 +397,16 @@ it('refunds only the cancelled slot on a shared charge and refunds its sibling i
     }
     expect(PaymentRefund::count())->toBe(2);
 });
+
+
+it('shows verified customer refund amounts without describing dispute losses as refunds', function () {
+    $this->payment->forceFill(['processor_adjustment'=>['state'=>'refunded','loss_minor'=>3000]])->saveQuietly();
+    expect(\App\Support\ReceiptRefundEvidence::forPayment($this->payment->fresh()))->toMatchArray(['amount'=>30.0,'currency'=>'QAR']);
+    $this->payment->forceFill(['processor_adjustment'=>['state'=>'refunded','loss_minor'=>3000,'dispute_id'=>'dp_lost','dispute_status'=>'lost']])->saveQuietly();
+    expect(\App\Support\ReceiptRefundEvidence::forPayment($this->payment->fresh()))->toBeNull();
+    $this->payment->forceFill(['processor_adjustment'=>null])->saveQuietly();
+    submitRefundForTest(refundPreviewForTest())->assertOk();
+    expect(\App\Support\ReceiptRefundEvidence::forPayment($this->payment->fresh()))->toMatchArray(['amount'=>100.0,'currency'=>'QAR']);
+    $response=$this->getJson('/api/admin/payments/'.$this->payment->id.'/details')->assertOk();
+    expect(collect($response->json('data.checkout_payment.bookings'))->flatMap(fn($b)=>$b['allocations'])->pluck('refund_evidence')->filter()->first())->toMatchArray(['amount'=>100.0,'currency'=>'QAR']);
+});

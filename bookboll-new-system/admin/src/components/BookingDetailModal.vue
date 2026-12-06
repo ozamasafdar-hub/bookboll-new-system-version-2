@@ -24,7 +24,7 @@ import { pushToast } from '../lib/toast.js'
 import { apiFetch } from '../lib/api.js'
 import QRCode from 'qrcode'
 
-const { can } = useCurrentUser()
+const { can, isProviderScoped } = useCurrentUser()
 
 const props = defineProps({
   returnLabel: { type:String, default:'' },
@@ -973,7 +973,7 @@ function sendConfirmationEmail() {
           </section>
           <section v-if="customer" class="bdm-section bdm-customer">
             <TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/>
-            <small class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points ?? 0}} points</small>
+            <small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points}} points</small>
           </section>
 
           <!-- ── Payment Summary ────────────────────────────────── -->

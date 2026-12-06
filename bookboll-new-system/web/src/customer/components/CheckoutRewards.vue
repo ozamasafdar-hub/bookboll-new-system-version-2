@@ -65,11 +65,12 @@ onBeforeUnmount(() => { generation++; clearTimeout(expiryTimer) })
     <div class="cr-head"><Gift :size="20" /><div><h3>Use your rewards</h3><p v-if="balance !== null">{{ n(balance) }} points available in this country</p></div></div>
     <p v-if="loading" role="status">Checking your points…</p>
     <template v-else-if="quote">
-      <p>Use {{ n(quote.points) }} points for <strong>{{ currency }} {{ n(quote.amount) }} off</strong> today's payment.</p>
+      <p>Your eligible points discount: <strong>{{ currency }} {{ n(quote.amount) }}</strong> using {{ n(quote.points) }} points.</p>
       <button type="button" class="cr-apply" :class="{applied:modelValue}" :aria-pressed="!!modelValue" @click="toggle"><Check v-if="modelValue" :size="16" />{{ modelValue ? 'Points applied · Remove' : `Use ${n(quote.points)} points` }}</button>
-      <small>Up to {{ currency }} {{ n(quote.share) }} is funded by Bookboll's share. Your venue or host receives their full share.</small>
+      <small>Bookboll funds this discount, so it cannot exceed our eligible fee for this checkout ({{ currency }} {{ n(quote.share) }}). Your available points and country limits may reduce it further. The facility or host keeps their share.</small>
     </template>
     <p v-else>{{ message }}</p>
+    <small v-if="!quote">Rewards come from Bookboll's fee, not the facility's earnings. Each eligible checkout shows how much your points can save before you pay.</small>
     <div class="cr-links"><button v-if="retryable" type="button" @click="load"><RotateCcw :size="13" /> Check again</button><router-link to="/rewards" target="_blank" rel="noopener">How rewards work</router-link></div>
   </section>
 </template>

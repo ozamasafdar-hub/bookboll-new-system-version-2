@@ -53,4 +53,5 @@ test('a directory deep link keeps its requested wallet and booking while loading
   assert.equal(route.query.entry,'7');assert.equal(route.query.booking,'99')
   assert.equal(calls.filter(c=>c.path.endsWith('/entries')).length,1)
   assert.equal(calls.at(-1).query.booking_id,'99')
+  assert.equal(calls.at(-1).query.entry_id,'7')
 })

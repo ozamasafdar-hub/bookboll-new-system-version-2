@@ -534,3 +534,18 @@ it('excludes future local credits from the monthly payout and applies current de
     $this->ledger->entry($w,'posted-debit','offline_fee',-140000,now());
     expect($this->ledger->balances($w)['month_end_minor'])->toBe(0);
 });
+
+it('links payment adjustments only inside the permitted wallet and filters their statement', function () {
+    $p=walletReceipt(walletBooking($this));
+    $wallet=$this->ledger->wallet($this->business->id,'AUD');
+    $original=$wallet->entries()->create(['available_at'=>now(),'event_key'=>'nav-original','payment_id'=>$p->id,'description'=>'Receipt','type'=>'online_payment','amount_minor'=>1000]);
+    $adjustment=$wallet->entries()->create(['available_at'=>now(),'event_key'=>'nav-refund','payment_id'=>$p->id,'description'=>'Refund','type'=>'refund','amount_minor'=>-1000]);
+    $other=Business::create(['name'=>'Other','username'=>'other-adjustment','owner_id'=>User::factory()->create()->id,'status'=>'active']);
+    $otherWallet=$this->ledger->wallet($other->id,'AUD');
+    $otherEntry=$otherWallet->entries()->create(['available_at'=>now(),'event_key'=>'nav-private','payment_id'=>$p->id,'description'=>'Other adjustment','type'=>'adjustment','amount_minor'=>-100]);
+    $data=$this->actingAs($this->owner)->getJson('/api/admin/business-wallets/for-payment/'.$p->id)->assertOk()->json('data');
+    expect($data['wallet']['entry'])->toBe($original->id)->and(array_column($data['adjustments'],'entry'))->toBe([$adjustment->id]);
+    $this->getJson('/api/admin/business-wallets/'.$otherWallet->id.'/entries?statement=1&entry_id='.$otherEntry->id)->assertForbidden();
+    $rows=$this->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries?statement=1&entry_id='.$adjustment->id)->assertOk()->json('data.entries.data');
+    expect($rows)->toHaveCount(1);
+});

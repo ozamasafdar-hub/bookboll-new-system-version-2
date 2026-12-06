@@ -444,3 +444,9 @@ it('does not link anything when a super admin adds a customer', function () {
         ->and(customersSeenBy($this, $this->super, '/api/admin/customers?records_per_page=50'))
         ->toContain('platform-added@test.local');
 });
+
+it('keeps platform loyalty points out of provider customer screens', function () {
+    $this->actingAs($this->provA)->getJson("/api/admin/customers/{$this->booker->id}/profile")->assertOk()->assertJsonPath('data.loyalty', null);
+    $this->getJson("/api/admin/customers/{$this->booker->id}/crm")->assertOk()->assertJsonMissingPath('data.customer.loyalty_points')->assertJsonMissingPath('data.customer.loyalty_tier')->assertJsonPath('data.customer_loyalty', []);
+    $this->actingAs($this->super)->getJson("/api/admin/customers/{$this->booker->id}/crm")->assertOk()->assertJsonStructure(['data'=>['customer'=>['loyalty_points']]]);
+});

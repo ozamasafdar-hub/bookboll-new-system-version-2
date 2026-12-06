@@ -105,14 +105,14 @@ it('refuses a quote belonging to another account, country, currency or order', f
     'changed order'    => [['self', CTY, 'QAR', 'hash-CHANGED']],
 ]);
 
-it('refuses rewards on payments that cannot honour them, rather than ignoring them', function () {
+it('rejects retired membership enrolment without silently accepting rewards', function () {
     $u = withPoints(5000);
 
     // A membership enrolment that silently dropped the field would charge full
     // price while the customer believed their points applied.
     $this->actingAs($u)->postJson('/api/customer/programs/some-uuid/enroll', [
         'loyalty_quote_id' => 'lq_whatever', 'loyalty_points' => 1500,
-    ])->assertStatus(422)->assertJsonValidationErrors('loyalty_quote_id');
+    ])->assertStatus(410)->assertJsonPath('errors.membership_model', 'online_enrolment');
 });
 
 it('lets those payments through untouched when no rewards are claimed', function () {

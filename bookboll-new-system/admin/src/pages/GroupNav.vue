@@ -41,7 +41,7 @@ if (!group.value) router.replace('/admin')
 
     <div class="gn-sect">Choose a section</div>
     <div class="gn-grid">
-      <router-link v-for="item in items" :key="item.path" :to="item.path" class="gn-card">
+      <router-link v-for="item in items" :key="item.label" :to="{path:item.path,query:item.query}" class="gn-card">
         <span class="gn-card-ic"><component :is="item.icon" :size="22" /></span>
         <span class="gn-card-body">
           <span class="gn-card-t">{{ item.label }}</span>

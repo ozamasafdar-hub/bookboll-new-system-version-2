@@ -56,3 +56,18 @@ export function walletCurrencyTotals(rows) {
   }
   return [...groups.values()].sort((a, b) => a.currency.localeCompare(b.currency))
 }
+
+export function sortWalletDirectory(rows, key = 'business', direction = 'asc') {
+  const sign = direction === 'desc' ? -1 : 1
+  const fields = ['month_end_minor', 'under_process_minor', 'awaiting_payout_minor']
+  return [...rows].sort((a, b) => {
+    let order = 0
+    if (fields.includes(key)) {
+      // Unsettled businesses have no balance; do not present them as zero.
+      if (!a.wallet !== !b.wallet) return a.wallet ? -1 : 1
+      order = (Number(a.wallet?.balances?.[key] || 0) / Number(a.wallet?.minor_factor || 100)
+        - Number(b.wallet?.balances?.[key] || 0) / Number(b.wallet?.minor_factor || 100)) * sign
+    } else order = a.business.name.localeCompare(b.business.name, undefined, { sensitivity: 'base', numeric: true }) * sign
+    return order || a.business.name.localeCompare(b.business.name) || Number(a.business.id) - Number(b.business.id) || Number(a.wallet?.id || 0) - Number(b.wallet?.id || 0)
+  })
+}

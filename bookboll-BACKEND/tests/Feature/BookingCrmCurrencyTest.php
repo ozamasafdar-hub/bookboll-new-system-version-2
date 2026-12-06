@@ -145,3 +145,16 @@ it('still returns the currency on the bookings list', function () {
 
     expect($row['currency'])->toBe('QAR');
 });
+
+
+it('does not expose marketplace loyalty balances to the provider booking viewer', function () {
+    $role=Role::findOrCreate('provider_admin','web');
+    $caps=Capabilities::roleMap()['provider_admin'] ?? [];
+    foreach($caps as $cap) Permission::findOrCreate($cap,'web');
+    $role->syncPermissions($caps);
+    $owner=User::factory()->create();$owner->assignRole('provider_admin');
+    $business=\App\Models\Business::create(['name'=>'Loyalty privacy','username'=>'loyalty-'.uniqid(),'owner_id'=>$owner->id,'status'=>'active']);
+    $booking=crmBooking(crmVenue(['currency_override'=>'QAR','owner_user_id'=>$owner->id,'business_id'=>$business->id,'operator_type'=>'provider']),User::factory()->create());
+    $this->actingAs($owner)->getJson('/api/admin/bookings/'.$booking->id.'/crm')->assertOk()->assertJsonMissingPath('data.customer.loyalty_points');
+    crm($booking)->assertOk()->assertJsonStructure(['data'=>['customer'=>['loyalty_points']]]);
+});

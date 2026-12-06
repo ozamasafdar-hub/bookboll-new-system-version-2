@@ -9,8 +9,8 @@ beforeEach(function () {
     foreach (['super_admin','provider_admin','provider_viewer'] as $role) Role::findOrCreate($role, 'web');
     $this->admin = User::factory()->create(); $this->admin->assignRole('super_admin');
     $this->owner = User::factory()->create(); $this->owner->assignRole('provider_admin');
-    $this->business = Business::create(['name'=>'QA Academy','username'=>'qa-academy','owner_id'=>$this->owner->id,'plan'=>'free']);
-    $this->venue = Venue::create(['name'=>'QA Academy venue','currency_override'=>'QAR','owner_user_id'=>$this->owner->id,'business_id'=>$this->business->id,'status'=>'active','phone'=>'+97455551234','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
+    $this->business = Business::create(['name'=>'QA Academy','username'=>'qa-academy','owner_id'=>$this->owner->id,'plan'=>'free','status'=>'active']);
+    $this->venue = Venue::create(['name'=>'QA Academy venue','currency_override'=>'QAR','owner_user_id'=>$this->owner->id,'business_id'=>$this->business->id,'status'=>'active','approval_status'=>'approved','phone'=>'+97455551234','maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
     $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
@@ -87,7 +87,7 @@ it('adds a suggested activity to the public catalogue only when the listing chan
     $this->putJson($url, $data)->assertOk()->assertJsonPath('data.stage_mode', 'content');
     $this->assertDatabaseHas('custom_types', $type + ['status' => 'pending']);
     $this->actingAs($this->admin);
-    $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve')->assertOk();
+    $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve', ['review_version'=>\App\Support\ApprovalReview::version($this->program->fresh())])->assertOk();
     $this->assertDatabaseHas('custom_types', $type + ['status' => 'approved']);
 });
 
@@ -107,7 +107,7 @@ it('keeps multiple coaches through draft, approval and both public membership de
     $this->getJson($public)->assertNotFound();
     $this->putJson($url.'/'.$draft['id'], $body + ['listing_details' => $terms])->assertOk()->assertJsonPath('data.stage_mode', 'full');
     $approve = '/api/admin/approvals/program/'.$draft['id'].'/approve';
-    $this->actingAs($this->admin)->postJson($approve)->assertOk();
+    $this->actingAs($this->admin)->postJson($approve, ['review_version'=>\App\Support\ApprovalReview::version(ClassProgram::findOrFail($draft['id']))])->assertOk();
     foreach (['', '?brand_owner='.$this->owner->id] as $channel) {
         $this->getJson($public.$channel)->assertOk()->assertJsonPath('data.program.coach_name', 'Dana')
             ->assertJsonPath('data.program.listing_details.coach_message', 'Welcome to class.')
@@ -117,7 +117,7 @@ it('keeps multiple coaches through draft, approval and both public membership de
         'coach_name' => 'Dani', 'listing_details' => ['coach_enabled' => true],
     ])->assertOk()->assertJsonPath('data.stage_mode', 'content');
     $this->getJson($public)->assertOk()->assertJsonPath('data.program.listing_details.coaches.0.name', 'Dana');
-    $this->actingAs($this->admin)->postJson($approve)->assertOk();
+    $this->actingAs($this->admin)->postJson($approve, ['review_version'=>\App\Support\ApprovalReview::version(ClassProgram::findOrFail($draft['id']))])->assertOk();
     $profiles[0]['name'] = 'Dani';
     $this->getJson($public)->assertOk()->assertJsonPath('data.program.listing_details.coaches', $profiles);
     $this->putJson($url.'/'.$draft['id'], $body + ['listing_details' => ['coach_enabled' => false, 'coaches' => $profiles]])->assertOk();

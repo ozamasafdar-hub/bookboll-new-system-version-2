@@ -67,6 +67,7 @@ final class PaymentDetailService
         $records = app(TransactionRecords::class);
         $costDetails = app(PaymentCostDetails::class);
         $costCache = [];
+        $refundCache = [];
         foreach ($related->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
             $booking = $group->first()->booking;
             $linkedBooking = $booking ?: $records->paymentBooking($group->first());
@@ -81,6 +82,9 @@ final class PaymentDetailService
                 $payment = $group->firstWhere('id', (int)($row['source_payment_id'] ?? $row['id']));
                 if (!$payment) continue;
                 $row = $this->report->describe($row, $payment, true);
+                $receiptIds = $row['source_receipt_ids'] ?? [];
+                $refundReceipt = count($receiptIds) === 1 ? $group->firstWhere('id', (int)$receiptIds[0]) : $payment;
+                $row['refund_evidence'] = $refundReceipt ? ($refundCache[$refundReceipt->id] ??= \App\Support\ReceiptRefundEvidence::forPayment($refundReceipt)) : null;
                 $member = $payment->source_type === 'membership' ? $records->payment($actor, $payment) : null;
                 $row['member_id'] = $member['member_id'] ?? null;
                 $promotion = $booking?->promotion_snapshot ?? $payment->financial_context['promotion_snapshot'] ?? null;

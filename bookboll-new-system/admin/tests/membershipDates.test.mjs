@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { datedScheduleIssue, finalInstalmentDate, termIssue } from '../src/lib/membershipSchedule.js'
+import { datedScheduleIssue, finalInstalmentDate, termIssue, addDatedClasses, classesOnDate } from '../src/lib/membershipSchedule.js'
 import { editMembership, changeMembershipFormat, membershipPayload, stepIssue } from '../src/lib/membershipPlanEditor.js'
 import { passEndsOn } from '../src/lib/memberSuite.js'
 
@@ -41,4 +41,22 @@ test('venue calendar dates, weekly overlaps and back-to-back sessions', () => {
   assert.match(datedScheduleIssue([{...date,start_time:'09:30'}],weekly,terms),/overlap/)
   assert.match(datedScheduleIssue([date,date],weekly,terms),/overlap/)
   assert.match(datedScheduleIssue([{...date,date:'2027-04-01'}],[],terms),/inside/)
+})
+
+
+test('bulk date entry is atomic, idempotent and respects weekly classes and term bounds',()=>{
+  const terms={access_window:'fixed',term_starts_on:'2026-12-01',term_ends_on:'2026-12-31'}
+  const weekly=[{weekday:1,start_time:'09:00',end_time:'10:00'}]
+  const result=addDatedClasses([],['2026-12-08','2026-12-09'],'10:00','11:00',weekly,terms)
+  assert.equal(result.rows.length,2)
+  assert.equal(addDatedClasses(result.rows,['2026-12-08'],'10:00','11:00',weekly,terms).rows.length,2)
+  assert.match(addDatedClasses(result.rows,['2026-12-07','2026-12-10'],'09:30','10:30',weekly,terms).error,/overlap/)
+  assert.match(addDatedClasses(result.rows,['2027-01-01'],'10:00','11:00',weekly,terms).error,/inside/)
+  assert.equal(result.rows.length,2)
+  const changed=addDatedClasses(result.rows,['2026-12-08'],'11:00','12:00',weekly,terms,result.rows[0])
+  assert.deepEqual(changed.rows.map(r=>r.start_time),['11:00','10:00'])
+  assert.equal(classesOnDate('2026-12-07',result.rows,weekly,terms)[0].weekly,true)
+  weekly[0].start_time='08:00'
+  assert.equal(classesOnDate('2026-12-07',result.rows,weekly,terms)[0].start_time,'08:00')
+  assert.equal(classesOnDate('2027-01-04',result.rows,weekly,terms).length,0)
 })

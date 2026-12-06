@@ -4,7 +4,7 @@ import WalletDrawer from "./WalletDrawer.vue"
 import EstimatedAmount from './EstimatedAmount.vue'
 import RefundAttribution from './RefundAttribution.vue'
 import HandoverReceiptDetails from './HandoverReceiptDetails.vue'
-import { computed, ref, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted, nextTick } from 'vue'
 import { Search, SlidersHorizontal, X, ArrowUpRight, ChevronRight, Copy, Check, CalendarDays, ReceiptText } from 'lucide-vue-next'
 import BookingDetailModal from './BookingDetailModal.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
@@ -23,6 +23,7 @@ import { CAP } from '../lib/permissions.js'
 const props = defineProps({ wallet: Object, detail: Object, filters: Object, loading: Boolean, admin: Boolean })
 const emit = defineEmits(['update:filters','updated','payouts'])
 const { can } = useCurrentUser()
+const focusedStatement=ref(''), tableElement=ref(null)
 const selected=ref(null),bookingId=ref(null),moreFilters=ref(false),copied=ref(false)
 const route=useRoute(),router=useRouter()
 const customerRecord=ref(null), recordError=ref('')
@@ -37,15 +38,16 @@ watch(()=>[props.wallet.id,selected.value?.id],async ([wallet,id],old,onCleanup)
 watch(()=>[props.wallet.id,route.query.wallet,route.query.entry],async ([wallet,requested,entry],old,onCleanup)=>{
   let active=true
   onCleanup(()=>{active=false})
+  focusedStatement.value=''
   if(String(wallet)!==String(requested) || !/^\d+$/.test(String(entry||'')))return
   const r=await apiFetch('/admin/business-wallets/'+wallet+'/entries',{query:{statement:1,entry_id:entry}})
   if(!active)return
-  if(r.success && r.data.entries.data.length===1)open(r.data.entries.data[0])
+  if(r.success && r.data.entries.data.length===1){focusedStatement.value=r.data.entries.data[0].statement_id;open(r.data.entries.data[0]);await nextTick();tableElement.value?.querySelector('.wa-focused')?.scrollIntoView({block:'center'})}
   else recordError.value='This wallet entry is unavailable.'
 },{immediate:true})
 function closeEntry(){
   selected.value=null
-  if(route.query.entry){const query={...route.query};delete query.entry;router.replace({query})}
+  // Keep the linked adjustment visible after closing its details. Clear filters returns to all entries.
 }
 const search=ref(props.filters.search||'')
 let searchTimer
@@ -101,7 +103,7 @@ const entries=computed(()=>props.detail?.entries?.data||[])
 watch(entries,rows=>{if(selected.value){const fresh=rows.find(e=>e.statement_id===selected.value.statement_id);if(fresh)selected.value=fresh}})
 const pagination=computed(()=>props.detail?.entries||{})
 const filterCount=computed(()=>['from','to','channel','type','state'].filter(k=>props.filters[k]).length)
-const filtered=computed(()=>filterCount.value||props.filters.search||props.filters.booking_id)
+const filtered=computed(()=>filterCount.value||props.filters.search||props.filters.booking_id||props.filters.entry_id)
 const invalidDates=computed(()=>props.filters.from&&props.filters.to&&props.filters.from>props.filters.to)
 function setFilter(k,v){emit('update:filters',{...props.filters,[k]:v,page:1})}
 function clearFilters(){clearTimeout(searchTimer);search.value='';emit('update:filters',{from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:'',page:1})}
@@ -139,10 +141,10 @@ function period(value){
    <label>Funds<select :value="filters.state" @change="setFilter('state',$event.target.value)"><option value="">All funds</option><option value="held">Under process</option><option value="available">Cleared / posted</option></select></label>
   </div><p v-if="invalidDates" role="alert" class="wa-error">Choose an end date on or after the start date.</p>
  </div>
- <div class="wa-result-bar"><span role="status">{{loading?'Updating…':(pagination.total||0)+' '+(pagination.total===1?'transaction':'transactions')}} · {{wallet.currency||'Settlement currency not assigned yet'}}</span><span v-if="filters.state==='next_month'" class="wa-filter-chip">Under process <button class="wa-icon" aria-label="Clear processing filter" @click="setFilter('state','')"><X :size="13"/></button></span><span v-if="filters.booking_id" class="wa-filter-chip">One booking <button class="wa-icon" aria-label="Show all bookings" @click="setFilter('booking_id','')"><X :size="13"/></button></span><button v-if="filtered" class="wa-text-button" @click="clearFilters">Clear filters</button></div>
- <div class="wa-table-wrap" :aria-busy="loading"><WalletTable class="wa-statement">
+ <div class="wa-result-bar"><span role="status">{{loading?'Updating…':(pagination.total||0)+' '+(pagination.total===1?'transaction':'transactions')}} · {{wallet.currency||'Settlement currency not assigned yet'}}</span><span v-if="filters.state==='next_month'" class="wa-filter-chip">Under process <button class="wa-icon" aria-label="Clear processing filter" @click="setFilter('state','')"><X :size="13"/></button></span><span v-if="filters.booking_id" class="wa-filter-chip">One booking <button class="wa-icon" aria-label="Show all bookings" @click="setFilter('booking_id','')"><X :size="13"/></button></span><span v-if="filters.entry_id" class="wa-filter-chip">Linked adjustment / entry</span><button v-if="filtered" class="wa-text-button" @click="clearFilters">Clear filters</button></div>
+ <div ref="tableElement" class="wa-table-wrap" :aria-busy="loading"><WalletTable class="wa-statement">
   <thead><tr><th>Date</th><th>Transaction</th><th>Status</th><th class="wa-number">Amount</th><th class="wa-number">Balance after</th><th><span class="wa-sr">Details</span></th></tr></thead>
-  <tbody><tr v-for="e in entries" :key="e.statement_id">
+  <tbody><tr v-for="e in entries" :key="e.statement_id" :class="{'wa-focused':e.statement_id===focusedStatement}" :aria-current="e.statement_id===focusedStatement ? 'true' : undefined">
    <td class="ws-date">{{date(e.created_at)}}<small>{{time(e.created_at)}}</small></td>
    <td class="ws-description">
      <div class="ws-title"><button class="wa-activity" @click="open(e)">{{title(e)}}</button><InfoTip :label="'About '+title(e)" :text="explanation(e)"/></div>
@@ -209,4 +211,5 @@ function period(value){
 @media(max-width:700px){.wa-statement tbody tr{grid-template-areas:'description amount' 'description balance' 'status details' 'date date';gap:10px 12px;padding:18px 14px}.wa-statement .ws-description{grid-area:description}.wa-statement .ws-date{grid-area:date;display:flex;gap:8px;font-size:11px;color:var(--text-muted)}.wa-statement .ws-date small{margin:0}.wa-statement .ws-amount{grid-area:amount}.wa-statement .ws-balance{grid-area:balance;font-size:11px;align-self:start}.wa-statement .ws-status{grid-area:status}.wa-statement .ws-details{grid-area:details;justify-self:end;width:auto!important}.wa-statement .ws-mobile-label{display:inline}.wa-statement .wa-truncate{font-size:10px}.wa-statement .ws-details button{min-height:32px}}
 .wa>.wa-periods{padding:18px 20px 0;margin:0;flex-wrap:wrap}@media(max-width:700px){.wa>.wa-periods{padding-inline:14px}}
 .ws-title,.ws-links{display:flex;align-items:center;gap:4px 10px}.ws-links{flex-wrap:wrap;margin-top:3px}.ws-links a,.ws-links button{display:inline-flex;align-items:center;gap:3px;min-height:26px;font-size:12px;font-weight:600;color:var(--primary);text-decoration:none}.ws-links a:hover,.ws-links a:focus-visible{text-decoration:underline}.ws-title :deep(.infotip){min-width:28px;min-height:28px;margin:0}.ws-title .wa-activity{min-width:0;text-align:start}
+.wa-table-wrap :deep(tr.wa-focused td){background:var(--primary-soft,#eef4ff);border-top:2px solid var(--primary);border-bottom:2px solid var(--primary)}.wa-table-wrap :deep(tr.wa-focused td:first-child){box-shadow:inset 4px 0 var(--primary)}
 </style>

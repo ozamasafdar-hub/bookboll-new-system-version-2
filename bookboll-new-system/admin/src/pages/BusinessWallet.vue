@@ -29,7 +29,7 @@ async function reviewQueued(p){businessId.value=String(p.business_id);await next
 let entryRequest=0, loadRequest=0, selectionInitialized=false, selecting=false, entriesTimer, indexAbort, entryAbort, activeEntryKey='', activeEntries
 const shortDate=v=>v?new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',timeZone:wallet.value?.timezone||undefined}):'—'
 function closeManagement(){if(!busy.value){bankOpen.value=false;review.value=null}}
-const filters=ref({from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:String(route.query.booking||''),page:1})
+const filters=ref({from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:String(route.query.booking||''),entry_id:String(route.query.entry||''),page:1})
 const bankOpen=ref(false),bank=ref({}),confirmed=ref(false),autoPayout=ref(true),review=ref(null),notes=ref(''),receipt=ref(null)
 const business=computed(()=>data.value?.businesses.find(b=>String(b.id)===businessId.value))
 const wallets=computed(()=>businessAudWallets(data.value,businessId.value))
@@ -68,15 +68,15 @@ function entries(){
   return activeEntries
 }
 function scheduleEntries(delay=0){if(selecting)return;clearTimeout(entriesTimer);entriesTimer=setTimeout(entries,delay)}
-watch(businessId,()=>{if(selecting)return;walletId.value='';detail.value=null;filters.value={...filters.value,search:'',booking_id:String(route.query.business)===businessId.value?String(route.query.booking||''):'',page:1};if(String(route.query.business||'')!==businessId.value)rememberWallet();load()})
+watch(businessId,()=>{if(selecting)return;walletId.value='';detail.value=null;filters.value={...filters.value,search:'',booking_id:String(route.query.business)===businessId.value?String(route.query.booking||''):'',entry_id:String(route.query.business)===businessId.value?String(route.query.entry||''):'',page:1};if(String(route.query.business||'')!==businessId.value)rememberWallet();load()})
 watch(walletId,()=>{detail.value=null;filters.value.page=1;if(!walletId.value)return;scheduleEntries();if(!selecting)rememberWallet()})
 function rememberWallet(){
-  const query = {...route.query, business:businessId.value||undefined, wallet:walletId.value||undefined, booking:filters.value.booking_id||undefined}
+  const query = {...route.query, business:businessId.value||undefined, wallet:walletId.value||undefined, booking:filters.value.booking_id||undefined, entry:filters.value.entry_id||undefined}
   if (String(route.query.wallet || '') !== walletId.value) delete query.entry
   router.replace({query})
 }
 watch(()=>JSON.stringify(filters.value),(value,previous)=>{scheduleEntries(JSON.parse(value).search!==JSON.parse(previous||'{}').search?250:0);if(!selecting&&walletId.value)rememberWallet()})
-watch(()=>[route.query.business,route.query.wallet,route.query.booking],async([bid,wid,booking])=>{if(!data.value||selecting)return;const selected=walletBusinessSelection(data.value,{business:bid,wallet:wid});if(selected!==businessId.value){businessId.value=selected;return}if(wid&&wallets.value.some(w=>String(w.id)===String(wid))&&String(wid)!==walletId.value)walletId.value=String(wid);if(String(booking||'')!==filters.value.booking_id){filters.value={...filters.value,booking_id:String(booking||''),page:1};tab.value='ledger'}})
+watch(()=>[route.query.business,route.query.wallet,route.query.booking,route.query.entry],async([bid,wid,booking,entry])=>{if(!data.value||selecting)return;const selected=walletBusinessSelection(data.value,{business:bid,wallet:wid});if(selected!==businessId.value){businessId.value=selected;return}if(wid&&wallets.value.some(w=>String(w.id)===String(wid))&&String(wid)!==walletId.value)walletId.value=String(wid);if(String(entry||'')!==String(filters.value.entry_id||'')){filters.value={...filters.value,entry_id:String(entry||''),page:1};tab.value='ledger'}if(String(booking||'')!==filters.value.booking_id){filters.value={...filters.value,booking_id:String(booking||''),page:1};tab.value='ledger'}})
 function openDirectoryWallet(row){tab.value='ledger';router.push({path:'/payment-setup',query:{...route.query,business:String(row.business.id),wallet:row.wallet?String(row.wallet.id):undefined,booking:undefined,entry:undefined}})}
 async function action(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 function editBank(){const source=wallet.value||business.value;bank.value={country:source.bank_country||'',bank_name:'',holder:'',iban:'',account:'',routing:'',swift:''};confirmed.value=false;autoPayout.value=source.auto_payout??true;bankOpen.value=true}

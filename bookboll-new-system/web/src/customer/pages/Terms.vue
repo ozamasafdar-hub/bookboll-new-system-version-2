@@ -110,7 +110,8 @@ const SECTIONS = [
         <ul>
           <li>Promo codes apply to the payment being made today, respect their published limits (audience, usage caps, expiry) and can't be exchanged for cash.</li>
           <li>Loyalty points are earned and redeemable <b>on the Bookboll marketplace only</b> (not on provider websites), on online payments. Redeemed points reduce what you pay; they have no cash value and expire with your account.</li>
-          <li>Point redemptions are funded by Bookboll out of its own platform fee — never by the venue. Bookboll may change earn/redeem rates, pause redemption at a venue, or withdraw the loyalty program; points already earned keep no cash value either way.</li>
+          <li>Bookboll funds points discounts from its eligible platform fee for that checkout. Redemption cannot exceed that fee, your available points, the amount due online, or the country’s redemption limit, whichever is lowest. The facility or host keeps their share. A booking with no eligible Bookboll fee has no points discount.</li>
+          <li>Eligible checkout pages show the exact points discount before you confirm. It can vary between bookings and is recalculated when the booking or a promo changes. Points cannot reduce an amount payable at the venue. Bookboll may change earn/redeem rates, pause redemption at a venue, or withdraw the loyalty program; points have no cash value.</li>
           <li>Abusing offers (fake accounts, card cycling, code sharing outside the rules) forfeits the benefit and can lead to a ban.</li>
         </ul>
       </section>
