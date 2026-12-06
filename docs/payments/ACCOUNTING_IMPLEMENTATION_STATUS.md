@@ -1,0 +1,53 @@
+# Accounting implementation and verification
+
+Policy version: `bookboll-accounting-2026-12-06-v1`, approved 6 December 2026.
+
+## Release boundary
+
+This release implements the isolated shadow journal foundation. It is **not an authoritative cutover or a completed implementation of all 78 acceptance criteria**. Existing booking, payment, wallet and payout dispatch paths remain the financial authority. The new services have no Stripe/Wise send capability. `ACCOUNTING_SHADOW_ENABLED` defaults to false; it gates the explicit capture import command, not the existing money dispatcher. No production flag or monetary balance is changed by this release.
+
+The approved decisions are recorded in [the policy register](ACCOUNTING_POLICY_DECISIONS.md). Provider requests are to be generated automatically at month-end, approved by superadmin, then executed automatically. Bookboll withdrawals alone are manually initiated and approved. The new journal's future dispatch integration must implement that approved flow; the foundation does not claim to have replaced the current worker.
+
+## Implemented foundation
+
+- Balanced integer-minor-unit journal events, immutable evidence versions, saved owner/fee-payer snapshots, source identity, policy version and audit actor/reason.
+- Database update/delete protection and compensating reversal links. Database administrators still require separate DDL/backup controls before cutover.
+- Scope locks and database uniqueness serialize shared-pool operations. Repeated identical events reuse the original posting; changed facts conflict.
+- Complete-charge capture allocation, including multi-provider charge children, Bookboll-owned receipts and distinct processing-fee payers. A receipt/charge cannot be recaptured with a different balance-transaction identity.
+- Saved-receipt capture adapter, isolated from legacy wallet writes. Missing original ownership or exact settlement evidence is rejected, not guessed from current venue ownership.
+- Charge-only automatic Stripe payout membership and unique Wise arrival reconciliation. Calendar Wednesday and Stripe availability alone do not release entitlement. Adjusted/netted batches are held pending their complete debit adapter.
+- Original-currency system-fee debt and oldest finalized debt collection using each eligible funding receipt's actual gross conversion. No second revenue/cash posting; unrelated fee collection survives a later refund.
+- Identified full/reviewed partial refund authorization, actual settlement, original-fee-payer FX/cost allocation and proven no-effect failure compensation.
+- Identified full dispute debit/loss/actual return and separately evidenced dispute fees/returns, including provisional versus finalized provider debt.
+- Shadow payout reservation, confirmed funding/sending, no-effect cancellation and actual partial principal returns. Provider money is protected from company withdrawal. Wise fees reduce the receiver's amount. Unknown outcomes retain reservations.
+- Approved payout policy evaluation: owner/cash capacity, fresh verification, reconciliation, suspension, fingerprint approval and whole-request exceptions. AUD 50 minimum is beneficiary principal after fees; ceilings use source debit.
+
+## Verification performed
+
+- Local SQLite regression tests for the new posting/policy services, including repeated identities, fees, FX, source allocation and exceptions.
+- Two independent PHP processes on MariaDB: simultaneous competing reservations cannot overspend; duplicate requests create one reservation.
+- Existing cancellation, wallet audit, availability, settlement, Bookboll wallet, security and shared-charge suites remain passing.
+- `preview:verify-accounting-journal` runs the real database write path with synthetic receipt/settlement/refund/dispute/payout fixtures and the 19 literal posting examples. It performs 49 checks, rejects history tampering, makes no gateway calls and rolls back every fixture write.
+- `accounting:shadow-readiness` reports saved source-field coverage, by module and missing-evidence category. It does not turn imported data into verified Stripe/Wise evidence and does not authorize payout.
+
+Local results on 6 December 2026: **318 tests / 1,339 assertions passed**: 54 new isolated accounting tests (242 assertions), 2 real MariaDB concurrency tests (11), 57 existing cancellation tests (186), and 205 existing wallet/audit/clearing/security/shared-charge tests (900). The rollback verifier separately passed 49 checks on MariaDB. The document validator passed all references and the 19 literal scenarios / 168 events / 355 lines; example SHA-256 is `59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b`.
+
+The MariaDB verifier caught ISO timestamp strings that SQLite accepted; debt due dates now normalize to UTC database timestamps. Duplicate receipt/charge identities and the net-after-Wise-fee provider minimum also have dedicated regressions. Passing these checks is not proof of live settlement or a 30-day observation period. Railway deployment evidence is appended after deployment verification.
+
+## Work remaining before authoritative operation
+
+| Area | Remaining work and gate |
+| --- | --- |
+| Source coverage | Persistent adapters for every F01–F26 family, original pending capture, offline fee assessment/cancellation, plans/domains, promotions and supplier obligations. Capture-field completeness alone is insufficient. |
+| Processor reconciliation | Full statement reconciliation including refunds, disputes, processing adjustments, negative/netted payouts, failed/reversed Stripe payouts, actual fee returns and corrections. Charge-only batches must not be used as a shortcut. |
+| Complex reversals | Unidentified external partial-refund cash and review suspense; overlapping/partial disputes, out-of-order fee notifications, failed-refund cash returns and post-resolution transitions. Preserve actual cash immediately and hold uncertain ownership. |
+| Bank costs | Wise returned-fee and separately proved return-cost adapters; actual arrival/return/timeout evidence. Unreturned principal remains a claim, never an invented fee. |
+| Eligibility and payouts | Persisted source-lot cutoff selection, approval/outbox worker, exact request replacement rules, global suspension at all dispatch boundaries, counters tied atomically to reservations, fresh external verification and one dispatcher authority epoch. Pure policy tests do not establish these integrations. |
+| Projections and operation | Rebuildable provider/company wallet projections, source-to-journal discrepancy queues, dashboard alerts, liquidity and owned-cash reconciliation, ongoing scheduler ingestion with durable checkpoints. |
+| Historical migration | Read-only backfill, explain every source/owner/currency difference, approve correction batches, compare existing balances without overwriting them. No balancing plugs. |
+| Accounting classification | Actual earning/tax/foreign-debt valuation/supplier mappings from the accounting reviewer. Until then captured receipts remain deferred/unclassified rather than reported as earned profit. |
+| Release | At least 30 days of complete parallel shadow operation including a real month-end, full acceptance matrix, reconciliation, recovery rehearsal, authorized controlled external settlement tests and explicit cutover approval. This period has not started with this foundation deployment. |
+
+## Recovery
+
+This phase can be disabled by leaving capture ingestion off. Existing business tables and dispatch paths do not depend on the shadow tables. Retain a populated journal and its evidence: its migration intentionally refuses a destructive rollback after postings exist. Preview verifier writes are rolled back. Later cutover rollback must use the authority-epoch/outbox recovery design in the specification, not dual dispatch or deletion of financial history.

@@ -1,0 +1,3366 @@
+{
+  "schema_version": 1,
+  "prepared_date": "2026-12-06",
+  "status": "Illustrative specification examples; not executed application or bank tests.",
+  "conventions": {
+    "amounts": "Integer currency minor units.",
+    "signed_expected_balances": "Debit positive; credit negative; zero accounts omitted.",
+    "currencies": "Each journal event balances independently per currency; never aggregate unlike currencies.",
+    "assumptions": "Amounts and policy choices are illustrative. OPEN decision identifiers are not approved defaults.",
+    "verification": "Literal expected endings are independent assertions, not generated from the actual totals."
+  },
+  "scenarios": [
+    {
+      "id": "EX01",
+      "title": "External full online booking or membership",
+      "policy_assumptions": [
+        "Saved company allocation 10; processing fee 3 paid by provider.",
+        "Company earning event is satisfied for this arithmetic example."
+      ],
+      "events": [
+        {
+          "key": "EX01:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX01:2:processing_fee",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 300
+            }
+          ]
+        },
+        {
+          "key": "EX01:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX01:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX01:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX01:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 9700,
+          "L_PROVIDER_AVAILABLE": -8700,
+          "R_COMMISSION": -1000
+        }
+      },
+      "notes": []
+    },
+    {
+      "id": "EX02",
+      "title": "Initial deposit; Bookboll bears its processing fee",
+      "policy_assumptions": [
+        "Online deposit 20 includes saved commission 10; processing fee 1 paid by Bookboll.",
+        "Provider records arrival payment 80 directly; it does not enter platform treasury."
+      ],
+      "events": [
+        {
+          "key": "EX02:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX02:2:processing_fee",
+          "lines": [
+            {
+              "account": "E_PROCESSING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100
+            }
+          ]
+        },
+        {
+          "key": "EX02:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1900
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1900
+            }
+          ]
+        },
+        {
+          "key": "EX02:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1900
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1900
+            }
+          ]
+        },
+        {
+          "key": "EX02:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1900
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1900
+            }
+          ]
+        },
+        {
+          "key": "EX02:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 1900,
+          "L_PROVIDER_AVAILABLE": -1000,
+          "R_COMMISSION": -1000,
+          "E_PROCESSING": 100
+        }
+      },
+      "notes": [
+        "The provider-direct arrival receipt is a commercial collection record, not a journal cash receipt for Bookboll."
+      ]
+    },
+    {
+      "id": "EX03",
+      "title": "Unrelated funding refund after system-fee collection and provider payout",
+      "policy_assumptions": [
+        "D02 approved for this example: the legitimate collected fee stays collected.",
+        "Commission and processing fee are zero to isolate fee recovery.",
+        "Verified company capital finances the refund; a receivable alone cannot finance it."
+      ],
+      "events": [
+        {
+          "key": "EX03:1:system_fee_assessed",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "R_SYSTEM",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX03:2:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:7:system_fee_collected",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX03:8:payout_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX03:9:payout_fund",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX03:10:payout_sent",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX03:11:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:12:refund_authorized",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:13:refund_debit",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX03:14:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX03:15:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX03:16:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX03:17:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX03:18:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX03:19:refund_debt_recovered",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 51000,
+          "L_PROVIDER_AVAILABLE": -40000,
+          "R_SYSTEM": -1000,
+          "EQ_CAPITAL": -10000
+        }
+      },
+      "notes": [
+        "R_SYSTEM remains 10 throughout collection and refund; the later provider entitlement is 400."
+      ]
+    },
+    {
+      "id": "EX04",
+      "title": "Bookboll-owned venue receipt",
+      "policy_assumptions": [
+        "Bookboll owns the full receipt and bears its processing fee.",
+        "Company earning event is satisfied."
+      ],
+      "events": [
+        {
+          "key": "EX04:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "R_OWN",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX04:2:processing_fee",
+          "lines": [
+            {
+              "account": "E_PROCESSING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 300
+            }
+          ]
+        },
+        {
+          "key": "EX04:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX04:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX04:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 9700,
+          "R_OWN": -10000,
+          "E_PROCESSING": 300
+        }
+      },
+      "notes": [
+        "No external provider liability is created."
+      ]
+    },
+    {
+      "id": "EX05",
+      "title": "Original QAR system fee settled against AUD provider funds",
+      "policy_assumptions": [
+        "D03 approved quote fixes QAR 10 at AUD 4; no FX markup.",
+        "Native-currency bridge legs are not statutory valuation or spendable cash."
+      ],
+      "events": [
+        {
+          "key": "EX05:1:system_fee_assessed",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "QAR",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "R_SYSTEM",
+              "currency": "QAR",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX05:2:original_currency_debt_closed",
+          "lines": [
+            {
+              "account": "A_FX_BRIDGE",
+              "currency": "QAR",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "QAR",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX05:3:settlement_currency_debt_established",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 400
+            },
+            {
+              "account": "A_FX_BRIDGE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 400
+            }
+          ]
+        },
+        {
+          "key": "EX05:4:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX05:5:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX05:6:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX05:7:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX05:8:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX05:9:fee_setoff",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 400
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 400
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "QAR": {
+          "A_FX_BRIDGE": 1000,
+          "R_SYSTEM": -1000
+        },
+        "AUD": {
+          "A_WISE": 10000,
+          "L_PROVIDER_AVAILABLE": -9600,
+          "A_FX_BRIDGE": -400
+        }
+      },
+      "notes": [
+        "Conversion group EX05-FX1 links QAR 1000 minor units to AUD 400 minor units at 0.4 AUD per QAR. Never sum the currency columns."
+      ]
+    },
+    {
+      "id": "EX06",
+      "title": "Full refund after provider payout",
+      "policy_assumptions": [
+        "Company allocation 10 is refundable; original provider processing fee 3 is not returned.",
+        "Company capital finances the external refund."
+      ],
+      "events": [
+        {
+          "key": "EX06:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX06:2:processing_fee",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 300
+            }
+          ]
+        },
+        {
+          "key": "EX06:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX06:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX06:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX06:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        },
+        {
+          "key": "EX06:7:payout_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        },
+        {
+          "key": "EX06:8:payout_fund",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        },
+        {
+          "key": "EX06:9:payout_sent",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        },
+        {
+          "key": "EX06:10:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX06:11:refund_authorized",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_REVERSAL",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX06:12:refund_debit",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 1000,
+          "D_PROVIDER": 9000,
+          "R_COMMISSION": -1000,
+          "R_REVERSAL": 1000,
+          "EQ_CAPITAL": -10000
+        }
+      },
+      "notes": [
+        "The provider owes 90 after having received 87; the original 3 fee remains its cost."
+      ]
+    },
+    {
+      "id": "EX07",
+      "title": "Partial refund; original processing fee retained",
+      "policy_assumptions": [
+        "Refund 30 of principal 100; saved refundable commission allocation is 3 of original 10.",
+        "Original fee 3 stays with provider. No additional fee or FX."
+      ],
+      "events": [
+        {
+          "key": "EX07:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX07:2:processing_fee",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 300
+            }
+          ]
+        },
+        {
+          "key": "EX07:3:partial_refund_authorized",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2700
+            },
+            {
+              "account": "R_REVERSAL",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 3000
+            }
+          ]
+        },
+        {
+          "key": "EX07:4:partial_refund_debit",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 3000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 3000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_STRIPE_PENDING": 6700,
+          "L_PROVIDER_PENDING": -6000,
+          "R_COMMISSION": -1000,
+          "R_REVERSAL": 300
+        }
+      },
+      "notes": [
+        "Provider 60 plus net company income 7 equals Stripe cash 67; Wise available remains zero."
+      ]
+    },
+    {
+      "id": "EX08",
+      "title": "Refund FX loss borne by provider",
+      "policy_assumptions": [
+        "Original refund carrying value AUD 40; actual debit AUD 42.",
+        "Original processing-fee payer is provider; verified company funding covers the 2 liquidity gap."
+      ],
+      "events": [
+        {
+          "key": "EX08:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08:3:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 200
+            }
+          ]
+        },
+        {
+          "key": "EX08:4:refund_authorized",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08:5:actual_refund",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4200
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "D_PROVIDER": 200,
+          "EQ_CAPITAL": -200
+        }
+      },
+      "notes": []
+    },
+    {
+      "id": "EX08B",
+      "title": "Refund FX loss borne by Bookboll",
+      "policy_assumptions": [
+        "Original carrying value AUD 40; actual debit AUD 42.",
+        "Original fee payer is Bookboll; company funding covers the 2 liquidity gap."
+      ],
+      "events": [
+        {
+          "key": "EX08B:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "R_OWN",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08B:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08B:3:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 200
+            }
+          ]
+        },
+        {
+          "key": "EX08B:4:refund_authorized",
+          "lines": [
+            {
+              "account": "R_REVERSAL",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08B:5:actual_refund",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "E_FX",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4200
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "R_OWN": -4000,
+          "R_REVERSAL": 4000,
+          "E_FX": 200,
+          "EQ_CAPITAL": -200
+        }
+      },
+      "notes": []
+    },
+    {
+      "id": "EX08C",
+      "title": "Refund FX gain belongs to provider",
+      "policy_assumptions": [
+        "Original carrying value AUD 40; actual debit AUD 38.",
+        "Original fee payer is provider; unsettled gain is not available for payout."
+      ],
+      "events": [
+        {
+          "key": "EX08C:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08C:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08C:3:refund_authorized",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 4000
+            }
+          ]
+        },
+        {
+          "key": "EX08C:4:actual_refund",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 4000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 3800
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 200
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_STRIPE_AVAILABLE": 200,
+          "L_PROVIDER_PENDING": -200
+        }
+      },
+      "notes": []
+    },
+    {
+      "id": "EX09",
+      "title": "Provider transfer returned; original transfer fee not returned",
+      "policy_assumptions": [
+        "D08 illustrative choice: provider pays fee 2 from total budget 100.",
+        "Verified returned principal 98; original fee has not returned."
+      ],
+      "events": [
+        {
+          "key": "EX09:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:3:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:4:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:5:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:6:payout_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:7:payout_fund",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX09:8:payout_sent",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9800
+            }
+          ]
+        },
+        {
+          "key": "EX09:9:verified_return",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9800
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 9800,
+          "L_PROVIDER_AVAILABLE": -9800
+        }
+      },
+      "notes": [
+        "No restoration of the unreturned original 2 fee."
+      ]
+    },
+    {
+      "id": "EX10",
+      "title": "Partial bank return; Bookboll bears documented return charge",
+      "policy_assumptions": [
+        "D08 illustrative choice: provider paid original fee 2; Bookboll bears separate return charge 8.",
+        "Return evidence establishes principal 98, charge 8, actual cash 90."
+      ],
+      "events": [
+        {
+          "key": "EX10:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:3:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:4:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:5:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:6:payout_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:7:payout_fund",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX10:8:payout_sent",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9800
+            }
+          ]
+        },
+        {
+          "key": "EX10:9:verified_return_and_cost",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "E_TRANSFER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 800
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9800
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 9000,
+          "E_TRANSFER": 800,
+          "L_PROVIDER_AVAILABLE": -9800
+        }
+      },
+      "notes": [
+        "The restored provider claim is 98 but cash is 90. Outbound eligibility is blocked until the 8 shortfall is funded; no fictional cash credit."
+      ]
+    },
+    {
+      "id": "EX11",
+      "title": "Manual Bookboll withdrawal to another company bank account",
+      "policy_assumptions": [
+        "D09 destination is the same legal entity; this is not an owner distribution.",
+        "Source total 100 includes transfer fee 2."
+      ],
+      "events": [
+        {
+          "key": "EX11:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "R_OWN",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX11:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX11:3:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX11:4:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX11:5:withdrawal_funding",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "E_TRANSFER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 200
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX11:6:destination_bank_received",
+          "lines": [
+            {
+              "account": "A_COMPANY_BANK",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9800
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9800
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_COMPANY_BANK": 9800,
+          "E_TRANSFER": 200,
+          "R_OWN": -10000
+        }
+      },
+      "notes": [
+        "Only the fee is an expense; transfer principal remains company cash."
+      ]
+    },
+    {
+      "id": "EX12",
+      "title": "Unknown Wise deposit subsequently matched to Stripe payout",
+      "policy_assumptions": [
+        "The imported bank credit initially lacks matching Stripe evidence.",
+        "Once proven, the same bank line is classified without adding another bank asset."
+      ],
+      "events": [
+        {
+          "key": "EX12:1:unknown_bank_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_BANK_UNKNOWN",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX12:2:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX12:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX12:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX12:5:bank_match",
+          "lines": [
+            {
+              "account": "L_BANK_UNKNOWN",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX12:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 10000,
+          "L_PROVIDER_AVAILABLE": -9000,
+          "R_COMMISSION": -1000
+        }
+      },
+      "notes": []
+    },
+    {
+      "id": "EX13",
+      "title": "Dispute won; provider dispute fee not returned",
+      "policy_assumptions": [
+        "Provider is original fee payer and owes actual 25 dispute fee.",
+        "D04 permits recovery of this actual fee from later cleared funds."
+      ],
+      "events": [
+        {
+          "key": "EX13:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX13:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:3:dispute_principal_withdrawn",
+          "lines": [
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:4:provider_claim_held",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13:5:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13:6:provider_dispute_fee",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13:7:principal_returned",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:8:provider_claim_restored",
+          "lines": [
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13:9:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:10:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:11:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13:12:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13:13:fee_debt_recovered",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 10000,
+          "L_PROVIDER_AVAILABLE": -6500,
+          "R_COMMISSION": -1000,
+          "EQ_CAPITAL": -2500
+        }
+      },
+      "notes": [
+        "Winning returns principal only; it does not imply a fee return."
+      ]
+    },
+    {
+      "id": "EX13B",
+      "title": "Dispute fee later returned after fee debt was collected",
+      "policy_assumptions": [
+        "Actual separate fee return 25; the prior fee debt was already recovered."
+      ],
+      "events": [
+        {
+          "key": "EX13B:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:3:dispute_principal_withdrawn",
+          "lines": [
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:4:provider_claim_held",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:5:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:6:provider_dispute_fee",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:7:principal_returned",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:8:provider_claim_restored",
+          "lines": [
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:9:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:10:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:11:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:12:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX13B:13:fee_debt_recovered",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:14:fee_returned",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:15:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:16:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:17:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX13B:18:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 12500,
+          "L_PROVIDER_AVAILABLE": -9000,
+          "R_COMMISSION": -1000,
+          "EQ_CAPITAL": -2500
+        }
+      },
+      "notes": [
+        "Restore provider entitlement once; do not create a negative receivable or return dispute principal again."
+      ]
+    },
+    {
+      "id": "EX14",
+      "title": "Dispute lost",
+      "policy_assumptions": [
+        "Provider principal 90 and company commission 10; provider bears actual dispute fee 25.",
+        "Disputed principal had not yet been paid to provider."
+      ],
+      "events": [
+        {
+          "key": "EX14:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX14:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX14:3:dispute_principal_withdrawn",
+          "lines": [
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        },
+        {
+          "key": "EX14:4:provider_claim_held",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            }
+          ]
+        },
+        {
+          "key": "EX14:5:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX14:6:provider_dispute_fee",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2500
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2500
+            }
+          ]
+        },
+        {
+          "key": "EX14:7:dispute_lost",
+          "lines": [
+            {
+              "account": "L_PROVIDER_DISPUTE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_REVERSAL",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 1000
+            },
+            {
+              "account": "A_DISPUTE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 10000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "D_PROVIDER": 2500,
+          "EQ_CAPITAL": -2500,
+          "R_COMMISSION": -1000,
+          "R_REVERSAL": 1000
+        }
+      },
+      "notes": [
+        "The provider fee receivable survives. Held principal is extinguished, not assessed again as debt."
+      ]
+    },
+    {
+      "id": "EX15",
+      "title": "Recover refund debt 300 from later provider earnings 500",
+      "policy_assumptions": [
+        "No commission/fees to isolate principal debt recovery.",
+        "Company capital finances the refund after the initial provider payout."
+      ],
+      "events": [
+        {
+          "key": "EX15:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:2:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:3:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:4:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:5:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:6:payout_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:7:payout_fund",
+          "lines": [
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:8:payout_sent",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PAYOUT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 100000
+            },
+            {
+              "account": "A_OUTBOUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 100000
+            }
+          ]
+        },
+        {
+          "key": "EX15:9:verified_company_capital",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 30000
+            },
+            {
+              "account": "EQ_CAPITAL",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 30000
+            }
+          ]
+        },
+        {
+          "key": "EX15:10:refund_authorized",
+          "lines": [
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 30000
+            },
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 30000
+            }
+          ]
+        },
+        {
+          "key": "EX15:11:refund_debit",
+          "lines": [
+            {
+              "account": "L_REFUND",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 30000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 30000
+            }
+          ]
+        },
+        {
+          "key": "EX15:12:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX15:13:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX15:14:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX15:15:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX15:16:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 50000
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 50000
+            }
+          ]
+        },
+        {
+          "key": "EX15:17:debt_recovered",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 30000
+            },
+            {
+              "account": "D_PROVIDER",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 30000
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 50000,
+          "L_PROVIDER_AVAILABLE": -20000,
+          "EQ_CAPITAL": -30000
+        }
+      },
+      "notes": [
+        "Provider available is 200. Recovered 300 replenishes prior company funding; it is not new revenue."
+      ]
+    },
+    {
+      "id": "EX16",
+      "title": "Provider reserve and company-funded reserve remain separate",
+      "policy_assumptions": [
+        "D01 illustrative approval: provider risk reserve 20; company liquidity reserve 5.",
+        "Both reserves are internal restrictions on existing verified money."
+      ],
+      "events": [
+        {
+          "key": "EX16:1:capture",
+          "lines": [
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 10000
+            },
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9000
+            },
+            {
+              "account": "R_COMMISSION",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 1000
+            }
+          ]
+        },
+        {
+          "key": "EX16:2:processing_fee",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 300
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 300
+            }
+          ]
+        },
+        {
+          "key": "EX16:3:stripe_available",
+          "lines": [
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_PENDING",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX16:4:stripe_payout_debit",
+          "lines": [
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX16:5:matched_wise_credit",
+          "lines": [
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 9700
+            },
+            {
+              "account": "A_STRIPE_TRANSIT",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 9700
+            }
+          ]
+        },
+        {
+          "key": "EX16:6:provider_release",
+          "lines": [
+            {
+              "account": "L_PROVIDER_PENDING",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 8700
+            },
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 8700
+            }
+          ]
+        },
+        {
+          "key": "EX16:7:provider_risk_reserve",
+          "lines": [
+            {
+              "account": "L_PROVIDER_AVAILABLE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 2000
+            },
+            {
+              "account": "L_PROVIDER_RISK",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 2000
+            }
+          ]
+        },
+        {
+          "key": "EX16:8:company_cash_reserve",
+          "lines": [
+            {
+              "account": "A_WISE_RESERVE",
+              "currency": "AUD",
+              "side": "debit",
+              "amount_minor": 500
+            },
+            {
+              "account": "A_WISE",
+              "currency": "AUD",
+              "side": "credit",
+              "amount_minor": 500
+            }
+          ]
+        }
+      ],
+      "expected_end_balances": {
+        "AUD": {
+          "A_WISE": 9200,
+          "A_WISE_RESERVE": 500,
+          "L_PROVIDER_AVAILABLE": -6700,
+          "L_PROVIDER_RISK": -2000,
+          "R_COMMISSION": -1000
+        }
+      },
+      "notes": [
+        "Actual bank cash remains 97: provider free 67, provider held 20, company free 5 and company reserved 5. Provider reserve never becomes company revenue."
+      ]
+    }
+  ]
+}
