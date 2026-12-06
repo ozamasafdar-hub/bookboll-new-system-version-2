@@ -787,9 +787,9 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
 
               <div v-if="recurringEnabled && calendarMonth" class="nbm-calendar-wrap">
                 <div class="nbm-cal-header">
-                  <button class="nbm-cal-nav" @click="prevMonth"><ChevronLeft :size="16" /></button>
+                  <button class="nbm-cal-nav" aria-label="Previous month" @click="prevMonth"><ChevronLeft :size="16" /></button>
                   <span class="nbm-cal-month">{{ MONTHS[calendarMonth.month] }} {{ calendarMonth.year }}</span>
-                  <button class="nbm-cal-nav" @click="nextMonth"><ChevronRight :size="16" /></button>
+                  <button class="nbm-cal-nav" aria-label="Next month" @click="nextMonth"><ChevronRight :size="16" /></button>
                 </div>
                 <div class="nbm-cal-days-header">
                   <span v-for="d in DAYS" :key="d" class="nbm-cal-day-name">{{ d }}</span>
@@ -799,6 +799,8 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
                     <button
                       v-if="iso"
                       class="nbm-cal-btn"
+                      :aria-label="iso"
+                      :aria-pressed="iso===bookingDate || recurringDates.includes(iso)"
                       :class="{
                         'nbm-cal-today':       iso === todayIso,
                         'nbm-cal-primary':     iso === bookingDate,
@@ -1300,6 +1302,8 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
   .nbm-btn-apply-promo   { padding: 12px 16px; }
   .nbm-btn-save-customer { padding: 12px 16px; }
   .nbm-step-btn { width: 38px; height: 38px; }
-  .nbm-cal-nav  { width: 34px; height: 34px; }
+  .nbm-cal-nav  { width: 44px; height: 44px; }
+  .nbm-cal-cell { min-height:40px; aspect-ratio:auto; }
+  .nbm-recurring-summary { display:block; line-height:1.6; overflow-wrap:anywhere; }
 }
 </style>

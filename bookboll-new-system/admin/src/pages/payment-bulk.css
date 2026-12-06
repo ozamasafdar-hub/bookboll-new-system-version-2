@@ -4,6 +4,7 @@
 .pay-bulk-methods{border:0;margin:20px 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}.pay-bulk-methods legend{font-weight:600;font-size:14px;margin-bottom:10px}.pay-bulk-methods label{display:flex;align-items:center;gap:10px;padding:14px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px}.pay-bulk-methods label.active{border-color:var(--primary,#2563eb);background:var(--primary-soft,#eef4ff)}.pay-bulk-methods input{accent-color:var(--primary,#2563eb)}
 .pay-select-cell{width:40px!important;min-width:40px!important;text-align:center!important;padding:14px 10px!important}
 .pay-select-cell input{width:16px;height:16px;accent-color:var(--primary,#2563eb);cursor:pointer}
+@media(max-width:700px){.pay-table .pay-statement-row .pay-select-cell{width:auto!important;min-width:0!important;padding:0!important;text-align:start!important}}
 .pay-bulk-dialog{width:min(900px,100%);padding:0;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
 .pay-bulk-dialog .pay-detail-header small{font-size:10px;letter-spacing:.6px;color:var(--muted)}
 .pay-bulk-dialog .pay-detail-footer .btn.primary{background:var(--primary,#2563eb);color:#fff;border:1px solid var(--primary,#2563eb);border-radius:7px;padding:10px 16px}.pay-bulk-dialog .pay-detail-footer .btn.primary:disabled{opacity:.45;cursor:not-allowed}

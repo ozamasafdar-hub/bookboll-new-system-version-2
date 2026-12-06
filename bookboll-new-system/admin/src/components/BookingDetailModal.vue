@@ -910,10 +910,10 @@ function sendConfirmationEmail() {
             <div class="bdm-title">Booking details</div>
             <span v-if="booking" class="bdm-ref">{{ bookingRef }}</span>
           </div>
+          <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           <div class="bdm-header-actions">
             <button v-if="activeBooking && !booking?.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
             <button v-if="booking && !booking.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit"><Pencil :size="14" />Edit</button>
-            <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           </div>
         </div>
 
@@ -1421,6 +1421,7 @@ function sendConfirmationEmail() {
   padding: 18px 20px 14px; border-bottom: 1px solid var(--border, #e2e8f0); flex-shrink: 0;
 }
 .bdm-header-left { display: flex; flex-direction: column; gap: 3px; }
+.bdm-header { gap:12px; }.bdm-header-left { min-width:0; flex:1; }.bdm-header>.bdm-close { order:3; flex:none; }
 .bdm-title { font-size: 17px; font-weight: 700; color: var(--text, #0f172a); }
 .bdm-ref { font-size: 12px; color: var(--text-muted, #64748b); font-family: 'SF Mono', Monaco, monospace; }
 .bdm-close {
@@ -1851,4 +1852,8 @@ function sendConfirmationEmail() {
 @keyframes bdmSpin { to { transform: rotate(360deg); } }
 
 .bdm-related{padding:0 24px 16px;margin-top:0}.bdm-section-header{text-transform:none;letter-spacing:0;font-size:14px}.bdm-disclosure>summary{cursor:pointer;list-style:none;margin-bottom:0}.bdm-disclosure[open]>summary{margin-bottom:16px}.bdm-disclosure>summary::-webkit-details-marker{display:none}.bdm-disclosure>summary>svg:last-child{margin-left:auto}.bdm-disclosure[open]>summary>svg:last-child{transform:rotate(180deg)}.bdm-panel{width:min(660px,100vw)}
+@media(max-width:540px){
+ .bdm-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px 16px}.bdm-header-left{grid-column:1;overflow-wrap:anywhere}.bdm-header>.bdm-close{grid-column:2;grid-row:1;min-width:44px;min-height:44px}.bdm-header-actions{grid-column:1/-1;flex-wrap:wrap}.bdm-header-actions:empty{display:none}.bdm-header-actions .bdm-edit-btn{flex:1;min-height:44px;justify-content:center}
+ .bdm-cancel-confirm>div{flex-wrap:wrap}.bdm-edit-row{grid-template-columns:minmax(0,1fr)}.bdm-edit-slots-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 </style>

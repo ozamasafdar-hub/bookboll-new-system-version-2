@@ -647,5 +647,10 @@ async function save(draft) {
 }
 @media(max-width:540px) {
  .me-fields { grid-template-columns:minmax(0,1fr); gap:16px; }.me-body { padding:18px 16px 30px; }.me-body input:not([type=radio]):not([type=checkbox]),.me-body select,.me-body textarea { min-height:42px; font-size:16px; }.me-session { grid-template-columns:1fr 1fr auto; gap:7px; }.me-session>label:first-child { grid-column:1/-1; }.me-footer .btn { min-height:42px; padding-inline:9px; }
+ .me-title { align-items:flex-start; gap:12px; }.me-title>div { min-width:0; overflow-wrap:anywhere; }.me-title>button { flex:none; min-width:44px; min-height:44px; }
+ .me-footer { flex-wrap:wrap; gap:8px; padding-bottom:max(12px,env(safe-area-inset-bottom)); }.me-footer>button { flex:1 0 100%; }.me-footer>div { width:100%; gap:8px; }.me-footer>div>.btn { flex:1; }
+ .me-session button { min-width:44px; min-height:44px; }
+ .me-review dl>div { grid-template-columns:minmax(0,1fr); gap:4px; }.me-preview>div { min-width:0; overflow-wrap:anywhere; }
 }
+@media(max-width:380px) { .me-session { grid-template-columns:minmax(0,1fr); }.me-session button { justify-self:end; } }
 </style>

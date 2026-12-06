@@ -4439,7 +4439,7 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .dp-heading-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:var(--surface);color:var(--primary-ink);flex-shrink:0}
 .dp-title{display:block;flex:1;min-width:0}.dp-title strong{font-size:16px}.dp-title p{margin:4px 0 0;font-size:12px;font-weight:400;color:var(--text-muted)}
 .dp-status{font-size:11px;color:var(--text-muted);background:var(--surface);padding:6px 9px;border-radius:6px;white-space:nowrap}.dp-status.configured{color:var(--positive-ink)}
-@media(max-width:700px){.dp-head{flex-wrap:wrap}.dp-status{margin-left:54px}}
+@media(max-width:700px){.dp-head{display:grid;grid-template-columns:42px minmax(0,1fr)}.dp-status{grid-column:2;justify-self:start;margin:0;white-space:normal}}
 </style>
 
 <style scoped>

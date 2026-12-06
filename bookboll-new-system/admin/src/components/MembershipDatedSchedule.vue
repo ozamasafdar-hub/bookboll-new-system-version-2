@@ -79,7 +79,7 @@ function save() {
           <template v-for="(value,index) in cells" :key="value || index"><span v-if="!value"></span><button v-else type="button" :aria-label="calendarDateLabel(value)+(occupied.has(value)?', class scheduled':'')" :aria-pressed="selected.includes(value)" :class="{occupied:occupied.has(value)}" :disabled="!allowed(value)" @click="selectDate(value,$event)">{{Number(value.slice(-2))}}</button></template>
         </div>
         <div class="dated-selection"><span>{{selected.length}} selected</span><button type="button" @click="selected=[];discardEdit()">Clear</button></div>
-        <small class="dated-hint">Select dates or a weekday. Shift-click to select a range. Dots show scheduled classes.</small>
+        <small class="dated-hint">Select dates or a weekday. <span class="dated-desktop-hint">Shift-click to select a range. </span>Dots show scheduled classes.</small>
       </div>
       <div class="dated-entry"><strong>{{editing?'Edit class':'Set times for selected dates'}}</strong><label v-if="selected.length<=1 || editing">Class date<input type="date" v-model="day" @change="dateChanged(day)" :min="min || undefined" :max="max || undefined"/></label>
         <div class="dated-times"><label>Start time<input type="time" v-model="from"/></label><label>End time<input type="time" v-model="until"/></label></div>
@@ -101,4 +101,9 @@ function save() {
 .dated-entry{display:grid;align-content:start;gap:10px}.dated-entry strong,.dated-agenda strong{font-size:13px}.dated-entry label{display:grid;gap:5px;font-size:12px;font-weight:600}.dated-entry input{width:100%;min-width:0;padding:7px;border-radius:6px;color:var(--text);background:var(--surface);border:1px solid var(--border);font:inherit}.dated-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dated-entry p{margin:0}.dated-error{color:var(--danger,#b53b37);font-size:12px}.dated-agenda{grid-column:1/-1;list-style:none;padding:0;margin:0}.dated-agenda li{padding:8px 0;border-top:1px solid var(--border)}.dated-agenda li>div{margin-inline-end:auto;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.dated-agenda span{color:var(--text-muted);font-size:12px}
 @media(max-width:760px){.dated-body{grid-template-columns:1fr}.dated-picker{max-width:26rem;width:100%}.dated-agenda li>div{gap:4px 10px}}
 .dated-selection{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);margin-top:10px;padding-top:10px;font-size:12px}.dated-selection button{border:0;background:none;color:var(--primary);cursor:pointer}.dated-hint{display:block;font-size:12px;line-height:1.6;color:var(--text-muted);margin:8px 0 0}.dated-grid .dated-weekday{font-size:11px;color:var(--text-muted);height:30px}.dated-agenda h4{margin:0 0 12px;font-size:14px}.dated-agenda h4 small{color:var(--text-muted);font-weight:400}.dated-day{border-top:1px solid var(--border);padding:12px 0}.dated-day ul{list-style:none;margin:0;padding:0}.dated-day li{border:0;padding:6px 0}.dated-day li small{font-size:11px;color:var(--text-muted)}
+@media(max-width:540px){
+ .dated-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px}.dated-heading small{grid-column:2;grid-row:2}.dated-heading>svg:last-child{grid-column:3;grid-row:1}
+ .dated-grid button,.dated-grid .dated-weekday{height:40px}.icon{width:44px;height:44px;flex-shrink:0}.dated-selection button{min-width:44px;min-height:44px}.dated-desktop-hint{display:none}.dated-actions{flex-wrap:wrap}.dated-entry input{min-height:44px;font-size:16px}.dated-times{grid-template-columns:repeat(2,minmax(0,1fr))}.dated-agenda li>div{min-width:0}
+}
+@media(max-width:380px){.dated-times{grid-template-columns:minmax(0,1fr)}}
 </style>

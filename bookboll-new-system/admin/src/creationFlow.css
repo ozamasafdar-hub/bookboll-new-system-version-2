@@ -1,6 +1,7 @@
 /* Task navigation stays still while the form scrolls. Shared by both editors. */
 html .creation-drawer { max-width: 1160px; color: var(--text); }
-.creation-drawer .bb-drawer-header { padding: 22px 28px; align-items: center; }
+.creation-drawer .bb-drawer-header { padding: 22px 28px; align-items: center; gap: 16px; }
+.creation-drawer .bb-drawer-header > div { min-width: 0; overflow-wrap: anywhere; }
 .creation-drawer .bb-drawer-title { font-size: 22px; letter-spacing: -.4px; }
 .creation-drawer .bb-drawer-subtitle { max-width: 70ch; line-height: 1.6; }
 .creation-drawer .bb-drawer-close { width: 42px; height: 42px; }

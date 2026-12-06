@@ -113,6 +113,7 @@
   .pm-member-row td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); font-size: 11px; margin-bottom: 3px; }
 }
 @media (max-width: 540px) {
+  .pm-member-row td[data-label="Listing"] { grid-column:1/-1; }
   .pm-header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .pm-nav { gap: 12px; flex-wrap: wrap; }
   .pm-nav a, .pm-tabs button { font-size: 12px; }

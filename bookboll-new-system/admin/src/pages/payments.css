@@ -139,3 +139,9 @@
 .pay-row-action:hover{border-color:currentColor}
 .pay-row-action:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 @media(max-width:700px){.pay-row-action{width:44px;height:44px}}
+@media(max-width:480px){
+ .pay-table .pay-statement-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"reference reference" "customer customer" "amount status" "method details" "select select";gap:12px}
+ .pay-table .pay-statement-row:has(.ps-net){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"reference reference" "customer customer" "amount net" "method status" "details details"}
+ .pay-table .ps-amount{text-align:start;white-space:normal}.pay-table .ps-net{white-space:normal}.pay-table .ps-reference .ps-title{font-size:13px}.pay-table .pay-select-cell{display:flex!important;align-items:center;gap:8px;min-height:44px}.pay-table .pay-select-cell:before{margin:0}.pay-table .pay-select-cell input{width:18px;height:18px;margin:0}
+ .pay-pagination>div{width:100%;justify-content:space-between;gap:8px}.pay-pagination>div .btn{min-height:44px}
+}

@@ -202,4 +202,7 @@ html:has(#app .app .drawer.open) { overflow: hidden; }
   #app .app .gn-hero { text-align: start; align-items: flex-start; }
   #app .app th, #app .app td { padding: 12px; }
 }
+/* Card rows provide their own spacing; desktop cell padding must not be added inside them. */
+@media(max-width:700px){#app .app :is(.pay-statement-row,.bk-statement-row)>td{padding:0}}
+@media(max-width:800px){#app .app .pm-member-row>td{padding:0}}
 @media (prefers-reduced-motion: reduce) { #app .app *, #app .app *::before, #app .app *::after { scroll-behavior: auto !important; transition: none !important; } }

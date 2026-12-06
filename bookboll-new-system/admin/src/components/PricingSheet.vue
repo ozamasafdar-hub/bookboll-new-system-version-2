@@ -297,7 +297,7 @@ onBeforeUnmount(clearDrag)
 .sheet-day small{font-size:9px;color:var(--text-muted);font-weight:400}
 .sheet-time{position:sticky;left:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:4px;background:var(--bg);border-bottom:1px solid var(--border);padding:0 8px;font-size:10px;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .sheet-time.hour{color:var(--text);font-weight:600}.sheet-time small{font-size:9px;opacity:.55;font-weight:400}
-.sheet-cell{position:relative;display:flex;align-items:center;justify-content:center;border-inline-start:1px solid var(--border);border-bottom:1px solid var(--border);font-size:12px;font-variant-numeric:tabular-nums;cursor:cell;touch-action:pan-y}
+.sheet-cell{position:relative;display:flex;align-items:center;justify-content:center;border-inline-start:1px solid var(--border);border-bottom:1px solid var(--border);font-size:12px;font-variant-numeric:tabular-nums;cursor:cell;touch-action:pan-x pan-y}
 .sheet-cell.base{color:var(--text-muted)}.sheet-cell.selected:after{content:'';position:absolute;inset:0;background:var(--primary);opacity:.08;pointer-events:none}
 .sheet-cell.active{box-shadow:inset 0 0 0 1px var(--primary)}
 .painting .sheet-cell{cursor:crosshair}.sheet-cell.painted:after{content:'';position:absolute;inset:0;background:var(--primary);opacity:.16}
