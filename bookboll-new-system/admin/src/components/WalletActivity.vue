@@ -1,5 +1,4 @@
 <script setup>
-import WalletTable from "./WalletTable.vue"
 import WalletDrawer from "./WalletDrawer.vue"
 import EstimatedAmount from './EstimatedAmount.vue'
 import RefundAttribution from './RefundAttribution.vue'
@@ -142,7 +141,7 @@ function period(value){
   </div><p v-if="invalidDates" role="alert" class="wa-error">Choose an end date on or after the start date.</p>
  </div>
  <div class="wa-result-bar"><span role="status">{{loading?'Updating…':(pagination.total||0)+' '+(pagination.total===1?'transaction':'transactions')}} · {{wallet.currency||'Settlement currency not assigned yet'}}</span><span v-if="filters.state==='next_month'" class="wa-filter-chip">Under process <button class="wa-icon" aria-label="Clear processing filter" @click="setFilter('state','')"><X :size="13"/></button></span><span v-if="filters.booking_id" class="wa-filter-chip">One booking <button class="wa-icon" aria-label="Show all bookings" @click="setFilter('booking_id','')"><X :size="13"/></button></span><span v-if="filters.entry_id" class="wa-filter-chip">Linked adjustment / entry</span><button v-if="filtered" class="wa-text-button" @click="clearFilters">Clear filters</button></div>
- <div ref="tableElement" class="wa-table-wrap" :aria-busy="loading"><WalletTable class="wa-statement">
+ <div ref="tableElement" class="wa-table-wrap" :aria-busy="loading"><table class="wa-table wa-statement">
   <thead><tr><th>Date</th><th>Transaction</th><th>Status</th><th class="wa-number">Amount</th><th class="wa-number">Balance after</th><th><span class="wa-sr">Details</span></th></tr></thead>
   <tbody><tr v-for="e in entries" :key="e.statement_id" :class="{'wa-focused':e.statement_id===focusedStatement}" :aria-current="e.statement_id===focusedStatement ? 'true' : undefined">
    <td class="ws-date">{{date(e.created_at)}}<small>{{time(e.created_at)}}</small></td>
@@ -161,7 +160,7 @@ function period(value){
    <td class="wa-number ws-balance"><span class="ws-mobile-label">Balance </span>{{money(e.balance_after_minor)}}</td>
    <td class="ws-details"><button class="wa-text-button" :aria-label="'View details for '+title(e)+' '+(e.booking?.booking_id||e.id)" @click="open(e)">View details</button></td>
   </tr></tbody>
- </WalletTable><div v-if="!entries.length" class="wa-empty"><Search :size="26"/><h3>{{loading?'Loading transactions…':filtered?'No matching transactions':'No wallet transactions yet'}}</h3><p>{{filtered?'Try another reference or clear your filters.':'Your booking and membership earnings, fees and bank payouts will appear here.'}}</p><button v-if="filtered" class="btn" @click="clearFilters">Clear filters</button></div></div>
+ </table><div v-if="!entries.length" class="wa-empty"><Search :size="26"/><h3>{{loading?'Loading transactions…':filtered?'No matching transactions':'No wallet transactions yet'}}</h3><p>{{filtered?'Try another reference or clear your filters.':'Your booking and membership earnings, fees and bank payouts will appear here.'}}</p><button v-if="filtered" class="btn" @click="clearFilters">Clear filters</button></div></div>
  <footer class="wa-pagination"><span>{{pagination.total?pagination.from+'–'+pagination.to+' of '+pagination.total:'0 transactions'}}</span><div><button class="btn btn-sm" :disabled="loading||filters.page<=1" @click="emit('update:filters',{...filters,page:filters.page-1})">Previous</button><span>{{pagination.current_page||1}} / {{pagination.last_page||1}}</span><button class="btn btn-sm" :disabled="loading||filters.page>=(pagination.last_page||1)" @click="emit('update:filters',{...filters,page:filters.page+1})">Next</button></div></footer>
 </section>
 <WalletDrawer v-if="selected&&!bookingId" :title="title(selected)" :subtitle="date(selected.created_at)+' · '+time(selected.created_at)" @close="closeEntry">
@@ -190,6 +189,7 @@ function period(value){
 .wa-backdrop{position:fixed;inset:0;z-index:980;background:#0b182952;display:flex;justify-content:flex-end}.wa-drawer{display:flex;flex-direction:column;width:min(560px,100vw);height:100dvh;background:var(--surface);color:var(--text);box-shadow:-12px 0 50px #0002;outline:none}.wa-drawer>header{display:flex;align-items:center;justify-content:space-between;padding:24px 28px;border-bottom:1px solid var(--border);gap:20px}.wa-drawer>header span{font-size:12px}.wa-drawer h2{font-size:21px;line-height:1.4;margin:5px 0 0;letter-spacing:-.4px}.wa-drawer h3{font-size:14px;margin:0 0 16px}.wa-drawer-body{padding:26px 28px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:26px}.wa-transaction-amount{display:flex;flex-direction:column;gap:9px}.wa-transaction-amount>strong{font-size:34px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.wa-transaction-amount>span:not(.wa-state){color:var(--text-muted);font-size:12px}.wa-booking-card{padding:20px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}.wa-card-heading{display:flex;align-items:center;gap:8px;margin-bottom:18px;color:var(--text-secondary)}.wa-card-heading h3{margin:0}.wa-booking-status{margin-left:auto;font-size:11px;text-transform:capitalize;color:var(--text-muted)}.wa-booking-card>strong{font-size:14px;line-height:1.5}.wa-booking-card p{font-size:12px;color:var(--text-muted);line-height:1.6;margin:6px 0}.wa-reference{display:flex;align-items:center;gap:8px;font-size:12px;margin:10px 0;color:var(--text-secondary)}.wa-card-actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.wa-card-actions .btn{font-size:12px}.wa-breakdown>div{display:flex;justify-content:space-between;gap:20px;padding:9px 0;font-size:13px}.wa-breakdown strong{text-align:right;font-variant-numeric:tabular-nums}.wa-net{border-top:1px solid var(--border);margin-top:8px;padding-top:16px!important;font-weight:650}.wa-breakdown p,.wa-entry-facts>p{font-size:12px;color:var(--text-muted);line-height:1.65;margin-bottom:0}.wa-drawer dl{display:grid;grid-template-columns:1fr 1.3fr;gap:13px 20px;font-size:12px;line-height:1.6;margin:0}.wa-drawer dt{color:var(--text-muted)}.wa-drawer dd{margin:0;text-align:right;overflow-wrap:anywhere}.wa-proof{border-top:1px solid var(--border);padding-top:18px}.wa-proof summary{display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;font-size:13px;font-weight:600}.wa-proof summary::-webkit-details-marker{display:none}.wa-proof summary>svg:last-child{margin-left:auto}.wa-proof[open] summary>svg:last-child{transform:rotate(90deg)}.wa-proof[open] summary{margin-bottom:18px}.wa-proof :deep(.stripe-processing-cost){border:0;padding:0}.wa :is(button,input,select):focus-visible,.wa-drawer :is(button,summary):focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 @media(max-width:1100px){.wa-view-note{display:none}.wa-table th,.wa-table td{padding-inline:12px}.wa-truncate{max-width:175px}.wa-time{display:none}.wa-filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .wa{min-width:0;max-width:100%}.wa-search input:focus-visible{outline:none!important}
+.wa-table-wrap{position:relative}
 @media(max-width:700px){
   .wa-toolbar{flex-wrap:wrap;padding:16px 14px 10px;gap:8px}
   .wa-search{max-width:none;flex-basis:100%;min-width:0}
@@ -197,7 +197,7 @@ function period(value){
   .wa-table{display:block;min-width:0}.wa-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
   .wa-table tbody{display:block}
   .wa-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'activity amount' 'booking details' 'source state';align-items:center;gap:12px 8px;padding:18px 14px;border-top:1px solid var(--border)}
-  .wa-table tbody td,.wa-table tbody td:first-child,.wa-table tbody td:last-child{padding:0;border:0;width:auto;min-width:0}
+  .wa-table tbody td,.wa-table tbody td:first-child,.wa-table tbody td:last-child{padding:0!important;border:0;width:auto;min-width:0}
   .wa-activity-cell{grid-area:activity}.wa-table .wa-number{grid-area:amount;align-self:start}
   .wa-booking-cell{grid-area:booking}.wa-details-cell{grid-area:details;justify-self:end}
   .wa-source-cell{grid-area:source}.wa-state-cell{grid-area:state;text-align:right}
@@ -212,4 +212,12 @@ function period(value){
 .wa>.wa-periods{padding:18px 20px 0;margin:0;flex-wrap:wrap}@media(max-width:700px){.wa>.wa-periods{padding-inline:14px}}
 .ws-title,.ws-links{display:flex;align-items:center;gap:4px 10px}.ws-links{flex-wrap:wrap;margin-top:3px}.ws-links a,.ws-links button{display:inline-flex;align-items:center;gap:3px;min-height:26px;font-size:12px;font-weight:600;color:var(--primary);text-decoration:none}.ws-links a:hover,.ws-links a:focus-visible{text-decoration:underline}.ws-title :deep(.infotip){min-width:28px;min-height:28px;margin:0}.ws-title .wa-activity{min-width:0;text-align:start}
 .wa-table-wrap :deep(tr.wa-focused td){background:var(--primary-soft,#eef4ff);border-top:2px solid var(--primary);border-bottom:2px solid var(--primary)}.wa-table-wrap :deep(tr.wa-focused td:first-child){box-shadow:inset 4px 0 var(--primary)}
+@media(max-width:700px){
+ .wa-statement tbody tr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'description description' 'amount balance' 'status details' 'date date'}
+ .wa-statement .ws-amount{text-align:left!important}.wa-statement .ws-amount small{margin-inline-start:0}
+ .wa-statement .ws-balance{white-space:normal;overflow-wrap:anywhere}
+ .wa-statement .ws-status .wa-state{white-space:normal}
+ .wa-statement .ws-details button,.ws-links a,.ws-links button{min-height:44px}
+ .wa-statement .ws-description .wa-truncate{font-size:12px}
+}
 </style>

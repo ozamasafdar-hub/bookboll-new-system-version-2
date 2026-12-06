@@ -84,4 +84,8 @@ onUnmounted(() => { document.removeEventListener('click', onDoc, true); document
 .lang-opt:hover { background: var(--bg, #f1f5f9); }
 .lang-opt.sel { background: var(--primary-soft, #f0fdfa); color: var(--primary-ink, #0f766e); font-weight: 700; }
 .lang-opt-check { color: var(--primary-ink, #0f766e); flex-shrink: 0; }
+@media(max-width:600px){
+ .lang-menu{position:fixed;inset-inline:12px;top:calc(66px + var(--business-support-height,0px));min-width:0;max-height:calc(100dvh - 90px - var(--business-support-height,0px))}
+ .lang-opt{min-height:44px}
+}
 </style>

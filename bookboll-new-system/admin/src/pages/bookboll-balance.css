@@ -1,4 +1,15 @@
 .treasury-page{max-width:1540px;color:var(--text)}
+.treasury-mobile-label{display:none}.treasury-table{position:relative}
+@media(max-width:650px){
+ .treasury-page .treasury-table table,.treasury-table tbody{display:block;min-width:0;width:100%}.treasury-table thead{display:none}
+ .treasury-table .treasury-data-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'description description' 'amount balance' 'status details' 'date date';gap:12px;padding:18px 16px;border-top:1px solid var(--border)}
+ .treasury-table .treasury-data-row td{padding:0!important;border:0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+ .treasury-row-description{grid-area:description}.treasury-row-date{grid-area:date;font-size:11px!important}
+ .treasury-row-amount{grid-area:amount;text-align:start!important;font-size:15px;font-weight:650}
+ .treasury-row-balance{grid-area:balance;font-size:12px}.treasury-row-status{grid-area:status;align-self:center}
+ .treasury-row-details{grid-area:details;justify-self:end}.treasury-row-details .btn{min-height:44px}
+ .treasury-mobile-label{display:block;color:var(--text-muted);font-weight:400;font-size:11px}
+}
 .treasury-heading,.treasury-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .treasury-heading{margin-bottom:24px;gap:20px}.treasury-heading h1{font-size:27px;letter-spacing:-.7px;margin:0}.treasury-heading p{font-size:13px;color:var(--text-muted);margin:8px 0 0;line-height:1.6}
 .treasury-page .btn{display:inline-flex;gap:7px;align-items:center;justify-content:center;font-size:12px;min-height:35px;white-space:nowrap}

@@ -89,4 +89,5 @@ const pct = (s) => `${Math.round((Number(s.value) / total.value) * 100)}%`
 .dc-row b { font-size: 12.5px; color: var(--text, #0f172a); font-variant-numeric: tabular-nums; }
 .dc-row em { font-style: normal; font-size: 11px; color: var(--text-light, #94a3b8); width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 .dc-empty { width: 100%; padding: 34px 0; text-align: center; font-size: 13px; color: var(--text-muted, #64748b); }
+@media(max-width:600px){.dc{flex-direction:column;align-items:stretch}.dc-plot{align-self:center;width:150px}.dc-legend{width:100%}.dc-row{padding:6px 0}.dc-lab{white-space:normal;line-height:1.5}}
 </style>

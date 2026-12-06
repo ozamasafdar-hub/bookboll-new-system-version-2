@@ -182,10 +182,10 @@ html:has(#app .app .drawer.open) { overflow: hidden; }
   #app .app .page-title, #app .app .gn-title, #app .app .hm-hero h1 { font-size: 25px; }
   #app .app .page-header { gap: 18px; margin-bottom: 22px; }
   #app .app .topbar { padding: 8px 12px; gap: 8px; }
-  #app .app .top-actions { gap: 4px; }
-  #app .app .top-actions .role-switcher { max-width: 80px; }
-  #app .app .theme-btn { min-width: 38px; min-height: 38px; }
-  #app .app .acct-btn { padding: 3px; min-height: 38px; }
+  #app .app .top-actions { gap: 2px; flex-shrink: 0; }
+  #app .app .top-actions .role-switcher { display: none; }
+  #app .app .topbar :is(.theme-btn,.lang-trigger,.ab-btn,.acct-btn) { width: 44px; min-width: 44px; height: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  #app .app .acct-btn { padding: 3px; }
   #app .app .wl-head-actions { width: 100%; }
   #app .app .wl-head-actions > button { flex: 1; justify-content: center; }
   #app .app .wl-tabs { gap: 3px; margin-inline: -16px; padding-inline: 16px; scrollbar-width: none; }

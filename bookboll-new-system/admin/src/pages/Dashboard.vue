@@ -33,3 +33,9 @@ function setAnalyticsTab(tab){ router.replace({query:{...route.query,tab:tab==='
 <style scoped>
 .analytics-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:24px}.analytics-tabs button{padding:13px 16px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font:inherit;font-size:14px;font-weight:600;cursor:pointer}.analytics-tabs button.active{color:var(--primary);border-bottom-color:var(--primary)}.analytics-tabs button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 </style>
+<style scoped>
+@media(max-width:700px){
+ .analytics-tabs{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;gap:4px;margin-bottom:20px;scrollbar-width:thin}
+ .analytics-tabs button{flex:0 0 auto;white-space:nowrap;min-height:46px;padding:12px}
+}
+</style>

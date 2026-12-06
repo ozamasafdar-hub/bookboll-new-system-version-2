@@ -6,7 +6,7 @@
  * Hover: crosshair snapped to the nearest x with a tooltip (value leads).
  * Chrome uses theme vars so dark mode renders correctly.
  */
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 
 const props = defineProps({
   points: { type: Array, default: () => [] },   // [{ label, value }]
@@ -18,9 +18,16 @@ const props = defineProps({
   height: { type: Number, default: 170 },
 })
 
-const W = 600
+const chart = ref(null)
+const W = ref(600)
+let resizeObserver
+onMounted(() => {
+  resizeObserver = new ResizeObserver(([entry]) => { W.value = Math.max(220, Math.round(entry.contentRect.width)) })
+  resizeObserver.observe(chart.value)
+})
+onUnmounted(() => resizeObserver?.disconnect())
 const PAD = { l: 46, r: 14, t: 10, b: 20 }
-const innerW = W - PAD.l - PAD.r
+const innerW = computed(() => W.value - PAD.l - PAD.r)
 const innerH = computed(() => props.height - PAD.t - PAD.b)
 
 const maxV = computed(() => Math.max(1, ...props.points.map(p => Number(p.value) || 0)))
@@ -40,7 +47,7 @@ const fmt = (v) => props.valueFormatter ? props.valueFormatter(v) : props.prefix
 const tickFmt = (v) => v >= 1000 ? `${+(v / 1000).toFixed(v % 1000 ? 1 : 0)}K` : String(Math.round(v))
 
 const n = computed(() => props.points.length)
-const xAt = (i) => n.value > 1 ? PAD.l + (innerW * i) / (n.value - 1) : PAD.l + innerW / 2
+const xAt = (i) => n.value > 1 ? PAD.l + (innerW.value * i) / (n.value - 1) : PAD.l + innerW.value / 2
 const yAt = (v) => PAD.t + innerH.value * (1 - (Number(v) || 0) / yMax.value)
 
 const linePath = computed(() =>
@@ -52,7 +59,7 @@ const areaPath = computed(() => {
 })
 
 // bars geometry
-const band = computed(() => n.value ? innerW / n.value : 0)
+const band = computed(() => n.value ? innerW.value / n.value : 0)
 const barW = computed(() => Math.max(3, Math.min(24, band.value - 2)))
 
 // x labels: first / middle / last only (never a label per point)
@@ -68,21 +75,24 @@ const svgEl = ref(null)
 function onMove(e) {
   if (!n.value || !svgEl.value) return
   const r = svgEl.value.getBoundingClientRect()
-  const px = ((e.clientX - r.left) / r.width) * W
+  const px = ((e.clientX - r.left) / r.width) * W.value
   if (props.mode === 'bars') {
     hoverI.value = Math.max(0, Math.min(n.value - 1, Math.floor((px - PAD.l) / band.value)))
   } else {
-    hoverI.value = Math.max(0, Math.min(n.value - 1, Math.round(((px - PAD.l) / innerW) * (n.value - 1))))
+    hoverI.value = Math.max(0, Math.min(n.value - 1, Math.round(((px - PAD.l) / innerW.value) * (n.value - 1))))
   }
 }
 function onLeave() { hoverI.value = -1 }
 const hoverX = computed(() => hoverI.value < 0 ? 0 :
   (props.mode === 'bars' ? PAD.l + band.value * hoverI.value + band.value / 2 : xAt(hoverI.value)))
-const tipStyle = computed(() => ({ left: `${(hoverX.value / W) * 100}%` }))
+const tipStyle = computed(() => {
+  const x = hoverX.value / W.value
+  return { left: `${x * 100}%`, transform: `translateX(${x>.7?'-100%':x<.3?'0':'-50%'})` }
+})
 </script>
 
 <template>
-  <div class="tc" @pointerleave="onLeave">
+  <div ref="chart" class="tc" @pointerleave="onLeave">
     <div v-if="!points.length || maxV <= 0 && points.every(p => !p.value)" class="tc-empty">No data for this period</div>
     <template v-else>
       <svg ref="svgEl" :viewBox="`0 0 ${W} ${height}`" class="tc-svg" @pointermove="onMove">
@@ -134,7 +144,7 @@ const tipStyle = computed(() => ({ left: `${(hoverX.value / W) * 100}%` }))
 
 <style scoped>
 .tc { position: relative; }
-.tc-svg { display: block; width: 100%; height: auto; touch-action: none; }
+.tc-svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
 .tc-grid { stroke: var(--border, #e2e8f0); stroke-width: 1; opacity: .55; }
 .tc-axis { stroke: var(--border, #e2e8f0); stroke-width: 1; }
 .tc-cross { stroke: var(--text-light, #94a3b8); stroke-width: 1; }

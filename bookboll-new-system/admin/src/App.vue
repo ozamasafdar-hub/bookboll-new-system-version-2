@@ -45,16 +45,8 @@ const closeMenuButton = ref(null)
 watch(sidebarOpen, async open => {
   await nextTick()
   if (open) closeMenuButton.value?.focus()
-  else (navigationOpener?.isConnected ? navigationOpener : menuButton.value)?.focus()
+  else (navigationOpener?.isConnected ? navigationOpener : menuButton.value)?.focus({ preventScroll: true })
 })
-function drawerKeydown(event) {
-  if (event.key === 'Escape') { sidebarOpen.value = false; return }
-  if (event.key !== 'Tab') return
-  const targets = [...event.currentTarget.querySelectorAll('a[href], button:not([disabled])')]
-  const first = targets[0], last = targets.at(-1)
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
-}
 let desktopMedia
 function closeDrawerOnDesktop(event) { if (event.matches) sidebarOpen.value = false }
 onMounted(() => {
@@ -174,6 +166,9 @@ const activeGroupKey = computed(() => {
 
 const expandedGroup = ref('')
 watch(activeGroupKey, key => { expandedGroup.value = key }, { immediate: true })
+const mobileExpandedGroup = ref('')
+watch(activeGroupKey, key => { mobileExpandedGroup.value = key }, { immediate: true })
+watch(() => route.fullPath, () => { sidebarOpen.value = false; accountOpen.value = false })
 function toggleNavGroup(key) {
   if (railCollapsed.value) {
     railCollapsed.value = false
@@ -269,8 +264,8 @@ const initials = computed(() => {
       <ChevronRight :size="18" :class="{ reversed: !railCollapsed }" />
     </button>
 
-    <!-- Mobile drawer: full grouped list -->
-    <aside :class="['drawer', { open: sidebarOpen }]" :inert="!sidebarOpen" role="dialog" :aria-modal="sidebarOpen || undefined" aria-label="Dashboard navigation" @keydown="drawerKeydown">
+    <!-- The shared dialog behavior locks page scrolling and traps keyboard focus. -->
+    <aside v-if="sidebarOpen" id="mobile-dashboard-navigation" class="drawer open" v-dialog="() => sidebarOpen=false" role="dialog" aria-label="Dashboard navigation">
       <div class="brand">
         <div class="brand-mark" :class="{ 'has-logo-img': adminBrand.logo }"
           :style="adminBrand.logo ? { backgroundImage: `url(${adminBrand.logo})`, backgroundSize: 'cover', backgroundPosition: 'center' } : adminLogoSquareStyle">
@@ -279,19 +274,24 @@ const initials = computed(() => {
         <div class="brand-text"><div class="brand-name">Bookboll</div><div class="brand-sub">for Business</div></div>
         <button ref="closeMenuButton" class="close-btn" aria-label="Close navigation" @click="sidebarOpen=false"><X :size="18" /></button>
       </div>
-      <nav class="drawer-nav">
+      <nav class="drawer-nav" aria-label="Mobile navigation">
         <template v-for="g in groups" :key="g.key">
           <router-link v-if="g.to" :to="g.to" class="nav-item" active-class="active" @click="sidebarOpen=false">
             <component :is="g.icon" :size="18" /><span>{{ g.label }}</span>
           </router-link>
           <div v-else class="nav-section">
-            <router-link :to="`/nav/${g.key}`" class="nav-section-title nav-section-link" @click="sidebarOpen=false">{{ g.label }}</router-link>
-            <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" @click="sidebarOpen=false">
-              <component :is="item.icon" :size="18" /><span>{{ item.label }}</span>
-            </router-link>
+            <button type="button" class="nav-item nav-group-toggle" :class="{active:activeGroupKey===g.key}" :aria-expanded="mobileExpandedGroup===g.key" :aria-controls="'mobile-nav-'+g.key" @click="mobileExpandedGroup=mobileExpandedGroup===g.key?'':g.key">
+              <component :is="g.icon" :size="20"/><span>{{g.label}}</span><ChevronDown :size="16" :class="{expanded:mobileExpandedGroup===g.key}"/>
+            </button>
+            <div v-if="mobileExpandedGroup===g.key" :id="'mobile-nav-'+g.key" class="drawer-subnav">
+              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" :aria-current="navItemActive(item)?'page':undefined" @click="sidebarOpen=false">{{ item.label }}</router-link>
+            </div>
           </div>
         </template>
       </nav>
+      <label v-if="switchableUsers.length>1" class="drawer-account-switch" data-no-translate>Switch account
+        <select :value="activeUserId" @change="setActiveUser($event.target.value); sidebarOpen=false"><option v-for="u in switchableUsers" :key="u.id" :value="u.id">{{u.full_name}} — {{roleLabel[u.role]||u.role}}</option></select>
+      </label>
       <div class="drawer-foot">
         <div class="avatar" data-no-translate>{{ initials }}</div>
         <div style="flex:1; min-width:0;">
@@ -304,7 +304,7 @@ const initials = computed(() => {
 
     <div class="main" :inert="sidebarOpen">
       <header v-if="!isSiteEditor" class="topbar">
-        <button ref="menuButton" class="menu-btn" aria-label="Open navigation" :aria-expanded="sidebarOpen" @click="sidebarOpen=true"><Menu :size="20" /></button>
+        <button ref="menuButton" class="menu-btn" aria-label="Open navigation" :aria-expanded="sidebarOpen" aria-controls="mobile-dashboard-navigation" @click="toggleDashboardNavigation"><Menu :size="20" /></button>
         <div class="breadcrumb">
           <template v-for="(c, i) in crumbs" :key="i">
             <ChevronRight v-if="i" :size="14" />
@@ -334,7 +334,7 @@ const initials = computed(() => {
 
           <!-- Account (top-right) -->
           <div class="acct">
-            <button class="acct-btn" :class="{ open: accountOpen }" @click="accountOpen = !accountOpen">
+            <button class="acct-btn" :class="{ open: accountOpen }" aria-label="Account menu" :aria-expanded="accountOpen" @click="accountOpen = !accountOpen">
               <span class="acct-avatar" data-no-translate>{{ initials }}</span>
               <span class="acct-name" data-no-translate>{{ currentUser?.full_name || 'Super Admin' }}</span>
               <ChevronDown :size="15" class="acct-chev" :class="{ rot: accountOpen }" />
@@ -458,13 +458,24 @@ const initials = computed(() => {
 
 @media (max-width: 900px) {
   .rail { display: none; }
-  .drawer { display: flex; flex-direction: column; position: fixed; left: 0; top: 0; z-index: 40; width: 264px; height: 100vh; background: var(--surface, #ffffff); border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform .2s; }
+  .drawer { display: flex; flex-direction: column; position: fixed; inset-inline-start: 0; top: var(--business-support-height, 0px); z-index: 40; width: 320px; height: calc(100dvh - var(--business-support-height, 0px)); background: var(--surface, #ffffff); border-inline-end: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
   .drawer.open { transform: translateX(0); }
   .menu-btn { display: flex; }
   .overlay { display: block; position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 30; }
   .topbar { padding: 14px 20px; }
   /* 44px-friendly touch targets on the phone drawer */
-  .nav-item { padding: 12px; }
+  .drawer-nav { min-height: 0; overscroll-behavior: contain; }
+  .brand, .drawer-foot, .drawer-account-switch { flex-shrink: 0; }
+  .nav-section { margin-bottom: 2px; }
+  .nav-item { padding: 12px; min-height: 46px; }
+  .nav-group-toggle { width: 100%; background: transparent; border: 0; text-align: start; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .nav-group-toggle > span { flex: 1; }
+  .nav-group-toggle > svg { flex-shrink: 0; }
+  .nav-group-toggle > svg.expanded { transform: rotate(180deg); }
+  .drawer-subnav { margin: 2px 0 8px 21px; border-inline-start: 1px solid var(--border); padding-inline-start: 12px; }
+  .drawer-subnav .nav-item { font-size: 13px; }
+  .drawer-account-switch { display: grid; gap: 6px; padding: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+  .drawer-account-switch select { width: 100%; min-width: 0; font-size: 16px; }
   .signout-btn, .close-btn { padding: 10px; }
 }
 

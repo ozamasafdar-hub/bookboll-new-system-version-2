@@ -108,7 +108,7 @@ function ago(ts) {
 
 <template>
   <div ref="rootEl" class="ab">
-    <button class="icon-btn ab-btn" :class="{ on: open }" title="Notifications" @click="toggle">
+    <button class="icon-btn ab-btn" :class="{ on: open }" title="Notifications" aria-label="Notifications" :aria-expanded="open" @click="toggle">
       <Bell :size="18" />
       <span v-if="unreadCount" class="ab-badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
     </button>
@@ -178,7 +178,7 @@ function ago(ts) {
 .ab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary, #0f766e); flex-shrink: 0; margin-top: 6px; }
 
 @media (max-width: 760px) {
-  .ab-panel { position: fixed; left: 12px; right: 12px; top: 60px; width: auto; max-width: none; }
+  .ab-panel { position: fixed; left: 12px; right: 12px; top: calc(66px + var(--business-support-height, 0px)); width: auto; max-width: none; max-height: calc(100dvh - 90px - var(--business-support-height, 0px)); overflow-y: auto; }
   .ab-head { position: sticky; top: 0; background: var(--card, #fff); z-index: 1; }
   .ab-title, .ab-sub { overflow-wrap: anywhere; }
 }
