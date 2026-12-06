@@ -444,3 +444,106 @@ it('does not link anything when a super admin adds a customer', function () {
         ->and(customersSeenBy($this, $this->super, '/api/admin/customers?records_per_page=50'))
         ->toContain('platform-added@test.local');
 });
+
+/* ─────────── the desk of a Bookboll-operated venue sees what it typed in ─────────── */
+/*
+ * Live, 2026-12: a `staff` login pinned to a Bookboll-operated venue (no owner,
+ * no business, no membership) added three clients and could not see them —
+ * nor could anyone. BusinessCustomer::link() had no owner to attribute to, and
+ * the pivot/created_by block in applyCustomerScope is gated on $ownerIds, which
+ * is empty for such an account. The venue-team branch is what fixes it.
+ */
+function deskStaff($test, string $email, Venue $venue): User
+{
+    Role::findOrCreate('staff', 'web');
+    $u = User::factory()->create([
+        'email'           => $email,
+        'status'          => User::ACTIVE,
+        'loyalty_tier_id' => (int) LoyaltyTier::where('slug', 'bronze')->value('id'),
+        'owner_user_id'   => null,            // no business behind this account
+    ]);
+    $u->assignRole('staff');
+    DB::table('user_venue')->insert(['user_id' => $u->id, 'venue_id' => $venue->id]);
+
+    return $u->fresh();
+}
+
+function deskVenue(string $name): Venue
+{
+    return Venue::create(['name' => $name, 'owner_user_id' => null, 'operator_type' => 'bookboll']);
+}
+
+it('lets desk staff on a Bookboll-operated venue see the clients they typed in', function () {
+    $desk  = deskVenue('Bookboll Desk Venue');
+    $jana  = deskStaff($this, 'jana@test.local', $desk);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    // No owner to attribute to, so the pivot is (correctly) untouched…
+    expect(BusinessCustomer::where('user_id', User::where('email', 'walk-in@test.local')->value('id'))->exists())->toBeFalse();
+    // …and the client is still visible to the person who typed them in.
+    expect(customersSeenBy($this, $jana, '/api/admin/customers?records_per_page=50'))
+        ->toContain('walk-in@test.local');
+});
+
+it('shares a desk-added client with colleagues pinned to the same venue', function () {
+    $desk      = deskVenue('Bookboll Desk Venue');
+    $jana      = deskStaff($this, 'jana@test.local', $desk);
+    $colleague = deskStaff($this, 'colleague@test.local', $desk);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+    $client = User::where('email', 'walk-in@test.local')->firstOrFail();
+
+    expect(customersSeenBy($this, $colleague, '/api/admin/customers?records_per_page=50'))
+        ->toContain('walk-in@test.local');
+    // The single-record endpoints agree with the list.
+    $this->actingAs($colleague)->getJson("/api/admin/customers/{$client->id}/profile")->assertOk();
+});
+
+it('keeps a desk-added client from staff pinned to a different venue', function () {
+    $deskA   = deskVenue('Bookboll Desk A');
+    $deskB   = deskVenue('Bookboll Desk B');
+    $jana    = deskStaff($this, 'jana@test.local', $deskA);
+    $other   = deskStaff($this, 'other-desk@test.local', $deskB);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+    $client = User::where('email', 'walk-in@test.local')->firstOrFail();
+
+    expect(customersSeenBy($this, $other, '/api/admin/customers?records_per_page=50'))
+        ->not->toContain('walk-in@test.local');
+    $this->actingAs($other)->getJson("/api/admin/customers/{$client->id}/profile")->assertNotFound();
+});
+
+it('never treats a platform admin pinned to the venue as the desk', function () {
+    // HQ accounts are pinned to venues too. If they counted as the desk, every
+    // customer a super admin ever created would appear in that venue's list.
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    DB::table('user_venue')->insert(['user_id' => $this->super->id, 'venue_id' => $desk->id]);
+
+    $this->actingAs($this->super)->postJson('/api/admin/customers', [
+        'full_name' => 'HQ Created', 'email' => 'hq-created@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(customersSeenBy($this, $jana, '/api/admin/customers?records_per_page=50'))
+        ->not->toContain('hq-created@test.local');
+});
+
+it('does not widen a real business through the venue-team branch', function () {
+    // Provider A's own scope is unchanged by the new branch: still bookers,
+    // members and its own typed-in clients — nothing from an unrelated desk.
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(customersSeenBy($this, $this->provA, '/api/admin/customers?records_per_page=50'))
+        ->toBe(['booked-at-a@test.local', 'subscribed-to-a@test.local']);
+});

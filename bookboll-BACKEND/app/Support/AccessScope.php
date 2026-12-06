@@ -170,6 +170,56 @@ class AccessScope
      *
      * @return int[]
      */
+    /**
+     * The caller plus every provider-side account pinned to one of the given
+     * venues — the "desk" that shares hand-added clients. Reads the same three
+     * pin sources as pinnedVenueIds(): assigned_location_ids, user_venue, and a
+     * scoped membership's location_ids. Platform roles are excluded on purpose.
+     *
+     * @param  int[]  $venueIds
+     * @return int[]
+     */
+    public static function venueTeamIds(User $user, array $venueIds): array
+    {
+        $ids = [(int) $user->id];
+        if (! $venueIds) {
+            return $ids;
+        }
+
+        $platform = Capabilities::platformRoles();
+
+        $pinned = User::query()
+            ->where(function ($q) use ($venueIds) {
+                $q->whereExists(function ($p) use ($venueIds) {
+                    $p->selectRaw('1')->from('user_venue')
+                        ->whereColumn('user_venue.user_id', 'users.id')
+                        ->whereIn('user_venue.venue_id', $venueIds);
+                });
+                foreach ($venueIds as $venueId) {
+                    $q->orWhereJsonContains('assigned_location_ids', (int) $venueId)
+                      ->orWhereJsonContains('assigned_location_ids', (string) $venueId);
+                }
+                $q->orWhereExists(function ($m) use ($venueIds) {
+                    $m->selectRaw('1')->from('business_memberships')
+                        ->whereColumn('business_memberships.user_id', 'users.id')
+                        ->where('business_memberships.status', \App\Models\BusinessMembership::STATUS_ACTIVE)
+                        ->where('business_memberships.scope', '!=', 'all')
+                        ->where(function ($l) use ($venueIds) {
+                            foreach ($venueIds as $venueId) {
+                                $l->orWhereJsonContains('business_memberships.location_ids', (int) $venueId)
+                                  ->orWhereJsonContains('business_memberships.location_ids', (string) $venueId);
+                            }
+                        });
+                });
+            })
+            ->whereDoesntHave('roles', fn ($r) => $r->whereIn('name', $platform))
+            ->pluck('id')
+            ->map(fn ($i) => (int) $i)
+            ->all();
+
+        return array_values(array_unique(array_merge($ids, $pinned)));
+    }
+
     public static function pinnedVenueIds(?User $user): array
     {
         if (! $user) {
@@ -266,7 +316,7 @@ class AccessScope
         $programIds = self::scopedProgramIds($user, $venueIds);
         $businessId = self::businessId($user);
 
-        return $query->where(function ($q) use ($venueIds, $programIds, $ownerIds, $businessId) {
+        return $query->where(function ($q) use ($user, $venueIds, $programIds, $ownerIds, $businessId) {
             // Nothing is in scope yet; each branch below widens it. Without this seed
             // a caller owning no venue and no programme would match every customer.
             $q->whereRaw('1 = 0');
@@ -303,6 +353,22 @@ class AccessScope
                         });
                 });
             }
+
+            // ── Typed in by the venue's own team ──
+            // A client added by hand has no booking and no subscription, so only
+            // a "typed in" branch can ever show them. The pivot/created_by block
+            // above is gated on $ownerIds, which is EMPTY for staff with no
+            // business behind them — the desk of a Bookboll-operated venue, whose
+            // venue has no owner. Such a staffer added clients that nobody could
+            // then see, themselves included (live, 2026-12: 6 clients, 2 desks).
+            //
+            // The desk is the team: anyone pinned to one of the caller's venues.
+            // A client registered at the front desk is the venue's client, not
+            // the individual's. Platform roles are never "the desk" — a super
+            // admin pinned to a venue would otherwise pour every customer HQ ever
+            // created into that venue's list. This branch stays inside
+            // allowedVenueIds, so it widens nothing beyond the caller's venues.
+            $q->orWhereIn('users.created_by', self::venueTeamIds($user, $venueIds));
 
             // ── Booked at a venue in scope ──
             if ($venueIds) {
