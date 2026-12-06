@@ -45,14 +45,25 @@ const saveNode = ast.find(node => node.type === 'FunctionDeclaration' && node.id
 test('listing save payload retires own-site cash and uses the plan fee with or without payouts', () => {
   const body = saveNode.body.body.flatMap(node => node.declarations || []).find(node => node.id?.name === 'body')
   const payment = body.init.properties.find(prop => prop.key?.name === 'payment').value
-  const payload = new Function('pay','payExample','onlineAllowed','depPct','return '+script.slice(payment.start,payment.end))
+  // The payload reads depositOverride() from the page itself: a blank deposit
+  // field is NOT an override and must be posted as null, so the listing keeps
+  // following its country's rate live. It used to post the resolved rate (depPct)
+  // on every save, which silently froze today's percentage into the listing.
+  const payload = new Function('pay','payExample','onlineAllowed','depositOverride','return '+script.slice(payment.start,payment.end))
+  const depositOverride = actualFunction('depositOverride')
   for (const paid of [false,true]) for (const connected of [false,true]) {
-    const result = payload(ref({deposit_enabled:true,site_deposit_enabled:true,site_deposit_percentage:99,site_cash_enabled:true,site_online_enabled:true}),ref(paymentExample(100,15,paid)),ref(connected),15)
+    const result = payload(ref({deposit_enabled:true,site_deposit_enabled:true,site_deposit_percentage:99,site_cash_enabled:true,site_online_enabled:true}),ref(paymentExample(100,15,paid)),ref(connected),depositOverride)
     assert.equal(result.site_cash_enabled,false)
     assert.equal(result.site_deposit_percentage,paid ? 7.5 : 15)
-    assert.equal(result.deposit_percentage,15)
+    assert.equal(result.deposit_percentage,null,'an untouched deposit must not be frozen into the listing')
+    assert.equal(result.deposit_amount,null)
     assert.equal(result.site_online_enabled,connected)
   }
+  // Only a value the admin actually typed is sent — and 0 / '' count as blank.
+  const typed = payload(ref({deposit_enabled:true,deposit_percentage:'35',deposit_amount:'50'}),ref(paymentExample(100,15,false)),ref(true),depositOverride)
+  assert.equal(typed.deposit_percentage,35)
+  assert.equal(typed.deposit_amount,50)
+  for (const blank of ['', 0, '0', null, undefined]) assert.equal(depositOverride(blank), null)
 })
 function actualFunction(name, bindings = {}) {
   const node = ast.find(node => node.type === 'FunctionDeclaration' && node.id.name === name)

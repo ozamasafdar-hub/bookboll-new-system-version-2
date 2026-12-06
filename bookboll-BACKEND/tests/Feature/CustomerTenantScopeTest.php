@@ -547,3 +547,61 @@ it('does not widen a real business through the venue-team branch', function () {
     expect(customersSeenBy($this, $this->provA, '/api/admin/customers?records_per_page=50'))
         ->toBe(['booked-at-a@test.local', 'subscribed-to-a@test.local']);
 });
+
+/* ─────────── the new-booking drawer draws the same boundary ─────────── */
+/*
+ * The drawer's customer picker was the one list left unscoped: every admin
+ * user downloaded the entire marketplace (16,892 rows on live) and could book
+ * in any other business's customer's name. Both its lookup and the booking
+ * save now use applyCustomerScope — the Customers page's rule.
+ */
+function bookingLookupCustomers($test, User $actor): array
+{
+    return collect($test->actingAs($actor)
+        ->getJson('/api/admin/bookings/dashboard?lookups_only=1&with_customers=1')
+        ->assertOk()->json('data.customers') ?? [])->pluck('email')->sort()->values()->all();
+}
+
+function resolveDashboardCustomerAs(User $actor, int $id): ?User
+{
+    test()->actingAs($actor);
+    $svc = app(\App\Services\BookingService::class);
+    $m = (new ReflectionClass($svc))->getMethod('resolveDashboardCustomer');
+    $m->setAccessible(true);
+    try { return $m->invoke($svc, $id); }
+    catch (\Illuminate\Database\Eloquent\ModelNotFoundException) { return null; }
+}
+
+it('gives the booking drawer the same customers as the Customers page', function () {
+    expect(bookingLookupCustomers($this, $this->provA))
+        ->toBe(customersSeenBy($this, $this->provA, '/api/admin/customers?records_per_page=50'));
+    expect(bookingLookupCustomers($this, $this->provB))->toBe(['booked-at-b@test.local']);
+});
+
+it('keeps another business\'s customers out of the booking drawer', function () {
+    expect(bookingLookupCustomers($this, $this->provA))->not->toContain('booked-at-b@test.local');
+    expect(bookingLookupCustomers($this, $this->provA))->not->toContain('no-relationship@test.local');
+});
+
+it('shows desk staff their typed-in clients in the booking drawer', function () {
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(bookingLookupCustomers($this, $jana))->toContain('walk-in@test.local')
+        ->not->toContain('no-relationship@test.local');
+});
+
+it('refuses to book in the name of a customer outside the caller\'s scope', function () {
+    // provB's customer, by id: a provider used to be able to create a booking
+    // under any marketplace customer this way.
+    expect(resolveDashboardCustomerAs($this->provA, $this->rival->id))->toBeNull();
+    expect(resolveDashboardCustomerAs($this->provA, $this->stranger->id))->toBeNull();
+});
+
+it('still resolves a customer inside the caller\'s scope, and anyone for a platform admin', function () {
+    expect(resolveDashboardCustomerAs($this->provA, $this->booker->id)?->id)->toBe($this->booker->id);
+    expect(resolveDashboardCustomerAs($this->super, $this->rival->id)?->id)->toBe($this->rival->id);
+});

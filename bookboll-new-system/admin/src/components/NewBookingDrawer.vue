@@ -4,6 +4,7 @@ import {
   fetchBookingLookups, fetchBookingOccupancy, createDashboardBooking, registerCustomer, firstError,
 } from '../lib/bookings.js'
 import { validatePromo } from '../lib/promocodes.js'
+import { fetchCustomersDashboard } from '../lib/customers.js'
 import {
   X, MapPin, ChevronDown, Clock, User, Plus, Check, Loader,
   CircleAlert as AlertCircle, Calendar, ChevronLeft, ChevronRight,
@@ -52,12 +53,16 @@ const venueOptions = computed(() =>
 async function loadMaster() {
   loadingMaster.value = true
   masterError.value = ''
-  const res = await fetchBookingLookups({ withCustomers: true })
+  // Venues and listings only. Customers used to come down here too — the
+  // whole marketplace, unscoped, ~1.9 MB on every open, of which the picker
+  // then showed twelve. They are now searched server-side as the user types
+  // (see searchCustomers), through the same scoped endpoint the Customers
+  // page uses, so the two can never disagree.
+  const res = await fetchBookingLookups()
   if (!res.success) masterError.value = firstError(res, 'Booking options could not load. Please try again.')
   const d = res.success ? (res.data || {}) : {}
   locations.value = (d.locations || []).filter(l => l.status === 'active')
   listings.value  = (d.listings || []).filter(l => l.status === 'active')
-  customers.value = d.customers || []
   loadingMaster.value = false
 }
 
@@ -114,8 +119,8 @@ async function createCustomer() {
   savingCustomer.value = false
   const user = res.success ? (res.data?.user || res.data?.customer) : null
   if (user) {
-    const data = { id: String(user.id), full_name: user.name || user.full_name, phone: user.phone, email: user.email }
-    customers.value = [...customers.value, data].sort((a,b) => (a.full_name||'').localeCompare(b.full_name||''))
+    const data = { id: String(user.id), full_name: user.name || user.full_name || '', phone: user.phone, email: user.email, status: user.status }
+    selectedCustomerObj.value = data
     customerId.value = data.id
     showAddCustomer.value = false
     newCustomerName.value = ''
@@ -521,6 +526,7 @@ async function requestClose() {
 function resetForm() {
   clearDirty()
   venueId.value = ''; listingId.value = ''; customerId.value = ''
+  customerSearch.value = ''; customers.value = []; customerTotal.value = 0
   bookingDate.value = localCalendarDate()
   paymentMethod.value = ''; notes.value = ''; selectedSlot.value = null
   players.value = 1; saveError.value = ''; showAddCustomer.value = false
@@ -534,16 +540,50 @@ function resetForm() {
 const customerSearch       = ref('')
 const showCustomerDropdown = ref(false)
 
-const filteredCustomers = computed(() => {
-  const q = customerSearch.value.toLowerCase()
-  return q ? customers.value.filter(c =>
-    c.full_name.toLowerCase().includes(q) || c.phone?.includes(q) || c.email?.toLowerCase().includes(q)
-  ) : customers.value
-})
+// Server-side, scoped typeahead against /admin/customers/dashboard — the
+// endpoint the Customers page already uses, so the picker shows exactly the
+// people that page shows and nothing from another business. `customers` is
+// only ever the current page of results, never a full directory.
+const CUSTOMER_PAGE = 12
+const customerTotal   = ref(0)
+const customerLoading = ref(false)
+let customerSeq = 0, customerTimer = null
 
-const selectedCustomer = computed(() => customers.value.find(c => c.id === customerId.value))
+async function searchCustomers() {
+  const seq = ++customerSeq
+  customerLoading.value = true
+  const res = await fetchCustomersDashboard({
+    search: customerSearch.value.trim(), page: 1, records_per_page: CUSTOMER_PAGE,
+    sort: 'created_at', sort_dir: 'desc', include_lookups: 0,
+  })
+  if (seq !== customerSeq) return            // a newer keystroke already answered
+  const page = res.success ? (res.data?.customers || {}) : {}
+  customers.value = (page.data || []).map(c => ({
+    id: String(c.id), full_name: c.full_name || '', email: c.email || '', phone: c.phone || '', status: c.status,
+  }))
+  customerTotal.value = Number(page.total ?? customers.value.length) || 0
+  customerLoading.value = false
+}
+
+// Debounced: one request per pause in typing, not per keystroke.
+watch(customerSearch, () => {
+  clearTimeout(customerTimer)
+  customerTimer = setTimeout(searchCustomers, 250)
+})
+function openCustomerDropdown() {
+  showCustomerDropdown.value = true
+  if (!customers.value.length && !customerLoading.value) searchCustomers()
+}
+
+// The selection is held on its own: the search page it came from is gone the
+// moment the user types again, and a customer created from this drawer was
+// never in any page at all.
+const selectedCustomerObj = ref(null)
+const selectedCustomer = computed(() => customerId.value ? selectedCustomerObj.value : null)
+watch(customerId, v => { if (!v) selectedCustomerObj.value = null })
 
 function selectCustomer(c) {
+  selectedCustomerObj.value = c
   customerId.value = c.id
   customerSearch.value = ''
   showCustomerDropdown.value = false
@@ -651,22 +691,25 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
                   v-model="customerSearch"
                   placeholder="Search by name, phone or email..." aria-label="Search customers"
                   class="nbm-input"
-                  @focus="showCustomerDropdown = true"
+                  @focus="openCustomerDropdown"
                   @blur="setTimeout(() => showCustomerDropdown = false, 180)"
                 />
-                <div v-if="showCustomerDropdown && filteredCustomers.length" class="nbm-customer-dropdown">
+                <div v-if="showCustomerDropdown && (customers.length || customerLoading || customerSearch.trim())" class="nbm-customer-dropdown">
+                  <div v-if="customerLoading && !customers.length" class="nbm-customer-hint">Searching…</div>
                   <div
-                    v-for="c in filteredCustomers.slice(0, 12)"
+                    v-for="c in customers"
                     :key="c.id"
                     class="nbm-customer-option"
                     @mousedown.prevent="selectCustomer(c)"
                   >
-                    <div class="nbm-customer-avatar sm">{{ c.full_name.split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
+                    <div class="nbm-customer-avatar sm">{{ (c.full_name || '?').split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
                     <div>
-                      <div class="nbm-customer-name">{{ c.full_name }}</div>
+                      <div class="nbm-customer-name">{{ c.full_name || c.email || c.phone }}</div>
                       <div class="nbm-customer-sub">{{ c.phone || c.email || '' }}</div>
                     </div>
                   </div>
+                  <div v-if="!customerLoading && !customers.length" class="nbm-customer-hint">No customers match — use <strong>Add New</strong> to register them.</div>
+                  <div v-else-if="customerTotal > customers.length" class="nbm-customer-hint">Showing {{ customers.length }} of {{ customerTotal }} — keep typing to narrow it down.</div>
                 </div>
               </div>
             </div>
@@ -1050,6 +1093,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
   display: flex; align-items: center;
 }
 .nbm-customer-clear:hover { color: var(--danger-ink, #ef4444); }
+.nbm-customer-hint { padding: 10px 12px; font-size: 12px; color: var(--text-muted, #64748b); }
 .nbm-customer-dropdown {
   position: absolute; z-index: 100; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0);
   border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.1);
