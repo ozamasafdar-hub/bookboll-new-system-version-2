@@ -30,7 +30,7 @@ onBeforeUnmount(()=>{version++;clearTimeout(timer);clearTimeout(expiry)})
     <template v-if="!checkout">
       <div class="bc-balance"><strong>{{ money(available) }}</strong><span>Available for bookings</span></div>
       <div class="bc-pending"><span v-if="balance?.pending_minor">Pending <b>{{ money(balance.pending_minor) }}</b></span><span v-if="balance?.reserved_minor">In checkout <b>{{ money(balance.reserved_minor) }}</b></span><span v-if="balance?.refund_pending_minor">Refund awaiting funding <b>{{ money(balance.refund_pending_minor) }}</b></span><span v-if="balance?.debt_minor">Balance to recover <b>{{ money(balance.debt_minor) }}</b></span></div>
-      <p>Your 80% event share becomes available after the event ends and its funds arrive in Wise. Credit is held in AUD and cannot be withdrawn. Loyalty points stay separate.</p>
+      <p>Your 80% share of full online event payments becomes available after the event ends and the funds clear. Arrival payments do not earn credit. Your balance stays in AUD and cannot be withdrawn. Loyalty points stay separate.</p>
       <details v-if="entries.length"><summary>Credit activity</summary><article v-for="entry in entries" :key="entry.id"><div><strong>{{ entry.title }}</strong><small>{{ entry.settlement_pending ? 'Waiting for AUD settlement amount' : entry.state.replaceAll('_',' ') }}</small><small v-if="entry.state === 'pending'"><Clock3 :size="12" /> {{ entry.banked ? 'Available after the event ends' : 'Waiting for cleared funds' }}</small></div><b>{{ entry.settlement_pending ? 'Pending' : money(entry.remaining_minor) }}</b></article></details>
     </template>
   </section>
