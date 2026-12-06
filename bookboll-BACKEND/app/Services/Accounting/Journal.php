@@ -5,13 +5,14 @@ namespace App\Services\Accounting;
 use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Append-only shadow journal. It deliberately has no Stripe/Wise/dispatcher dependency. */
 final class Journal
 {
     public const ACCOUNTS = [
         'A_CAPTURE', 'A_STRIPE_PENDING', 'A_STRIPE_AVAILABLE', 'A_STRIPE_TRANSIT', 'A_WISE', 'A_WISE_RESERVE',
-        'A_OUTBOUND', 'A_COMPANY_BANK', 'A_COMPANY_TILL', 'D_PROVIDER', 'A_DISPUTE', 'A_FX_BRIDGE',
+        'A_OUTBOUND', 'A_COMPANY_BANK', 'A_COMPANY_TILL', 'D_PROVIDER', 'A_DISPUTE', 'A_FX_BRIDGE', 'A_PROCESSOR_UNALLOCATED',
         'S_COMPANY_DISBURSEMENT', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROVIDER_PENDING',
         'L_PROVIDER_AVAILABLE', 'L_PROVIDER_RISK', 'L_PROVIDER_PAYOUT', 'L_PROVIDER_DISPUTE',
         'L_REFUND', 'L_COMPANY_DEFERRED', 'L_TAX', 'L_LANDLORD', 'L_PROCESSOR', 'L_OTHER',
@@ -133,6 +134,19 @@ final class Journal
                 }
 
                 return (int) $existing->id;
+            }
+            // Once external cash is reconciled, additional cash postings need a
+            // reviewed correction, including late ownership discovery after suspense.
+            $processorId = match ($event['purpose']) {
+                'capture_and_processing', 'processor_unallocated' => $event['source']['movement']['id'] ?? null,
+                'refund_settled' => $event['source']['evidence']['balance_transaction_id'] ?? null,
+                'dispute_hold' => $event['source']['movement']['balance_transaction_id'] ?? null,
+                'dispute_return', 'dispute_fee' => $event['source']['proof']['balance_transaction_id'] ?? null,
+                default => null,
+            };
+            if ($processorId && Schema::hasTable('accounting_processor_movements')
+                && DB::table('accounting_processor_movements')->where('scope_id', $scope)->where('external_id', $processorId)->exists()) {
+                throw new DomainException('Processor cash already reconciled; reviewed reclassification required.');
             }
             if (isset($event['reversal_of'])) {
                 $original = DB::table('accounting_events')->where('id', $event['reversal_of'])->where('scope_id', $scope)->first();

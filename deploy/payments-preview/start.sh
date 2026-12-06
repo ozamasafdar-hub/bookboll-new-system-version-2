@@ -34,6 +34,7 @@ php artisan payments:release-check --allow-workspace
 php artisan preview:verify-wallet-accounting
 php artisan preview:verify-bookboll-wallet
 php artisan preview:verify-accounting-journal
+php artisan preview:verify-accounting-processor
 php artisan accounting:shadow-readiness
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery

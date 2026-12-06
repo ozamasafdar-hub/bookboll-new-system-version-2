@@ -77,7 +77,7 @@ it('AUDIT full membership refund removes the received amount from the member led
     expect($summary['received'])->toBe(0.0);
 });
 
-it('AUDIT a fully itemized mixed Stripe payout reconciles its cash and charges',function () {
+it('AUDIT a fully itemized mixed Stripe payout reconciles its cash and charges including its own withdrawal',function () {
     [$prior,$priorCharge,$priorWallet]=deepReceipt($this);
     $priorCharge['amount_refunded']=2500;
     $priorCharge['refunds']['data']=[['id'=>'re_otherreceipt','charge'=>$prior->charge_id,'amount'=>2500,
@@ -86,11 +86,15 @@ it('AUDIT a fully itemized mixed Stripe payout reconciles its cash and charges',
     [$payment,$charge,$wallet]=deepReceipt($this);
     $statement=['query'=>['currency'=>'AUD','accountId'=>42],'transactions'=>[['referenceNumber'=>'DEEP-DEPOSIT','type'=>'CREDIT',
         'amount'=>['value'=>29.37,'currency'=>'AUD'],'date'=>now()->toIso8601String(),'details'=>['paymentReference'=>'Stripe po_deep']]]];
-    $payout=['id'=>'po_deep','automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','amount'=>2937,'currency'=>'aud'];
+    $payout=['id'=>'po_deep','automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','amount'=>2937,'currency'=>'aud','balance_transaction'=>'txn_payout'];
     $item=$charge['balance_transaction']+['type'=>'charge'];
     $adjustment=['id'=>'txn_refund','type'=>'refund','source'=>'re_otherreceipt','currency'=>'aud','amount'=>-1050,'fee'=>0,'net'=>-1050];
-    app(WiseDepositReconciliation::class)->reconcile($statement,'42','DEEP-DEPOSIT',$payout,[$item,$adjustment]);
+    $withdrawal=['id'=>'txn_payout','type'=>'payout','source'=>'po_deep','currency'=>'aud','amount'=>-2937,'fee'=>0,'net'=>-2937];
+    app(WiseDepositReconciliation::class)->reconcile($statement,'42','DEEP-DEPOSIT',$payout,[$withdrawal,$item,$adjustment]);
     expect(DB::table('bookboll_wise_deposits')->count())->toBe(1);
+    app(WiseDepositReconciliation::class)->reconcile($statement,'42','DEEP-DEPOSIT',$payout,[$withdrawal,$item,$adjustment]);
+    expect(DB::table('bookboll_wise_deposits')->count())->toBe(1)
+        ->and(DB::table('stripe_wallet_payout_items')->where('balance_transaction_id','txn_payout')->exists())->toBeFalse();
 });
 
 it('AUDIT external refund of a Bookboll venue removes spendable treasury money',function () {

@@ -70,7 +70,8 @@ final class DebtRecovery
             $originalUsed = (int) $collections->where('currency', $lot['original_currency'])->sum('original_minor');
             $capacity = max(0, min($balance, $lot['provider_net_minor'] - $used));
             $debts = DB::table('accounting_debts')->where('scope_id', $scope)->where('owner', $owner)
-                ->where('provisional', false)->whereIn('currency', [$lot['original_currency'], $lot['currency']])->where('due_at', '<=', now())
+                ->where('provisional', false)->whereIn('currency', ($lot['foreign_currency_recovery_allowed'] ?? true)
+                    ? [$lot['original_currency'], $lot['currency']] : [$lot['currency']])->where('due_at', '<=', now())
                 ->orderBy('due_at')->orderBy('id')->get();
             $result = [];
             foreach ($debts as $debt) {

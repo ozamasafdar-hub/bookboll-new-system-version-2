@@ -76,9 +76,11 @@ class WiseDepositReconciliation
             && is_numeric(data_get($credit, 'amount.value')) && (int) round($credit['amount']['value'] * 100) === $payout['amount']
             && !empty($credit['date']), 409, 'The Wise credit must match the Stripe bank reference and amount.');
         $received = CarbonImmutable::parse($credit['date'])->utc();
-        $items = collect($transactions);
-        abort_unless($items->isNotEmpty() && $items->pluck('id')->unique()->count() === $items->count()
-            && $items->sum('net') === $payout['amount'], 409, 'The Stripe itemization does not balance to the Wise deposit.');
+        try {
+            $items = collect(StripePayoutItemization::fundingItems($payout, $transactions));
+        } catch (\DomainException $e) {
+            abort(409, $e->getMessage());
+        }
         $account = app(BookbollTreasury::class)->account('recorded');
 
         return DB::transaction(function () use ($account, $balance, $reference, $payout, $received, $items) {

@@ -24,6 +24,9 @@ final class SettlementPosting
 
         return $this->journal->locked($scope, function () use ($scope, $m, $evidence, $base) {
             $this->journal->evidence($scope, $m['id'].':availability', $evidence);
+            if ($id = DB::table('accounting_events')->where('scope_id', $scope)->where('movement_id', $m['id'])->where('purpose', 'processor_available')->value('id')) {
+                return (int) $id;
+            }
 
             return $this->journal->post($scope, [
                 'movement_id' => $m['id'], 'purpose' => 'stripe_available', 'allocation_id' => 'whole-charge',
@@ -42,6 +45,9 @@ final class SettlementPosting
         }
 
         return $this->journal->locked($scope, function () use ($scope, $payout, $captureIds) {
+            if (DB::table('accounting_events')->where('scope_id', $scope)->where('movement_id', $payout['id'])->where('purpose', 'processor_payout_departure')->exists()) {
+                throw new DomainException('Payout already posted by complete processor adapter.');
+            }
             $net = 0;
             $ids = [];
             $sourceLocation = null;

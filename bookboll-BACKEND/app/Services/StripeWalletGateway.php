@@ -35,6 +35,11 @@ class StripeWalletGateway
         return $charge;
     }
 
+    public function accountId(): string
+    {
+        return (string) $this->client()->accounts->retrieve()->id;
+    }
+
     public function dispute(string $charge, ?string $id = null): ?array
     {
         if ($id) return $this->checked($this->client()->disputes->retrieve($id)->toArray());

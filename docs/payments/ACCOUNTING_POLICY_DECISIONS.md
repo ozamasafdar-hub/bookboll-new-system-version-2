@@ -95,6 +95,8 @@ Approved: preserve existing affected-period access rules. No new grace period or
 
 ### D11 Earning, tax and classification
 
+Owner update, 6 December 2026: tax and earned-income reporting are deferred ("just ignore it for now"). Do not request these mappings again or block wallet development on them. Existing cash ownership, fee-payer rules, refunds, settlement and payout policy continue unchanged. Unclassified receipts must not be presented as earned profit, and no new tax rules are inferred.
+
 Approved approach: source cash ownership remains distinct from earned revenue. Keep advance receipts deferred and unresolved classifications explicit until the accounting reviewer supplies actual per-product earning/tax rules, foreign-debt valuation and supplier/disbursement mappings. No invented tax rate, non-refundability term or rent rule. These facts remain a reporting/cutover gate, not a block on shadow development.
 
 ### D12 Migration and cutover

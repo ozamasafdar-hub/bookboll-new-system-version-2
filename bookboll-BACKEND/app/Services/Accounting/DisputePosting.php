@@ -15,7 +15,9 @@ final class DisputePosting
     {
         return $this->journal->locked($scope, function () use ($scope, $capture, $receipt, $movement) {
             if ($old = $this->find($scope, $movement['id'], 'dispute_hold')) {
-                if (Journal::canonical(json_decode($old->source, true)['movement']) !== Journal::canonical($movement)) {
+                $saved = json_decode($old->source, true);
+                if ((int) $saved['capture_event_id'] !== $capture || $saved['receipt']['id'] !== $receipt
+                    || Journal::canonical($saved['movement']) !== Journal::canonical($movement)) {
                     throw new DomainException('Dispute withdrawal evidence changed.');
                 }
 

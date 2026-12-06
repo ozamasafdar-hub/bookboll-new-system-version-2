@@ -40,6 +40,9 @@ final class PayoutPosting
                 throw new DomainException('Payout cash must belong to one reconciled source bank pool.');
             }
             $wise = $this->journal->balance($scope, 'A_WISE', 'treasury', 'AUD');
+            if ($this->journal->balance($scope, 'A_PROCESSOR_UNALLOCATED', 'unallocated', 'AUD') !== 0) {
+                throw new DomainException('Unallocated processor debit requires review before payout.');
+            }
             $claims = $this->claims($scope);
             $reserved = $claims['reserved'];
             $capacity = $provider ? max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $request['owner'], 'AUD')) : max(0, $wise - $claims['all']);
