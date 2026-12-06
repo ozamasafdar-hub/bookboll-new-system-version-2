@@ -1,0 +1,435 @@
+{
+  "date": "2026-12-06",
+  "environment": "Railway preview",
+  "code_commit": "83e8079fd5c803c36b8aaf81662bd1ed666784f5",
+  "deployment": "86b603ab-0fbf-4d3b-a9a0-6339ff541ac2",
+  "http": {
+    "before": {
+      "phase": "before",
+      "at": "2026-12-06T03:02:46.931Z",
+      "environment": "Railway preview",
+      "cold_method": "refresh=1 clears both response and normalized rows caches",
+      "samples": [
+        {
+          "cold": true,
+          "ms": 11915,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 12033,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 11974,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": false,
+          "ms": 12342,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        }
+      ]
+    },
+    "after": {
+      "phase": "after",
+      "at": "2026-12-06T03:26:12.301Z",
+      "environment": "Railway preview",
+      "cold_method": "refresh=1 clears both response and normalized rows caches",
+      "samples": [
+        {
+          "cold": true,
+          "ms": 3208,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 3118,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 3145,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 3033,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": true,
+          "ms": 2965,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        },
+        {
+          "cold": false,
+          "ms": 429,
+          "digest": "de48f2a4642e39b38be31c51fbdff39cd717ba6ef9e1327aa844a5b9e56f88ad",
+          "total": 22388,
+          "allocation_total": 27836,
+          "returned": 25,
+          "bytes": 203365
+        }
+      ]
+    },
+    "financial_digest_unchanged": true,
+    "median_improvement_percent": 73.96024720227159,
+    "measurement": "HTTP request through decoded JSON; excludes login and browser rendering; refresh=1 clears both reporting caches before every cold request"
+  },
+  "local_profile": {
+    "before": {
+      "sql_count": 223,
+      "sql_ms": 1177.8800000000003,
+      "timers": {
+        "raw": 2285.9508991241455,
+        "rules": 256.6521167755127,
+        "describe": 3772.7506160736084,
+        "identity": 644.0348625183105
+      },
+      "counts": {
+        "raw": 22419,
+        "rules": 16445,
+        "describe": 27584,
+        "identity": 1
+      },
+      "normalization_ms": 12192.878007888794,
+      "normalized_rows": 27584,
+      "normalized_hash": "55e6ee654fd7cb6eb66ef1266ae3c71c11bfc74153bcaed50bce43d9eabed2ee",
+      "total_ms": 13092.226028442383,
+      "response_hash": "ffd4a806ed90330ee3d61a852b65e85fd80495f7a55bc1019b9d5be610813364",
+      "response_count": 22245,
+      "peak_memory_mb": 404
+    },
+    "after": {
+      "sql_count": 51,
+      "sql_ms": 525.2099999999998,
+      "timers": {
+        "identity": 185.79602241516113
+      },
+      "counts": {
+        "identity": 1
+      },
+      "batch_size": 5000,
+      "normalization_ms": 1916.943073272705,
+      "normalized_rows": 27584,
+      "normalized_hash": "55e6ee654fd7cb6eb66ef1266ae3c71c11bfc74153bcaed50bce43d9eabed2ee",
+      "total_ms": 2794.8780059814453,
+      "response_hash": "ffd4a806ed90330ee3d61a852b65e85fd80495f7a55bc1019b9d5be610813364",
+      "response_count": 22245,
+      "peak_memory_mb": 416
+    },
+    "method": "Cloned imported-history database, read-only transaction bypasses caches; complete normalized rows and response hashed; counts differ from current Railway data"
+  },
+  "railway_server": [
+    {
+      "at": "2026-12-06T03:24:56.511029317Z",
+      "level": "info",
+      "wallet_accounting": "passed",
+      "assertions": 38,
+      "environment": "Railway preview",
+      "processor_evidence": "simulated",
+      "writes": "rolled back",
+      "external_money_moved": false
+    },
+    {
+      "at": "2026-12-06T03:24:59.588971086Z",
+      "level": "info",
+      "bookboll_wallet": "passed",
+      "assertions": 44,
+      "environment": "Railway preview",
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T03:25:05.758945949Z",
+      "level": "info",
+      "accounting_journal": "passed",
+      "policy_version": "bookboll-accounting-2026-12-06-v1",
+      "checks": 49,
+      "literal_scenarios": 19,
+      "examples_sha256": "59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b",
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged",
+      "boundary": "Synthetic shadow core and literal specifications only; not historical/full-source reconciliation or external bank settlement."
+    },
+    {
+      "at": "2026-12-06T03:25:07.632551260Z",
+      "level": "info",
+      "accounting_processor": "passed",
+      "checks": 15,
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged"
+    },
+    {
+      "at": "2026-12-06T03:25:27.364608650Z",
+      "level": "info",
+      "promotion_funding": "passed",
+      "assertions": 87,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T03:25:27.364611999Z",
+      "level": "info",
+      "venue_transfers": "passed",
+      "assertions": 13,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T03:25:27.443567707Z",
+      "level": "info",
+      "financial_handovers": "passed",
+      "assertions": 10,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T03:25:31.509883131Z",
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 1,
+      "duration_ms": 3212.23,
+      "query_count": 58,
+      "database_ms": 972.09,
+      "peak_memory_bytes": 451936256,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:31.509885848Z",
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 1,
+      "duration_ms": 22.53,
+      "query_count": 4,
+      "database_ms": 17.58,
+      "peak_memory_bytes": 284164096,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:35.101377179Z",
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 2,
+      "duration_ms": 3279.06,
+      "query_count": 56,
+      "database_ms": 1026.07,
+      "peak_memory_bytes": 456130560,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:35.101382748Z",
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 2,
+      "duration_ms": 28.01,
+      "query_count": 4,
+      "database_ms": 21.98,
+      "peak_memory_bytes": 290455552,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:38.290302966Z",
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 3,
+      "duration_ms": 3520.23,
+      "query_count": 56,
+      "database_ms": 1175.63,
+      "peak_memory_bytes": 456130560,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:38.338523744Z",
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 3,
+      "duration_ms": 27.13,
+      "query_count": 4,
+      "database_ms": 20.62,
+      "peak_memory_bytes": 292552704,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "at": "2026-12-06T03:25:38.338526623Z",
+      "level": "info",
+      "transactions_benchmark": {
+        "status": "passed",
+        "actor_id": 40069,
+        "parameters": {
+          "report_version": "2",
+          "presentation": "receipts",
+          "scope": "all",
+          "sort": "date",
+          "sort_dir": "desc",
+          "page": "1",
+          "records_per_page": "25",
+          "group_by": "stripe"
+        },
+        "cold": {
+          "runs": 3,
+          "min_ms": 3212.23,
+          "median_ms": 3279.06,
+          "max_ms": 3520.23
+        },
+        "warm": {
+          "runs": 3,
+          "min_ms": 22.53,
+          "median_ms": 27.13,
+          "max_ms": 28.01
+        },
+        "consistent_results": true,
+        "external_calls": false,
+        "business_data_writes": false,
+        "measurement": "Server report read and JSON response; excludes network and browser rendering"
+      }
+    }
+  ],
+  "regression_tests": {
+    "distinct": 98,
+    "final_batch_parity": {
+      "tests": 5,
+      "assertions": 174
+    },
+    "suites": [
+      "PaymentReportNormalizationParityTest",
+      "PaymentReportDashboardTest",
+      "PaymentReportCacheTest",
+      "ProviderOnlineAllocationTest",
+      "PaymentDetailsAndRefundTest",
+      "TransactionsBenchmarkGuardTest"
+    ]
+  }
+}
