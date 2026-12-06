@@ -15,7 +15,7 @@ final class Journal
         'A_OUTBOUND', 'A_COMPANY_BANK', 'A_COMPANY_TILL', 'D_PROVIDER', 'A_DISPUTE', 'A_FX_BRIDGE', 'A_PROCESSOR_UNALLOCATED',
         'S_COMPANY_DISBURSEMENT', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROVIDER_PENDING',
         'L_PROVIDER_AVAILABLE', 'L_PROVIDER_RISK', 'L_PROVIDER_PAYOUT', 'L_PROVIDER_DISPUTE',
-        'L_REFUND', 'L_COMPANY_DEFERRED', 'L_TAX', 'L_LANDLORD', 'L_PROCESSOR', 'L_OTHER',
+        'L_REFUND', 'L_COMPANY_DEFERRED', 'L_CUSTOMER_CREDIT', 'L_CUSTOMER_CREDIT_DISPUTE', 'D_CUSTOMER_CREDIT', 'L_TAX', 'L_LANDLORD', 'L_PROCESSOR', 'L_OTHER',
         'R_COMMISSION', 'R_SYSTEM', 'R_OWN', 'R_EVENT', 'R_PLAN', 'R_CANCELLATION', 'R_REVERSAL',
         'E_PROCESSING', 'E_DISPUTE', 'E_FX', 'E_TRANSFER', 'E_PROMOTION', 'E_LANDLORD', 'E_BAD_DEBT', 'R_FX',
         'EQ_CAPITAL', 'L_OWNER_LOAN', 'APPROVED_DISTRIBUTION',
@@ -98,6 +98,10 @@ final class Journal
             }
             if (($line['account'] === 'D_PROVIDER' || str_starts_with($line['account'], 'L_PROVIDER_')) && ! preg_match('/^provider:[1-9][0-9]*$/D', $line['owner'])) {
                 throw new DomainException('Provider account requires its saved business owner.');
+            }
+            if (in_array($line['account'], ['L_CUSTOMER_CREDIT','L_CUSTOMER_CREDIT_DISPUTE','D_CUSTOMER_CREDIT'], true)
+                && ! preg_match('/^customer:[1-9][0-9]*$/D', $line['owner'])) {
+                throw new DomainException('Booking credit requires its saved customer owner.');
             }
             if (! is_int($line['amount_minor'] ?? null) || $line['amount_minor'] <= 0) {
                 throw new DomainException('Posting amounts must be positive integer minor units.');

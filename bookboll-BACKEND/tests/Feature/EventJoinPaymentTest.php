@@ -1,0 +1,245 @@
+<?php
+
+use App\Models\{GameJoinRequest, HostedGame, Payment, StripeSession, User};
+use App\Services\{CustomerBookingCredit, CustomerGameService, EventJoinPaymentService, StripeProcessingFees, StripeService};
+use App\Support\EventPaymentPolicy;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\{DB, Schema, Notification};
+use Illuminate\Support\Str;
+
+class EventCheckoutFixture extends EventJoinPaymentService
+{
+    public array $sessions = [];
+    protected function startCheckout(User $user, HostedGame $game, GameJoinRequest $request, Payment $payment): \Stripe\Checkout\Session
+    {
+        $session = \Stripe\Checkout\Session::constructFrom(['id' => 'cs_event_'.$payment->id, 'url' => 'https://checkout.stripe.com/test',
+            'payment_status' => 'paid', 'amount_total' => $request->payment_snapshot['online_minor'], 'currency' => strtolower($payment->currency),
+            'metadata' => ['source' => 'event_join', 'hosted_game_uuid' => $game->uuid, 'event_join_request_id' => (string) $request->id, 'event_payment_id' => (string) $payment->id, 'user_id' => (string) $user->id]]);
+        StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'processed' => false, 'booking_ids' => [],
+            'settlement' => ['source' => self::CHECKOUT_SOURCE, 'payment_id' => $payment->id, 'event_join_request_id' => $request->id,
+                'amount_minor' => $request->payment_snapshot['online_minor'], 'currency' => $payment->currency]]);
+        $this->sessions[$payment->id] = $session;
+        return $session;
+    }
+}
+
+class EventCheckoutApiFixture extends EventJoinPaymentService
+{
+    protected function client(): \Stripe\StripeClient { return new \Stripe\StripeClient('sk_test_event_fixture'); }
+}
+
+class EventGameCancellationFixture extends CustomerGameService
+{
+    protected function notifyParticipants(HostedGame $game, callable $make): void {}
+}
+
+beforeEach(function () {
+    Notification::fake();
+    $fees = Mockery::mock(StripeProcessingFees::class);
+    $fees->shouldReceive('sync')->byDefault();
+    app()->instance(StripeProcessingFees::class, $fees);
+    config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'cache.default' => 'array', 'activitylog.enabled' => false,
+        'payments.minimum_charge.QAR' => 2, 'app.timezone' => 'Asia/Qatar']);
+    DB::purge('sqlite');
+    $this->events = Model::getEventDispatcher();
+    Model::unsetEventDispatcher();
+    Schema::create('users', function (Blueprint $t) { $t->id(); $t->string('uuid'); $t->string('name'); $t->string('email')->nullable(); $t->string('phone')->nullable(); });
+    Schema::create('venues', function (Blueprint $t) { $t->id(); $t->string('timezone_override')->nullable(); });
+    Schema::create('community_members', function (Blueprint $t) { $t->id(); $t->unsignedBigInteger('community_id'); $t->string('customer_id'); $t->string('status'); });
+    Schema::create('hosted_games', function (Blueprint $t) {
+        $t->id(); $t->string('uuid'); $t->string('host_customer_id'); $t->string('title'); $t->date('game_date'); $t->string('start_time'); $t->string('end_time');
+        $t->unsignedBigInteger('location_id')->nullable(); $t->unsignedBigInteger('listing_id')->nullable(); $t->unsignedBigInteger('community_id')->nullable(); $t->unsignedBigInteger('booking_id')->nullable();
+        $t->boolean('community_public')->default(true); $t->boolean('allow_waitlist')->default(false); $t->integer('max_players'); $t->integer('lock_minutes_before')->default(0);
+        $t->string('approval_mode')->default('instant'); $t->string('status')->default('open'); $t->string('moderation_status')->default('active'); $t->timestamp('request_deadline')->nullable();
+        $t->integer('payment_model_version')->default(2); $t->string('payment_mode'); $t->json('payment_policy'); $t->decimal('price_per_person'); $t->string('currency');
+        $t->timestamp('published_at'); $t->timestamps();
+    });
+    Schema::create('game_join_requests', function (Blueprint $t) {
+        $t->id(); $t->string('uuid')->nullable(); $t->unsignedBigInteger('game_id'); $t->string('joiner_customer_id'); $t->string('joiner_name')->nullable();
+        $t->string('joiner_phone')->nullable(); $t->string('joiner_whatsapp')->nullable(); $t->text('joiner_message')->nullable(); $t->json('form_answers')->nullable();
+        $t->string('status'); $t->string('payment_status')->nullable(); $t->unsignedBigInteger('payment_id')->nullable(); $t->json('payment_snapshot')->nullable();
+        $t->timestamp('accepted_policy_at')->nullable(); $t->timestamp('seat_reserved_until')->nullable(); $t->string('refund_state')->nullable(); $t->boolean('attended')->default(false); $t->timestamps();
+    });
+    Schema::create('payments', function (Blueprint $t) {
+        $t->string('payment_id')->unique();
+        $t->id(); $t->unsignedBigInteger('user_id'); $t->string('source_type'); $t->string('type'); $t->date('date'); $t->decimal('amount', 12, 3); $t->string('currency');
+        $t->string('method'); $t->string('recipient'); $t->string('status'); $t->text('notes')->nullable(); $t->json('financial_context'); $t->string('charge_id')->nullable();
+        $t->string('payment_intent_id')->nullable(); $t->timestamp('paid_at')->nullable(); $t->unsignedBigInteger('payment_refund_id')->nullable(); $t->timestamps();
+    });
+    Schema::create('stripe_sessions', function (Blueprint $t) { $t->id(); $t->string('session_id'); $t->string('source'); $t->json('settlement'); $t->json('booking_ids'); $t->boolean('processed'); $t->timestamps(); });
+    DB::table('users')->insert([['id' => 1, 'uuid' => 'host-uuid', 'name' => 'Host'], ['id' => 2, 'uuid' => 'joiner-uuid', 'name' => 'Joiner'], ['id' => 3, 'uuid' => 'other-uuid', 'name' => 'Other']]);
+    $this->host = User::find(1); $this->joiner = User::find(2);
+    $this->game = HostedGame::create(['uuid' => (string) Str::uuid(), 'host_customer_id' => 'host-uuid', 'title' => 'Test game', 'game_date' => now()->addWeek()->toDateString(),
+        'start_time' => '18:00:00', 'end_time' => '19:00:00', 'max_players' => 1, 'price_per_person' => 100, 'currency' => 'QAR',
+        'payment_model_version' => 2, 'payment_mode' => 'full_online', 'payment_policy' => EventPaymentPolicy::quote('full_online', 100, 'QAR', 500), 'published_at' => now()]);
+    $this->service = new EventCheckoutFixture;
+    app()->instance(EventJoinPaymentService::class, $this->service);
+});
+
+afterEach(function () { Model::setEventDispatcher($this->events); DB::disconnect('sqlite'); });
+
+it('conserves full online and deposit allocations without charging the host upfront', function () {
+    $full = EventPaymentPolicy::quote('full_online', 100, 'QAR', 500);
+    $deposit = EventPaymentPolicy::quote('deposit', 100, 'QAR', 500);
+    expect($full)->toMatchArray(['online_minor' => 10000, 'platform_fee_minor' => 2000, 'host_credit_minor' => 8000, 'arrival_due_minor' => 0]);
+    expect($deposit)->toMatchArray(['online_minor' => 3000, 'platform_fee_minor' => 3000, 'host_credit_minor' => 0, 'arrival_due_minor' => 7000]);
+    foreach ([$full, $deposit] as $p) expect($p['platform_fee_minor'] + $p['host_credit_minor'])->toBe($p['online_minor']);
+});
+
+it('rounds the minimum spot price up and rejects an unchargeable deposit', function () {
+    expect(fn () => EventPaymentPolicy::quote('full_online', 3, 'QAR', 30.01))->toThrow(RuntimeException::class);
+    expect(EventPaymentPolicy::quote('full_online', 3.01, 'QAR', 30.01)['minimumSpotPrice'])->toBe(3.01);
+    expect(fn () => EventPaymentPolicy::quote('deposit', 3.01, 'QAR', 30.01))->toThrow(RuntimeException::class);
+});
+
+it('requires acknowledgement and refuses self-purchase and non-member community guests', function () {
+    expect(fn () => $this->service->join($this->joiner, $this->game, []))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(fn () => $this->service->join($this->host, $this->game, ['non_refundable_accepted' => true]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $this->game->update(['community_id' => 5, 'community_public' => true]);
+    expect(fn () => $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(Payment::count())->toBe(0);
+});
+
+it('holds the last spot and grants the host credit only once after verified payment', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $request = GameJoinRequest::first(); $payment = Payment::first();
+    expect($request->status)->toBe('payment_pending')->and($payment->status)->toBe('pending');
+    expect(fn () => $this->service->join(User::find(3), $this->game, ['non_refundable_accepted' => true]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $credit = Mockery::mock(CustomerBookingCredit::class);
+    $credit->shouldReceive('grantEventCredit')->once()->withArgs(fn ($p,$g,$r,$minor,$currency) => $p->id === $payment->id && $minor === 8000 && $currency === 'QAR');
+    app()->instance(CustomerBookingCredit::class, $credit);
+    $session = $this->service->sessions[$payment->id];
+    $this->service->settleCheckout($session, 'ch_test', 'pi_test');
+    $this->service->settleCheckout($session, 'ch_test', 'pi_test');
+    expect($request->refresh()->status)->toBe('accepted')->and($payment->refresh()->status)->toBe('paid')->and(Payment::count())->toBe(1);
+});
+
+it('rejects mismatched payment evidence before confirming or crediting a spot', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $session = $this->service->sessions[Payment::first()->id]; $session->amount_total = 9999;
+    expect(fn () => $this->service->settleCheckout($session, 'ch_bad', 'pi_bad'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(Payment::first()->status)->toBe('pending')->and(GameJoinRequest::first()->status)->toBe('payment_pending');
+});
+
+it('expires an unpaid checkout without deleting its receipt and preserves paid cancellations', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $payment = Payment::first(); $request = GameJoinRequest::first();
+    $this->service->expireCheckout('cs_event_'.$payment->id);
+    expect($payment->refresh()->status)->toBe('cancelled')->and($request->refresh()->payment_status)->toBe('awaiting_payment');
+    $payment->update(['status' => 'paid']); $request->update(['status' => 'accepted', 'payment_status' => 'paid']);
+    $this->service->cancelRequest($this->joiner, $request);
+    expect($request->refresh()->status)->toBe('cancelled')->and($request->refund_state)->toBe('non_refundable')->and($payment->refresh()->status)->toBe('paid')->and(Payment::count())->toBe(1);
+});
+
+it('recovers a webhook arriving before the checkout response persisted its allocation', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $payment = Payment::first();
+    StripeSession::first()->update(['settlement' => []]);
+    $credit = Mockery::mock(CustomerBookingCredit::class);
+    $credit->shouldReceive('grantEventCredit')->once();
+    app()->instance(CustomerBookingCredit::class, $credit);
+    $this->service->settleCheckout($this->service->sessions[$payment->id], 'ch_early', 'pi_early');
+    expect($payment->refresh()->status)->toBe('paid')
+        ->and(StripeSession::first()->settlement['payment_id'])->toBe($payment->id);
+});
+
+it('reserves an opened waitlist spot but never confirms it without payment', function () {
+    $this->game->update(['allow_waitlist' => true]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $this->service->join(User::find(3), $this->game, ['non_refundable_accepted' => true]);
+    $queued = GameJoinRequest::where('joiner_customer_id', 'other-uuid')->first();
+    expect($queued->status)->toBe('waitlisted')->and(Payment::count())->toBe(1);
+    $this->service->cancelRequest($this->joiner, GameJoinRequest::first());
+    expect($queued->refresh()->status)->toBe('payment_pending')->and($queued->payment_status)->toBe('awaiting_payment')
+        ->and($queued->payment_id)->toBeNull()->and(Payment::count())->toBe(1);
+    Notification::assertSentTo(User::find(3), \App\Notifications\HostedEvents\EventSpotAvailableNotification::class);
+});
+
+it('records only the deposit as online funds and grants no host credit', function () {
+    $this->game->update(['payment_mode' => 'deposit', 'payment_policy' => EventPaymentPolicy::quote('deposit', 100, 'QAR', 500)]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $payment = Payment::first();
+    expect((float)$payment->amount)->toBe(30.0)->and($payment->financial_context)->toMatchArray([
+        'total_minor' => 3000, 'platform_fee_minor' => 3000, 'host_credit_minor' => 0, 'arrival_due_minor' => 7000, 'processing_fee_payer' => 'bookboll',
+    ]);
+    $credit = Mockery::mock(CustomerBookingCredit::class);
+    $credit->shouldReceive('grantEventCredit')->once()->withArgs(fn($p,$g,$r,$minor) => $minor === 0);
+    app()->instance(CustomerBookingCredit::class, $credit);
+    $this->service->settleCheckout($this->service->sessions[$payment->id], 'ch_deposit', 'pi_deposit');
+    expect(GameJoinRequest::first()->status)->toBe('accepted');
+});
+
+it('returns joiners to the same event after success or cancellation', function () {
+    config(['app.frontend_url' => 'https://bookboll.example']);
+    $controller = (new ReflectionClass(\App\Http\Controllers\PaymentController::class))->newInstanceWithoutConstructor();
+    $session = \Stripe\Checkout\Session::constructFrom(['id' => 'cs_return', 'metadata' => ['source' => 'event_join', 'hosted_game_uuid' => $this->game->uuid]]);
+    foreach (['Success' => 'success', 'Cancelled' => 'cancelled'] as $method => $status) {
+        $response = (new ReflectionMethod($controller, 'renderPaymentReturn'.$method))->invoke($controller, ['source' => 'event_join', 'session' => $session, 'booking_ids' => []]);
+        expect($response->getTargetUrl())->toBe('https://bookboll.example/games/'.$this->game->uuid.'?payment='.$status.'&checkout=cs_return');
+    }
+});
+
+it('creates and reuses a real Checkout API request with frozen totals and an idempotency key', function () {
+    $stripe = Mockery::mock(StripeService::class);
+    $stripe->shouldReceive('checkoutReturnUrls')->once()->andReturn(['success_url' => 'https://api.bookboll.example/paid', 'cancel_url' => 'https://api.bookboll.example/cancel']);
+    app()->instance(StripeService::class, $stripe);
+    $http = Mockery::mock(\Stripe\HttpClient\ClientInterface::class);
+    $record = null;
+    $http->shouldReceive('request')->twice()->andReturnUsing(function ($method, $url, $headers, $params) use (&$record) {
+        if ($method === 'post') {
+            expect($url)->toEndWith('/v1/checkout/sessions')
+                ->and($params['line_items'][0]['price_data']['unit_amount'])->toBe(10000)
+                ->and($params['metadata']['source'])->toBe('event_join')
+                ->and($params['metadata']['event_payment_id'])->toBe((string) Payment::first()->id)
+                ->and(implode(' ', $headers))->toContain('event-spot-'.Payment::first()->id);
+            $record = ['object' => 'checkout.session', 'id' => 'cs_mocked_api', 'url' => 'https://checkout.stripe.com/test', 'status' => 'open',
+                'payment_status' => 'unpaid', 'metadata' => $params['metadata']];
+        } else expect($url)->toEndWith('/v1/checkout/sessions/cs_mocked_api');
+        return [json_encode($record), 200, []];
+    });
+    \Stripe\ApiRequestor::setHttpClient($http);
+    try {
+        $service = new EventCheckoutApiFixture;
+        $service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+        $service->checkout($this->joiner, $this->game->uuid, true);
+        expect(Payment::count())->toBe(1)->and(StripeSession::count())->toBe(1)
+            ->and(Payment::first()->status)->toBe('pending')->and(GameJoinRequest::first()->status)->toBe('payment_pending');
+    } finally { \Stripe\ApiRequestor::setHttpClient(\Stripe\HttpClient\CurlClient::instance()); }
+});
+
+it('does not allow voluntary cancellation to invoke the event refund exception', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $request = GameJoinRequest::first(); $payment = Payment::first();
+    $request->update(['status' => 'accepted', 'payment_status' => 'paid']); $payment->update(['status' => 'paid']);
+    $this->service->cancelRequest($this->joiner, $request);
+    $refunds = (new ReflectionClass(\App\Services\PaymentRefundService::class))->newInstanceWithoutConstructor();
+    expect(fn () => $refunds->refundCancelledEvent($payment, $this->joiner->id, 'changed_mind'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'No eligible event cancellation exists.');
+});
+
+it('keeps event payment terms and venue times stable after a guest joins', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
+    $games = app(CustomerGameService::class);
+    expect($games->updateGame($this->host, $this->game->uuid, ['payment_mode' => 'deposit'])->getStatusCode())->toBe(422)
+        ->and($games->updateGame($this->host, $this->game->uuid, ['start_time' => '19:00'])->getStatusCode())->toBe(422)
+        ->and($this->game->refresh()->payment_mode)->toBe('full_online')->and($this->game->start_time)->toBe('18:00:00');
+});
+
+it('cancels the host court through its normal reviewed cancellation policy', function () {
+    Schema::create('bookings', function (Blueprint $t) { $t->id(); $t->unsignedBigInteger('user_id'); $t->string('status'); $t->timestamps(); });
+    DB::table('bookings')->insert(['id' => 15, 'user_id' => $this->host->id, 'status' => 'confirmed']);
+    $this->game->update(['booking_id' => 15]);
+    $normal = Mockery::mock();
+    $normal->shouldReceive('preview')->once()->withArgs(fn ($r) => $r->user()->id === $this->host->id && $r->input('booking_id') === 15)
+        ->andReturn(sendSuccess('Estimate', ['fingerprint' => str_repeat('a', 64), 'refund_amount' => 0, 'deposit_paid' => true]));
+    $normal->shouldReceive('cancel')->once()->withArgs(function ($r) {
+        expect($r->input('fingerprint'))->toBe(str_repeat('a', 64))->and($r->input('cancel_reason'))->toContain($this->game->uuid);
+        DB::table('bookings')->where('id', 15)->update(['status' => 'cancelled']);
+        return true;
+    })->andReturn(sendSuccess('Cancelled', ['cancellation' => ['refund_amount' => 0, 'deposit_paid' => true, 'state' => 'none']]));
+    app()->instance(\App\Services\CustomerBookingCancellation::class, $normal);
+    $response = app(EventGameCancellationFixture::class)->cancelGame($this->host, $this->game->uuid);
+    expect($response->getStatusCode())->toBe(200)->and($response->getData(true)['data']['court_cancellation']['refund_amount'])->toBe(0)
+        ->and($this->game->refresh()->status)->toBe('cancelled')->and(DB::table('bookings')->value('status'))->toBe('cancelled');
+});

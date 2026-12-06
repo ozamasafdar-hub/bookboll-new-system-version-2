@@ -5,6 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import { renderToString } from '@vue/server-renderer'
+import { eventSpotAmounts, eventPaymentSummary } from '../src/lib/eventPayments.js'
 
 const source = readFileSync(new URL('../src/customer/components/EventFeeSummary.vue', import.meta.url), 'utf8')
 let code = compileScript(parse(source).descriptor, { id: 'event-fee-test', inlineTemplate: true }).content
@@ -15,29 +16,38 @@ for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().
   } else if (node.type === 'ExportDefaultDeclaration') code = code.slice(0, node.start) + 'return ' + code.slice(node.declaration.start)
 }
 const icon = { render: () => vue.h('svg') }
-const component = new Function('imports', code)({ vue, 'lucide-vue-next': {CreditCard:icon, Info:icon} })
-const render = props => renderToString(vue.createSSRApp(component, {currency:'QAR', rate:10, price:100, perHead:10, total:100, net:90, count:10, unit:'player', units:'players', ...props}))
+const component = new Function('imports', code)({ vue, 'lucide-vue-next': {CreditCard:icon, Info:icon}, '../../lib/eventPayments.js':{eventSpotAmounts} })
+const render = props => renderToString(vue.createSSRApp(component, {currency:'QAR', price:100, unit:'player', ...props}))
 
-test('arrival fee summary clearly separates guest price, per-player fee and upfront roster fee', async () => {
-  const html = await render({online:false})
-  assert.match(html, /Guest pays per player/)
-  assert.match(html, /Bookboll fee per player/)
-  assert.match(html, /Hosting fee due at publish<\/dt><dd>QAR 100/)
-  assert.match(html, /Based on 10 players/)
-  assert.match(html, /non-refundable/)
-  assert.doesNotMatch(html, /QAR 90/)
+test('full online payment gives exactly 80% host credit without an upfront fee', async () => {
+  const html=await render({mode:'full_online'})
+  assert.match(html,/Guest pays online<\/dt><dd>QAR 100/)
+  assert.match(html,/Bookboll fee<\/dt><dd>QAR 20/)
+  assert.match(html,/Your booking credit<\/dt><dd>QAR 80/)
+  assert.match(html,/includes processing costs/)
+  assert.match(html,/available after the event/)
+  assert.match(html,/cannot be withdrawn/)
+  assert.doesNotMatch(html,/fee due at publish|your Stripe/)
 })
 
-test('online tickets show per-ticket net and no upfront hosting fee', async () => {
-  const html = await render({online:true,ownSpot:true})
-  assert.match(html, /You receive per player<\/dt><dd>QAR 90/)
-  assert.match(html, /No hosting fee upfront/)
-  assert.match(html, /no venue charge for your own spot/)
-  assert.doesNotMatch(html, /Hosting fee due at publish|non-refundable/)
+test('deposit is Bookboll fee and only the remaining 70% is paid to the host',async()=>{
+ const html=await render({mode:'deposit'})
+ assert.match(html,/Guest pays online<\/dt><dd>QAR 30/)
+ assert.match(html,/Bookboll fee<\/dt><dd>QAR 30/)
+ assert.match(html,/You collect on arrival<\/dt><dd>QAR 70/)
+ assert.doesNotMatch(html,/Your booking credit/)
 })
 
-test('unknown tournament size never presents zero as the final hosting fee', async () => {
-  const html = await render({count:0,unit:'team',units:'teams',total:0})
-  assert.match(html, /Hosting fee due at publish<\/dt><dd>To be calculated/)
-  assert.match(html, /Choose the number of teams next/)
+test('splits conserve minor units including fractional and zero-decimal prices',()=>{
+ for(const [price,factor] of [[17.37,100],[1.01,100],[17,1],[1.001,1000]]) for(const mode of ['full_online','deposit']){
+  const p=eventSpotAmounts(price,mode,factor)
+  assert.equal(Math.round((p.platformFee+p.hostCredit+p.arrivalDue)*factor),Math.round(price*factor))
+  assert.equal(Math.round((p.onlineDue+p.arrivalDue)*factor),Math.round(price*factor))
+ }
+})
+
+test('legacy events do not inherit the new payment contract',()=>{
+ assert.equal(eventPaymentSummary({price_per_person:100,charge:{ticketMode:'stripe'}}),null)
+ const summary=eventPaymentSummary({payment_model_version:2,payment_mode:'deposit',currency:'QAR',payment_summary:{onlineDue:30,arrivalDue:70,platformFee:30,hostCredit:0}})
+ assert.equal(summary.mode,'deposit');assert.equal(summary.nonRefundable,true);assert.equal(summary.onlineDue,30)
 })

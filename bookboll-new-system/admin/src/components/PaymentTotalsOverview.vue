@@ -19,8 +19,8 @@ const metrics = computed(() => [
     parts:[[props.platform?'gateway_fees':'provider_gateway_fees','Payment gateway fees'],[props.platform?'cancellation_charges':'provider_cancellation_charges','Cancellation charges']],
     tip:'Stripe online payment gateway fees '+(props.platform ? 'across the selected payments' : 'charged to your business')+', including recorded processing and conversion fees. Cancellation charges are the confirmed processing costs retained on fully refunded payments. Each cost is counted once in its recorded currency.' },
   { key:props.platform ? 'sales_net_revenue' : 'provider_sales_net_revenue', title:'Your Revenue', icon:Wallet, tone:'revenue',
-    parts:[['collected_sales','Sales'],['platform_fees','Bookboll fees',false,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
-    tip:'Total Sales minus Bookboll Fees minus Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
+    parts:[['collected_sales','Sales'],['platform_fees','Bookboll fees',false,true],['event_host_credits','Host booking credit',true,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
+    tip:'Total Sales minus Bookboll Fees, host booking credit and Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view. Host credit belongs to the customer and cannot be withdrawn.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
 ].map(metric => ({ ...metric, rows: rankedRows(metric.key) })))
 function rankedRows(key) {
   return [...rows.value].sort((a, b) => {

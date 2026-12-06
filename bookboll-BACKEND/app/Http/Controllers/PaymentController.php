@@ -356,6 +356,8 @@ class PaymentController extends Controller
             return $this->renderAppReturn($state, 'cancelled');
         }
 
+        if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'cancelled'));
+
         return redirect($this->storefrontUrl($state, '/payment/cancel'));
     }
 
@@ -402,6 +404,8 @@ class PaymentController extends Controller
             ]));
         }
 
+        if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'success'));
+
         if ($source === 'admin') {
             $bookings = Booking::with(['venue:id,name', 'listing:id,name'])
                 ->whereIn('id', $bookingIds)
@@ -439,6 +443,8 @@ class PaymentController extends Controller
             return redirect($this->hostReturnUrl($state, ['payment' => 'cancelled']));
         }
 
+        if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'cancelled'));
+
         if ($source === 'admin') {
             return view('payment-cancel', ['error' => $message]);
         }
@@ -450,6 +456,13 @@ class PaymentController extends Controller
     protected function hostReturnUrl(array $state, array $query): string
     {
         return $this->storefrontUrl($state, '/host-game?'.http_build_query(array_filter($query)));
+    }
+
+    protected function eventJoinReturnUrl(array $state, string $status): string
+    {
+        $uuid = (string) ($state['session']->metadata['hosted_game_uuid'] ?? '');
+        $path = preg_match('/^[A-Za-z0-9-]{1,64}$/', $uuid) ? '/games/'.$uuid : '/games';
+        return $this->storefrontUrl($state, $path.'?'.http_build_query(['payment' => $status, 'checkout' => $state['session']->id ?? '']));
     }
 
     protected function renderPaymentReturnFailure(string $source = 'customer')
@@ -484,10 +497,12 @@ class PaymentController extends Controller
         $source  = $state['source'] ?? 'customer';
         $meta    = $session->metadata ?? null;
         $isGame  = $source === \App\Services\CustomerGameService::CHECKOUT_SOURCE;
+        $isJoin = $source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE;
 
         $query = [
             'status'      => $status,
-            'flow'        => $isGame ? 'game' : 'booking',
+            'flow'        => $isJoin ? 'event_join' : ($isGame ? 'game' : 'booking'),
+            'event_id'    => $isJoin ? ($meta['hosted_game_uuid'] ?? null) : null,
             'session_id'  => $session->id ?? null,
             'booking_ids' => implode(',', array_map('intval', $state['booking_ids'] ?? [])),
             'listing_id'  => $meta['listing_id'] ?? null,
@@ -503,6 +518,7 @@ class PaymentController extends Controller
                 ? ['published' => $query['published'] ?? '', 'type' => $query['type'] ?? 'game']
                 : ['payment' => 'cancelled'])
             : ($status === 'success' ? $this->bookingThankYouUrl($state) : $this->storefrontUrl($state, '/payment/cancel'));
+        if ($isJoin) $websiteUrl = $this->eventJoinReturnUrl($state, $status);
 
         return response()->view('payment-app-return', [
             'status'     => $status,
@@ -684,6 +700,7 @@ class PaymentController extends Controller
             'listing_id'      => isset($meta['listing_id']) && $meta['listing_id'] !== '' ? (int) $meta['listing_id'] : null,
             'venue_id'        => isset($meta['venue_id']) && $meta['venue_id'] !== '' ? (int) $meta['venue_id'] : null,
             'payment_type'    => $meta['payment_type'] ?? null,
+            'event_id'        => ($state['source'] ?? '') === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE ? ($meta['hosted_game_uuid'] ?? null) : null,
             'url'             => $checkoutStatus === 'open' && $state['status'] !== 'completed' ? ($session->url ?? null) : null,
             'bookings'        => $bookings,
             'conversion'      => \App\Support\BookingConversion::purchase($state, $bookings, (int)$user->id),

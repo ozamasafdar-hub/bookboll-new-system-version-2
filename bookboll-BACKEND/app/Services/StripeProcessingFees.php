@@ -159,6 +159,7 @@ class StripeProcessingFees
                     $this->ledger->processingFee($w, $p);
                 }
             });
+            if ($p->source_type==='event_join') app(CustomerBookingCredit::class)->syncPayment($p->fresh());
         }
     }
 }

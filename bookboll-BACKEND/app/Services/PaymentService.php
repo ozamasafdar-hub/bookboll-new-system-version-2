@@ -1749,6 +1749,7 @@ class PaymentService
     {
         try {
             DB::beginTransaction();
+            if (!empty($validated['use_booking_credit'])) app(FinancialHandoverAccounting::class)->lockPayoutOwner();
 
             Stripe::setApiKey(config('services.stripe.secret'));
 
@@ -1815,7 +1816,14 @@ class PaymentService
                 throw new Exception('Failed to get main booking ID');
             }
 
-            $paymentAmount = (float) Payment::whereIn('booking_id', $allBookingIds)->where('type', $paymentType === 'deposit' ? PaymentType::DEPOSIT : PaymentType::FULL)->sum('amount');
+            $creditUsed = !empty($validated['use_booking_credit']) ? app(CustomerBookingCredit::class)->reserve($user,$allBookingIds,$validated['booking_credit_quote_id']??null) : 0;
+            $paymentAmount = (float) Payment::whereIn('booking_id', $allBookingIds)->where('method','online')->where('status','pending')->where('type', $paymentType === 'deposit' ? PaymentType::DEPOSIT : PaymentType::FULL)->sum('amount');
+            if ($creditUsed > 0 && $paymentAmount <= 0) {
+                app(CustomerBookingCredit::class)->consumeBookings($allBookingIds);
+                DB::commit();
+                return sendSuccess('Booking paid with booking credit', ['free_booking'=>true,'credit_used'=>Money::toMajor($creditUsed,$createdBookings[0]->currency),
+                    'bookings'=>Booking::whereIn('id',$allBookingIds)->get(),'url'=>null]);
+            }
             if ($paymentAmount <= 0 && $paymentType === 'deposit' && $totalPrice > 0) {
                 foreach ($allBookingIds as $id) {
                     Payment::where('booking_id', $id)->where('type', PaymentType::DEPOSIT)->update(['status' => PaymentStatus::PAID, 'date' => now()->toDateString()]);
@@ -1903,7 +1911,6 @@ class PaymentService
 
             $sessionData = [
                 'customer' => $user->stripe_id,
-                'payment_method_types' => ['card'],
                 'mode' => 'payment',
                 'success_url' => $returnUrls['success_url'],
                 'cancel_url' => $returnUrls['cancel_url'],
@@ -1943,7 +1950,7 @@ class PaymentService
                 'line_items' => [[
                     'price_data' => [
                         'currency' => $checkoutCurrency,
-                        'unit_amount' => (int) round($paymentAmount * 100),
+                        'unit_amount' => Money::toMinor($paymentAmount, $checkoutCurrency),
                         'product_data' => [
                             'name' => $productName,
                             'description' => $productDescription,

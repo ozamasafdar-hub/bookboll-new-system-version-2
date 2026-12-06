@@ -8,7 +8,7 @@ final class PaymentReportRules
     public const FEE_CATEGORIES = ['provider_booking_fee','owned_platform_fee','provider_membership_fee','event_fee'];
 
     public const CATEGORIES = [
-        'provider_booking_fee', 'owned_platform_fee', 'provider_membership_fee', 'event_fee',
+        'provider_booking_fee', 'owned_platform_fee', 'provider_membership_fee', 'event_fee', 'event_host_credit',
         'owned_online', 'owned_onsite', 'owned_unallocated', 'provider_online', 'provider_arrival',
         'provider_manual', 'cancelled_uncollected', 'unclassified',
     ];
@@ -96,11 +96,11 @@ final class PaymentReportRules
             $ownership = $context['operator'] ?? 'unknown';
             $channel = !empty($booking['creation_context']) ? self::channel($booking) : ($context['channel'] ?? self::channel($booking));
             $status = $childStatus[$id] ?? self::status($p['status'] ?? '');
-            $online = ($p['method'] ?? '') === 'online'; // terminal card ≠ Stripe
+            $online = in_array($p['method'] ?? '', ['online','account_credit'], true); // terminal card ≠ online tender
             $category = 'unclassified';
             $recipientKind = 'unknown';
             $reason = null;
-            $event = ($p['source_type'] ?? '') === 'hosted_game'
+            $event = in_array($p['source_type'] ?? '', ['hosted_game','event_join'], true)
                 || (($booking['origin'] ?? '') === 'customer_game' && in_array($type, ['commission', 'service_fee'], true));
             $skipped = ($booking['payment_method'] ?? '') === 'payment_skipped'
                 || ($booking['payment_status'] ?? '') === 'payment_skipped';
@@ -164,6 +164,7 @@ final class PaymentReportRules
                 'payment_date' => $childDates[$id] ?? substr((string) ($p['paid_at'] ?? $p['date'] ?? $p['created_at'] ?? ''), 0, 10),
             ]);
         }, $payments);
+        $rows = array_merge(...array_map(fn ($row) => EventPaymentAllocation::expand($row), $rows));
         $rows = array_merge(...array_map(fn ($row) => ProviderOnlineAllocation::expand($row), $rows));
         $rows = array_merge(...array_map(fn ($row) => ProcessorReversalRows::expand($row), $rows));
         return ProcessingCostReport::apply(PaymentBulkRules::apply(PaymentReviewRules::apply(array_merge(...array_map(fn ($row) => OwnedVenueAllocation::expand($row), $rows)), $payments, $booking), $payments), $payments);

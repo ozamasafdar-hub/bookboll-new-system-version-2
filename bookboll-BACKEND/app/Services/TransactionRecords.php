@@ -123,7 +123,7 @@ final class TransactionRecords
 
         $fees = BusinessWalletDebt::whereIn('wallet_entry_id', $entries->where('type', 'offline_fee')->pluck('id'))
             ->whereNotNull('charge_record_id')->pluck('charge_record_id', 'wallet_entry_id');
-        $ids = $entries->mapWithKeys(fn ($entry) => [$entry->id => $entry->metadata['charge_record_id'] ?? $fees->get($entry->id) ?? $entry->payment_id]);
+        $ids = $entries->mapWithKeys(fn ($entry) => [$entry->id => $entry->metadata['credit_payment_id'] ?? $entry->metadata['charge_record_id'] ?? $fees->get($entry->id) ?? $entry->payment_id]);
         $visible = app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($ids->filter()->unique()->values()->all())->pluck('id')->flip();
         $receipts = $this->offlineReceiptMembers($actor, $entries->pluck('metadata.member_payment_id'));
         foreach ($entries as $entry) {
@@ -147,7 +147,7 @@ final class TransactionRecords
     public function walletEntry(User $actor, BusinessWalletEntry $entry): array
     {
         if ($entry->payment_id) {
-            $p = app(PaymentReportService::class)->authorizedQuery($actor)->find($entry->payment_id);
+            $p = app(PaymentReportService::class)->authorizedQuery($actor)->find($entry->metadata['credit_payment_id'] ?? $entry->payment_id);
 
             return $p ? $this->payment($actor, $p) : [];
         }

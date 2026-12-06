@@ -199,6 +199,8 @@ function bookingPayload({ listing, location, selectionByDate, addons, players, c
     add_ons: addonIds.length ? addonIds : undefined,
     phone: customer?.phone || undefined,
     promocode: payment?.promocode || null,
+    use_booking_credit:surface === 'marketplace' && payment?.use_booking_credit === true,
+    booking_credit_quote_id:surface === 'marketplace' && payment?.use_booking_credit ? payment.booking_credit_quote_id : null,
     // The server must verify the storefront and resolve commission from the
     // merchant's plan at booking time. Never accept a client-supplied fee rate.
     surface: surface === 'site' ? 'site' : 'marketplace',
@@ -227,7 +229,7 @@ export async function createCustomerBookingsMulti({
     if (res.data?.free_booking && res.data?.bookings) {
       if (res.data.booking_conversion) await trackBookingConversion('Schedule', res.data.booking_conversion)
       await releaseHolds(listing)
-      return { bookings: (res.data.bookings || []).map(b => b.id || b), currency: createdBookingCurrency(res.data.bookings, location) }
+      return { bookings: (res.data.bookings || []).map(b => b.id || b), currency: createdBookingCurrency(res.data.bookings, location), creditUsed: Number(res.data.credit_used || 0) }
     }
     if (res.data?.url) {
       const tracked = await trackBookingConversion('InitiateCheckout', res.data.checkout_conversion)

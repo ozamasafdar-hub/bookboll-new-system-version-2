@@ -8,6 +8,7 @@ use App\Models\ProviderMember;
 use App\Models\User;
 use App\Models\Venue;
 use App\Support\AccessScope;
+use App\Support\EventAccessScope;
 use App\Support\MembershipListingPolicy;
 use Nnjeim\World\Models\City;
 use Nnjeim\World\Models\Country;
@@ -33,6 +34,7 @@ final class ProgramActivityReport
             'cities' => City::whereIn('id', $cityIds)->orderBy('name')->get(['id','name','country_id']),
             'enrolments' => $programs ? $this->enrolments($programs->modelKeys()) : [],
             'events' => $events,
+            'event_financials_visible' => AccessScope::isPlatform($actor),
         ];
     }
 
@@ -59,22 +61,21 @@ final class ProgramActivityReport
 
     private function events(User $actor, ?array $venueIds)
     {
-        $countries = AccessScope::jurisdictionCountryIds($actor);
-        $query = HostedGame::query();
-        if ($venueIds !== null && (!AccessScope::isPlatform($actor)
-            || (AccessScope::pinsApply($actor) && AccessScope::pinnedVenueIds($actor)))) {
-            $query->whereIn('location_id', $venueIds);
-        }
-        return $query
-            ->when($countries !== null, fn ($q) => $q->whereIn('country_id', $countries))
-            ->when(AccessScope::pinnedListingIds($actor), fn ($q, $ids) => $q->whereIn('listing_id', $ids))
-            ->select(['id','title','sport','status','game_date','location_id','country_id','city_id','max_players'])
+        $events = EventAccessScope::apply(HostedGame::query(), $actor)
+            ->select(['id','uuid','title','sport','status','game_date','location_id','country_id','city_id','max_players',
+                'currency','price_per_person','payment_model_version','payment_mode','payment_policy'])
             ->withCount([
                 'joinRequests as accepted' => fn ($q) => $q->where('status','accepted'),
                 'joinRequests as pending' => fn ($q) => $q->where('status','pending'),
                 'joinRequests as waitlisted' => fn ($q) => $q->where('status','waitlisted'),
             ])
-            ->orderByDesc('game_date')->orderByDesc('id')->get()
-            ->map(fn (HostedGame $event) => ['game_date' => $event->game_date?->toDateString()] + $event->toArray());
+            ->orderByDesc('game_date')->orderByDesc('id')->get();
+        $financials = AccessScope::isPlatform($actor)
+            ? app(EventFinancialSummary::class)->forGames($events->modelKeys()) : [];
+
+        return $events->map(fn (HostedGame $event) => [
+            'game_date' => $event->game_date?->toDateString(),
+            'payment_totals' => $financials[$event->id] ?? [],
+        ] + $event->toArray());
     }
 }

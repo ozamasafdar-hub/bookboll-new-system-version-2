@@ -26,12 +26,16 @@ class GameJoinRequest extends Model
         'form_answers',
         'attended',
         'refund_state',
+        'payment_id', 'payment_status', 'payment_snapshot', 'accepted_policy_at', 'seat_reserved_until',
         'created_at',
         'updated_at',
     ];
 
     protected $casts = [
         'form_answers' => 'array',
+        'payment_snapshot' => 'array',
+        'accepted_policy_at' => 'datetime',
+        'seat_reserved_until' => 'datetime',
         'attended'     => 'boolean',
         'created_at'   => 'datetime',
         'updated_at'   => 'datetime',
@@ -40,6 +44,11 @@ class GameJoinRequest extends Model
     public function game(): BelongsTo
     {
         return $this->belongsTo(HostedGame::class, 'game_id');
+    }
+
+    public function payment(): BelongsTo
+    {
+        return $this->belongsTo(Payment::class, 'payment_id');
     }
 
     protected function activityLogName(): string
@@ -62,6 +71,7 @@ class GameJoinRequest extends Model
             'form_answers',
             'attended',
             'refund_state',
+            'payment_id', 'payment_status', 'payment_snapshot', 'accepted_policy_at', 'seat_reserved_until',
             'created_at',
             'updated_at',
         ];

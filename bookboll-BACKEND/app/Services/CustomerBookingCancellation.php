@@ -45,6 +45,7 @@ final class CustomerBookingCancellation
         $timing = self::timing($booking);
         $receipts = $booking->payments()->where('method', 'online')->where('status', 'paid')
             ->whereIn('type', ['deposit','remaining','full'])->orderBy('id')->get();
+        $creditReceipts = $booking->payments()->where('method','account_credit')->where('status','paid')->get();
         $receiptCurrencies = $receipts->pluck('currency')->filter()->unique();
         $currency = strtoupper((string) ($booking->currency ?: $booking->commission_currency
             ?: ($receiptCurrencies->count() === 1 ? $receiptCurrencies->first() : '')));
@@ -62,9 +63,11 @@ final class CustomerBookingCancellation
             $groups[$key]['minor'] += $minor;
         }
         $onlinePaid = $booking->payment_method === 'online_payment' && $booking->payment_status === 'fully_paid';
-        if ($timing['early'] && $onlinePaid && $receipts->isEmpty() && !$booking->payments()->where('status','refunded')->exists()) $review = true;
+        if ($timing['early'] && $onlinePaid && $receipts->isEmpty() && $creditReceipts->isEmpty() && !$booking->payments()->where('status','refunded')->exists()) $review = true;
         $amount = array_sum(array_column($groups, 'minor'));
+        $creditRefund = $timing['early'] ? $creditReceipts->where('type','!=','deposit')->sum(fn($p)=>(int)($p->financial_context['credit_aud_minor']??0)) : 0;
         $decision = $timing + ['currency' => $currency, 'refund_minor' => $amount, 'refund_amount' => Money::toMajor($amount, $currency),
+            'booking_credit_refund_minor'=>$creditRefund, 'booking_credit_refund_amount'=>Money::toMajor($creditRefund,'AUD'),'booking_credit_currency'=>'AUD',
             'deposit_amount' => Money::toMajor($deposit, $currency), 'deposit_paid' => $deposit > 0 || $booking->hasPaidDeposit(),
             'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty()))];
         $decision['fingerprint'] = hash('sha256', json_encode([$booking->id, $decision]));
@@ -88,6 +91,7 @@ final class CustomerBookingCancellation
     public function cancel(Request $request)
     {
         [$id, $created] = DB::transaction(function () use ($request) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             $booking = $this->ownerBooking($request, true);
             if (DB::table(self::TABLE)->where('booking_id', $booking->id)->exists()) return [$booking->id, false];
             $decision = $this->decision($booking);

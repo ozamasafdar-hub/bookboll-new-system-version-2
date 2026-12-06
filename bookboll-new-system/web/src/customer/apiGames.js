@@ -17,19 +17,6 @@ export const gamesEnabled = ref(null)
 export const tournamentsEnabled = ref(null)
 export const hangoutLocationEnabled = ref(null)
 
-/**
- * What a FREE event at the host's own spot pays to publish.
- *
- * An own-spot event books no court and a free one sells no seats, so there is no
- * percentage for the platform to take — publishing was free, which made the Events
- * feed free to spam. The server charges this flat fee instead, in its own currency
- * (USD): there is no venue to take a currency from and no FX rate to convert with.
- * Mirrored here only so the wizard can SAY so before the host picks that option.
- */
-export const OWN_SPOT_MIN_FEE = 5
-export const ownSpotMinFee = ref(OWN_SPOT_MIN_FEE)
-export const ownSpotMinFeeCurrency = ref('USD')
-
 function formatErr(res, fallback) {
   const errors = res?.errors
   if (errors && typeof errors === 'object') {
@@ -58,10 +45,6 @@ export async function gameConfig(listingId = null, community = false) {
   gamesEnabled.value = data.games_enabled !== false
   tournamentsEnabled.value = data.tournaments_enabled !== false
   hangoutLocationEnabled.value = data.hangout_enabled !== false
-  ownSpotMinFee.value = Number(data.own_spot_min_fee ?? OWN_SPOT_MIN_FEE)
-  // No stand-in code: the publish fee is real money, and quoting it in a
-  // currency the server never named misleads the host.
-  ownSpotMinFeeCurrency.value = String(data.own_spot_min_fee_currency || '')
 
   if (!res.success || data.court_commission_pct == null || data.seat_fee_pct == null) {
     return { paymentMethods: [], courtCommissionPct: null, seatFeePct: null }
@@ -69,6 +52,7 @@ export async function gameConfig(listingId = null, community = false) {
   _config[key] = {
     courtCommissionPct: Number(data.court_commission_pct),
     seatFeePct: Number(data.seat_fee_pct),
+    minimumSpotPrice: Number(data.minimum_spot_price ?? data.minimumSpotPrice ?? 0),
     bookbollOwned: !!data.bookboll_owned,
     paymentMethods: Array.isArray(data.payment_methods) ? data.payment_methods : [],
     minorFactor: Number(data.minor_factor ?? 100),
@@ -162,7 +146,7 @@ function gamePayload(game) {
     images: game.images || [],
     signup_form: game.signup_form || [],
     request_deadline: game.request_deadline || null,
-    approval_mode: game.approval_mode || 'review',
+    approval_mode: 'instant',
     allow_waitlist: game.allow_waitlist !== false,
     lock_minutes_before: game.lock_minutes_before || null,
     play_format: game.play_format || null,
@@ -173,7 +157,7 @@ function gamePayload(game) {
     host_phone: game.host_phone || '',
     host_whatsapp: game.host_whatsapp || game.host_phone || '',
     ...redemptionFields(game.rewards),
-    ticket_mode: game.ticket_mode || 'arrival',
+    payment_mode: game.payment_mode || 'full_online',
     payment_method: game.payment_method || null,
   }
 }
@@ -308,13 +292,14 @@ export async function requestToJoin(gameId, joiner = {}) {
       joiner_whatsapp: joiner.whatsapp || joiner.phone || '',
       joiner_message: joiner.message || '',
       form_answers: joiner.form_answers || {},
+      non_refundable_accepted: joiner.non_refundable_accepted === true,
     },
   })
   if (!res.success) {
     const communityId = res.errors?.community_id || null
     return { error: formatErr(res, 'Could not send your request.'), communityOnly: !!communityId, communityId }
   }
-  return { request: res.data?.request }
+  return { request: res.data?.request, checkoutUrl: res.data?.checkout_url || '', requiresPayment: !!res.data?.requires_payment }
 }
 
 /** Accept everyone waiting, oldest first, without going over the cap. */
@@ -419,7 +404,7 @@ export async function createTournament(t) {
       prize_note: t.prize_note || '',
       signup_form: t.signup_form || [],
       request_deadline: t.request_deadline || null,
-      approval_mode: t.approval_mode || 'review',
+      approval_mode: 'instant',
       lock_minutes_before: t.lock_minutes_before || null,
       community_id: t.community_id || null,
       community_public: !!t.community_public,
@@ -427,7 +412,7 @@ export async function createTournament(t) {
       host_phone: t.host_phone || '',
       host_whatsapp: t.host_whatsapp || t.host_phone || '',
       ...redemptionFields(t.rewards),
-      ticket_mode: t.ticket_mode || 'arrival',
+      payment_mode: t.payment_mode || 'full_online',
       payment_method: t.payment_method || null,
       matches: matches.map((m) => ({
         round: Number(m.round) || 0,
@@ -508,4 +493,10 @@ export async function loadNotificationFeed(customerId) {
   const res = await apiFetch('/customer/notifications/feed')
   if (!res.success) return null
   return res.data || null
+}
+
+/** Start or resume payment after the host accepts a join request. */
+export async function payForGameSpot(gameId, accepted) {
+  const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/checkout`, {method:'POST',body:{non_refundable_accepted:accepted === true}})
+  return res.success ? {checkoutUrl:res.data?.checkout_url || '', request:res.data?.request} : {error:formatErr(res,'Could not start payment.')}
 }

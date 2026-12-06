@@ -11,7 +11,8 @@
  * Events + Communities moderation state lives on Laravel; the storefront reads
  * moderation_status off the same rows, so a change here is live immediately.
  */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { loadReferenceData } from '../lib/referenceData.js'
 import { apiFetch } from '../lib/api.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -27,6 +28,8 @@ import {
   ImageOff, ExternalLink, RefreshCw,
 } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
+import EventPaymentDetails from '../components/EventPaymentDetails.vue'
+import { eventMoney, eventPaymentModes, eventPaymentTerms } from '../lib/eventPayments.js'
 import { matchesCityGeo } from '../lib/geoFilter.js'
 import { fmt12, fmtRange12 } from '../lib/slots.js'
 import {
@@ -56,6 +59,7 @@ const isPlatformAdmin = computed(() =>
 const confirm = useConfirm()
 const inputPrompt = useInputPrompt()
 const toast = useToast()
+const route = useRoute()
 
 const rows = ref([])
 const cities = ref([])
@@ -78,6 +82,8 @@ const section = ref('events')   // events | communities (platform admins only)
 const search = ref('')
 const filterCountry = ref([])
 const filterCity = ref([])
+const paymentMode = ref('')
+const financialsVisible = ref(false)
 const commRows = ref([])        // communities (+ member/post counts), platform-admin only
 
 const detail = ref(null)        // event open in the detail modal (a row ref)
@@ -107,6 +113,7 @@ async function load() {
   }
 
   const dash = await fetchEventModerationDashboard()
+  financialsVisible.value = Boolean(dash.success && dash.data?.event_financials_visible)
 
   let games = []
   const joinStats = dash.success ? (dash.data?.join_stats || {}) : {}
@@ -144,6 +151,7 @@ async function load() {
       pendingCount: stats.pending || 0,
     }
   })
+  openRequestedEvent()
 
   // Communities (platform admins) — Laravel + owner names from Supabase customers.
   if (isPlatformAdmin.value) {
@@ -205,6 +213,7 @@ const commFiltered = computed(() => {
 const filtered = computed(() => {
   const q = search.value.toLowerCase().trim()
   return rows.value.filter(r => {
+    if (paymentMode.value && eventPaymentTerms(r).mode !== paymentMode.value) return false
     if (tab.value !== 'all' && r.moderation_status !== tab.value) return false
     if ((filterCountry.value.length || filterCity.value.length) && !matchesCityGeo(r.city_id, cities.value, filterCountry.value, filterCity.value)) return false
     if (q) {
@@ -306,6 +315,12 @@ function onLbKey(e) {
 // ── detail modal ────────────────────────────────────────────────────────────
 function openDetail(g) { detail.value = g }
 function closeDetail() { detail.value = null }
+function openRequestedEvent() {
+  const event = rows.value.find(row => String(row.id) === String(route.query.event || ''))
+  if (event) { section.value = 'events'; detail.value = event }
+}
+watch(() => route.query.event, openRequestedEvent)
+const canRestore = event => event.moderation_status !== 'active' && !(Number(event.payment_model_version)>=2 && event.status==='cancelled')
 
 // ── moderation actions (events → Laravel) ────────────────────────────────────
 async function applyModeration(g, status, reason) {
@@ -320,6 +335,7 @@ async function applyModeration(g, status, reason) {
   }
   const updated = res.data?.game || {}
   Object.assign(g, {
+    ...updated,
     moderation_status: updated.moderation_status ?? status,
     moderation_reason: updated.moderation_reason ?? (reason ?? null),
     moderated_at: updated.moderated_at ?? new Date().toISOString(),
@@ -341,15 +357,18 @@ async function flagEvent(g) {
 }
 
 async function removeEvent(g) {
+  const hasJoinPayments = eventPaymentTerms(g).mode !== 'legacy'
   const reason = await inputPrompt({
     title: `Remove “${titleOf(g)}”`,
-    message: 'This hides the event from the customer storefront and notifies the host with your reason.',
+    message: hasJoinPayments
+      ? 'This cancels the event, stops new joins and starts refunds for online joiner payments. Host credit is reversed. The event cannot be restored.'
+      : 'This hides the event from the customer storefront and notifies the host with your reason.',
     label: 'Reason (shown to the host)',
     placeholder: 'e.g. Contains inappropriate content / not a genuine public event',
-    multiline: true, required: true, confirmText: 'Remove & notify host',
+    multiline: true, required: true, confirmText: hasJoinPayments ? 'Cancel event & refund' : 'Remove & notify host',
   })
   if (reason === null) return
-  if (await applyModeration(g, 'removed', reason)) toast.success('Event removed from the site — the host has been notified.')
+  if (await applyModeration(g, 'removed', reason)) toast.success(hasJoinPayments ? 'Event cancelled. Online payments are being refunded.' : 'Event removed from the site — the host has been notified.')
 }
 
 async function restoreEvent(g) {
@@ -447,8 +466,9 @@ async function restoreCommunity(c) {
       :cities="jCities"
       search-placeholder="Search event, host, sport or venue…"
     />
+    <label v-if="section==='events'" class="mod-payment-filter">Payment option<select v-model="paymentMode"><option value="">All payment options</option><option v-for="[value,label] in eventPaymentModes" :key="value" :value="value">{{ label }}</option></select></label>
 
-    <div class="mod-results-heading"><h2>{{ section === 'communities' ? 'Communities' : 'Events' }}</h2><span aria-live="polite">{{ loading ? 'Loading…' : (section === 'communities' ? commFiltered.length : filtered.length) + ' results' }}</span><button v-if="search || filterCountry.length || filterCity.length || tab !== 'all'" type="button" @click="search = ''; filterCountry = []; filterCity = []; tab = 'all'">Clear filters</button></div>
+    <div class="mod-results-heading"><h2>{{ section === 'communities' ? 'Communities' : 'Events' }}</h2><span aria-live="polite">{{ loading ? 'Loading…' : (section === 'communities' ? commFiltered.length : filtered.length) + ' results' }}</span><button v-if="search || filterCountry.length || filterCity.length || paymentMode || tab !== 'all'" type="button" @click="search = ''; filterCountry = []; filterCity = []; paymentMode = ''; tab = 'all'">Clear filters</button></div>
 
     <!-- states -->
     <div v-if="loading" class="mod-msg">Loading events…</div>
@@ -553,6 +573,8 @@ async function restoreCommunity(c) {
             <a v-if="g.host_whatsapp" :href="waLink(g.host_whatsapp, hostMsg(g))" target="_blank" rel="noopener" class="mod-wa" title="Message host on WhatsApp"><WhatsappIcon :size="14" /></a>
           </div>
 
+          <div class="mod-payment-line"><span class="mod-payment-badge" :class="eventPaymentTerms(g).mode">{{ eventPaymentTerms(g).label }}</span><b>{{ eventMoney(g.price_per_person,g.currency) }} / spot</b><span v-if="eventPaymentTerms(g).mode==='deposit'" class="mod-risk"><AlertTriangle :size="13"/> Host collects the remainder</span><span v-else-if="eventPaymentTerms(g).mode==='full_online'">80% host booking credit</span></div>
+
           <p v-if="g.description" class="mod-desc">{{ g.description }}</p>
 
           <div v-if="g.moderation_status !== 'active' && g.moderation_reason" class="mod-flagbox" :class="g.moderation_status">
@@ -568,7 +590,7 @@ async function restoreCommunity(c) {
             <button class="mod-btn ghost" @click="openDetail(g)"><Eye :size="14" /> View details</button>
             <button v-if="g.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(g)"><Flag :size="14" /> Flag</button>
             <button v-if="g.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(g)"><Trash2 :size="14" /> Remove</button>
-            <button v-if="g.moderation_status !== 'active'" class="mod-btn ok" @click="restoreEvent(g)"><RotateCcw :size="14" /> Restore</button>
+            <button v-if="canRestore(g)" class="mod-btn ok" @click="restoreEvent(g)"><RotateCcw :size="14" /> Restore</button>
           </div>
         </div>
       </div>
@@ -610,6 +632,8 @@ async function restoreCommunity(c) {
             <div><dt>Created</dt><dd>{{ fmtDate(detail.created_at) }}</dd></div>
           </dl>
 
+          <EventPaymentDetails :event="detail" :financials="financialsVisible" />
+
           <div v-if="detail.description" class="mod-modal-desc">
             <div class="mod-facts-h">Description</div>
             <p>{{ detail.description }}</p>
@@ -627,7 +651,7 @@ async function restoreCommunity(c) {
           <div class="mod-modal-actions">
             <button v-if="detail.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(detail)"><Flag :size="14" /> Flag for review</button>
             <button v-if="detail.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(detail)"><Trash2 :size="14" /> Remove & notify host</button>
-            <button v-if="detail.moderation_status !== 'active'" class="mod-btn ok" @click="restoreEvent(detail)"><RotateCcw :size="14" /> Restore</button>
+            <button v-if="canRestore(detail)" class="mod-btn ok" @click="restoreEvent(detail)"><RotateCcw :size="14" /> Restore</button>
             <button class="mod-btn ghost" @click="closeDetail">Close</button>
           </div>
         </div>
@@ -823,4 +847,6 @@ async function restoreCommunity(c) {
 .mod-empty-sub { color:var(--text-muted); font-size:14px; line-height:1.7; max-width:420px; }
 @media(max-width:600px) { .moderation-page .mod-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .moderation-page .mod-stat { padding:16px; } .mod-empty { min-height:260px; padding:32px 20px; } }
 .mod-warn { color: var(--warning-ink, #b45309); }
+.mod-payment-filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:12px;font-weight:600;margin-top:12px}.mod-payment-filter select{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px 12px;min-height:42px;font:inherit}.mod-payment-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px;font-size:12px;color:var(--text-muted)}.mod-payment-line b{color:var(--text)}.mod-payment-badge{padding:4px 8px;border-radius:6px;background:var(--bg);color:var(--text-muted);font-weight:650}.mod-payment-badge.full_online{background:var(--success-bg,#edf9f4);color:var(--success-ink,#087f69)}.mod-payment-badge.deposit{background:var(--warning-bg,#fff7e6);color:var(--warning-ink,#a15c12)}.mod-risk{display:inline-flex;align-items:center;gap:4px;color:var(--warning-ink,#a15c12)}
+@media(max-width:600px){.mod-payment-filter{display:grid;gap:6px}.mod-payment-filter select{width:100%;font-size:16px;min-height:44px}.mod-modal{box-sizing:border-box}.mod-modal-x{width:44px;height:44px}.mod-modal-head{padding-right:42px}.mod-host{flex-wrap:wrap}.mod-facts{grid-template-columns:1fr}.mod-payment-line{line-height:1.6}}
 </style>

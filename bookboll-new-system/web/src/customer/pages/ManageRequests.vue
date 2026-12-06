@@ -12,15 +12,18 @@ import { loadGame, loadGameRequests, respondToRequest, markAttendance, acceptAll
 import { totalGames } from '../../customer/bracket.js'
 import { meetupState } from '../../customer/meetup.js'
 import { pushToast } from '../../lib/toast.js'
+import { useConfirm } from '../../lib/confirm.js'
 import { useSeo } from '../../lib/seo.js'
 import FormAnswers from '../../components/FormAnswers.vue'
 import WhatsappIcon from '../../components/WhatsappIcon.vue'
 import { ArrowLeft, Users, Check, X, Phone, Search, Trophy, Clock, UserCheck, UserX, Star } from 'lucide-vue-next'
 
 const route = useRoute()
+const confirm = useConfirm()
 useSeo({ title: 'Manage requests', noindex: true, path: route.path })
 
 const game = ref(null)
+const instantPaid = computed(() => Number(game.value?.payment_model_version) === 2)
 const requests = ref([])
 const loading = ref(true)
 const err = ref('')
@@ -38,12 +41,19 @@ const unitLabel = computed(() => isTournament.value ? 'teams' : 'players')
 const cap = computed(() => Number(isTournament.value ? (game.value?.num_teams || game.value?.max_players) : game.value?.max_players) || 0)
 
 const pending = computed(() => requests.value.filter(r => r.status === 'pending'))
+const awaitingPayment = computed(() => requests.value.filter(r => r.status === 'payment_pending'))
 const accepted = computed(() => requests.value.filter(r => r.status === 'accepted'))
 const rejected = computed(() => requests.value.filter(r => r.status === 'rejected'))
 const waitlisted = computed(() => requests.value.filter(r => r.status === 'waitlisted'))
 const capFull = computed(() => cap.value > 0 && accepted.value.length >= cap.value)
 
 const TABS = computed(() => {
+  if (instantPaid.value) return [
+    { key:'accepted',label:'Confirmed',n:accepted.value.length },
+    { key:'payment_pending',label:'Awaiting payment',n:awaitingPayment.value.length },
+    ...(waitlisted.value.length ? [{key:'waitlisted',label:'Waitlist',n:waitlisted.value.length}] : []),
+    {key:'all',label:'All',n:requests.value.length},
+  ]
   const t = [
     { key: 'pending', label: 'Pending', n: pending.value.length },
     { key: 'accepted', label: 'Confirmed', n: accepted.value.length },
@@ -70,6 +80,7 @@ async function load() {
   game.value = await loadGame(route.params.id)
   if (game.value) {
     requests.value = await loadGameRequests(game.value.id)
+    if (instantPaid.value && fStatus.value === 'pending') fStatus.value = 'accepted'
   }
   loading.value = false
 }
@@ -86,6 +97,8 @@ watch(() => route.params.id, load)
 watch(() => customer.value?.id, load)
 
 async function decide(req, status) {
+  if (instantPaid.value && status === 'accepted') return
+  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment will be refunded. Any booking credit from this spot will be reversed.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
   busyId.value = req.id
   const { error } = await respondToRequest(req.id, status)
   busyId.value = ''
@@ -112,7 +125,7 @@ async function acceptAll() {
 }
 
 function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d]/g, '') }
-const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rejected', waitlisted: 'rp-pending' }
+const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rejected', waitlisted: 'rp-pending' }
 </script>
 
 <template>
@@ -128,9 +141,10 @@ const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rej
         <div class="mrq-head-main">
           <div class="mrq-badge"><component :is="isTournament ? Trophy : Users" :size="14" /> {{ typeLabel }}</div>
           <h1>{{ game.title || game.sport }}</h1>
-          <p class="mrq-sub">Accept the {{ unitLabel }} you want in{{ cap ? ` — ${accepted.length} of ${cap} confirmed` : '' }}. Decline the rest.</p>
+          <p v-if="instantPaid" class="mrq-sub">{{ accepted.length }}{{ cap ? ` of ${cap}` : '' }} players confirmed. Spots are confirmed automatically after payment.</p>
+          <p v-else class="mrq-sub">Accept the {{ unitLabel }} you want in{{ cap ? ` — ${accepted.length} of ${cap} confirmed` : '' }}. Decline the rest.</p>
         </div>
-        <div v-if="pending.length && !capFull" class="mrq-head-cta">
+        <div v-if="!instantPaid && pending.length && !capFull" class="mrq-head-cta">
           <template v-if="confirmAll">
             <button type="button" class="mrq-acceptall confirm" :disabled="acceptAllBusy" @click="acceptAll"><Check :size="16" /> Confirm — accept {{ pending.length }}</button>
             <button type="button" class="mrq-acceptall cancel" :disabled="acceptAllBusy" title="Cancel" @click="confirmAll = false"><X :size="16" /></button>
@@ -142,7 +156,7 @@ const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rej
       </header>
 
       <!-- Confirmed-capacity hint for tournaments/capped events -->
-      <div v-if="capFull" class="mrq-full"><Check :size="15" /> You've confirmed all {{ cap }} {{ unitLabel }}. Any more you accept go over the limit.</div>
+      <div v-if="capFull" class="mrq-full"><Check :size="15" /> All {{ cap }} spots are filled.</div>
 
       <div class="mrq-tabs" role="tablist">
         <button v-for="tb in TABS" :key="tb.key" type="button" class="mrq-tab" :class="{ on: fStatus === tb.key }"
@@ -168,8 +182,9 @@ const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rej
           <div class="reqcard-top">
             <router-link v-if="r.joiner_customer_id" :to="`/u/${r.joiner_customer_id}`" class="req-name req-name-link">{{ r.joiner_name }}</router-link>
             <div v-else class="req-name">{{ r.joiner_name }}</div>
-            <span class="req-pill" :class="PILL[r.status]">{{ r.status }}</span>
+            <span class="req-pill" :class="PILL[r.status]">{{ r.status === 'payment_pending' ? 'Awaiting payment' : r.status === 'accepted' ? 'Confirmed' : r.status }}</span>
           </div>
+          <p v-if="instantPaid && r.payment_status === 'paid'" class="req-msg">Paid online: {{ r.currency || game.currency }} {{ Number(r.amount_paid || 0).toLocaleString() }}<span v-if="Number(r.arrival_due) > 0"> · {{ r.currency || game.currency }} {{ Number(r.arrival_due).toLocaleString() }} due to you on arrival</span></p>
           <!-- Refund / no-show markers -->
           <div v-if="r.refund_state === 'refunded' || r.refund_state === 'forfeited'" class="req-aids">
             <span v-if="r.refund_state === 'refunded'" class="req-aid refund">Refunded</span>
@@ -181,7 +196,7 @@ const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rej
             <a v-if="r.joiner_whatsapp" :href="waLink(r.joiner_whatsapp)" target="_blank" class="req-wa" title="WhatsApp"><WhatsappIcon :size="16" /></a>
             <a v-if="r.joiner_phone" :href="`tel:${r.joiner_phone}`" class="req-tel"><Phone :size="14" /> {{ r.joiner_phone }}</a>
           </div>
-          <div v-if="r.status === 'pending' || r.status === 'waitlisted'" class="req-actions">
+          <div v-if="!instantPaid && (r.status === 'pending' || r.status === 'waitlisted')" class="req-actions">
             <button class="req-accept" :disabled="busyId === r.id" @click="decide(r, 'accepted')"><Check :size="16" /> Accept</button>
             <button class="req-reject" :disabled="busyId === r.id" @click="decide(r, 'rejected')"><X :size="16" /> Decline</button>
           </div>
@@ -193,7 +208,7 @@ const PILL = { pending: 'rp-pending', accepted: 'rp-accepted', rejected: 'rp-rej
           <div v-else-if="r.status === 'accepted'" class="req-actions">
             <button class="req-reject" :disabled="busyId === r.id" @click="decide(r, 'rejected')"><X :size="16" /> Remove</button>
           </div>
-          <div v-else-if="r.status === 'rejected'" class="req-actions">
+          <div v-else-if="!instantPaid && r.status === 'rejected'" class="req-actions">
             <button class="req-accept ghost" :disabled="busyId === r.id || capFull" @click="decide(r, 'accepted')"><Check :size="16" /> Accept instead</button>
           </div>
         </div>

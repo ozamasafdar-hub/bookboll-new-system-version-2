@@ -581,6 +581,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // Reading settings stays open — the brand/theme loader needs it on every
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
+        Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
+            Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
+            Route::post('refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'refresh']);
+            Route::post('credits/{id}/hold',[\App\Http\Controllers\Admin\CustomerWalletController::class,'hold']);
+            Route::get('{id}',[\App\Http\Controllers\Admin\CustomerWalletController::class,'show']);
+        });
         Route::prefix('bookboll-balance')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
             Route::get('statement', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'statement']);
             Route::post('prepare-payout', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'preparePayout']);
@@ -971,6 +977,8 @@ Route::prefix('customer')->group(function () {
         Route::get('messages', [CustomerMessageController::class, 'index'])->name('customer.messages.index');
         Route::post('messages', [CustomerMessageController::class, 'store'])->name('customer.messages.store');
 
+        Route::get('booking-credits', [\App\Http\Controllers\CustomerBookingCreditController::class, 'index'])->name('customer.booking-credits');
+        Route::post('booking-credits/quote',[\App\Http\Controllers\CustomerBookingCreditController::class,'quote'])->middleware('throttle:30,1');
         Route::get('games/mine/due-matches', [CustomerGameController::class, 'dueMatches'])->name('customer.games.mine.due-matches');
         Route::get('games/mine/hosted', [CustomerGameController::class, 'mineHosted'])->name('customer.games.mine.hosted');
         Route::get('games/mine/joined', [CustomerGameController::class, 'mineJoined'])->name('customer.games.mine.joined');
@@ -987,6 +995,7 @@ Route::prefix('customer')->group(function () {
         Route::post('games/{uuid}/requests/accept-all', [CustomerGameController::class, 'acceptAllRequests'])->name('customer.games.requests.accept-all');
         Route::get('games/{uuid}/my-request', [CustomerGameController::class, 'myRequest'])->name('customer.games.my-request');
         Route::post('games/{uuid}/join', [CustomerGameController::class, 'join'])->name('customer.games.join');
+        Route::post('games/{uuid}/checkout', [CustomerGameController::class, 'checkout'])->middleware('rewards.unsupported')->name('customer.games.checkout');
         Route::patch('games/{uuid}', [CustomerGameController::class, 'update'])->name('customer.games.update');
         Route::post('games/{uuid}/cancel', [CustomerGameController::class, 'cancel'])->name('customer.games.cancel');
         Route::post('games/{uuid}/rounds', [CustomerGameController::class, 'saveRounds'])->name('customer.games.rounds');

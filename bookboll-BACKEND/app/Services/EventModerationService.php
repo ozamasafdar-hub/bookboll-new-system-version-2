@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\GameJoinRequest;
 use App\Models\HostedGame;
+use App\Support\AccessScope;
+use App\Support\EventAccessScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -16,10 +18,12 @@ class EventModerationService
 {
     public function dashboard(Request $request)
     {
-        $games = HostedGame::query()
+        $models = EventAccessScope::apply(HostedGame::query(), $request->user())
             ->orderByDesc('created_at')
-            ->get()
-            ->map(fn (HostedGame $g) => $this->mapGame($g))
+            ->get();
+        $financials = AccessScope::isPlatform($request->user())
+            ? app(EventFinancialSummary::class)->forGames($models->modelKeys()) : [];
+        $games = $models->map(fn (HostedGame $g) => $this->mapGame($g) + ['payment_totals' => $financials[$g->id] ?? []])
             ->values()
             ->all();
 
@@ -47,6 +51,7 @@ class EventModerationService
         return sendSuccess('Event moderation dashboard fetched', [
             'games'      => $games,
             'join_stats' => $joinStats,
+            'event_financials_visible' => AccessScope::isPlatform($request->user()),
         ]);
     }
 
@@ -75,9 +80,12 @@ class EventModerationService
 
     protected function applyModeration(string $id, string $status, ?string $reason)
     {
-        $game = HostedGame::query()->find($id);
+        $game = EventAccessScope::apply(HostedGame::query(), Auth::user())->find($id);
         if (! $game) {
             return sendError('Event not found', [], 404);
+        }
+        if ($status === 'active' && (int) $game->payment_model_version >= 2 && $game->status === 'cancelled') {
+            return sendError('A cancelled event cannot be restored. Create a new event so refunded players are not re-enrolled.', [], 422);
         }
 
         $user = Auth::user();
@@ -91,9 +99,15 @@ class EventModerationService
             'moderated_at'      => now(),
             'moderated_by'      => $moderatedBy,
         ];
+        $cancelPaidEvent = $status === 'removed' && (int) $game->payment_model_version >= 2;
+        if ($cancelPaidEvent) $patch['status'] = 'cancelled';
 
         $game->fill($patch);
         $game->save();
+        // Close joins before refunds start. A delayed processor response must not
+        // reopen the event or make its host credit spendable.
+        $refunds = $cancelPaidEvent
+            ? app(EventJoinPaymentService::class)->cancelEvent($game, 'platform_removed') : [];
 
         // The storefront reads moderation_status straight off this row
         // (CustomerGameService filters removed events), so there is nothing to
@@ -105,7 +119,9 @@ class EventModerationService
         };
 
         return sendSuccess($message, [
-            'game' => $this->mapGame($game->fresh()),
+            'game' => $this->mapGame($game->fresh()) + ['payment_totals' => AccessScope::isPlatform($user)
+                ? (app(EventFinancialSummary::class)->forGames([$game->id])[$game->id] ?? []) : []],
+            'refunds' => $refunds,
         ]);
     }
 
@@ -130,6 +146,9 @@ class EventModerationService
             'start_time'               => $g->start_time ?? '',
             'end_time'                 => $g->end_time ?? '',
             'price_per_person'         => (float) $g->price_per_person,
+            'payment_model_version'    => (int) ($g->payment_model_version ?? 1),
+            'payment_mode'             => $g->payment_mode,
+            'payment_policy'           => $g->payment_policy,
             'currency'                 => $g->currency ?? '',
             'max_players'              => (int) $g->max_players,
             'skill_level'              => $g->skill_level ?? 'all',

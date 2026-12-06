@@ -122,7 +122,7 @@ class BusinessWalletController extends Controller
         $entries = \App\Models\BusinessWalletEntry::with('wallet:id,business_id,currency')
             ->when(!$admin,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',AccessScope::businessId($r->user()) ?: 0)))
             ->where(function($q) use ($id) {
-                $q->where('payment_id',$id)->orWhere('metadata->charge_record_id',$id)
+                $q->where('payment_id',$id)->orWhere('metadata->charge_record_id',$id)->orWhere('metadata->credit_payment_id',$id)
                     ->orWhereIn('id',\App\Models\BusinessWalletDebt::where('charge_record_id',$id)->select('wallet_entry_id'));
             })->orderByRaw("CASE WHEN type = 'online_payment' THEN 0 ELSE 1 END")->oldest('id')->get();
         $entry = $entries->first();
@@ -143,7 +143,7 @@ class BusinessWalletController extends Controller
             $q->where('booking_id', $d['booking_id']);
         }
         if (!empty($d['entry_id'])) $q->whereKey($d['entry_id']);
-        if (!empty($d['payment_id'])) $q->where('payment_id', $d['payment_id']);
+        if (!empty($d['payment_id'])) $q->where(fn($q)=>$q->where('payment_id', $d['payment_id'])->orWhere('metadata->credit_payment_id',$d['payment_id']));
         if ($search = trim($d['search'] ?? '')) {
             $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
             $q->where(function ($q) use ($like) {
@@ -189,6 +189,11 @@ class BusinessWalletController extends Controller
         $listings = AccessScope::pinnedListingIds($r->user());
         $platform = AccessScope::isPlatform($r->user());
         $entries->getCollection()->each(function ($e) use ($r, $w, $venues, $listings, $platform) {
+            if ($creditPayment=$e->metadata['credit_payment_id']??null) {
+                // Show the venue's booking tender, not the unrelated event joiner's receipt.
+                $e->setRelation('payment', \App\Models\Payment::find($creditPayment,['id','payment_id','financial_context','amount','currency','method','status']));
+                if (!$platform) $e->setAttribute('metadata', \Illuminate\Support\Arr::except($e->metadata??[],['source_payment_id']));
+            }
             $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $e->payment?->currency ?? $w->currency));
             $b = $e->booking;
             $e->setAttribute('can_view_booking', $b && AccessScope::canReadBooking($r->user(), $b)

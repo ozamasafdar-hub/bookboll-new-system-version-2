@@ -16,20 +16,20 @@ const emit = defineEmits(['update:modelValue'])
 
 const HOST = [
   { icon: Store, lead: 'Bookboll is just the marketplace.', text: "We help people find your event. We don't run it or take part in it." },
-  { icon: Wallet, lead: 'Player money goes to you, not Bookboll.', text: "You pay the venue for the court. Players/teams pay YOU — in person, or online into your own connected Stripe if you enabled online tickets (Bookboll only deducts its service fee per ticket). Their money is never Bookboll's." },
+  { icon: Wallet, lead: 'Choose how guests pay.', text: 'Full online payments give you 80% in booking credit after the event, with no cash withdrawal. With a 30% online deposit, you collect the remaining 70% on arrival. Venue charges are separate.' },
   { icon: Trophy, lead: 'Any prize pot is 100% yours to pay.', text: 'If you offer a prize, you pay the winners yourself. Bookboll does not hold, guarantee, or pay any prize.' },
-  { icon: AlertTriangle, lead: "We don't promise it fills up.", text: "We can't guarantee enough players/teams join. If it doesn't fill and you cancel, that's your risk and our fee isn't refunded." },
+  { icon: AlertTriangle, lead: "We don't promise it fills up.", text: "We can't guarantee enough players/teams join. If it doesn't fill and you cancel, guests’ online payments are refunded and their related host credit is reversed." },
 ]
 const JOIN = [
   { icon: Store, lead: 'Bookboll is just the marketplace.', text: "We're connecting you with the host. We don't run the event." },
-  { icon: Wallet, lead: 'Your fee goes to the host.', text: "You pay the host — in person, or online via the host's own Stripe when online tickets are on. Either way it's the host's money, and any dispute about it is between you two." },
+  { icon: Wallet, lead: 'Check the payment plan.', text: 'Your event shows the amount paid online and any balance due to the host on arrival. Online payments are non-refundable if you cancel or do not attend.' },
   { icon: Trophy, lead: 'Prizes come from the host.', text: 'If there’s a prize pot, the HOST pays the winners directly. Bookboll does not hold or guarantee any prize.' },
   { icon: AlertTriangle, lead: 'You join at your own risk.', text: 'The host runs the event. Whatever happens is between you, the host and the venue — not Bookboll.' },
 ]
 
 const points = computed(() => (props.kind === 'join' ? JOIN : HOST))
 const agreeLabel = computed(() => props.kind === 'join'
-  ? "I understand — I'll sort payment with the host myself, and Bookboll isn't responsible."
+  ? "I understand the event’s payment and cancellation terms."
   : "I understand — I'm hosting at my own risk, and Bookboll isn't responsible.")
 </script>
 

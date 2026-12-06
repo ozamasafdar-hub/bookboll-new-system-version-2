@@ -33,7 +33,12 @@ class EventJoinConfirmedNotification extends HostedEventNotification
         // Confirmed people are the only ones who get a hidden exact address.
         $mail = $this->details($mail, true);
 
-        if ((float) $this->game->price_per_person > 0) {
+        if ((int) $this->game->payment_model_version === 2) {
+            $policy = $this->game->payment_policy ?? [];
+            $mail->line('**Paid online:** '.$this->game->currency.' '.number_format((float) ($policy['onlineDue'] ?? 0), 2));
+            if (($policy['arrivalDue'] ?? 0) > 0) $mail->line('**Pay the host on arrival:** '.$this->game->currency.' '.number_format((float) $policy['arrivalDue'], 2));
+            $mail->line('Your online payment is non-refundable if you cancel or do not attend. If the host or Bookboll cancels the event, your online payment will be refunded.');
+        } elseif ((float) $this->game->price_per_person > 0) {
             $mail->line('**To pay:** '.$this->game->currency.' '
                 .number_format((float) $this->game->price_per_person, 2).' per person — settle it with the host.');
         }

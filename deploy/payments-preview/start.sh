@@ -56,6 +56,7 @@ su -s /bin/sh www-data -c '
         php artisan venues:activate-business-changes || echo "Scheduled venue transfer needs review; inspect application logs"
         php artisan business-wallets:sync-stripe --limit=200 || echo "Stripe wallet availability refresh pending; inspect application logs"
         php artisan business-wallets:reconcile-system-fees || echo "System fee reconciliation pending; inspect application logs"
+        php artisan customer-wallets:reconcile || echo "Customer credit reconciliation pending; inspect application logs"
         php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"
         php artisan business-wallets:sync-wise --limit=10 || echo "Provider Wise status refresh pending; inspect application logs"
         sleep 60

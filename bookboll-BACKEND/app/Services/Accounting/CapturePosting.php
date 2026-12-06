@@ -52,7 +52,7 @@ final class CapturePosting
             }
             $ids[$r['id']] = true;
             $lot = $r['id'];
-            if (! in_array($r['operator'] ?? '', ['provider', 'bookboll'], true) || ! in_array($r['fee_payer'] ?? '', ['provider', 'bookboll'], true)) {
+            if (! in_array($r['operator'] ?? '', ['provider', 'bookboll', 'event_host'], true) || ! in_array($r['fee_payer'] ?? '', ['provider', 'bookboll'], true)) {
                 throw new DomainException('Saved owner and fee payer required.');
             }
             $gross += $r['gross_minor'];
@@ -62,6 +62,16 @@ final class CapturePosting
             }
             $company = $r['operator'] === 'bookboll' ? $r['gross_minor'] : $r['company_minor'];
             $provider = $r['gross_minor'] - $company;
+            if ($r['operator'] === 'event_host') {
+                $host = 'customer:'.($r['host_customer_id'] ?? '');
+                if (! preg_match('/^customer:[1-9][0-9]*$/D', $host) || $r['fee_payer'] !== 'bookboll') {
+                    throw new DomainException('Event receipt requires its saved host and Bookboll-paid processing costs.');
+                }
+                $add('L_CUSTOMER_CREDIT', $host, 'credit', $provider);
+                $add('L_COMPANY_DEFERRED', 'company', 'credit', $company);
+                $add('E_PROCESSING', 'company', 'debit', $r['processing_minor']);
+                continue;
+            }
             $owner = 'provider:'.($r['business_id'] ?? '');
             if (($provider > 0 || $r['fee_payer'] === 'provider') && ! preg_match('/^provider:[1-9][0-9]*$/D', $owner)) {
                 throw new DomainException('Saved provider identity required.');

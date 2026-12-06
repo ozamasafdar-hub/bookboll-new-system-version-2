@@ -180,6 +180,13 @@ final class PaymentDetailService
             if ($contact) $contacts[$booking->user_id] = $contact;
         }
         return ['booking_contacts'=>array_values($contacts), 'records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
+            'event_payment'=>$this->eventPayment($actor, $source),
+            'booking_credit'=>$selected->method==='account_credit' ? [
+                'currency'=>'AUD','amount_minor'=>$selected->financial_context['credit_aud_minor']??0,
+                'quote'=>$selected->financial_context['credit_rate']??null,
+                'uses'=>\App\Models\CustomerBookingCreditUse::where('payment_id',$selected->id)->get(['id','amount_minor','state']),
+                'customer_wallet_id'=>AccessScope::isPlatform($actor)?$selected->user_id:null,
+            ] : null,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',
             'offline_breakdown'=>$offlineBreakdown, 'provider_share_view'=>(bool)$walletShare, 'provider_payment'=>$providerPayment,
             'provider_payments'=>array_values(array_filter($providerPayments, fn ($entry) => $entry['id'] !== ($providerPayment['id'] ?? null))),
@@ -197,7 +204,7 @@ final class PaymentDetailService
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
-            'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
+            'can_request_refund'=>$source->source_type !== 'event_join' && PaymentRefundAccess::allows($actor) && $source->method === 'online'
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Online refunds are currently unavailable. No refund has been submitted.' : null,
@@ -206,6 +213,39 @@ final class PaymentDetailService
                 || ($selected->method === 'online' && $p->method === 'online' && $p->charge_id === $source->charge_id)))
                 ->map(fn ($p) => \App\Support\PaymentActionEvidence::collection($p))->values()->all(),
             'refund'=> $refund ? $this->refundSummary($refund) : null];
+    }
+
+    private function eventPayment($actor, Payment $payment): ?array
+    {
+        if ($payment->source_type !== 'event_join') return null;
+        $context = $payment->financial_context ?? [];
+        $game = \App\Support\EventAccessScope::apply(\App\Models\HostedGame::withUnpublished(), $actor)
+            ->find($context['hosted_game_id'] ?? 0);
+        $currency = strtoupper($payment->currency);
+        $arrival = (int) ($context['arrival_due_minor'] ?? 0);
+        $online = Money::toMinor($payment->amount, $currency);
+        $credit = \App\Models\CustomerBookingCredit::where('payment_id', $payment->id)->first();
+        $refundStatus = $payment->paymentRefund?->status;
+        $reversed = $payment->status === 'refunded' || $refundStatus === 'succeeded';
+        $held = in_array($refundStatus, ['submitting','unknown','pending','requires_action'], true)
+            || $game?->status === 'cancelled' || $game?->moderation_status === 'removed';
+        $processorLoss = max(0, (int)($payment->processor_adjustment['loss_minor'] ?? 0));
+        $processorState = $payment->processor_adjustment['state'] ?? null;
+        return [
+            'event_id'=>$game?->id, 'title'=>$context['event_title'] ?? $game?->title ?? 'Event spot',
+            'host_name'=>$game?->host_name, 'payment_mode'=>$context['event_payment_mode'] ?? null,
+            'currency'=>$currency, 'status'=>$payment->status, 'online_amount'=>Money::toMajor($online, $currency),
+            'spot_price'=>Money::toMajor($online + $arrival, $currency),
+            'platform_fee'=>Money::toMajor((int) ($context['platform_fee_minor'] ?? 0), $currency),
+            'host_credit'=>Money::toMajor((int) ($context['host_credit_minor'] ?? 0), $currency),
+            'arrival_due'=>Money::toMajor($arrival, $currency),
+            'refunded'=>$reversed, 'refund_pending'=>$held && !$reversed,
+            'processor_reversal_amount'=>Money::toMajor($processorLoss,$currency), 'processor_reversal_state'=>$processorState,
+            'credit_status'=>$credit?->revoked_at || $reversed || ($processorLoss && $processorState==='refunded') ? 'reversed' : ($held || $processorLoss || $credit?->blocked_at ? 'held' : (!$credit ? 'awaiting_payment' : ($credit->available_at?->isFuture() ? 'after_event' : (!app(CustomerBookingCredit::class)->banked($credit)||!$credit->amount_minor?'awaiting_funds':'released')))),
+            'credit_aud_minor'=>$credit?->amount_minor,
+            'credit_available_at'=>$credit?->available_at?->toIso8601String(),
+            'can_view_event'=>(bool) $game && $actor->hasAnyCapability(['moderate_events']),
+        ];
     }
 
     /** Historical fees use the wallet's posted amount, including any subsequent reversal. */

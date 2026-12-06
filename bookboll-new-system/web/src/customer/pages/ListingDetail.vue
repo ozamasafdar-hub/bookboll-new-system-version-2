@@ -14,6 +14,7 @@ import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, addon
 import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
 import { validatePromo } from '../../lib/promocodes.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
+import BookingCredit from '../components/BookingCredit.vue'
 import { clearCustomerLoyaltyCache } from '../../lib/customerSession.js'
 import { isWhiteLabel } from '../../lib/brand.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
@@ -417,7 +418,11 @@ const rewardsControl = ref(null)
 const rewardsCountryId = computed(() => loc.value?.country_id || l.value?.country_id || null)
 const rewardsCheckout = computed(() => ({listing_id:l.value?.id,venue_id:loc.value?.id,selection_by_date:selectedByDate.value,addons:selectedAddons.value.map(a=>({id:a.id,qty:a.qty})),players:players.value,payment_method:PAY_MAP[payMethod.value],promocode:promo.value?.code?.code || null,surface:surface.value}))
 const rewardAmount = computed(() => rewardSelection.value?.amount || 0)
-const chargeNow = computed(() => Math.max(0,(paySplit.value?.online ?? 0) - rewardAmount.value))
+const useBookingCredit = ref(false)
+const bookingCreditAmount = ref(0)
+const bookingCreditQuote = ref(null)
+const beforeCredit = computed(() => Math.max(0,(paySplit.value?.online ?? 0) - rewardAmount.value))
+const chargeNow = computed(() => Math.max(0,beforeCredit.value - (useBookingCredit.value ? bookingCreditAmount.value : 0)))
 
 const hoursLabel = computed(() => durationLabel(fullQuote.value.totalMinutes))
 // Confirm button states the amount actually charged today.
@@ -426,6 +431,7 @@ const confirmLabel = computed(() => {
   if (bookingUnavailable.value) return 'Booking unavailable'
   if (!paymentSelected.value) return 'Continue'
   if (paySplit.value.method === 'cash') return 'Confirm booking'
+  if (chargeNow.value === 0 && useBookingCredit.value) return 'Confirm with booking credit'
   return `Pay ${cur.value} ${Number(chargeNow.value).toLocaleString()} & confirm`
 })
 
@@ -723,7 +729,7 @@ async function confirm() {
   // The promo CODE (not the client-side discount) goes to the server — Laravel
   // re-validates it and applies the discount itself, so the charged amount always
   // matches what it computed, and usage_count is incremented there.
-  const res = await createCustomerBookingsMulti({ listing: l.value, location: loc.value, selectionByDate: selectedByDate.value, addons: selectedAddons.value, players: players.value, customer: cust, payment: { method: payMethod.value, depositPct: plan.value.depositPct, depositAmount: plan.value.depositAmount, promocode: appliedPromo?.code?.code || null, rewards: rewardSelection.value }, surface: surface.value, siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled })
+  const res = await createCustomerBookingsMulti({ listing: l.value, location: loc.value, selectionByDate: selectedByDate.value, addons: selectedAddons.value, players: players.value, customer: cust, payment: { method: payMethod.value, depositPct: plan.value.depositPct, depositAmount: plan.value.depositAmount, promocode: appliedPromo?.code?.code || null, rewards: rewardSelection.value, use_booking_credit:useBookingCredit.value, booking_credit_quote_id:bookingCreditQuote.value }, surface: surface.value, siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled })
   saving.value = false
   if (res.error) { err.value = res.error; loadDay(); return }   // e.g. "just taken" → refresh grid
   if (res.redirect) return
@@ -733,7 +739,7 @@ async function confirm() {
   // Points are credited by Laravel on confirmation (the country/global rewards policy) — nothing
   // to award from here. Refresh the cached balance so Rewards reflects the booking.
   clearCustomerLoyaltyCache()
-  success.value = { ...snap, currency: res.currency }
+  success.value = { ...snap, currency: res.currency, bookingCredit: res.creditUsed || 0 }
   promo.value = null; promoInput.value = ''
   selectedByDate.value = {}
 }
@@ -773,9 +779,10 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           </template>
           <div class="ld-success-total">
             <template v-if="success.method === 'deposit'">Paid online <strong>{{ success.currency }} {{ Number(success.paidOnline).toLocaleString() }}</strong><span v-if="success.loyaltyDiscount"> + {{ success.currency }} {{ Number(success.loyaltyDiscount).toLocaleString() }} in rewards</span> <span class="ld-plan-nr">non-refundable deposit</span> · <strong>{{ success.currency }} {{ Number(success.arrival).toLocaleString() }}</strong> at the venue</template>
-            <template v-else-if="success.method === 'online'">Paid online <strong>{{ success.currency }} {{ Number(success.total).toLocaleString() }}</strong></template>
+            <template v-else-if="success.method === 'online'">Paid online <strong>{{ success.currency }} {{ Number(success.paidOnline).toLocaleString() }}</strong></template>
             <template v-else>Pay <strong>{{ success.currency }} {{ Number(success.total).toLocaleString() }}</strong> at the venue</template>
           </div>
+          <p v-if="success.bookingCredit" class="ld-success-total">Paid with booking credit <strong>{{ success.currency }} {{ Number(success.bookingCredit).toLocaleString() }}</strong></p>
           <div class="ld-sim-note">A receipt has been emailed to you.</div>
           <div class="ld-done-actions">
             <router-link to="/my-bookings" class="ld-book-btn">My bookings</router-link>
@@ -1085,6 +1092,8 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             <CheckoutRewards v-if="!isWhiteLabel" ref="rewardsControl" v-model="rewardSelection" kind="listing" :country-id="rewardsCountryId" :currency="cur" :checkout="rewardsCheckout" :total="payableTotal" :due-now="paySplit?.online || 0" />
 
+            <BookingCredit v-if="!isWhiteLabel && paySplit?.online > 0" checkout v-model="useBookingCredit" :currency="cur" :due-now="beforeCredit" @amount="bookingCreditAmount = $event" @quote="bookingCreditQuote = $event" />
+            <div v-if="useBookingCredit && bookingCreditAmount > 0" class="ld-plan-row"><span>Paid with booking credit</span><strong>{{ cur }} {{ Number(bookingCreditAmount).toLocaleString() }}</strong></div>
             <div class="ld-sum-h">Payment plan</div>
             <div v-if="paySplit" class="ld-plan">
               <template v-if="paySplit.method === 'deposit'">

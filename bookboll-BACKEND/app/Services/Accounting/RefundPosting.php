@@ -82,12 +82,21 @@ final class RefundPosting
                     $lines[] = ['account' => $account, 'owner' => $lineOwner, 'side' => $side, 'amount_minor' => $amount, 'location' => $location] + $base;
                 }
             };
+            $eventCredit = $r['operator'] === 'event_host';
+            if ($eventCredit) {
+                $host = 'customer:'.$r['host_customer_id'];
+                $credit = min($provider, max(0, -$this->journal->balance($scope, 'L_CUSTOMER_CREDIT', $host, $m['currency'], $r['id'])));
+                $add('L_CUSTOMER_CREDIT', $host, 'debit', $credit, $m['location']);
+                $add('D_CUSTOMER_CREDIT', $host, 'debit', $provider - $credit, 'credit:recovery');
+                $pending = $available = $debt = 0;
+            } else {
             $pending = min($provider, max(0, -$this->journal->balance($scope, 'L_PROVIDER_PENDING', $owner, $m['currency'], $r['id'])));
             $add('L_PROVIDER_PENDING', $owner, 'debit', $pending, $m['location']);
             $available = min($provider - $pending, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $m['currency'])));
             $add('L_PROVIDER_AVAILABLE', $owner, 'debit', $available, 'owner:available');
             $debt = $provider - $pending - $available;
             $add('D_PROVIDER', $owner, 'debit', $debt, 'receivable');
+            }
             $add('L_COMPANY_DEFERRED', 'company', 'debit', $company, $m['location']);
             $add('L_REFUND', 'customer', 'credit', $carrying, 'refund:'.$request['id']);
 

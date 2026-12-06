@@ -5,6 +5,7 @@ import { loadMyHostedGames, loadMyJoinRequests } from '../../customer/apiGames.j
 import { Gamepad2, Plus, Users, Bell, ArrowRight, CalendarDays, Ticket } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
+import BookingCredit from '../components/BookingCredit.vue'
 const view = ref('joined')
 useSeo({ title: 'My events', noindex: true, path: '/my-games' })
 
@@ -29,7 +30,7 @@ function gameLink(g) { return g && g.game_type === 'tournament' ? `/tournaments/
 // Admin-removed events still list here (the host should see WHY it vanished), but
 // their detail page 404s by design — render them unclickable with a clear badge.
 function isRemoved(g) { return (g?.moderation_status || 'active') === 'removed' }
-const reqStatus = { pending: { t: 'Pending', c: 'p' }, accepted: { t: "You're in", c: 'a' }, rejected: { t: 'Not accepted', c: 'r' } }
+const reqStatus = { pending: { t: 'Pending', c: 'p' }, payment_pending:{t:'Payment needed',c:'p'}, waitlisted:{t:'Waitlisted',c:'p'}, cancelled:{t:'Cancelled',c:'r'}, accepted: { t: "You're in", c: 'a' }, rejected: { t: 'Not accepted', c: 'r' } }
 </script>
 
 <template>
@@ -40,6 +41,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, accepted: { t: "You're in
     <template v-else>
       <div class="personal-tools"><div class="personal-tabs" aria-label="Your event activity"><button :aria-pressed="view === 'joined'" @click="view = 'joined'">Participating <span>{{ joined.length }}</span></button><button :aria-pressed="view === 'hosted'" @click="view = 'hosted'">Hosting <span>{{ hosted.length }}</span></button></div><router-link to="/games" class="personal-button">Browse events</router-link></div>
       <section v-if="view === 'hosted'">
+      <BookingCredit />
       <!-- Hosting -->
       <h2 class="personal-section-title">Events you host</h2>
       <div v-if="!hosted.length" class="personal-empty"><CalendarDays :size="36" /><h2>Bring people together</h2><p>Create an event, choose a venue and manage your guest list here.</p><router-link to="/host-game" class="personal-button primary">Host your first event</router-link></div>
@@ -48,7 +50,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, accepted: { t: "You're in
           <div class="mg-icon host"><Gamepad2 :size="20" /></div>
           <div class="mg-info">
             <div class="mg-title">{{ g.title || g.sport }}</div>
-            <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(g.game_date) }} · {{ g.locationName }}</div>
+            <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(g.game_date) }} · {{ g.locationName }}</div><div v-if="g.payment_model_version === 2" class="mg-meta">{{ g.payment_mode === 'deposit' ? '30% deposit · collect 70% on arrival' : 'Full online · 80% booking credit' }}</div>
           </div>
           <div class="mg-right">
             <span v-if="isRemoved(g)" class="mg-removed" :title="g.moderation_reason || ''">Removed by Bookboll</span>
@@ -73,7 +75,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, accepted: { t: "You're in
             <div class="mg-title">{{ r.game?.title || r.game?.sport || 'Event' }}</div>
             <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(r.game?.game_date) }} · {{ r.game?.locationName }}</div>
           </div>
-          <span v-if="isRemoved(r.game)" class="mg-removed">Removed by Bookboll</span><span v-else class="mg-status" :class="'s-' + (reqStatus[r.status]?.c || 'p')">{{ reqStatus[r.status]?.t || r.status }}</span>
+          <span v-if="isRemoved(r.game)" class="mg-removed">Removed by Bookboll</span><span v-else class="mg-status" :class="'s-' + (reqStatus[r.status]?.c || 'p')">{{ r.checkout_required && ['payment_pending','pending','waitlisted'].includes(r.status) ? 'Payment needed' : r.status === 'accepted' && r.payment_status === 'paid' ? 'Paid · confirmed' : reqStatus[r.status]?.t || r.status }}</span>
         </component>
       </div>
       </section>

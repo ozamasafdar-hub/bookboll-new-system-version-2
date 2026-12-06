@@ -11,6 +11,7 @@ import RecordLinks from './RecordLinks.vue'
 import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
 import CheckoutPaymentBreakdown from './CheckoutPaymentBreakdown.vue'
+import EventReceiptBreakdown from './EventReceiptBreakdown.vue'
 import PaymentReviewPanel from './PaymentReviewPanel.vue'
 import { paymentCreationTime, money, shortPaymentRef, salesOrigins, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
 import { safeStripeUrl, stripeInvoiceUrl, isStripeOnlinePayment } from '../lib/stripeInvoice.js'
@@ -28,8 +29,9 @@ const collection = ref(null), collectionBusy = ref(false), collectionError = ref
 let request = 0
 const current = computed(() => data.value?.payment || active.value)
 const providerPayment = computed(()=>data.value?.provider_payment)
-const checkout = computed(() => providerPayment.value ? null : data.value?.checkout_payment)
-const display = computed(() => providerPayment.value || checkout.value || current.value)
+const eventPayment = computed(() => data.value?.event_payment)
+const checkout = computed(() => providerPayment.value || eventPayment.value ? null : data.value?.checkout_payment)
+const display = computed(() => eventPayment.value ? {...current.value,amount:eventPayment.value.online_amount,title:'Event spot payment'} : providerPayment.value || checkout.value || current.value)
 const collectingDirect = computed(() => providerPayment.value && providerPayment.value.method !== 'online' && !providerPayment.value.is_adjustment && providerPayment.value.pending_amount > 0)
 const checkoutConnections = computed(() => data.value?.checkout_payments || [])
 const mayCollectCheckout = computed(() => !data.value?.collection_restriction && data.value?.checkout_payment?.kind === 'remaining' && data.value.checkout_payment.bookings.flatMap(b => b.allocations).some(props.canCollectPayment))
@@ -147,6 +149,13 @@ onBeforeUnmount(() => { request++ })
     <section v-dialog-focus="close" class="pay-detail pay-detail-expanded" role="dialog" aria-modal="true" aria-labelledby="payment-detail-title" :aria-busy="loading">
       <header class="pay-detail-header"><div><button v-if="history.length" class="pay-link pay-back" :disabled="refundBusy || collectionBusy || reviewBusy" @click="back"><ArrowLeft :size="14" /> Back to payment</button><h2 id="payment-detail-title"><ReceiptText :size="22" aria-hidden="true"/> Payment details <span v-if="bookingCount&&!loading" class="pay-booking-count">{{bookingCount}} {{bookingCount===1?'booking':'bookings'}}</span></h2><small v-if="display.display_reference&&!loading" class="pay-short-reference">{{display.display_reference}}</small></div><button class="pay-icon" :disabled="refundBusy || collectionBusy || reviewBusy" aria-label="Close payment details" @click="close"><X :size="20" /></button></header>
       <div class="pay-detail-body">
+        <section v-if="data?.booking_credit" class="pay-detail-section">
+          <h3>Paid with booking credit</h3>
+          <p><strong>{{ money(data.booking_credit.amount_minor / 100, 'AUD') }}</strong> debited from the customer’s AUD wallet.</p>
+          <p>This transfers existing funded credit. No new Stripe payment or gateway fee is created for this portion.</p>
+          <p v-for="use in data.booking_credit.uses" :key="use.id">{{ money(use.amount_minor / 100,'AUD') }} · {{ use.state==='refund_pending'?'Refund awaiting recovered funds':use.state.replaceAll('_',' ') }}</p>
+          <RouterLink v-if="data.booking_credit.customer_wallet_id" :to="{path:'/customer-wallets',query:{customer:data.booking_credit.customer_wallet_id}}" @click="emit('close')">Open customer wallet ↗</RouterLink>
+        </section>
         <section v-if="!loading && !error" class="pay-overview" aria-label="Payment overview"><div class="pay-detail-hero"><div><span>{{collectingDirect?'Amount to collect':providerPayment?(data.perspective==='platform'?'Provider net earnings':'Your net earnings'):checkout?checkout.title:category(current)}}</span><strong>{{providerPayment&&display.net_amount==null?'Needs review':money(collectingDirect?display.pending_amount:providerPayment?display.net_amount:display.amount,display.currency)}}</strong><p v-if="providerPayment">{{paymentTitle(data.provider_share_view ? current : display)}}</p><small v-if="checkout?.status === 'partially_paid'">{{ money(checkout.paid_amount,checkout.currency) }} collected · {{ money(checkout.pending_amount,checkout.currency) }} pending</small></div><div class="pay-detail-state"><span class="pay-status" :class="'pay-status-' + display.status">{{ status(display) }}</span><small v-if="paymentCreationTime(display.created_at)">Created <time :datetime="display.created_at">{{paymentCreationTime(display.created_at)}}</time></small><small v-else>Creation time unavailable</small><small v-if="display.payment_date && display.payment_date !== display.created_at?.slice(0,10)">Payment date · {{paymentDate}}</small></div></div><dl class="pay-overview-facts"><div v-for="[label,value] in facts" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
           <div v-if="bookingRows.length" class="pay-booking-references"><dt>{{bookingRows.length === 1 ? 'Booking reference' : 'Booking references'}}</dt>
             <dd v-for="row in bookingRows" :key="row.booking_id">
@@ -207,6 +216,7 @@ onBeforeUnmount(() => { request++ })
         </section>
         <p v-else-if="refundError" class="pay-notice pay-error" role="alert">{{ refundError }}</p>
 
+        <EventReceiptBreakdown v-if="eventPayment" :payment="eventPayment" @navigate="emit('close',{navigating:true})"/>
         <section v-if="checkout" class="pay-detail-section pay-bookings-section"><div class="pay-section-heading"><h3>{{checkout.booking_count ? "Bookings & fee breakdown" : "Payment breakdown"}}</h3><span v-if="checkout.booking_count">{{checkout.booking_count}} {{checkout.booking_count===1?'booking':'bookings'}}</span></div><p class="pay-section-caption">{{checkout.status==='refunded'?'Original payment split before the refund. Refund adjustments are recorded in wallet activity.':'How the customer payment was allocated.'}}</p><CheckoutPaymentBreakdown :payment="checkout" @booking="row => !collectionBusy && !refundBusy && !reviewBusy && emit('booking',row,false)" @navigate="emit('close',{navigating:true})" /></section>
         <section v-if="mayCollectCheckout" ref="collectionPanel" class="pay-detail-section">
           <h3>Record this booking’s payment</h3><p class="pay-detail-note">Record money already received on site. This does not charge a card.</p>
@@ -217,7 +227,7 @@ onBeforeUnmount(() => { request++ })
         <section v-if="providerPayment && data.provider_payments?.length" class="pay-detail-section"><h3>Other payments for these bookings</h3><div class="pay-connections"><button v-for="p in data.provider_payments" :key="p.id" class="pay-connection" :disabled="collectionBusy || refundBusy" @click="inspect({id:p.source_payment_id,original:true})"><div><b>{{p.title}}</b><small>{{p.payment_date}} · {{status(p)}}</small></div><div class="pay-connection-value"><b>{{p.net_amount==null?'Needs review':money(p.net_amount,p.currency)}}</b><small>Your net earnings</small></div><ChevronRight :size="16"/></button></div></section>
         <section v-if="checkout && checkoutConnections.length" class="pay-detail-section"><div class="pay-connected-heading"><h3><Link2 :size="17" /> Other payment in this checkout</h3></div><div class="pay-connections"><button v-for="p in checkoutConnections" :key="p.id" class="pay-connection" :disabled="refundBusy || collectionBusy || reviewBusy" @click="inspect(p.anchor)"><div><b>{{ p.title }}</b><small>{{ shortPaymentRef(p) }}</small><small>{{ p.booking_count }} bookings · {{ p.recipient_label }}</small></div><div class="pay-connection-value"><b>{{ money(p.amount,p.currency) }}</b><span class="pay-status" :class="'pay-status-' + p.status">{{ status(p) }}</span></div><ChevronRight :size="16" /></button></div></section>
 
-        <section v-if="!providerPayment && !checkout && !loading && !error && current.source!=='subscription'" class="pay-detail-section"><h3>Booking &amp; collection</h3><dl class="pay-detail-facts">
+        <section v-if="!eventPayment && !providerPayment && !checkout && !loading && !error && current.source!=='subscription'" class="pay-detail-section"><h3>Booking &amp; collection</h3><dl class="pay-detail-facts">
           <div><dt>Listing</dt><dd>{{ current.listing_name || current.venue_name }}</dd></div><div><dt>Booking</dt><dd><button v-if="current.booking_id && current.can_view_booking !== false" class="pay-link" :disabled="refundBusy || reviewBusy" @click="emit('booking',current,false)">{{ current.booking_ref || '#' + current.booking_id }}</button><span v-else>{{ current.booking_ref || '—' }}</span></dd></div>
           <div><dt>Booking created by</dt><dd>{{ current.created_by_name || 'Not recorded' }}<small v-if="current.created_by_kind === 'staff'">Staff-created booking</small></dd></div>
           <div v-if="current.fee_type === 'fixed_deposit'"><dt>Saved fee rule</dt><dd>Fixed {{ current.channel === 'site' ? 'website' : 'marketplace' }} deposit<small>Amount agreed when the booking was made</small></dd></div><div v-else-if="current.fee_rate != null"><dt>{{ current.allocation_basis === 'owner_confirmed_legacy_20pct' ? 'Historical fee policy' : 'Saved platform fee rate' }}</dt><dd>{{ current.fee_rate }}%</dd></div><div v-if="current.fee_source"><dt>Fee set by</dt><dd>{{ current.fee_source }} setting</dd></div><div v-if="current.receipt_amount != null"><dt>Original receipt amount</dt><dd>{{ money(current.receipt_amount,current.currency) }}</dd></div>

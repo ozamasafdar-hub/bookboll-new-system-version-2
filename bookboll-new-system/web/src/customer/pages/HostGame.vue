@@ -7,16 +7,15 @@ import { isWhiteLabel } from '../../lib/brand.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { useSeo } from '../../lib/seo.js'
-useSeo({ title: 'Host a game, hangout or tournament', description: 'Set up your own pickup game, social hangout or tournament, pick a venue and invite players — host on Bookboll.', path: '/host-game' })
+useSeo({ title: 'Host a game', description: 'Book a venue, set your available spots and invite players to your game on Bookboll.', path: '/host-game' })
 import { loadLocations, loadFacility, loadFacilities, loadListing } from '../../customer/data.js'
 import { canModerateCommunity } from '../../lib/communityAccess.js'
-import { createGame, gamesEnabled, probeGames, tournamentsEnabled, probeTournaments, hangoutLocationEnabled, probeHangoutLocation, ownSpotMinFee, ownSpotMinFeeCurrency, seatFeeAt, eventSeatFeePct, createTournament, courtPaymentPlan, splitCourt, PAY_METHOD_LABEL } from '../../customer/apiGames.js'
+import { createGame, gamesEnabled, probeGames, tournamentsEnabled, probeTournaments, hangoutLocationEnabled, probeHangoutLocation, gameConfig, createTournament, courtPaymentPlan, splitCourt, PAY_METHOD_LABEL } from '../../customer/apiGames.js'
 import { PLAY_FORMATS } from '../../customer/matchmaking.js'
 import { loadDayAvailability, buildDaySlots, holdSlots } from '../../customer/apiBooking.js'
 import { hostDraft, saveHostDraft, clearHostDraft } from '../../customer/hostDraft.js'
 import { loadCommunity } from '../../customer/community.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
-import { loadStripeConnect, loadStripeCountries, startStripeConnect, syncStripeConnect, saveStripeKeys, disconnectStripe, isStripeConnected } from '../../customer/hostPayouts.js'
 import { TEAM_OPTIONS, roundsFor, matchesInRound, totalGames, roundName, fmtTime, consecutiveSlots, normTime, addMinutes } from '../../customer/bracket.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import EventFeeSummary from '../components/EventFeeSummary.vue'
@@ -64,8 +63,8 @@ const f = ref({
   title: '', sport: '', skill_level: 'all', description: '', images: [],
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
-  ticket_mode: 'arrival',   // 'arrival' (cash to the host) | 'stripe' (online tickets, fee split per ticket)
-  approval_mode: 'review',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
+  payment_mode: 'full_online',   // joiners pay in full online, or a 30% deposit
+  approval_mode: 'instant',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
   prize_on: false, prize_places: [{ amount: '' }],   // optional prize pot, split by place (1st, 2nd…)
   lock_minutes_before: 0,    // roster lock: 0 = at start time, else minutes before start
   play_format: '', courts_count: 1, team_size: 2,          // optional live rounds (game day engine)
@@ -77,7 +76,11 @@ const f = ref({
   request_deadline: '',   // optional (recommended) cut-off for join requests/applications
 })
 const titleInput = ref(null), sportInput = ref(null), capacityInput = ref(null), priceInput = ref(null)
-const basicsErrors = computed(() => validateHostBasics(f.value, type.value))
+const basicsErrors = computed(() => {
+  const errors = validateHostBasics(f.value, type.value)
+  if (minimumSpotPrice.value > 0 && Number(f.value.price_per_person) < minimumSpotPrice.value) errors.price_per_person = `Set a spot price of at least ${currency.value} ${minimumSpotPrice.value.toFixed(2)}.`
+  return errors
+})
 const hostWaiver = ref(false)   // must agree to the liability waiver before publishing
 
 // ── Event photos (at least one required for games and hangouts): drop/pick → compress → our own storage. First = cover. ──
@@ -145,7 +148,16 @@ const payMethod = ref('')
 const payLabel = PAY_METHOD_LABEL
 // Events per-seat commission — the chosen court's COUNTRY rate (admin-set on the
 // Countries page), resolved by the server for the selected court.
-const seatPct = ref(null)
+const eventConfig = ref({})
+const seatPct = computed(() => f.value.payment_mode === 'deposit' ? 30 : 20)
+const minimumSpotPrice = computed(() => ownSpot.value ? 0 : Number(eventConfig.value.minimumSpotPrice || 0))
+let eventConfigSequence = 0
+async function loadEventConfig(listingId = null) {
+  const sequence = ++eventConfigSequence
+  const config = await gameConfig(listingId, !!communityId.value)
+  if (sequence === eventConfigSequence) eventConfig.value = config
+  return config
+}
 
 // ── TOURNAMENT state ──
 const numTeams = ref(0)
@@ -158,7 +170,6 @@ function toMin(t) { const p = normTime(t).split(':'); return (+p[0]) * 60 + (+p[
 const rounds = ref([])            // [{ games: [{ location_id, courts, listing_id, date, daySlots, loading, slot, err }] }]
 
 // Community meetups may carry their own platform commission rate.
-const seatOpts = () => ({ community: !!communityId.value })
 onMounted(async () => {
   // Returning from a court's listing page? Restore the draft FIRST (synchronously) so
   // we land on the right step immediately — the court detail loads in the background.
@@ -166,6 +177,7 @@ onMounted(async () => {
   // (the court-pick round trip returns to a bare /host-game, using the draft instead).
   // On that fresh intent, always start at the type chooser — never let a stale saved
   // draft skip straight into a game.
+  if (hostDraft.active && hostDraft.type !== 'game') clearHostDraft()
   const fromCommunity = !!route.query.community
   // Auto-restore ONLY the court-pick round trip (a court/slot was just chosen on
   // a listing page — selectedCourtId is set). A plain visit with a leftover
@@ -194,15 +206,15 @@ onMounted(async () => {
   if (fromCommunity && hostDraft.active) clearHostDraft()
   // Leftover draft, no pending court pick → offer it on the chooser (don't clear).
   if (hostDraft.active && !dType) draftAvailable.value = true
-  eventSeatFeePct(null, seatOpts()).then(p => { seatPct.value = p })
+  loadEventConfig()
   const tDraft = dType === 'tournament'
     ? { numTeams: hostDraft.numTeams, games: hostDraft.games, matchRound: hostDraft.matchRound, matchIndex: hostDraft.matchIndex, basics: hostDraft.basics }
     : null
 
   if (dType === 'game' || dType === 'event') {
     resumedDraft.value = true
-    type.value = dType
-    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics)
+    type.value = 'game'
+    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics, {approval_mode:'instant',spot_mode:'venue'})
     // Court + time picked → Contact (step 3). Otherwise land where the host left
     // off — the autosaved step (hard-reload recovery) or Location & Schedule.
     step.value = pendingCourtId ? 3 : (hostDraft.step >= 1 && hostDraft.step <= 4 ? hostDraft.step : 2)
@@ -210,7 +222,7 @@ onMounted(async () => {
     clearHostDraft()
   } else if (dType === 'tournament') {
     resumedDraft.value = true
-    type.value = 'tournament'
+    type.value = 'game'
     if (tDraft.basics) Object.assign(f.value, tDraft.basics)
     if (tDraft.numTeams) {
       pickTeams(tDraft.numTeams)            // rebuild the (empty) bracket structure
@@ -354,8 +366,8 @@ const isWideStep = computed(() =>
 // A clear title + helper line for every step, so each screen reads as a designed page.
 const stepHead = computed(() => {
   const T = type.value, S = step.value, city = selectedCity.value?.name || 'your city'
-  if (S === lastStep.value) return { title: 'Review your event', sub: 'Check your event, what guests pay and what you pay before publishing.' }
-  if (S === lastStep.value - 1) return { title: 'Contact & joining rules', sub: 'Tell guests how to reach you and decide when requests close.' }
+  if (S === lastStep.value) return { title: 'Review your event', sub: 'Check your game, guest payments and venue booking.' }
+  if (S === lastStep.value - 1) return { title: 'Contact & joining rules', sub: 'Tell guests how to reach you and decide when joining closes.' }
   if (T === 'tournament') {
     if (S === 1) return { title: 'Tournament basics', sub: 'Name it, set the entry fee and an optional prize pot.' }
     if (S === 2) return { title: 'Format', sub: 'Choose how many teams will play.' }
@@ -374,7 +386,7 @@ const stepHead = computed(() => {
   return { title: '', sub: '' }
 })
 
-function chooseType(t) { type.value = t; step.value = 1; err.value = ''; mediaAttempted.value = false }
+function chooseType(t) { type.value = 'game'; step.value = 1; err.value = ''; mediaAttempted.value = false }
 
 // ── GAME: slot loading ──
 async function loadGameSlots() {
@@ -399,7 +411,7 @@ function applyCourt(card, d) {
     payPlan.value = pl
     payMethod.value = pl.methods[0] || ''
   })
-  eventSeatFeePct(card.id, seatOpts()).then(p => { if (gCourt.value === card.id) seatPct.value = p })
+  loadEventConfig(card.id)
   if (!f.value.sport && gCourtObj.value?.sport_category) f.value.sport = gCourtObj.value.sport_category
 }
 // Open the court's FULL listing page (with a "Select this court" banner). The wizard
@@ -427,118 +439,14 @@ const gameRange = computed(() => {
   return { start, end, mins: toMin(end) - toMin(start) }
 })
 
-// ── Stripe Connect (host payouts, SIMULATED) ─────────────────────────────────
-// With Stripe tickets, joiners pay online and Bookboll's fee is split from each
-// ticket automatically — so the host skips the upfront per-seat service fee.
-const stripeAcct = ref(null)
-const stripeBusy = ref(false)
-const stripeErr = ref('')
-const stripeConnected = computed(() => isStripeConnected(stripeAcct.value))
-// 'connect' = Bookboll opens a Stripe account for them; 'keys' = they bring their own.
-const payoutTab = ref('connect')
-const keyForm = ref({ secret: '', publishable: '' })
-
-async function loadStripe() { stripeAcct.value = isCustomer.value ? await loadStripeConnect() : null }
-watch(() => customer.value?.id, loadStripe, { immediate: true })
-
-// Stripe opens the account IN A COUNTRY and fixes it there forever — it decides
-// which ID and bank details the host is asked for. Which countries are possible
-// depends on Bookboll's own Stripe account, so the server supplies the list.
-const stripeCountries = ref([])
-const stripeCountry = ref('')
-const stripeCountriesLoaded = ref(false)
-// Where the host appears to be, when Stripe won't open an account there. Their
-// own Stripe keys are then the only route, so we say so instead of leaving them
-// to work it out from a dropdown of countries they have nothing to do with.
-const stripeHomeUnsupported = ref('')
-
-async function loadStripeCountryList() {
-  if (!isCustomer.value || stripeCountriesLoaded.value) return
-  const r = await loadStripeCountries()
-  stripeCountriesLoaded.value = true
-  if (r.error) { stripeErr.value = r.error; return }
-  stripeCountries.value = r.countries
-  // Prefill with our best guess, but the host always gets the final say — plenty
-  // of people bank somewhere other than where they live.
-  stripeCountry.value = r.locked || r.default || ''
-  stripeHomeUnsupported.value = (r.detected && r.detectedSupported === false) ? (r.detectedName || r.detected) : ''
-  // Nothing in the list can work for them, so open on the tab that can.
-  if (stripeHomeUnsupported.value && !stripeAcct.value && !stripeCountry.value) payoutTab.value = 'keys'
-}
-// Fetched as soon as we have a customer: the answer decides which payout tab to
-// open, so waiting for them to click "Connect" would be too late.
-watch(() => customer.value?.id, () => { loadStripeCountryList() }, { immediate: true })
-
-async function connectStripe() {
-  if (!isCustomer.value && !(await ensureSignedIn())) return
-  await loadStripeCountryList()
-  if (!stripeCountry.value) {
-    stripeErr.value = 'Choose the country your bank account is in first.'
-    return
-  }
-  stripeBusy.value = true
-  stripeErr.value = ''
-  const base = window.location.origin + route.path + '?community=' + (route.query.community || '')
-  const r = await startStripeConnect({
-    returnUrl: base + '&stripe=done',
-    refreshUrl: base + '&stripe=retry',
-    country: stripeCountry.value,
-  })
-  stripeBusy.value = false
-  if (r.error) { stripeErr.value = r.error; return }
-  // Onboarding happens on Stripe, so keep their progress before leaving.
-  saveHostDraft({ type: type.value, basics: { ...f.value }, communityId: communityId.value })
-  window.location.href = r.url
-}
-
-async function submitStripeKeys() {
-  if (!isCustomer.value && !(await ensureSignedIn())) return
-  stripeBusy.value = true
-  stripeErr.value = ''
-  const r = await saveStripeKeys({ secretKey: keyForm.value.secret, publishableKey: keyForm.value.publishable })
-  stripeBusy.value = false
-  if (r.error) { stripeErr.value = r.error; return }
-  stripeAcct.value = r.account
-  keyForm.value = { secret: '', publishable: '' }
-  f.value.ticket_mode = 'stripe'
-}
-
-async function refreshStripe() {
-  stripeBusy.value = true
-  stripeErr.value = ''
-  const r = await syncStripeConnect()
-  stripeBusy.value = false
-  if (r.account) stripeAcct.value = r.account
-  else if (r.error) stripeErr.value = r.error
-}
-
-async function unlinkStripe() {
-  stripeBusy.value = true
-  await disconnectStripe()
-  stripeBusy.value = false
-  stripeAcct.value = null
-  stripeErr.value = ''
-}
-// Effective mode: Stripe tickets apply to ALL event types, but only once connected.
-const effectiveTicketMode = computed(() =>
-  f.value.ticket_mode === 'stripe' && stripeConnected.value ? 'stripe' : 'arrival')
-
-// Instant-join hint adapts to the event type and how joiners pay.
-const instantJoinHint = computed(() => {
-  const paid = Number(f.value.price_per_person) > 0
-  const tourn = type.value === 'tournament'
-  if (paid && f.value.ticket_mode === 'stripe') return tourn
-    ? 'Any team that pays gets in automatically — their entry fee is charged via Stripe the moment they register.'
-    : 'Anyone who pays gets in automatically — their ticket is charged via Stripe the moment they join.'
-  if (paid) return tourn
-    ? 'Teams grab a bracket spot instantly and pay you on arrival — no approval step.'
-    : 'Anyone can grab a spot instantly and pays you on arrival — no approval step.'
-  return tourn ? 'Teams register instantly until the bracket is full — no approval step.' : "Anyone can join instantly until it's full — no approval step."
-})
+// Joiners pay Bookboll; hosts never need a Stripe account.
+const effectiveTicketMode = computed(() => f.value.payment_mode === 'deposit' ? 'deposit' : 'full_online')
+const instantJoinHint = computed(() => Number(f.value.price_per_person) > 0
+  ? 'A spot is confirmed after the online payment succeeds. No approval step.'
+  : 'People join instantly until all spots are taken. No approval step.')
 
 // What the host pays now vs on arrival: court deposit (Bookboll commission) or full
-// online for Bookboll venues, PLUS the non-refundable seats service fee (WAIVED
-// upfront when Stripe tickets are on — the fee is split from each ticket instead).
+// online for Bookboll venues. Spot fees are collected from joiners, never upfront.
 function matchCourtSplit(price, plan) {
   const method = ['online', 'deposit', 'cash'].find(option => plan?.methods?.includes(option))
   return method ? splitCourt(price, method, plan) : { now: 0, arrival: 0 }
@@ -547,17 +455,9 @@ function matchCourtSplit(price, plan) {
 const hostCharge = computed(() => {
   const cur = currency.value
   if (isGameLike.value) {
-    // Hangout at the host's own spot: no court, so everything due is Bookboll's.
-    // Selling seats → the usual seats percentage. FREE → there is no seats value to
-    // take a percentage of, so it pays the flat publish fee instead (in USD, the one
-    // currency the platform sets it in). Mirrors priceOwnSpot() on the server.
+    // An own-spot event has no venue charge or publishing fee.
     if (ownSpot.value) {
-      const seatsValue = (Number(f.value.price_per_person) || 0) * (Number(f.value.max_players) || 0)
-      if (seatsValue <= 0) {
-        const min = Number(ownSpotMinFee.value) || 0
-        return { cur: ownSpotMinFeeCurrency.value, courtTotal: 0, courtNow: 0, courtArrival: 0, serviceFee: min, dueNow: min, dueArrival: 0, bookbollOwned: false, ownSpotMin: true }
-      }
-      const fee = effectiveTicketMode.value === 'stripe' ? 0 : seatFeeAt(seatsValue, seatPct.value)
+      const fee = 0
       return { cur, courtTotal: 0, courtNow: 0, courtArrival: 0, serviceFee: fee, dueNow: fee, dueArrival: 0, bookbollOwned: false }
     }
     const courtTotal = gSel.value.reduce((n, s) => n + (Number(s.price) || 0), 0)
@@ -565,8 +465,7 @@ const hostCharge = computed(() => {
     // regular booking of this court would offer.
     const courtNow = splitCourt(courtTotal, payMethod.value, payPlan.value).now
     // Seats = the cap — games and hangouts both set one.
-    const seats = Number(f.value.max_players) || 0
-    const serviceFee = effectiveTicketMode.value === 'stripe' ? 0 : seatFeeAt((Number(f.value.price_per_person) || 0) * seats, seatPct.value)
+    const serviceFee = 0
     return { cur, courtTotal, courtNow, courtArrival: courtTotal - courtNow, serviceFee, dueNow: courtNow + serviceFee, dueArrival: courtTotal - courtNow, bookbollOwned: payMethod.value === 'online', payMethod: payMethod.value }
   }
   let courtTotal = 0, courtNow = 0
@@ -575,7 +474,7 @@ const hostCharge = computed(() => {
     courtTotal += p
     courtNow += matchCourtSplit(p, gm.paymentPlan).now
   }))
-  const serviceFee = effectiveTicketMode.value === 'stripe' ? 0 : seatFeeAt((Number(f.value.price_per_person) || 0) * (Number(numTeams.value) || 0), seatPct.value)
+  const serviceFee = 0
   return { cur, courtTotal, courtNow, courtArrival: courtTotal - courtNow, serviceFee, dueNow: courtNow + serviceFee, dueArrival: courtTotal - courtNow }
 })
 
@@ -588,9 +487,6 @@ const feeUnits = computed(() => feeUnit.value === 'person' ? 'people' : feeUnit.
 // How many heads the fee is charged on: the roster cap (games/hangouts) or the bracket
 // size (tournaments — not chosen until step 2, so 0 there means "not known yet").
 const feeCount = computed(() => type.value === 'tournament' ? (Number(numTeams.value) || 0) : (Number(f.value.max_players) || 0))
-const feePerHead = computed(() => seatFeeAt(Number(f.value.price_per_person) || 0, seatPct.value))
-const feeTotal = computed(() => seatFeeAt((Number(f.value.price_per_person) || 0) * feeCount.value, seatPct.value))
-const feeNet = computed(() => Math.max(0, (Number(f.value.price_per_person) || 0) - feePerHead.value))
 
 // The full court payment may include provider revenue. Only an explicit
 // server quote of commission + Bookboll fees can fund a rewards discount.
@@ -603,7 +499,7 @@ const rewardsCheckout = computed(() => ({
   game_date:ownSpot.value ? f.value.own_date : gDate.value,
   start_time:gameRange.value.start,end_time:gameRange.value.end,
   price_per_person:Number(f.value.price_per_person)||0,max_players:Number(f.value.max_players)||0,
-  num_teams:Number(numTeams.value)||0,ticket_mode:effectiveTicketMode.value,
+  num_teams:Number(numTeams.value)||0,payment_mode:effectiveTicketMode.value,
   payment_method:payMethod.value,community_id:communityId.value || null,
   matches:type.value === 'tournament' ? rounds.value.flatMap((rd,r)=>rd.games.map((gm,g)=>({round:r,index:g,listing_id:gm.listing_id,date:gm.date,start_time:gm.slot?.start_time,end_time:gm.slot?.end_time}))) : [],
 }))
@@ -713,7 +609,7 @@ async function loadTGameSlots(r, g) {
   gm.loading = true
   const listingId = gm.listing_id
   courtPaymentPlan(listingId).then(plan => { if (gm.listing_id === listingId) gm.paymentPlan = plan })
-  eventSeatFeePct(gm.listing_id, seatOpts()).then(p => { seatPct.value = p })
+  loadEventConfig(gm.listing_id)
   const avail = await loadDayAvailability(obj, gm.date)
   gm.daySlots = buildDaySlots(obj, gm.date, avail).filter(s => s.available)   // each game is one bookable slot
   gm.loading = false
@@ -967,6 +863,7 @@ function validateStep(checkStep = step.value) {
   }
   if (isGameLike.value) {
     if (checkStep === 2) {
+      if (basicsErrors.value.price_per_person) return (err.value = basicsErrors.value.price_per_person + ' Go back to Details to update it.'), false
       if (needsSpotChoice.value) return (err.value = "Choose where you'll host it — a Bookboll venue or your own spot."), false
       if (ownSpot.value) {
         if (!f.value.loc_name.trim()) return (err.value = 'Give your spot a name (shown publicly).'), false
@@ -1017,11 +914,12 @@ const draftTitle = computed(() => hostDraft.basics?.title || '')
 function discardDraft() { clearHostDraft(); draftAvailable.value = false }
 function continueDraft() {
   const dType = hostDraft.type
+  if (dType !== 'game') { discardDraft(); return }
   draftAvailable.value = false
   communityId.value = communityId.value || String(hostDraft.communityId || '')
   if (dType === 'game' || dType === 'event') {
     type.value = dType
-    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics)
+    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics, { approval_mode: 'instant', spot_mode: 'venue' })
     step.value = hostDraft.step >= 1 && hostDraft.step <= 4 ? hostDraft.step : 2
   } else if (dType === 'tournament') {
     type.value = 'tournament'
@@ -1064,11 +962,11 @@ async function publishGame() {
     description: f.value.description, images: f.value.images, status: 'open',
     signup_form: signupForm.value,
     request_deadline: f.value.request_deadline ? new Date(f.value.request_deadline).toISOString() : null,
-    approval_mode: f.value.approval_mode,
+    approval_mode: 'instant',
     // The server prices the bill and reserves the court — it only needs to know
     // how the host wants to collect seat money and how many points to spend.
     rewards: rewardSelection.value,
-    ticket_mode: effectiveTicketMode.value,
+    payment_mode: effectiveTicketMode.value,
     payment_method: payMethod.value || null,
     // Saved with the game itself, so there's no follow-up write to go wrong.
     community_id: communityId.value || null,
@@ -1098,7 +996,7 @@ async function publishTournament() {
     price_per_person: Number(f.value.price_per_person) || 0, num_teams: numTeams.value,
     prize_pot: prizeTotal.value, prize_note: prizeBreakdown.value,
     rewards: rewardSelection.value,
-    ticket_mode: effectiveTicketMode.value,
+    payment_mode: effectiveTicketMode.value,
     payment_method: payMethod.value || null,
     approval_mode: f.value.approval_mode,
     community_id: communityId.value || null,
@@ -1131,7 +1029,7 @@ async function publish() {
   if (!f.value.host_name.trim() || !(f.value.host_whatsapp.trim() || f.value.host_phone.trim())) { err.value = 'Add your name and a WhatsApp/phone so players can reach you.'; return }
   // The request-to-join deadline must be before the event starts (can't apply once it has begun).
   if (f.value.request_deadline && eventStartLocal.value && new Date(f.value.request_deadline).getTime() >= new Date(eventStartLocal.value).getTime()) {
-    err.value = `Set the request-to-join deadline before the ${type.value === 'tournament' ? 'tournament' : type.value === 'event' ? 'hangout' : 'game'} starts.`; return
+    err.value = `Set the join deadline before the ${type.value === 'tournament' ? 'tournament' : type.value === 'event' ? 'hangout' : 'game'} starts.`; return
   }
   err.value = ''
   showWaiver.value = true   // confirm the important bits, then publish from the modal
@@ -1156,11 +1054,6 @@ const published = ref(null)   // { id, type } once created
 const nowTick = ref(Date.now())
 let holdTicker = null
 onMounted(() => { holdTicker = setInterval(() => { nowTick.value = Date.now() }, 1000) })
-onMounted(async () => {
-  if (route.query.stripe !== 'done' || !isCustomer.value) return
-  await refreshStripe()
-  router.replace({ path: route.path, query: { ...route.query, stripe: undefined } })
-})
 
 // Back from paying for the courts. `published` carries the event Stripe just paid
 // for, so the share modal opens exactly as it does for a free event; `payment=
@@ -1265,7 +1158,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
     <!-- not signed in -->
     <div v-else-if="!isCustomer" class="hg-signin">
       <Sparkles :size="34" /><h2>Sign in to host</h2>
-      <p>You'll get join requests in one place and players will know who to contact.</p>
+      <p>Book a venue, set your spot price and bring players together.</p>
       <button type="button" class="hg-signin-btn" @click="signInToHost">Sign in / Create account</button>
     </div>
 
@@ -1273,8 +1166,8 @@ function goToPublished() { const p = publishedPath.value; published.value = null
     <template v-else-if="!type">
       <div v-if="communityId && communityName" class="hg-community-chip"><UsersRound :size="13" /> Posting to <b>{{ communityName }}</b></div>
       <div v-if="communityBlocked" class="hg-community-blocked" role="status"><UsersRound :size="14" /> Only the owner, admins and moderators of <b>{{ communityBlocked }}</b> can host meetups there. You can still host this as a public event.</div>
-      <h1>What are you hosting{{ communityId && communityName ? ' for ' + communityName : '' }}?</h1>
-      <p class="hg-sub">Choose the kind of gathering you have in mind. We’ll guide you through the details, location and costs.</p>
+      <h1>Host a game{{ communityId && communityName ? ' for ' + communityName : '' }}</h1>
+      <p class="hg-sub">Book a venue, set your spot price and bring players together.</p>
 
       <!-- Unfinished draft: continue it, or start something new below -->
       <div v-if="draftAvailable" class="hg-draft">
@@ -1300,7 +1193,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             {{ cm.name }}
           </button>
         </div>
-        <small v-if="communityId" class="hg-postas-hint">Posting to {{ communityName || 'the community' }} — it'll appear on the community page, and you'll pick who can join in the next steps.</small>
+        <small v-if="communityId" class="hg-postas-hint">Posting to {{ communityName || 'the community' }}. Players must join the community before joining your game.</small>
       </div>
 
       <div class="hg-choose">
@@ -1309,27 +1202,16 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div class="hg-choice-t">Host a game</div>
           <div class="hg-choice-d">For football, pickleball and other sports. Choose the level, book a listing and bring players together.</div><span class="hg-choice-go">Set up a game <ArrowRight :size="17" /></span>
         </button>
-        <button class="hg-choice" @click="chooseType('event')">
-          <div class="hg-choice-ico event"><Calendar :size="30" /></div>
-          <div class="hg-choice-t">Plan a hangout</div>
-          <div class="hg-choice-d">For picnics, board games or a casual meetup. Choose your place and decide who can join.</div><span class="hg-choice-go">Set up a hangout <ArrowRight :size="17" /></span>
-        </button>
-        <!-- <button class="hg-choice" :disabled="tournamentsEnabled === false" @click="chooseType('tournament')">
-          <div class="hg-choice-ico tourn"><Trophy :size="30" /></div>
-          <div class="hg-choice-t">A Tournament</div>
-          <div class="hg-choice-d">A knockout bracket. Choose how many teams — we build the rounds & games and book a slot for each.</div>
-          <div v-if="tournamentsEnabled === false" class="hg-choice-soon">Needs a quick admin setup</div>
-        </button> -->
       </div>
 
       <div class="hg-how">
         <div class="hg-how-h">How it works</div>
         <div class="hg-how-steps">
-          <div class="hg-how-step"><span class="hg-how-n">1</span><div><b>Set it up</b><span>Pick the type, choose a venue or your own spot, then set the time, price and photos.</span></div></div>
-          <div class="hg-how-step"><span class="hg-how-n">2</span><div><b>People request to join</b><span>Your event is listed on Bookboll and shareable by link — players send a request.</span></div></div>
-          <div class="hg-how-step"><span class="hg-how-n">3</span><div><b>Accept &amp; meet up</b><span>Manage requests, share updates and welcome your guests.</span></div></div>
+          <div class="hg-how-step"><span class="hg-how-n">1</span><div><b>Set it up</b><span>Choose a venue and time, then set your spots and price.</span></div></div>
+          <div class="hg-how-step"><span class="hg-how-n">2</span><div><b>Players pay to join</b><span>Share your game. A player’s spot is confirmed after payment.</span></div></div>
+          <div class="hg-how-step"><span class="hg-how-n">3</span><div><b>Meet up &amp; play</b><span>Share updates and welcome your players. No join requests to approve.</span></div></div>
         </div>
-        <div class="hg-rules"><ShieldCheck :size="16" /><span><b>Keep it respectful.</b> Bookboll events are public group activities — no private, unsafe or indecent gatherings. Hosts who break this can be removed.</span></div>
+        <div class="hg-rules"><ShieldCheck :size="16" /><span><b>Keep it respectful.</b> Keep games safe and respectful. Use a private community for a members-only game. Hosts who break this can be removed.</span></div>
       </div>
     </template>
 
@@ -1400,170 +1282,49 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           </div>
         </div>
         <div class="hg-row">
-          <div v-if="isGameLike"><label class="hg-l">{{ type === 'event' ? 'Max people' : 'Max players' }}</label><input ref="capacityInput" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" :aria-describedby="mediaAttempted && basicsErrors.max_players ? 'host-capacity-error' : undefined" aria-label="Maximum attendees" v-model.number="f.max_players" type="number" min="2" class="hg-in" :placeholder="type === 'event' ? 'e.g. 20' : 'e.g. 10'" /><p v-if="mediaAttempted && basicsErrors.max_players" id="host-capacity-error" class="hg-field-error">{{ basicsErrors.max_players }}</p></div>
+          <div v-if="isGameLike"><label class="hg-l">Spots available</label><input ref="capacityInput" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" :aria-describedby="mediaAttempted && basicsErrors.max_players ? 'host-capacity-error' : undefined" aria-label="Maximum attendees" v-model.number="f.max_players" type="number" min="2" class="hg-in" :placeholder="type === 'event' ? 'e.g. 20' : 'e.g. 10'" /><p v-if="mediaAttempted && basicsErrors.max_players" id="host-capacity-error" class="hg-field-error">{{ basicsErrors.max_players }}</p></div>
           <div v-if="isGameLike" class="hg-wl">
             <div class="hg-prize-tl">
               <div class="hg-prize-tt"><Hourglass :size="15" /> Waitlist when full?</div>
-              <div class="hg-prize-td">People can queue — they get in automatically when a spot frees.</div>
+              <div class="hg-prize-td">Players can wait for a spot, then pay to confirm when one opens.</div>
             </div>
             <button type="button" class="hg-switch" aria-label="Enable waitlist when full" :class="{ on: f.allow_waitlist }" @click="f.allow_waitlist = !f.allow_waitlist" :aria-pressed="f.allow_waitlist"><span class="hg-switch-k"></span></button>
           </div>
-          <div><label class="hg-l">{{ type === 'tournament' ? 'Entry fee per team' : 'Price per person' }} ({{ currency }})</label><input ref="priceInput" :aria-invalid="mediaAttempted && !!basicsErrors.price_per_person" :aria-describedby="mediaAttempted && basicsErrors.price_per_person ? 'host-price-error' : undefined" aria-label="Price per person" v-model="f.price_per_person" type="number" min="0" class="hg-in" placeholder="0" /><p v-if="mediaAttempted && basicsErrors.price_per_person" id="host-price-error" class="hg-field-error">{{ basicsErrors.price_per_person }}</p></div>
+          <div><label class="hg-l">{{ type === 'tournament' ? 'Price per team' : 'Price per spot' }} ({{ currency }})</label><input ref="priceInput" :aria-invalid="mediaAttempted && !!basicsErrors.price_per_person" :aria-describedby="mediaAttempted && basicsErrors.price_per_person ? 'host-price-error' : undefined" aria-label="Price per person" v-model="f.price_per_person" type="number" :min="minimumSpotPrice" step="0.01" class="hg-in" placeholder="0" /><p v-if="mediaAttempted && basicsErrors.price_per_person" id="host-price-error" class="hg-field-error">{{ basicsErrors.price_per_person }}</p></div>
         </div>
-        <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note" :class="{ 'hg-feenote': ownSpot }">
-          <Info :size="14" />
-          <!-- Free AND at the host's own spot: no court and no seats means nothing for
-               Bookboll to take a cut of, so this one pays a flat fee to publish. -->
-          <span v-if="ownSpot">
-            A free event at your own spot pays a one-off
-            <b>{{ [ownSpotMinFeeCurrency, Number(ownSpotMinFee).toFixed(2)].filter(Boolean).join(' ') }}</b> fee to publish —
-            it keeps the Events feed from filling up with throwaway posts. Charge a price per person
-            instead and you pay the usual {{ seatPct }}% of seats, with nothing flat on top.
-          </span>
-          <span v-else>
-            Free for guests. You’ll review venue costs and any hosting fee before publishing.
-          </span>
-        </div>
-
-        <EventFeeSummary v-else :currency="currency" :rate="seatPct" :price="Number(f.price_per_person)" :per-head="feePerHead" :total="feeTotal" :net="feeNet" :count="feeCount" :unit="feeUnit" :units="feeUnits" :online="effectiveTicketMode === 'stripe'" :own-spot="ownSpot" />
-
-        <!-- Paid events (all types): how joiners pay — on arrival (default) or online via the host's Stripe -->
-        <div v-if="Number(f.price_per_person) > 0" class="hg-tickets">
-          <label class="hg-l">How do {{ type === 'tournament' ? 'teams' : type === 'event' ? 'people' : 'players' }} pay you?</label>
+        <p v-if="minimumSpotPrice > 0" class="hg-minimum">Minimum {{ currency }} {{ minimumSpotPrice.toFixed(2) }} per spot — one tenth of the listing’s base price.</p>
+        <p v-else-if="!ownSpot" class="hg-minimum">Your venue selection sets the minimum spot price. You can adjust it before publishing.</p>
+        <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note"><Info :size="14" /><span v-if="ownSpot">Free for guests and free to publish at your own spot.</span><span v-else>Choose your venue to see the minimum price per spot.</span></div>
+        <section v-else class="hg-tickets hg-event-payments" aria-labelledby="event-payment-heading">
+          <h3 id="event-payment-heading" class="hg-l">How will guests pay?</h3>
           <div class="hg-tk-grid">
-            <button type="button" class="hg-tk" :class="{ on: f.ticket_mode === 'arrival' }" @click="f.ticket_mode = 'arrival'">
-              <span class="hg-tk-t"><Banknote :size="16" /> On arrival</span>
-              <span class="hg-tk-d">You collect in person — cash or as you agree. You pay Bookboll's {{ seatPct }}% {{ type === 'tournament' ? 'team-entries' : 'seats' }} service fee upfront when publishing.</span>
+            <button type="button" class="hg-tk hg-tk-online" :class="{ on: effectiveTicketMode === 'full_online' }" :aria-pressed="effectiveTicketMode === 'full_online'" @click="f.payment_mode = 'full_online'">
+              <span class="hg-tk-t"><CreditCard :size="20" /> Full online payment <span class="hg-tk-chip">Recommended</span></span>
+              <strong>20% Bookboll fee</strong>
+              <span class="hg-tk-d">Guests pay the full spot price online. Your 80% becomes AUD booking credit after the event and funds clear.</span>
+              <span class="hg-tk-foot">Use it for future bookings. No cash withdrawals.</span>
             </button>
-            <button type="button" class="hg-tk" :class="{ on: f.ticket_mode === 'stripe' }" @click="f.ticket_mode = 'stripe'">
-              <span class="hg-tk-t"><CreditCard :size="16" /> Online tickets · Stripe <span class="hg-tk-chip">No upfront fee</span></span>
-              <span class="hg-tk-d">{{ type === 'tournament' ? 'Teams' : type === 'event' ? 'People' : 'Players' }} pay online when you accept them. Bookboll's {{ seatPct }}% is split from each {{ type === 'tournament' ? 'entry' : 'ticket' }} automatically — nothing upfront; payouts follow your Stripe schedule.</span>
-            </button>
-          </div>
-          <div v-if="f.ticket_mode === 'stripe'" class="hg-tk-connect" :class="{ ok: stripeConnected }">
-            <!-- Already taking payments -->
-            <template v-if="stripeConnected">
-              <div class="hg-sc-ok">
-                <Check :size="14" />
-                <span>
-                  Payouts go to <b>{{ stripeAcct.account_name || stripeAcct.account_id }}</b>
-                  <span class="hg-tk-acct">{{ stripeAcct.account_id }}</span>
-                  <span v-if="!stripeAcct.livemode" class="hg-sc-chip">test mode</span>
-                  <span v-if="stripeAcct.mode === 'keys'" class="hg-sc-chip">your own Stripe</span>
-                </span>
-              </div>
-              <div v-if="!stripeAcct.payouts_enabled" class="hg-sc-warn">
-                <Info :size="13" /> Stripe can take payments but hasn't enabled payouts yet — finish your details in Stripe to get paid out.
-              </div>
-              <div class="hg-sc-links">
-                <button type="button" class="hg-sc-link" :disabled="stripeBusy" @click="refreshStripe">Refresh status</button>
-                <button type="button" class="hg-sc-link" :disabled="stripeBusy" @click="unlinkStripe">Disconnect</button>
-              </div>
-            </template>
-
-            <!-- Onboarding started but Stripe won't let them charge yet -->
-            <template v-else-if="stripeAcct && stripeAcct.mode === 'connect'">
-              <span>
-                Your Stripe account isn't finished yet, so this event falls back to pay on arrival.
-                <template v-if="stripeAcct.country">
-                  It was opened in <b>{{ stripeAcct.country }}</b> — Stripe fixes that, so disconnect and
-                  start again if you need a different country.
-                </template>
-              </span>
-              <div class="hg-sc-links">
-                <button type="button" class="hg-tk-btn" :disabled="stripeBusy" @click="connectStripe">
-                  <Loader v-if="stripeBusy" :size="14" class="hg-spin" /> Finish Stripe setup
-                </button>
-                <button type="button" class="hg-sc-link" :disabled="stripeBusy" @click="refreshStripe">I've finished — re-check</button>
-              </div>
-            </template>
-
-            <!-- Nothing set up yet: two ways to get paid -->
-            <template v-else>
-              <span>Get paid for tickets — pick how the money reaches you. Until then this event falls back to pay on arrival.</span>
-              <div v-if="stripeHomeUnsupported" class="hg-sc-warn">
-                <Info :size="13" />
-                <span>
-                  Stripe won't let us open an account in <b>{{ stripeHomeUnsupported }}</b>. If you already
-                  have a Stripe account anywhere — your own, or a company abroad — use your keys below and
-                  you're set. Opening a new account only works if you can verify an ID and bank account in
-                  one of the countries listed.
-                </span>
-              </div>
-              <div class="hg-sc-tabs">
-                <button type="button" :class="{ on: payoutTab === 'connect' }" @click="payoutTab = 'connect'">Open a new Stripe account</button>
-                <button type="button" :class="{ on: payoutTab === 'keys' }" @click="payoutTab = 'keys'">I already have Stripe</button>
-              </div>
-
-              <div v-if="payoutTab === 'connect'" class="hg-sc-pane">
-                <p class="hg-sc-p">
-                  We'll open a <b>new</b> Stripe account in your name — Stripe handles the form and your
-                  details never touch Bookboll. Bookboll's {{ seatPct }}% comes off each ticket
-                  automatically, so there's nothing to pay upfront.
-                </p>
-                <label class="hg-sc-lbl">Which country will you be paid in?</label>
-                <select v-model="stripeCountry" class="hg-in" :disabled="stripeBusy || !stripeCountries.length">
-                  <option value="">Choose a country…</option>
-                  <option v-for="c in stripeCountries" :key="c.code" :value="c.code">{{ c.name }}</option>
-                </select>
-                <p class="hg-sc-note">
-                  Pick the country where <b>your ID and bank account</b> are — Stripe will ask for both,
-                  and <b>can't change this later</b>. Somewhere you can't verify won't get past Stripe's form.
-                  <span v-if="stripeCountriesLoaded && !stripeCountries.length">
-                    We couldn't load the list just now; try again in a moment.
-                  </span>
-                </p>
-                <button type="button" class="hg-tk-btn" :disabled="stripeBusy || !stripeCountry" @click="connectStripe">
-                  <Loader v-if="stripeBusy" :size="14" class="hg-spin" /> {{ stripeBusy ? 'Opening Stripe…' : 'Connect with Stripe' }}
-                </button>
-              </div>
-
-              <div v-else class="hg-sc-pane">
-                <p class="hg-sc-p">
-                  Paste the keys from a Stripe account you already have — <b>any country</b>, including one
-                  we can't open new accounts in. Nothing to verify and nothing to set up: joiners are
-                  charged straight on your own account. We check the keys with Stripe before saving, and
-                  the secret key is encrypted. Bookboll's {{ seatPct }}% is <b>not</b> taken from these
-                  tickets — it'll be billed to you separately.
-                </p>
-                <label class="hg-sc-lbl">Secret key</label>
-                <input v-model="keyForm.secret" type="password" class="hg-in" placeholder="sk_live_… or sk_test_…" autocomplete="off" />
-                <label class="hg-sc-lbl">Publishable key <span class="hg-sc-opt">(optional)</span></label>
-                <input v-model="keyForm.publishable" type="text" class="hg-in" placeholder="pk_live_… or pk_test_…" autocomplete="off" />
-                <button type="button" class="hg-tk-btn" :disabled="stripeBusy || !keyForm.secret" @click="submitStripeKeys">
-                  <Loader v-if="stripeBusy" :size="14" class="hg-spin" /> {{ stripeBusy ? 'Checking with Stripe…' : 'Verify & save keys' }}
-                </button>
-              </div>
-            </template>
-
-            <div v-if="stripeErr" class="hg-sc-err">{{ stripeErr }}</div>
-          </div>
-        </div>
-
-        <!-- Who gets in — host approves each request (default) or instant join -->
-        <div class="hg-tickets">
-          <label class="hg-l">Who gets in?</label>
-          <div class="hg-tk-grid">
-            <button type="button" class="hg-tk" :class="{ on: f.approval_mode === 'review' }" @click="f.approval_mode = 'review'">
-              <span class="hg-tk-t"><ShieldCheck :size="16" /> You approve requests</span>
-              <span class="hg-tk-d">{{ type === 'tournament' ? 'Teams register and you accept who you want — full control over the bracket.' : 'People request to join and you accept who you want — full control over who shows up.' }}</span>
-            </button>
-            <button type="button" class="hg-tk" :class="{ on: f.approval_mode === 'instant' }" @click="f.approval_mode = 'instant'">
-              <span class="hg-tk-t"><Zap :size="16" /> Instant join</span>
-              <span class="hg-tk-d">{{ instantJoinHint }}</span>
+            <button type="button" class="hg-tk hg-tk-deposit" :class="{ on: effectiveTicketMode === 'deposit' }" :aria-pressed="effectiveTicketMode === 'deposit'" @click="f.payment_mode = 'deposit'">
+              <span class="hg-tk-t"><Banknote :size="20" /> Deposit + on arrival <span class="hg-tk-chip hg-tk-risk">Risky · less secure</span></span>
+              <strong>30% Bookboll fee</strong>
+              <span class="hg-tk-d">Guests pay 30% online. You collect the remaining 70% directly on arrival.</span>
+              <span class="hg-tk-foot">A small deposit may not deter no-shows. Set your price carefully.</span>
             </button>
           </div>
-        </div>
+          <EventFeeSummary :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
+        </section>
+
+        <p class="hg-minimum"><ShieldCheck :size="14" /> A paid spot is confirmed instantly after payment. For a private group, host through your community.</p>
 
         <!-- Community event: who can see it (members-only by default, opt-in to public) -->
         <div v-if="communityId" class="hg-tickets">
           <label class="hg-l">Who can see this {{ type === 'tournament' ? 'tournament' : type === 'event' ? 'hangout' : 'game' }}?</label>
           <div class="hg-cv">
             <button type="button" class="hg-cv-opt" :class="{ on: !listPublic }" @click="listPublic = false">
-              <UsersRound :size="17" /><b>Members only</b><span>Listed in Events for everyone to see — but only {{ communityName || 'community' }} members can join.</span>
+              <UsersRound :size="17" /><b>Community event</b><span>Keep the game within {{ communityName || 'your community' }}.</span>
             </button>
             <button type="button" class="hg-cv-opt" :class="{ on: listPublic }" @click="listPublic = true">
-              <Sparkles :size="17" /><b>Open to all</b><span>Anyone on Bookboll can join — no membership needed.</span>
+              <Sparkles :size="17" /><b>Also show in Events</b><span>Help others discover it. They must join your community before joining the game.</span>
             </button>
           </div>
         </div>
@@ -1643,7 +1404,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <div class="hg-choice-tags">
               <span><Check :size="12" /> No court to book — your place, your time</span>
               <span><EyeOff :size="12" /> The exact address can stay private</span>
-              <span class="hg-choice-fee"><CreditCard :size="12" /> Free events pay a {{ [ownSpotMinFeeCurrency, ownSpotMinFee].filter(Boolean).join(' ') }} fee to publish</span>
+              <span class="hg-choice-fee"><Check :size="12" /> Free events are free to publish</span>
             </div>
           </button>
         </div>
@@ -1682,18 +1443,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
               <button type="button" class="hg-switch" aria-label="Hide the exact spot" :class="{ on: f.hide_location }" @click="f.hide_location = !f.hide_location" :aria-pressed="f.hide_location"><span class="hg-switch-k"></span></button>
             </div>
             <div class="hg-note"><Info :size="14" /> Your <b>spot name</b> is always shown publicly{{ f.hide_location ? '; the exact address stays private until you accept someone.' : '.' }}</div>
-            <!-- No court and no seats means nothing for Bookboll to take a cut of, so a
-                 free own-spot event pays a flat fee instead. Said here too: the price was
-                 set a step ago, and finding this out at checkout is a nasty surprise. -->
-            <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note hg-feenote">
-              <CreditCard :size="14" />
-              <span>
-                This event is free, so there's no court and no seat money for Bookboll to take a share of —
-                publishing it costs a one-off <b>{{ [ownSpotMinFeeCurrency, Number(ownSpotMinFee).toFixed(2)].filter(Boolean).join(' ') }}</b>,
-                paid at the last step. Go back and set a price per person and you pay the usual
-                {{ seatPct }}% of seats instead.
-              </span>
-            </div>
+            <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note"><Info :size="14" /> Free to join, free to publish. No venue charge at your own spot.</div>
           </div>
 
           <!-- venue browse (games always · hangout "Book a Bookboll venue") -->
@@ -1882,7 +1632,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
         <label class="hg-l">Request to join deadline <span class="hg-rec">Recommended</span></label>
         <input v-model="f.request_deadline" type="datetime-local" :max="eventStartLocal || undefined" class="hg-in" />
-        <div class="hg-hint">Must be before the {{ type === 'tournament' ? 'tournament' : type === 'event' ? 'hangout' : 'game' }} starts — no new {{ type === 'tournament' ? 'team registrations' : 'requests to join' }} are accepted after it. Leave empty to keep it open until it fills up.</div>
+        <div class="hg-hint">Must be before the {{ type === 'tournament' ? 'tournament' : type === 'event' ? 'hangout' : 'game' }} starts — no new {{ type === 'tournament' ? 'team registrations' : 'players' }} are accepted after it. Leave empty to keep it open until it fills up.</div>
 
         <!-- Roster lock: when self-serve drops stop (Reclub-style anti-bailing) -->
         <label class="hg-l">Lock the roster <span class="hg-opt">no self-serve drop-outs after this</span></label>
@@ -1890,7 +1640,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <button v-for="o in [{ v: 0, l: 'At start' }, { v: 60, l: '1h before' }, { v: 120, l: '2h before' }, { v: 720, l: '12h before' }, { v: 1440, l: '24h before' }]" :key="o.v"
             type="button" class="hg-lock-chip" :class="{ on: Number(f.lock_minutes_before) === o.v }" @click="f.lock_minutes_before = o.v">{{ o.l }}</button>
         </div>
-        <div class="hg-hint">Before the lock, anyone can drop out freely{{ effectiveTicketMode === 'stripe' && Number(f.price_per_person) > 0 ? ' (tickets auto-refund)' : '' }} and the waitlist fills the seat. After it, the roster is final{{ effectiveTicketMode === 'stripe' && Number(f.price_per_person) > 0 ? ' and tickets are non-refundable' : '' }}.</div>
+        <div class="hg-hint">Guests can leave before the roster locks. Paid spots are non-refundable if they cancel or do not attend. Refunds apply if you or Bookboll cancel the event.</div>
 
         <!-- Optional live rounds: the game-day matchmaking engine — only for small
              court/racket sports (1–2 per side), never team sports like football. -->
@@ -1933,13 +1683,13 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <div class="hg-review-row"><span>When</span><b>{{ fmtDate(ownSpot ? f.own_date : gDate) }} · {{ fmtTime(gameRange.start) }}–{{ fmtTime(gameRange.end) }}<span v-if="ownSpot" class="hg-review-dur"> ({{ durLabel(gameHours) }})</span></b></div>
             <div class="hg-review-row"><span>{{ type === 'event' ? 'People' : 'Players' }}</span><b>up to {{ f.max_players }}</b></div>
             <div class="hg-review-row"><span>Joining</span><b>{{ f.approval_mode === 'instant' ? 'Instant — no approval' : 'You approve requests' }}</b></div>
-            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ effectiveTicketMode === 'stripe' ? 'Online via Stripe' : 'Pay on arrival' }}</b></div>
+            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ effectiveTicketMode === 'full_online' ? 'Full online · 20% fee' : '30% deposit · 70% on arrival' }}</b></div>
           </template>
           <template v-else-if="type === 'tournament'">
             <div class="hg-review-row"><span>Format</span><b>{{ numTeams }} teams · {{ totalGames(numTeams) }} games</b></div>
             <div class="hg-review-row"><span>Venue slots reserved</span><b>{{ totalGames(numTeams) }} slots</b></div>
             <div class="hg-review-row"><span>Joining</span><b>{{ f.approval_mode === 'instant' ? 'Instant — no approval' : 'You approve registrations' }}</b></div>
-            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Entry fees</span><b>{{ effectiveTicketMode === 'stripe' ? 'Online via Stripe' : 'Pay on arrival' }}</b></div>
+            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Entry fees</span><b>{{ effectiveTicketMode === 'full_online' ? 'Full online · 20% fee' : '30% deposit · 70% on arrival' }}</b></div>
           </template>
           <div class="hg-review-contact"><b>{{ f.host_name }}</b><span>{{ f.host_whatsapp || f.host_phone }}</span><button type="button" class="hg-review-edit" @click="step=lastStep-1">Edit contact &amp; rules</button></div><div v-if="prizeTotal > 0" class="hg-review-row hg-review-prize"><span><Gift :size="14" /> Prize pot</span><b>{{ currency }} {{ prizeTotal.toLocaleString() }}<span v-if="prizeBreakdown"> · {{ prizeBreakdown }}</span></b></div>
         </div>
@@ -1965,12 +1715,10 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div class="hg-pay-h">What you'll pay now</div>
           <div v-if="hostCharge.courtNow > 0" class="hg-pay-row"><span><template v-if="hostCharge.courtArrival > 0">Venue deposit (secures the venue{{ type === 'tournament' ? 's' : '' }}) <span class="hg-pay-nr">non-refundable</span></template><template v-else>Venue — full online</template></span><b>{{ hostCharge.cur }} {{ hostCharge.courtNow.toLocaleString() }}</b></div>
           <div v-else-if="!ownSpot && hostCharge.courtTotal > 0" class="hg-pay-row"><span>Venue — paid on arrival</span><b class="hg-pay-free">{{ hostCharge.cur }} 0</b></div>
-          <div v-if="hostCharge.ownSpotMin" class="hg-pay-row"><span>Publish fee · free event at your own spot <span class="hg-pay-nr">non-refundable</span></span><b>{{ hostCharge.cur }} {{ hostCharge.serviceFee.toFixed(2) }}</b></div>
-          <div v-else-if="effectiveTicketMode === 'stripe'" class="hg-pay-row"><span>Service fee · split from each Stripe ticket automatically</span><b class="hg-pay-free">{{ hostCharge.cur }} 0</b></div>
-          <div v-else class="hg-pay-row"><span>Service fee · {{ seatPct }}% of {{ type === 'tournament' ? 'team entries' : 'seats' }} <span class="hg-pay-nr">non-refundable</span></span><b>{{ hostCharge.cur }} {{ hostCharge.serviceFee.toLocaleString() }}</b></div>
+          <div class="hg-pay-row"><span>Upfront spot fees</span><b class="hg-pay-free">{{ hostCharge.cur }} 0</b></div>
           <div class="hg-pay-row hg-pay-total"><span>Total due now</span><b>{{ hostCharge.cur }} {{ hostCharge.dueNow.toLocaleString() }}</b></div>
 
-          <CheckoutRewards v-if="!isWhiteLabel" ref="rewardsControl" v-model="rewardSelection" :kind="type === 'tournament' ? 'host_tournament' : 'host_game'" :country-id="loyaltyCountryId" :currency="hostCharge.cur" :checkout="rewardsCheckout" :total="hostCharge.courtTotal + hostCharge.serviceFee" :due-now="hostCharge.dueNow" :active="step === lastStep && !hostCharge.ownSpotMin" />
+          <CheckoutRewards v-if="!isWhiteLabel" ref="rewardsControl" v-model="rewardSelection" :kind="type === 'tournament' ? 'host_tournament' : 'host_game'" :country-id="loyaltyCountryId" :currency="hostCharge.cur" :checkout="rewardsCheckout" :total="hostCharge.courtTotal + hostCharge.serviceFee" :due-now="hostCharge.dueNow" :active="step === lastStep && hostCharge.dueNow > 0" />
           <div v-if="loyaltyAmount > 0" class="hg-pay-row hg-pay-charged"><span>Charged today with points off</span><b>{{ hostCharge.cur }} {{ dueNowNet.toLocaleString() }}</b></div>
 
           <template v-if="arrivalBreakdown.length">
@@ -1983,20 +1731,15 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           </template>
           <div v-else class="hg-pay-row hg-pay-arr"><span>To pay on arrival</span><span>Nothing — all paid online</span></div>
 
-          <!-- Picked Stripe tickets but never connected: warn BEFORE money is taken,
-               otherwise the silent arrival fallback charges an upfront fee they thought
-               they'd skipped. -->
-          <div v-if="f.ticket_mode === 'stripe' && !stripeConnected && Number(f.price_per_person) > 0" class="hg-pay-warn hg-pay-warn-stripe"><Info :size="14" /> You chose <b>online tickets</b> but haven't connected Stripe, so this event will publish as <b>pay on arrival</b> — including the upfront service fee above. Go back to step 1 and connect Stripe to skip that fee.</div>
-          <div v-if="hostCharge.ownSpotMin" class="hg-pay-warn"><Info :size="14" /> Your event is free and at your own spot, so there's no court and no seat money for Bookboll to take a share of — this one-off <b>{{ hostCharge.cur }} {{ hostCharge.serviceFee.toFixed(2) }}</b> is what it costs to publish it. It's <b>non-refundable</b>, including if you cancel the event. Set a price per person instead and you pay the usual {{ seatPct }}% of seats, with no flat fee.</div>
-          <div v-else-if="effectiveTicketMode === 'stripe'" class="hg-pay-warn"><Info :size="14" /> {{ type === 'event' ? 'People' : 'Players' }} pay <b>online via your Stripe</b> when you accept them — Bookboll's {{ seatPct }}% is deducted from each ticket and payouts follow your Stripe schedule. Any venue deposit stays <b>non-refundable</b>.</div>
-          <div v-else class="hg-pay-warn"><Info :size="14" /> The service fee is <b>non-refundable</b>. If not enough {{ type === 'tournament' ? 'teams' : type === 'event' ? 'people' : 'players' }} join and you cancel, it isn't returned — you host at your own risk. {{ type === 'tournament' ? 'Teams' : type === 'event' ? 'People' : 'Players' }} pay you {{ type === 'tournament' ? 'their entry fee' : type === 'event' ? 'directly' : 'their seat price' }} on arrival.</div>
+          <div class="hg-pay-warn"><Info :size="14" /><span>No spot fees upfront. Bookboll takes {{ seatPct }}% only when a guest pays. Venue payments are separate.</span></div>
+          <EventFeeSummary v-if="Number(f.price_per_person) > 0" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </div>
         </aside>
         </div><!-- /hg-final -->
 
         <details v-if="step===lastStep-1" class="hg-signup hg-disclosure"><summary>Sign-up questions <span>Optional</span></summary>
 
-          <p class="hg-signup-sub">Ask people anything when they request to join (e.g. position, kit size, dietary needs).</p>
+          <p class="hg-signup-sub">Ask people anything when they join (e.g. position, kit size, dietary needs).</p>
           <CustomFormBuilder v-model:fields="signupForm" />
         </details>
       </div>
@@ -2029,7 +1772,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <div class="hg-done">
         <div class="hg-done-ico"><Check :size="26" /></div>
         <h2 class="hg-done-t">Your {{ publishedLabel }} is live!</h2>
-        <p class="hg-done-d">Share the link to invite people directly — and it's also listed on Bookboll for players{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }} to discover and request to join.</p>
+        <p class="hg-done-d">Share the link to invite people directly — and it's also listed on Bookboll for players{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }} to discover and join.</p>
         <div class="hg-done-link">
           <span class="hg-done-url">{{ publishedUrl }}</span>
           <button type="button" class="hg-done-copy" @click="copyPublishedLink"><component :is="linkCopied ? Check : Copy" :size="15" /> {{ linkCopied ? 'Copied!' : 'Copy' }}</button>
@@ -2045,6 +1788,8 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 </template>
 
 <style scoped>
+.hg-minimum{font-size:13px;line-height:1.5;color:var(--text-muted);margin:10px 0 20px}.hg-event-payments{margin-top:24px}.hg-event-payments .hg-tk{display:flex;flex-direction:column;gap:10px;min-width:0;text-align:start;padding:18px}.hg-event-payments .hg-tk-t{flex-wrap:wrap;gap:8px}.hg-event-payments .hg-tk>strong{font-size:20px;color:var(--text)}.hg-event-payments .hg-tk-foot{font-size:12px;line-height:1.5;color:var(--text-muted);margin-top:auto}.hg-event-payments .hg-tk-online.on{background:var(--brand-tint,#eff6ff);border-color:var(--brand)}.hg-event-payments .hg-tk-deposit.on{background:var(--warning-bg,#fffbeb);border-color:var(--warning-ink,#b45309)}.hg-event-payments .hg-tk-risk{color:var(--warning-ink,#92400e);background:var(--warning-bg,#fffbeb);white-space:normal}.hg-event-payments .hg-tk:focus-visible{outline:3px solid var(--brand);outline-offset:3px}@media(max-width:600px){.hg-event-payments .hg-tk-grid{grid-template-columns:1fr}.hg-event-payments .hg-tk{padding:16px}.hg-event-payments .hg-tk-t{font-size:15px}}
+
 .hg { max-width: 880px; margin: 0 auto; }
 .cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; }
 .hg h1 { font-size: 27px; font-weight: 900; color: var(--text, #0f172a); margin: 0; }
@@ -2709,6 +2454,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 </style>
 
 <style scoped>
+
 .hg-media { border-top:1px solid var(--border); margin-top:24px; padding-top:24px; }
 .hg-media h2 { margin:0; font-size:18px; font-weight:700; color:var(--text); }
 .hg-media-help { margin:8px 0 20px; color:var(--text-muted); line-height:1.6; font-size:14px; }

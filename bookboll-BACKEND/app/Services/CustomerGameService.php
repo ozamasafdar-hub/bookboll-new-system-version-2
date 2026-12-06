@@ -120,13 +120,15 @@ class CustomerGameService
         $enabled = app(\App\Support\MarketSettings::class)->module('module_matchmaking', $venue?->country_id ?? auth()->user()?->country_id, $venue?->city_id);
         return sendSuccess('Game config', [
             'games_enabled'       => $enabled,
-            'tournaments_enabled' => $enabled,
-            'hangout_enabled'     => $enabled,
+            'tournaments_enabled' => false,
+            'hangout_enabled'     => false,
             'court_commission_pct' => $this->courtCommissionPct($listing),
-            'seat_fee_pct'         => $this->seatFeePct($listing, $community),
+            'seat_fee_pct'         => 20,
+            'event_payment_modes' => ['full_online' => 20, 'deposit' => 30],
+            'minimum_spot_price' => $listing ? \App\Support\Money::toMajor((int) ceil(\App\Support\Money::toMinor($listing->base_price, $plan['currency']) / 10), $plan['currency']) : 0,
             // What a FREE event at the host's own spot pays to publish, so the wizard
             // can say so before the host picks that option rather than at checkout.
-            'own_spot_min_fee'          => $this->ownSpotMinFee(),
+            'own_spot_min_fee'          => 0,
             'own_spot_min_fee_currency' => self::OWN_SPOT_MIN_FEE_CURRENCY,
             'bookboll_owned'       => $listing ? ! $this->venueFor($listing)?->owner_user_id : false,
             // What the provider takes on this court, so the host is offered the
@@ -205,6 +207,10 @@ class CustomerGameService
     /** Publish a game or a hangout. */
     public function create(User $host, array $data)
     {
+        if (($data['game_type'] ?? 'game') !== 'game' || empty($data['listing_id'])) {
+            return sendError('Choose a venue and book its time to host a game.', [], 422);
+        }
+        $data['approval_mode'] = 'instant';
         if (! $host->uuid) {
             return sendError('Please sign in to host.');
         }
@@ -320,6 +326,9 @@ class CustomerGameService
                     'play_format'             => $data['play_format'] ?? null,
                     'courts_count'            => $data['courts_count'] ?? null,
                     'charge'                  => $charge,
+                    'payment_model_version' => isset($charge['policyVersion']) ? 2 : 1,
+                    'payment_mode' => $charge['paymentMode'] ?? null,
+                    'payment_policy' => isset($charge['policyVersion']) ? $charge : null,
                     'community_id'            => $community?->id,
                     'community_public'        => $community ? (bool) ($data['community_public'] ?? false) : false,
                     'moderation_status'       => 'active',
@@ -851,11 +860,9 @@ class CustomerGameService
         $split  = $this->splitCourt($courtTotal, $method, $plan);
         $courtNow = $split['now'];
 
-        $seats      = max(0, (int) ($data['max_players'] ?? 0));
-        $seatsValue = round((float) ($data['price_per_person'] ?? 0), 2) * $seats;
-        $serviceFee = $this->sellsOwnTickets($host, $data)
-            ? 0
-            : round($seatsValue * $this->seatFeePct($listing, ! empty($data['community_id'])) / 100);
+        $policy = \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price);
+        // Guests pay the event fee when joining; hosting only pays for the court.
+        $serviceFee = 0;
 
         $loyalty = $this->loyaltyAllowed(
             $host,
@@ -866,7 +873,7 @@ class CustomerGameService
         $charge = $this->charge($currency, $courtTotal, $courtNow, $serviceFee, $method === 'online', $loyalty);
         $charge['paymentMethod']  = $method;
         $charge['paymentMethods'] = $plan['methods'];
-        $charge['eventFeeRate'] = $this->sellsOwnTickets($host, $data) ? 0 : $this->seatFeePct($listing, ! empty($data['community_id']));
+        $charge = array_merge($charge, $policy);
         $charge['courtFeeRate'] = app(BookingWalletService::class)->courtCommissionPct($listing);
 
         return $charge;
@@ -892,22 +899,10 @@ class CustomerGameService
         $seats      = max(0, (int) ($data['max_players'] ?? 0));
         $seatsValue = round((float) ($data['price_per_person'] ?? 0), 2) * $seats;
 
-        if ($seatsValue <= 0) {
-            return $this->charge(self::OWN_SPOT_MIN_FEE_CURRENCY, 0, 0, $this->ownSpotMinFee(), false, 0);
-        }
-
         $currency = $this->hostCurrency($host, $data);
 
-        $serviceFee = $this->sellsOwnTickets($host, $data)
-            ? 0
-            : round($seatsValue * $this->seatFeePct(null, ! empty($data['community_id']), $this->hostCountryId($host, $data)) / 100);
-
-        // No court, so the service fee is the whole of Bookboll's share here.
-        $loyalty = $this->loyaltyAllowed($host, (float) ($data['loyalty_redeem'] ?? 0), $serviceFee);
-
-        return $this->charge($currency, 0, 0, $serviceFee, false, $loyalty) + [
-            'eventFeeRate' => $this->sellsOwnTickets($host, $data) ? 0 : $this->seatFeePct(null, ! empty($data['community_id']), $this->hostCountryId($host, $data)),
-        ];
+        $policy = \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, 0, true);
+        return array_merge($this->charge($currency, 0, 0, 0, false, 0), $policy);
     }
 
     /** The flat publish fee for a free own-spot event, admin-tunable. */
@@ -1730,7 +1725,7 @@ class CustomerGameService
         [$decorated] = $this->decorateGames(collect([$game]))->all();
 
         $mine = $viewer?->uuid
-            ? GameJoinRequest::where('game_id', $game->id)->where('joiner_customer_id', $viewer->uuid)->first()
+            ? GameJoinRequest::where('game_id', $game->id)->where('joiner_customer_id', $viewer->uuid)->orderByDesc('id')->first()
             : null;
 
         return sendSuccess('Event', [
@@ -1771,6 +1766,11 @@ class CustomerGameService
         if (! $game || $game->moderation_status === 'removed') {
             return sendError('Event not found.', [], 404);
         }
+
+        if ($game->community_id && !CommunityMember::where('community_id', $game->community_id)->where('customer_id', $user->uuid)->where('status', 'accepted')->exists()) {
+            return sendError('Join this community before joining its event.', ['community_id' => Community::find($game->community_id)?->uuid], 422);
+        }
+        if (EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->join($user, $game, $data);
 
         if ($game->request_deadline && $game->request_deadline->isPast()) {
             return sendError('Requests for this event have closed.', [], 422);
@@ -1862,7 +1862,7 @@ class CustomerGameService
 
         $row = GameJoinRequest::where('game_id', $game->id)
             ->where('joiner_customer_id', $user->uuid)
-            ->first();
+            ->orderByDesc('id')->first();
 
         return sendSuccess('My request', ['request' => $row ? $this->mapRequest($row) : null]);
     }
@@ -1882,6 +1882,8 @@ class CustomerGameService
         if ($game->host_customer_id !== $host->uuid) {
             return sendError('Only the host can accept requests.', [], 403);
         }
+
+        if (EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->acceptAll($host, $game);
 
         $rows     = GameJoinRequest::where('game_id', $game->id)->orderBy('created_at')->get();
         $pending  = $rows->where('status', 'pending')->values();
@@ -1935,6 +1937,8 @@ class CustomerGameService
         if (! $game || $game->host_customer_id !== $host->uuid) {
             return sendError('Only the host can decide this.', [], 403);
         }
+
+        if (EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->respond($host, $request, $status);
 
         if ($status === 'accepted') {
             $cap = (int) $game->max_players;
@@ -2036,6 +2040,8 @@ class CustomerGameService
             return sendError('You cannot drop this request.', [], 403);
         }
 
+        if ($game && EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->cancelRequest($user, $request);
+
         // Close to kick-off the roster is fixed, so a confirmed spot can't be dropped.
         if ($game && $request->status === 'accepted') {
             $state = $this->meetupState($game, GameJoinRequest::where('game_id', $game->id)->where('status', 'accepted')->count());
@@ -2117,7 +2123,8 @@ class CustomerGameService
     /** Host edits the details people can safely be told about after publishing. */
     public function updateGame(User $host, string $uuid, array $patch)
     {
-        $game = HostedGame::where('uuid', $uuid)->first();
+        return DB::transaction(function () use ($host, $uuid, $patch) {
+        $game = HostedGame::where('uuid', $uuid)->lockForUpdate()->first();
 
         if (! $game) {
             return sendError('Event not found.', [], 404);
@@ -2125,6 +2132,30 @@ class CustomerGameService
 
         if ($game->host_customer_id !== $host->uuid) {
             return sendError('Only the host can edit this event.', [], 403);
+        }
+
+        if (EventJoinPaymentService::uses($game)) {
+            $financialFields = array_filter(array_intersect(array_keys($patch), ['price_per_person','payment_mode','game_date','start_time','end_time']), function ($field) use ($game, $patch) {
+                if ($field === 'price_per_person') return \App\Support\Money::toMinor($patch[$field], $game->currency) !== \App\Support\Money::toMinor($game->$field, $game->currency);
+                if ($field === 'game_date') return Carbon::parse($patch[$field])->toDateString() !== $game->game_date->toDateString();
+                if (in_array($field, ['start_time','end_time'], true)) return Carbon::parse($patch[$field])->format('H:i:s') !== Carbon::parse($game->$field)->format('H:i:s');
+                return (string) $patch[$field] !== (string) $game->$field;
+            });
+            if (array_intersect($financialFields, ['game_date','start_time','end_time'])) {
+                return sendError('This game uses its booked venue time. Cancel it and book a new time to reschedule.', [], 422);
+            }
+            if ($financialFields && GameJoinRequest::where('game_id', $game->id)->exists()) {
+                return sendError('Payment terms cannot change after someone joins or enters the waitlist. Cancel the event to refund paid guests, then create a new game.', [], 422);
+            }
+            if (array_key_exists('price_per_person', $patch) || array_key_exists('payment_mode', $patch)) {
+                $listing = Listing::find($game->listing_id);
+                try {
+                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0);
+                } catch (\RuntimeException $e) { return sendError($e->getMessage(), [], 422); }
+            }
+            if (array_key_exists('max_players', $patch) && app(EventJoinPaymentService::class)->occupied($game) > (int) $patch['max_players']) {
+                return sendError('The number of spots cannot be lower than confirmed and reserved spots.', [], 422);
+            }
         }
 
         // The cap can never drop below the players already holding a spot.
@@ -2159,10 +2190,11 @@ class CustomerGameService
 
         if ($changed && $game->status !== 'cancelled') {
             $fresh = $game->fresh();
-            $this->notifyParticipants($fresh, fn () => new EventUpdatedNotification($fresh, array_values($changed)));
+            DB::afterCommit(fn () => $this->notifyParticipants($fresh, fn () => new EventUpdatedNotification($fresh, array_values($changed))));
         }
 
         return sendSuccess('Event updated', ['game' => $this->mapGame($game->fresh())]);
+        });
     }
 
     /** Host calls the event off; the court reservation is released with it. */
@@ -2179,15 +2211,27 @@ class CustomerGameService
         }
 
         $game->update(['status' => 'cancelled']);
+        if (EventJoinPaymentService::uses($game)) app(EventJoinPaymentService::class)->cancelEvent($game);
 
+        $courtCancellation = null;
         if ($game->booking_id) {
-            Booking::where('id', $game->booking_id)->update(['status' => 'cancelled']);
+            $booking = Booking::whereKey($game->booking_id)->where('user_id', $host->id)->firstOrFail();
+            if (in_array($booking->status, ['pending','confirmed'], true)) {
+                // The court is a separate booking. Its normal cancellation window,
+                // non-refundable deposit and original payment tender still apply.
+                $request = \Illuminate\Http\Request::create('/customer/bookings/cancel', 'POST', ['booking_id' => $booking->id, 'cancel_reason' => 'Host cancelled event '.$game->uuid]);
+                $request->setUserResolver(fn () => $host);
+                $cancellation = app(CustomerBookingCancellation::class);
+                $estimate = $cancellation->preview($request)->getData(true)['data'];
+                $request->merge(['fingerprint' => $estimate['fingerprint']]);
+                $courtCancellation = $cancellation->cancel($request)->getData(true)['data']['cancellation'] ?? null;
+            }
         }
 
         // Without this the first anyone hears of a cancellation is turning up to it.
         $this->notifyParticipants($game, fn () => new EventCancelledNotification($game));
 
-        return sendSuccess('Event cancelled', ['ok' => true]);
+        return sendSuccess('Event cancelled', ['ok' => true, 'court_cancellation' => $courtCancellation]);
     }
 
     /** Host ticks off who actually turned up. */
@@ -2269,8 +2313,9 @@ class CustomerGameService
     }
 
     /** @return array<string, mixed> */
-    protected function mapRequest(GameJoinRequest $r): array
+    public function mapRequest(GameJoinRequest $r): array
     {
+        $paymentState = $r->payment_id && $r->payment?->status === 'refunded' ? 'refunded' : $r->payment_status;
         return [
             'id'                 => $r->uuid,
             'game_id'            => $r->game?->uuid,
@@ -2282,6 +2327,14 @@ class CustomerGameService
             'status'             => $r->status ?? 'pending',
             'form_answers'       => $r->form_answers ?? [],
             'attended'           => (bool) $r->attended,
+            'payment_status' => $paymentState,
+            'payment_id' => $r->payment_id,
+            'amount_paid' => in_array($r->payment_status, ['paid','refunded','refund_pending'], true) ? ($r->payment_snapshot['onlineDue'] ?? 0) : 0,
+            'amount_refunded' => $paymentState === 'refunded' ? ($r->payment_snapshot['onlineDue'] ?? 0) : 0,
+            'online_due' => $r->payment_snapshot['onlineDue'] ?? 0,
+            'arrival_due' => $r->payment_snapshot['arrivalDue'] ?? 0,
+            'currency' => $r->payment_snapshot['currency'] ?? $r->game?->currency,
+            'checkout_required' => in_array($r->status,['accepted','payment_pending','waitlisted'],true) && in_array($r->payment_status,['awaiting_payment','pending'],true),
             'created_at'         => optional($r->created_at)?->toIso8601String(),
         ];
     }
@@ -2296,6 +2349,8 @@ class CustomerGameService
      */
     public function createTournament(User $host, array $data)
     {
+        return sendError('New tournaments are no longer available. Host a venue-backed game instead.', [], 422);
+
         if (! $host->uuid) {
             return sendError('Please sign in to host.');
         }
@@ -2378,6 +2433,9 @@ class CustomerGameService
                     'allow_waitlist'      => ($data['allow_waitlist'] ?? true) !== false,
                     'lock_minutes_before' => $data['lock_minutes_before'] ?? null,
                     'charge'              => $charge,
+                    'payment_model_version' => 2,
+                    'payment_mode' => $charge['paymentMode'],
+                    'payment_policy' => $charge,
                     'community_id'        => $community?->id,
                     'community_public'    => $community ? (bool) ($data['community_public'] ?? false) : false,
                     'moderation_status'   => 'active',
@@ -2521,10 +2579,8 @@ class CustomerGameService
             $lines[] = $line;
         }
 
-        $seatsValue = round((float) ($data['price_per_person'] ?? 0), 2) * $teams;
-        $serviceFee = $this->sellsOwnTickets($host, $data)
-            ? 0
-            : round($seatsValue * $this->seatFeePct($listings->first(), ! empty($data['community_id'])) / 100);
+        $policy = \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listings->max('base_price'));
+        $serviceFee = 0;
 
         $loyalty = $this->loyaltyAllowed($host, (float) ($data['loyalty_redeem'] ?? 0), $bookbollNow + $serviceFee);
 
@@ -2549,7 +2605,8 @@ class CustomerGameService
             $loyalty
         );
         $total['matches'] = $lines;
-        $total['serviceFeeLoyalty'] = round(min($loyalty, $serviceFee), 2);
+        $total['serviceFeeLoyalty'] = 0;
+        $total = array_merge($total, $policy);
 
         return $total;
     }
@@ -2845,6 +2902,9 @@ class CustomerGameService
             'end_time'                => $g->end_time,
             'price_per_person'        => (float) $g->price_per_person,
             'currency'                => $g->currency ?? '',
+            'payment_model_version' => (int) ($g->payment_model_version ?: 1),
+            'payment_mode' => $g->payment_mode,
+            'payment_summary' => $g->payment_policy,
             'max_players'             => (int) $g->max_players,
             'skill_level'             => $g->skill_level ?? 'all',
             'description'             => $g->description ?? '',

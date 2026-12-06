@@ -12,7 +12,7 @@ final class ProviderOnlineAllocation
         if (($context['operator'] ?? '') !== 'provider' || empty($context['business_id'])
             || !in_array($context['channel'] ?? '', ['marketplace','site'], true)
             || (!$deposit && !in_array($type, ['full','booking'], true))
-            || ($payment['method'] ?? '') !== 'online') return null;
+            || !in_array($payment['method'] ?? '', ['online','account_credit'], true)) return null;
         $currency = $payment['currency'] ?? '';
         $fee = $context['net_fee_minor'] ?? null;
         $total = $deposit ? $context['deposit_minor'] : ($context['total_minor'] ?? null);
@@ -34,7 +34,7 @@ final class ProviderOnlineAllocation
         // A conserving legacy pair already accounts for its parent receipt.
         // Only expand otherwise unallocated full-online provider receipts.
         if ($row['row_kind'] === 'receipt' || $row['category'] !== 'unclassified'
-            || $row['operator'] !== 'provider' || $row['method'] !== 'online'
+            || $row['operator'] !== 'provider' || !in_array($row['method'], ['online','account_credit'], true)
             || !in_array($row['payment_type'], ['deposit','remaining','full','booking'], true)
             || (!in_array($row['channel'], ['marketplace','site'], true) && ($row['source_type'] ?? '') !== 'membership')) return [$row];
         $allocations = $row['owned_allocations'] ?? [];

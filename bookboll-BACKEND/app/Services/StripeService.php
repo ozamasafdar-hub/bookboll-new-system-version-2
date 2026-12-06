@@ -288,7 +288,7 @@ class StripeService
             return;
         }
 
-        if ($type === 'checkout.session.expired') {
+        if (in_array($type, ['checkout.session.expired','checkout.session.async_payment_failed'], true)) {
             /** @var StripeCheckoutSession $session */
             $session = $event->data->object;
             $source  = $session->metadata['source'] ?? null;
@@ -362,6 +362,7 @@ class StripeService
                 $expireStripeSession,
                 $stripeClient
             ) {
+                app(FinancialHandoverAccounting::class)->lockPayoutOwner();
                 StripeSession::where('session_id', $sessionId)->lockForUpdate()->first();
 
                 if ($expireStripeSession && ($session->status ?? null) === 'open') {
@@ -374,6 +375,9 @@ class StripeService
 
                 \App\Support\BookingPromotionUsage::recordStripeOutcome($sessionId, $session);
 
+                if ($cancelPendingBookings && $source === EventJoinPaymentService::CHECKOUT_SOURCE) {
+                    app(EventJoinPaymentService::class)->expireCheckout($sessionId);
+                }
                 if ($cancelPendingBookings && $source === 'customer' && ! empty($bookingIds)) {
                     $this->cancelUnpaidBookingsForCheckout($bookingIds, 'Payment was not completed.');
                 }
@@ -491,7 +495,7 @@ class StripeService
         // Bailing out here would take the host's money and never publish the event.
         $hostedGameOnly = $source === CustomerGameService::CHECKOUT_SOURCE && $hostedGameUuid;
 
-        if (empty($bookingIds) && ! $hostedGameOnly) {
+        if (empty($bookingIds) && ! $hostedGameOnly && $source !== EventJoinPaymentService::CHECKOUT_SOURCE) {
             return [
                 'processed'         => false,
                 'already_processed' => false,
@@ -511,8 +515,9 @@ class StripeService
                 $chargeId,
                 $paymentIntentId,
                 $hostedGameUuid,
-                $intent, $paidAt
+                $intent, $paidAt, $session
             ) {
+                app(FinancialHandoverAccounting::class)->lockPayoutOwner();
                 $settled   = [];
                 $unsettled = [];
 
@@ -549,8 +554,8 @@ class StripeService
                     'source'       => $source,
                 ]);
 
-                app(ProviderStripeService::class)->verifySettlement($stripeSession->settlement, $intent);
-                if ($stripeSession->settlement) {
+                if ($source !== EventJoinPaymentService::CHECKOUT_SOURCE) app(ProviderStripeService::class)->verifySettlement($stripeSession->settlement, $intent);
+                if ($stripeSession->settlement && $source !== EventJoinPaymentService::CHECKOUT_SOURCE) {
                     $storedIds = array_map('intval',$stripeSession->booking_ids ?? []);
                     $receivedIds = array_map('intval',$bookingIds);
                     sort($storedIds); sort($receivedIds);
@@ -563,7 +568,9 @@ class StripeService
                     }
                 }
 
-                if ($source === CustomerGameService::CHECKOUT_SOURCE) {
+                if ($source === EventJoinPaymentService::CHECKOUT_SOURCE) {
+                    app(EventJoinPaymentService::class)->settleCheckout($session,$chargeId,$paymentIntentId,$paidAt);
+                } elseif ($source === CustomerGameService::CHECKOUT_SOURCE) {
                     // A hosted event pays for its courts and the seats service fee
                     // in one charge, and a bracket's courts can each be on a
                     // different payment method — more than the single payment_type
@@ -575,6 +582,7 @@ class StripeService
                         $paymentIntentId, $paidAt
                     );
                 } else {
+                    app(CustomerBookingCredit::class)->consumeBookings($bookingIds);
                     [$settled, $unsettled] = $this->settleBookingsForCharge(
                         $bookingIds,
                         (int) $userId,
@@ -976,6 +984,7 @@ class StripeService
             $depositPayment = $booking->payments()
                 ->where('status', PaymentStatus::PENDING)
                 ->where('type', PaymentType::DEPOSIT)
+                ->where('method', PaymentMethod::ONLINE)
                 ->first();
 
             if ($depositPayment) {
@@ -1028,6 +1037,7 @@ class StripeService
 
         $pendingPayments = $booking->payments()
             ->where('status', PaymentStatus::PENDING)
+            ->where('method', PaymentMethod::ONLINE)
             ->whereIn('type', [PaymentType::REMAINING, PaymentType::FULL])
             ->get();
 

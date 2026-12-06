@@ -26,7 +26,7 @@ final class PaymentReportTotals
             'booking_sales', 'membership_sales', 'event_sales', 'other_sales', 'commission_fees', 'system_fees',
             'gateway_fees', 'cancellation_charges', 'provider_gateway_fees', 'provider_cancellation_charges',
             'total_sales', 'collected_sales', 'bookboll_received', 'platform_fees', 'marketplace_fees', 'site_fees', 'other_channel_fees',
-            'event_fees', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
+            'event_fees', 'event_host_credits', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
             'provider_received', 'provider_online', 'provider_arrival', 'provider_manual', 'provider_pending',
             'provider_received_online', 'provider_received_offline', 'provider_received_other',
             'provider_sales', 'provider_total_sales', 'refunded', 'customer_refunded',
@@ -112,6 +112,7 @@ final class PaymentReportTotals
         }
         if (array_key_exists($category, $s)) $s[$category] += $amount;
         if ($category === 'event_fee') $s['event_fees'] += $amount;
+        if ($category === 'event_host_credit') $s['event_host_credits'] += $amount;
         if ($category === 'provider_membership_fee') $s['membership_fees'] += $amount;
         if ($category === 'owned_platform_fee') $s['owned_platform_fees'] += $amount;
         if ($category === 'provider_booking_fee') $s['external_booking_fees'] += $amount;
@@ -138,7 +139,8 @@ final class PaymentReportTotals
             $pending=$amounts['processing_costs_pending']??null;
             if (array_key_exists('processing_fees',$amounts)) $amounts['bookboll_net_received']=$amounts['bookboll_received']-$amounts['bookboll_processing_fees'];
             $amounts['customer_pending'] = $amounts['total_sales'] - $amounts['collected_sales'];
-            $afterFees = $amounts['collected_sales'] - $amounts['platform_fees'];
+            // Host credit is a customer liability, never venue revenue or a withdrawable share.
+            $afterFees = $amounts['collected_sales'] - $amounts['platform_fees'] - $amounts['event_host_credits'];
             $amounts['bank_charges'] = $amounts['processing_fees'] ?? 0;
             $amounts['provider_bank_charges'] = $amounts['provider_processing_fees'] ?? 0;
             $amounts['sales_net_revenue'] = $afterFees - $amounts['bank_charges'];

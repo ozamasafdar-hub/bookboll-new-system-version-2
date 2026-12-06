@@ -9,8 +9,9 @@
  * Validation (name + at least one number) happens here; the parent runs the request and
  * passes back a server `error` if any, and flips `open` to false on success.
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import PhoneInput from './PhoneInput.vue'
+import EventPaymentNotice from './EventPaymentNotice.vue'
 import CustomFormFields from './CustomFormFields.vue'
 import { asFields, blankAnswers, validateAnswers } from '../../lib/customForms.js'
 import { Store, Wallet, ShieldAlert, X } from 'lucide-vue-next'
@@ -23,6 +24,9 @@ const props = defineProps({
   error: { type: String, default: '' },
   initial: { type: Object, default: () => ({}) },
   customForm: { type: Array, default: () => [] },   // the event's optional sign-up questions
+  paymentSummary: Object,
+  paymentOnly: Boolean,
+  waitlist: Boolean,
   instant: { type: Boolean, default: false },       // instant-join event: no host approval step
 })
 const emit = defineEmits(['submit', 'close'])
@@ -33,6 +37,22 @@ const form = ref({ name: '', whatsapp: '', phone: '', message: '' })
 const answers = ref({})
 const ansErrors = ref({})
 const localErr = ref('')
+const refundAccepted = ref(false)
+const dialog = ref(null)
+let returnFocus = null, previousOverflow = ''
+watch(() => props.open, async open => {
+  if(open){returnFocus=document.activeElement;previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';await nextTick();dialog.value?.querySelector('input,button')?.focus()}
+  else{document.body.style.overflow=previousOverflow;if(returnFocus?.isConnected)returnFocus.focus()}
+})
+onBeforeUnmount(()=>{if(props.open)document.body.style.overflow=previousOverflow})
+function dialogKeydown(event){
+ if(event.key==='Escape'&&!props.busy){event.preventDefault();emit('close');return}
+ if(event.key!=='Tab')return
+ const controls=[...dialog.value.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]')].filter(e=>e.getClientRects().length)
+ const first=controls[0],last=controls.at(-1)
+ if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}
+ else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}
+}
 
 // Seed the form from the parent's prefill each time the modal opens.
 watch(() => props.open, (o) => {
@@ -41,11 +61,14 @@ watch(() => props.open, (o) => {
     answers.value = blankAnswers(fields.value)
     ansErrors.value = {}
     localErr.value = ''
+    refundAccepted.value = false
   }
 })
 
 function submit() {
   localErr.value = ''
+  if (props.paymentSummary?.nonRefundable && !refundAccepted.value) { localErr.value = 'Please accept the cancellation policy before continuing.'; return }
+  if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value}); return }
   if (!form.value.name.trim()) { localErr.value = isTourn.value ? 'Enter your team name.' : 'Enter your name.'; return }
   if (!form.value.whatsapp.trim() && !form.value.phone.trim()) { localErr.value = 'Add a WhatsApp or phone number so the host can reach you.'; return }
   if (fields.value.length) {
@@ -53,17 +76,18 @@ function submit() {
     ansErrors.value = v.errors
     if (!v.ok) { localErr.value = 'Please answer the required questions.'; return }
   }
-  emit('submit', { ...form.value, form_answers: answers.value })
+  emit('submit', { ...form.value, form_answers: answers.value, non_refundable_accepted:refundAccepted.value })
 }
 </script>
 
 <template>
   <div v-if="open" class="jm-overlay" @click.self="emit('close')">
-    <div class="jm" role="dialog" aria-modal="true">
+    <div ref="dialog" class="jm" role="dialog" aria-modal="true" aria-labelledby="event-join-title" @keydown="dialogKeydown">
       <button type="button" class="jm-x" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
-      <div class="jm-head">{{ isTourn ? 'Enter your team' : instant ? 'Join this event' : 'Request to join' }}</div>
-      <p class="jm-sub">{{ instant ? 'No approval needed — your spot is confirmed the moment you join.' : 'The host confirms your request and reaches out.' }}</p>
+      <div id="event-join-title" class="jm-head">{{ waitlist ? 'Join the waitlist' : paymentOnly ? 'Confirm your spot' : isTourn ? 'Enter your team' : instant ? 'Join this event' : 'Request to join' }}</div>
+      <p class="jm-sub">{{ waitlist ? 'No payment now. When a spot opens, complete payment to confirm it.' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Your spot is confirmed after payment succeeds.' : instant ? 'No approval needed — join while spots remain.' : 'Send your request first. Pay only after the host accepts.' }}</p>
 
+      <template v-if="!paymentOnly">
       <label class="jm-l">{{ isTourn ? 'Team name' : 'Your name' }} *</label>
       <input v-model="form.name" class="jm-in" :placeholder="isTourn ? 'e.g. Marina Strikers' : 'Your name'" />
 
@@ -82,10 +106,13 @@ function submit() {
         <CustomFormFields :fields="fields" v-model="answers" :errors="ansErrors" />
       </div>
 
+      </template>
+      <EventPaymentNotice :summary="paymentSummary" />
+      <label v-if="paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand my online payment is non-refundable if I cancel or do not attend. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
       <!-- condensed marketplace waiver -->
       <div class="jm-waiver">
         <div class="jm-w-row"><span class="jm-w-ico"><Store :size="14" /></span> Bookboll just connects you — the host runs it.</div>
-        <div class="jm-w-row"><span class="jm-w-ico"><Wallet :size="14" /></span> Any fee or prize is paid directly with the host.</div>
+        <div class="jm-w-row"><span class="jm-w-ico"><Wallet :size="14" /></span> <template v-if="paymentSummary">Any prize is arranged and paid by the host.</template><template v-else>Follow the payment terms shown for this event.</template></div>
         <div class="jm-w-row"><span class="jm-w-ico"><ShieldAlert :size="14" /></span> You join at your own risk, not Bookboll's.</div>
       </div>
 
@@ -93,13 +120,14 @@ function submit() {
 
       <div class="jm-actions">
         <button type="button" class="jm-cancel" @click="emit('close')">Cancel</button>
-        <button type="button" class="jm-send" :disabled="busy" @click="submit">{{ busy ? (instant ? 'Joining…' : 'Sending…') : (instant ? 'Agree & join' : 'Agree & send request') }}</button>
+        <button type="button" class="jm-send" :disabled="busy || (paymentSummary?.nonRefundable && !refundAccepted)" @click="submit">{{ busy ? 'Please wait…' : waitlist ? 'Join the waitlist' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Continue to payment' : instant ? 'Agree & join' : 'Send request' }}</button>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.jm-refund-accept{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.55;margin:16px 0;padding:12px;border:1px solid var(--border);border-radius:10px;cursor:pointer}.jm-refund-accept input{flex-shrink:0;width:20px;height:20px;margin:1px 0;accent-color:var(--brand)}.jm-refund-accept a{color:var(--brand-ink);text-decoration:underline}.jm-head{padding-inline-end:30px}.jm-x{min-width:44px;min-height:44px}
 .jm-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(15,23,42,.55); display: flex; align-items: center; justify-content: center; padding: 18px; overflow-y: auto; }
 .jm { position: relative; width: 440px; max-width: 100%; background: var(--surface, #ffffff); border-radius: 20px; padding: 24px 22px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.3); margin: auto; }
 .jm-x { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--bg, #f1f5f9); color: var(--text-secondary, #475569); display: flex; align-items: center; justify-content: center; cursor: pointer; }

@@ -1,9 +1,10 @@
+import { eventFinancialTotals, eventPaymentTerms } from './eventPayments.js'
 const total = (rows, field) => rows.reduce((sum, row) => sum + Number(row[field] || 0), 0)
 const label = value => value ? value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ') : 'Unrecorded'
 const ranked = counts => [...counts.entries()].map(([label,value]) => ({label,value})).sort((a,b) => b.value-a.value || a.label.localeCompare(b.label))
 const dateMatches = (day, f) => (!f.from || day >= f.from) && (!f.to || (day && day <= f.to))
 const selected = (filter,value) => !filter || filter === String(value ?? '')
-export const filtersForActivity = () => ({search:'',country:'',city:'',venue:'',program:'',status:'',sport:'',from:'',to:''})
+export const filtersForActivity = () => ({search:'',country:'',city:'',venue:'',program:'',status:'',sport:'',paymentMode:'',from:'',to:''})
 export function locationMatches(venue, f) {
   return selected(f.country,venue?.country_id) && selected(f.city,venue?.city_id)
 }
@@ -52,6 +53,7 @@ export function eventActivity(data, f) {
     const venue = venues.get(String(event.location_id))
     const day = (event.game_date || '').slice(0,10)
     return dateMatches(day,f) && selected(f.status,event.status) && selected(f.sport,event.sport)
+      && selected(f.paymentMode,eventPaymentTerms(event).mode)
       && selected(f.venue,event.location_id) && locationMatches({country_id:event.country_id ?? venue?.country_id,city_id:event.city_id ?? venue?.city_id},f)
       && (!search || [event.title,event.sport,venue?.name].join(' ').toLowerCase().includes(search))
   })
@@ -70,7 +72,7 @@ export function eventActivity(data, f) {
     {label:'Waitlisted', value:waiting},
   ]
   const cancelled = rows.length - operating.length
-  return {rows,trend:months(trend),states:ranked(states),registrations,cancelled,capacity,occupied,kpis:[
+  return {rows,financials:eventFinancialTotals(rows),legacyCount:rows.filter(row=>eventPaymentTerms(row).mode==='legacy').length,trend:months(trend),states:ranked(states),registrations,cancelled,capacity,occupied,kpis:[
     ['Published events',rows.length],['Accepted players',accepted],['Waitlisted',waiting],
     ['Seats filled',capacity ? Math.round(occupied/capacity*100)+'%' : '—']]}
 }

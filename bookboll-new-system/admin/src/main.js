@@ -30,6 +30,7 @@ const AuditLogs = () => import('./pages/AuditLogs.vue')
 const Settings = () => import('./pages/Settings.vue')
 const PaymentSetup = () => import('./pages/BusinessWallet.vue')
 const BookbollBalance = () => import('./pages/BookbollBalance.vue')
+const CustomerWallets = () => import('./pages/CustomerWallets.vue')
 const Subscriptions = () => import('./pages/ProviderMembers.vue')
 const MembershipCalendar = () => import('./pages/MembershipCalendar.vue')
 const Moderation = () => import('./pages/Moderation.vue')
@@ -105,6 +106,7 @@ const router = createRouter({
     admin('/payment-setup', PaymentSetup),
     { path:'/payout-requests', redirect: { path:'/payment-setup', query:{payouts:'1'} } },
     admin('/bookboll-balance', BookbollBalance),
+    admin('/customer-wallets', CustomerWallets),
     { path: '/wallet', redirect: '/payment-setup' },
     { path: '/wallet/:purpose', redirect: '/payment-setup' },
     admin('/subscriptions', Subscriptions),

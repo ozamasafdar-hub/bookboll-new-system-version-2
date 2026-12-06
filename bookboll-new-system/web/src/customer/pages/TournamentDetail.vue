@@ -4,10 +4,12 @@ import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { pushToast } from '../../lib/toast.js'
-import { loadTournament, requestToJoin, respondToRequest, generateMatchups, setMatchWinner, clearMatchWinner, tournamentsEnabled, probeTournaments, loadCountryIso } from '../../customer/apiGames.js'
+import { loadTournament, requestToJoin, payForGameSpot, respondToRequest, generateMatchups, setMatchWinner, clearMatchWinner, tournamentsEnabled, probeTournaments, loadCountryIso } from '../../customer/apiGames.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import JoinModal from '../components/JoinModal.vue'
+import EventPaymentNotice from '../components/EventPaymentNotice.vue'
+import { eventPaymentSummary } from '../../lib/eventPayments.js'
 import FormAnswers from '../../components/FormAnswers.vue'
 import { useSeo, eventLd } from '../../lib/seo.js'
 import { roundName, fmtTime, totalGames, nextMatchFor } from '../../customer/bracket.js'
@@ -69,8 +71,11 @@ const waitlisted = computed(() => requests.value.filter(r => r.status === 'waitl
 const myReq = computed(() => isCustomer.value ? requests.value.find(r => r.joiner_customer_id === customer.value.id) || null : null)
 // Instant registration + Stripe entry fees (host-chosen at creation, like games).
 const instantJoin = computed(() => t.value?.approval_mode === 'instant')
-const stripeEntries = computed(() => t.value?.charge?.ticketMode === 'stripe' && Number(t.value?.price_per_person) > 0)
+const paymentSummary = computed(() => eventPaymentSummary(t.value))
+const needsSpotPayment = computed(() => ['payment_pending','pending','accepted','waitlisted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment'))
+const stripeEntries = computed(() => !!paymentSummary.value?.onlineDue || t.value?.charge?.ticketMode === 'stripe' && Number(t.value?.price_per_person) > 0)
 const joinCardHint = computed(() => {
+  if (paymentSummary.value?.onlineDue > 0) return instantJoin.value ? 'Complete the online payment to confirm your team’s spot.' : 'Request a place first. Pay online when the host accepts your team.'
   if (instantJoin.value && stripeEntries.value) return "Enter your team — your bracket spot is confirmed instantly and the entry fee is charged online via the host's Stripe (simulated)."
   if (instantJoin.value) return 'Enter your team — your bracket spot is confirmed instantly. Entry fee is paid to the host on arrival.'
   if (stripeEntries.value) return 'Enter your team — the host confirms, then seeds the bracket. You pay the entry fee online only if accepted.'
@@ -168,13 +173,22 @@ watch(() => customer.value?.id, load)
 async function submitJoin(data) {
   err.value = ''
   submitting.value = true
+  if (needsSpotPayment.value) {
+    const result = await payForGameSpot(t.value.id,data.non_refundable_accepted)
+    submitting.value = false
+    if (result.error) { err.value = result.error; return }
+    if (result.checkoutUrl) { window.location.href = result.checkoutUrl; return }
+    await load(); showJoin.value = false; return
+  }
   const res = await requestToJoin(t.value.id, {
     customerId: isCustomer.value ? customer.value.id : null,
     name: data.name, phone: data.phone, whatsapp: data.whatsapp || data.phone, message: data.message,
     form_answers: data.form_answers || {},
+    non_refundable_accepted:data.non_refundable_accepted,
   })
   submitting.value = false
   if (res.error) { err.value = res.error; return }   // modal shows err, stays open
+  if (res.checkoutUrl) { window.location.href = res.checkoutUrl; return }
   showJoin.value = false
   saveCustomerPhone(t.value.country_id, data.whatsapp || data.phone)
   await load()
@@ -277,7 +291,8 @@ const statusMeta = {
       <!-- JOINER: status, or a CTA that opens the join modal -->
       <div v-if="!isHost" class="td-join">
         <div v-if="myReq" class="td-myreq" :class="statusMeta[myReq.status]?.cls">
-          <div class="td-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><X v-else :size="16" /> {{ statusMeta[myReq.status]?.label }}</div>
+          <div class="td-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : statusMeta[myReq.status]?.label }}</div>
+          <button v-if="needsSpotPayment" class="td-joincard-btn" @click="showJoin = true">Continue to payment</button>
           <a v-if="myReq.status === 'accepted' && t.host_whatsapp" :href="waLink(t.host_whatsapp)" target="_blank" class="td-wa"><WhatsappIcon :size="16" /> Message the host</a>
         </div>
         <div v-else-if="memberGated" class="td-mgate">
@@ -319,6 +334,7 @@ const statusMeta = {
         </router-link>
       </div>
 
+      <EventPaymentNotice :summary="paymentSummary" />
       <!-- BRACKET -->
       <h2 class="td-h2">Bracket</h2>
       <p v-if="isHost" class="td-hint" style="margin-top:-4px">Tap the winner of each match — they advance automatically. Tapped wrong? Tap the other team, or Undo, to change it (while their next match is still open).</p>
@@ -408,7 +424,7 @@ const statusMeta = {
       </div>
     </template>
 
-    <JoinModal :open="showJoin" kind="tournament" :instant="instantJoin" :default-iso="tIso" :busy="submitting" :error="err" :initial="joinInitial" :custom-form="t?.signup_form" @submit="submitJoin" @close="showJoin = false" />
+    <JoinModal :open="showJoin" kind="tournament" :instant="instantJoin" :default-iso="tIso" :busy="submitting" :error="err" :initial="joinInitial" :custom-form="t?.signup_form" :payment-summary="paymentSummary" :payment-only="needsSpotPayment" @submit="submitJoin" @close="showJoin = false" />
   </div>
 </template>
 

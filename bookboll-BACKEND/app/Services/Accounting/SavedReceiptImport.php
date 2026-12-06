@@ -54,6 +54,7 @@ final class SavedReceiptImport
             $original += $amount;
             $receipts[] = [
                 'id' => 'payment:'.$p->id, 'operator' => $context['operator'] ?? null, 'business_id' => $context['business_id'] ?? null,
+                ...(($context['operator'] ?? '') === 'event_host' ? ['host_customer_id'=>$context['host_customer_id'] ?? null] : []),
                 'fee_payer' => $c['payer'] ?? null, 'gross_minor' => $c['settlement_payment_minor'],
                 'company_minor' => $c['settlement_bookboll_fee_minor'], 'processing_minor' => $c['settlement_fee_minor'],
                 'original_currency' => $p->currency, 'original_gross_minor' => $amount,

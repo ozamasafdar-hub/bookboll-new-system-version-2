@@ -24,7 +24,7 @@ class BusinessWalletProcessor
         $object = $event->data->object;
         $chargeId = str_starts_with($event->type, 'charge.dispute.') ? $object->charge : ($event->type === 'charge.refunded' ? $object->id : $object->charge);
         if (! $chargeId || ! Payment::where('charge_id', $chargeId)->where(fn ($q) => $q
-            ->whereIn('financial_context->wallet_version', [1, 2])->orWhere('processing_cost->status', 'confirmed'))->exists()) {
+            ->whereIn('financial_context->wallet_version', [1, 2])->orWhere('processing_cost->status', 'confirmed')->orWhere('source_type','event_join'))->exists()) {
             return;
         }
         Cache::lock('stripe-refund:'.$chargeId, 60)->block(10, function () use ($chargeId, $event, $object) {
@@ -54,7 +54,7 @@ class BusinessWalletProcessor
             app(MembershipWalletLedger::class)->reconcile($membership, $charge, $dispute);
         }
         $payments = Payment::where('charge_id', $charge['id'])->where('method', 'online')->whereIn('type', ['full', 'remaining', 'deposit', 'commission'])->with('booking')->orderBy('id')->get()
-            ->filter(fn ($p) => $p->source_type !== 'membership' && ($p->booking || ($p->financial_context['operator'] ?? '') === 'bookboll'));
+            ->filter(fn ($p) => $p->source_type !== 'membership' && ($p->booking || in_array($p->financial_context['operator'] ?? '', ['bookboll','event_host'], true)));
         if ($payments->isEmpty()) {
             return;
         }
@@ -97,7 +97,7 @@ class BusinessWalletProcessor
             $part = intdiv(min($total, $cursor + $amount) * $loss, $total) - intdiv(min($total, $cursor) * $loss, $total);
             $cursor += $amount;
             DB::transaction(function () use ($p, $part, $dispute, $state) {
-                if (($p->financial_context['operator'] ?? '') === 'bookboll') {
+                if (in_array($p->financial_context['operator'] ?? '', ['bookboll','event_host'], true)) {
                     $p = Payment::whereKey($p->id)->lockForUpdate()->firstOrFail();
                     $p->forceFill(['processor_adjustment'=>['loss_minor'=>$part, 'state'=>$state,
                         'dispute_id'=>$dispute['id'] ?? ($p->processor_adjustment['dispute_id'] ?? null),

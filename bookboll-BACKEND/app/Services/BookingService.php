@@ -2089,6 +2089,8 @@ class BookingService
             'add_ons.*'              => 'exists:add_ons,id',
             'use_gift_card_balance'  => 'nullable|boolean',
             'gift_card_balance_used' => 'nullable|numeric|min:0',
+            'use_booking_credit'    => 'nullable|boolean',
+            'booking_credit_quote_id' => 'nullable|uuid',
             // Rewards proof. The storefront sends the opaque quote id and the
             // integer points it was quoted — never a discount it computed
             // itself, which the server would have to trust.

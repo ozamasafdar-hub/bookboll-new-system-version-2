@@ -202,6 +202,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
+  if (path === '/customer-wallets') return PLATFORM_ROLES.includes(role) && can(CAP.ACCEPT_PAYMENTS, role, overrides)
   if (path === '/bookboll-fees') return PLATFORM_ROLES.includes(role) && can(CAP.ACCEPT_PAYMENTS, role, overrides)
   if (path === '/team/platform' || path === '/team/businesses') return PLATFORM_ROLES.includes(role) && can(CAP.MANAGE_TEAM, role, overrides)
   if (path === '/payout-requests' || path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return role === 'super_admin'

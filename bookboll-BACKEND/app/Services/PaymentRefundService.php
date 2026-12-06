@@ -131,7 +131,9 @@ final class PaymentRefundService
     public function preview($actor, int $id): array
     {
         $this->authorize($actor);
-        $plan = $this->plan($actor, $this->details->find($actor, $id));
+        $source = $this->details->find($actor, $id);
+        abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or participant removal.');
+        $plan = $this->plan($actor, $source);
         $charge = $plan['charge'];
         abort_if(($charge['amount_refunded'] ?? 0) > 0, 409, 'Stripe already shows a refund. Refresh the refund status before continuing.');
         abort_if(!empty($charge['refunds']['data']), 409, 'This Stripe payment already has a refund request. Refresh its status first.');
@@ -156,6 +158,7 @@ final class PaymentRefundService
         $this->authorize($actor);
         abort_unless(in_array($requestedFor,['bookboll','provider','customer'],true),422,'Choose who requested the refund.');
         $source = $this->details->find($actor, $id);
+        abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or participant removal.');
         $plan = $this->plan($actor, $source);
         $charge = $plan['charge'];
         return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($actor, $source, $plan, $charge, $fingerprint, $reason, $requestedFor) {
@@ -259,6 +262,56 @@ final class PaymentRefundService
         $refund = $source->paymentRefund;
         if ($refund) $this->sync($refund);
         return ['refund'=>$refund ? $this->details->refundSummary($refund->fresh()) : null];
+    }
+
+    /** Event cancellation is a narrow refund authority, not a general host refund API. */
+    public function refundCancelledEvent(Payment $payment, int $actorId, string $reason): string
+    {
+        abort_unless($payment->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 409, 'This is not an event spot receipt.');
+        $context = $payment->financial_context ?? [];
+        $game = \App\Models\HostedGame::withUnpublished()->findOrFail($context['hosted_game_id'] ?? 0);
+        $request = \App\Models\GameJoinRequest::findOrFail($context['event_join_request_id'] ?? 0);
+        abort_unless((int) $game->payment_model_version === 2 && (int) $request->game_id === (int) $game->id
+            && ($game->status === 'cancelled' || $game->moderation_status === 'removed'
+                || (in_array($request->status, ['rejected','cancelled'], true) && in_array($request->refund_state, ['host_removed','event_cancelled','needs_review'], true))
+                || !empty($context['event_refund_required'])), 409, 'No eligible event cancellation exists.');
+        abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Refunds require the isolated test workspace.');
+        app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
+        [$charge, $account] = $this->charge($payment);
+        $minor = Money::toMinor($payment->amount, $payment->currency);
+        abort_unless($minor === (int) $charge['amount'] && strtoupper($charge['currency']) === $payment->currency, 409, 'The event receipt does not match the captured payment.');
+        return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($payment, $actorId, $reason, $charge, $account, $minor) {
+            $refund = PaymentRefund::where('charge_id', $charge['id'])->where('booking_scope', 0)->first();
+            if ($refund) {
+                $this->sync($refund, $charge);
+                $refund->refresh();
+                if (!in_array($refund->status, ['submitting','unknown'], true)) return $refund->status;
+                abort_if($refund->created_at->lt(now()->subHours(23)), 409, 'This refund needs Stripe reconciliation before another attempt.');
+            } else {
+                abort_unless($payment->status === 'paid' && empty($charge['refunds']['data']) && (int) ($charge['amount_refunded'] ?? 0) === 0, 409, 'This event payment needs refund reconciliation.');
+                $refund = DB::transaction(function () use ($payment, $actorId, $reason, $charge, $account, $minor) {
+                    $locked = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+                    abort_unless($locked->status === 'paid' && !$locked->payment_refund_id, 409, 'This receipt already has a refund request.');
+                    $refund = PaymentRefund::create(['charge_id' => $charge['id'], 'stripe_account_id' => $account,
+                        'idempotency_key' => (string) Str::uuid(), 'requested_by' => $actorId ?: null, 'source_payment_id' => $payment->id,
+                        'amount_minor' => $minor, 'currency' => $payment->currency, 'reason' => 'requested_by_customer',
+                        'requested_for' => 'bookboll', 'policy_version' => 2, 'payment_ids' => [$payment->id],
+                        'before' => [$locked->getAttributes()], 'status' => 'submitting']);
+                    $locked->forceFill(['payment_refund_id' => $refund->id])->save();
+                    // Credit availability observes this active refund request; a
+                    // failed refund can release the hold without a second grant.
+                    return $refund;
+                });
+            }
+            try {
+                $result = $this->gateway->create($charge, 'requested_by_customer', $refund->idempotency_key, $account);
+                $this->record($refund, $result, $charge);
+            } catch (\Throwable $e) {
+                PaymentRefund::whereKey($refund->id)->where('status', '!=', 'succeeded')->update(['status' => 'unknown']);
+                report($e);
+            }
+            return $refund->fresh()->status;
+        });
     }
 
     public function sync(PaymentRefund $refund, ?array $charge = null): void

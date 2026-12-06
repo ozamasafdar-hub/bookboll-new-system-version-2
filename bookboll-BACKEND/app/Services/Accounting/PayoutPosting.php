@@ -200,6 +200,14 @@ final class PayoutPosting
         }
         foreach ($claims as $key => $balance) {
             $account = explode('|', $key)[0];
+            if ($account === 'D_CUSTOMER_CREDIT') {
+                // Unrecovered spent credit is not cash available to the company.
+                // An open dispute already protects the same principal as a liability.
+                $owner = explode('|', $key)[1];
+                $held = max(0, -($claims['L_CUSTOMER_CREDIT_DISPUTE|'.$owner] ?? 0));
+                $shortfall = max(0, $balance - $held);
+                $all += $shortfall; $reserved += $shortfall;
+            }
             if ($account === 'L_PROVIDER_PAYOUT') {
                 $owner = explode('|', $key)[1];
                 $outbound = 0;
@@ -210,10 +218,10 @@ final class PayoutPosting
                 // same money a second time against the remaining bank balance.
                 $balance = min(0, $balance + $outbound);
             }
-            if (in_array($account, ['L_PROVIDER_AVAILABLE', 'L_PROVIDER_RISK', 'L_PROVIDER_PAYOUT', 'L_PROVIDER_DISPUTE', 'L_REFUND', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROCESSOR', 'L_TAX', 'L_LANDLORD', 'L_OTHER'], true)) {
+            if (in_array($account, ['L_PROVIDER_AVAILABLE', 'L_PROVIDER_RISK', 'L_PROVIDER_PAYOUT', 'L_PROVIDER_DISPUTE', 'L_CUSTOMER_CREDIT', 'L_CUSTOMER_CREDIT_DISPUTE', 'L_REFUND', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROCESSOR', 'L_TAX', 'L_LANDLORD', 'L_OTHER'], true)) {
                 $all += max(0, -$balance);
             }
-            if (in_array($account, ['L_PROVIDER_PAYOUT', 'L_PROVIDER_RISK', 'L_REFUND', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROCESSOR', 'L_TAX', 'L_LANDLORD', 'L_OTHER'], true)) {
+            if (in_array($account, ['L_PROVIDER_PAYOUT', 'L_PROVIDER_RISK', 'L_CUSTOMER_CREDIT', 'L_CUSTOMER_CREDIT_DISPUTE', 'L_REFUND', 'L_CAPTURE_UNKNOWN', 'L_BANK_UNKNOWN', 'L_PROCESSOR', 'L_TAX', 'L_LANDLORD', 'L_OTHER'], true)) {
                 $reserved += max(0, -$balance);
             }
         }

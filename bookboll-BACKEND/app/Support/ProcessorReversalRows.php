@@ -12,6 +12,13 @@ final class ProcessorReversalRows
             return [$row];
         }
         $owned=($row['operator']??'')==='bookboll';
+        if (($row['source_type']??'')==='event_join') {
+            $context=$row['financial_context']??[];
+            $gross=max(1,(int)($context['total_minor']??0));
+            $fee=(int)($context['platform_fee_minor']??0);
+            $a['fee_loss_minor']=(int)round(min($gross,(int)$a['loss_minor'])*$fee/$gross);
+            $a['provider_loss_minor']=min($gross,(int)$a['loss_minor'])-$a['fee_loss_minor'];
+        }
         if (!isset($a['state']) || (!$owned && !isset($a['fee_loss_minor'], $a['provider_loss_minor']))) {
             $row['category'] = 'unclassified';
             $row['review_reason'] = 'The processor recorded a reversal without a verified fee and provider split.';

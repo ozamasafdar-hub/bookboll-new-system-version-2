@@ -71,6 +71,11 @@ async function confirmCancellation() {
     : result.cancellation.state === 'review' ? 'Booking cancelled. Your payment needs review. Contact Bookboll with your booking reference.'
     : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
     : 'Booking cancelled. Your online refund is being processed.'
+  if (Number(result.cancellation.booking_credit_refund_amount) > 0) {
+    notice.value = Number(result.cancellation.refund_amount) > 0
+      ? `${notice.value} The exact AUD credit refund is recorded in your wallet. It becomes spendable once its backing is recovered.`
+      : 'Booking cancelled. The exact AUD credit refund is recorded in your wallet. It becomes spendable once its backing is recovered.'
+  }
   await load()
 }
 
@@ -114,8 +119,9 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <p v-if="estimate.early === false" class="cancel-warning">The {{ estimate.hours }}-hour refundable window has closed. You can still cancel. You will receive no refund.</p>
         <p v-if="estimate.deposit_paid">Your online deposit is non-refundable when you cancel.</p>
         <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
-        <dl><div><dt>Bank charges / online payment gateway fees</dt><dd>{{ refundMoney(estimate.gateway_fee) }}</dd></div><div><dt>Online refund{{ estimate.review ? ' confirmed' : '' }}</dt><dd>{{ refundMoney(estimate.refund_amount) }}</dd></div></dl>
-        <p v-if="estimate.state === 'refunded'">Your refund was issued to the original payment method.</p>
+        <dl><div><dt>Bank charges / online payment gateway fees</dt><dd>{{ refundMoney(estimate.gateway_fee) }}</dd></div><div><dt>Refund to payment method{{ estimate.review ? ' confirmed' : '' }}</dt><dd>{{ refundMoney(estimate.refund_amount) }}</dd></div><div v-if="Number(estimate.booking_credit_refund_amount) > 0"><dt>Credit refund (AUD)</dt><dd>AUD {{ Number(estimate.booking_credit_refund_amount).toFixed(2) }}</dd></div></dl>
+        <p v-if="Number(estimate.booking_credit_refund_amount) > 0">The exact AUD credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded. Credit cannot be withdrawn as cash.</p>
+        <p v-if="estimate.state === 'refunded' && Number(estimate.refund_amount) > 0">Your refund was issued to the original payment method.</p>
         <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
         <RouterLink :to="{ path: '/terms', query: $route.query, hash: '#refunds' }" target="_blank" rel="noopener">Read the cancellation terms</RouterLink>
         <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>

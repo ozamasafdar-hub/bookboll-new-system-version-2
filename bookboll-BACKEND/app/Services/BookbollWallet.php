@@ -30,7 +30,7 @@ class BookbollWallet
         $state ??= $this->availability->paymentStates([$p->id])[$p->id] ?? [];
         $operator = $p->financial_context['operator'] ?? '';
         $owned = $operator === 'bookboll';
-        $confirmed = $row['gross_minor'] !== null && in_array($operator,['provider','bookboll'],true)
+        $confirmed = $row['gross_minor'] !== null && in_array($operator,['provider','bookboll','event_host'],true)
             && in_array($row['fee_payer'],['provider','bookboll'],true)
             && (!$owned || $row['fee_payer']==='bookboll') && $row['gross_minor'] >= 0
             && $row['commission_minor'] >= 0 && $row['commission_minor'] <= $row['gross_minor']
@@ -73,7 +73,7 @@ class BookbollWallet
     {
         // Imported Wise shares and FX postings are already represented in receipt rows.
         return $a->entries()->where(fn ($q) => $q
-            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing'])->whereNotNull('payment_id'))
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return'])->whereNotNull('payment_id'))
             ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
             ->orderBy('id')->get();
     }
@@ -88,11 +88,16 @@ class BookbollWallet
             $receipt = Payment::find($id);
             if (!$receipt || !$this->fundingAvailable($receipt)) $hold += max(0,(int)$entries->sum('amount_minor'));
         }
+        $creditStates=$this->availability->paymentStates($local->whereIn('type',['booking_credit_income','booking_credit_return'])->pluck('payment_id')->unique()->all());
+        foreach ($local->whereIn('type',['booking_credit_income','booking_credit_return'])->groupBy('payment_id') as $id=>$entries) {
+            if (empty($creditStates[$id]['released_at'])) $hold+=max(0,(int)$entries->sum('amount_minor'));
+        }
         $contractStates=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
         $contractHold=(int)$local->filter(fn($e)=>in_array($e->type,['contract_transfer','contract_backing'],true)
             && in_array($e->metadata['component']??'', ['held','backing_held'],true)
             && empty($contractStates[$e->payment_id]['released_at']))->sum('amount_minor');
-        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold;
+        $creditRisk=app(CustomerBookingCredit::class)->backingRisk();
+        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold - $creditRisk['hold_minor'];
         $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
             ->whereNotIn('id',$local->where('type','bank_transfer')->pluck('transfer_id'))->sum('debit_minor');
         $states = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['fx_held_minor'] ? [] : $r['stripe_availability']])->all();
@@ -108,17 +113,18 @@ class BookbollWallet
             'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
             'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
             'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
+            'host_credit_backing_hold_minor'=>$creditRisk['hold_minor'],
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
             'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),
             'review_count'=>$rows->filter(fn($r)=>$r['reversal_minor']>0)->count(),
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
             'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
         ] + $this->availability->forecastAmounts($pending,$states)
-            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor)] : []);
+            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor,$creditRisk)] : []);
     }
 
     /** Explain the existing balance; never post a second charge or count pending income as cash. */
-    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve): array
+    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve, array $creditRisk = []): array
     {
         $items = $rows->filter(fn($r)=>(int)$r['available_minor']!==0)->map(function($r) {
             $retained = $r['available_minor']<0 && $r['reversal_minor']>0
@@ -134,6 +140,10 @@ class BookbollWallet
         }
         foreach(['Income and handovers awaiting clearing'=>$hold,'Reserved for bank transfers'=>$reserved,'Refund reserve'=>$reserve] as $label=>$minor) {
             if ($minor) $items->push(['key'=>$label,'label'=>$label,'amount_minor'=>-$minor]);
+        }
+        foreach ($creditRisk['entries']??[] as $risk) {
+            if ($risk['hold_minor']) $items->push(['key'=>'event-credit-risk:'.$risk['user_id'].':'.$risk['currency'],
+                'label'=>'Spent host credit awaiting recovery','amount_minor'=>-$risk['hold_minor'],'credit_backing'=>$risk]);
         }
         return ['currency'=>'AUD','amount_minor'=>(int)$items->sum('amount_minor'),'entries'=>$items->all()];
     }

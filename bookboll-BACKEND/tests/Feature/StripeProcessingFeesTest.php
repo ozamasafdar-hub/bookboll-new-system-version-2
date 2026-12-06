@@ -214,7 +214,7 @@ it('shows the entire online payment Stripe fee across bookings while wallet evid
     $pdf=$this->get('/api/admin/payments/'.$a->id.'/processing-cost?scope=checkout&download=1&format=pdf')->assertOk();
     expect($pdf->getContent())->toStartWith('%PDF-');
 });
-it('omits deposit and arrival processing costs from payment details without charging the provider', function ($role) {
+it('shows Bookboll-paid deposit fees only to platform staff and keeps arrival costs empty', function ($role) {
     $actor=$this->owner;
     if ($role==='super_admin') { $actor=User::factory()->create(['status'=>'active']);$actor->assignRole($role); }
     $a=costReceipt(costBooking($this,['payment_method'=>'deposit_remaining_on_arrival']),10,'deposit');
@@ -225,8 +225,12 @@ it('omits deposit and arrival processing costs from payment details without char
         'type'=>'remaining','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL-COST']);
     $this->actingAs($actor);
     foreach ([$a,$b,$arrival] as $p) {
-        $this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk()
-            ->assertJsonPath('data.processing_cost',null)->assertJsonPath('data.processing_cost_payment_id',null);
+        $response=$this->getJson('/api/admin/payments/'.$p->id.'/details')->assertOk();
+        if ($role==='super_admin' && $p->method==='online') {
+            $response->assertJsonPath('data.processing_cost.payer','bookboll')->assertJsonPath('data.processing_cost_payment_id',$p->id);
+        } else {
+            $response->assertJsonPath('data.processing_cost',null)->assertJsonPath('data.processing_cost_payment_id',null);
+        }
     }
     expect(BusinessWallet::count())->toBe(0)->and($a->fresh()->processing_cost['payer'])->toBe('bookboll')
         ->and($a->fresh()->processing_cost['settlement_fee_minor'])->toBe(38);

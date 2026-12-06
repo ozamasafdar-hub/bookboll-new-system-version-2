@@ -43,7 +43,11 @@ final class DisputePosting
             }
             $company = $r['operator'] === 'bookboll' ? $r['gross_minor'] : $r['company_minor'];
             $provider = $r['gross_minor'] - $company;
-            $owner = 'provider:'.($r['business_id'] ?? '');
+            $eventCredit = $r['operator'] === 'event_host';
+            $owner = $eventCredit ? 'customer:'.$r['host_customer_id'] : 'provider:'.($r['business_id'] ?? '');
+            $pendingAccount = $eventCredit ? 'L_CUSTOMER_CREDIT' : 'L_PROVIDER_PENDING';
+            $disputeAccount = $eventCredit ? 'L_CUSTOMER_CREDIT_DISPUTE' : 'L_PROVIDER_DISPUTE';
+            $debtAccount = $eventCredit ? 'D_CUSTOMER_CREDIT' : 'D_PROVIDER';
             $lines = [];
             $base = ['currency' => $m['currency'], 'lot' => $receipt];
             $add = function (string $account, string $who, string $side, int $amount, string $location) use (&$lines, $base) {
@@ -51,13 +55,13 @@ final class DisputePosting
                     $lines[] = ['account' => $account, 'owner' => $who, 'side' => $side, 'amount_minor' => $amount, 'location' => $location] + $base;
                 }
             };
-            $pending = min($provider, max(0, -$this->journal->balance($scope, 'L_PROVIDER_PENDING', $owner, $m['currency'], $receipt)));
-            $available = min($provider - $pending, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $m['currency'])));
+            $pending = min($provider, max(0, -$this->journal->balance($scope, $pendingAccount, $owner, $m['currency'], $receipt)));
+            $available = $eventCredit ? 0 : min($provider - $pending, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $m['currency'])));
             $debt = $provider - $pending - $available;
-            $add('L_PROVIDER_PENDING', $owner, 'debit', $pending, $m['location']);
+            $add($pendingAccount, $owner, 'debit', $pending, $m['location']);
             $add('L_PROVIDER_AVAILABLE', $owner, 'debit', $available, 'owner:available');
-            $add('D_PROVIDER', $owner, 'debit', $debt, 'receivable');
-            $add('L_PROVIDER_DISPUTE', $owner, 'credit', $provider, 'dispute:'.$movement['id']);
+            $add($debtAccount, $owner, 'debit', $debt, $eventCredit ? 'credit:recovery' : 'receivable');
+            $add($disputeAccount, $owner, 'credit', $provider, 'dispute:'.$movement['id']);
             $add('A_DISPUTE', 'treasury', 'debit', $r['gross_minor'], 'dispute:'.$movement['id']);
             $add('A_STRIPE_AVAILABLE', 'treasury', 'credit', $movement['principal_minor'], $m['location']);
             $fx = $movement['principal_minor'] - $r['gross_minor'];
@@ -79,7 +83,8 @@ final class DisputePosting
                 'movement_id' => $movement['id'], 'purpose' => 'dispute_hold', 'allocation_id' => $receipt, 'actor' => 'system:processor-evidence',
                 'reason' => 'Verified disputed principal withdrawal; provider recovery remains provisional', 'occurred_at' => $movement['occurred_at'],
                 'source' => ['capture_event_id' => $capture, 'receipt' => $r, 'original_movement' => $m, 'movement' => $movement,
-                    'provider_principal_minor' => $provider, 'company_principal_minor' => $company, 'provider_debt_minor' => $debt],
+                    'provider_principal_minor' => $eventCredit ? 0 : $provider, 'customer_credit_minor' => $eventCredit ? $provider : 0,
+                    'company_principal_minor' => $company, 'provider_debt_minor' => $eventCredit ? 0 : $debt, 'customer_credit_debt_minor' => $eventCredit ? $debt : 0],
             ], $lines);
         });
     }
@@ -103,6 +108,10 @@ final class DisputePosting
             $owner = 'provider:'.($r['business_id'] ?? '');
             $lines = [];
             $base = ['currency' => $m['currency'], 'lot' => $r['id']];
+            if ($r['operator'] === 'event_host' && ($s['customer_credit_minor'] ?? 0)) {
+                $lines[] = ['account'=>'L_CUSTOMER_CREDIT_DISPUTE','owner'=>'customer:'.$r['host_customer_id'],'side'=>'debit',
+                    'amount_minor'=>$s['customer_credit_minor'],'location'=>'dispute:'.$dispute] + $base;
+            }
             if ($s['provider_principal_minor']) {
                 $lines[] = ['account' => 'L_PROVIDER_DISPUTE', 'owner' => $owner, 'side' => 'debit',
                     'amount_minor' => $s['provider_principal_minor'], 'location' => 'dispute:'.$dispute] + $base;
@@ -163,13 +172,17 @@ final class DisputePosting
             };
             $add('A_STRIPE_PENDING', 'treasury', 'debit', $proof['amount_minor'], $m['location']);
             $add('A_DISPUTE', 'treasury', 'credit', $r['gross_minor'], 'dispute:'.$dispute);
-            $conditional = max(0, -$this->journal->balance($scope, 'L_PROVIDER_DISPUTE', $owner, $m['currency'], $r['id']));
-            $add('L_PROVIDER_DISPUTE', $owner, 'debit', $conditional, 'dispute:'.$dispute);
+            $eventCredit = $r['operator'] === 'event_host';
+            if ($eventCredit) $owner = 'customer:'.$r['host_customer_id'];
+            $disputeAccount = $eventCredit ? 'L_CUSTOMER_CREDIT_DISPUTE' : 'L_PROVIDER_DISPUTE';
+            $conditional = max(0, -$this->journal->balance($scope, $disputeAccount, $owner, $m['currency'], $r['id']));
+            $add($disputeAccount, $owner, 'debit', $conditional, 'dispute:'.$dispute);
             $fx = $proof['amount_minor'] - $r['gross_minor'];
             $remainingDebt = 0;
             if ($r['fee_payer'] === 'bookboll') {
-                $add('D_PROVIDER', $owner, 'credit', $s['provider_debt_minor'], 'receivable');
-                $add('L_PROVIDER_PENDING', $owner, 'credit', $conditional - $s['provider_debt_minor'], $m['location']);
+                $debt = $eventCredit ? ($s['customer_credit_debt_minor'] ?? 0) : $s['provider_debt_minor'];
+                $add($eventCredit ? 'D_CUSTOMER_CREDIT' : 'D_PROVIDER', $owner, 'credit', $debt, $eventCredit ? 'credit:recovery' : 'receivable');
+                $add($eventCredit ? 'L_CUSTOMER_CREDIT' : 'L_PROVIDER_PENDING', $owner, 'credit', $conditional - $debt, $m['location']);
                 $add($fx >= 0 ? 'R_FX' : 'E_FX', 'company', $fx >= 0 ? 'credit' : 'debit', abs($fx), $m['location']);
             } else {
                 $restored = $conditional + $fx;

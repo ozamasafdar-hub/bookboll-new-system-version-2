@@ -136,6 +136,15 @@ Artisan::command('business-wallets:sync-stripe {--limit=100}', function () {
 })->purpose('Reconcile wallet receipt availability and automatic Stripe payouts without moving money');
 Schedule::command('business-wallets:sync-stripe')->everyFiveMinutes()->withoutOverlapping();
 
+Artisan::command('customer-wallets:reconcile', function () {
+    $service=app(\App\Services\CustomerBookingCredit::class);
+    \App\Models\CustomerBookingCredit::with('payment')->where('amount_minor',0)->eachById(function($credit)use($service){
+        try { if($credit->payment)$service->syncPayment($credit->payment); } catch(\Throwable $e){report($e);}
+    });
+    $service->reconcileReturns();
+})->purpose('Reconcile customer credit and funded returns without moving money');
+Schedule::command('customer-wallets:reconcile')->everyFiveMinutes()->withoutOverlapping();
+
 Artisan::command('business-wallets:reconcile-system-fees {--business=}', function () {
     $result = app(\App\Services\SystemFeeCollections::class)->reconcile($this->option('business') ? (int) $this->option('business') : null);
     $this->info(json_encode($result));

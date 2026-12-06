@@ -31,8 +31,8 @@ watch(() => selectedCity.value?.id, load)
 useSeo(() => {
   const city = selectedCity.value?.name
   return {
-    title: city ? `Games & tournaments in ${city}` : 'Games, hangouts & tournaments',
-    description: `Join pickup games, hangouts and tournaments${city ? ' in ' + city : ''} — or host your own — on Bookboll.`,
+    title: city ? `Games in ${city}` : 'Games on Bookboll',
+    description: `Join pickup games${city ? ' in ' + city : ''} — or host your own — on Bookboll.`,
     path: '/games',
   }
 })
@@ -79,15 +79,15 @@ const grouped = computed(() => {
 
 <template>
   <div class="discovery">
-    <header class="discover-head"><div><h1><CalendarDays :size="29" /> Events{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }}</h1><p>A game after work. A weekend hangout. Find your next plan and people to share it with.</p></div><router-link to="/host-game" class="discover-action"><Plus :size="18" /> Host &amp; earn</router-link></header>
-    <div class="discover-tools"><label class="discover-search"><Search :size="21" /><input v-model="q" type="search" aria-label="Search events" placeholder="Search by event, sport, host or venue" /></label><div class="discover-filters" aria-label="Event type"><button v-for="option in [{key:'all',label:'All events'},{key:'game',label:'Games'},{key:'event',label:'Hangouts'}]" :key="option.key" class="discover-filter" :class="{on:tab===option.key}" :aria-pressed="tab===option.key" @click="tab=option.key">{{ option.label }}</button></div><div v-if="sportChips.length" class="event-extra-filters"><label>Sport<select v-model="fSport"><option value="">All sports</option><option v-for="sp in sportChips" :key="sp">{{ sp }}</option></select></label><label class="event-free"><input v-model="freeOnly" type="checkbox" /> Free to join</label><button v-if="filtersOn" class="discover-text-button" @click="clearFilters">Reset filters</button></div></div>
+    <header class="discover-head"><div><h1><CalendarDays :size="29" /> Events{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }}</h1><p>Find a game, secure your spot and meet people to play with.</p></div><router-link to="/host-game" class="discover-action"><Plus :size="18" /> Host &amp; earn</router-link></header>
+    <div class="discover-tools"><label class="discover-search"><Search :size="21" /><input v-model="q" type="search" aria-label="Search events" placeholder="Search by event, sport, host or venue" /></label><div class="discover-filters" aria-label="Event type"><button v-for="option in [{key:'all',label:'All events'},{key:'game',label:'Games'},{key:'event',label:'Earlier events'}]" :key="option.key" class="discover-filter" :class="{on:tab===option.key}" :aria-pressed="tab===option.key" @click="tab=option.key">{{ option.label }}</button></div><div v-if="sportChips.length" class="event-extra-filters"><label>Sport<select v-model="fSport"><option value="">All sports</option><option v-for="sp in sportChips" :key="sp">{{ sp }}</option></select></label><label class="event-free"><input v-model="freeOnly" type="checkbox" /> Free to join</label><button v-if="filtersOn" class="discover-text-button" @click="clearFilters">Reset filters</button></div></div>
     <div v-if="loading" class="discover-loading" role="status">Finding your next event…</div>
-    <div v-else-if="gamesEnabled===false" class="discover-empty"><CalendarDays :size="36" /><h2>Events are unavailable right now</h2><p>Try again in a moment to find games and hangouts.</p><button class="discover-action" @click="load">Try again</button></div>
+    <div v-else-if="gamesEnabled===false" class="discover-empty"><CalendarDays :size="36" /><h2>Events are unavailable right now</h2><p>Try again in a moment to find games.</p><button class="discover-action" @click="load">Try again</button></div>
     <template v-else><div class="discover-result-head"><h2>{{ filtered.length ? filtered.length + ' upcoming events' : 'Upcoming events' }}</h2><p>Earliest dates first</p></div>
-      <div v-if="!filtered.length" class="discover-empty"><CalendarDays :size="40" /><h2>{{ filtersOn ? 'No events match your search' : 'Make the next plan' }}</h2><p>{{ filtersOn ? 'Try another sport or clear your filters to see all events.' : 'No upcoming events here yet. Choose a place, set a price per person and invite others to join. Your event could be the next one.' }}</p><button v-if="filtersOn" class="discover-action" @click="clearFilters">Clear search &amp; filters</button><router-link v-else to="/host-game" class="discover-action"><Plus :size="17" /> Host an event &amp; earn</router-link></div>
+      <div v-if="!filtered.length" class="discover-empty"><CalendarDays :size="40" /><h2>{{ filtersOn ? 'No events match your search' : 'Make the next plan' }}</h2><p>{{ filtersOn ? 'Try another sport or clear your filters to see all events.' : 'No upcoming events here yet. Book a venue, set a price per spot and invite players to join. Your event could be the next one.' }}</p><button v-if="filtersOn" class="discover-action" @click="clearFilters">Clear search &amp; filters</button><router-link v-else to="/host-game" class="discover-action"><Plus :size="17" /> Host an event &amp; earn</router-link></div>
       <div v-else class="event-timeline"><section v-for="grp in grouped" :key="grp.date || 'flex'" class="event-day"><header><h2>{{ grp.main }}</h2><p>{{ grp.sub }}</p></header><div class="event-grid"><GameCard v-for="game in grp.games" :key="game.id" :game="game" /></div></section></div>
     </template>
-    <aside class="event-how"><h2>Good plans start with you</h2><div><p><b>Choose your activity</b>Host a game or bring people together for a hangout.</p><p><b>Set your price</b>See the booking costs and hosting fee before publishing.</p><p><b>Welcome your guests</b>Share your event and manage requests in one place.</p></div></aside>
+    <aside class="event-how"><h2>Good plans start with you</h2><div><p><b>Book your venue</b>Choose a court and a time for your game.</p><p><b>Choose payments</b>Full online for booking credit, or a deposit with the rest on arrival.</p><p><b>Welcome your players</b>Paid spots confirm instantly. See your guest list in one place.</p></div></aside>
   </div>
 </template>
 <style scoped>

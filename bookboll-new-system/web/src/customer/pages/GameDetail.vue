@@ -5,19 +5,22 @@ import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadGame, loadGameRequests, requestToJoin, respondToRequest, cancelJoinRequest, cancelHostedGame, myRequestForGame, loadCountryIso, updateHostedGame, markAttendance, saveRounds } from '../../customer/apiGames.js'
+import { loadGame, loadGameRequests, requestToJoin, payForGameSpot, respondToRequest, cancelJoinRequest, cancelHostedGame, myRequestForGame, loadCountryIso, updateHostedGame, markAttendance, saveRounds } from '../../customer/apiGames.js'
 import { meetupState, STATE_META, lockCountdown } from '../../customer/meetup.js'
 import { nextRound, standings, PLAY_FORMATS } from '../../customer/matchmaking.js'
 import { groupKey, loadGroupThread, sendGroupMessage, giveStreetCred, myPropsForGame, STREET_CRED_BADGES } from '../../customer/community.js'
 import { setCommunityEventPublic } from '../../customer/apiGames.js'
 import { saveHostDraft } from '../../customer/hostDraft.js'
 import { pushToast } from '../../lib/toast.js'
+import { useConfirm } from '../../lib/confirm.js'
 import { profileStrength } from '../../lib/social.js'
 import { fmt12, fmtRange12 } from '../../lib/slots.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
 import { avatarColor } from '../../lib/avatarColor.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import JoinModal from '../components/JoinModal.vue'
+import EventPaymentNotice from '../components/EventPaymentNotice.vue'
+import { eventPaymentSummary } from '../../lib/eventPayments.js'
 import FormAnswers from '../../components/FormAnswers.vue'
 import { useSeo, eventLd } from '../../lib/seo.js'
 import { ArrowLeft, ArrowRight, MapPin, CalendarDays, Clock, Users, Trophy, Check, X, Phone, ShieldCheck, Gift, Share2, CalendarPlus, Copy, Navigation, ChevronLeft, ChevronRight, Maximize2, Sparkles, Pencil, RotateCcw, Hourglass, MessageCircle, Send } from 'lucide-vue-next'
@@ -25,12 +28,34 @@ import WhatsappIcon from '../../components/WhatsappIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
+const confirm = useConfirm()
 const game = ref(null)
 const loading = ref(true)
 const requests = ref([])         // host view
 const myReq = ref(null)          // joiner view
 const submitting = ref(false)
 const err = ref('')
+const checkingPayment = ref(false)
+let paymentTimer = null
+let paymentChecks = 0
+async function refreshPaymentStatus() {
+  if (!game.value || !isCustomer.value || checkingPayment.value) return
+  checkingPayment.value = true
+  try {
+    myReq.value = await myRequestForGame(game.value.id, customer.value.id)
+    if (myReq.value?.payment_status === 'paid') game.value = await loadGame(game.value.id)
+  } finally { checkingPayment.value = false }
+}
+function checkReturnedPayment() {
+  if (route.query.payment !== 'success' || !paymentSummary.value || !needsSpotPayment.value || paymentChecks >= 8) return
+  clearTimeout(paymentTimer)
+  paymentTimer = setTimeout(async () => {
+    paymentChecks++
+    await refreshPaymentStatus()
+    checkReturnedPayment()
+  }, 2000)
+}
+onUnmounted(() => clearTimeout(paymentTimer))
 
 const form = ref({ name: '', phone: '', whatsapp: '', message: '' })
 const gameIso = ref('')   // the game's country ISO → phone dial-code default
@@ -66,7 +91,7 @@ function skipNudge() {
 // requires accepted community membership first. The join button is replaced by
 // a join-the-community step until the viewer is in.
 const memberGated = computed(() =>
-  !!game.value?.community_id && game.value.community_public !== true && !isHost.value &&
+  !!game.value?.community_id && (Number(game.value.payment_model_version) === 2 || game.value.community_public !== true) && !isHost.value &&
   communityInfo.value?.membership?.status !== 'accepted')
 const memberPending = computed(() => memberGated.value && communityInfo.value?.membership?.status === 'pending')
 const joiningCommunity = ref(false)
@@ -123,10 +148,13 @@ const deadlineLabel = computed(() => {
 const isOwnSpot = computed(() => !!game.value?.custom_location_name)
 // Luma-style online tickets: host connected Stripe → joiners pay online on acceptance
 // (fee split per ticket). Otherwise the default: settle with the host on arrival.
-const stripeTickets = computed(() => game.value?.charge?.ticketMode === 'stripe' && Number(game.value?.price_per_person) > 0)
+const paymentSummary = computed(() => eventPaymentSummary(game.value))
+const needsSpotPayment = computed(() => ['payment_pending','pending','accepted','waitlisted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment' || (!!paymentSummary.value && myReq.value?.status === 'waitlisted' && spotsLeft.value > 0 && !requestsClosed.value)))
+const stripeTickets = computed(() => !!paymentSummary.value?.onlineDue || game.value?.charge?.ticketMode === 'stripe' && Number(game.value?.price_per_person) > 0)
 // Instant-join events: no host approval — requestToJoin inserts an accepted row directly.
 const instantJoin = computed(() => game.value?.approval_mode === 'instant')
 const joinHint = computed(() => {
+  if (paymentSummary.value?.onlineDue > 0) return instantJoin.value ? 'Complete the online payment to confirm your spot.' : 'Request first. Pay online after the host accepts.'
   const paid = Number(game.value?.price_per_person) > 0
   if (instantJoin.value) {
     if (stripeTickets.value) return 'Pay online now — your spot is confirmed immediately.'
@@ -192,7 +220,7 @@ function onLbKey(e) {
 onMounted(() => window.addEventListener('keydown', onLbKey))
 onUnmounted(() => window.removeEventListener('keydown', onLbKey))
 
-const pendingCount = computed(() => requests.value.filter(r => r.status === 'pending').length)
+const pendingCount = computed(() => requests.value.filter(r => r.status === 'pending' || (!!paymentSummary.value && r.status === 'payment_pending')).length)
 const acceptedCount = computed(() => requests.value.filter(r => r.status === 'accepted').length)
 
 const shared = ref(false)
@@ -207,6 +235,7 @@ function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d
 const cancelling = ref(false)
 async function cancelMyRequest() {
   if (!myReq.value || cancelling.value) return
+  if (paymentSummary.value?.nonRefundable && myReq.value.payment_status === 'paid' && !(await confirm({title:'Leave this event?',message:'Your online payment will not be refunded if you leave or do not attend.',confirmText:'Leave without refund',cancelText:'Keep my spot'}))) return
   cancelling.value = true
   const { error } = await cancelJoinRequest(myReq.value.id)
   cancelling.value = false
@@ -304,6 +333,7 @@ async function load() {
     }
   }
   loading.value = false
+  checkReturnedPayment()
   if (route.query.chat === '1' && canMeetChat.value && !meetChatOpen.value) await openMeetChat()
 }
 onMounted(load)
@@ -314,14 +344,23 @@ watch(() => customer.value?.id, load)
 async function submitJoin(data) {
   err.value = ''
   submitting.value = true
+  if (needsSpotPayment.value) {
+    const result = await payForGameSpot(game.value.id,data.non_refundable_accepted)
+    submitting.value = false
+    if (result.error) { err.value = result.error; return }
+    if (result.checkoutUrl) { window.location.href = result.checkoutUrl; return }
+    await load(); showJoin.value = false; return
+  }
   const res = await requestToJoin(game.value.id, {
     customerId: isCustomer.value ? customer.value.id : null,
     name: data.name, phone: data.phone,
     whatsapp: data.whatsapp || data.phone, message: data.message,
     form_answers: data.form_answers || {},
+    non_refundable_accepted: data.non_refundable_accepted,
   })
   submitting.value = false
   if (res.error) { err.value = res.error; return }   // modal shows err, stays open
+  if (res.checkoutUrl) { window.location.href = res.checkoutUrl; return }
   showJoin.value = false
   saveCustomerPhone(game.value.country_id, data.whatsapp || data.phone)
   myReq.value = res.request
@@ -338,6 +377,7 @@ async function decide(req, status) {
 }
 
 const statusMeta = {
+  payment_pending: {label:'Awaiting payment',cls:'st-pending'},
   pending:    { label: 'Pending — the host will contact you', cls: 'st-pending' },
   accepted:   { label: "You're in! The host will reach out", cls: 'st-accepted' },
   rejected:   { label: 'Not accepted this time', cls: 'st-rejected' },
@@ -552,8 +592,8 @@ function hostAgain() {
           <!-- Lifecycle strip: where the event is in Open → Waitlist → Locked → Live → Ended -->
           <div v-if="lifeState !== 'cancelled'" class="gd-life" :class="'st-' + lifeState">
             <span class="gd-life-chip">{{ lifeMeta.label }}</span>
-            <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="12" /> Roster locks in {{ lockLabel }} — free to drop out until then{{ stripeTickets ? ' (auto-refund)' : '' }}</span>
-            <span v-else-if="lifeState === 'waitlisted'" class="gd-life-t">Full — new joins queue and are auto-promoted if a spot frees up</span>
+            <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="12" /> Roster locks in {{ lockLabel }}{{ paymentSummary?.nonRefundable ? ' · paid spots are non-refundable' : '' }}</span>
+            <span v-else-if="lifeState === 'waitlisted'" class="gd-life-t">{{ paymentSummary ? 'Full — join the waitlist and pay when a spot opens' : 'Full — new joins queue if a spot frees up' }}</span>
             <span v-else-if="lifeState === 'locked'" class="gd-life-t">Roster is final — no self-serve joins or drops</span>
             <span v-else-if="lifeState === 'active'" class="gd-life-t">Being played right now</span>
             <span v-else-if="lifeState === 'archived'" class="gd-life-t">This event has ended</span>
@@ -605,7 +645,8 @@ function hostAgain() {
             <p class="gd-desc">{{ game.description }}</p>
           </template>
 
-          <div class="gd-pay">
+          <EventPaymentNotice v-if="paymentSummary" :summary="paymentSummary" />
+          <div v-else class="gd-pay">
             <ShieldCheck :size="18" />
             <div v-if="stripeTickets"><b>Pay {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} online when the host accepts you.</b>
             Processed securely via the host's Stripe account — nothing to bring in cash, and if your request is declined nothing is charged.</div>
@@ -632,8 +673,8 @@ function hostAgain() {
             <router-link :to="`/games/${game.id}/requests`" class="gd-reqlink">
               <span class="gd-reqlink-ic"><Users :size="20" /></span>
               <span class="gd-reqlink-tx">
-                <b>Manage join requests</b>
-                <span>{{ pendingCount }} pending · {{ acceptedCount }} confirmed<template v-if="waitlistedCount"> · {{ waitlistedCount }} waitlisted</template></span>
+                <b>{{ paymentSummary ? 'Manage players' : 'Manage join requests' }}</b>
+                <span>{{ pendingCount }} {{ paymentSummary ? 'awaiting payment' : 'pending' }} · {{ acceptedCount }} confirmed<template v-if="waitlistedCount"> · {{ waitlistedCount }} waitlisted</template></span>
               </span>
               <span class="gd-reqlink-go"><span v-if="pendingCount" class="gd-reqlink-badge">{{ pendingCount }}</span> Open <ArrowRight :size="16" /></span>
             </router-link>
@@ -693,7 +734,8 @@ function hostAgain() {
         <!-- SIDEBAR -->
         <aside class="gd-side">
           <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>/person</span></template><template v-else>Free</template></div>
-          <div v-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
+          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? '30% online deposit · 70% on arrival' : 'Pay in full online' }}</div>
+          <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
           <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
           <div class="gd-host">
             <template v-if="game.community_id && communityInfo">
@@ -720,7 +762,7 @@ function hostAgain() {
             </div>
             <div class="gd-manage-stats">
               <div class="gms"><b>{{ game.joinedCount || 0 }}</b><span>{{ isUnlimited ? 'joined' : 'of ' + game.max_players }}</span></div>
-              <div class="gms"><b :class="{ 'gms-hot': pendingCount }">{{ pendingCount }}</b><span>pending</span></div>
+              <div class="gms"><b :class="{ 'gms-hot': pendingCount }">{{ pendingCount }}</b><span>{{ paymentSummary ? 'awaiting payment' : 'pending' }}</span></div>
               <div class="gms"><b>{{ acceptedCount }}</b><span>accepted</span></div>
               <div v-if="waitlistedCount" class="gms"><b>{{ waitlistedCount }}</b><span>waitlist</span></div>
             </div>
@@ -735,7 +777,8 @@ function hostAgain() {
               </div>
               <button type="button" class="gd-vis-toggle" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
             </div>
-            <button v-if="pendingCount" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
+            <button v-if="pendingCount && !paymentSummary" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
+            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your 80% share becomes booking credit after the event. It cannot be withdrawn.' : 'Collect the remaining 70% from each guest on arrival.' }}</div>
             <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
             <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host this again</button>
             <button class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
@@ -743,20 +786,21 @@ function hostAgain() {
 
           <!-- joiner who already requested: status + manage their request -->
           <div v-else-if="myReq" class="gd-mine">
+            <template v-if="needsSpotPayment"><p class="gd-paid-note">{{ route.query.payment === 'success' ? 'Waiting for payment confirmation. Your spot will appear as confirmed once payment is verified.' : 'Complete payment to confirm your spot.' }}</p><button class="gd-join" :disabled="checkingPayment" @click="showJoin = true">{{ route.query.payment === 'success' ? 'Resume payment if needed' : `Pay ${game.currency} ${Number(myReq.online_due || paymentSummary?.onlineDue || 0).toLocaleString()} online` }}</button><button v-if="route.query.payment === 'success'" class="gd-side-link" :disabled="checkingPayment" @click="refreshPaymentStatus">{{ checkingPayment ? 'Checking payment…' : 'Check payment status' }}</button></template>
             <div class="gd-myreq" :class="statusMeta[myReq.status]?.cls">
-              <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ statusMeta[myReq.status]?.label }}</div>
+              <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : statusMeta[myReq.status]?.label }}</div>
             </div>
             <template v-if="myReq.status === 'accepted'">
-              <p v-if="stripeTickets" class="gd-paid-note"><ShieldCheck :size="13" /> Ticket paid online via the host's Stripe (simulated) — nothing to bring in cash.</p>
+              <p v-if="paymentSummary && myReq.payment_status === 'paid'" class="gd-paid-note"><ShieldCheck :size="13" /> Paid online: {{ game.currency }} {{ Number(myReq.amount_paid || 0).toLocaleString() }}<span v-if="Number(myReq.arrival_due) > 0"> · {{ game.currency }} {{ Number(myReq.arrival_due).toLocaleString() }} to the host on arrival.</span></p>
               <a v-if="game.host_whatsapp" :href="waLink(game.host_whatsapp)" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
               <!-- Self-serve drop only until the lock — then the roster is final. -->
               <button v-if="!isLockedNow" class="gd-cancel" :disabled="cancelling" @click="cancelMyRequest">
-                <X :size="15" /> {{ cancelling ? 'Leaving…' : (stripeTickets ? "Can't make it? Leave (auto-refund)" : "Can't make it? Leave") }}
+                <X :size="15" /> {{ cancelling ? 'Leaving…' : (paymentSummary?.nonRefundable ? "Leave · no refund" : "Can't make it? Leave") }}
               </button>
-              <div v-else-if="lifeState === 'locked'" class="gd-lock-note"><Clock :size="13" /> Roster locked — to drop out now, message the host{{ stripeTickets ? ' (ticket is non-refundable after lock)' : '' }}.</div>
+              <div v-else-if="lifeState === 'locked'" class="gd-lock-note"><Clock :size="13" /> Roster locked — to drop out now, message the host{{ paymentSummary?.nonRefundable ? '. Your online payment remains non-refundable' : '' }}.</div>
             </template>
-            <template v-if="myReq.status === 'pending'">
+            <template v-if="myReq.status === 'pending' || myReq.status === 'payment_pending'">
               <a v-if="notifyHostUrl" :href="notifyHostUrl" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <button class="gd-cancel" :disabled="cancelling" @click="cancelMyRequest"><X :size="15" /> {{ cancelling ? 'Cancelling…' : 'Cancel my request' }}</button>
             </template>
@@ -786,7 +830,7 @@ function hostAgain() {
               <ol v-else>
                 <li><b>Request</b> — say a quick hello to the host.</li>
                 <li><b>Host accepts</b> — they choose their players.</li>
-                <li><b>You're in</b> — get their contact and show up.</li>
+                <li><b>{{ paymentSummary?.onlineDue > 0 ? 'Pay online' : "You’re in" }}</b> — {{ paymentSummary?.onlineDue > 0 ? 'complete payment to confirm your spot.' : 'get their contact and show up.' }}</li>
               </ol>
             </div>
             <div v-if="memberGated" class="gd-mgate">
@@ -810,7 +854,7 @@ function hostAgain() {
             <div v-if="memberGated" class="gd-mgate-mini"><ShieldCheck :size="14" /> Members-only — join {{ communityInfo?.name || 'the community' }} first to use the waitlist.</div>
             <template v-else>
               <button class="gd-join gd-join-wl" :disabled="submitting" @click="openJoin"><Hourglass :size="15" /> Join the waitlist</button>
-              <p class="gd-form-hint">{{ instantJoin ? "If someone drops out you take their spot automatically — we'll let you know on WhatsApp." : "If a spot frees up, your request goes to the host for approval — oldest first." }}</p>
+              <p class="gd-form-hint">{{ paymentSummary ? "When a spot opens, pay online to confirm it. You are not charged to wait." : instantJoin ? "If someone drops out you take their spot automatically — we'll let you know on WhatsApp." : "If a spot frees up, your request goes to the host for approval — oldest first." }}</p>
             </template>
           </template>
           <div v-else class="gd-full"><Users :size="16" /> This {{ isHangout ? 'hangout' : 'game' }} is full</div>
@@ -843,7 +887,7 @@ function hostAgain() {
         </div>
       </div>
 
-      <JoinModal :open="showJoin" kind="game" :instant="instantJoin" :default-iso="gameIso" :busy="submitting" :error="err" :initial="joinInitial" :custom-form="game.signup_form" @submit="submitJoin" @close="showJoin = false" />
+      <JoinModal :open="showJoin" kind="game" :instant="instantJoin" :default-iso="gameIso" :busy="submitting" :error="err" :initial="joinInitial" :custom-form="game.signup_form" :payment-summary="paymentSummary" :payment-only="needsSpotPayment" :waitlist="canWaitlist && !myReq" @submit="submitJoin" @close="showJoin = false" />
 
       <!-- Event chat FAB (accepted players + host; read-only after the event ends) -->
       <button v-if="canMeetChat && !isCancelled" type="button" class="gd-chatfab" @click="openMeetChat" aria-label="Event chat">
@@ -897,6 +941,7 @@ function hostAgain() {
             It'll be removed for everyone who joined or requested.
             <template v-if="game.booking_id"> Your venue booking at <b>{{ game.locationName || 'the venue' }}</b> on <b>{{ dateLabel }}{{ game.start_time ? ', ' + fmt12(game.start_time) : '' }}</b> will be cancelled as well.</template>
           </p>
+          <p v-if="paymentSummary?.nonRefundable">Guests’ online payments will be refunded. Any related host booking credit is reversed.</p>
           <div v-if="cancelErr" class="gd-err">{{ cancelErr }}</div>
           <div class="gd-modal-foot">
             <button class="gd-modal-keep" :disabled="cancellingEvent" @click="showCancel = false">Keep it</button>

@@ -10,6 +10,16 @@ function overviewRow(array $changes): array
         'category'=>'provider_online', 'method'=>'online', 'operator'=>'provider', 'recipient_kind'=>'provider', 'channel'=>'site'];
 }
 
+it('keeps event host booking credit out of company and provider revenue', function () {
+    $totals = new PaymentReportTotals;
+    $totals->add(overviewRow(['amount'=>20,'category'=>'event_fee','operator'=>'event_host','recipient_kind'=>'bookboll','source'=>'event']));
+    $totals->add(overviewRow(['amount'=>80,'category'=>'event_host_credit','operator'=>'event_host','recipient_kind'=>'customer','source'=>'event']));
+    $row = $totals->result()[0];
+    expect((float)$row['event_sales'])->toBe(100.0)->and((float)$row['bookboll_received'])->toBe(20.0)
+        ->and((float)$row['provider_received'])->toBe(0.0)->and((float)$row['event_host_credits'])->toBe(80.0)
+        ->and((float)$row['sales_net_revenue'])->toBe(0.0);
+});
+
 it('reconciles collected sales, all fees and net sales independently per currency and fee payer', function () {
     $totals = new PaymentReportTotals;
     $rows = [

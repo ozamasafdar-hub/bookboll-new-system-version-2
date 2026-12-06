@@ -116,9 +116,16 @@ class CustomerGameController extends Controller
             'joiner_whatsapp' => 'nullable|string|max:40',
             'joiner_message'  => 'nullable|string|max:1000',
             'form_answers'    => 'nullable|array',
+            'non_refundable_accepted' => 'nullable|boolean',
         ]);
 
         return $this->games->join(auth()->user(), $uuid, $data);
+    }
+
+    public function checkout(Request $request, string $uuid)
+    {
+        $request->validate(['non_refundable_accepted' => 'required|accepted']);
+        return app(\App\Services\EventJoinPaymentService::class)->checkout(auth()->user(), $uuid, true);
     }
 
     /** The signed-in viewer's own request for this event. */
@@ -159,7 +166,8 @@ class CustomerGameController extends Controller
             'images.*'         => ['required', 'string', 'max:2048', new UploadedEventImage],
             'skill_level'      => 'sometimes|string|max:32',
             'price_per_person' => 'sometimes|numeric|min:0',
-            'max_players'      => 'sometimes|integer|min:0|max:1000',
+            'max_players'      => 'sometimes|integer|min:1|max:1000',
+            'payment_mode' => 'sometimes|in:full_online,deposit',
             'host_name'        => 'sometimes|string|max:120',
             'host_phone'       => 'sometimes|nullable|string|max:40',
             'host_whatsapp'    => 'sometimes|nullable|string|max:40',
@@ -275,8 +283,8 @@ class CustomerGameController extends Controller
     {
         return [
             // 'event' is what the wizard calls a Hangout.
-            'game_type'               => 'nullable|in:game,event',
-            'listing_id'              => 'nullable|integer|exists:listings,id',
+            'game_type'               => 'nullable|in:game',
+            'listing_id'              => 'required|integer|exists:listings,id',
             'city_id'                 => 'nullable|integer|exists:cities,id',
             'country_id'              => 'nullable|integer|exists:countries,id',
             'title'                   => 'nullable|string|max:200',
@@ -285,7 +293,7 @@ class CustomerGameController extends Controller
             'start_time'              => 'required|string|max:32',
             'end_time'                => 'required|string|max:32',
             'price_per_person'        => 'nullable|numeric|min:0',
-            'max_players'             => 'nullable|integer|min:0|max:1000',
+            'max_players'             => 'required|integer|min:1|max:1000',
             'skill_level'             => 'nullable|string|max:32',
             // Guests decide from the description, so it is required for every
             // hosted event, and whitespace is not a description.
@@ -299,7 +307,7 @@ class CustomerGameController extends Controller
             'images.*'                => 'nullable|string|max:2048',
             'signup_form'             => 'nullable|array',
             'request_deadline'        => 'nullable|date',
-            'approval_mode'           => 'nullable|in:review,instant',
+            'approval_mode'           => 'nullable|in:instant',
             'allow_waitlist'          => 'nullable|boolean',
             'lock_minutes_before'     => 'nullable|integer|min:0',
             'play_format'             => 'nullable|string|max:64',
@@ -313,6 +321,7 @@ class CustomerGameController extends Controller
             // the bill and caps redemption at the balance they actually hold.
             'loyalty_redeem'          => 'nullable|numeric|min:0',
             'ticket_mode'             => 'nullable|in:arrival,stripe',
+            'payment_mode' => 'nullable|in:full_online,deposit',
             // How the host pays for the court — refused if the provider doesn't take it.
             'payment_method'          => 'nullable|in:online,deposit,cash',
         ];
