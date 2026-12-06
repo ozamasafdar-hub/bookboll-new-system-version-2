@@ -1,0 +1,99 @@
+{
+  "recorded_date": "2026-12-06",
+  "environment": "Railway preview",
+  "deployment_id": "1dda8a01-8172-44da-bc0b-85081f525615",
+  "code_commit": "bf06b80d1d2c890dac87bc4ab761fee07aa369b1",
+  "deployment_status": "SUCCESS",
+  "health_status": 200,
+  "local_tests": {
+    "passed": 139,
+    "assertions": 602,
+    "isolated_accounting_and_itemization": {
+      "passed": 70,
+      "assertions": 319
+    },
+    "existing_wallet_regressions": {
+      "passed": 67,
+      "assertions": 272
+    },
+    "independent_process_concurrency": {
+      "passed": 2,
+      "assertions": 11
+    }
+  },
+  "live_read_only_check": {
+    "automatic_payouts": 7,
+    "reconciled_itemizations": 6,
+    "review_required": 1,
+    "reconciled_source_debit_minor": 2098704,
+    "currency": "AUD",
+    "finding": "Exact current payout withdrawal must be separated from funding rows. Earliest batch also includes a prior manual payout requiring separate bank reconciliation.",
+    "wise_arrival_verified": false,
+    "external_writes": false
+  },
+  "observations": [
+    {
+      "observed_at": "2026-12-06T01:01:32.248757680Z",
+      "wallet_accounting": "passed",
+      "assertions": 38,
+      "environment": "Railway preview",
+      "processor_evidence": "simulated",
+      "writes": "rolled back",
+      "external_money_moved": false
+    },
+    {
+      "observed_at": "2026-12-06T01:01:34.754107907Z",
+      "bookboll_wallet": "passed",
+      "assertions": 44,
+      "environment": "Railway preview",
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "observed_at": "2026-12-06T01:01:41.402428205Z",
+      "accounting_journal": "passed",
+      "policy_version": "bookboll-accounting-2026-12-06-v1",
+      "checks": 49,
+      "literal_scenarios": 19,
+      "examples_sha256": "59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b",
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged",
+      "boundary": "Synthetic shadow core and literal specifications only; not historical/full-source reconciliation or external bank settlement."
+    },
+    {
+      "observed_at": "2026-12-06T01:01:43.335660103Z",
+      "accounting_processor": "passed",
+      "checks": 15,
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged"
+    },
+    {
+      "observed_at": "2026-12-06T01:01:43.668987844Z",
+      "accounting_shadow_readiness": {
+        "policy_version": "bookboll-accounting-2026-12-06-v1",
+        "shadow_ingestion_enabled": false,
+        "authoritative": false,
+        "money_dispatcher": "existing system only",
+        "online_receipts": 6108,
+        "complete_receipt_snapshots": 85,
+        "by_module": {
+          "booking": 6057,
+          "membership": 51
+        },
+        "gaps": {
+          "exact_settlement_amounts_missing": 6023,
+          "processing_cost_not_confirmed": 6017,
+          "saved_processing_payer_missing": 6017,
+          "settlement_identity_missing": 6017
+        },
+        "boundary": "Saved-field inventory only; not external account identity, complete-charge reconciliation, historical reconciliation or payout approval.",
+        "unresolved_receipt_snapshots": 6023
+      }
+    }
+  ],
+  "boundary": "Rollback-only synthetic preview checks and live Stripe read-only itemization checks. Not historical reconciliation, external Wise settlement, continuous ingestion, payout approval/outbox integration or authoritative cutover."
+}
