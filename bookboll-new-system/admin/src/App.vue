@@ -1,7 +1,7 @@
 <script setup>
 import BusinessSupportBanner from './components/BusinessSupportBanner.vue'
 import { supportSession } from './lib/businessSupport.js'
-import { ref, computed, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { canAccessPage } from './lib/permissions.js'
 import { User, Menu, X, ChevronRight, ChevronDown, LogOut, Moon, Sun } from 'lucide-vue-next'
@@ -21,7 +21,8 @@ import ConfirmDialog from './components/ConfirmDialog.vue'
 import UpgradeModal from './components/UpgradeModal.vue'
 import { ensurePlan, completePlanCheckout } from './lib/premium.js'
 import InputDialog from './components/InputDialog.vue'
-import CustomerDetailModal from './components/CustomerDetailModal.vue'
+import { customerModalId } from './lib/customerModal.js'
+const CustomerDetailModal = defineAsyncComponent(() => import('./components/CustomerDetailModal.vue'))
 import BrandMark from './components/BrandMark.vue'
 import { adminBrand, adminBrandVars, adminLogoSquareStyle, loadAdminBrand } from './lib/adminBrand.js'
 import { useHead } from '@unhead/vue'
@@ -363,7 +364,7 @@ const initials = computed(() => {
     <ConfirmDialog />
     <Teleport to="body"><div :style="adminBrandVars"><UpgradeModal /></div></Teleport>
     <InputDialog />
-    <CustomerDetailModal />
+    <CustomerDetailModal v-if="customerModalId" />
   </div>
 </template>
 

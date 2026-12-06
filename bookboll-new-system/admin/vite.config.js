@@ -24,7 +24,7 @@ export default defineConfig({
             for (const dependency of chunk.imports) collect(context.bundle[dependency])
           }
           collect(payments)
-          tags.push({ tag: 'script', injectTo: 'head', children: `if(location.pathname==='/payments'||location.pathname==='/bookboll-fees'){for(const file of ${JSON.stringify([...files])}){const link=document.createElement('link');link.rel='modulepreload';link.crossOrigin='';link.href='/'+file;document.head.append(link)}}` })
+          tags.push({ tag: 'script', injectTo: 'head-prepend', children: `if(location.pathname==='/payments'||location.pathname==='/bookboll-fees'){for(const file of ${JSON.stringify([...files])}){const link=document.createElement('link');link.rel='modulepreload';link.crossOrigin='';link.href='/'+file;document.head.append(link)}}` })
         }
         return tags
       },

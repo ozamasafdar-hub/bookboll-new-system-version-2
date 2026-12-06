@@ -8,7 +8,7 @@
  * Block/Unblock, Edit. Provider roles get scoped stats, no loyalty, and Edit/
  * granular Block hand off to the Customers page.
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchCustomerCrm, updateCustomer, upsertCustomerLoyalty, deleteCustomerLoyalty, firstError } from '../lib/customers.js'
 import { customerModalId, closeCustomer, requestEditCustomerId, requestBlockCustomerId } from '../lib/customerModal.js'
@@ -39,7 +39,7 @@ const programs   = ref([])
 const tiers      = ref([])
 const historyId  = ref(null)
 
-watch(customerModalId, async (id) => {
+async function loadCustomer(id) {
   if (!id) return
   loading.value = true
   customer.value = null
@@ -47,6 +47,7 @@ watch(customerModalId, async (id) => {
   editingCountryId.value = null
   adding.value = false
   const res = await fetchCustomerCrm(id)
+  if (customerModalId.value !== id) return
   const d = res.success ? (res.data || {}) : {}
   customer.value  = d.customer || null
   bookings.value  = (d.bookings || []).filter(b => b.booking_status !== 'cancelled')
@@ -59,7 +60,9 @@ watch(customerModalId, async (id) => {
     tiers.value = d.loyalty_tiers || []
   } else { loyalty.value = []; programs.value = []; tiers.value = [] }
   loading.value = false
-})
+}
+watch(customerModalId, loadCustomer)
+onMounted(() => loadCustomer(customerModalId.value))
 
 // ── Stats (scoped to the provider's own venues for non-Bookboll roles) ──
 const { allowedLocationIds } = useJurisdiction({ locations, cities })
