@@ -10,40 +10,40 @@ import { i18n } from './lib/i18n.js'
 import { initAutoTranslate } from './lib/autoTranslate.js'
 import { businessSignupUrl } from './lib/crossApp.js'
 
-import Login from './pages/Login.vue'
-import AuthCallback from './pages/AuthCallback.vue'
-import Home from './pages/Home.vue'
-import Dashboard from './pages/Dashboard.vue'
-import Bookings from './pages/Bookings.vue'
-import Calendar from './pages/Calendar.vue'
-import Listings from './pages/Listings.vue'
-import Customers from './pages/Customers.vue'
-import Payments from './pages/Payments.vue'
-import BookbollFees from './pages/BookbollFees.vue'
-import Promocodes from './pages/Promocodes.vue'
-import SpecialDays from './pages/SpecialDays.vue'
-import Team from './pages/Team.vue'
-import Countries from './pages/Countries.vue'
-import Approvals from './pages/Approvals.vue'
-import AuditLogs from './pages/AuditLogs.vue'
-import Settings from './pages/Settings.vue'
-import PaymentSetup from './pages/BusinessWallet.vue'
-import BookbollBalance from './pages/BookbollBalance.vue'
-import Subscriptions from './pages/ProviderMembers.vue'
-import MembershipCalendar from './pages/MembershipCalendar.vue'
-import Moderation from './pages/Moderation.vue'
-import Brand from './pages/Brand.vue'
-import Banners from './pages/Banners.vue'
-import BlogAdmin from './pages/Blog.vue'
-import Tracking from './pages/Tracking.vue'
-import Notifications from './pages/Notifications.vue'
-import EmailSender from './pages/EmailSender.vue'
-import WhatsAppPage from './pages/WhatsApp.vue'
-import WebsiteBlog from './pages/WebsiteBlog.vue'
-import WebsiteEmbed from './pages/WebsiteEmbed.vue'
-import WebsiteDomain from './pages/WebsiteDomain.vue'
-import CheckIn from './pages/CheckIn.vue'
-import GroupNav from './pages/GroupNav.vue'
+// Load the requested workspace, rather than every editor/calendar on first visit.
+const Login = () => import('./pages/Login.vue')
+const AuthCallback = () => import('./pages/AuthCallback.vue')
+const Home = () => import('./pages/Home.vue')
+const Dashboard = () => import('./pages/Dashboard.vue')
+const Bookings = () => import('./pages/Bookings.vue')
+const Calendar = () => import('./pages/Calendar.vue')
+const Listings = () => import('./pages/Listings.vue')
+const Customers = () => import('./pages/Customers.vue')
+const Payments = () => import('./pages/Payments.vue')
+const BookbollFees = () => import('./pages/BookbollFees.vue')
+const Promocodes = () => import('./pages/Promocodes.vue')
+const SpecialDays = () => import('./pages/SpecialDays.vue')
+const Team = () => import('./pages/Team.vue')
+const Countries = () => import('./pages/Countries.vue')
+const Approvals = () => import('./pages/Approvals.vue')
+const AuditLogs = () => import('./pages/AuditLogs.vue')
+const Settings = () => import('./pages/Settings.vue')
+const PaymentSetup = () => import('./pages/BusinessWallet.vue')
+const BookbollBalance = () => import('./pages/BookbollBalance.vue')
+const Subscriptions = () => import('./pages/ProviderMembers.vue')
+const MembershipCalendar = () => import('./pages/MembershipCalendar.vue')
+const Moderation = () => import('./pages/Moderation.vue')
+const Brand = () => import('./pages/Brand.vue')
+const Banners = () => import('./pages/Banners.vue')
+const BlogAdmin = () => import('./pages/Blog.vue')
+const Tracking = () => import('./pages/Tracking.vue')
+const Notifications = () => import('./pages/Notifications.vue')
+const EmailSender = () => import('./pages/EmailSender.vue')
+const WhatsAppPage = () => import('./pages/WhatsApp.vue')
+const WebsiteBlog = () => import('./pages/WebsiteBlog.vue')
+const WebsiteEmbed = () => import('./pages/WebsiteEmbed.vue')
+const WebsiteDomain = () => import('./pages/WebsiteDomain.vue')
+const GroupNav = () => import('./pages/GroupNav.vue')
 
 const admin = (path, component) => ({ path, component, meta: { area: 'admin' } })
 
@@ -127,6 +127,10 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  // Fetch route code while the server verifies the session. Rendering and data
+  // access still wait for the normal authentication/permission guards.
+  const component = to.matched.at(-1)?.components?.default
+  if (typeof component === 'function') component().catch(() => {})
   if (authLoading.value) await initAuth()
   if (to.path === '/subscriptions' && to.query.view === 'plans') return { path: '/memberships', replace: true }
   const area = to.meta?.area || 'admin'

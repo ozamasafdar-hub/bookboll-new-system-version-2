@@ -132,6 +132,9 @@ final class PaymentReportService
         // A listing or search term can match any authorized allocation in that payment.
         $receiptFilters = array_intersect_key($rowFilters, array_flip(['amount_min','amount_max','status','method','from_date','to_date','source','sales_origin']));
         $allocationFilters = array_diff_key($rowFilters, $receiptFilters);
+        $matchesRow = PaymentReportFilter::matcher($rowFilters);
+        $matchesAllocation = PaymentReportFilter::matcher($allocationFilters);
+        $matchesReceipt = PaymentReportFilter::matcher($receiptFilters);
         $receiptMatches = [];
         $analytics = $analyticsOnly ? new \App\Support\PaymentReportAnalytics($rows, $request->query()) : null;
         $outcomes = $analyticsOnly && ($receiptView || $providerView) ? new CustomerPaymentOutcomes : null;
@@ -172,13 +175,13 @@ final class PaymentReportService
             if ($receiptView) {
                 if (!empty($row['wallet_charge'])) {
                     // The headline includes standalone system fees; they have their own register.
-                    if (!$selectionOnly && PaymentReportFilter::matches($row, $rowFilters)) {
+                    if (!$selectionOnly && $matchesRow($row)) {
                         $totals->add($row);
                         $analytics?->add($row);
                     }
                     continue;
                 }
-                $matches = PaymentReportFilter::matches($row, $allocationFilters);
+                $matches = $matchesAllocation($row);
                 if ($matches) $receiptMatches[$groups->key($row) ?? 'row:'.$row['id']] = true;
                 $row['bulk_match'] = $matches && empty($row['member_receipt_id']);
                 $matching[] = $row;
@@ -192,8 +195,8 @@ final class PaymentReportService
                 $sources[$row['source']] = $origins[$row['sales_origin']] = true;
                 $feeTypes[$row['allocation_type']] = $feeRates[$feeRate] = true;
                 $feeFields = ['method'=>$row['fee_method'], 'status'=>$row['fee_status'], 'fee_rate'=>$feeRate];
-                if (!PaymentReportFilter::matches($feeFields + $row, $rowFilters)) continue;
-            } elseif (!PaymentReportFilter::matches($row, $rowFilters)) continue;
+                if (!$matchesRow($feeFields + $row)) continue;
+            } elseif (!$matchesRow($row)) continue;
             if ($providerView) { $matching[] = $row; continue; }
             if ($selectionOnly) {
                 if (!empty($row['member_receipt_id'])) continue;
@@ -215,7 +218,7 @@ final class PaymentReportService
                 $sources[$entry['source']] = $origins[$entry['sales_origin']] = true;
                 $anchor = $entry['anchor'] ?? $entry;
                 if (!isset($receiptMatches[$groups->key($anchor) ?? 'row:'.$anchor['id']])
-                    || !PaymentReportFilter::matches($entry, $receiptFilters)) continue;
+                    || !$matchesReceipt($entry)) continue;
                 $parts = $entry['allocations'] ?? (isset($entry['bookings'])
                     ? array_merge(...array_column($entry['bookings'], 'allocations')) : [$entry]);
                 $outcomes?->add($parts);

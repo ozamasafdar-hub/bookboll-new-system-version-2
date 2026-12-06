@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 const route=useRoute(),router=useRouter()
 const props = defineProps({ feeRegister:Boolean })
@@ -12,16 +12,16 @@ import { usePremium } from '../lib/premium.js'
 import { downloadCSV } from '../lib/useExport.js'
 import { pushToast } from '../lib/toast.js'
 import PaymentLedgerEntry from '../components/PaymentLedgerEntry.vue'
-import PaymentBulkDialog from '../components/PaymentBulkDialog.vue'
+const PaymentBulkDialog = defineAsyncComponent(() => import('../components/PaymentBulkDialog.vue'))
 import { entryAllocations, selectionState, updateSelection } from '../lib/paymentBulk.js'
 import { statusOptions, methodOptions, paymentSources, paymentPurpose, paymentTitle, labelFor, money, periodDates, filterError, queryFilters, legacyPaymentRows } from '../lib/paymentReport.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import PaymentFilterControls from '../components/PaymentFilterControls.vue'
 import { paymentFilterDefaults as defaults, appliedCriteria, filterChoices, reconcileFilterChoices, restoreRegisterFilters, selectQuickView, feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
-import OfflineReceiptDetails from '../components/OfflineReceiptDetails.vue'
-import PaymentDetails from '../components/PaymentDetails.vue'
-import PaymentReleaseChecks from '../components/PaymentReleaseChecks.vue'
-import BookingDetailModal from '../components/BookingDetailModal.vue'
+const OfflineReceiptDetails = defineAsyncComponent(() => import('../components/OfflineReceiptDetails.vue'))
+const PaymentDetails = defineAsyncComponent(() => import('../components/PaymentDetails.vue'))
+const PaymentReleaseChecks = defineAsyncComponent(() => import('../components/PaymentReleaseChecks.vue'))
+const BookingDetailModal = defineAsyncComponent(() => import('../components/BookingDetailModal.vue'))
 import './payments.css'
 import './payment-bulk.css'
 import PaymentTotalsOverview from '../components/PaymentTotalsOverview.vue'

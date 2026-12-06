@@ -61,7 +61,13 @@ final class PaymentReportBatch
                 $subscriptionPayments[$p->subscription_id][] = array_replace($raw[$id], ['owned_allocations'=>[]]);
             }
         }
-        $bookings = self::records(Booking::class, array_keys($bookingIds));
+        // Include every classifier/review-hash input, without unrelated booking
+        // notes, contact payloads and scheduling data for the entire history.
+        $bookings = self::records(Booking::class, array_keys($bookingIds), [
+            'id','venue_id','listing_id','user_id','booking_id','status','payment_status','payment_method','origin',
+            'commission_channel','commission_effective_pct','commission_fee_type','commission_rate_source',
+            'financial_context','creation_context','checkout_reference',
+        ]);
         $subscriptions = self::records(ClassSubscription::class, self::ids($payments,'subscription_id'), ['id','program_id','customer_name','customer_email']);
         $programs = self::records(ClassProgram::class, self::ids($subscriptions,'program_id'), ['id','name','venue_id']);
         $venues = self::records(Venue::class, array_unique(array_merge(self::ids($bookings,'venue_id'),self::ids($programs,'venue_id'))), ['id','name','country_id','city_id']);

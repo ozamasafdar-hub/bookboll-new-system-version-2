@@ -4,6 +4,24 @@ namespace App\Support;
 /** Shared filter predicate, applied after receipt reconciliation. */
 final class PaymentReportFilter
 {
+    private const FIELDS = ['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','fee_rate'=>'fee_rate','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'];
+
+    /** The unfiltered register does not need to re-parse empty controls per row. */
+    public static function matcher(array $filters): \Closure
+    {
+        foreach (array_merge(array_keys(self::FIELDS), ['listing_id','program_id']) as $field) {
+            if (self::values($filters[$field] ?? null)) return static fn (array $row): bool => self::matches($row, $filters);
+        }
+        if (in_array($filters['scope'] ?? 'all', ['review','fee_split','bookboll','provider'], true)
+            || !empty($filters['from_date']) || !empty($filters['to_date']) || trim((string)($filters['search'] ?? '')) !== '') {
+            return static fn (array $row): bool => self::matches($row, $filters);
+        }
+        foreach (['amount_min','amount_max'] as $field) {
+            if (isset($filters[$field]) && $filters[$field] !== '') return static fn (array $row): bool => self::matches($row, $filters);
+        }
+        return static fn (array $row): bool => true;
+    }
+
     public static function method(string $method): string
     {
         return match ($method) {
@@ -37,7 +55,7 @@ final class PaymentReportFilter
 
     public static function matches(array $row, array $filters): bool
     {
-        foreach (['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','fee_rate'=>'fee_rate','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'] as $filter => $key) {
+        foreach (self::FIELDS as $filter => $key) {
             $values = self::values($filters[$filter] ?? null);
             if (!$values) continue;
             $actual = (string) ($row[$key] ?? '');
