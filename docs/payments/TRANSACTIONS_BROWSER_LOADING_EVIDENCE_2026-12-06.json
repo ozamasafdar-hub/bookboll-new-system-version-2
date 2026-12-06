@@ -1,0 +1,520 @@
+{
+  "date": "2026-12-06",
+  "environment": "Railway preview",
+  "page": "https://bookboll-admin-preview.up.railway.app/payments",
+  "code_commit": "c46140583bba091da83961baa9f4f3e7506ebc24",
+  "deployment": "723b28c6-f72a-4474-b1a0-1a6acabe7a74",
+  "method": {
+    "browser": "Isolated headless Chrome; new browser context and disabled asset cache each sample",
+    "ready": "25 transaction rows and populated totals, loading complete, then two animation frames",
+    "login_included": false,
+    "session_verification_included": true,
+    "network_cpu_throttling": false,
+    "visible_ms": "Node driver stopwatch; includes automation overhead; available for baseline and release",
+    "browser_ready_ms": "Browser-native performance.now; available for release only; do not compare to baseline driver clock",
+    "cold_report": "refresh=1 bypasses normalized-row and response caches",
+    "normal_report": "Ordinary server report caching with fresh browser assets"
+  },
+  "measurements": [
+    {
+      "phase": "baseline",
+      "measured_at": "2026-12-06T18:07:30.557Z",
+      "driver_median_ms": 6683,
+      "browser_native_median_ms": null,
+      "samples": [
+        {
+          "run": 1,
+          "visible_ms": 6995,
+          "browser_ready_ms": null,
+          "report_started_ms": 3174,
+          "report_finished_ms": 6839,
+          "report_ms": 3665,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 2,
+          "visible_ms": 6683,
+          "browser_ready_ms": null,
+          "report_started_ms": 2829,
+          "report_finished_ms": 6363,
+          "report_ms": 3534,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 3,
+          "visible_ms": 6350,
+          "browser_ready_ms": null,
+          "report_started_ms": 2999,
+          "report_finished_ms": 6200,
+          "report_ms": 3200,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        }
+      ]
+    },
+    {
+      "phase": "baseline-normal",
+      "measured_at": "2026-12-06T18:22:05.462Z",
+      "driver_median_ms": 3734,
+      "browser_native_median_ms": null,
+      "samples": [
+        {
+          "run": 1,
+          "visible_ms": 6357,
+          "browser_ready_ms": null,
+          "report_started_ms": 3017,
+          "report_finished_ms": 6133,
+          "report_ms": 3116,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 2,
+          "visible_ms": 3734,
+          "browser_ready_ms": null,
+          "report_started_ms": 2942,
+          "report_finished_ms": 3368,
+          "report_ms": 427,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 3,
+          "visible_ms": 3616,
+          "browser_ready_ms": null,
+          "report_started_ms": 2812,
+          "report_finished_ms": 3206,
+          "report_ms": 393,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        }
+      ]
+    },
+    {
+      "phase": "release",
+      "measured_at": "2026-12-06T18:52:29.423Z",
+      "driver_median_ms": 6283,
+      "browser_native_median_ms": 5881,
+      "samples": [
+        {
+          "run": 1,
+          "visible_ms": 5743,
+          "browser_ready_ms": 5461,
+          "report_started_ms": 2317,
+          "report_finished_ms": 5454,
+          "report_ms": 3136,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 2,
+          "visible_ms": 5959,
+          "browser_ready_ms": 5546,
+          "report_started_ms": 2547,
+          "report_finished_ms": 5537,
+          "report_ms": 2991,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 3,
+          "visible_ms": 6306,
+          "browser_ready_ms": 6133,
+          "report_started_ms": 2885,
+          "report_finished_ms": 6126,
+          "report_ms": 3241,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 4,
+          "visible_ms": 6313,
+          "browser_ready_ms": 5881,
+          "report_started_ms": 2915,
+          "report_finished_ms": 5874,
+          "report_ms": 2959,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 5,
+          "visible_ms": 6283,
+          "browser_ready_ms": 6222,
+          "report_started_ms": 3315,
+          "report_finished_ms": 6212,
+          "report_ms": 2897,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        }
+      ]
+    },
+    {
+      "phase": "release-normal",
+      "measured_at": "2026-12-06T18:53:46.437Z",
+      "driver_median_ms": 3262,
+      "browser_native_median_ms": 2918,
+      "samples": [
+        {
+          "run": 1,
+          "visible_ms": 4454,
+          "browser_ready_ms": 4156,
+          "report_started_ms": 2978,
+          "report_finished_ms": 4180,
+          "report_ms": 1202,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 2,
+          "visible_ms": 3262,
+          "browser_ready_ms": 2918,
+          "report_started_ms": 2475,
+          "report_finished_ms": 2911,
+          "report_ms": 436,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 3,
+          "visible_ms": 3210,
+          "browser_ready_ms": 2770,
+          "report_started_ms": 2321,
+          "report_finished_ms": 2763,
+          "report_ms": 441,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 4,
+          "visible_ms": 2663,
+          "browser_ready_ms": 2631,
+          "report_started_ms": 2223,
+          "report_finished_ms": 2620,
+          "report_ms": 397,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        },
+        {
+          "run": 5,
+          "visible_ms": 3263,
+          "browser_ready_ms": 3051,
+          "report_started_ms": 2427,
+          "report_finished_ms": 3043,
+          "report_ms": 616,
+          "total": 22388,
+          "allocations": 27836,
+          "digest": "4442aedbfa5b63bb6ce466d7669bc43dd36b3a99cc8f5460764b566dbfdcdbf0",
+          "errors": []
+        }
+      ]
+    }
+  ],
+  "regression": {
+    "backend_tests": 88,
+    "backend_assertions": 1626,
+    "frontend_tests": 16,
+    "admin_build": "passed"
+  },
+  "browser_checks": {
+    "at": "2026-12-06T18:51:56.148Z",
+    "environment": "Railway preview",
+    "checks": [
+      "Direct authenticated page: 25 rows and totals",
+      "Startup uses exactly one session verification",
+      "Lazy payment details loads",
+      "Deferred booking details loads",
+      "Pagination changes rows",
+      "Search returns matching transactions",
+      "Reload restores account-scoped filters",
+      "Fees route chunk loads",
+      "Return to Transactions works",
+      "Deferred global customer dialog loads and closes",
+      "Provider page retains scoped presentation",
+      "Anonymous visitor redirects to login without financial data request",
+      "No browser JavaScript errors"
+    ],
+    "errors": []
+  },
+  "server_checks": [
+    {
+      "level": "info",
+      "wallet_accounting": "passed",
+      "assertions": 38,
+      "environment": "Railway preview",
+      "processor_evidence": "simulated",
+      "writes": "rolled back",
+      "external_money_moved": false
+    },
+    {
+      "level": "info",
+      "bookboll_wallet": "passed",
+      "assertions": 44,
+      "environment": "Railway preview",
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "level": "info",
+      "accounting_journal": "passed",
+      "policy_version": "bookboll-accounting-2026-12-06-v1",
+      "checks": 49,
+      "literal_scenarios": 19,
+      "examples_sha256": "59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b",
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged",
+      "boundary": "Synthetic shadow core and literal specifications only; not historical/full-source reconciliation or external bank settlement."
+    },
+    {
+      "level": "info",
+      "accounting_processor": "passed",
+      "checks": 15,
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged"
+    },
+    {
+      "level": "info",
+      "promotion_funding": "passed",
+      "assertions": 87,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "level": "info",
+      "venue_transfers": "passed",
+      "assertions": 13,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "level": "info",
+      "financial_handovers": "passed",
+      "assertions": 10,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 1,
+      "duration_ms": 2653.44,
+      "query_count": 58,
+      "database_ms": 863.43,
+      "peak_memory_bytes": 456130560,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 1,
+      "duration_ms": 24.46,
+      "query_count": 4,
+      "database_ms": 19.9,
+      "peak_memory_bytes": 286261248,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 2,
+      "duration_ms": 2889.12,
+      "query_count": 56,
+      "database_ms": 893.81,
+      "peak_memory_bytes": 458227712,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 2,
+      "duration_ms": 26.95,
+      "query_count": 4,
+      "database_ms": 21.38,
+      "peak_memory_bytes": 292552704,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "cold",
+      "run": 3,
+      "duration_ms": 2812.09,
+      "query_count": 56,
+      "database_ms": 905.22,
+      "peak_memory_bytes": 458227712,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark_sample": "warm",
+      "run": 3,
+      "duration_ms": 24.6,
+      "query_count": 4,
+      "database_ms": 18.67,
+      "peak_memory_bytes": 294649856,
+      "source_changed_during_read": false,
+      "digest": "834198b5fbaa50812573b0fe093884f40651f6cb488c7a92d4224c1a1e168e23",
+      "counts": {
+        "total": 22388,
+        "allocation_total": 27836,
+        "page_rows": 25,
+        "review_count": 7,
+        "fee_split_count": 0
+      },
+      "reference_counts": {
+        "payment": 26,
+        "receipt": 24,
+        "booking": 13,
+        "member": 8,
+        "nested_allocations": 51
+      }
+    },
+    {
+      "level": "info",
+      "transactions_benchmark": {
+        "status": "passed",
+        "actor_id": 40069,
+        "parameters": {
+          "report_version": "2",
+          "presentation": "receipts",
+          "scope": "all",
+          "sort": "date",
+          "sort_dir": "desc",
+          "page": "1",
+          "records_per_page": "25",
+          "group_by": "stripe"
+        },
+        "cold": {
+          "runs": 3,
+          "min_ms": 2653.44,
+          "median_ms": 2812.09,
+          "max_ms": 2889.12
+        },
+        "warm": {
+          "runs": 3,
+          "min_ms": 24.46,
+          "median_ms": 24.6,
+          "max_ms": 26.95
+        },
+        "consistent_results": true,
+        "external_calls": false,
+        "business_data_writes": false,
+        "measurement": "Server report read and JSON response; excludes network and browser rendering"
+      }
+    }
+  ],
+  "limitations": [
+    "Fully uncached page median remains 5881 ms; not consistently below 3 seconds.",
+    "Normal first sample took 4156 ms and is included.",
+    "Synthetic accounting checks do not establish external settlement or historical reconciliation."
+  ]
+}
