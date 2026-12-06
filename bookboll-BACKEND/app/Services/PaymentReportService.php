@@ -70,9 +70,7 @@ final class PaymentReportService
         $businessId = $platform ? null : AccessScope::businessId($actor);
         $query = $this->authorizedQuery($actor);
         $venueIds = AccessScope::allowedVenueIds($actor);
-        $query->with(['booking.venue', 'booking.listing', 'booking.user', 'subscription.program.venue', 'user', 'paymentRefund']);
         $hasAllocations = \Illuminate\Support\Facades\Schema::hasTable('payment_allocations');
-        if ($hasAllocations) $query->with('ownedAllocations');
         $sort = $request->input('sort', 'date');
         $dir = $request->input('sort_dir', 'desc');
         $perPage = (int) $request->input('records_per_page', 25);
@@ -110,30 +108,8 @@ final class PaymentReportService
         }
         $rows = PaymentReportCache::remember($scope, 'rows', function () use ($query, $hasAllocations, $actor) {
             $rows = [];
-            $query->chunkById(1000, function ($batch) use (&$rows, $hasAllocations) {
-                $bookingIds = $batch->pluck('booking_id')->filter()->unique();
-                $siblings = $bookingIds->isEmpty() ? collect() : Payment::whereIn('booking_id', $bookingIds)->when($hasAllocations, fn ($q) => $q->with('ownedAllocations'))->get()->groupBy('booking_id');
-                $subscriptionIds = $batch->whereNull('booking_id')->pluck('subscription_id')->filter()->unique();
-                $subSiblings = $subscriptionIds->isEmpty() ? collect() : Payment::whereIn('subscription_id', $subscriptionIds)->get()->groupBy('subscription_id');
-                $cache = [];
-                foreach ($batch as $payment) {
-                    $booking = $payment->booking;
-                    $groupKey = $payment->booking_id ? 'b'.$payment->booking_id : ($payment->subscription_id ? 's'.$payment->subscription_id : 'p'.$payment->id);
-                    if (!isset($cache[$groupKey])) {
-                        $group = $payment->booking_id ? ($siblings[$payment->booking_id] ?? collect([$payment]))
-                            : ($payment->subscription_id ? ($subSiblings[$payment->subscription_id] ?? collect([$payment])) : collect([$payment]));
-                        $data = $group->map(fn ($p) => $this->raw($p))->all();
-                        $b = $booking ? $booking->getAttributes() + [] : [];
-                        $b['financial_context'] = $booking?->financial_context ?? [];
-                        $b['creation_context'] = $booking?->creation_context ?? [];
-                        $cache[$groupKey] = collect(PaymentReportRules::rows($data, $b))->groupBy(fn ($row) => (string) ($row['source_payment_id'] ?? $row['id']));
-                    }
-                    foreach ($cache[$groupKey][(string) $payment->id] as $row) {
-                    if ($row['row_kind'] === 'receipt') continue;
-                    $row = $this->describe($row, $payment);
-                    $rows[] = $row;
-                    }
-                }
+            $query->toBase()->chunkById(1000, function ($batch) use (&$rows, $hasAllocations) {
+                foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations) as $row) $rows[] = $row;
             });
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
@@ -345,18 +321,24 @@ final class PaymentReportService
         $ids = collect($rows)->filter(fn ($row) => !empty($row['source_receipt_ids']))
             ->map(fn ($row) => PaymentReference::sourceId($row))->filter()->unique();
         if ($ids->isEmpty()) return $rows;
-        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->with('paymentRefund')->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
+        $sources = $this->authorizedQuery($actor)->whereIn('id', $ids)->toBase()
+            ->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
+        $refundIds = $sources->pluck('payment_refund_id')->filter()->unique();
+        $refunds = $refundIds->isEmpty() ? collect() : \App\Models\PaymentRefund::query()->whereIn('id', $refundIds)
+            ->toBase()->get(['id','status','requested_for'])->keyBy('id');
+        $timestamps = [];
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];
             if (!$links) continue;
             $source = $sources->get(PaymentReference::sourceId($row));
-            $row['created_at'] = $source?->created_at?->toIso8601String();
+            $row['created_at'] = $source ? ($timestamps[$source->id] ??= \App\Support\PaymentReportBatch::timestamp($source->created_at)) : null;
             // A shared reference identifies the displayed receipt, but cannot identify one charge for all receipts.
             if (!$source || count($links) !== 1 || ($row['method'] ?? '') !== 'online') continue;
             $row['charge_id'] ??= $source->charge_id;
-            if ($source->paymentRefund && empty($row['refund_status'])) {
-                $row['refund_status'] = $source->paymentRefund->status;
-                $row['refund_for'] = $source->paymentRefund->requested_for ?: 'unrecorded';
+            $refund = $refunds->get($source->payment_refund_id);
+            if ($refund && empty($row['refund_status'])) {
+                $row['refund_status'] = $refund->status;
+                $row['refund_for'] = $refund->requested_for ?: 'unrecorded';
             }
             $row['payment_intent_id'] ??= $source->payment_intent_id;
         }

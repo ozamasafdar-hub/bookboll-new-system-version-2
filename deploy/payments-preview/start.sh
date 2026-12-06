@@ -39,6 +39,7 @@ php artisan preview:verify-promotion-funding
 php artisan preview:verify-venue-transfers
 php artisan preview:verify-financial-handovers
 php artisan accounting:shadow-readiness
+php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable
