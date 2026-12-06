@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch, nextTick, onMounted } from 'vue'
-import { ArrowLeft, Clock3, Globe, Plus, Store, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, Clock3, Globe, Pencil, Plus, Store, Trash2, X } from 'lucide-vue-next'
+import { askConfirm } from '../lib/confirm.js'
 import { MEMBERSHIP_CATEGORIES } from '../lib/membershipCategories.js'
 import { SPORTS, subcategoriesFor } from '../lib/venueCategories.js'
 import { addPendingType, approvedTypesFor, loadApprovedTypes } from '../lib/customTypes.js'
@@ -326,7 +327,7 @@ function payload(draft) {
 function go(index) {
   if (busy.value) return
   if (index && (!format.value || formatPending.value)) {go(0);showIssue(formatPending.value?'Confirm the format change or keep the current format.':'Choose the membership format before setting up pricing.');return}
-  active.value=index; error.value=''; discard.value=false
+  active.value=index; error.value=''
   nextTick(()=>{ if(heading.value){heading.value.closest('.me-body').scrollTop=0;heading.value.focus({preventScroll:true})} if(progress.value && progress.value.scrollWidth>progress.value.clientWidth) progress.value.querySelector('[aria-current=step]')?.scrollIntoView({block:'nearest',inline:'nearest'}) })
 }
 const errorMessage = ref(null)
@@ -341,10 +342,19 @@ function next() {
   if (active.value < steps.length-1) go(active.value+1)
   else save(false)
 }
-function close() {
-  if (busy.value) return
+async function close() {
+  if (busy.value || discard.value) return
   if (initial===JSON.stringify(form.value) && initialChoices===[limitedVisits.value,hasCommitment.value,includeSchedule.value].join()) emit('close')
-  else discard.value=true
+  else {
+    discard.value=true
+    try {
+      if (await askConfirm({
+        title:'Discard unsaved changes?',
+        message:'Your changes to this membership listing will not be saved.',
+        danger:true, confirmText:'Discard changes', cancelText:'Keep editing',
+      })) emit('close')
+    } finally { discard.value=false }
+  }
 }
 function addSession() {
   const used=new Set(terms.value.schedule.map(s=>s.weekday))
@@ -520,7 +530,7 @@ async function save(draft) {
               <IconSelect label="Skill level" v-model="terms.level" :options="skillOptions"/>
               <p v-if="prepaid" class="wide me-help">{{prepaidWindow}} <button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Edit pass access</button></p>
               <template v-else-if="!automatic">
-                <p v-if="fixedDates" class="wide me-note">{{prepaidWindow}} <button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Edit programme dates</button></p>
+                <p v-if="fixedDates" class="wide me-note">{{prepaidWindow}} <button type="button" class="btn btn-sm me-date-action" @click="go(0)"><Pencil :size="14" aria-hidden="true"/> Edit programme dates</button></p>
                 <label v-else>Access duration<select v-model="terms.duration_unit"><option :value="null">Open-ended</option><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Calendar months</option></select></label>
                 <label v-if="!fixedDates && terms.duration_unit">Number of {{terms.duration_unit}}<input v-model.number="terms.duration_count" type="number" min="1" max="3650" step="1"/></label>
                 <template v-if="visitAllowed"><label v-if="form.billing_interval!=='session'" class="wide me-toggle"><input v-model="limitedVisits" type="checkbox"/> Limit included visits</label><label v-if="limitedVisits">Included visits<input v-model.number="terms.session_count" type="number" min="1" max="10000" step="1"/><small>Attendance counts towards this allowance.</small></label></template>
@@ -533,7 +543,7 @@ async function save(draft) {
               <label class="wide">What members need<textarea v-model.trim="terms.requirements" rows="2" maxlength="2000" placeholder="e.g. Equipment or experience"/></label>
             </div>
             <div v-else-if="step.id==='schedule'" class="me-fields">
-              <p v-if="fixedDates" class="wide me-window-summary"><strong>Programme dates</strong> {{termDateLabel(terms)}}<button type="button" class="btn btn-secondary btn-sm" @click="go(0)">Edit dates</button></p>
+              <p v-if="fixedDates" class="wide me-window-summary"><strong>Programme dates</strong> {{termDateLabel(terms)}}<button type="button" class="btn btn-sm me-date-action" @click="go(0)"><Pencil :size="14" aria-hidden="true"/> Edit dates</button></p>
               <label class="wide me-toggle"><input :checked="includeSchedule" type="checkbox" @change="setSchedule($event.target.checked)"/> Set weekly class times</label>
               <p v-if="!includeSchedule" class="wide me-help">Add weekly times when a class repeats on the same day.</p>
               <div v-else class="wide me-timetable"><p class="me-help"><Clock3 :size="15"/> {{ timezone || 'Bookboll calendar timezone' }}</p>
@@ -575,7 +585,6 @@ async function save(draft) {
               <fieldset class="me-publish"><legend>Where customers can join</legend><label><input type="checkbox" v-model="form.show_on_marketplace"/><Globe :size="17"/> Bookboll marketplace</label><label><input type="checkbox" v-model="form.show_on_provider_site"/><Store :size="17"/> Your business website</label><small>{{ publishedIn }}. Marketplace listings go through approval.</small></fieldset>
             </div>
             <p v-if="error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
-            <div v-if="discard" class="me-discard" role="alert"><b>Discard unsaved changes?</b><button class="btn btn-secondary" type="button" @click="discard=false">Keep editing</button><button class="btn btn-secondary" type="button" @click="emit('close')">Discard</button></div>
           </form>
         </div>
         <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)">Save draft &amp; exit</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
@@ -628,7 +637,10 @@ async function save(draft) {
 .me-fees{border-top:1px solid var(--border);padding-top:14px}.me-fees h4,.me-fees dl{margin:0}.me-fees dl>div{display:flex;justify-content:space-between;gap:14px;margin-top:8px;font-size:13px}.me-fees dd{margin:0;font-weight:600;text-align:end}.me-fees p{font-size:13px;color:var(--text-muted);line-height:1.5}.me-fees details summary{cursor:pointer;font-size:13px;font-weight:600}.me-fees details .me-fields{padding:0}
 .me-review h4 { font-size:15px; margin:22px 0 8px; }.me-review dl { margin:0; }.me-review dl>div { display:grid; grid-template-columns:30% 1fr; gap:16px; padding:9px 0; border-bottom:1px solid var(--border); font-size:13px; line-height:1.6; }.me-review dt { color:var(--text-muted); }.me-review dd { margin:0; }.me-line { display:block; }
 .me-publish { margin-top:22px; }.me-publish label { min-height:36px; }.me-publish small { display:block; margin-top:8px; }
-.me-error { font-size:13px; color:var(--danger-ink,#ba3535); margin:16px 0 0; }.me-discard { position:sticky; bottom:0; background:var(--surface); border:1px solid var(--border); border-radius:8px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px; margin-top:16px; }
+.me-error { font-size:13px; color:var(--danger-ink,#ba3535); margin:16px 0 0; }
+.me-date-action { background:var(--primary-soft,#e8f5f2); border:1px solid var(--primary); color:var(--primary-ink,var(--primary)); gap:6px; }
+.me-date-action:hover { background:var(--primary); color:#fff; }
+.me-date-action:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .me-footer { border-top:1px solid var(--border); }.me-footer>div { display:flex; gap:10px; }.me-footer button { white-space:nowrap; }
 @media(max-width:760px) {
  .me-shell { display:flex; flex-direction:column; }.me-steps { flex-direction:row; overflow:auto; padding:6px 10px; border:0; border-bottom:1px solid var(--border); }.me-steps button { flex-shrink:0; align-items:center; padding:7px; gap:5px; }.me-steps small { display:none; }.me-body { flex:1; }.me-title,.me-footer { padding:14px 16px; }
