@@ -339,6 +339,7 @@ class BusinessWalletLedger
             abort_if($p->wiseTransfer()->whereNotNull('submitted_at')->exists(), 409, 'This payout was submitted to Wise. Refresh its status; do not pay it manually again.');
             abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe settlement or fee conversion is still pending. Wait for confirmation before transferring.');
             abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
+            app(CustomerBookingCredit::class)->assertPayoutBacking();
             $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->cycle, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);
 

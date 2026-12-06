@@ -226,6 +226,16 @@ class CustomerBookingCredit
         return $result;
     }
 
+    /** Called while the shared payout-owner lock is held. Pooled cash belonging
+     * to other customers cannot cover a spent-credit source reversal. */
+    public function assertPayoutBacking(): void
+    {
+        if (!$this->backingRisk()['hold_minor']) return;
+        $account=BookbollTreasuryAccount::where('mode','recorded')->first();
+        abort_unless($account && app(BookbollWallet::class)->balances($account)['negative_minor']>=0,
+            409,'Customer credit backing has a shortfall. Recover or fund it before sending payouts.');
+    }
+
     private function postUse(CreditUse $use, bool $reverse): void
     {
         $p=$use->payment; $context=$p->financial_context; $source=$use->credit->payment;

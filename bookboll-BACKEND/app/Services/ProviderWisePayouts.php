@@ -34,6 +34,7 @@ class ProviderWisePayouts
 
     private function payable(BusinessWalletPayout $p): void
     {
+        app(CustomerBookingCredit::class)->assertPayoutBacking();
         abort_unless($p->status === 'pending' && $p->amount_minor > 0, 409, 'This payout is no longer pending.');
         abort_if($this->ledger->balances($p->wallet)['available_minor'] < 0 || $this->ledger->pendingProcessingCosts($p->wallet) > 0,
             409, 'Refunds, charges or unsettled fees reduced the available balance. Cancel and recalculate this request before sending.');

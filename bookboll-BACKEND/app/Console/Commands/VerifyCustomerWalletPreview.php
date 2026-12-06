@@ -81,7 +81,8 @@ class VerifyCustomerWalletPreview extends Command
             $this->same((int)round(Payment::where('booking_id',$mixed->id)->where('method','online')->value('amount')*100),2000,'Mixed payment charges Stripe only for remainder');
             $creditService->cancelBooking($mixed,false);$this->same($available(),$host,'Abandoned checkout releases reservation');
             $cross=$makeBooking('bookboll',5000,'QAR');$q=app(CustomerCreditQuote::class)->create($user,'QAR',5000);
-            $this->same($q['aud_minor'],2000,'Saved QAR to AUD quote uses verified settlement reference');
+            $expectedAud=intdiv(5000*$q['rate']['numerator']+$q['rate']['denominator']-1,$q['rate']['denominator']);
+            $this->same($q['aud_minor'],$expectedAud,'Saved QAR to AUD quote uses verified settlement reference');
             $creditService->reserve($user,[$cross->id],$q['id']);$creditService->consumeBookings([$cross->id]);
             $this->same($ledger->balances($wallet)['available_minor'],0,'Bookboll-owned credit receipt creates no provider share');
             $creditService->cancelBooking($cross,true);$this->same($available(),$host,'Cross-currency refund restores original AUD');

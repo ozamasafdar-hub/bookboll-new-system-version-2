@@ -80,3 +80,14 @@ it('runs deployed wallet acceptance checks with every synthetic row rolled back'
     finally{DB::connection()->setDatabaseName($database);}
     expect([Payment::count(),Credit::count(),CreditUse::count(),DB::transactionLevel()])->toBe($before);
 });
+
+it('stops a provider payout when spent event credit loses its backing',function(){
+    $ledger=app(BusinessWalletLedger::class);
+    $this->wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
+    $payout=$ledger->requestMonthEnd($this->wallet,\Carbon\CarbonImmutable::parse('2027-01-01 08:00:00','UTC'));
+    $this->source->update(['status'=>'refunded']);
+    expect(fn()=>$ledger->markPaid($payout,$this->admin->id,'QA backing check',null))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'Customer credit backing has a shortfall');
+    expect($payout->fresh()->status)->toBe('pending')
+        ->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
+});
