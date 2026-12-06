@@ -398,7 +398,7 @@ const calendarDays = computed(() => {
 const todayIso = computed(() => { props.open; return localCalendarDate() })
 
 async function toggleRecurringDate(iso) {
-  if (!iso || iso < todayIso || iso === bookingDate.value) return
+  if (!iso || iso < todayIso.value || iso === bookingDate.value) return
   if (!selectedSlot.value || !listingId.value) return
 
   if (recurringDates.value.includes(iso)) {
