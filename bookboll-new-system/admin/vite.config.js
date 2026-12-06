@@ -18,13 +18,15 @@ export default defineConfig({
         const payments = Object.values(context.bundle).find(chunk => contains(chunk, '/pages/Payments.vue'))
         if (payments) {
           const files = new Set()
+          const styles = new Set()
           const collect = chunk => {
             if (!chunk || files.has(chunk.fileName)) return
             files.add(chunk.fileName)
+            for (const file of chunk.viteMetadata?.importedCss || []) styles.add(file)
             for (const dependency of chunk.imports) collect(context.bundle[dependency])
           }
           collect(payments)
-          tags.unshift({ tag: 'script', injectTo: 'head', children: `if(location.pathname==='/payments'||location.pathname==='/bookboll-fees'){for(const file of ${JSON.stringify([...files])}){const link=document.createElement('link');link.rel='modulepreload';link.crossOrigin='';link.href='/'+file;document.head.append(link)}}` })
+          tags.unshift({ tag: 'script', injectTo: 'head', children: `if(location.pathname==='/payments'||location.pathname==='/bookboll-fees'){for(const [rel,files] of [['modulepreload',${JSON.stringify([...files])}],['preload',${JSON.stringify([...styles])}]]){for(const file of files){const link=document.createElement('link');link.rel=rel;if(rel==='preload')link.as='style';link.crossOrigin='';link.href='/'+file;document.head.append(link)}}}` })
         }
         return tags
       },
