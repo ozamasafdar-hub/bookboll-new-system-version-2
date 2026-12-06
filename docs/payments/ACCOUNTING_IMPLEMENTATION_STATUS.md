@@ -36,6 +36,10 @@ The MariaDB verifier caught ISO timestamp strings that SQLite accepted; debt due
 
 ## Work remaining before authoritative operation
 
+Railway preview deployment `41187ddb-a717-46de-ae43-862306464310`, code `f3f9d11a9cc90e365d4bf69b073cde18a63116c2`, succeeded on 6 December 2026. `/up` returned HTTP 200. At 03:28 Qatar time the journal passed 49 checks against `bookboll_preview`; the existing provider and company wallet verifiers also passed 38 and 44 checks respectively. Their records rolled back and no external payment calls were made by these verifiers. [Machine-readable evidence](accounting-shadow-preview-verification-2026-12-06.json).
+
+The preview's imported-history inventory contains 6,108 candidate online receipts: 6,057 bookings and 51 memberships. Only 85 have the complete saved fields checked by this inventory; 6,023 lack exact settlement amounts, including 6,017 also missing confirmed processing/settlement identity/payer metadata. This is **an evidence-coverage gap in the imported preview data, not a finding that money is missing or a count of live Stripe payments**. Backfill must resolve each real processor/account identity and source receipt before migration can reconcile. Do not invent rates, owners or historical adjusting entries to make these totals agree. Continuous capture ingestion remains off, and the 30-day complete shadow observation has not started.
+
 | Area | Remaining work and gate |
 | --- | --- |
 | Source coverage | Persistent adapters for every F01–F26 family, original pending capture, offline fee assessment/cancellation, plans/domains, promotions and supplier obligations. Capture-field completeness alone is insufficient. |
