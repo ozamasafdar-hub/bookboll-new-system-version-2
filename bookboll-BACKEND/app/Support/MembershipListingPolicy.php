@@ -10,7 +10,12 @@ class MembershipListingPolicy
     public const SOURCE = 'membership_listing';
     public static function business(ClassProgram $p): ?Business
     {
+        if ($p->operator_type === 'bookboll') return null;
+        if ($p->operator_type === 'provider') return $p->operating_business_id ? Business::find($p->operating_business_id) : null;
         $venue = $p->venue;
+        // An explicit company operator must not fall back to a former program
+        // owner's business after a reviewed venue reassignment.
+        if ($venue?->operator_type === 'bookboll') return null;
         $owner = $p->mapped_owner_user_id ?: $p->owner_user_id;
         return $venue?->business_id ? Business::find($venue->business_id)
             : Business::forOwnerId(ctype_digit((string) $owner) ? (int) $owner : null);
@@ -59,6 +64,10 @@ class MembershipListingPolicy
     {
         $venues = AccessScope::allowedVenueIds($user);
         if ($venues !== null) $query->whereIn('id', AccessScope::scopedProgramIds($user, $venues));
+        if ($user && !AccessScope::isPlatform($user)) {
+            $business=AccessScope::businessId($user);
+            $query->where(fn($q)=>$q->whereNull('operator_type')->orWhere(fn($w)=>$w->where('operator_type','provider')->where('operating_business_id',$business ?: -1)));
+        }
         return $query;
     }
     public static function retired()

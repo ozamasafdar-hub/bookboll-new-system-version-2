@@ -32,7 +32,7 @@ final class PaymentFinancialContext
 
     public static function forNewBooking(Booking $booking): array
     {
-        $venue = Venue::find($booking->venue_id);
+        $venue = $booking->relationLoaded('venue') ? $booking->getRelation('venue') : Venue::find($booking->venue_id);
         $business = $venue?->business_id ? Business::find($venue->business_id)
             : ($venue?->owner_user_id ? Business::forOwnerId($venue->owner_user_id) : null);
         $operator = $venue?->operator_type;
@@ -87,6 +87,7 @@ final class PaymentFinancialContext
                 $context['offline_fee_rate'] = $rate['rate'];
                 $context['offline_fee_source'] = $rate['source'];
                 $context['offline_fee_minor'] = Money::split(Money::toMinor($booking->total_price, $currency), $rate['rate'])['fee'];
+                $context['offline_fee_basis_minor'] = Money::toMinor($booking->total_price, $currency);
                 $context['offline_fee_accepted_at'] = now()->toIso8601String();
                 $context['offline_fee_accepted_by'] = auth()->id();
             }

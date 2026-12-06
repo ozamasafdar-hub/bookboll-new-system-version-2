@@ -12,6 +12,7 @@ class BusinessWalletStatement
 {
     public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries, ?array &$summary = null)
     {
+        app(FinancialHandoverAccounting::class)->synchronize($wallet->business_id);
         // A payment and its deductions are one wallet credit. Processing hold
         // transfers net to zero and must never look like extra payments/refunds.
         $key = "CASE
@@ -78,8 +79,10 @@ class BusinessWalletStatement
         $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->processingAt(now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
         $stripeStates = app(StripeWalletAvailability::class)->paymentStates($paymentIds->all());
         $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates) {
+        $handovers=app(FinancialHandoverDetails::class)->forLots($rows->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers) {
             $entry = $rows[$group->entry_id];
+            $entry->setAttribute('handover',$handovers[$entry->metadata['handover_lot_id']??0]??null);
             $refund = $refunds->get($entry->payment?->payment_refund_id);
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
             $activeRefund = $refund && !in_array($refund->status,['failed','canceled'],true);
@@ -89,6 +92,8 @@ class BusinessWalletStatement
                     : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ($stripeStates[$group->payment_id]['status'] ?? 'Awaiting Stripe confirmation'));
             } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {
                 $status = $group->net_minor>0?'Reversed':($activeRefund && $refund->status!=='succeeded'?'Pending':'Completed');
+            } elseif ($entry->metadata['handover_lot_id']??null) {
+                $status=$entry->stripe_settlement_required?($stripeStates[$group->payment_id]['status']??'Under process'):'Completed';
             }
             $entry->setAttribute('amount_minor',(int)$group->net_minor);
             $entry->setAttribute('statement_id',$group->statement_key);

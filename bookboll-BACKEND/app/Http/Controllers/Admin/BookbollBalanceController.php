@@ -13,7 +13,7 @@ class BookbollBalanceController extends Controller
 {
     private function authorizeActor(Request $r): void
     {
-        $read = $r->isMethod('GET') && preg_match('~/bookboll-balance(?:/(?:statement|earnings(?:/[^/]+)?|activity|transfers(?:/[0-9]+)?))?$~',$r->path());
+        $read = $r->isMethod('GET') && preg_match('~/bookboll-balance(?:/(?:coverage|statement|earnings(?:/[^/]+)?|activity|transfers(?:/[0-9]+)?))?$~',$r->path());
         $permitted = AccountAdministration::isSuperAdmin($r->user())
             || ($read && \App\Support\PaymentRefundAccess::allows($r->user()));
         abort_unless($permitted && !BusinessSupport::session(),403,'Only a superadmin can access Bookboll’s company balance.');
@@ -41,6 +41,12 @@ class BookbollBalanceController extends Controller
                 'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::whereNull('voided_at')->whereNull('conversion->collected_at')->count() : 0],
             'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
         ]);
+    }
+
+    public function coverage(Request $r, BookbollTreasury $service, BookbollWallet $wallet)
+    {
+        $this->authorizeActor($r);
+        return sendSuccess('Bookboll balance breakdown', $wallet->balances($service->account('recorded'),null,true)['coverage']);
     }
 
     public function payoutBanks(Request $r, BookbollTreasury $service)

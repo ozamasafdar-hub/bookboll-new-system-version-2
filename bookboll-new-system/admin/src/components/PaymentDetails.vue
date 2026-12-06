@@ -1,5 +1,7 @@
 <script setup>
 import RefundAttribution from './RefundAttribution.vue'
+import PaymentCostBreakdown from './PaymentCostBreakdown.vue'
+import PromotionBreakdown from './PromotionBreakdown.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X, ArrowLeft, ArrowUpRight, Link2, ReceiptText, RotateCcw, RefreshCw, ChevronRight } from 'lucide-vue-next'
 import { fetchPaymentDetails, previewPaymentRefund, requestPaymentRefund, refreshPaymentRefund, previewCheckoutCollection, collectCheckoutPayment } from '../lib/payments.js'
@@ -157,12 +159,12 @@ onBeforeUnmount(() => { request++ })
         <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
           <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
           <p v-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>
-          <details class="pay-refund-context"><summary>Refund details</summary><RefundAttribution :refund="refund"/></details>
+          <details class="pay-refund-context"><summary>Refund details</summary><RefundAttribution :refund="refund" :fee-payer="data?.processing_cost?.payer"/></details>
           <div class="pay-refund-links"><a v-if="receiptUrl" class="btn pay-stripe-receipt" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16"/> Stripe refund receipt <ArrowUpRight :size="14"/></a><span v-else class="pay-muted-action">{{refund.status==='succeeded'?'Stripe receipt is not available for this record.':'Receipt available after Stripe confirmation.'}}</span><button v-if="canRefund&&data.can_refresh_refund" class="btn" :disabled="refundBusy||reviewBusy" @click="refreshRefund"><RefreshCw :size="14"/> Check status</button></div>
         </section>
         <section v-if="data?.wallet_adjustments?.length" class="pay-detail-section" aria-label="Wallet charges">
           <h3>Wallet charges</h3><dl class="pay-detail-facts">
-            <div v-for="(fee,index) in data.wallet_adjustments" :key="index"><dt>{{fee.label}}<small>{{fee.status}}</small></dt><dd>{{money(fee.amount,fee.currency)}}</dd></div>
+            <div v-for="(fee,index) in data.wallet_adjustments" :key="index"><dt>{{fee.label}}<small>{{fee.status}} · Paid by {{fee.payer_label||'provider'}}</small></dt><dd>{{money(fee.amount,fee.currency)}}<router-link v-if="fee.entry_id" :to="{path:'/payment-setup',query:{business:String(fee.business_id),wallet:String(fee.wallet_id),entry:String(fee.entry_id)}}" @click="emit('close',{navigating:true})">View wallet charge ↗</router-link></dd></div>
           </dl>
         </section>
         <TransactionCustomer v-for="(contact,index) in contacts" :key="contact.booking_customer_id || contact.member_id || index" :record="contact" @navigate="emit('close',{navigating:true})"/>
@@ -189,8 +191,8 @@ onBeforeUnmount(() => { request++ })
             <div><dt>Provider net earnings</dt><dd>{{money(data.offline_breakdown.net_amount,data.offline_breakdown.currency)}}</dd></div>
           </dl>
         </section>
-        <ProviderPaymentSummary v-if="providerPayment && !loading && !error" :payment="providerPayment" :platform="data.perspective==='platform'" :share="data.provider_share_view ? current : null" :refund="refund" @booking="row=>emit('booking',row,false)" @navigate="emit('close',{navigating:true})"/>
-        <RecordLinks @navigate="emit('close',{navigating:true})" v-if="(!providerPayment && !checkout || current.source==='subscription') && !loading && !error" :booking-id="current.booking_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-booking="current.can_view_booking === false" current="payment"/>
+        <ProviderPaymentSummary v-if="providerPayment && !loading && !error" :payment="providerPayment" :platform="data.perspective==='platform'" :share="data.provider_share_view ? current : null" :costs="data.cost_components" :refund="refund" @booking="row=>emit('booking',row,false)" @navigate="emit('close',{navigating:true})"/>
+        <RecordLinks @navigate="emit('close',{navigating:true})" v-if="(!providerPayment && !checkout || data?.records?.member_id) && !loading && !error" :booking-id="current.booking_id" :member-id="data?.records?.member_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-booking="current.can_view_booking === false" current="payment"/>
         <section v-if="refundOpen" class="pay-refund-confirm" aria-labelledby="refund-title">
           <h3 id="refund-title">Refund the original Stripe payment</h3>
           <p v-if="data.refund_disabled_reason" class="pay-notice">{{ data.refund_disabled_reason }}</p>
@@ -225,6 +227,8 @@ onBeforeUnmount(() => { request++ })
           <div v-if="connected.length" class="pay-connections"><button v-for="p in connected" :key="p.id" class="pay-connection" :disabled="refundBusy || reviewBusy" @click="inspect(p)"><div><span class="pay-connection-relation">{{ p.row_kind === 'receipt' ? 'Original receipt · split below' : p.relationship }}</span><b>{{ category(p) }}</b><small>{{ p.payment_id || '#' + p.id }} · {{ p.recipient_label }}<template v-if="p.booking_ref"> · {{ p.booking_ref }}</template></small></div><div class="pay-connection-value"><b>{{ money(p.amount,p.currency) }}</b><span class="pay-status" :class="'pay-status-' + p.status">{{ labelFor(statusOptions,p.status) }}</span></div><ChevronRight :size="16" /></button></div>
           <p v-else class="pay-connections-empty">No connected transactions recorded.</p>
         </details>
+        <section v-if="!checkout && !providerPayment && data?.cost_components?.length" class="pay-detail-section"><h3>Costs and who paid them</h3><PaymentCostBreakdown :costs="data.cost_components"/></section>
+        <PromotionBreakdown v-if="!checkout && !providerPayment" :promotion="current.promotion" :currency="current.currency"/>
         <details v-if="data?.processing_cost && current.method==='online' && (data.perspective==='platform'||data.processing_cost.payer==='provider')" class="pay-detail-section pay-disclosure"><summary>Stripe fee for this online payment</summary><StripeProcessingCost :key="data.processing_cost_payment_id" :payment-id="data.processing_cost_payment_id" :scope="data.provider_share_view?'booking':'checkout'" :membership="current.source==='subscription'"/></details>
         <details v-if="data?.bulk_history?.length" class="pay-review-history"><summary>Superadmin change history ({{ data.bulk_history.length }})</summary><ol><li v-for="entry in data.bulk_history" :key="entry.id + ':' + entry.row_id"><b>{{ entry.action === 'mark_paid' ? 'Marked paid' : 'Allocation changed' }} · audit #{{ entry.id }}</b><small>{{ entry.actor_name }} · {{ entry.created_at }}</small><p>{{ entry.reason }}</p><p>{{ category(entry.before) }} · {{ entry.before.recipient_label }} · {{ entry.before.status }} → {{ category(entry.after) }} · {{ entry.after.recipient_label }} · {{ entry.after.status }}<br/>{{ money(entry.after.amount,entry.after.currency) }}</p></li></ol></details>
         <details v-if="current.notes" class="pay-detail-note"><summary>Original payment note</summary><p>{{ current.notes }}</p></details>

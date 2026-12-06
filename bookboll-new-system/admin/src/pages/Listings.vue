@@ -37,6 +37,7 @@ import CreationSteps from '../components/CreationSteps.vue'
 import ListingStartTimes from '../components/ListingStartTimes.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
 import ListingPayments from '../components/ListingPayments.vue'
+import ListingComebackOffer from '../components/ListingComebackOffer.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
@@ -695,6 +696,7 @@ function rowState(row) {
   if (eligibility === 'paused' && approval === 'pending' && hasSnapshot) return 'resubmitted'
   if (eligibility === 'paused') return 'paused'
   if (approval === 'rejected') return 'paused'
+  if (approval === 'changes_requested') return 'changes_requested'
   if (approval === 'pending') return 'pending_new'
   return 'active'
 }
@@ -711,6 +713,7 @@ function marketplaceState(l) {
     return { on: true, cls: 'live', icon: 'live', suffix: 'Live', live: true, tip: 'Live on the Bookboll marketplace.' }
   }
   if (st === 'paused')  return { on: true, cls: 'action', icon: 'action', suffix: 'Action required', live: false, tip: 'Paused by Bookboll — open the listing, make the requested changes and resubmit.' }
+  if (st === 'changes_requested') return { on: true, cls: 'action', icon: 'action', suffix: 'Changes requested', live: false, tip: 'Open the listing, make the requested changes and resubmit. Existing booked services are unaffected.' }
   return { on: true, cls: 'pending', icon: 'review', suffix: 'Under review', live: false, tip: 'Awaiting Bookboll approval — it will go live on the marketplace once approved.' }   // pending_new / resubmitted
 }
 // Provider's own white-label site state (no approval needed).
@@ -986,6 +989,7 @@ function defaultForm() {
     loyalty_points: 0, booking_color: '#10b981', listing_type: 'per_space',
     max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null, offline_commission_rate: null,
     extension_pricing: 'none', extension_value: 0, extension_max_slots: 1,
+    comeback_offer: { enabled: false, discount_pct: 10, max_discount: null },
   }
 }
 
@@ -1739,6 +1743,7 @@ async function save() {
     ...(canSetBookingAccess.value ? {show_on_admin: form.value.show_on_admin !== false, show_on_customer: form.value.show_on_customer !== false} : {}),
     loyalty_points: Number(form.value.loyalty_points) || 0,
     booking_color: form.value.booking_color,
+    comeback_offer: form.value.comeback_offer,
     listing_type: 'per_space',   // all listings are per-space; per-person is handled via Events now
     max_bookings_per_slot: Number(form.value.max_bookings_per_slot) || 1,
     show_slot_capacity: form.value.show_slot_capacity !== false,
@@ -3005,6 +3010,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @deposit-change="changes => { Object.assign(pay, changes); markDirty() }" />
 
         <!-- CONNECTED ADD-ONS -->
+        <ListingComebackOffer v-show="listingStep === 'extras'" :model-value="form.comeback_offer" :currency="payCur" :price="Number(form.base_price) || 100" :rate="effectiveCommissionRate" :bookboll-owned="locationIsBookbollOwned" :can-authorize="isSuperAdmin || userRole === 'provider'" @update:model-value="value => { form.comeback_offer = value; markDirty() }" />
         <section v-show="listingStep === 'extras'" class="section-card" >
           <div class="section-head">
             <span class="tick" :class="{ done: addonsComplete }"><Check :size="12" /></span>

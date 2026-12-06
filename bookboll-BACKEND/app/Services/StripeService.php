@@ -365,12 +365,14 @@ class StripeService
                 StripeSession::where('session_id', $sessionId)->lockForUpdate()->first();
 
                 if ($expireStripeSession && ($session->status ?? null) === 'open') {
-                    $stripeClient->checkout->sessions->expire($sessionId);
+                    $session = $stripeClient->checkout->sessions->expire($sessionId);
                     Log::info('Expired Stripe checkout session on abandonment', [
                         'session_id' => $sessionId,
                         'source'     => $source,
                     ]);
                 }
+
+                \App\Support\BookingPromotionUsage::recordStripeOutcome($sessionId, $session);
 
                 if ($cancelPendingBookings && $source === 'customer' && ! empty($bookingIds)) {
                     $this->cancelUnpaidBookingsForCheckout($bookingIds, 'Payment was not completed.');

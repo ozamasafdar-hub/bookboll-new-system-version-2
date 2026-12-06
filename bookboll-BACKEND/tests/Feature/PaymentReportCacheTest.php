@@ -32,6 +32,17 @@ it('reuses normalized reports but invalidates committed writes and never caches 
         expect(PaymentReportCache::version())->toBe($version);
         DB::table('users')->where('id',-1)->update(['name'=>'Renamed']);
         expect(PaymentReportCache::version())->not->toBe($version);
+        foreach (['provider_members'=>['name'=>'Changed'], 'provider_member_payments'=>['amount'=>10],
+            'business_wallet_debts'=>['amount_minor'=>100], 'permissions'=>['name'=>'Changed'],
+            'financial_contracts'=>['original_operator'=>'provider'],
+            'financial_contract_assignments'=>['operator'=>'provider'],
+            'venue_business_transfers'=>['status'=>'review'],
+            'venue_financial_handovers'=>['status'=>'proposed'],
+            'financial_handover_lots'=>['amount_minor'=>100]] as $table=>$values) {
+            $version = PaymentReportCache::version();
+            DB::table($table)->where('id',-1)->update($values);
+            expect(PaymentReportCache::version())->not->toBe($version);
+        }
     } finally {
         while (DB::transactionLevel()) DB::rollBack();
         DB::beginTransaction();

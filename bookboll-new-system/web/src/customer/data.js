@@ -135,10 +135,11 @@ export async function loadProgram(id) {
   return apiLoadProgram(id, brandOwnerId)
 }
 
-export function loadMembershipBillingQuote(id, planId, startTrial, paymentOption = null) {
+export function loadMembershipBillingQuote(id, planId, startTrial, paymentOption = null, promocode = null) {
   const query = { start_trial: startTrial ? 1 : 0 }
   if (planId != null) query.plan_id = planId
   if (paymentOption) query.payment_option = paymentOption
+  if (promocode) query.promocode = promocode
   if (brandOwnerId) query.brand_owner = String(brandOwnerId)
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/billing-quote`, { query })
 }
@@ -178,9 +179,9 @@ export function confirmMembershipCardSetup(memberId, requestId, cancelled) {
   })
 }
 
-export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted) {
+export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted, promocode = null) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
-    method: 'POST', body: { request_id: requestId, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+    method: 'POST', body: { request_id: requestId, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), ...(promocode ? { promocode } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
   })
 }
 

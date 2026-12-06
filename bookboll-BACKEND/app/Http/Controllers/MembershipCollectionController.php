@@ -22,7 +22,7 @@ class MembershipCollectionController extends Controller
     public function purchase(Request $request, string $uuid)
     {
         $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1',
-            'payment_option' => 'nullable|in:monthly,upfront', 'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
+            'payment_option' => 'nullable|in:monthly,upfront', 'promocode'=>'nullable|string|max:100', 'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
 
         return sendSuccess('Membership checkout ready', ['url' => $this->collections->purchase($program, $request->user(), $data['brand_owner'] ?? null, $data['request_id'], $data['plan_id'] ?? null, $data)]);
@@ -30,18 +30,22 @@ class MembershipCollectionController extends Controller
 
     public function quote(Request $request, string $uuid)
     {
-        $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1', 'start_trial' => 'sometimes|boolean', 'payment_option' => 'nullable|in:monthly,upfront']);
+        $data = $request->validate(['brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1', 'promocode'=>'nullable|string|max:100', 'start_trial' => 'sometimes|boolean', 'payment_option' => 'nullable|in:monthly,upfront']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
         abort_unless(MembershipListingPolicy::visible($program, $data['brand_owner'] ?? null), 404);
         MembershipListingPolicy::requireOnlineEnrolment($program);
         $plan = empty($data['plan_id']) ? null : ProviderMemberPlan::where('program_id', $program->id)
             ->where('public_sale', true)->where('active', true)->findOrFail($data['plan_id']);
-        return sendSuccess('Membership terms', MembershipBillingQuote::for($program, $plan, $request->boolean('start_trial'), $data['payment_option'] ?? null));
+        $quote = MembershipBillingQuote::for($program, $plan, $request->boolean('start_trial'), $data['payment_option'] ?? null);
+        return sendSuccess('Membership terms', \App\Support\MembershipPromotion::quote($program,$quote,$request->user('sanctum') ?: $request->user(),$data['promocode'] ?? null,
+            !empty($data['brand_owner']) ? 'provider_site' : 'marketplace'));
     }
 
     private function member(Request $request, int $id): ProviderMember
     {
-        return ProviderMember::whereIn('program_id', MembershipListingPolicy::scope(ClassProgram::query(), $request->user())->select('id'))->findOrFail($id);
+        $member=\App\Support\MembershipFinancialAccess::financeQuery($request->user())->findOrFail($id);
+        abort_unless(\App\Support\MembershipFinancialAccess::canCollect($request->user(),$member),403,'This membership collection belongs to its recorded financial owner.');
+        return $member;
     }
 
     public function link(Request $request, int $id)

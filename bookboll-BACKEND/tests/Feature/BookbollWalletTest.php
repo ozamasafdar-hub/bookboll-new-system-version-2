@@ -34,6 +34,22 @@ function bwClear($t,array $payments,string $status='paid',string $id='po_bw'):ar
     app(StripeWalletAvailability::class)->recordPayout($po);
     return $po;
 }
+it('explains a negative company balance from linked ledger records without posting or counting pending income',function(){
+    $p=bwPayment($this,'bookboll','bookboll');
+    $p->forceFill(['status'=>'refunded'])->saveQuietly();
+    $this->account->entries()->create(['type'=>'stripe_dispute_fee','event_key'=>'coverage-dispute','payment_id'=>$p->id,
+        'amount_minor'=>-2500,'description'=>'Stripe dispute fee']);
+    bwPayment($this,'bookboll','bookboll'); // Confirmed Stripe payment, still under process.
+    $this->account->update(['reserve_minor'=>200]);
+    $before=BookbollTreasuryEntry::count();
+    $summary=$this->wallet->balances($this->account,null,true);
+    expect($summary['negative_minor'])->toBe(-3000)->and($summary['under_process_minor'])->toBe(9700)
+        ->and($summary['coverage']['amount_minor'])->toBe(-3000)
+        ->and(array_sum(array_column($summary['coverage']['entries'],'amount_minor')))->toBe(-3000)
+        ->and(collect($summary['coverage']['entries'])->where('payment_id',$p->id)->sum('amount_minor'))->toBe(-2800)
+        ->and(BookbollTreasuryEntry::count())->toBe($before);
+    $this->getJson('/api/admin/bookboll-balance/coverage')->assertOk()->assertJsonPath('data.amount_minor',-3000);
+});
 it('calculates ownership for every online module and origin without using the pooled amount',function($operator,$payer,$source,$channel,$type){
     $p=bwPayment($this,$operator,$payer,$source,$channel,$type);
     $expected=($operator==='bookboll'?10000:1000)-($payer==='bookboll'?300:0);

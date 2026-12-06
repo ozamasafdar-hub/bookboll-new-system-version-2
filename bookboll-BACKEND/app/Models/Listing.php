@@ -38,6 +38,7 @@ class Listing extends Model
     }
 
     protected $fillable = [
+        'comeback_offer',
         'created_by',
         'name',
         'status',
@@ -92,6 +93,7 @@ class Listing extends Model
     ];
 
     protected $casts = [
+        'comeback_offer'          => 'array',
         'payment_options'         => 'array',
         'images_urls'             => 'array',
         'amenities'               => 'array',
@@ -155,6 +157,9 @@ class Listing extends Model
     protected static function booted(): void
     {
         static::saving(function (self $listing) {
+            if ($listing->isDirty('comeback_offer')) {
+                $listing->comeback_offer = \App\Support\ListingComebackOffer::normalize($listing, $listing->comeback_offer);
+            }
             $fallback = ($listing->attributes['status'] ?? 'active') === 'active';
 
             foreach (['show_on_admin', 'show_on_customer'] as $flag) {
@@ -720,6 +725,7 @@ class Listing extends Model
     protected function activityLogAttributes(): array
     {
         return [
+            'comeback_offer',
             'name',
             'status',
             'venue_id',

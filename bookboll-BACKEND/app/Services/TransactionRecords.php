@@ -13,6 +13,7 @@ use App\Models\ProviderMemberPayment;
 use App\Models\User;
 use App\Support\AccessScope;
 use App\Support\MembershipListingPolicy;
+use App\Support\MembershipFinancialAccess;
 use App\Support\Money;
 
 final class TransactionRecords
@@ -48,7 +49,7 @@ final class TransactionRecords
     public function booking(User $actor, Booking $booking): array
     {
         if (!$actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
-            || !AccessScope::canAccessBooking($actor, $booking) || !$booking->user) {
+            || !AccessScope::canReadBooking($actor, $booking) || !$booking->user) {
             return [];
         }
 
@@ -110,7 +111,7 @@ final class TransactionRecords
             return null;
         }
 
-        return ProviderMember::with('program.venue')->whereIn('program_id', MembershipListingPolicy::scope(ClassProgram::query(), $actor)->select('id'))->find($id);
+        return MembershipFinancialAccess::financeQuery($actor)->with('program.venue')->find($id);
     }
 
     /** Resolve links once per statement page, including fees posted before the payment ID was stored on the entry. */
@@ -138,9 +139,9 @@ final class TransactionRecords
             return collect();
         }
 
-        $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor)->select('id');
         return ProviderMemberPayment::whereKey($receiptIds->filter()->unique()->values()->all())
-            ->whereIn('member_id', ProviderMember::whereIn('program_id', $programs)->select('id'))->pluck('member_id', 'id');
+            ->whereIn('member_id', MembershipFinancialAccess::financeQuery($actor)->select('id'))->get()
+            ->filter(fn($receipt)=>$this->canReadReceipt($actor,$receipt))->pluck('member_id','id');
     }
 
     public function walletEntry(User $actor, BusinessWalletEntry $entry): array
@@ -153,7 +154,7 @@ final class TransactionRecords
         if ($id = $entry->metadata['member_payment_id'] ?? null) {
             $receipt = ProviderMemberPayment::find($id);
             $member = $this->visibleMember($actor, $receipt?->member_id);
-            if ($member) {
+            if ($member && $this->canReadReceipt($actor,$receipt,$member)) {
                 return $this->member($actor, $member) + ['receipt_id' => $receipt->id];
             }
         }
@@ -174,13 +175,18 @@ final class TransactionRecords
 
     public function receipts(User $actor, ProviderMember $member)
     {
+        if(!MembershipFinancialAccess::canReadMoney($actor,$member)) return collect();
         $receipts = $member->payments()->latest('id')->get();
         $orders = MembershipCollection::where('member_id', $member->id)->where('program_id', $member->program_id)
             ->whereIn('reference', $receipts->pluck('request_id'))->whereNotNull('payment_id')->get()->keyBy('reference');
+        $visible=app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($orders->pluck('payment_id')->all())->pluck('id')->flip();
+        $receipts=$receipts->filter(fn($receipt)=>($order=$orders->get($receipt->request_id))
+            ? $visible->has($order->payment_id) : $this->canReadReceipt($actor,$receipt,$member));
         $entries = collect();
-        $business = MembershipListingPolicy::business($member->program);
-        if ($business && $actor->hasAnyCapability(['view_wallet', 'manage_payouts'])) {
-            $entries = BusinessWalletEntry::with('wallet:id,business_id,currency')->whereHas('wallet', fn ($q) => $q->where('business_id', $business->id))
+        $businessId=AccessScope::businessId($actor);
+        if ($actor->hasAnyCapability(['view_wallet', 'manage_payouts']) && (AccessScope::isPlatform($actor)||$businessId)) {
+            $entries = BusinessWalletEntry::with('wallet:id,business_id,currency')
+                ->when(!AccessScope::isPlatform($actor),fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',$businessId)))
                 ->where(function ($q) use ($orders, $receipts) {
                     $q->where(fn ($online) => $online->where('type', 'online_payment')->whereIn('payment_id', $orders->pluck('payment_id')))
                         ->orWhere(fn ($offline) => $offline->where('type', 'offline_fee')->where('amount_minor', '<', 0)->whereIn('metadata->member_payment_id', $receipts->modelKeys()));
@@ -205,5 +211,29 @@ final class TransactionRecords
             return $receipt->toArray() + ['collection_origin'=>$origin, 'recorded_by_name'=>$recorders->get($receipt->recorded_by), 'payment_id' => $payment, 'platform_fee' => $receipt->platform_fee_minor === null ? null : Money::toMajor($receipt->platform_fee_minor, $member->currency),
                 'wallet_record' => $entry ? ['id' => $entry->id, 'wallet' => $entry->wallet_id, 'business' => $entry->wallet->business_id, 'currency' => $entry->wallet->currency] : null];
         });
+    }
+
+    /** Offline receipts belong to the financial owner when recorded, never today's venue operator. */
+    public function canReadReceipt(User $actor,ProviderMemberPayment $receipt,?ProviderMember $member=null): bool
+    {
+        if(AccessScope::isPlatform($actor)) return true;
+        $business=AccessScope::businessId($actor);if(!$business)return false;
+        if($receipt->method==='stripe' && ($payment=MembershipCollection::where('member_id',$receipt->member_id)
+            ->where('reference',$receipt->request_id)->whereNotNull('payment_id')->value('payment_id')))
+            return app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($payment)->exists();
+        $context=$receipt->financial_context;
+        if(is_string($context))$context=json_decode($context,true);
+        if(is_array($context)&&array_key_exists('business_id',$context))return (int)$context['business_id']===(int)$business;
+        $debt=BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->first();
+        if($debt)return (int)$debt->business_id===(int)$business;
+        $contract=\App\Models\FinancialContract::where('subject_type','member')->where('subject_id',$receipt->member_id)->first();
+        if($contract){
+            $assignment=$contract->assignments()->where('effective_at','<=',$receipt->created_at)->latest('version')->first();
+            $owner=$assignment ? (($assignment->terms['scope']??'')==='future_obligations'
+                ? ($assignment->terms['financial_snapshot']['business_id']??null) : $assignment->business_id) : $contract->original_business_id;
+            return (int)$owner===(int)$business;
+        }
+        $member??=ProviderMember::find($receipt->member_id);
+        return $member && MembershipFinancialAccess::canReadMoney($actor,$member);
     }
 }

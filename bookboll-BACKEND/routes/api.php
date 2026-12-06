@@ -370,16 +370,20 @@ Route::middleware(['auth:sanctum'])->group(function () {
             // Operating agreements for venues Bookboll runs itself: append-only,
             // effective-dated, and never edited in place.
             Route::get('venues/{id}/operating-agreements', [VenueController::class, 'operatingAgreements'])->name('venues.agreements.index');
-            Route::post('venues/{id}/operating-agreements', [VenueController::class, 'storeOperatingAgreement'])->name('venues.agreements.store');
             // Signed contracts go to the PRIVATE disk, never the public image
             // service, and carry no public URL.
-            Route::post('venues/{id}/contracts', [VenueController::class, 'storeVenueContract'])->name('venues.contracts.store');
             // Moving a venue, with an OPTIONAL reconciliation of its history.
             // Reviewed first, because the reconciliation restates what already
             // collected money meant.
             Route::get('venues/{id}/transfer-options', [VenueController::class, 'transferOptions'])->name('venues.transfer-options');
             Route::post('venues/{id}/transfer-preview', [VenueController::class, 'transferPreview'])->name('venues.transfer-preview');
             Route::post('venues/{id}/transfers', [VenueController::class, 'storeTransfer'])->name('venues.transfers.store');
+            Route::get('venues/{id}/transfers/{transfer}', fn(\Illuminate\Http\Request $r,$id,$transfer)=>app(\App\Services\VenueReassignmentService::class)->show($r,(int)$id,(int)$transfer));
+            Route::post('venues/{id}/transfers/{transfer}/cancel', fn(\Illuminate\Http\Request $r,$id,$transfer)=>app(\App\Services\VenueReassignmentService::class)->cancel($r,(int)$id,(int)$transfer));
+            Route::post('venues/{id}/financial-handovers', fn(\Illuminate\Http\Request $r,$id)=>app(\App\Services\VenueFinancialHandoverService::class)->create($r,(int)$id));
+            Route::get('venues/{id}/financial-handovers/{handover}', fn(\Illuminate\Http\Request $r,$id,$handover)=>app(\App\Services\VenueFinancialHandoverService::class)->show($r,(int)$id,(int)$handover));
+            Route::post('venues/{id}/financial-handovers/{handover}/approve', fn(\Illuminate\Http\Request $r,$id,$handover)=>app(\App\Services\VenueFinancialHandoverService::class)->approve($r,(int)$id,(int)$handover));
+            Route::post('venues/{id}/financial-handovers/{handover}/activate', fn(\Illuminate\Http\Request $r,$id,$handover)=>app(\App\Services\VenueFinancialHandoverService::class)->activate($r,(int)$id,(int)$handover));
             // Expanding a pasted Google Maps link into a coordinate (short share
             // links redirect, and the browser cannot read where to cross-origin).
             Route::post('venues/resolve-maps-link', [VenueController::class, 'resolveMapsLink'])->name('venues.resolve-maps-link');
@@ -582,6 +586,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('prepare-payout', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'preparePayout']);
             $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
             Route::get('/',[$c,'index']);
+            Route::get('coverage',[$c,'coverage']);
             Route::get('earnings',[$c,'earnings']);
             Route::get('earnings/{id}',[$c,'earning']);
             Route::get('earnings/{id}/link',[$c,'earningLink']);

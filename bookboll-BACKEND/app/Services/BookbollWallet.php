@@ -73,13 +73,14 @@ class BookbollWallet
     {
         // Imported Wise shares and FX postings are already represented in receipt rows.
         return $a->entries()->where(fn ($q) => $q
-            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee'])->whereNotNull('payment_id'))
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing'])->whereNotNull('payment_id'))
             ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
             ->orderBy('id')->get();
     }
 
-    public function balances(BookbollTreasuryAccount $a, ?Collection $rows = null): array
+    public function balances(BookbollTreasuryAccount $a, ?Collection $rows = null, bool $explain = false): array
     {
+        app(FinancialHandoverAccounting::class)->synchronize(null,true);
         $rows ??= $this->rows();
         $local = $this->localEntries($a);
         $hold = 0;
@@ -87,35 +88,74 @@ class BookbollWallet
             $receipt = Payment::find($id);
             if (!$receipt || !$this->fundingAvailable($receipt)) $hold += max(0,(int)$entries->sum('amount_minor'));
         }
-        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold;
+        $contractStates=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
+        $contractHold=(int)$local->filter(fn($e)=>in_array($e->type,['contract_transfer','contract_backing'],true)
+            && in_array($e->metadata['component']??'', ['held','backing_held'],true)
+            && empty($contractStates[$e->payment_id]['released_at']))->sum('amount_minor');
+        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold;
         $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
             ->whereNotIn('id',$local->where('type','bank_transfer')->pluck('transfer_id'))->sum('debit_minor');
         $states = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['fx_held_minor'] ? [] : $r['stripe_availability']])->all();
         $pending = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['under_process_minor']])->all();
+        foreach($local->whereIn('type',['contract_transfer','contract_backing'])->groupBy('payment_id') as $id=>$entries){
+            $states[$id] ??= $contractStates[$id]??[];
+            if(empty($contractStates[$id]['released_at'])) $pending[$id]=max(0,($pending[$id]??0)+(int)$entries
+                ->filter(fn($e)=>in_array($e->metadata['component']??'', ['held','backing_held'],true))->sum('amount_minor'));
+        }
         return [
             'cash_minor'=>$cash, 'available_minor'=>max(0,$cash-$reserved-$a->reserve_minor),
             'negative_minor'=>min(0,$cash-$reserved-$a->reserve_minor),
-            'under_process_minor'=>(int)$rows->sum('under_process_minor'),
-            'awaiting_minor'=>(int)$rows->sum('under_process_minor'),
+            'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
+            'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
             'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
             'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),
             'review_count'=>$rows->filter(fn($r)=>$r['reversal_minor']>0)->count(),
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
             'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
-        ] + $this->availability->forecastAmounts($pending,$states);
+        ] + $this->availability->forecastAmounts($pending,$states)
+            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor)] : []);
+    }
+
+    /** Explain the existing balance; never post a second charge or count pending income as cash. */
+    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve): array
+    {
+        $items = $rows->filter(fn($r)=>(int)$r['available_minor']!==0)->map(function($r) {
+            $retained = $r['available_minor']<0 && $r['reversal_minor']>0
+                && (int)$r['available_minor']===-(int)$r['bookboll_processing_minor'];
+            return ['key'=>$r['key'],'payment_id'=>$r['payment_id'],'payment_ref'=>$r['payment_ref'],
+                'label'=>$retained?'Original processing fee after refund / dispute':($r['available_minor']<0?'Payment adjustment':$r['description']),
+                'amount_minor'=>(int)$r['available_minor'],'created_at'=>$r['created_at']];
+        })->values();
+        foreach($local as $entry) {
+            if (!$entry->amount_minor) continue;
+            $items->push(['key'=>'entry:'.$entry->id,'entry_id'=>$entry->id,'payment_id'=>$entry->payment_id,
+                'transfer_id'=>$entry->transfer_id,'label'=>$entry->description,'amount_minor'=>(int)$entry->amount_minor,'created_at'=>$entry->created_at]);
+        }
+        foreach(['Income and handovers awaiting clearing'=>$hold,'Reserved for bank transfers'=>$reserved,'Refund reserve'=>$reserve] as $label=>$minor) {
+            if ($minor) $items->push(['key'=>$label,'label'=>$label,'amount_minor'=>-$minor]);
+        }
+        return ['currency'=>'AUD','amount_minor'=>(int)$items->sum('amount_minor'),'entries'=>$items->all()];
     }
 
     public function statement(BookbollTreasuryAccount $a): Collection
     {
+        app(FinancialHandoverAccounting::class)->synchronize(null,true);
         $rows = $this->rows();
-        foreach ($this->localEntries($a) as $e) $rows->push([
+        $local=$this->localEntries($a);
+        $handovers=app(FinancialHandoverDetails::class)->forLots($local->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
+        $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
+        foreach ($local as $e) {
+            $held=in_array($e->type,['contract_transfer','contract_backing'],true)
+                && in_array($e->metadata['component']??'', ['held','backing_held'],true) && empty($states[$e->payment_id]['released_at']);
+            $rows->push([
             'id'=>$e->id, 'key'=>'entry:'.$e->id,'payment_id'=>$e->payment_id,'payment_ref'=>null,
             'description'=>$e->description,'created_at'=>$e->created_at,'amount_minor'=>$e->amount_minor,
-            'available_minor'=>$e->amount_minor,'under_process_minor'=>0,'state'=>'Completed',
+            'available_minor'=>$held?0:$e->amount_minor,'under_process_minor'=>$held?$e->amount_minor:0,'state'=>$held?'Under process':'Completed',
             'type'=>$e->type,'transfer_id'=>$e->transfer_id,'channel'=>null,'currency'=>'AUD',
-            'metadata'=>$e->metadata,'stripe_availability'=>null,
-        ]);
+            'metadata'=>$e->metadata,'stripe_availability'=>null,'handover'=>$handovers[$e->metadata['handover_lot_id']??0]??null,
+            ]);
+        }
         $balance = 0;
         return $rows->sortBy([['created_at','asc'],['key','asc']])->map(function ($r) use (&$balance) {
             $balance += $r['amount_minor'] ?? 0;

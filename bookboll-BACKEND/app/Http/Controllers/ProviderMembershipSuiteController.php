@@ -119,7 +119,8 @@ class ProviderMembershipSuiteController extends Controller {
         $members=$this->rosterQuery($c,$date)->orderBy('name')->get()->map(function($m) use($session,$ledger){
             $m=$ledger->sync($m);$money=$ledger->summary($m);
             $attendance=$session?$m->attendance()->where('class_date_id',$session->id)->first():null;
-            return ['id'=>$m->id,'name'=>$m->name,'phone'=>$m->phone,'status'=>$m->status,'currency'=>$m->currency,'balance'=>$money['balance'],'attendance'=>$attendance?->status,'note'=>$attendance?->note];
+            $financial=\App\Support\MembershipFinancialAccess::canReadMoney(auth()->user(),$m);
+            return ['id'=>$m->id,'name'=>$m->name,'phone'=>$m->phone,'status'=>$m->status,'currency'=>$financial?$m->currency:null,'balance'=>$financial?$money['balance']:null,'fulfillment_only'=>!$financial,'attendance'=>$attendance?->status,'note'=>$attendance?->note];
         });
         return sendSuccess('Class register loaded',['class'=>$c,'held_on'=>$date,'cancelled'=>$this->stopped($c,$date) || (bool)$session?->cancelled,'reason'=>$session?->reason,'members'=>$members,'today'=>now($c->program?->venue?->timezone_override ?: config('app.timezone'))->toDateString()]);
     }

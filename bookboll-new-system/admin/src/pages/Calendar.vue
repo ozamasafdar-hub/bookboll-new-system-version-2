@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api.js'
 import MembershipClassRoster from '../components/MembershipClassRoster.vue'
@@ -54,10 +54,12 @@ const viewingBookingId = ref(null)
 const selectedDate = ref(ymd(new Date()))
 const view = ref('day')
 const loading = ref(false)
-let loadVersion = 0
+let loadVersion = 0, loadAbort
 
 async function load() {
   const version = ++loadVersion
+  loadAbort?.abort()
+  loadAbort = new AbortController()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate.value)) {
     selectedDate.value = ymd(new Date())
     return
@@ -65,8 +67,8 @@ async function load() {
   loading.value = true
   const range = visibleRangeForFetch()
   const [venue, schedule] = await Promise.all([
-    props.membershipOnly ? null : fetchCalendarDashboard(range),
-    apiFetch('/admin/membership-schedule', {query: range}),
+    props.membershipOnly ? null : fetchCalendarDashboard(range, {signal:loadAbort.signal}),
+    apiFetch('/admin/membership-schedule', {query: range, signal:loadAbort.signal}),
   ])
   if (version !== loadVersion) return
 
@@ -161,6 +163,7 @@ watch(() => [route.query.date, route.query.program, route.query.class, route.que
   selectedClass.value = id && date && canOpenRoster.value ? {id, held_on: date} : null
 }, {immediate: true})
 onMounted(load)
+onBeforeUnmount(() => { ++loadVersion; loadAbort?.abort() })
 watch([currentOwnerUserId, activeUserId], () => {
   selectedClass.value = null
   viewingBookingId.value = null

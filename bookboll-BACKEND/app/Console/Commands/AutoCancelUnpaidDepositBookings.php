@@ -72,13 +72,18 @@ class AutoCancelUnpaidDepositBookings extends Command
                         // round-trips.
                         if ($stripeClient) {
                             try {
-                                $this->expireOpenStripeCheckoutSessions($booking, $stripeClient);
+                                if (!$this->expireOpenStripeCheckoutSessions($booking, $stripeClient)) continue;
                             } catch (\Throwable $e) {
                                 Log::error('Failed to expire Stripe checkout sessions for auto-cancelled booking', [
                                     'booking_id' => $booking->id,
                                     'error'      => $e->getMessage(),
                                 ]);
+                                continue;
                             }
+                        } elseif (StripeSession::where('processed', false)->where(function ($q) use ($booking) {
+                            $q->where('booking_id',$booking->id)->orWhereJsonContains('booking_ids',$booking->id);
+                        })->exists()) {
+                            continue; // Missing credentials cannot prove an external checkout unpaid.
                         }
 
                         DB::transaction(function () use ($booking, $reason, &$cancelledCount) {
@@ -227,7 +232,7 @@ class AutoCancelUnpaidDepositBookings extends Command
         return ! empty($paidSessionIds) || $unresolved;
     }
 
-    protected function expireOpenStripeCheckoutSessions(Booking $booking, StripeClient $stripeClient): void
+    protected function expireOpenStripeCheckoutSessions(Booking $booking, StripeClient $stripeClient): bool
     {
         $sessions = StripeSession::where('processed', false)
             ->where(function ($query) use ($booking) {
@@ -241,20 +246,24 @@ class AutoCancelUnpaidDepositBookings extends Command
                 $session = $stripeClient->checkout->sessions->retrieve($stripeSession->session_id);
 
                 if (($session->status ?? null) === 'open') {
-                    $stripeClient->checkout->sessions->expire($stripeSession->session_id);
+                    $session = $stripeClient->checkout->sessions->expire($stripeSession->session_id);
                     Log::info('Expired Stripe checkout session for auto-cancelled booking', [
                         'booking_id'  => $booking->id,
                         'session_id'  => $stripeSession->session_id,
                         'booking_ref' => $booking->booking_id,
                     ]);
                 }
+                \App\Support\BookingPromotionUsage::recordStripeOutcome($stripeSession->session_id, $session);
+                if (($session->status ?? null) !== 'expired' || ($session->payment_status ?? null) !== 'unpaid') return false;
             } catch (\Throwable $e) {
                 Log::error('Failed to expire Stripe checkout session', [
                     'booking_id' => $booking->id,
                     'session_id' => $stripeSession->session_id,
                     'error'      => $e->getMessage(),
                 ]);
+                return false;
             }
         }
+        return true;
     }
 }

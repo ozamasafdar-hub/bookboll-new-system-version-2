@@ -31,6 +31,27 @@ function activityReport($test,array $filters=[]) {
     return $test->getJson('/api/admin/bookings/dashboard?'.http_build_query(array_merge(['with_activity'=>1],$filters)));
 }
 
+it('returns identical compact table totals without calculating unused analytics', function () {
+    activityBooking($this);
+    activityBooking($this);
+    activityBooking($this, ['status'=>'cancelled']);
+    activityBooking($this, ['payment_method'=>'payment_skipped','payment_status'=>'payment_skipped']);
+    $walkIn = User::factory()->create(['email'=>'walkin@bookboll.local']);
+    activityBooking($this, ['user_id'=>$walkIn->id]);
+    $query = Booking::query();
+    \Illuminate\Support\Facades\DB::enableQueryLog();
+    $full = \App\Support\BookingActivity::summarize($query, []);
+    $fullQueries = count(\Illuminate\Support\Facades\DB::getQueryLog());
+    \Illuminate\Support\Facades\DB::flushQueryLog();
+    $summary = \App\Support\BookingActivity::summarize($query, [], true);
+    $summaryQueries = count(\Illuminate\Support\Facades\DB::getQueryLog());
+    \Illuminate\Support\Facades\DB::disableQueryLog();
+    expect(\Illuminate\Support\Arr::except($summary, ['detail']))->toEqual(\Illuminate\Support\Arr::only($full, array_keys(\Illuminate\Support\Arr::except($summary, ['detail']))))
+        ->and($summaryQueries)->toBeLessThan($fullQueries)->and($summary)->not->toHaveKey('series');
+    activityReport($this, ['activity_summary'=>1])->assertOk()->assertJsonPath('data.activity.detail', 'summary');
+    activityReport($this, ['activity_summary'=>1,'analytics_only'=>1])->assertOk()->assertJsonStructure(['data'=>['activity'=>['series','sales','venues']]]);
+});
+
 it('confirms paid deposits consistently in calendar, details, filters and charts while preserving unpaid balances', function () {
     $booking = activityBooking($this, ['status'=>'pending', 'payment_status'=>'pending', 'payment_method'=>'deposit_remaining_on_arrival']);
     Payment::create(['user_id'=>$booking->user_id, 'payment_id'=>'QA-'.Str::uuid(), 'booking_id'=>$booking->id,

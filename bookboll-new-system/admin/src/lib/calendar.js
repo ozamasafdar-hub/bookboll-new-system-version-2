@@ -7,6 +7,6 @@ import { apiFetch } from './api.js'
 /**
  * @param {{ from?: string, to?: string, date?: string, venue_id?: string|number, listing_id?: string|number }} [query]
  */
-export async function fetchCalendarDashboard(query = {}) {
-  return apiFetch('/admin/bookings/calendar-dashboard', { query })
+export async function fetchCalendarDashboard(query = {}, { signal } = {}) {
+  return apiFetch('/admin/bookings/calendar-dashboard', { query, signal })
 }

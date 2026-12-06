@@ -9,6 +9,8 @@ use App\Models\Listing;
 use App\Support\AdminAlerts;
 use App\Models\User;
 use App\Models\Venue;
+use App\Support\ApprovalReview;
+use App\Support\AccessScope;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 
@@ -19,6 +21,7 @@ class ApprovalsDashboardService
 {
     public function bootstrap($request)
     {
+        abort_unless(AccessScope::isPlatform($request->user()), 403, 'Platform review access required.');
         $listings = $this->pendingListings();
         $programs = $this->pendingPrograms();
 
@@ -30,39 +33,44 @@ class ApprovalsDashboardService
             $items[] = array_merge($row, ['_type' => 'program']);
         }
 
+        $venues = Venue::query()->where('approval_status', 'pending');
+        if (($allowed = AccessScope::allowedVenueIds($request->user())) !== null) $venues->whereIn('id', $allowed);
+        foreach ($venues->get() as $venue) $items[] = $this->mapSimple($venue, 'venue');
+        if (AccessScope::isGlobal($request->user())) foreach (Business::where('status', Business::STATUS_PENDING)->get() as $business) {
+            // A returned unchanged application belongs in History/Needs attention,
+            // not back in the approval queue until its contents change.
+            if (!DB::table('approval_decisions')->where(['entity_type'=>'business','entity_id'=>$business->id,'review_version'=>ApprovalReview::version($business)])->exists()) $items[] = $this->mapSimple($business, 'business');
+        }
+        if (AccessScope::isGlobal($request->user())) {
+            foreach (\App\Models\BusinessWalletPayout::with(['wallet.business','wiseTransfer'])->where('status','pending')->get() as $payout) {
+                $transfer = $payout->wiseTransfer;
+                $items[] = ['id'=>(string)$payout->id, '_type'=>'payout', 'name'=>'Payout · '.$payout->cycle,
+                    'business_name'=>$payout->wallet?->business?->name, 'created_at'=>$payout->created_at?->toIso8601String(),
+                    'amount_minor'=>$payout->amount_minor, 'currency'=>$payout->currency,
+                    'status'=>$transfer?->submitted_at ? 'processing' : 'pending',
+                    'review_url'=>'/payment-setup?payouts=1&business='.$payout->wallet?->business_id.'&wallet='.$payout->wallet_id,
+                    'readiness'=>in_array($transfer?->status,['needs_review','return_pending','cancellation_pending'],true) ? ['Transfer requires attention.'] : []];
+            }
+        }
+        $history = DB::table('approval_decisions')->latest('id');
+        if ($allowed !== null) $history->whereIn('venue_id', $allowed);
         return sendSuccess('Approvals dashboard fetched', [
             'listings'  => $listings,
             'programs'  => $programs,
             'items'     => $items,
+            'history' => $history->limit(100)->get()->map(function ($row) { $row->reviewed = json_decode($row->reviewed, true); return $row; }),
             'providers' => $this->buildProviders($listings, $programs),
         ]);
     }
 
     public function approve($request, string $type, string $id)
     {
-        if (! in_array($type, ['listing', 'program'], true)) {
-            return sendError('Invalid type.', [], 422);
-        }
-
-        return $type === 'listing'
-            ? $this->approveListing($id)
-            : $this->approveProgram($id);
+        return $this->decide($request, $type, $id, 'approved');
     }
 
     public function requestChanges($request, string $type, string $id)
     {
-        if (! in_array($type, ['listing', 'program'], true)) {
-            return sendError('Invalid type.', [], 422);
-        }
-
-        $data = $request->validate([
-            'admin_note' => 'nullable|string|max:2000',
-        ]);
-        $note = trim((string) ($data['admin_note'] ?? ''));
-
-        return $type === 'listing'
-            ? $this->requestListingChanges($id, $note)
-            : $this->requestProgramChanges($id, $note);
+        return $this->decide($request, $type, $id, 'changes_requested');
     }
 
     public function bulkApprove($request)
@@ -71,6 +79,7 @@ class ApprovalsDashboardService
             'items'        => 'required|array|min:1',
             'items.*.type' => 'required|in:listing,program',
             'items.*.id'   => 'required|string',
+            'items.*.review_version' => 'required|string|size:64',
         ]);
 
         $ok = 0;
@@ -78,20 +87,15 @@ class ApprovalsDashboardService
         foreach ($data['items'] as $item) {
             try {
                 if ($item['type'] === 'listing') {
-                    $li = Listing::query()->with(['venue', 'sportsCategory'])->find($item['id']);
-                    if (! $li) {
-                        $errors[] = "listing:{$item['id']} — not found";
-                        continue;
-                    }
-                    $this->applyListingApprove($li);
+                    $model = Listing::findOrFail($item['id']);
                 } else {
-                    $pg = ClassProgram::query()->find($item['id']);
-                    if (! $pg) {
-                        $errors[] = "program:{$item['id']} — not found";
-                        continue;
-                    }
-                    $this->applyProgramApprove($pg);
+                    $model = ClassProgram::findOrFail($item['id']);
                 }
+                abort_unless($this->isContentUpdate($model->approval_status, $model->pending_content), 422, 'Only selected updates to approved content can be bulk approved.');
+                $review = clone $request;
+                $review->merge(['review_version' => $item['review_version']]);
+                $response = $this->decide($review, $item['type'], $item['id'], 'approved');
+                abort_if($response->getStatusCode() >= 400, $response->getStatusCode(), $response->getData()->message ?? 'Review failed.');
                 $ok++;
             } catch (\Throwable $e) {
                 $errors[] = "{$item['type']}:{$item['id']} — " . $e->getMessage();
@@ -102,6 +106,39 @@ class ApprovalsDashboardService
             'count'  => $ok,
             'errors' => $errors,
         ]);
+    }
+
+    private function decide($request, string $type, string $id, string $decision)
+    {
+        $data = $request->validate(['review_version'=>'required|string|size:64', 'admin_note'=> $decision === 'changes_requested' ? 'required|string|max:2000' : 'nullable|string|max:2000']);
+        return DB::transaction(function () use ($request, $type, $id, $decision, $data) {
+            $model = ApprovalReview::model($type);
+            $item = $model::whereKey($id)->lockForUpdate()->firstOrFail();
+            ApprovalReview::authorize($request->user(), $item);
+            abort_unless(hash_equals(ApprovalReview::version($item), $data['review_version']), 409, 'This submission changed after you opened it. Refresh and review the latest version.');
+            abort_if(DB::table('approval_decisions')->where(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version']])->exists(), 409, 'This version has already been reviewed.');
+            $pending = $item instanceof Business ? $item->status === Business::STATUS_PENDING : ($item->approval_status === 'pending' || !empty($item->pending_content));
+            abort_unless($pending, 409, 'This record is not awaiting review.');
+            if ($decision === 'approved') abort_if(($issues = ApprovalReview::readiness($item)) !== [], 422, implode(' ', $issues));
+            $reviewed = $type === 'listing' ? $this->mapListing($item) : ($type === 'program' ? $this->mapProgram($item) : $this->mapSimple($item, $type));
+            if (in_array($type, ['listing','program'], true)) {
+                $response = $decision === 'approved' ? ($type === 'listing' ? $this->approveListing($id) : $this->approveProgram($id))
+                    : ($type === 'listing' ? $this->requestListingChanges($id, trim($data['admin_note'])) : $this->requestProgramChanges($id, trim($data['admin_note'])));
+                abort_if($response->getStatusCode() >= 400, $response->getStatusCode(), $response->getData()->message ?? 'Decision failed.');
+            } else {
+                if ($decision === 'approved') $item->forceFill($type === 'business' ? ['status'=>Business::STATUS_ACTIVE] : ['approval_status'=>'approved','eligibility_status'=>'eligible'])->save();
+                else if ($type === 'venue') $item->forceFill(['approval_status'=>'changes_requested','admin_note'=>trim($data['admin_note'])])->save();
+                $response = sendSuccess($decision === 'approved' ? 'Approved' : 'Changes requested');
+            }
+            $venue = ApprovalReview::venue($item);
+            DB::table('approval_decisions')->insert(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version'],'decision'=>$decision,'actor_id'=>$request->user()->id,'venue_id'=>$venue?->id,'business_id'=>$item instanceof Business ? $item->id : $venue?->business_id,'reason'=>$data['admin_note'] ?? null,'reviewed'=>json_encode($reviewed),'created_at'=>now()]);
+            return $response;
+        });
+    }
+
+    private function mapSimple($item, string $type): array
+    {
+        return array_merge($item->only(['phone','address','username','business_types']),['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name, 'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'), 'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item), 'readiness'=>ApprovalReview::readiness($item), 'approval_status'=>'pending']);
     }
 
     // ── Listing ──────────────────────────────────────────────────────────────
@@ -181,9 +218,8 @@ class ApprovalsDashboardService
                 return sendError('Please enter a note for the provider.', [], 422);
             }
             $li->update([
-                'eligibility_status' => Listing::ELIGIBILITY_PAUSED,
                 'admin_note'         => $note,
-                'approval_status'    => Listing::APPROVAL_APPROVED,
+                'approval_status'    => 'changes_requested',
                 'previous_snapshot'  => null,
             ]);
         }
@@ -286,9 +322,8 @@ class ApprovalsDashboardService
                 return sendError('Please enter a note for the provider.', [], 422);
             }
             $pg->update([
-                'eligibility_status' => 'paused',
                 'admin_note'         => $note,
-                'approval_status'    => 'approved',
+                'approval_status'    => 'changes_requested',
                 'previous_snapshot'  => null,
             ]);
         }
@@ -336,6 +371,7 @@ class ApprovalsDashboardService
 
         $byId = [];
         foreach ($pending->concat($content) as $li) {
+            if (($allowed = AccessScope::allowedVenueIds(auth()->user())) !== null && !in_array((int)$li->venue_id, array_map('intval', $allowed), true)) continue;
             if ($li->pending_content === null && $li->approval_status !== Listing::APPROVAL_PENDING) {
                 continue;
             }
@@ -364,6 +400,7 @@ class ApprovalsDashboardService
 
         $byId = [];
         foreach ($pending->concat($content) as $pg) {
+            if (($allowed = AccessScope::allowedVenueIds(auth()->user())) !== null && !in_array((int)$pg->venue_id, array_map('intval', $allowed), true)) continue;
             if ($pg->approval_status !== 'pending') {
                 $pc = $pg->pending_content;
                 if (! is_array($pc) || $pc === []) {
@@ -387,6 +424,8 @@ class ApprovalsDashboardService
 
         return [
             'id'                    => (string) $l->id,
+            'review_version' => ApprovalReview::version($l),
+            'readiness' => ApprovalReview::readiness($l),
             'location_id'           => $l->venue_id ? (string) $l->venue_id : null,
             'venue_id'              => $l->venue_id ? (string) $l->venue_id : null,
             'owner_user_id'         => $ownerId,
@@ -430,6 +469,8 @@ class ApprovalsDashboardService
 
         return [
             'id'                       => $p->id,
+            'review_version' => ApprovalReview::version($p),
+            'readiness' => ApprovalReview::readiness($p),
             'uuid'                     => $p->uuid,
             'name'                     => $p->name,
             'description'              => $p->description,

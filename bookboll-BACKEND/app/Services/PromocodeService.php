@@ -162,10 +162,17 @@ class PromocodeService
                 'role'          => 'provider_admin',
             ]);
 
+        $programOwners = Business::pluck('owner_id','id');
         return sendSuccess('Promocode options fetched', [
             'locations'  => $locations,
             'listings'   => $listings,
-            'programs'   => [],
+            'programs'   => \App\Support\MembershipListingPolicy::scope(\App\Models\ClassProgram::query(),$request->user())
+                ->with('venue')->orderBy('name')->get()->map(function ($p) use ($programOwners) {
+                    $owner = $p->operator_type === 'bookboll' ? null : ($p->operator_type === 'provider'
+                        ? ($programOwners[$p->operating_business_id] ?? null) : ($p->venue?->operator_type === 'bookboll' ? null
+                            : ($programOwners[$p->venue?->business_id] ?? $p->mapped_owner_user_id ?: $p->owner_user_id)));
+                    return ['id'=>(string)$p->id,'name'=>$p->name,'location_id'=>(string)$p->venue_id,'owner_user_id'=>$owner ? (string)$owner : null];
+                }),
             'customers'  => $customers,
             'countries'  => $countries,
             'cities'     => $cities,
@@ -412,6 +419,9 @@ class PromocodeService
             'status'              => 'required|in:active,inactive',
             'description'         => 'nullable|string|max:500',
             'discount_type'       => 'required|in:fixed,percentage',
+            'currency'            => ['nullable', 'string', 'regex:/^[A-Z]{3}$/'],
+            'channels'            => 'nullable|array',
+            'channels.*'          => 'in:marketplace,site',
             'discount_value'      => [
                 'required',
                 'numeric',
@@ -450,12 +460,17 @@ class PromocodeService
             'listing_ids'         => 'nullable|array',
             'listing_ids.*'       => 'integer',
             'program_ids'         => 'nullable|array',
+            'program_ids.*'       => 'integer|exists:class_programs,id',
             'audience'            => 'nullable|in:all,new,specific',
             'target_emails'       => 'nullable|array',
             'target_emails.*'     => 'nullable|string',
         ];
 
         $data = $request->validate($rules);
+        $hasMonetaryLimit = $data['discount_type'] === 'fixed' || (float) ($data['min_order_amount'] ?? $data['min_order'] ?? 0) > 0 || (float) ($data['max_discount_amount'] ?? 0) > 0;
+        if ($hasMonetaryLimit && empty($data['currency'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['currency' => 'Choose the currency for this discount and its limits.']);
+        }
 
         $data['description'] = $data['description'] ?? '';
         $data['payment_methods'] = $data['payment_methods'] ?? 'all';
@@ -488,6 +503,11 @@ class PromocodeService
         $data['listing_ids']   = $listingIds;
         $data['owner_user_ids'] = $ownerIds;
         $data['program_ids']   = $this->scopeIds($data['program_ids'] ?? []);
+        if ($data['program_ids']) {
+            $allowedPrograms = \App\Support\MembershipListingPolicy::scope(\App\Models\ClassProgram::query(),$request->user())
+                ->whereIn('id',$data['program_ids'])->pluck('id')->map(fn($id)=>(string)$id)->all();
+            abort_unless(count($allowedPrograms)===count($data['program_ids']),403);
+        }
         $data['target_emails'] = array_values(array_unique(array_filter(array_map(
             fn($e) => strtolower(trim((string) $e)),
             $data['target_emails'] ?? []
@@ -512,6 +532,8 @@ class PromocodeService
             $data['creator_role']=$actor->getRoleNames()->first();
         } else {
             $data['creator_role']=$actor?->getRoleNames()->first();
+            if ($data['recipient']==='provider') abort_unless(\App\Support\AccountAdministration::isSuperAdmin($actor),403,
+                'Only the business or a superadmin can authorize provider-funded discounts.');
         }
         unset($data['venues'], $data['listings'], $data['users']);
 
@@ -531,8 +553,10 @@ class PromocodeService
         abort_if($allowed!==null && !in_array((int)$data['venue_id'],array_map('intval',$allowed),true),403);
         $promo=Promocode::where('code',strtoupper(trim($data['code'])))->active()->first();
         if (!$promo || !$promo->isValidForOrder($data['amount'],$data['user_id'],$data['payment_method']??null,$data['venue_id'],$data['listing_id'])) return $this->invalidResponse('Promocode is not applicable.');
-        if ($promo->comeback_booking_id) return $this->invalidResponse('Comeback codes are redeemable by the customer on Bookboll marketplace.');
-        return sendSuccess('Promocode validated',['valid'=>true,'promocode'=>$promo->toArray(),'discount_amount'=>$promo->applyDiscount($data['amount'])]);
+        if ($promo->comeback_booking_id) return $this->invalidResponse('Comeback codes are redeemable by the customer through the eligible online checkout.');
+        $listing=Listing::findOrFail($data['listing_id']);
+        return sendSuccess('Promocode validated',['valid'=>true,'promocode'=>$promo->toArray(),
+            'discount_amount'=>\App\Support\BookingPromotion::discount($promo,$listing,(float)$data['amount'],$data['surface']??'marketplace',$data['payment_method']??'cash_on_arrival')]);
     }
 
     private function invalidResponse($error)
@@ -571,15 +595,22 @@ class PromocodeService
             if (\App\Support\PaymentReportRules::channel($booking->getAttributes())!=='admin' || $payments->contains(fn($p)=>$p->status!=='pending'||$p->method==='online')) {
                 return sendError('Promos cannot change a checkout already issued or a collected payment. Cancel and rebook an unpaid online checkout with the correct code.',[],422);
             }
-            if ($booking->loyalty_quote_id || $booking->gift_card_amount) return sendError('A booking with rewards or gift credit cannot be repriced here.',[],422);
+            if ($booking->loyalty_quote_id || (float) $booking->gift_card_amount > 0) return sendError('A booking with rewards or gift credit cannot be repriced here.',[],422);
             if ($payments->count()>1) return sendError('Use payment review for a booking with multiple pending allocations.',[],422);
+            $context=$booking->financial_context ?? [];
+            if ($context['offline_fee_assessed'] ?? false) $context['offline_fee_basis_minor'] ??= $context['total_minor'] ?? \App\Support\Money::toMinor($booking->total_price,$booking->currency);
+            $currentOwner=\App\Support\ListingComebackOffer::owner($booking->listing?->venue);
+            if (!$context || ($context['operator']??null)!==$currentOwner['operator']
+                || ($currentOwner['operator']==='provider' && (int)($context['business_id']??0)!==(int)$currentOwner['business_id'])) {
+                return sendError('This booking belongs to a historical business or needs an ownership review. Its saved price cannot be changed here.',[],422);
+            }
             $gross=round((float)$booking->total_price+(float)$booking->discount_amount,2);
             $discount=0;
             if ($promo) {
                 $promo=Promocode::whereKey($promo->id)->lockForUpdate()->firstOrFail();
                 if ($booking->promocode_id) return sendError('Remove the current code before applying another.',[],422);
                 if ($promo->recipient!=='provider' || $promo->comeback_booking_id || !$promo->isValidForOrder($gross,$booking->user_id,$booking->payment_method,$booking->venue_id,$booking->listing_id)) return sendError('This code is not applicable to a staff booking.',[],422);
-                $discount=round((float)$promo->applyDiscount($gross),2);
+                $discount=\App\Support\BookingPromotion::discount($promo,$booking->listing,$gross,'marketplace','cash_on_arrival');
                 $promo->incrementUsage($booking->user_id);
             } elseif ($booking->promocode_id) {
                 $old=Promocode::whereKey($booking->promocode_id)->lockForUpdate()->first(); $old?->decrementUsage($booking->user_id);
@@ -588,14 +619,19 @@ class PromocodeService
             $booking->update(['promocode_id'=>$promo?->id,'discount_amount'=>$discount,'total_price'=>$total,'platform_promo_discount'=>0,
                 'commission_fee_minor'=>0,'merchant_share_minor'=>\App\Support\Money::toMinor($total,$booking->currency),
                 'promotion_snapshot'=>$promo?['code'=>$promo->code,'recipient'=>'provider','discount'=>$discount,'platform_funded'=>0]:null]);
-            $booking->forceFill(['financial_context'=>\App\Support\PaymentFinancialContext::forNewBooking($booking)])->save();
+            // The system fee was assessed when this staff booking was made.
+            // Repricing cannot waive it, charge it again, or change its owner.
+            $context['total_minor']=\App\Support\Money::toMinor($total,$booking->currency);
+            $context['merchant_share_minor']=$context['total_minor'];
+            $booking->forceFill(['financial_context'=>$context])->save();
+            if ($promo) $booking->update(['promotion_snapshot'=>\App\Support\BookingPromotion::snapshot($promo,$booking->listing,$booking)]);
             foreach ($payments as $payment) {
                 $payment->update(['amount'=>$total,'financial_context'=>$booking->financial_context]);
                 $payment->ownedAllocations()->delete();
                 $allocations=\App\Support\OwnedVenueAllocation::plan($payment->getAttributes(),$payment->financial_context??[]);
                 if ($allocations) $payment->ownedAllocations()->createMany($allocations);
             }
-            $booking->history()->create(['user_id'=>auth()->id(),'action'=>$promo?'promocode_applied':'promocode_removed','description'=>'Unpaid staff booking repriced; discount '.$discount.' '.$booking->currency.'. No platform fee.']);
+            $booking->history()->create(['user_id'=>auth()->id(),'action'=>$promo?'promocode_applied':'promocode_removed','description'=>'Unpaid staff booking repriced; discount '.$discount.' '.$booking->currency.'. Previously assessed system fees and financial ownership are unchanged.']);
             return sendSuccess('Booking updated',['booking'=>$booking->fresh(['payments','promocode'])]);
         });
     }
@@ -650,6 +686,9 @@ class PromocodeService
             'description'        => $p->description,
             'discount_type'      => $p->discount_type,
             'discount_value'     => (float) $p->discount_value,
+            'currency'           => $p->currency,
+            'channels'           => $p->channels,
+            'max_discount_amount' => $p->max_discount_amount === null ? null : (float) $p->max_discount_amount,
             'min_order'          => (float) ($p->min_order_amount ?? 0),
             'usage_limit'        => (int) ($p->usage_limit ?? 0),
             'usage_count'        => (int) ($p->used_count ?? 0),

@@ -41,7 +41,7 @@ const invalidDates=computed(()=>dateError(filterDateFrom.value,filterDateTo.valu
 function setPeriod() { if(period.value !== 'custom') [filterDateFrom.value,filterDateTo.value]=periodDates(period.value) }
 function openRecords() {
   const params=queryParams(), query={}
-  for(const [key,value] of Object.entries(params)) if(value && !['page','per_page','with_activity','analytics_only','with_directory_count'].includes(key)) query[key]=Array.isArray(value) ? value.join(',') : value
+  for(const [key,value] of Object.entries(params)) if(value && !['page','per_page','with_activity','activity_summary','analytics_only','with_directory_count'].includes(key)) query[key]=Array.isArray(value) ? value.join(',') : value
   router.push({path:'/bookings',query})
 }
 const canExport = computed(() => can(CAP.EXPORT_BOOKINGS))
@@ -218,6 +218,7 @@ const cancelling        = ref(false)
 function queryParams() {
   return {
     with_activity:1,
+    activity_summary:props.analytics ? undefined : 1,
     with_directory_count:props.customerAnalytics ? 1 : undefined,
     analytics_only:props.analytics ? 1 : undefined,
     purpose:filterPurpose.value,
@@ -264,8 +265,10 @@ function closeView(options = {}) {
   if (detailDirty) { detailDirty = false; load() }
 }
 
-let loadSeq = 0
+let loadSeq = 0, loadAbort
 async function load() {
+  loadAbort?.abort()
+  loadAbort = new AbortController()
   clearTimeout(searchTimer)
   if(invalidDates.value) { ++loadSeq; loading.value=false; activity.value=null; bookings.value=[]; return }
   loading.value = true
@@ -274,7 +277,7 @@ async function load() {
   // Filters change fast (typing, clicking chips); only the newest response may win,
   // or a slow earlier request can overwrite a newer one.
   const seq = ++loadSeq
-  const res = await fetchBookingsDashboard(queryParams())
+  const res = await fetchBookingsDashboard(queryParams(), {signal:loadAbort.signal})
   if (seq !== loadSeq) return
   if (!res.success) {
     loadError.value=firstError(res,'Could not load bookings.')
@@ -312,7 +315,7 @@ onMounted(()=>{
   if(filterDateFrom.value || filterDateTo.value) period.value='custom'
   load()
 })
-onBeforeUnmount(()=>{ ++loadSeq; clearTimeout(searchTimer) })
+onBeforeUnmount(()=>{ ++loadSeq; loadAbort?.abort(); clearTimeout(searchTimer) })
 
 // ── Lookups ───────────────────────────────────────────────────────────────────
 // Names ride on the row itself now (the server joins them), so these take the
@@ -662,7 +665,7 @@ async function exportCSV(useFilters) {
               <td class="bs-booking"><button class="bk-ref" @click="viewingId=b.id">{{bookingRefLabel(b)}}</button><div class="bk-customer-name">{{customerName(b)}}</div><small class="cell-sub">{{activityChannelLabel(b.report_channel)}}</small><small v-if="b.record_purpose==='provider_slot_block'" class="cell-sub">Schedule block</small></td>
               <td class="bs-date"><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
               <td class="bs-listing"><div class="bk-listing">{{listingName(b)}}</div><small class="cell-sub">{{locationName(b)}}</small></td>
-              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{bookingPaymentLabel(b)}}</small></td>
+              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'||b.fulfillment_only?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{b.fulfillment_only?'Previous operator’s contract':bookingPaymentLabel(b)}}</small></td>
               <td class="bs-status"><span class="badge" :class="statusBadge(b.booking_status)">{{b.booking_status==='confirmed'?'Confirmed':statusLabel(b.booking_status)}}</span></td>
               <td class="bs-details"><button class="bk-view-details" :aria-label="'View details for '+bookingRefLabel(b)" @click="viewingId=b.id">View details</button><details v-if="can(CAP.MANAGE_BOOKINGS)&&b.booking_status!=='cancelled'" class="bs-more"><summary>More <ChevronDown :size="12"/></summary><div><button @click="openEdit($event,b)">Edit booking</button><button @click="promptCancel($event,b)">Cancel booking</button></div></details></td>
             </tr>

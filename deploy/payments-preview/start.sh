@@ -35,6 +35,9 @@ php artisan preview:verify-wallet-accounting
 php artisan preview:verify-bookboll-wallet
 php artisan preview:verify-accounting-journal
 php artisan preview:verify-accounting-processor
+php artisan preview:verify-promotion-funding
+php artisan preview:verify-venue-transfers
+php artisan preview:verify-financial-handovers
 php artisan accounting:shadow-readiness
 chown -R www-data:www-data storage bootstrap/cache
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
@@ -49,6 +52,7 @@ su -s /bin/sh www-data -c '
         php artisan payments:sync-processing-costs || echo "Stripe cost reconciliation failed; inspect application logs"
         php artisan payments:sync-customer-refunds || echo "Customer refund reconciliation pending; inspect application logs"
         php artisan memberships:sync-payments || echo "Membership payment reconciliation pending; inspect application logs"
+        php artisan venues:activate-business-changes || echo "Scheduled venue transfer needs review; inspect application logs"
         php artisan business-wallets:sync-stripe --limit=200 || echo "Stripe wallet availability refresh pending; inspect application logs"
         php artisan business-wallets:reconcile-system-fees || echo "System fee reconciliation pending; inspect application logs"
         php artisan business-wallets:month-end || echo "Monthly wallet request check failed; inspect application logs"

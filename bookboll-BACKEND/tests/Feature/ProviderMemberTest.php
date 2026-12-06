@@ -14,6 +14,31 @@ beforeEach(function(){
     $this->actingAs($this->owner)->withHeader('from','admin-web');
 });
 function manualMember($t,array $data=[]){return ProviderMember::create(array_merge($t->data,['status'=>'active','created_by'=>$t->owner->id],$data));}
+it('keeps offline receipt ownership and fee history immutable after the program changes business',function (int $rate) {
+    $this->program->forceFill(['offline_commission_rate'=>$rate])->save();
+    $member=manualMember($this);$member=app(\App\Services\ProviderMemberLedger::class)->sync($member);
+    $charge=$member->charges()->firstOrFail();
+    $makeReceipt=fn()=>ProviderMemberPayment::create(['member_id'=>$member->id,'charge_id'=>$charge->id,'request_id'=>(string)Str::uuid(),'amount'=>100,'method'=>'cash','paid_on'=>now()->toDateString(),'recorded_by'=>$this->owner->id]);
+    $fees=app(\App\Services\MembershipOfflineFees::class);$first=$makeReceipt();$fees->record($member,$first);
+    \App\Support\MembershipContractOwner::capture($member);
+    $newOwner=User::factory()->create(['status'=>'active']);$newOwner->assignRole('provider_admin');
+    $newBusiness=Business::create(['owner_id'=>$newOwner->id,'name'=>'New operator','username'=>'new-'.Str::random(10),'status'=>'active']);
+    $this->venue->forceFill(['business_id'=>$newBusiness->id,'owner_user_id'=>$newOwner->id])->save();
+    $this->program->forceFill(['operator_type'=>'provider','operating_business_id'=>$newBusiness->id,'mapped_owner_user_id'=>$newOwner->id,'owner_user_id'=>(string)$newOwner->id,'offline_commission_rate'=>12])->save();
+    $second=$makeReceipt();$fees->record($member->fresh(),$second);$fees->record($member->fresh(),$first->fresh());
+    foreach([$first,$second] as $receipt) expect($receipt->fresh()->financial_context['business_id'])->toBe($this->business->id)->and($receipt->fresh()->platform_fee_minor)->toBe($rate*100);
+    if ($rate) foreach([$first,$second] as $receipt) {
+        $debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->sole();
+        expect($debt->business_id)->toBe($this->business->id)->and($debt->amount_minor)->toBe($rate*100);
+    }
+    $legacy=$makeReceipt();
+    $report=app(\App\Services\OfflineMembershipReport::class);
+    expect(collect($report->rows($this->owner))->pluck('member_receipt_id')->unique()->values()->all())->toBe([$first->id,$second->id]);
+    expect($report->rows($newOwner))->toBe([]);
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $review=collect($report->rows($admin))->firstWhere('member_receipt_id',$legacy->id);
+    expect($review['category'])->toBe('unclassified')->and($review['recipient_kind'])->toBe('unknown');
+})->with([0,4]);
 it('allows a free provider without a gateway or customer account to add and manage an offline member',function(){
     $this->postJson('/api/admin/provider-members',$this->data)->assertOk()->assertJsonPath('data.member.name','QA Offline Member');
     $this->getJson('/api/admin/provider-members')->assertOk()->assertJsonPath('data.total',1);
@@ -204,12 +229,15 @@ it('lets scoped provider staff manage members and limits viewers to reads',funct
     $this->postJson('/api/admin/provider-members',$this->data)->assertForbidden();
 });
 it('stages membership information changes and publishes them only on approval',function(){
+    $this->business->update(['status'=>'active']);
+    $this->venue->forceFill(['approval_status'=>'approved','phone'=>'+97440000000'])->save();
     $this->program->update(['status'=>'active','is_draft'=>false,'approval_status'=>'approved','contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Ten lessons']]);
     $d=['name'=>$this->program->name,'location_id'=>$this->venue->id,'monthly_price'=>100,'contact_phone'=>'+97400000000','listing_details'=>['type'=>'pack','inclusions'=>'Twelve lessons']];
     $this->putJson('/api/admin/subscriptions/programs/'.$this->program->id,$d)->assertOk()->assertJsonPath('data.stage_mode','content');
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Ten lessons');
     $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');$this->actingAs($admin);
-    $this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve',[])->assertOk();
+    $approval=$this->postJson('/api/admin/approvals/program/'.$this->program->id.'/approve',['review_version'=>\App\Support\ApprovalReview::version($this->program->fresh())]);
+    $this->assertSame(200,$approval->status(),$approval->getContent());
     expect($this->program->fresh()->listing_details['inclusions'])->toBe('Twelve lessons');
 });
 

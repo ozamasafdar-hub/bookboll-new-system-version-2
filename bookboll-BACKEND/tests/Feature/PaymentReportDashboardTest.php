@@ -65,6 +65,47 @@ function reportFixtureListing(Venue $venue, string $name): Listing {
     return Listing::create(['name'=>$name,'venue_id'=>$venue->id,'base_price'=>100,'capacity'=>4,'slot_duration'=>1,'payment_options'=>['deposit_remaining_on_arrival']]);
 }
 
+it('caches derived report views without changing totals grouping or actor scope', function () {
+    sharedCheckoutFixture($this->externalVenue, $this->provider);
+    $own = reportFixtureBooking($this->ownVenue, $this->platform);
+    reportFixturePayment($own, 'full', 75, 'online', 'refunded');
+    $context = ['program_id'=>17,'member_id'=>42,'membership_title'=>'Cache membership',
+        'venue_id'=>$this->externalVenue->id,'business_id'=>$this->business->id,'operator'=>'provider',
+        'channel'=>'dashboard','fee_rate'=>10,'wallet_version'=>2,'currency'=>'QAR'];
+    Payment::withoutEvents(fn()=>Payment::create(['payment_id'=>'MEM-cache','source_type'=>'membership',
+        'type'=>'full','amount'=>100,'currency'=>'QAR','method'=>'online','status'=>'paid','date'=>'2026-11-10',
+        'user_id'=>$this->provider->id,'financial_context'=>$context]));
+    $this->freezeTime();
+    // Exercise caching inside this test's rollback wrapper. Production transaction
+    // bypass and after-commit invalidation are verified in PaymentReportCacheTest.
+    $manager = \Illuminate\Support\Facades\DB::getFacadeRoot();
+    $proxy = \Mockery::mock($manager)->makePartial();
+    $proxy->shouldReceive('transactionLevel')->andReturn(0);
+    \Illuminate\Support\Facades\DB::swap($proxy);
+    try {
+        $service = app(\App\Services\PaymentReportService::class);
+        foreach ([$this->platform,$this->provider] as $actor) {
+            $this->actingAs($actor);
+            foreach (['stripe','allocation'] as $group) {
+                $request = \Illuminate\Http\Request::create('/api/admin/payments/dashboard','GET',[
+                    'report_version'=>2,'group_by'=>$group,'presentation'=>'payments','records_per_page'=>2]);
+                $request->setUserResolver(fn()=>$actor);
+                $uncached = clone $request;
+                $uncached->attributes = clone $request->attributes;
+                $uncached->attributes->set('payment_report_building',true);
+                \Illuminate\Support\Facades\Cache::flush();
+                $expected = $service->dashboard($uncached)->getData(true)['data'];
+                $built = $service->dashboard($request)->getData(true)['data'];
+                $cached = $service->dashboard($request)->getData(true)['data'];
+                expect($built)->toBe($expected)->and($cached)->toBe($expected);
+            }
+        }
+    } finally {
+        \Illuminate\Support\Facades\DB::swap($manager);
+        \Illuminate\Support\Facades\Cache::flush();
+    }
+});
+
 it('filters membership sales by purpose, program and sales channel on both dashboards', function () {
     sharedCheckoutFixture($this->externalVenue, $this->provider);
     $context = ['program_id'=>17, 'member_id'=>42, 'membership_title'=>'Junior academy', 'member_name'=>'Test member',
@@ -440,8 +481,8 @@ it('links a wallet booking fee to the booked customer even when the fee is charg
         ->assertJsonPath('data.records.email',$guest->email);
     $this->externalVenue->forceFill(['operator_type'=>'bookboll','owner_user_id'=>null,'business_id'=>null])->save();
     $this->getJson('/api/admin/payments/'.$fee->id.'/details')->assertOk()
-        ->assertJsonPath('data.payment.can_view_booking',false)
-        ->assertJsonPath('data.records',[]);
+        ->assertJsonPath('data.payment.can_view_booking',true)
+        ->assertJsonPath('data.records.email',$guest->email);
 });
 
 it('timestamps a legacy split with multiple receipts from its displayed reference without inheriting a charge', function () {
@@ -631,15 +672,15 @@ it('includes staff collections in the provider method breakdown without counting
         ->and((float)$res->json('data.summary.0.platform_fees'))->toBe(0.0);
 });
 
-it('keeps an owners frozen ledger visible after transfer without opening the current booking',function(){
+it('keeps original financial history readable after transfer while blocking booking changes',function(){
     $b=reportFixtureBooking($this->externalVenue,$this->provider,'manual_admin');
     reportFixturePayment($b,'full',100,'cash','paid');
     $this->externalVenue->forceFill(['operator_type'=>'bookboll','owner_user_id'=>null,'business_id'=>null])->save();
     $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()
         ->assertJsonPath('data.payments.total',1)
-        ->assertJsonPath('data.payments.data.0.can_view_booking',false)
+        ->assertJsonPath('data.payments.data.0.can_view_booking',true)
         ->assertJsonPath('data.payments.data.0.can_collect',false);
-    $this->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertForbidden();
+    $this->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertOk()->assertJsonPath('data.booking.history_readonly',true);
     $this->putJson('/api/admin/bookings/'.$b->id.'/dashboard',['notes'=>'unauthorized'])->assertForbidden();
     $foreign=reportFixtureBooking($this->externalVenue,$this->platform,'manual_admin');
     reportFixturePayment($foreign,'full',999,'cash','paid');

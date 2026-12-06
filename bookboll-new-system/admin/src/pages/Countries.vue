@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Globe2, MapPin, ChevronRight, Pencil, ChevronDown, Search, Award, X, ToggleLeft, ToggleRight, Plus, Trash2, RefreshCw } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
 import MarketSettingsEditor from '../components/MarketSettingsEditor.vue'
@@ -10,6 +10,7 @@ import { pushToast } from '../lib/toast.js'
 import { logAudit, AUDIT } from '../lib/audit.js'
 import { fetchGeographyCountries, fetchGeographyCities, updateCountryStatus, updateCityStatus, bulkUpdateCityStatus, resetCountryRewards } from '../lib/geography.js'
 import { DEFAULT_LOYALTY, loadLoyaltyPrograms, saveLoyaltyProgram } from '../lib/loyalty.js'
+const router = useRouter()
 const { isSuperAdmin, isCountryAdmin } = useCurrentUser()
 const route = useRoute()
 let openedFromLink = false
@@ -33,7 +34,7 @@ async function load(page = countryPage.value) {
     if (!res.success) throw new Error(res.message || 'Could not load countries.')
     countries.value = res.data.countries || []
     globalSettings.value = res.data.global_settings
-    if (!openedFromLink && route.query.section === 'comeback' && isSuperAdmin.value) { openedFromLink = true; openSettings('global', {}, 'comeback') }
+    if (!openedFromLink && route.query.section === 'comeback') { openedFromLink = true; router.replace('/listings') }
     countryTotal.value = Number(res.data.pagination?.total || 0)
     countryPage.value = Number(res.data.pagination?.current_page || page)
   } catch (e) { if (seq === loadSeq) loadError.value = e.message }
@@ -209,7 +210,7 @@ onMounted(() => { load(1); loadLoyalty() })
         <button v-if="isSuperAdmin" class="btn btn-primary" @click="openSettings('global')"><Pencil :size="14"/> Edit transaction fees</button>
       </div>
       <p class="geo-fee-context">Free and Premium use the same rates. Full online payments also incur actual Stripe fees. Bookboll covers processing on booking deposits.</p>
-      <details class="geo-other-settings"><summary>Other global settings <span>Events, comeback offers, services &amp; rewards</span></summary>
+      <details class="geo-other-settings"><summary>Other global settings <span>Events, services &amp; rewards</span></summary>
       <div class="geo-policy-grid">
         <section v-for="group in MARKET_GROUPS.filter(g => g.key !== 'marketplace')" :key="group.key" class="geo-policy"><div class="geo-policy-title"><h3>{{ group.short === 'Services' ? 'Available services' : group.label }}</h3><button v-if="isSuperAdmin" class="geo-link" :aria-label="'Edit global ' + group.label.toLowerCase()" @click="openSettings('global', {}, group.key)">Edit <Pencil :size="12"/></button></div><dl><div v-for="field in group.fields" :key="field.key"><dt>{{ field.label }}<small v-if="field.automatic && globalSettings.effective[field.key] == null">{{ field.automatic }}</small></dt><dd :class="{ 'geo-off': field.boolean && !globalSettings.effective[field.key] }">{{ marketValue(globalSettings.effective, field.key) }}</dd></div></dl></section>
         <section class="geo-policy"><div class="geo-policy-title"><h3>Customer rewards</h3><button v-if="isSuperAdmin && loyaltyLoaded" class="geo-link" @click="openLoyalty({ id: null, name: 'Global defaults', currency_code: 'currency unit' })">Edit <Pencil :size="12"/></button></div><template v-if="loyaltyLoaded"><strong class="geo-reward-state">{{ globalRewards.is_active ? 'Enabled' : 'Disabled' }}</strong><p>Earn {{ globalRewards.earn_rate }} point{{ globalRewards.earn_rate === 1 ? '' : 's' }} per currency unit.</p><p>{{ globalRewards.redeem_rate }} points = 1 unit off.</p><small>Shared by all cities in a country.</small></template><p v-else>{{ isSuperAdmin ? 'Loading rewards…' : 'Managed by superadmin' }}</p></section>

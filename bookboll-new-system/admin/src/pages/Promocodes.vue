@@ -77,6 +77,8 @@ function defaultForm() {
     discount_type:  'percentage',
     discount_value: 10,
     min_order:      0,
+    currency:       '',
+    max_discount_amount: null,
     usage_limit:    100,
     status:         'active',
     valid_from:     new Date().toISOString().slice(0, 10),
@@ -338,6 +340,8 @@ function openEdit(c) {
     description:   c.description    ?? '',
     discount_type: c.discount_type  ?? 'percentage',
     discount_value: c.discount_value ?? 10,
+    currency:      c.currency       ?? '',
+    max_discount_amount: c.max_discount_amount ?? null,
     min_order:     c.min_order      ?? 0,
     usage_limit:   c.usage_limit    ?? 100,
     status:        c.status         ?? 'active',
@@ -396,6 +400,8 @@ async function save() {
     description:    form.value.description.trim(),
     discount_type:  form.value.discount_type,
     discount_value: Number(form.value.discount_value),
+    currency:       form.value.currency || null,
+    max_discount_amount: form.value.max_discount_amount ? Number(form.value.max_discount_amount) : null,
     min_order:      Number(form.value.min_order) || 0,
     usage_limit:    Number(form.value.usage_limit) || 0,
     status:         form.value.status,
@@ -722,6 +728,10 @@ function usagePercent(c) {
           </div>
 
           <!-- ── Usage & Validity ───────────────────────────────────────── -->
+          <div class="grid grid-3">
+            <div class="form-group"><label class="form-label">Currency for amounts</label><select v-model="form.currency"><option value="">Choose currency</option><option v-for="currency in ['QAR','AUD','AED','USD','GBP','EUR','PKR','JPY','KWD','BHD','OMR']" :key="currency" :value="currency">{{currency}}</option></select><small>Required for fixed discounts and monetary limits.</small></div>
+            <div class="form-group"><label class="form-label">Maximum discount</label><input type="number" v-model="form.max_discount_amount" min="0" step="0.01" placeholder="No maximum"></div>
+          </div>
           <div class="form-section-label" style="margin-top:18px">Usage & Validity</div>
           <div class="grid grid-3">
             <div class="form-group">

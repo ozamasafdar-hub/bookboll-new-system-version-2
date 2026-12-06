@@ -69,6 +69,182 @@ function membershipMember($t)
     return app(ProviderMemberLedger::class)->sync($member);
 }
 
+function membershipPromo($t, string $payer='provider', array $extra=[]): \App\Models\Promocode
+{
+    return \App\Models\Promocode::create($extra + ['code'=>strtoupper(uniqid('MEM')),'description'=>'First membership payment',
+        'status'=>'active','applicable_to'=>'program','program_ids'=>[$t->program->id],'discount_type'=>'percentage','discount_value'=>20,
+        'recipient'=>$payer,'owner_user_id'=>$payer==='provider'?$t->owner->id:null,'payment_methods'=>'online_only',
+        'currency'=>'QAR','channels'=>['marketplace','site']]);
+}
+
+it('allocates a first membership promotion once using actual settlement and preserves the regular renewal price', function (string $payer, string $channel) {
+    $promo=membershipPromo($this,$payer);
+    $query=['promocode'=>$promo->code];
+    if ($channel==='provider_site') $query['brand_owner']=(string)$this->owner->id;
+    $quote=$this->actingAs($this->buyer)->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?'.http_build_query($query))->assertOk()->json('data');
+    $net=$payer==='provider'?8000:9000; $fee=$payer==='provider'?800:0;
+    expect($quote['promotion_snapshot'])->toMatchArray(['customer_minor'=>$net,'fee_minor'=>$fee,'provider_minor'=>$net-$fee,'funded_by'=>$payer]);
+    membershipOpen($this);
+    $this->postJson($this->publicPath,$query+['request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']])->assertOk();
+    $order=MembershipCollection::sole();
+    expect($order->amount_minor)->toBe($net)->and($promo->fresh()->used_count)->toBe(1);
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    $service=app(MembershipCollections::class);
+    expect($service->refresh($order))->toBe('paid')->and($service->refresh($order))->toBe('paid');
+    $payment=Payment::sole(); $member=ProviderMember::sole();
+    expect($payment->financial_context['promotion_snapshot'])->toMatchArray($quote['promotion_snapshot'])
+        ->and((int)$payment->ownedAllocations()->sum('amount_minor'))->toBe($net)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(4200-213-($payer==='provider'?420:0))
+        ->and(ProviderMemberPayment::sole()->platform_fee_minor)->toBe($fee)
+        ->and((float)$member->agreed_fee)->toBe(100.0)->and((float)$member->charges()->sole()->amount)->toBe((float)($net/100))
+        ->and(\App\Models\PromocodeRedemption::where('promocode_id',$promo->id)->count())->toBe(1);
+    $this->travel(32)->days();
+    app(ProviderMemberLedger::class)->sync($member);
+    expect((float)$member->charges()->latest('id')->first()->amount)->toBe(100.0);
+})->with(['provider','bookboll'])->with(['marketplace','provider_site']);
+
+it('uses the independent membership operator for promo funding and routes owned membership income only to Bookboll', function () {
+    $this->program->forceFill(['operator_type'=>'bookboll','operating_business_id'=>null])->save();
+    $promo=membershipPromo($this,'bookboll');
+    $quote=$this->actingAs($this->buyer)->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?promocode='.$promo->code)->assertOk()->json('data');
+    expect($quote['promotion_snapshot'])->toMatchArray(['operator'=>'bookboll','customer_minor'=>8000,'bookboll_minor'=>8000,'provider_minor'=>0,'fee_minor'=>0])
+        ->and($quote['promotion_snapshot']['owner']['business_id'])->toBeNull();
+    membershipOpen($this);
+    $this->postJson($this->publicPath,['promocode'=>$promo->code,'request_id'=>(string)Str::uuid(),'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']])->assertOk();
+    $order=MembershipCollection::sole();
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    app(MembershipCollections::class)->refresh($order);
+    expect($order->fresh()->business_id)->toBeNull()->and(BusinessWalletEntry::count())->toBe(0)
+        ->and(Payment::sole()->ownedAllocations()->count())->toBe(0)->and(ProviderMemberPayment::sole()->platform_fee_minor)->toBe(0)
+        ->and(Payment::sole()->processing_cost['payer'])->toBe('bookboll');
+});
+
+it('keeps unknown membership checkout outcomes held and only reuses the exact plan and channel', function () {
+    $promo=membershipPromo($this,'provider',['usage_limit'=>1,'per_user_limit'=>1]);
+    $url='/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?promocode='.$promo->code;
+    $quote=$this->actingAs($this->buyer)->getJson($url)->assertOk()->json('data');
+    $consent=['promocode'=>$promo->code,'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']];
+    $ref=(string)Str::uuid();
+    $this->gateway->shouldReceive('create')->once()->andThrow(new RuntimeException('Unknown transport result'));
+    try { app(MembershipCollections::class)->purchase($this->program,$this->buyer,null,$ref,null,$consent); } catch (RuntimeException $e) { expect($e->getMessage())->toBe('Unknown transport result'); }
+    expect($promo->fresh()->used_count)->toBe(1)->and(MembershipCollection::sole()->status)->toBe('open');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.fingerprint',$quote['fingerprint']);
+    $this->getJson($url.'&brand_owner='.$this->owner->id)->assertUnprocessable();
+    $plan=ProviderMemberPlan::create(['program_id'=>$this->program->id,'name'=>'Other plan','amount'=>100,'currency'=>'QAR','interval'=>'monthly','active'=>true,'public_sale'=>true,'created_by'=>$this->owner->id]);
+    $this->getJson($url.'&plan_id='.$plan->id)->assertUnprocessable();
+    $other=User::factory()->create(['status'=>'active']);
+    $this->actingAs($other)->actingAs($other,'sanctum')->getJson($url)->assertUnprocessable();
+    $this->gateway->shouldReceive('create')->once()->andReturn(['id'=>'cs_retry','url'=>'https://checkout.stripe.com/retry']);
+    expect(app(MembershipCollections::class)->purchase($this->program,$this->buyer,null,$ref,null,$consent))->toBe('https://checkout.stripe.com/retry');
+    $order=MembershipCollection::sole();
+    expect($promo->fresh()->used_count)->toBe(1);
+    $session=membershipSession($order,false,false);$session['status']='expired';
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    app(MembershipCollections::class)->refresh($order);app(MembershipCollections::class)->refresh($order);
+    expect($promo->fresh()->used_count)->toBe(0)->and(\Illuminate\Support\Facades\DB::table('membership_promotion_reservations')->sole()->status)->toBe('released');
+});
+
+it('accepts the authenticated bearer customer on the public membership promo quote endpoint', function () {
+    $promo=membershipPromo($this,'provider');
+    $token=$this->buyer->createToken('membership-quote')->plainTextToken;
+    $this->withToken($token)->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?promocode='.$promo->code)
+        ->assertOk()->assertJsonPath('data.promotion_snapshot.funded_by','provider');
+});
+
+it('reverses only the paid membership promotion shares on partial and full refunds without restoring code usage', function (string $payer) {
+    $promo=membershipPromo($this,$payer);
+    $quote=\App\Support\MembershipPromotion::quote($this->program,\App\Support\MembershipBillingQuote::for($this->program,null,false),$this->buyer,$promo->code,'marketplace');
+    membershipOpen($this);
+    app(MembershipCollections::class)->purchase($this->program,$this->buyer,null,(string)Str::uuid(),null,
+        ['promocode'=>$promo->code,'accepted_terms'=>true,'terms_fingerprint'=>$quote['fingerprint']]);
+    $order=MembershipCollection::sole();$session=membershipSession($order);
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    app(MembershipCollections::class)->refresh($order);
+    $payment=Payment::sole();$net=$order->amount_minor;
+    $charge=$session['payment_intent']['latest_charge']+['amount'=>$net];
+    $charge['amount_refunded']=$net/2;$charge['refunds']['data']=[['id'=>'re_half','amount'=>$net/2,'status'=>'succeeded']];
+    $ledger=app(\App\Services\MembershipWalletLedger::class);
+    $ledger->reconcile($payment,$charge);$ledger->reconcile($payment,$charge);
+    expect((int)BusinessWalletEntry::sum('amount_minor'))->toBe(($payer==='provider'?3780:4200)/2-213)
+        ->and((float)ProviderMemberPayment::sole()->reversed_amount)->toBe((float)($net/200));
+    $charge['amount_refunded']=$net;$charge['refunds']['data'][]=['id'=>'re_rest','amount'=>$net/2,'status'=>'succeeded'];
+    $ledger->reconcile($payment,$charge);$ledger->reconcile($payment,$charge);
+    expect((int)BusinessWalletEntry::sum('amount_minor'))->toBe(-213)
+        ->and((float)ProviderMemberPayment::sole()->reversed_amount)->toBe((float)($net/100))
+        ->and($promo->fresh()->used_count)->toBe(1)
+        ->and(\Illuminate\Support\Facades\DB::table('membership_promotion_reservations')->sole()->status)->toBe('redeemed');
+})->with(['provider','bookboll']);
+
+it('rejects membership promo scope currency and offer stacking before starting checkout', function () {
+    $promo=membershipPromo($this,'provider');
+    $url='/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?promocode='.$promo->code;
+    $this->actingAs($this->buyer)->getJson($url)->assertOk();
+    $promo->update(['currency'=>'AUD']);$this->getJson($url)->assertUnprocessable();
+    $promo->update(['currency'=>'QAR','program_ids'=>[999999]]);$this->getJson($url)->assertUnprocessable();
+    $promo->update(['program_ids'=>[$this->program->id],'channels'=>['site']]);$this->getJson($url)->assertUnprocessable();
+    $promo->update(['channels'=>['marketplace'],'owner_user_id'=>$this->buyer->id]);$this->getJson($url)->assertUnprocessable();
+    $promo->update(['owner_user_id'=>$this->owner->id]);
+    $this->program->update(['listing_details'=>['promotion'=>'offer','offer_price'=>80]]);$this->getJson($url)->assertUnprocessable();
+    $this->program->update(['listing_details'=>['promotion'=>'trial','trial_days'=>7]]);$this->getJson($url.'&start_trial=1')->assertUnprocessable();
+    expect(MembershipCollection::count())->toBe(0)->and($promo->fresh()->used_count)->toBe(0);
+});
+
+it('discounts only the first automatic membership invoice and never a recurring renewal', function () {
+    $this->program->update(['listing_details'=>['billing_mode'=>'automatic']]);
+    $promo=membershipPromo($this,'provider');
+    $q=$this->actingAs($this->buyer)->getJson('/api/marketplace/programs/'.$this->program->uuid.'/billing-quote?promocode='.$promo->code)->assertOk()->json('data');
+    expect($q['offer_cycles'])->toBe(1);
+    membershipOpen($this);
+    $this->postJson($this->publicPath,['request_id'=>(string)Str::uuid(),'promocode'=>$promo->code,'accepted_terms'=>true,'terms_fingerprint'=>$q['fingerprint']])->assertOk();
+    $contract=MembershipCollection::sole();$start=now()->timestamp;$end=now()->addMonthNoOverflow()->timestamp;
+    $sub=['id'=>'sub_promo','status'=>'active','start_date'=>$start,'current_period_end'=>$end,'latest_invoice'=>'in_promo',
+        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference,'terms_fingerprint'=>$q['fingerprint']],
+        'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
+    $invoice=['id'=>'in_promo','currency'=>'qar','subscription'=>'sub_promo','status'=>'paid','amount_due'=>8000,'amount_paid'=>8000,
+        'billing_reason'=>'subscription_create','lines'=>['data'=>[['type'=>'subscription','period'=>['start'=>$start,'end'=>$end]]]],
+        'payment_intent'=>membershipSession($contract)['payment_intent']];
+    $this->gateway->shouldReceive('subscription')->with('sub_promo')->andReturnUsing(function () use (&$sub) {return $sub;});
+    $this->gateway->shouldReceive('invoice')->with('in_promo')->andReturnUsing(function () use (&$invoice) {return $invoice;});
+    $billing=app(\App\Services\AutomaticMembershipBilling::class);
+    expect($billing->invoice('in_promo'))->toBe('paid')->and($billing->invoice('in_promo'))->toBe('paid');
+    expect(ProviderMemberPayment::sole()->platform_fee_minor)->toBe(800)->and($promo->fresh()->used_count)->toBe(1);
+    $sub['latest_invoice']='in_regular';$sub['current_period_end']=now()->addMonthsNoOverflow(2)->timestamp;
+    $regular=$invoice;$regular['id']='in_regular';$regular['billing_reason']='subscription_cycle';$regular['amount_due']=$regular['amount_paid']=10000;
+    $regular['lines']['data'][0]['period']=['start'=>$end,'end'=>$sub['current_period_end']];
+    $regular['payment_intent']['id']='pi_regular';$regular['payment_intent']['latest_charge']['id']='ch_regular';
+    $regular['payment_intent']['latest_charge']['amount_captured']=10000;
+    $regular['payment_intent']['latest_charge']['balance_transaction']['id']='txn_regular';
+    $this->gateway->shouldReceive('invoice')->with('in_regular')->andReturn($regular);
+    expect($billing->invoice('in_regular'))->toBe('paid')->and($billing->invoice('in_regular'))->toBe('paid');
+    $receipt=Payment::latest('id')->first();
+    expect((float)$receipt->amount)->toBe(100.0)->and($receipt->financial_context)->not->toHaveKey('promotion_snapshot')
+        ->and(ProviderMemberPayment::latest('id')->first()->platform_fee_minor)->toBe(1000)
+        ->and(\App\Models\PromocodeRedemption::where('promocode_id',$promo->id)->count())->toBe(1)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(7134);
+});
+
+it('keeps an automatic membership promotion reserved until its initial invoice is confirmed void', function () {
+    $this->program->update(['listing_details'=>['billing_mode'=>'automatic']]);
+    $promo=membershipPromo($this,'provider',['usage_limit'=>1]);
+    $q=\App\Support\MembershipPromotion::quote($this->program,\App\Support\MembershipBillingQuote::for($this->program,null,false),$this->buyer,$promo->code,'marketplace');
+    membershipOpen($this);
+    app(MembershipCollections::class)->purchase($this->program,$this->buyer,null,(string)Str::uuid(),null,
+        ['promocode'=>$promo->code,'accepted_terms'=>true,'terms_fingerprint'=>$q['fingerprint']]);
+    $contract=MembershipCollection::sole();
+    $sub=['id'=>'sub_unpaid_promo','status'=>'canceled','start_date'=>now()->timestamp,'current_period_end'=>now()->addMonth()->timestamp,'latest_invoice'=>'in_unpaid_promo',
+        'metadata'=>['source'=>'member_subscription','reference'=>$contract->reference,'terms_fingerprint'=>$q['fingerprint']],
+        'items'=>['data'=>[['price'=>['currency'=>'qar','unit_amount'=>10000]]]]];
+    $invoice=['id'=>'in_unpaid_promo','currency'=>'qar','subscription'=>$sub['id'],'status'=>'open','amount_due'=>8000,'amount_paid'=>0,'billing_reason'=>'subscription_create'];
+    $this->gateway->shouldReceive('subscription')->with($sub['id'])->andReturn($sub);
+    $this->gateway->shouldReceive('invoice')->with($invoice['id'])->andReturnUsing(function () use (&$invoice) {return $invoice;});
+    $billing=app(\App\Services\AutomaticMembershipBilling::class);
+    $billing->invoice($invoice['id']);
+    expect($promo->fresh()->used_count)->toBe(1);
+    $invoice['status']='void';$billing->invoice($invoice['id']);$billing->invoice($invoice['id']);
+    expect($promo->fresh()->used_count)->toBe(0)->and(Payment::count())->toBe(0)
+        ->and(\Illuminate\Support\Facades\DB::table('membership_promotion_reservations')->sole()->status)->toBe('released');
+});
+
 it('settles each storefront payment once with a ten percent fee and the actual Stripe charge', function ($channel, $interval) {
     $this->program->update(['billing_interval' => $interval]);
     membershipOpen($this);

@@ -10,7 +10,7 @@ class VenueController extends Controller
     public function __construct(
         protected VenueService $venueService,
         protected \App\Services\VenueAgreementService $agreements,
-        protected \App\Services\VenueTransferService $transfers,
+        protected \App\Services\VenueReassignmentService $transfers,
     ) {}
 
     /* Moving a venue to a business, reviewed before anything is committed. */

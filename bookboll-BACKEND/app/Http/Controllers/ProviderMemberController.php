@@ -4,6 +4,7 @@ use App\Models\{ClassProgram, ProviderMember, ProviderMemberPayment, ProviderMem
 use App\Services\ProviderMemberLedger;
 use App\Support\MembershipListingPolicy as Policy;
 use App\Support\MembershipBillingQuote;
+use App\Support\MembershipFinancialAccess as Finance;
 use App\Support\PrepaidMembershipAccess;
 use App\Support\DatedMembershipPayments;
 use App\Support\Money;
@@ -17,18 +18,25 @@ use Illuminate\Support\Facades\DB;
 class ProviderMemberController extends Controller {
     private function programs(Request $r) { return Policy::scope(ClassProgram::query(), $r->user()); }
     private function members(Request $r) { return ProviderMember::whereIn('program_id', $this->programs($r)->select('id')); }
-    private function member(Request $r, int $id) { return $this->members($r)->findOrFail($id); }
+    private function member(Request $r, int $id) { return Finance::readQuery($r->user())->findOrFail($id); }
+    private function financialMember(Request $r,int $id) { $m=Finance::financeQuery($r->user())->lockForUpdate()->findOrFail($id);abort_unless(Finance::canCollect($r->user(),$m),403,'This membership collection belongs to its recorded financial owner.');return $m; }
     private function map(ProviderMember $m): array {
+        if (!Finance::canReadMoney(auth()->user(),$m)) return $m->only(['id','program_id','name','phone','email','guardian_name','emergency_phone','starts_on','ends_on','status']) + ['fulfillment_only'=>true,'history_readonly'=>false,'can_collect'=>false,'effective_status'=>$m->effectiveStatus(),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name];
+        if (!Finance::canCollect(auth()->user(),$m)) return $m->only(['id','program_id','name','phone','email','starts_on','ends_on','status','currency']) + ['financial_history_only'=>true,'history_readonly'=>true,'can_collect'=>false,'charges'=>[],'effective_status'=>$m->effectiveStatus(),'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name];
         $trial = $m->trialEnrollment;
         $ledger=app(ProviderMemberLedger::class); $m=$ledger->sync($m); $money=$ledger->summary($m);
+        $rates=\App\Support\CommissionPolicy::membershipRates($m->program);
+        $offline=app(\App\Services\MembershipOfflineFees::class)->terms($m);
+        $rates['fee_rates']['offline']=$offline['rate'];
+        $rates['fee_sources']['offline']=$offline['source'];
         $limit = $m->access_terms['session_count'] ?? null;
-        return array_merge($m->toArray(), $money, ['trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),
+        return array_merge($m->toArray(), $money, ['history_readonly'=>!Finance::canOperate(auth()->user(),$m),'can_collect'=>Finance::canCollect(auth()->user(),$m),'trial_policy'=>$trial ? 'expires' : null, 'effective_status'=>$m->effectiveStatus($trial?->terms['sale_quote']['timezone'] ?? null),
             'sessions_remaining'=>$limit ? max(0, $limit - $m->presentVisits()) : null,
-            'venue_timezone'=>$m->program?->venue?->timezone_override ?: config('app.timezone'), 'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name], \App\Support\CommissionPolicy::membershipRates($m->program));
+            'venue_timezone'=>$m->program?->venue?->timezone_override ?: config('app.timezone'), 'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name], $rates);
     }
     public function index(Request $r) {
         $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
-        $q=$this->members($r)->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->withCount('attendance');
+        $q=(!empty($d['payment_status'])?Finance::financeQuery($r->user()):Finance::readQuery($r->user()))->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
         if ($s=$d['status']??null) {
@@ -49,6 +57,7 @@ class ProviderMemberController extends Controller {
         }
         // Materialize due periods before filtering so collections include every matching member.
         if (!empty($d['payment_status'])) {
+            $q->whereIn('id',Finance::collectionQuery($r->user())->select('id'));
             $ledger=app(ProviderMemberLedger::class);
             (clone $q)->reorder()->chunkById(100,fn($members)=>$members->each(fn($m)=>$ledger->sync($m)));
             $open=fn($w)=>$w->whereRaw('provider_member_charges.amount > COALESCE((SELECT SUM(p.amount) FROM provider_member_payments p WHERE p.charge_id=provider_member_charges.id AND p.voided_at IS NULL),0)');
@@ -92,6 +101,7 @@ class ProviderMemberController extends Controller {
     }
     public function show(Request $r, int $id) {
         $m=$this->member($r,$id); $m->load('program.venue');
+        if (!Finance::canReadMoney($r->user(),$m)) return sendSuccess('Membership fulfillment',['member'=>$this->map($m),'contact'=>$m->only(['name','phone','email']),'attendance'=>$m->attendance()->orderByDesc('attended_on')->get(),'payments'=>[],'activity'=>[]]);
         $staff = $m->offline_listing_terms || DB::table('provider_member_activity')->where('member_id',$id)->where('action','Member added')->exists();
         $channel = $staff ? 'dashboard' : \App\Models\MembershipCollection::where('member_id',$id)
             ->whereIn('channel',['marketplace','provider_site'])->where(function($q) use ($m) {
@@ -107,18 +117,42 @@ class ProviderMemberController extends Controller {
         $buyer = \App\Models\MembershipCollection::where('member_id',$id)->where('program_id',$m->program_id)
             ->whereIn('channel',['marketplace','provider_site'])->whereNotNull('customer_id')
             ->where('customer_id',$m->created_by)->value('customer_id');
-        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel,'allows_drop_in'=>$allowsVisits],
+        $activityRestricted=!\App\Support\AccessScope::isPlatform($r->user()) && \App\Models\FinancialContract::where('subject_type','member')->where('subject_id',$m->id)
+            ->whereHas('assignments',fn($q)=>$q->where('terms->scope','financial_handover')->where('effective_at','<=',now()))->exists();
+        return sendSuccess('Member loaded',['member'=>$this->map($m)+['enrolment_channel'=>$channel,'allows_drop_in'=>$allowsVisits,'activity_restricted'=>$activityRestricted],
             'contact'=>$records->member($r->user(),$m,$buyer),
             'attendance'=>$m->attendance()->orderByDesc('attended_on')->orderByDesc('id')->get(),
             'payments'=>$records->receipts($r->user(),$m),
-            'activity'=>DB::table('provider_member_activity as a')->leftJoin('users as u','u.id','=','a.actor_id')->where('a.member_id',$id)->orderByDesc('a.id')->select('a.*','u.name as actor_name')->get()]);
+            'activity'=>!$activityRestricted && Finance::canCollect($r->user(),$m) ? DB::table('provider_member_activity as a')->leftJoin('users as u','u.id','=','a.actor_id')->where('a.member_id',$id)->orderByDesc('a.id')->select('a.*','u.name as actor_name')->get() : []]);
     }
     public function offlineReceipts(Request $r)
     {
         $d = $r->validate(['search'=>'nullable|string|max:150','page'=>'nullable|integer|min:1']);
         $rows = DB::table('provider_member_payments as p')->join('provider_members as m','m.id','=','p.member_id')
             ->join('class_programs as program','program.id','=','m.program_id')
-            ->whereIn('m.program_id',$this->programs($r)->select('id'))->where('p.method','!=','stripe');
+            ->whereIn('m.id',Finance::financeQuery($r->user())->select('id'))->where('p.method','!=','stripe');
+        if (!\App\Support\AccessScope::isPlatform($r->user())) {
+            $business=\App\Support\AccessScope::businessId($r->user())??-1;
+            // Receipt ownership is fixed when collected. Member-level access may span
+            // both parties after a reviewed transfer of future collection rights.
+            $rows->whereRaw(<<<'SQL'
+                (CASE
+                    WHEN JSON_CONTAINS_PATH(COALESCE(p.financial_context, '{}'), 'one', '$.business_id')
+                        THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.business_id')) AS UNSIGNED)
+                    WHEN EXISTS (SELECT 1 FROM business_wallet_debts d WHERE d.event_key = CONCAT('member-offline:', p.id))
+                        THEN (SELECT d.business_id FROM business_wallet_debts d WHERE d.event_key = CONCAT('member-offline:', p.id) LIMIT 1)
+                    WHEN EXISTS (SELECT 1 FROM financial_contracts c WHERE c.subject_type = 'member' AND c.subject_id = p.member_id)
+                        THEN (SELECT CASE
+                            WHEN EXISTS (SELECT 1 FROM financial_contract_assignments a WHERE a.contract_id = c.id AND a.effective_at <= p.created_at)
+                                THEN (SELECT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(a.terms, '$.scope')) = 'future_obligations'
+                                    THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(a.terms, '$.financial_snapshot.business_id')) AS UNSIGNED)
+                                    ELSE a.business_id END
+                                    FROM financial_contract_assignments a WHERE a.contract_id = c.id AND a.effective_at <= p.created_at ORDER BY a.version DESC LIMIT 1)
+                            ELSE c.original_business_id END
+                            FROM financial_contracts c WHERE c.subject_type = 'member' AND c.subject_id = p.member_id LIMIT 1)
+                    ELSE ? END) = ?
+                SQL,[$business,$business]);
+        }
         if ($search = trim($d['search'] ?? '')) {
             $rows->where(function($query) use ($search) {
                 $query->where('m.name','like','%'.$search.'%');
@@ -131,8 +165,9 @@ class ProviderMemberController extends Controller {
 
     public function receipt(Request $r, int $id, int $payment)
     {
-        $member = $this->member($r,$id);
+        $member = Finance::financeQuery($r->user())->findOrFail($id);
         $receipt = $member->payments()->findOrFail($payment);
+        abort_unless(app(\App\Services\TransactionRecords::class)->canReadReceipt($r->user(),$receipt,$member),403,'This receipt belongs to another financial owner.');
         $period = $member->charges()->find($receipt->charge_id);
         return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.member-receipt',compact('member','receipt','period'))
             ->download('membership-receipt-'.$receipt->id.'.pdf')->header('Cache-Control','private, no-store');
@@ -207,9 +242,12 @@ class ProviderMemberController extends Controller {
     }
     public function store(Request $r) {
         return DB::transaction(function() use($r) {
+            $programId=$r->validate(['program_id'=>'required|integer'])['program_id'];
+            // Serialize every enrolment, including manually agreed terms, with an
+            // operating-business cutover before resolving its financial owner.
+            $this->programs($r)->lockForUpdate()->findOrFail($programId);
             if ($r->input('terms_source') === 'listing') {
                 $input = $r->validate(['program_id'=>'required|integer','enrolment_reference'=>'required|uuid']);
-                $this->programs($r)->lockForUpdate()->findOrFail($input['program_id']);
                 $existing = ProviderMember::where('enrolment_reference',$input['enrolment_reference'])->first();
                 if ($existing) {
                     abort_unless($existing->program_id == $input['program_id'] && $existing->created_by == $r->user()->id &&
@@ -229,6 +267,7 @@ class ProviderMemberController extends Controller {
         $d=$this->validated($r);
         return DB::transaction(function() use($r,$id,$d){
             $m=$this->members($r)->lockForUpdate()->findOrFail($id);
+            abort_unless(Finance::canCollect($r->user(),$m),403,'Use fulfillment access for this transferred membership.');
             abort_if((int)$d['program_id']!==$m->program_id,422,'Add a separate membership to change programmes.');
             abort_if($d['currency']!==$m->currency && $m->payments()->exists(),422,'Currency cannot change after recording a payment.');
             $trial = $m->trialEnrollment()->exists();
@@ -245,7 +284,7 @@ class ProviderMemberController extends Controller {
     public function state(Request $r, int $id) {
         $d=$r->validate(['status'=>'required|in:active,paused,cancelled','reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$d){
-            $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
+            $m=$this->members($r)->lockForUpdate()->findOrFail($id);abort_unless(Finance::canCollect($r->user(),$m),403,'Billing changes require the recorded financial owner.');abort_if($m->automatic_contract_id,409,'The member manages this subscription in My memberships.');$ledger=app(ProviderMemberLedger::class);$m=$ledger->sync($m);$old=$m->status;
             if ($d['status'] !== 'cancelled') {
                 abort_if($m->trialEnrollment()->exists(), 422, 'A free trial can be cancelled. Its dates are fixed at signup.');
             }
@@ -317,7 +356,7 @@ class ProviderMemberController extends Controller {
         $expected = $r->validate(['expected_offline_fee_rate'=>'sometimes|numeric|between:0,100|decimal:0,2'])['expected_offline_fee_rate'] ?? null;
         $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d,$expected){
-            $m=$this->members($r)->lockForUpdate()->findOrFail($id);
+            $m=$this->financialMember($r,$id);
             abort_if($m->automatic_contract_id, 409, 'This membership bills the saved card through Stripe.');
             $m=app(ProviderMemberLedger::class)->sync($m);
             $existing=ProviderMemberPayment::where('request_id',$d['request_id'])->first();
@@ -340,7 +379,8 @@ class ProviderMemberController extends Controller {
     public function voidPayment(Request $r, int $id, int $payment) {
         $d=$r->validate(['reason'=>'required|string|max:500']);
         return DB::transaction(function() use($r,$id,$payment,$d){
-            $m=$this->members($r)->lockForUpdate()->findOrFail($id);$p=$m->payments()->findOrFail($payment);
+            $m=Finance::financeQuery($r->user())->lockForUpdate()->findOrFail($id);$p=$m->payments()->findOrFail($payment);
+            abort_unless(app(\App\Services\TransactionRecords::class)->canReadReceipt($r->user(),$p,$m),403,'This receipt belongs to another financial owner.');
             abort_if($p->method==='stripe',422,'Online payments cannot be voided as offline receipts.');
             if (!$p->voided_at) { app(\App\Services\MembershipOfflineFees::class)->void($m,$p); $p->update(['voided_at'=>now(),'void_reason'=>$d['reason']]);MemberActivity::dashboard($r,$m,'Offline payment voided',['payment_id'=>$payment,'reason'=>$d['reason']]); }
             return sendSuccess('Record voided. This does not refund any money.');

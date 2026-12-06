@@ -4,8 +4,8 @@
  */
 import { apiFetch } from './api.js'
 
-export async function fetchPaymentsDashboard(query = {}) {
-  return apiFetch('/admin/payments/dashboard', { query })
+export async function fetchPaymentsDashboard(query = {}, { signal } = {}) {
+  return apiFetch('/admin/payments/dashboard', { query, signal })
 }
 
 export const fetchPaymentDetails = (id, rowId, providerShare = false) => apiFetch(`/admin/payments/${id}/details`, { query:{ row_id:rowId, share:providerShare ? 'provider' : undefined } })

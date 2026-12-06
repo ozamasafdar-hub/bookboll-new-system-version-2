@@ -14,7 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 const route=useRoute(),router=useRouter()
 const entriesLoading=ref(false), queueOpen=ref(route.query.payouts==='1'), rulesOpen=ref(false)
 import BusinessBankFields from '../../../shared/BusinessBankFields.vue'
-const data=ref(null),detail=ref(null),error=ref(''),busy=ref(false),businessId=ref(''),walletId=ref(''),tab=ref('ledger')
+const data=ref(null),detail=ref(null),error=ref(''),busy=ref(false),businessId=ref(/^\d+$/.test(String(route.query.business||'')) ? String(route.query.business) : ''),walletId=ref(''),tab=ref('ledger')
 const payoutStatus=ref(''), queueSearch=ref(''), queueStatus=ref('')
 const replacementConfirmed=ref(false)
 const activePayoutLabels=Object.fromEntries(Object.entries(payoutLabels).filter(([key])=>!['sent','returned','cancelled'].includes(key)))
@@ -26,7 +26,7 @@ const payoutRows=computed(()=>(detail.value?.payouts||[]).filter(p=>!payoutStatu
 const formatAmount = walletMoney
 async function refreshPayout(){if(review.value)review.value=await call(`/admin/business-payouts/${review.value.payout.id}`);await load()}
 async function reviewQueued(p){businessId.value=String(p.business_id);await nextTick();walletId.value=String(p.wallet_id);await openReview(p)}
-let entryRequest=0, loadingData=false, selectionInitialized=false
+let entryRequest=0, loadRequest=0, selectionInitialized=false, selecting=false, entriesTimer, indexAbort, entryAbort, activeEntryKey='', activeEntries
 const shortDate=v=>v?new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',timeZone:wallet.value?.timezone||undefined}):'—'
 function closeManagement(){if(!busy.value){bankOpen.value=false;review.value=null}}
 const filters=ref({from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:String(route.query.booking||''),page:1})
@@ -41,17 +41,42 @@ const admin=computed(()=>!!data.value?.can_manage_payouts)
 const money = minor => walletMoney(minor, walletCurrency, wallet.value?.minor_factor || 100)
 const date=v=>v?new Date(v).toLocaleString(undefined,{timeZone:wallet.value?.timezone||undefined}):'—'
 async function call(path,opts){const r=await apiFetch(path,opts);if(!r.success)throw Error(Object.values(r.errors||{}).flat()[0]||r.message);return r.data}
-async function load(){if(loadingData)return;loadingData=true;try{data.value=await call('/admin/business-wallets');if(!selectionInitialized||(businessId.value&&!data.value.businesses.some(b=>String(b.id)===businessId.value))){businessId.value=walletBusinessSelection(data.value,route.query);selectionInitialized=true}await nextTick();if(!wallets.value.some(w=>String(w.id)===walletId.value))walletId.value=String((wallets.value.find(w=>String(w.id)===String(route.query.wallet))||wallets.value.find(w=>w.basis==='stripe_settlement')||wallets.value[0])?.id||'');rememberWallet();await entries()}catch(e){error.value=e.message}finally{loadingData=false}}
-async function entries(){const id=walletId.value,version=++entryRequest;if(!id){detail.value=null;entriesLoading.value=false;return}if(filters.value.from&&filters.value.to&&filters.value.from>filters.value.to){entriesLoading.value=false;return}entriesLoading.value=true;try{const r=await call(`/admin/business-wallets/${id}/entries`,{query:{...filters.value,statement:1}});if(id===walletId.value&&version===entryRequest){detail.value=r;error.value=''}}catch(e){if(id===walletId.value&&version===entryRequest)error.value=e.message}finally{if(version===entryRequest)entriesLoading.value=false}}
-watch(businessId,()=>{walletId.value=String((wallets.value.find(w=>String(w.id)===String(route.query.wallet)&&String(route.query.business)===businessId.value)||wallets.value.find(w=>w.basis==='stripe_settlement')||wallets.value[0])?.id||'');detail.value=null;filters.value={...filters.value,search:'',booking_id:String(route.query.business)===businessId.value?String(route.query.booking||''):'',page:1};rememberWallet()})
-watch(walletId,()=>{detail.value=null;filters.value.page=1;entries();rememberWallet()})
+async function load(){
+  const version=++loadRequest
+  indexAbort?.abort(); indexAbort=new AbortController()
+  try{
+    const result=await call('/admin/business-wallets',{query:{business_id:businessId.value||undefined,directory:businessId.value?undefined:1},signal:indexAbort.signal})
+    if(version!==loadRequest)return
+    selecting=true
+    data.value=result
+    if(!selectionInitialized||(businessId.value&&!result.businesses.some(b=>String(b.id)===businessId.value))){businessId.value=walletBusinessSelection(result,route.query);selectionInitialized=true}
+    await nextTick()
+    if(!wallets.value.some(w=>String(w.id)===walletId.value))walletId.value=String((wallets.value.find(w=>String(w.id)===String(route.query.wallet))||wallets.value.find(w=>w.basis==='stripe_settlement')||wallets.value[0])?.id||'')
+    await nextTick(); selecting=false; rememberWallet(); await entries()
+  }catch(e){if(version===loadRequest)error.value=e.message}finally{if(version===loadRequest)selecting=false}
+}
+function entries(){
+  clearTimeout(entriesTimer)
+  const id=walletId.value, query={...filters.value,statement:1}, key=JSON.stringify([id,query])
+  if(activeEntryKey===key&&activeEntries)return activeEntries
+  const version=++entryRequest
+  entryAbort?.abort(); entryAbort=new AbortController()
+  if(!id){detail.value=null;entriesLoading.value=false;return Promise.resolve()}
+  if(query.from&&query.to&&query.from>query.to){entriesLoading.value=false;return Promise.resolve()}
+  entriesLoading.value=true; activeEntryKey=key
+  activeEntries=(async()=>{try{const r=await call(`/admin/business-wallets/${id}/entries`,{query,signal:entryAbort.signal});if(id===walletId.value&&version===entryRequest){detail.value=r;error.value=''}}catch(e){if(id===walletId.value&&version===entryRequest)error.value=e.message}finally{if(version===entryRequest){entriesLoading.value=false;activeEntryKey='';activeEntries=null}}})()
+  return activeEntries
+}
+function scheduleEntries(delay=0){if(selecting)return;clearTimeout(entriesTimer);entriesTimer=setTimeout(entries,delay)}
+watch(businessId,()=>{if(selecting)return;walletId.value='';detail.value=null;filters.value={...filters.value,search:'',booking_id:String(route.query.business)===businessId.value?String(route.query.booking||''):'',page:1};if(String(route.query.business||'')!==businessId.value)rememberWallet();load()})
+watch(walletId,()=>{detail.value=null;filters.value.page=1;if(!walletId.value)return;scheduleEntries();if(!selecting)rememberWallet()})
 function rememberWallet(){
   const query = {...route.query, business:businessId.value||undefined, wallet:walletId.value||undefined, booking:filters.value.booking_id||undefined}
   if (String(route.query.wallet || '') !== walletId.value) delete query.entry
   router.replace({query})
 }
-watch(filters,()=>{entries();rememberWallet()},{deep:true})
-watch(()=>[route.query.business,route.query.wallet,route.query.booking],async([bid,wid,booking])=>{if(!data.value)return;const selected=walletBusinessSelection(data.value,{business:bid,wallet:wid});if(selected!==businessId.value){businessId.value=selected;await nextTick()}if(wid && !wallets.value.some(w=>String(w.id)===String(wid)))rememberWallet();if(wid&&wallets.value.some(w=>String(w.id)===String(wid))&&String(wid)!==walletId.value)walletId.value=String(wid);if(String(booking||'')!==filters.value.booking_id){filters.value={...filters.value,booking_id:String(booking||''),page:1};tab.value='ledger'}})
+watch(()=>JSON.stringify(filters.value),(value,previous)=>{scheduleEntries(JSON.parse(value).search!==JSON.parse(previous||'{}').search?250:0);if(!selecting&&walletId.value)rememberWallet()})
+watch(()=>[route.query.business,route.query.wallet,route.query.booking],async([bid,wid,booking])=>{if(!data.value||selecting)return;const selected=walletBusinessSelection(data.value,{business:bid,wallet:wid});if(selected!==businessId.value){businessId.value=selected;return}if(wid&&wallets.value.some(w=>String(w.id)===String(wid))&&String(wid)!==walletId.value)walletId.value=String(wid);if(String(booking||'')!==filters.value.booking_id){filters.value={...filters.value,booking_id:String(booking||''),page:1};tab.value='ledger'}})
 function openDirectoryWallet(row){tab.value='ledger';router.push({path:'/payment-setup',query:{...route.query,business:String(row.business.id),wallet:row.wallet?String(row.wallet.id):undefined,booking:undefined,entry:undefined}})}
 async function action(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 function editBank(){const source=wallet.value||business.value;bank.value={country:source.bank_country||'',bank_name:'',holder:'',iban:'',account:'',routing:'',swift:''};confirmed.value=false;autoPayout.value=source.auto_payout??true;bankOpen.value=true}
@@ -61,7 +86,7 @@ async function markPaid(){await action(async()=>{const body=new FormData();body.
 async function cancelPayout(){await action(async()=>{await call(`/admin/business-payouts/${review.value.payout.id}/cancel`,{method:'POST',body:{notes:notes.value}});review.value=null;await load()})}
 async function replacePayout(){await action(async()=>{const r=await call(`/admin/business-payouts/${review.value.payout.id}/replacement`,{method:'POST',body:{notes:notes.value,confirmed:replacementConfirmed.value}});review.value=await call(`/admin/business-payouts/${r.payout.id}`);notes.value='';confirmed.value=false;replacementConfirmed.value=false;await load()})}
 async function download(p){await action(async()=>{const base=(import.meta.env.VITE_API_URL||'http://localhost:8000/api').replace(/\/$/,'');const r=await fetch(`${base}/admin/business-payouts/${p.id}/receipt`,{headers:{Authorization:`Bearer ${getAdminToken()}`}});if(!r.ok)throw Error('Could not download receipt.');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`payout-${p.id}.${blob.type==='application/pdf'?'pdf':blob.type==='image/png'?'png':'jpg'}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}
-let timer;onMounted(()=>{load();timer=setInterval(()=>{if(!busy.value&&!review.value&&!bankOpen.value&&!document.hidden)load()},15000)});onUnmounted(()=>clearInterval(timer))
+let timer;onMounted(()=>{load();timer=setInterval(()=>{if(!busy.value&&!review.value&&!bankOpen.value&&!document.hidden)load()},15000)});onUnmounted(()=>{++loadRequest;++entryRequest;clearInterval(timer);clearTimeout(entriesTimer);indexAbort?.abort();entryAbort?.abort()})
 const displayWallet=computed(()=>wallet.value||{id:'unsettled',business_id:business.value?.id,currency:walletCurrency,minor_factor:100})
 const payoutBank=computed(()=>wallet.value||business.value||{})
 const monthEnd=computed(()=>balances.value.month_end||new Date(new Date().getFullYear(),new Date().getMonth()+1,0,12).toISOString())

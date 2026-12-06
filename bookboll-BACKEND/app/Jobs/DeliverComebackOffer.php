@@ -38,12 +38,15 @@ class DeliverComebackOffer implements ShouldQueue, ShouldBeUnique
                     $user->notifyNow(new BookingReminderNotification(0,$promo,$venue));
                 } else {
                     $wa = app(WhatsappService::class); $sender = $wa->platformSender();
-                    $template = config('services.whatsapp.comeback_template');
+                    $listingOffer = (bool) $promo->funding_snapshot;
+                    $template = config($listingOffer ? 'services.whatsapp.listing_comeback_template' : 'services.whatsapp.comeback_template');
                     if (!$template || !$sender['phone_number_id'] || !$sender['token']) throw new \RuntimeException('Configure an approved comeback marketing template and the platform WhatsApp sender.');
                     $variables = [$user->name,$venue->name,(string)$promo->discount_value,$promo->code,$promo->ends_at->format('d M Y H:i T'),BookingReminderNotification::url($venue)];
                     $result = $wa->sendTemplate($sender,['to'=>$user->phone,'customerId'=>$user->id,
                         'template'=>['name'=>$template,'language'=>config('services.whatsapp.comeback_language','en_US')],
-                        'variables'=>$variables,'bodyText'=>'Hi {{1}}, book again at {{2}} for up to {{3}}% off with {{4}}. Valid until {{5}}. {{6}} Discount is capped at Bookboll’s fee.']);
+                        'variables'=>$variables,'bodyText'=>$listingOffer
+                            ? 'Hi {{1}}, book the same listing at {{2}} again for up to {{3}}% off with {{4}}. Valid until {{5}}. {{6}} One use; offer terms apply.'
+                            : 'Hi {{1}}, book again at {{2}} for up to {{3}}% off with {{4}}. Valid until {{5}}. {{6}} Discount is capped at Bookboll’s fee.']);
                     if (!($result['ok']??false)) throw new \RuntimeException($result['error']??'WhatsApp delivery could not be confirmed.');
                 }
                 DB::table('booking_comeback_offers')->where('id',$offer->id)->update([$column=>'sent','updated_at'=>now()]);

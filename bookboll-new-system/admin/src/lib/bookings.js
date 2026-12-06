@@ -13,28 +13,28 @@ import { apiFetch } from './api.js'
  * `params` mirrors the page's filter state one-for-one; empty values are dropped so
  * the query string stays readable.
  */
-export async function fetchBookingsDashboard(params = {}) {
+export async function fetchBookingsDashboard(params = {}, { signal } = {}) {
   const query = {}
   for (const [k, v] of Object.entries(params)) {
     if (v == null) continue
     const value = Array.isArray(v) || selectionFilters.has(k) ? selectionValues(v).join(',') : typeof v === 'string' ? v.trim() : v
     if (value !== '') query[k] = value
   }
-  const res = await apiFetch('/admin/bookings/dashboard', { query })
+  const res = await apiFetch('/admin/bookings/dashboard', { query, signal })
   if (!res.success || !(query.with_activity || query.analytics_only)) return res
 
   if (!matchesBookingFilters(query, res.data?.filters)) {
     return { success: false, message: 'Could not verify the booking filters for this report.' }
   }
   const activity = res.data.activity
-  if (!completeBookingActivity(activity)) {
+  if (!completeBookingActivity(activity, !!query.activity_summary && !query.analytics_only)) {
     return { ...res, data: { ...res.data, activity: null }, activityError: 'Complete booking activity totals are unavailable for these filters.' }
   }
   return res
 }
 
 const filterDefaults = { date_basis: 'booking', sort: 'created_at', sort_dir: 'desc' }
-const reportControls = new Set(['page', 'per_page', 'analytics_only', 'with_activity', 'with_customers', 'with_directory_count'])
+const reportControls = new Set(['page', 'per_page', 'analytics_only', 'with_activity', 'activity_summary', 'with_customers', 'with_directory_count'])
 const selectionFilters = new Set(['status','payment_status','payment_method','currency','kind','channel','purpose',
   'business_id','listing_id','venue_id','country_id','city_id'])
 
@@ -57,12 +57,12 @@ function matchesBookingFilters(query, filters) {
   return true
 }
 
-function completeBookingActivity(activity) {
+function completeBookingActivity(activity, summaryOnly = false) {
   if (activity?.version !== 1 || activity.coverage?.status !== 'complete' || activity.coverage.matched !== activity.matched) return false
   const counts = ['matched', 'active', 'customers', 'identified_bookings', 'walk_in_bookings', 'slot_blocks', 'cancelled']
   return counts.every(key => Number.isSafeInteger(activity[key]) && activity[key] >= 0)
     && ['per_customer', 'repeat_pct'].every(key => activity[key] === null || Number.isFinite(activity[key]))
-    && ['channels', 'statuses', 'series', 'frequency', 'hours', 'sales', 'venues'].every(key => Array.isArray(activity[key]))
+    && (summaryOnly && activity.detail === 'summary' || ['channels', 'statuses', 'series', 'frequency', 'hours', 'sales', 'venues'].every(key => Array.isArray(activity[key])))
 }
 
 /** Picker lists only (new-booking drawer, detail modal) — no bookings page. */

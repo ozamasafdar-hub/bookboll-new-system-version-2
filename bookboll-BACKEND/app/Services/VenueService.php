@@ -667,10 +667,9 @@ class VenueService
                 ARRAY_FILTER_USE_BOTH
             );
 
-            // A provider may not reassign their venue to another account.
-            if (AccessScope::ownerUserId(auth()->user()) !== null) {
-                unset($attrs['owner_user_id']);
-            }
+            // Every existing-venue business change must use the reviewed cutover,
+            // including superadmin edits. A normal details save cannot bypass it.
+            unset($attrs['owner_user_id']);
 
             $venue->update($attrs);
             if (array_key_exists('hours', $validated)) {
@@ -858,7 +857,7 @@ class VenueService
             'photos.*'           => 'nullable|string',
             'photo_url'          => 'nullable|string|max:1024',
             'status'             => 'nullable|in:active,inactive',
-            'approval_status'    => 'nullable|in:pending,approved,rejected',
+            'approval_status'    => 'nullable|in:pending,approved,rejected,changes_requested',
             'eligibility_status' => 'nullable|in:eligible,paused,ineligible',
             // Ranges, not just "numeric". The dashboard now lets a provider TYPE the
             // coordinates instead of only dragging the pin, so a transposed pair

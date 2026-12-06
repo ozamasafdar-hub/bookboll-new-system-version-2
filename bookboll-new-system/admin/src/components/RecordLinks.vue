@@ -5,10 +5,11 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import { apiFetch } from '../lib/api.js'
 import { shortPaymentRef } from '../lib/paymentReport.js'
-const props=defineProps({bookingId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,providerShare:Boolean,hideBooking:Boolean,hideWallet:Boolean})
+const props=defineProps({bookingId:[String,Number],memberId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,providerShare:Boolean,hideBooking:Boolean,hideWallet:Boolean})
 const emit=defineEmits(['navigate'])
 const {can,isSuperAdmin,isProviderScoped}=useCurrentUser(), wallet=ref(null), earnings=ref(false)
 const mayBook=computed(()=>[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALENDAR].some(can))
+const mayMember=computed(()=>[CAP.VIEW_SUBSCRIPTIONS,CAP.MANAGE_SUBSCRIPTIONS].some(can))
 const mayPay=computed(()=>can(CAP.ACCEPT_PAYMENTS))
 const mayWallet=computed(()=>[CAP.VIEW_WALLET,CAP.MANAGE_PAYOUTS].some(can))
 let request=0
@@ -30,6 +31,7 @@ watch(()=>[props.paymentId,isSuperAdmin.value,isProviderScoped.value,props.curre
 },{immediate:true})
 </script>
 <template><nav class="record-links" aria-label="Related records">
+ <router-link @click="emit('navigate')" v-if="memberId&&mayMember&&current!=='membership'" :to="{path:'/subscriptions',query:{member:String(memberId)}}">View membership <ArrowUpRight :size="13"/></router-link>
  <router-link @click="emit('navigate')" v-if="!hideBooking&&current!=='booking'&&bookingId&&mayBook" :to="{path:'/bookings',query:{booking:String(bookingId)}}">View booking <ArrowUpRight :size="13"/></router-link>
  <router-link @click="emit('navigate')" v-if="current!=='payment'&&mayPay&&(paymentId||bookingRef)" :to="paymentTo">{{paymentId?shortPaymentRef({id:paymentId}):'View payments'}} <ArrowUpRight :size="13"/></router-link>
  <router-link @click="emit('navigate')" v-if="!hideWallet&&current!=='wallet'&&wallet" :to="{path:'/payment-setup',query:{business:String(wallet.business_id),wallet:String(wallet.id),entry:wallet.entry||undefined,booking:wallet.entry?undefined:String(bookingId)}}">{{wallet.entry?'Wallet entry #'+wallet.entry:'View wallet activity'}} <ArrowUpRight :size="13"/></router-link>

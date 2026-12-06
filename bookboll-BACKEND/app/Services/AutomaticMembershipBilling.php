@@ -66,7 +66,10 @@ class AutomaticMembershipBilling
             && ($session['metadata']['source'] ?? null) === 'member_subscription'
             && ($session['metadata']['reference'] ?? null) === $contract->reference, 409, 'Subscription checkout mismatch.');
         if (($session['status'] ?? null) !== 'complete') {
-            if ($session['status'] === 'expired') MembershipCollection::whereKey($contract->id)->where('status', 'open')->update(['status' => 'expired']);
+            if ($session['status'] === 'expired') {
+                MembershipCollection::whereKey($contract->id)->where('status', 'open')->update(['status' => 'expired']);
+                \App\Support\MembershipPromotion::releaseExpired($contract);
+            }
             return $contract->refresh()->status;
         }
         $observed = $this->observation();
@@ -205,6 +208,12 @@ class AutomaticMembershipBilling
         $contract ??= MembershipCollection::where('reference', $subscription['metadata']['reference'])->firstOrFail();
         $contract = $this->sync($contract, $subscription, $observed);
         abort_unless($invoice['id'] === $invoiceId && strtoupper($invoice['currency']) === $contract->currency, 409, 'Subscription invoice currency mismatch.');
+        if (($invoice['status'] ?? '') === 'void' && ($invoice['billing_reason'] ?? '') === 'subscription_create'
+            && !empty($contract->terms['promotion_snapshot']) && !MembershipCollection::where('contract_id',$contract->id)->whereNotNull('payment_id')->exists()) {
+            // Cancellation alone can leave a payable invoice: release only after Stripe confirms it is void.
+            $contract->update(['status'=>'expired']);
+            \App\Support\MembershipPromotion::releaseExpired($contract);
+        }
         if (!$contract->member_id || (int) $invoice['amount_due'] === 0) return $subscription['status'];
         if ($invoice['status'] === 'draft') return 'draft';
         if (in_array($invoice['status'], ['void','uncollectible'], true)) {
@@ -234,7 +243,13 @@ class AutomaticMembershipBilling
             abort_unless($period['start'] < $contract->billing_state['package_end'] && $sum === $contract->amount_minor, 409,
                 'This instalment differs from the accepted fixed-term package. Check its Stripe invoice.');
         }
-        $order = DB::transaction(function () use ($contract, $invoice, $period, $sum, $paid) {
+        $promotion = $contract->terms['promotion_snapshot'] ?? null;
+        $initialPromotion = $promotion && ($invoice['billing_reason'] ?? null) === 'subscription_create';
+        if ($promotion) {
+            abort_unless(!empty($invoice['billing_reason']) && $sum === ($initialPromotion ? (int)$promotion['customer_minor'] : Money::toMinor($contract->terms['sale_quote']['regular_amount'],$contract->currency)),
+                409,'This invoice does not match the accepted first-payment discount.');
+        }
+        $order = DB::transaction(function () use ($contract, $invoice, $period, $sum, $paid, $initialPromotion) {
             $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
             $member = ProviderMember::whereKey($contract->member_id)->lockForUpdate()->firstOrFail();
             $zone = $contract->terms['sale_quote']['timezone'] ?? config('app.timezone');
@@ -242,12 +257,19 @@ class AutomaticMembershipBilling
             $finish = CarbonImmutable::createFromTimestamp($period['end'], $zone)->subDay()->toDateString();
             $charge = $member->charges()->firstOrCreate(['period_start' => $start], ['period_end' => $finish, 'due_on' => $start,
                 'amount' => Money::toMajor($sum, $contract->currency), 'currency' => $contract->currency]);
+            $owner = ($invoice['billing_reason'] ?? '') === 'subscription_create'
+                ? ['business_id'=>$contract->business_id,'platform_fee'=>$contract->terms['platform_fee'] ?? null]
+                : \App\Support\MembershipContractOwner::effective(\App\Support\MembershipContractOwner::capture($member));
+            $invoiceTerms = \Illuminate\Support\Arr::only($contract->terms ?? [], $initialPromotion ? ['platform_fee','promotion_snapshot','contract_owner'] : ['platform_fee','contract_owner']);
+            // Existing invoice orders keep their captured owner; only new invoices use a reviewed assignment.
+            $invoiceTerms['contract_owner'] = $owner;
+            $invoiceTerms['platform_fee'] = $owner['platform_fee'] ?? $invoiceTerms['platform_fee'];
             $order = MembershipCollection::firstOrCreate(['stripe_invoice_id' => $invoice['id']], [
                 'reference' => (string) Str::uuid(), 'contract_id' => $contract->id, 'channel' => $contract->channel,
-                'customer_id' => $contract->customer_id, 'business_id' => $contract->business_id, 'program_id' => $contract->program_id,
+                'customer_id' => $contract->customer_id, 'business_id' => $owner['business_id'], 'program_id' => $contract->program_id,
                 'member_id' => $member->id, 'charge_id' => $charge->id, 'plan_id' => $contract->plan_id, 'plan_name' => $contract->plan_name,
                 'title' => $contract->title, 'currency' => $contract->currency, 'interval' => $contract->interval,
-                'terms' => \Illuminate\Support\Arr::only($contract->terms ?? [], ['platform_fee']),
+                'terms' => $invoiceTerms,
                 'amount_minor' => $sum, 'status' => $paid ? 'settling' : 'invoice_due',
             ]);
             abort_unless((int)$order->contract_id === $contract->id && (int)$order->amount_minor === $sum, 409, 'Subscription invoice amount changed.');

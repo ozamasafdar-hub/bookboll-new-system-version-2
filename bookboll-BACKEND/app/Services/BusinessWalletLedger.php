@@ -238,6 +238,7 @@ class BusinessWalletLedger
 
     public function balances(BusinessWallet $w, $cutoff = null): array
     {
+        app(FinancialHandoverAccounting::class)->synchronize($w->business_id);
         $cutoff = CarbonImmutable::parse($cutoff ?? now())->setTimezone(config('app.timezone'));
         $released = $w->entries()->releasedBy($cutoff)->select('business_wallet_entries.id');
         // One database snapshot: a concurrent Stripe update must not count the
@@ -283,6 +284,7 @@ class BusinessWalletLedger
         $cycle = $cutoff->setTimezone($w->timezone)->format('Y-m');
 
         return DB::transaction(function () use ($w, $cutoff, $cycle) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             Business::whereKey($w->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
             // Cancelling a request stops automatic retries for this cycle. A superadmin
@@ -307,6 +309,7 @@ class BusinessWalletLedger
     public function replacement(BusinessWalletPayout $original): BusinessWalletPayout
     {
         return DB::transaction(function () use ($original) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             Business::whereKey($original->wallet->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($original->wallet_id)->lockForUpdate()->firstOrFail();
             $p = BusinessWalletPayout::whereKey($original->id)->lockForUpdate()->firstOrFail();
@@ -328,6 +331,7 @@ class BusinessWalletLedger
     public function markPaid(BusinessWalletPayout $p, int $actor, string $notes, ?string $receipt): BusinessWalletPayout
     {
         return DB::transaction(function () use ($p, $actor, $notes, $receipt) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             Business::whereKey(BusinessWallet::findOrFail($p->wallet_id)->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
             $p = BusinessWalletPayout::whereKey($p->id)->lockForUpdate()->firstOrFail();

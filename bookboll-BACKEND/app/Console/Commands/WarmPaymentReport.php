@@ -18,7 +18,10 @@ class WarmPaymentReport extends Command
         if (config('preview.workspace') && !$admin->workspace_access) {
             $admin->forceFill(['workspace_access'=>true])->save();
         }
-        $request = Request::create('/api/admin/payments/dashboard', 'GET', ['refresh'=>1]);
+        $request = Request::create('/api/admin/payments/dashboard', 'GET', [
+            'refresh'=>1,'report_version'=>2,'presentation'=>'receipts','scope'=>'all',
+            'sort'=>'date','sort_dir'=>'desc','page'=>1,'records_per_page'=>25,'group_by'=>'stripe',
+        ]);
         $request->setUserResolver(fn () => $admin);
         app(PaymentReportService::class)->dashboard($request);
         $this->info('Payment report cache ready.');

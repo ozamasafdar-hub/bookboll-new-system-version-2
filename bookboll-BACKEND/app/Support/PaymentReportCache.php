@@ -10,11 +10,13 @@ use Illuminate\Support\Str;
 final class PaymentReportCache
 {
     private const TABLES = ['payments','payment_allocations','bookings','venues','listings','users',
-        'businesses','business_memberships','class_subscriptions','class_programs','model_has_roles','user_venue','payment_refunds','payment_review_decisions','payment_bulk_actions','payment_bulk_action_items','stripe_reversal_movements','business_wallet_entries'];
+        'businesses','business_memberships','class_subscriptions','class_programs','model_has_roles','model_has_permissions','role_has_permissions','roles','permissions','user_venue','payment_refunds','payment_review_decisions','payment_bulk_actions','payment_bulk_action_items','stripe_reversal_movements','business_wallet_entries',
+        'provider_members','provider_member_payments','business_wallet_debts','financial_contracts','financial_contract_assignments',
+        'venue_business_transfers','venue_financial_handovers','financial_handover_lots'];
 
     private static function prefix(): string
     {
-        return 'payment-report-v29:'.hash('sha256', DB::connection()->getDatabaseName());
+        return 'payment-report-v31:'.hash('sha256', DB::connection()->getDatabaseName());
     }
 
     public static function version(): string

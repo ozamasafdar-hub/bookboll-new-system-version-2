@@ -1,5 +1,4 @@
 <script setup>
-import VenueCommercial from './VenueCommercial.vue'
 import VenueTransfer from './VenueTransfer.vue'
 import BusinessFeeManagement from './BusinessFeeManagement.vue'
 import { isBookbollVenue } from '../lib/finance.js'
@@ -84,14 +83,12 @@ const cities = ref([])
 const form = ref(defaultForm())
 const editingId = ref(null)
 const tab = ref('details')
-const commercialDirty = ref(false)
-const commercialBusy = ref(false)
 const transferOpen = ref(false)
 const feeSettingsOpen = ref(false)
 const originalOwnership = ref({ owner_user_id:null, business_id:null })
 const originalBookboll = computed(() => isBookbollVenue(originalOwnership.value))
-function transferred(venue) { transferOpen.value=false; toast.success('Venue transferred'); emit('saved',venue) }
-function beginTransfer() { if (commercialDirty.value) { errorMsg.value='Save or discard the agreement before transferring this venue.'; return }; transferOpen.value=true }
+function transferred(venue,status) { transferOpen.value=false; toast.success(status==='active'?'Operating business changed':status==='scheduled'?'Business change scheduled':'Business change updated'); if(venue)emit('saved',venue) }
+function beginTransfer() { transferOpen.value=true }
 const bodyEl = ref(null)
 const dialogEl = ref(null)
 const editorKeydown = useEditorDialog(computed(() => props.open), dialogEl)
@@ -120,8 +117,6 @@ async function validateVenue() {
   return false
 }
 function saveLocationDraftNow() {
-  if (commercialBusy.value) return
-  if (commercialDirty.value) { errorMsg.value='Save or discard the operating agreement before saving a venue draft.'; return }
   if (saving.value || uploading.value) return
   if (!saveFormDraft(locationDraftKey(), locationDraftSnapshot())) { errorMsg.value = 'The draft could not be saved in this browser. Keep this form open and try again.'; return }
   clearDirty()
@@ -336,7 +331,6 @@ watch(() => props.open, async (v) => {
   pinPlace.value = null
   imgError.value = ''
   tab.value = props.initialStep==='schedule'?'schedule':'details'
-  commercialDirty.value=false
   transferOpen.value=false
   feeSettingsOpen.value=false
   originalOwnership.value={owner_user_id:null,business_id:null}
@@ -384,7 +378,7 @@ watch(() => props.open, async (v) => {
   // "Save draft" choice for this modal's own dirty scope.
   await offerLocationDraft()
   if (selectedCountryId.value) await ensureCities(selectedCountryId.value)
-  registerDraftSaver(() => commercialDirty.value || commercialBusy.value ? false : saveFormDraft(locationDraftKey(), locationDraftSnapshot()))
+  registerDraftSaver(() => saveFormDraft(locationDraftKey(), locationDraftSnapshot()))
   await nextTick()
   if (tab.value === 'map') initMap()
   } catch (error) {
@@ -675,7 +669,6 @@ async function saveAndContinue() {
 }
 async function save(andClose = true) {
   if (saving.value || uploading.value || loading.value || loadFailed.value) return
-  if (commercialDirty.value) { errorMsg.value='Save or discard the operating agreement before saving venue details.'; tab.value='details'; return }
   if (editingExisting.value && (String(form.value.owner_user_id || '') !== String(originalOwnership.value.owner_user_id || '') || String(form.value.business_id || '') !== String(originalOwnership.value.business_id || ''))) { errorMsg.value='Use the reviewed venue transfer process to change business ownership.'; tab.value='details'; return }
   if (venueIssue(form.value, coordsInvalid.value)) { await validateVenue(); return }
   triedSave.value = false
@@ -745,7 +738,7 @@ async function save(andClose = true) {
 }
 
 async function close() {
-  if (saving.value || commercialBusy.value) return
+  if (saving.value) return
   const res = await confirmDiscardIfDirty()   // false = stay · true = discard · 'draft' = saved a draft
   if (!res) return
   if (res === 'draft') toast.success('Draft saved — it will be offered when you reopen this form')
@@ -807,7 +800,7 @@ async function applyScheduleToSelected() {
           <div v-show="tab === 'details'" class="cf-form-card">
           <!-- Facility ownership (admins only) -->
           <div v-if="isSuperAdmin || isCountryAdmin" class="form-group" style="margin-bottom:16px;">
-            <label class="form-label">Facility ownership</label>
+            <label class="form-label">Operating business</label>
             <select v-if="!editingExisting" v-model="form.owner_user_id">
               <option value="">Bookboll (own facility)</option>
               <option v-for="p in allBusinessOwners" :key="p.id" :value="p.id">
@@ -815,16 +808,15 @@ async function applyScheduleToSelected() {
               </option>
             </select>
             <div v-else class="assigned-chip"><Building2 :size="14"/>{{ ownerLabel }}</div>
-            <div v-if="!form.owner_user_id && !form.business_id" class="form-hint">Bookboll collects venue income. The operating agreement determines rent or the landlord’s share.</div>
+            <div v-if="!form.owner_user_id && !form.business_id" class="form-hint">Online income belongs to Bookboll, after its payment costs.</div>
             <div v-else class="form-hint">Bookboll earns the agreed platform fees. The provider’s share is recorded separately.</div>
-            <button v-if="editingExisting && originalBookboll" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px" @click="beginTransfer">Move to an external business</button>
+            <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px" @click="beginTransfer">Change business</button>
             <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;margin-left:8px" @click="feeSettingsOpen=true"><DollarSign :size="14"/> Transaction fees</button>
           </div>
           <div v-else class="assigned-chip" style="margin-bottom:16px;">
             <Building2 :size="13" />Business: <strong>{{ providerName(form.owner_user_id) || 'Your business' }}</strong>
           </div>
 
-          <p v-if="!editingExisting && !form.owner_user_id && (isSuperAdmin || isCountryAdmin)" class="fin-notice" style="margin-bottom:16px">Create this venue first, then open it to add rent, revenue sharing and an optional contract.</p>
           <!-- Venue name -->
           <div class="form-group">
             <label for="venue-name" class="form-label">Venue name <span style="color:var(--danger-ink)">*</span></label>
@@ -895,7 +887,6 @@ async function applyScheduleToSelected() {
 
 
           </div>
-          <VenueCommercial v-if="editingExisting && originalBookboll && (isSuperAdmin || isCountryAdmin)" v-show="tab === 'details'" :venue-id="editingId" :currency="resolvedGeo.currency" @dirty="commercialDirty=$event" @busy="commercialBusy=$event" />
           <div v-show="tab === 'map'" class="cf-form-card">
           <!-- Map picker -->
           <div class="form-group" style="margin-top:14px;">

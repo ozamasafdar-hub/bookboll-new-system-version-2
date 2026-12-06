@@ -175,7 +175,7 @@ final class PaymentRefundService
             }
             abort_if($plan['payments']->contains(fn ($p) => $p->status !== 'paid'), 409, 'A connected payment is no longer paid.');
             $refund = DB::transaction(function () use ($actor, $source, $plan, $charge, $reason, $requestedFor) {
-                $this->lockMembershipBusinesses($plan['payments']);
+                $this->lockFinancialBusinesses($plan['payments']);
                 Booking::whereIn('id', $plan['payments']->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
                 $locked = Payment::whereIn('id', $plan['payments']->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
@@ -232,6 +232,7 @@ final class PaymentRefundService
                 $reserved = $requests->whereNotIn('status', ['failed','canceled'])->sum('amount_minor');
                 abort_if($external || ($charge['amount_refunded'] ?? 0) > $reserved || $reserved + $minor > $charge['amount'], 409, 'Stripe has another refund to reconcile.');
                 $refund = DB::transaction(function () use ($booking, $source, $plan, $minor, $payments, $charge) {
+                    $this->lockFinancialBusinesses($payments);
                     Booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
                     $locked = Payment::whereKey($payments->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                     abort_unless($this->facts($locked) === $plan['facts'] && $locked->every(fn ($p) => !$p->payment_refund_id), 409, 'Booking payments have changed.');
@@ -268,10 +269,10 @@ final class PaymentRefundService
         if ($result) $this->record($refund, $result, $charge);
     }
 
-    private function lockMembershipBusinesses($payments): void
+    private function lockFinancialBusinesses($payments): void
     {
-        // Match membership settlement and payout lock order before changing receipt/refund rows.
-        $ids = $payments->filter(fn ($p) => MembershipWalletLedger::uses($p))
+        // Match settlement, payout and handover lock order before receipt/refund rows.
+        $ids = $payments->filter(fn ($p) => ($p->financial_context['wallet_version']??0)===2)
             ->map(fn ($p) => $p->financial_context['business_id'] ?? null)->filter()->unique()->sort()->values();
         if ($ids->isNotEmpty()) \App\Models\Business::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
     }
@@ -281,7 +282,7 @@ final class PaymentRefundService
         abort_unless(($result['charge'] ?? null) === $refund->charge_id && (int)($result['amount'] ?? 0) === (int)$refund->amount_minor
             && strtoupper($result['currency'] ?? '') === $refund->currency, 409, 'Stripe refund does not match the requested payment.');
         DB::transaction(function () use ($refund, $result, $charge) {
-            $this->lockMembershipBusinesses(Payment::whereIn('id', $refund->payment_ids)->get());
+            $this->lockFinancialBusinesses(Payment::whereIn('id', $refund->payment_ids)->get());
             $bookings = Booking::whereIn('id', Payment::whereIn('id',$refund->payment_ids)->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
             $locked = PaymentRefund::lockForUpdate()->findOrFail($refund->id);
             // A late pending event cannot undo a successful refund.

@@ -1,6 +1,8 @@
 <script setup>
 import { computed } from 'vue'
 import RecordLinks from './RecordLinks.vue'
+import PaymentCostBreakdown from './PaymentCostBreakdown.vue'
+import PromotionBreakdown from './PromotionBreakdown.vue'
 import { paymentCategories, statusOptions, labelFor, money } from '../lib/paymentReport.js'
 const props = defineProps({ payment:Object })
 const sections = computed(() => props.payment.bookings?.length ? props.payment.bookings : [{
@@ -18,12 +20,14 @@ const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.sta
   <div class="pay-booking-breakdowns">
     <section v-for="booking in sections" :key="booking.id" class="pay-booking-breakdown">
       <header class="pay-booking-heading"><div><strong>{{ booking.listing_name || booking.venue_name }}</strong><small>{{booking.reference}}</small></div><span v-if="sharedStatus(booking)" class="pay-status" :class="'pay-status-'+sharedStatus(booking)">{{labelFor(statusOptions,sharedStatus(booking))}}</span></header>
+      <PromotionBreakdown :promotion="booking.allocations.find(row=>row.promotion)?.promotion" :currency="booking.allocations[0]?.currency"/>
       <template v-for="row in booking.allocations" :key="row.id">
       <div class="pay-group-allocation">
         <div><b>{{row.category==='provider_online' && row.gateway_fee?.payer==='provider'?'Provider share before gateway fees':allocationLabel(row)}}</b><small v-if="feeCategories.includes(row.category)&&row.fee_type==='fixed_deposit'">Fixed {{row.channel==='site'?'website':'marketplace'}} deposit</small><small v-else-if="row.fee_rate!=null&&feeCategories.includes(row.category)">{{row.fee_rate}}% {{row.allocation_basis==='owner_confirmed_legacy_20pct'?'owner-confirmed historical rate':'agreed fee'}}</small><small v-else>{{row.recipient_label}}</small></div>
         <div><b>{{ money(row.amount,row.currency) }}</b><span v-if="!sharedStatus(booking)" class="pay-status" :class="'pay-status-' + row.status">{{ labelFor(statusOptions,row.status) }}</span></div>
       </div>
-      <div v-if="row.gateway_fee" class="pay-group-allocation pay-gateway-fee">
+      <PaymentCostBreakdown v-if="row.cost_components?.length" :costs="row.cost_components"/>
+      <div v-else-if="row.gateway_fee" class="pay-group-allocation pay-gateway-fee">
         <div><b>Payment gateway fee</b><small>{{ row.gateway_fee.payer==='provider' ? 'Deducted from the provider share' : 'Paid by Bookboll' }}</small></div>
         <div v-if="row.gateway_fee.confirmed"><b>{{ row.gateway_fee.converted ? '≈ ' : '' }}{{ money(row.gateway_fee.amount, row.gateway_fee.currency) }}</b>
           <small v-if="row.gateway_fee.converted && row.gateway_fee.settlement_amount!=null">{{ money(row.gateway_fee.settlement_amount, row.gateway_fee.settlement_currency) }} at settlement</small>
@@ -35,7 +39,7 @@ const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.sta
         <div><b>{{ row.gateway_fee.converted ? '≈ ' : '' }}{{ money(row.gateway_fee.net_share, row.currency) }}</b></div>
       </div>
       </template>
-      <div class="pay-booking-actions"><button v-if="booking.id && visibleBookingRow(booking)" class="btn primary" @click="$emit('booking',visibleBookingRow(booking))">View booking</button><RecordLinks :booking-id="booking.id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
+      <div class="pay-booking-actions"><button v-if="booking.id && visibleBookingRow(booking)" class="btn primary" @click="$emit('booking',visibleBookingRow(booking))">View booking</button><RecordLinks :booking-id="booking.id" :member-id="booking.allocations.find(row=>row.member_id)?.member_id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
       <details class="pay-allocation-records"><summary>Original records</summary><p v-for="row in booking.allocations" :key="row.id"><span>{{row.payment_id||'#'+row.id}}</span><b>{{money(row.amount,row.currency)}}</b></p></details>
     </section>
   </div>

@@ -17,8 +17,8 @@ export async function fetchApprovalsDashboard(query = {}) {
   return apiFetch('/admin/approvals/dashboard', { query })
 }
 
-export async function approveContent(type, id) {
-  return apiFetch(`/admin/approvals/${type}/${id}/approve`, { method: 'POST', body: {} })
+export async function approveContent(type, id, reviewVersion) {
+  return apiFetch(`/admin/approvals/${type}/${id}/approve`, { method: 'POST', body: { review_version: reviewVersion } })
 }
 
 export async function requestContentChanges(type, id, body = {}) {

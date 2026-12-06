@@ -25,7 +25,8 @@ class ProviderWisePayouts
 
     private function lockedPayout(int $id): BusinessWalletPayout
     {
-        $p = BusinessWalletPayout::findOrFail($id);
+        app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+        $p = BusinessWalletPayout::whereKey($id)->lockForUpdate()->firstOrFail();
         Business::whereKey($p->wallet->business_id)->lockForUpdate()->firstOrFail();
         BusinessWallet::whereKey($p->wallet_id)->lockForUpdate()->firstOrFail();
         return BusinessWalletPayout::whereKey($id)->lockForUpdate()->firstOrFail();
@@ -123,6 +124,7 @@ class ProviderWisePayouts
             catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $evidenceError = $e->getMessage(); }
         }
         return DB::transaction(function () use ($t, $r, $evidence, $evidenceError) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             $pool = BookbollTreasuryAccount::where('mode','wise_sandbox')->lockForUpdate()->firstOrFail();
             $p = $this->lockedPayout($t->payout_id);
             $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();

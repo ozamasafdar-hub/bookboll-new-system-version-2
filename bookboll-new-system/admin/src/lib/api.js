@@ -40,7 +40,7 @@ export function clearAdminToken() {
  * @param {{ method?: string, body?: object|null, token?: string|null, timeout?: number, query?: Record<string, string|number|undefined|null> }} [opts]
  * @returns {Promise<{ success: boolean, message?: string, data?: any, errors?: any, code?: number, status: number }>}
  */
-export async function apiFetch(path, { method = 'GET', body = null, token = null, query = null, timeout = 0 } = {}) {
+export async function apiFetch(path, { method = 'GET', body = null, token = null, query = null, timeout = 0, signal } = {}) {
   const headers = {}
   const bearer = token !== null && token !== undefined ? token : getAdminToken()
   if (bearer) headers.Authorization = `Bearer ${bearer}`
@@ -50,6 +50,7 @@ export async function apiFetch(path, { method = 'GET', body = null, token = null
       url: path.startsWith('/') ? path : `/${path}`,
       method,
       timeout,
+      signal,
       data: body ?? undefined,
       params: query || undefined,
       headers,
@@ -85,9 +86,10 @@ export async function apiFetch(path, { method = 'GET', body = null, token = null
       code: json?.code,
       status: res.status,
     }
-  } catch {
+  } catch (error) {
     return {
       success: false,
+      canceled: error.code === 'ERR_CANCELED' || signal?.aborted === true,
       message: 'Could not reach the server. Check that the API is running.',
       errors: {},
       status: 0,

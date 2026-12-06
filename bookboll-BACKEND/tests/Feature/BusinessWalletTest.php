@@ -58,6 +58,57 @@ function walletRefund($b, $p, $requested = 'bookboll')
 {
     return PaymentRefund::create(['source_payment_id' => $p->id, 'requested_by' => $b->user_id, 'charge_id' => $p->charge_id, 'idempotency_key' => uniqid(), 'amount_minor' => (int) round($p->amount * 100), 'currency' => 'QAR', 'status' => 'pending', 'requested_for' => $requested, 'reason' => 'requested_by_customer', 'payment_ids' => [$p->id], 'before' => []]);
 }
+
+it('batches directory display balances with exact ledger parity and constant query count', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-06 09:00:00', 'UTC'));
+    $wallets = collect();
+    foreach (range(1,4) as $n) {
+        $business = Business::create(['name'=>'Directory '.$n,'username'=>'directory-'.$n,'owner_id'=>User::factory()->create()->id,'status'=>'active']);
+        $wallet = $this->ledger->wallet($business->id, 'AUD');
+        $wallet->entries()->create(['event_key'=>'directory-credit-'.$n,'description'=>'Cleared receipt','type'=>'online_payment','amount_minor'=>10000,'available_at'=>now()->subDay(),'stripe_settlement_required'=>false,'metadata'=>['settlement_version'=>2]]);
+        $wallet->entries()->create(['event_key'=>'directory-refund-'.$n,'description'=>'Refund','type'=>'refund','amount_minor'=>-$n*1000,'available_at'=>now()->subDay(),'stripe_settlement_required'=>false]);
+        $wallet->entries()->create(['event_key'=>'directory-held-'.$n,'description'=>'Pending receipt','type'=>'online_payment','amount_minor'=>2100,'available_at'=>now()->addDay(),'stripe_settlement_required'=>false]);
+        $wallet->payouts()->create(['cycle'=>'2026-11','amount_minor'=>1500,'status'=>'pending','bank_snapshot'=>[]]);
+        $wallets->push($wallet);
+    }
+    $models = BusinessWallet::whereIn('id',$wallets->pluck('id'))->get();
+    DB::enableQueryLog(); DB::flushQueryLog();
+    $summaries = app(\App\Services\BusinessWalletDirectory::class)->summaries($models);
+    expect(count(DB::getQueryLog()))->toBe(2);
+    DB::disableQueryLog();
+    foreach ($models as $wallet) {
+        $expected = \Illuminate\Support\Arr::only($this->ledger->balances($wallet), ['month_end_minor','under_process_minor','awaiting_payout_minor']);
+        expect($summaries[$wallet->id]['balances'])->toBe($expected)->and($summaries[$wallet->id]['basis'])->toBe('stripe_settlement');
+    }
+});
+
+it('limits selected wallet reads to the authorized business while preserving the selector', function () {
+    $first = $this->ledger->wallet($this->business->id, 'AUD');
+    $other = Business::create(['name'=>'Other wallet','username'=>'other-wallet','owner_id'=>User::factory()->create()->id,'status'=>'active']);
+    $this->ledger->wallet($other->id, 'AUD');
+    $admin = User::factory()->create(['status'=>'active']); $admin->assignRole('super_admin');
+    $this->actingAs($admin)->getJson('/api/admin/business-wallets?business_id='.$this->business->id)->assertOk()
+        ->assertJsonCount(2,'data.businesses')->assertJsonCount(1,'data.wallets')->assertJsonPath('data.wallets.0.id',$first->id);
+    $this->actingAs($this->owner)->getJson('/api/admin/business-wallets?business_id='.$other->id)->assertNotFound();
+});
+
+it('keeps directory Stripe clearing and failed payout holds identical to ledger balances', function () {
+    $booking = walletBooking($this);
+    $receipt = walletReceipt($booking);
+    $this->ledger->online($booking, [$receipt->id]);
+    $wallet = BusinessWallet::firstOrFail();
+    $models = BusinessWallet::whereKey($wallet->id)->get();
+    $check = function () use ($wallet,$models) {
+        $summary = app(\App\Services\BusinessWalletDirectory::class)->summaries($models)[$wallet->id]['balances'];
+        expect($summary)->toBe(\Illuminate\Support\Arr::only($this->ledger->balances($wallet), ['month_end_minor','under_process_minor','awaiting_payout_minor']));
+        return $summary;
+    };
+    expect($check()['under_process_minor'])->toBe(9000);
+    walletStripePayoutEvidence($wallet);
+    expect($check()['month_end_minor'])->toBe(9000);
+    DB::table('stripe_wallet_payouts')->update(['status'=>'failed']);
+    expect($check()['under_process_minor'])->toBe(9000)->and($check()['month_end_minor'])->toBe(0);
+});
 it('credits each receipt once and releases only after confirmed Stripe payout', function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-10 09:30:00', 'UTC'));
     $b = walletBooking($this);
@@ -231,7 +282,7 @@ it('searches the full wallet with booking context and combined filters', functio
     $this->getJson($base.'?search='.str_repeat('a', 101))->assertUnprocessable();
 });
 
-it('keeps wallet search scoped and disables booking links after a venue moves away', function () {
+it('keeps wallet search scoped and permits read-only original booking history after transfer', function () {
     $b = walletBooking($this);
     $p = walletReceipt($b);
     $this->ledger->online($b, [$p->id]);
@@ -243,8 +294,8 @@ it('keeps wallet search scoped and disables booking links after a venue moves aw
     $this->actingAs($this->owner)->getJson($base.'?search=Private')->assertOk()->assertJsonPath('data.entries.total', 0);
     $this->getJson('/api/admin/business-wallets/'.$otherWallet->id.'/entries?booking_id='.$b->id)->assertForbidden();
     $this->venue->forceFill(['business_id' => $foreign->id, 'owner_user_id' => null])->saveQuietly();
-    $this->getJson($base)->assertOk()->assertJsonPath('data.entries.data.0.can_view_booking', false);
-    $this->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertForbidden();
+    $this->getJson($base)->assertOk()->assertJsonPath('data.entries.data.0.can_view_booking', true);
+    $this->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertOk()->assertJsonPath('data.booking.history_readonly', true);
 });
 
 it('reports wallet fees without inflating customer sales in payments and analytics', function () {

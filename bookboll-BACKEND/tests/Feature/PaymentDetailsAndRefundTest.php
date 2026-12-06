@@ -76,6 +76,20 @@ it('downloads the booking payment document with its recorded currency and custom
 function refundPreviewForTest(): string {
     return test()->getJson('/api/admin/payments/'.test()->payment->id.'/refund-preview')->assertOk()->json('data.fingerprint');
 }
+it('shows separate actual costs and their saved payer without changing the payment',function(){
+    $this->payment->forceFill(['processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','currency'=>'QAR','amount_minor'=>622,
+        'settlement_currency'=>'AUD','settlement_fee_minor'=>259,'balance_transaction_id'=>'txn_detail','charge_amount_minor'=>10000,'settlement_amount_minor'=>4166],
+        'dispute_costs'=>['dp_detail'=>['currency'=>'AUD','payer'=>'bookboll','amount_minor'=>2500,'original_amount_minor'=>6001]]])->saveQuietly();
+    $before=$this->payment->fresh()->getRawOriginal();
+    $data=$this->getJson('/api/admin/payments/'.$this->payment->id.'/details?row_id='.$this->payment->id.':platform')->assertOk()->json('data');
+    expect(array_column($data['cost_components'],'settlement_amount_minor'))->toBe([259,2500])
+        ->and($data['cost_components'][0]['amount_minor'])->toBe(622)
+        ->and($data['cost_components'][1]['amount_minor'])->toBe(6001)
+        ->and($data['cost_components'][1]['payer'])->toBe('bookboll')
+        ->and($this->payment->fresh()->getRawOriginal())->toBe($before);
+    $fee=collect([$data['payment'],...$data['connected_transactions']])->pluck('gateway_fee')->filter()->first();
+    expect($fee['amount'])->toEqual(6.22)->and($fee['settlement_amount'])->toEqual(2.59);
+});
 function submitRefundForTest(string $fingerprint) {
     return test()->postJson('/api/admin/payments/'.test()->payment->id.'/refund', ['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll']);
 }

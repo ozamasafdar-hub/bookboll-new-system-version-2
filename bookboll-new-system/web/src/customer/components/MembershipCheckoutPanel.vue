@@ -21,6 +21,12 @@ const mode = ref('paid'), quote = ref(null), checked = ref(false), quoting = ref
 const busy = ref(false), error = ref(''), quoteError = ref('')
 const paymentOption = ref(null)
 const updatedOptions = ref(null)
+const promoInput = ref(''), appliedPromo = ref('')
+async function applyPromo() {
+  if (busy.value || quoting.value || !promoInput.value.trim()) return
+  if (!await ensureSignedIn()) return
+  appliedPromo.value = promoInput.value.trim().toUpperCase()
+}
 const dated = computed(() => datedTermPricing(props.packageTerms))
 watch(() => props.packageTerms, () => { updatedOptions.value = null })
 const options = computed(() => {
@@ -49,6 +55,7 @@ let attempt = '', sequence = 0
 
 watch(() => props.hasTrial, value => { mode.value = value ? 'trial' : 'paid' }, { immediate: true })
 async function refreshQuote() {
+  if ((startTrial.value || props.packageTerms) && appliedPromo.value) { appliedPromo.value = ''; return }
   const version = ++sequence
   checked.value = false
   error.value = ''
@@ -58,7 +65,7 @@ async function refreshQuote() {
   if (props.packageTerms && !paymentOption.value) { quoting.value = false; return }
   quoting.value = true
   try {
-    const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value, paymentOption.value)
+    const result = await loadMembershipBillingQuote(props.programId, props.planId, startTrial.value, paymentOption.value, appliedPromo.value)
     if (version !== sequence) return
     if (!result.success && result.status === 409 && dated.value && paymentOption.value) {
       const current = await loadMembershipBillingQuote(props.programId, props.planId, false)
@@ -81,7 +88,7 @@ async function refreshQuote() {
     if (version === sequence) quoting.value = false
   }
 }
-watch([() => props.programId, () => props.planId, startTrial, paymentOption], refreshQuote, { immediate: true })
+watch([() => props.programId, () => props.planId, startTrial, paymentOption, appliedPromo], refreshQuote, { immediate: true })
 
 onBeforeUnmount(() => { sequence++; checked.value = false })
 async function submit() {
@@ -94,7 +101,7 @@ async function submit() {
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     const result = expires.value
       ? await startMembershipTrial(props.programId, fingerprint, checked.value)
-      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value)
+      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value, appliedPromo.value)
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     if (!result.success) {
       const message = result.message || 'Could not start the membership. Please try again.'
@@ -119,6 +126,11 @@ async function submit() {
 
 <template>
   <section class="membership-checkout" aria-label="Membership checkout" :aria-busy="quoting || busy">
+    <div v-if="!startTrial && !packageTerms" class="membership-promo">
+      <label for="membership-promo-code">Promo code</label>
+      <div><input id="membership-promo-code" v-model="promoInput" :disabled="busy || quoting" placeholder="Enter code" maxlength="100" @keydown.enter.prevent="applyPromo"/><button type="button" :disabled="busy || quoting || !promoInput.trim()" @click="applyPromo">Apply</button><button v-if="appliedPromo" type="button" :disabled="busy" @click="appliedPromo='';promoInput=''">Remove</button></div>
+      <p v-if="quote?.promotion_snapshot">{{quote.promotion_snapshot.code}} · −{{billingMoney(quote.promotion_snapshot.discount,quote.currency)}} on your first payment. Funded by {{quote.promotion_snapshot.funding_name}}.</p>
+    </div>
     <p v-if="previousTrial" class="trial-ended">Your free trial has ended. Choose a paid membership to continue.</p>
     <fieldset v-if="hasTrial" class="start-mode" :disabled="busy">
       <legend>How would you like to start?</legend>
@@ -232,4 +244,5 @@ async function submit() {
 .membership-checkout .checkout-error { color: var(--danger-ink, #9e2838); }
 .membership-checkout :focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .package-options{border:0;padding:0;margin:14px 0;display:grid;gap:8px}.package-options legend{font-weight:650;margin-bottom:8px}.package-options label{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;cursor:pointer}.package-options label.chosen{border-color:var(--brand,#2563eb)}.package-options label small{display:block;margin-top:4px;color:var(--text-muted)}
+.membership-promo{margin:0 0 18px;padding-bottom:16px;border-bottom:1px solid var(--border)}.membership-promo label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}.membership-promo>div{display:flex;gap:8px}.membership-promo input{min-width:0;flex:1;margin:0;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text)}.membership-promo button{border:1px solid var(--border);border-radius:7px;padding:8px 12px;background:var(--surface);color:var(--text);cursor:pointer}.membership-promo p{font-size:12px;line-height:1.6;color:var(--text-muted)}
 </style>

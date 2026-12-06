@@ -60,7 +60,7 @@ const allowedChanges = computed(() => {
     cancel: open,
   }
 })
-const selectedCharge = computed(() => member.value?.charges.find(c => c.id === collectingId.value && c.balance>0))
+const selectedCharge = computed(() => member.value?.charges?.find(c => c.id === collectingId.value && c.balance>0))
 const receiptsByCharge = computed(()=>{
   const groups=new Map()
   for(const p of detail.value?.payments||[]){
@@ -69,7 +69,7 @@ const receiptsByCharge = computed(()=>{
   }
   return groups
 })
-const showCollections = computed(() => collect.value && !member.value?.automatic_contract_id && !showingOptInTrial.value)
+const showCollections = computed(() => collect.value && member.value?.can_collect!==false && !member.value?.automatic_contract_id && !showingOptInTrial.value)
 const tabs = [{id:'profile', label:'Membership', icon:UserRound}, {id:'payments',label:'Payments',icon:Wallet},
   {id:'attendance',label:'Attendance',icon:ClipboardCheck}, {id:'activity',label:'Activity',icon:History}]
 const paymentMethods = {cash:'Cash', bank_transfer:'Bank transfer', card_terminal:'Card terminal', other:'Other offline method', stripe:'Online card'}
@@ -147,6 +147,7 @@ async function open(id) {
     if (sequence !== detailSequence) return false
     if (!r.success) throw Error(firstError(r))
     detail.value=r.data
+    if((member.value.fulfillment_only && ['payments','activity'].includes(tab.value)) || ((member.value.financial_history_only||member.value.activity_restricted) && tab.value==='activity')) tab.value='profile'
     attendance.value={attended_on:[sessionMax.value,member.value.starts_on].sort().at(-1),session:'Drop-in visit',status:'present',note:''}
     resetReceipt(); state.value=null; voiding.value=null
     return true
@@ -339,9 +340,10 @@ function activityNote(a) {
                 </td>
                   <td data-label="Listing">{{ m.program_name }}<small>{{ m.venue_name }}</small>
                 </td>
-                <td data-label="Billing">
-                  <strong>{{ money(m.next_amount ?? m.charges?.at(-1)?.amount ?? m.agreed_fee,m.currency) }}</strong>
-                  <small>{{ periodLabel(m.billing_interval) }} · {{ billing(m) }}</small>
+                <td data-label="Billing"><small v-if="m.fulfillment_only">Previous operator’s contract</small>
+                  <small v-else-if="m.financial_history_only">Historical receipts only</small>
+                  <strong v-if="!m.fulfillment_only && !m.financial_history_only">{{ money(m.next_amount ?? m.charges?.at(-1)?.amount ?? m.agreed_fee,m.currency) }}</strong>
+                  <small v-if="!m.fulfillment_only && !m.financial_history_only">{{ periodLabel(m.billing_interval) }} · {{ billing(m) }}</small>
                     <small v-if="m.access_terms">{{m.package_terms ? 'Fixed term' : passLabels[m.access_terms.access_type]}}<template v-if="m.sessions_remaining!=null"> · {{m.sessions_remaining}} of {{m.access_terms.session_count}} visits left</template>
                   </small>
                   <small>{{ m.next_due_on ? 'Next fee: '+date(m.next_due_on) : m.ends_on ? 'Ends '+date(m.ends_on) : m.automatic_contract_id ? 'Billed by Stripe' : '' }}</small>
@@ -350,15 +352,15 @@ function activityNote(a) {
                   <span class="pm-status" :class="m.effective_status">{{ label(m.effective_status) }}</span>
                 </td>
                 <td data-label="Outstanding">
-                  <strong :class="{'pm-overdue':m.overdue>0}">{{ money(Math.max(0,m.balance),m.currency) }}</strong>
+                  <strong :class="{'pm-overdue':m.overdue>0}">{{m.fulfillment_only||m.financial_history_only?'—':money(Math.max(0,m.balance),m.currency)}}</strong>
                   <small v-if="m.overdue>0">{{ money(m.overdue,m.currency) }} overdue</small>
                   <small v-if="m.balance<0">Credit: {{ money(-m.balance,m.currency) }}</small>
                 </td>
                 <td>
                   <div class="pm-row-actions">
-                    <button v-if="collect&&!m.automatic_contract_id&&!m.trial_policy&&m.balance>0" class="btn btn-primary btn-sm" @click="tab='payments';open(m.id)">Collect payment</button>
+                    <button v-if="collect&&m.can_collect!==false&&!m.automatic_contract_id&&!m.trial_policy&&m.balance>0" class="btn btn-primary btn-sm" @click="tab='payments';open(m.id)">Collect payment</button>
                     <button class="btn btn-secondary btn-sm" @click="tab='profile';open(m.id)">Open</button>
-                    <button v-if="manage && m.effective_status==='active'" class="btn btn-secondary btn-sm" :disabled="busy" @click="tab='attendance';open(m.id)">
+                    <button v-if="manage && !m.history_readonly && m.effective_status==='active'" class="btn btn-secondary btn-sm" :disabled="busy" @click="tab='attendance';open(m.id)">
                       <Check :size="14"/> Attendance</button>
                   </div>
                 </td>
@@ -394,17 +396,17 @@ function activityNote(a) {
             </button>
           </header>
           <nav class="pm-tabs" aria-label="Member details">
-            <button v-for="t in tabs" :key="t.id" :aria-current="tab===t.id?'page':undefined" @click="tab=t.id">
+            <button v-for="t in tabs.filter(t=>(!member.fulfillment_only||['profile','attendance'].includes(t.id))&&(!(member.financial_history_only||member.activity_restricted)||t.id!=='activity'))" :key="t.id" :aria-current="tab===t.id?'page':undefined" @click="tab=t.id">
               <component :is="t.icon" :size="16"/>{{t.label}}</button>
           </nav>
           <div class="pm-body">
             <p v-if="error" role="alert" class="pm-error">{{error}}</p>
             <p v-if="message" role="status" class="pm-success">{{message}}</p>
-            <template v-if="tab==='profile'">
+            <template v-if="tab==='profile'"><p v-if="member.fulfillment_only" class="pm-notice">This membership keeps its original financial agreement. You can manage its class attendance.</p><p v-else-if="member.history_readonly" class="pm-notice">Financial history for your existing contract. The new operator manages class attendance.</p>
               <TransactionCustomer :record="detail.contact" member-profile/>
               <div class="pm-section-title">
                 <h3>Membership details</h3>
-                <button v-if="manage" class="btn btn-primary btn-sm" @click="edit(member)">Edit member</button>
+                <button v-if="manage && !member.history_readonly && !member.fulfillment_only" class="btn btn-primary btn-sm" @click="edit(member)">Edit member</button>
               </div>
               <div class="pm-summary pm-profile-summary">
                 <div class="pm-section-title"><h4>Access period</h4><span class="pm-status" :class="member.effective_status">{{label(member.effective_status)}}</span></div>
@@ -423,7 +425,7 @@ function activityNote(a) {
                   </div>
                 </dl>
                 <h4 class="pm-billing-title">Billing agreement</h4>
-                <dl class="pm-facts">
+                <dl v-if="!member.fulfillment_only && !member.financial_history_only" class="pm-facts">
                   <div>
                     <dt>Collection</dt>
                     <dd>{{billing(member)}}</dd>
@@ -455,7 +457,7 @@ function activityNote(a) {
                   <p class="pm-pre">{{member.notes}}</p>
                 </div>
               </section>
-              <div v-if="manage && !member.automatic_contract_id && !state" class="pm-controls">
+              <div v-if="manage && !member.history_readonly && !member.fulfillment_only && !member.automatic_contract_id && !state" class="pm-controls">
                 <button v-if="allowedChanges.pause" class="btn btn-secondary" @click="state='paused';reason=''">Pause membership</button>
                 <button v-if="allowedChanges.resume" class="btn btn-secondary" @click="state='active';reason=''">Resume membership</button>
                 <button v-if="allowedChanges.cancel" class="btn btn-secondary" @click="state='cancelled';reason=''">Cancel membership</button>
@@ -519,7 +521,7 @@ function activityNote(a) {
                     <small v-if="p.voided_at">Voided · {{p.void_reason}}</small>
                     <MemberReceiptLinks :receipt="p" :member="member" documents/>
                   </div>
-                  <button v-if="collect&&!p.voided_at&&p.method!=='stripe'" class="pm-link" @click="voiding=p.id;reason=''">Void record</button>
+                  <button v-if="collect&&member.can_collect!==false&&!p.voided_at&&p.method!=='stripe'" class="pm-link" @click="voiding=p.id;reason=''">Void record</button>
                 </article>
               </section>
               <form v-if="voiding" class="pm-form-block" @submit.prevent="voidPayment">
@@ -544,8 +546,8 @@ function activityNote(a) {
                   <b>{{c.cancelled?'Cancelled':'Open register'}}</b><ChevronRight :size="16"/>
                 </router-link>
               </section>
-              <button v-if="manage && member.allows_drop_in && !dropIn && attendance.attended_on >= member.starts_on && attendance.attended_on <= sessionMax" class="btn btn-secondary" @click="dropIn=true">Record a drop-in visit</button>
-              <form v-if="manage && dropIn && member.allows_drop_in" class="pm-form-block" @submit.prevent="recordAttendance">
+              <button v-if="manage && !member.history_readonly && member.allows_drop_in && !dropIn && attendance.attended_on >= member.starts_on && attendance.attended_on <= sessionMax" class="btn btn-secondary" @click="dropIn=true">Record a drop-in visit</button>
+              <form v-if="manage && !member.history_readonly && dropIn && member.allows_drop_in" class="pm-form-block" @submit.prevent="recordAttendance">
                 <div class="pm-section-title"><h3>Drop-in visit · {{date(attendance.attended_on)}}</h3><button type="button" class="pm-link" @click="dropIn=false">Cancel</button></div>
                 <label>Visit name<input v-model.trim="attendance.session" required maxlength="100"/></label>
                 <fieldset class="pm-choice">

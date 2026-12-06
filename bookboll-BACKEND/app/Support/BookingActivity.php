@@ -35,7 +35,7 @@ final class BookingActivity
             WHEN bookings.record_purpose = 'needs_review' THEN 'needs_review' ELSE 'booking' END";
     }
 
-    public static function summarize($query, array $filters): array
+    public static function summarize($query, array $filters, bool $summaryOnly = false, $financialQuery = null): array
     {
         $source = (clone $query)->reorder()->setEagerLoads([])->select('bookings.*')
             ->selectRaw(self::channelSql().' AS activity_channel')->selectRaw(self::purposeSql().' AS activity_purpose')
@@ -52,6 +52,17 @@ final class BookingActivity
         $distribution = DB::query()->fromSub($frequencies,'frequency')->selectRaw('n, COUNT(*) AS customers')->groupBy('n')->get();
         $customers = (int) $distribution->sum('customers');
         $repeat = (int) $distribution->where('n','>',1)->sum('customers');
+        if ($summaryOnly) {
+            return [
+                'version'=>1, 'detail'=>'summary', 'matched'=>$matched, 'active'=>$count,
+                'customers'=>$customers, 'identified_bookings'=>$identified, 'walk_in_bookings'=>$count-$identified,
+                'per_customer'=>$customers ? round($identified/$customers,2) : null,
+                'repeat_customers'=>$repeat, 'repeat_pct'=>$customers ? round($repeat/$customers*100,1) : null,
+                'slot_blocks'=>$base()->where('activity_purpose','provider_slot_block')->count(),
+                'cancelled'=>$base()->where('status','cancelled')->count(),
+                'coverage'=>['status'=>'complete','matched'=>$matched],
+            ];
+        }
         $buckets = [1=>0,2=>0,3=>0,5=>0];
         foreach ($distribution as $row) $buckets[$row->n >= 5 ? 5 : ($row->n >= 3 ? 3 : (int)$row->n)] += (int)$row->customers;
         $dateColumn = ($filters['date_basis'] ?? 'booking') === 'created' ? 'created_at' : 'date';
@@ -74,7 +85,8 @@ final class BookingActivity
         }
         $group = fn ($key) => $base()->selectRaw("$key AS label, COUNT(*) AS value")->groupBy($key)->orderByDesc('value')->orderBy($key)->get()
             ->map(fn ($r)=>['label'=>$r->label ?: 'Not recorded','value'=>(int)$r->value])->all();
-        $sales = $eligible()->selectRaw("COALESCE(NULLIF(currency,''),'Unknown') AS currency, SUM(total_price) AS amount")
+        $sales = $eligible()->when($financialQuery,fn($q)=>$q->whereIn('id',(clone $financialQuery)->reorder()->setEagerLoads([])->select('bookings.id')))
+            ->selectRaw("COALESCE(NULLIF(currency,''),'Unknown') AS currency, SUM(total_price) AS amount")
             ->groupBy('currency')->orderBy('currency')->get()->map(fn ($r)=>['currency'=>$r->currency,'amount'=>(float)$r->amount])->all();
         $venues = $eligible()->selectRaw('venue_id, COUNT(*) AS bookings, COUNT(DISTINCT user_id) AS customers')
             ->groupBy('venue_id')->orderByDesc('bookings')->orderBy('venue_id')->get()->map(fn ($r)=>['id'=>(string)$r->venue_id,'bookings'=>(int)$r->bookings,'customers'=>(int)$r->customers])->all();

@@ -1,12 +1,13 @@
 <script setup>
 import { safeStripeUrl } from '../lib/stripeInvoice.js'
-defineProps({ refund:Object, showReceipt:Boolean })
+defineProps({ refund:Object, showReceipt:Boolean, feePayer:String })
 const date=v=>v?new Date(v).toLocaleString():''
 </script>
 <template>
  <aside v-if="refund" class="refund-attribution" aria-label="Refund attribution">
   <strong>{{['customer','provider','bookboll'].includes(refund.requested_for)?(refund.requested_for_label+'-requested refund'):'Refund initiator not recorded'}}</strong>
   <span>Submitted by {{refund.submitted_by||'Not recorded'}}<template v-if="refund.requested_at"> · {{date(refund.requested_at)}}</template></span>
+  <p v-if="feePayer">Processing and refund costs are paid by {{feePayer==='bookboll'?'Bookboll':'the provider'}}. The person requesting the refund does not change this payer.</p>
   <p v-if="refund.retains_bookboll_fee">Earlier refund policy: the Bookboll fee was retained. The original record is preserved.</p><p v-else-if="refund.policy_version>=2">Bookboll does not retain its fee on this refund. Actual processing costs not returned by Stripe remain with their original payer.</p><p v-else-if="refund.requested_for==='provider'">Provider request processed by Bookboll. See the recorded fee breakdown.</p>
   <a v-if="showReceipt&&safeStripeUrl(refund.receipt_url)" :href="safeStripeUrl(refund.receipt_url)" target="_blank" rel="noopener noreferrer">Open Stripe refund receipt ↗</a>
   <span v-else-if="showReceipt">Stripe refund receipt {{refund.status==='succeeded'?'not available for this record':'awaiting confirmation'}}.</span>

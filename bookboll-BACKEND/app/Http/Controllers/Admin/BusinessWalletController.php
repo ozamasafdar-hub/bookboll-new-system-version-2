@@ -48,15 +48,21 @@ class BusinessWalletController extends Controller
     {
         $admin = PaymentRefundAccess::allows($r->user());
         abort_unless($admin || AccessScope::isProviderScoped($r->user()), 403);
+        $r->validate(['business_id'=>'nullable|integer|min:1', 'directory'=>'nullable|boolean']);
         $businesses = Business::query()->when(! $admin, fn ($q) => $q->whereKey(AccessScope::businessId($r->user()) ?: 0))->with('country.currency')->orderBy('name')->get();
-        $wallets = BusinessWallet::whereIn('business_id', $businesses->modelKeys())->orderBy('currency')->get();
-        $settling = \App\Models\Payment::whereIn('financial_context->business_id', $businesses->modelKeys())
+        $selected = $r->filled('business_id') ? (int)$r->input('business_id') : null;
+        abort_if($selected && !$businesses->contains('id',$selected),404);
+        $businessIds = $selected ? [$selected] : $businesses->modelKeys();
+        $wallets = BusinessWallet::whereIn('business_id', $businessIds)->orderBy('currency')->get();
+        $directory = $admin && !$selected && $r->boolean('directory')
+            ? app(\App\Services\BusinessWalletDirectory::class)->summaries($wallets) : null;
+        $settling = \App\Models\Payment::whereIn('financial_context->business_id', $businessIds)
             ->where('financial_context->wallet_version', 2)->where('method', 'online')->whereNotNull('charge_id')
             ->whereIn('type', ['full', 'remaining'])->whereIn('status', ['paid', 'refunded'])
             ->where(fn ($q) => $q->whereNull('processing_cost')->orWhereNull('processing_cost->settlement_payment_minor'))
             ->get(['id', 'booking_id', 'amount', 'currency', 'financial_context']);
 
-        $debts = BusinessWalletDebt::whereIn('business_id', $businesses->modelKeys())->whereNull('wallet_entry_id')
+        $debts = BusinessWalletDebt::whereIn('business_id', $businessIds)->whereNull('wallet_entry_id')
             ->whereNull('voided_at')->with('booking:id,booking_id')->get();
         $receiptIds = $debts->mapWithKeys(fn ($debt) => [$debt->id => str_starts_with($debt->event_key, 'member-offline:') ? (int) substr($debt->event_key, strlen('member-offline:')) : null]);
         $receiptMembers = app(TransactionRecords::class)->offlineReceiptMembers($r->user(), $receiptIds);
@@ -70,7 +76,7 @@ class BusinessWalletController extends Controller
                 'bank_country' => $b->wallet_bank_profile['bank']['country'] ?? null, 'auto_payout' => $b->wallet_bank_profile['auto_payout'] ?? true,
                 'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
             'pending_debts' => $debts->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'member_id'=>$receiptMembers->get($receiptIds->get($d->id)), 'receipt_id'=>$receiptMembers->has($receiptIds->get($d->id)) ? $receiptIds->get($d->id) : null, 'booking_ref'=>$d->type==='membership_fee'?'Offline membership collection':$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
-            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w), 'minor_factor' => Money::factor($w->currency)])),
+            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), $directory?->get($w->id) ?? ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w)], ['minor_factor' => Money::factor($w->currency)])),
             'pending_payouts' => $admin ? BusinessWalletPayout::with('wiseTransfer')->whereIn('wallet_id', $wallets->modelKeys())
                 ->where(fn($q)=>$q->where('status','pending')->orWhereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review','cancellation_pending'])->whereNull('resolved_at')))
                 ->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {
@@ -164,20 +170,22 @@ class BusinessWalletController extends Controller
         }
         $entries = $q->paginate(50);
         }
-        $payouts = $w->payouts()->with('wiseTransfer')->when($d['payout_id'] ?? null, fn ($q, $id) => $q->whereKey($id))->latest('id')->limit(100)->get()->map(fn ($p) => $p->makeHidden('wiseTransfer')->toArray() + [
+        $payoutRows = $w->payouts()->with('wiseTransfer')->when($d['payout_id'] ?? null, fn ($q, $id) => $q->whereKey($id))->latest('id')->limit(100)->get();
+        $replacements = BusinessWalletPayout::whereIn('replacement_of',$payoutRows->modelKeys())->pluck('id','replacement_of');
+        $payouts = $payoutRows->map(fn ($p) => $p->makeHidden('wiseTransfer')->toArray() + [
             'bank_country' => $p->bank_snapshot['country'] ?? null, 'bank_name' => $p->bank_snapshot['bank_name'] ?? null,
             'bank_last4' => substr($p->bank_snapshot['iban'] ?? $p->bank_snapshot['account'] ?? '', -4), 'has_receipt' => (bool) ($p->receipt_path || $p->wiseTransfer?->sent_at),
             'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer),
-            'replacement_id'=>BusinessWalletPayout::where('replacement_of',$p->id)->value('id')]);
+            'replacement_id'=>$replacements->get($p->id)]);
 
         app(TransactionRecords::class)->attachWalletLinks($r->user(), $entries->getCollection());
         $venues = AccessScope::allowedVenueIds($r->user());
         $listings = AccessScope::pinnedListingIds($r->user());
         $platform = AccessScope::isPlatform($r->user());
-        $entries->getCollection()->each(function ($e) use ($w, $venues, $listings, $platform) {
+        $entries->getCollection()->each(function ($e) use ($r, $w, $venues, $listings, $platform) {
             $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $e->payment?->currency ?? $w->currency));
             $b = $e->booking;
-            $e->setAttribute('can_view_booking', $b && ($venues === null || in_array((int) $b->venue_id, $venues, true))
+            $e->setAttribute('can_view_booking', $b && AccessScope::canReadBooking($r->user(), $b)
                 && (! $listings || in_array((int) $b->listing_id, $listings, true))
                 && ($platform || empty($b->financial_context) || (($b->financial_context['operator'] ?? '') === 'provider' && (int) ($b->financial_context['business_id'] ?? 0) === (int) $w->business_id)));
             // The wallet needs a booking summary, not the internal financial snapshot.

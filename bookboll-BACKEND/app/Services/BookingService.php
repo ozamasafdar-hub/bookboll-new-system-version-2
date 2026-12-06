@@ -701,7 +701,7 @@ class BookingService
 
                 $promocode = null;
                 if (! empty($bookingData['promocode'])) {
-                    $promocode = Promocode::where('code', strtoupper($bookingData['promocode']))->active()->first();
+                    $promocode = Promocode::where('code', strtoupper($bookingData['promocode']))->active()->lockForUpdate()->first();
                     if (! $promocode) {
                         return sendError('Invalid promocode.');
                     }
@@ -1440,7 +1440,12 @@ class BookingService
             $query->where('status', '!=', BookingStatus::CANCELLED);
         }
 
-        $bookings = $query->get()->append('payment_state');
+        $bookings = $query->get()->filter(fn (Booking $booking) => !auth()->user() || AccessScope::isPlatform(auth()->user()) || AccessScope::canReadBooking(auth()->user(), $booking) || \App\Support\BookingFulfillment::allowed(auth()->user(), $booking))->map(function (Booking $booking) {
+            if (auth()->user() && !AccessScope::isPlatform(auth()->user()) && !AccessScope::canReadBooking(auth()->user(), $booking)) {
+                return \App\Support\BookingFulfillment::summary($booking) + ['date'=>$booking->date,'status'=>$booking->status,'venue_id'=>$booking->venue_id];
+            }
+            return $booking->append('payment_state');
+        })->values();
 
         return sendSuccess("Bookings fetched successfully", compact('bookings'));
     }
@@ -1556,6 +1561,7 @@ class BookingService
 
         $bookings = $bookingQuery->orderBy('date')->orderBy('start_time')
             ->get()
+            ->filter(fn(Booking $b)=>AccessScope::isPlatform($user)||AccessScope::canReadBooking($user,$b)||\App\Support\BookingFulfillment::allowed($user,$b))
             ->map(fn(Booking $b) => $this->mapDashboardBooking(
                 $b,
                 $calendarCurrencies[(int) $b->venue_id] ?? null
@@ -1902,7 +1908,7 @@ class BookingService
             $totalDiscount = 0;
             $promocode     = null;
             if (! empty($formData['promocode'])) {
-                $promocode = Promocode::where('code', $formData['promocode'])->active()->first();
+                $promocode = Promocode::where('code', $formData['promocode'])->active()->lockForUpdate()->first();
 
                 if (! $promocode) {
                     return sendError('Invalid or inactive promocode');
@@ -2311,7 +2317,7 @@ class BookingService
         $promoParts = $promotion['parts'];
         $platformParts = $promotion['platform_parts'];
         $feeWeights = $promotion['fee_parts'];
-        $rewardParts = \App\Support\BookingPromotion::distribute($rewards['discount'], $feeWeights);
+        $rewardParts = \App\Support\BookingPromotion::distribute($rewards['discount'], $feeWeights, CommissionPolicy::currencyFor($listing));
         if (abs(array_sum($rewardParts) - $rewards['discount']) > 0.001) return ['errors' => ['loyalty_quote_id' => ['Refresh your rewards quote for these slots.']]];
         $discountParts = array_map(fn ($i) => $promoParts[$i] + $rewardParts[$i], array_keys($weights));
 
@@ -2334,7 +2340,7 @@ class BookingService
             // Bookboll's money — that part comes off the deposit, not the venue.
             'loyaltyDiscounts'    => $rewardParts,
             'discounts'           => $discountParts,
-            'giftCardAmounts'     => \App\Support\BookingPromotion::distribute($giftCardBalanceUsed, array_map(fn ($i) => $weights[$i] - $discountParts[$i], array_keys($weights))),
+            'giftCardAmounts'     => \App\Support\BookingPromotion::distribute($giftCardBalanceUsed, array_map(fn ($i) => $weights[$i] - $discountParts[$i], array_keys($weights)), CommissionPolicy::currencyFor($listing)),
         ];
     }
 
@@ -2460,7 +2466,11 @@ class BookingService
                 $createdBookings->push($booking);
             }
 
-            \App\Support\CheckoutReference::stamp($createdBookings);
+            $checkoutReference = \App\Support\CheckoutReference::stamp($createdBookings);
+            if ($promocode && $totalDiscount > 0) {
+                foreach ($createdBookings as $booking) $booking->update(['promotion_snapshot' => array_merge($booking->promotion_snapshot ?? [],
+                    ['usage_reference'=>$checkoutReference, 'usage_state'=>'reserved'])]);
+            }
             DB::commit();
 
             $bookingIds      = $createdBookings->pluck('id');
@@ -3892,7 +3902,7 @@ class BookingService
              * non-commission share of every reward.
              */
             $loyaltyDiscount = max(0.0, min(round($loyaltyDiscount, 2), $totalPrice + max(0.0, $loyaltyDiscount)));
-            $platformPromo = max(0, (float) ($formData['platform_promo_discount'] ?? 0));
+            $platformPromo = \App\Support\BookingPromotion::bookbollOwned($listing) ? 0 : max(0, (float) ($formData['platform_promo_discount'] ?? 0));
             $fundedDiscount = $loyaltyDiscount + $platformPromo;
             $preRewardTotal = round($totalPrice + $fundedDiscount, 2);
             // [deposit, remaining] with the reward taken off the deposit first; only
@@ -3965,6 +3975,7 @@ class BookingService
                 'promotion_snapshot' => $promocode ? ['code' => $promocode->code, 'recipient' => $promocode->recipient ?: 'bookboll', 'discount' => round($discount - $loyaltyDiscount, 2), 'platform_funded' => $platformPromo, 'comeback' => (bool) $promocode->comeback_booking_id] : null,
             ]);
 
+            if ($promocode) $booking->update(['promotion_snapshot' => \App\Support\BookingPromotion::snapshot($promocode, $listing, $booking)]);
             $resources = $listing->resourceRequirements()->select('resources.id', 'listing_resource.quantity')->get();
 
             foreach ($resources as $resource) {
@@ -4402,8 +4413,13 @@ class BookingService
 
         $query = $this->dashboardBookingQuery($filters);
 
+        $financialActivityQuery=null;
+        if (!AccessScope::isPlatform($request->user())) {
+            $financialActivityQuery=clone $query;
+            $this->applyDashboardScope($financialActivityQuery, false);
+        }
         $activity = $request->boolean('with_activity') || $request->boolean('analytics_only')
-            ? BookingActivity::summarize($query,$filters) : null;
+            ? BookingActivity::summarize($query,$filters,$request->boolean('activity_summary') && !$request->boolean('analytics_only'),$financialActivityQuery) : null;
         if ($activity !== null && $request->boolean('with_directory_count')
             && $request->user()?->hasCapability(\App\Support\Capabilities::MANAGE_CUSTOMERS)) {
             $activity['directory_customers'] = app(CustomerService::class)->directoryCount($request);
@@ -4521,7 +4537,7 @@ class BookingService
      * venue pins; listing pins narrow it further, mirroring the dashboard's own
      * `assignedListingIds` check so the page and the API agree on the row count.
      */
-    protected function applyDashboardScope($query): void
+    protected function applyDashboardScope($query, bool $includeFulfillment = true): void
     {
         $user = auth()->user();
         if (! $user) {
@@ -4530,12 +4546,25 @@ class BookingService
             return;
         }
 
-        AccessScope::applyVenue($query, 'bookings.venue_id', $user);
+        if (AccessScope::isPlatform($user) || !$user->hasRole('provider_admin')) AccessScope::applyVenue($query, 'bookings.venue_id', $user);
         // Match CRM access: acquiring a venue does not expose another business's old booking finances.
         if (!AccessScope::isPlatform($user)) {
             $business=AccessScope::businessId($user) ?? -1;
-            $query->where(fn($q)=>$q->whereNull('bookings.financial_context')->orWhereRaw('JSON_LENGTH(bookings.financial_context) = 0')
-                ->orWhere(fn($w)=>$w->where('bookings.financial_context->operator','provider')->where('bookings.financial_context->business_id',$business)));
+            $query->where(function($q)use($business,$user,$includeFulfillment){
+                $q->where(fn($w)=>$w->where('bookings.financial_context->operator','provider')->where('bookings.financial_context->business_id',$business))
+                    ->orWhereExists(fn($w)=>$w->selectRaw('1')->from('financial_contracts')->whereColumn('financial_contracts.subject_id','bookings.id')->where('financial_contracts.subject_type','booking')->where('financial_contracts.original_business_id',$business))
+                    ->when($includeFulfillment,fn($q)=>$q->orWhere(function($assigned)use($business,$user){
+                        AccessScope::applyVenue($assigned,'bookings.venue_id',$user);
+                        $assigned->whereExists(fn($w)=>$w->selectRaw('1')->from('financial_contracts as fc')->join('financial_contract_assignments as fa','fa.contract_id','=','fc.id')
+                            ->whereColumn('fc.subject_id','bookings.id')->where('fc.subject_type','booking')->where('fa.business_id',$business)->where('fa.effective_at','<=',now())
+                            ->whereRaw("bookings.date >= COALESCE(JSON_UNQUOTE(JSON_EXTRACT(fa.terms, '$.service_from')), DATE(fa.effective_at))"));
+                    }))
+                    ->orWhere(function($legacy)use($user){
+                        $legacy->where(fn($empty)=>$empty->whereNull('bookings.financial_context')->orWhereRaw('JSON_LENGTH(bookings.financial_context) = 0'))
+                            ->whereNotExists(fn($w)=>$w->selectRaw('1')->from('financial_contracts')->whereColumn('financial_contracts.subject_id','bookings.id')->where('financial_contracts.subject_type','booking'));
+                        AccessScope::applyVenue($legacy,'bookings.venue_id',$user);
+                    });
+            });
         }
 
         $listingIds = AccessScope::pinnedListingIds($user);
@@ -4845,6 +4874,13 @@ class BookingService
         return collect($rows)->map(function (Booking $b) use ($venues) {
             $venue = $b->relationLoaded('venue') ? $b->venue : ($venues[$b->venue_id] ?? null);
 
+            if (!AccessScope::canReadBooking(auth()->user(), $b)) {
+                return \App\Support\BookingFulfillment::summary($b) + [
+                    'customer_email'=>$b->user?->email, 'customer_phone'=>$b->user?->phone,
+                    'listing_name'=>$b->listing?->name, 'location_name'=>$venue?->name,
+                ];
+            }
+
             $currency = $b->currency ?: '';
 
             return array_merge($this->mapDashboardBooking($b, $currency), [
@@ -4879,7 +4915,10 @@ class BookingService
             return sendError('Booking not found', [], 404);
         }
 
-        if (!$this->mayAccessDashboardBooking($booking)) return sendError('This booking is outside your venue access.', [], 403);
+        if (!AccessScope::canReadBooking(auth()->user(),$booking)) {
+            if(\App\Support\BookingFulfillment::allowed(auth()->user(),$booking))return sendSuccess('Booking fulfillment',\App\Support\BookingFulfillment::detail($booking));
+            return sendError('This booking is outside your venue access.', [], 403);
+        }
 
         $lookups = $this->dashboardLookups();
 
@@ -4888,6 +4927,8 @@ class BookingService
         $payCur = $booking->currency ?: null;
         $mapped = $this->mapDashboardBooking($booking, $payCur ?: null);
         $mapped['recorded_payment_summary'] = \App\Support\BookingPaymentSummary::fromBooking($booking);
+        $mapped['history_readonly'] = !AccessScope::canAccessBooking(auth()->user(),$booking);
+        $mapped['can_collect_remaining'] = AccessScope::canCollectBooking(auth()->user(),$booking);
 
         $customer = $booking->user ? [
             'id'              => (string) $booking->user->id,
@@ -5296,7 +5337,7 @@ class BookingService
         if (! $booking) {
             return sendError('Booking not found', [], 404);
         }
-        if (!$this->mayAccessDashboardBooking($booking)) return sendError('This booking is outside your venue access.', [], 403);
+        if (!AccessScope::canCollectBooking(auth()->user(),$booking)) return sendError('This payment is outside your financial access.', [], 403);
 
         $payment = $booking->payments()->find($paymentId);
         if (! $payment) {
@@ -5309,9 +5350,9 @@ class BookingService
             $payment = $booking->payments()->whereKey($paymentId)->lockForUpdate()->firstOrFail();
             $actor = User::whereKey(auth()->id())->sharedLock()->first();
             $authorized = $actor && $actor->status === User::ACTIVE && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS)
-                && $this->mayAccessDashboardBooking($booking, $actor);
+                && AccessScope::canCollectBooking($actor,$booking);
             if ($authorized && !AccessScope::isPlatform($actor)) {
-                $context = array_merge($booking->financial_context ?? [], $payment->financial_context ?? []);
+                $context = array_merge(AccessScope::bookingFinancialContext($booking), $payment->financial_context ?? []);
                 $memberships = $actor->businessMemberships()->sharedLock()->get(['business_id','status']);
                 $businessId = AccessScope::businessId($actor);
                 $authorized = $businessId && (int)($context['business_id'] ?? 0) === $businessId
@@ -5338,6 +5379,10 @@ class BookingService
                 return sendError('The online deposit is being refunded or has been refunded. This arrival balance cannot be collected.', [], 409);
             }
             $discount = (float) ($data['discount'] ?? 0);
+            if ($discount>0 && !AccessScope::canAccessBooking($actor,$booking)) {
+                DB::rollBack();
+                return sendError('A historical arrival collection must keep its agreed amount.', [], 422);
+            }
             $currency = $payment->currency ?: $this->venueCurrency($booking->venue);
             $remainingMinor = Money::toMinor($payment->amount,$currency) - Money::toMinor($discount,$currency);
             if ($remainingMinor < 0 || (isset($data['amount']) && Money::toMinor($data['amount'],$currency) !== $remainingMinor)) {
@@ -5367,7 +5412,7 @@ class BookingService
             $payment->date   = now()->format('Y-m-d');
             $payment->paid_at = now();
             $payment->marked_paid_by = auth()->id();
-            $context = array_merge($booking->financial_context ?? [], $payment->financial_context ?? []);
+            $context = array_merge(AccessScope::bookingFinancialContext($booking), $payment->financial_context ?? []);
             $payment->recipient = ($context['operator'] ?? '') === 'bookboll' ? '@bookboll'
                 : ($context['provider_recipient'] ?? \App\Support\PaymentRecipient::forBusiness(\App\Models\Business::find($context['business_id'] ?? null)));
             $payment->save();
@@ -5542,6 +5587,7 @@ class BookingService
      */
     protected function mapDashboardBooking(Booking $b, ?string $currency = null): array
     {
+        if(auth()->user()&&!AccessScope::isPlatform(auth()->user())&&!AccessScope::canReadBooking(auth()->user(),$b))return \App\Support\BookingFulfillment::summary($b);
         $b->setAppends([]);
         $date = $b->date;
         if ($date instanceof \Carbon\CarbonInterface) {

@@ -11,6 +11,7 @@ class Promocode extends Model
     use LogsModelActivity, TracksCreator;
 
     protected $fillable = [
+        'currency', 'channels', 'funding_snapshot',
         'comeback_booking_id', 'starts_at', 'ends_at',
         'created_by',
         'code',
@@ -45,6 +46,7 @@ class Promocode extends Model
     ];
 
     protected $casts = [
+        'channels' => 'array', 'funding_snapshot' => 'array',
         'starts_at' => 'datetime', 'ends_at' => 'datetime',
         'valid_from'             => 'date',
         'expires_at'             => 'date',
@@ -146,6 +148,8 @@ class Promocode extends Model
         if ($this->location_ids && !in_array((int) $venueId, array_map('intval', $this->location_ids), true)) return false;
         if ($this->listing_ids && !in_array((int) $listingId, array_map('intval', $this->listing_ids), true)) return false;
         $venue = $venueId ? Venue::find($venueId) : null;
+        if ($this->funding_snapshot && ($this->funding_snapshot['owner'] ?? null) !== \App\Support\ListingComebackOffer::owner($venue)) return false;
+        if ($this->currency && $venue && strtoupper($this->currency) !== strtoupper(Booking::currencyForVenue($venue->id))) return false;
         if ($listingId && (int) Listing::whereKey($listingId)->value('venue_id') !== (int) $venueId) return false;
         if ($this->location_id && !$this->location_ids && (int)$venueId !== (int)$this->location_id) return false;
         $providerOwners = $this->owner_user_ids ?: ($this->owner_user_id ? [$this->owner_user_id] : []);
@@ -245,7 +249,8 @@ class Promocode extends Model
         if ($this->discount_type == 'percentage') {
             return $this->discount_value . '%';
         }
-        return 'QAR ' . number_format($this->discount_value, 2);
+        $currency = $this->currency ?: 'QAR';
+        return $currency . ' ' . number_format($this->discount_value, \App\Support\Money::exponent($currency));
     }
 
     public function getNeverExpiresAttribute()

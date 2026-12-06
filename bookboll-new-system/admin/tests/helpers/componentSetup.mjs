@@ -14,6 +14,7 @@ export function setupComponent(file, props, extraImports = {}) {
       code = code.slice(0, node.start) + declarations + code.slice(node.end)
     } else if (node.type === 'ExportDefaultDeclaration') code = code.slice(0, node.start) + 'return ' + code.slice(node.declaration.start)
   }
+  code = code.replaceAll('import.meta.env', '({})')
   const noop = () => {}
   const imports = new Proxy({ vue, ...extraImports }, { get: (target, key) => target[key] || new Proxy({}, { get: () => noop }) })
   const scope = vue.effectScope()

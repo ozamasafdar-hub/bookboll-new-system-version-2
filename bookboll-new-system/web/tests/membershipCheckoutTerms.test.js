@@ -4,6 +4,13 @@ import { availablePackageOptions, billingDate, billingTime, completeTermQuote, h
 import { membershipAudience, audienceFilterOptions } from '../src/lib/membershipCategories.js'
 
 const plan = { interval:'monthly', currency:'QAR', regular_amount:100, first_amount:80, offer_cycles:3, commitment_months:3, minimum_total:240 }
+test('a first-payment promo shows the regular price for all later manual and automatic renewals',()=>{
+  for (const automatic of [false,true]) {
+    const rows=schedule({...plan,automatic,offer_cycles:1,promotion_snapshot:{first_payment_only:true}})
+    assert.equal(rows['First payment'],'QAR 80.00 per month')
+    assert.equal(rows['Payment 2 onwards'],'QAR 100.00 per month')
+  }
+})
 const academy = { type:'course', access_type:'course_pass', promotion:'package', access_window:'fixed', term_starts_on:'2027-02-10', term_ends_on:'2027-05-20', currency:'QAR', package_payments:'both', package_months:3, package_total:240, first_amount:80, payment_option:'monthly', available_payment_options:['monthly','upfront'], installment_dates:['2027-01-31','2027-02-28','2027-03-31'] }
 test('a dated academy keeps its format and signed instalments when billing ends months before access', () => {
   assert.equal(membershipFormat(academy),'Course or academy term')

@@ -388,6 +388,8 @@ class AccessScope
         }
 
         return ClassProgram::query()
+            ->when($user && !self::isPlatform($user),fn($q)=>$q->where(fn($w)=>$w->whereNull('operator_type')
+                ->orWhere(fn($owned)=>$owned->where('operator_type','provider')->where('operating_business_id',self::businessId($user)?:-1))))
             ->where(function ($q) use ($venueIds, $ownerIds) {
                 if ($venueIds) {
                     $q->whereIn('venue_id', $venueIds);
@@ -502,11 +504,38 @@ class AccessScope
         $allowed = self::allowedVenueIds($actor);
         if ($allowed !== null && !in_array((int)$booking->venue_id, $allowed, true)) return false;
         if (($pins=self::pinnedListingIds($actor)) && !in_array((int)$booking->listing_id,$pins,true)) return false;
-        if (!self::isPlatform($actor) && !empty($booking->financial_context)) {
-            return ($booking->financial_context['operator'] ?? '') === 'provider'
-                && (int)($booking->financial_context['business_id'] ?? 0) === (int)(self::businessId($actor) ?? -1);
+        if (!self::isPlatform($actor)) {
+            $context = self::bookingFinancialContext($booking);
+            if (!empty($context)) return ($context['operator'] ?? '') === 'provider'
+                && (int)($context['business_id'] ?? 0) === (int)(self::businessId($actor) ?? -1);
         }
         return true;
+    }
+
+    /** Historical source access is read-only; it does not restore venue control. */
+    public static function canReadBooking(?User $actor, Booking $booking): bool
+    {
+        if (self::canAccessBooking($actor,$booking)) return true;
+        if (!$actor?->hasRole('provider_admin')) return false;
+        $context=self::bookingFinancialContext($booking);
+        return ($context['operator']??'')==='provider' && (int)($context['business_id']??0)===(int)(self::businessId($actor)??-1);
+    }
+
+    /** A reviewed operator change retains the original unpaid arrival receivable. */
+    public static function canCollectBooking(?User $actor, Booking $booking): bool
+    {
+        if (self::canAccessBooking($actor,$booking)) return true;
+        if (!$actor?->hasRole('provider_admin') || !self::canReadBooking($actor,$booking)) return false;
+        if (($pins=self::pinnedListingIds($actor)) && !in_array((int)$booking->listing_id,$pins,true)) return false;
+        $contract=\App\Models\FinancialContract::where('subject_type','booking')->where('subject_id',$booking->id)->first();
+        $assignment=$contract?->assignments()->where('effective_at','<=',now())->latest('version')->first();
+        return $assignment && ($assignment->terms['arrival_collection']??$assignment->terms['obligations']['arrival_collection']??null)==='original_business'
+            && (int)$contract->original_business_id===(int)(self::businessId($actor)??-1);
+    }
+
+    public static function bookingFinancialContext(Booking $booking): array
+    {
+        return $booking->financial_context ?: (\App\Models\FinancialContract::where('subject_type','booking')->where('subject_id',$booking->id)->first()?->snapshot ?? []);
     }
 
     /**

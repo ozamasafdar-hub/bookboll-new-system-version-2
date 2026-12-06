@@ -1961,9 +1961,8 @@ if (! function_exists('processBookingCancellation')) {
             }
         }
 
-        if ($booking->promocode_id && $booking->promocode) {
-            $booking->promocode->decrementUsage($booking->user_id);
-            $historyNotes[] = 'Promocode usage reversed.';
+        if (\App\Support\BookingPromotionUsage::releaseCancelledCheckout($booking)) {
+            $historyNotes[] = 'Unpaid checkout promocode reservation released.';
         }
 
         $loyaltyCredit = \App\Models\LoyaltyPoint::where('booking_id', $booking->id)
@@ -2073,8 +2072,9 @@ if (! function_exists('expireOpenStripeCheckoutSessionsForBooking')) {
                 try {
                     $session = $stripeClient->checkout->sessions->retrieve($stripeSession->session_id);
                     if (($session->status ?? null) === 'open') {
-                        $stripeClient->checkout->sessions->expire($stripeSession->session_id);
+                        $session = $stripeClient->checkout->sessions->expire($stripeSession->session_id);
                     }
+                    \App\Support\BookingPromotionUsage::recordStripeOutcome($stripeSession->session_id, $session);
                 } catch (\Throwable $e) {
                     Log::error('Failed to expire Stripe checkout session', [
                         'booking_id' => $booking->id,

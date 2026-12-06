@@ -108,7 +108,7 @@ class PromocodeController extends Controller
             $quote = $pricing->quoteSlots($listing, $pricing->normalizeCustomerSlots($listing, $request->only('slots')), $request->add_ons ?? []);
             $grossAmounts = array_column($quote['slots'], 'subtotal');
         } elseif ((int) $request->quantity > 1) {
-            $grossAmounts = \App\Support\BookingPromotion::distribute((float) $request->order_amount, array_fill(0, (int) $request->quantity, (float) $request->order_amount));
+            $grossAmounts = \App\Support\BookingPromotion::distribute((float) $request->order_amount, array_fill(0, (int) $request->quantity, (float) $request->order_amount), \App\Support\CommissionPolicy::currencyFor($listing));
         }
         $gross = round(array_sum($grossAmounts), 2);
 
@@ -140,6 +140,8 @@ class PromocodeController extends Controller
                 'discount_amount' => $discount,
                 'platform_funded_amount' => \App\Support\BookingPromotion::platformFunded($promocode) ? $discount : 0,
                 'code'             => $promocode->code,
+                'funded_by'        => \App\Support\BookingPromotion::bookbollOwned($listing) || \App\Support\BookingPromotion::platformFunded($promocode) ? 'bookboll' : 'provider',
+                'funding_name'     => \App\Support\BookingPromotion::bookbollOwned($listing) || \App\Support\BookingPromotion::platformFunded($promocode) ? 'Bookboll' : (\App\Models\Business::find($listing->venue?->business_id)?->name ?: 'Provider'),
                 'discount'         => $promocode->formatted_discount,
                 'new_order_amount' => $gross - $discount,
                 'platform_fee' => $split['fee'],

@@ -88,6 +88,26 @@ final class PaymentReportService
         // cannot make its fee/share rows look like additional receipts.
         // Scope before caching. A permission or ownership change selects a new key.
         $scope = hash('sha256', json_encode([$actor->id, $platform, $businessId, $venueIds, $query->toSql(), $query->getBindings(), config('preview.workspace')]));
+        // Cache the derived response as well as normalized rows. Repeated visits
+        // and pagination no longer regroup every historical allocation. This is
+        // a display projection only: writes invalidate it after commit and all
+        // money actions continue to read their original receipts under locks.
+        if (!$selectionOnly && !$request->attributes->get('payment_report_building')) {
+            $criteria = $request->query();
+            unset($criteria['refresh']);
+            ksort($criteria);
+            $capabilities = $actor->getAllPermissions()->pluck('name')->sort()->values()->all();
+            $readScope = hash('sha256', json_encode([$scope, $capabilities, $actor->custom_permissions,
+                AccessScope::pinnedListingIds($actor), (bool)\App\Support\BusinessSupport::session()]));
+            $part = 'response:'.hash('sha256',json_encode([$criteria,$analyticsOnly]));
+            $data = PaymentReportCache::remember($readScope,$part,function () use ($request,$analyticsOnly) {
+                $build = clone $request;
+                $build->attributes = clone $request->attributes;
+                $build->attributes->set('payment_report_building',true);
+                return $this->dashboard($build,false,$analyticsOnly)->getData(true)['data'];
+            },$request->boolean('refresh'));
+            return sendSuccess('Payments fetched',$data);
+        }
         $rows = PaymentReportCache::remember($scope, 'rows', function () use ($query, $hasAllocations, $actor) {
             $rows = [];
             $query->chunkById(1000, function ($batch) use (&$rows, $hasAllocations) {
@@ -123,6 +143,10 @@ final class PaymentReportService
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
         $mayOpenBookings = $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar']);
         $listingPins = AccessScope::pinnedListingIds($actor);
+        $retainedArrivalBookings = $actor->hasRole('provider_admin') ? array_fill_keys(\App\Models\FinancialContract::where('subject_type','booking')
+            ->where('original_business_id',AccessScope::businessId($actor))
+            ->whereHas('assignments',fn($q)=>$q->where('effective_at','<=',now())->where(fn($w)=>$w->where('terms->arrival_collection','original_business')->orWhere('terms->obligations->arrival_collection','original_business')))
+            ->pluck('subject_id')->all(),true) : [];
         $grouped = !$analyticsOnly && !$feeView && $request->input('group_by', $receiptView ? 'stripe' : null) === 'stripe';
         $groups = new PaymentReportGroups($rows, $receiptView);
         $matching = []; $selection = [];
@@ -143,9 +167,10 @@ final class PaymentReportService
                 && empty($row['refund_status'])
                 && (!empty($row['charge_id']) || !empty($row['payment_intent_id']) || !empty($row['source_receipt_ids']));
             $row['can_view_booking'] = $mayOpenBookings
-                && ($venueIds === null || in_array((int)$row['venue_id'], $venueIds, true))
+                && ($venueIds === null || in_array((int)$row['venue_id'], $venueIds, true)
+                    || ($request->user()?->hasRole('provider_admin') && (int)($row['business_id']??0)===(int)(AccessScope::businessId($request->user())??-1)))
                 && (!$listingPins || in_array((int)$row['listing_id'], $listingPins, true));
-            $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
+            $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'] && ($venueIds === null || in_array((int)$row['venue_id'],$venueIds,true) || isset($retainedArrivalBookings[(int)($row['booking_id']??0)]));
             $row['can_review'] = $mayRefund && $row['category'] === 'unclassified';
             // Provider choices describe their customer payments and wallet adjustments.
             if ((!$receiptView || empty($row['wallet_charge'])) && (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge']))) {

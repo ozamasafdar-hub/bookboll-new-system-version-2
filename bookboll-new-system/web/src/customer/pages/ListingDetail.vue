@@ -331,7 +331,7 @@ async function applyPromo() {
   })
   promoBusy.value = false
   if (!res.ok) { promo.value = null; promoError.value = res.reason; return }
-  promo.value = { code: res.code, discount: res.discount, platformFunded: res.platformFunded, depositDue: res.depositDue }
+  promo.value = { code: res.code, discount: res.discount, fundingName: res.fundingName, platformFunded: res.platformFunded, depositDue: res.depositDue }
 }
 function removePromo() { promo.value = null; promoInput.value = ''; promoError.value = '' }
 
@@ -1074,6 +1074,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
                 <span class="ld-promo-tag"><Tag :size="13" /> {{ promo.code.code }} applied</span>
                 <button type="button" class="ld-promo-x" @click="removePromo">Remove</button>
               </div>
+              <small v-if="promoDiscount > 0 && promo.fundingName" class="ld-offer-source">Offer from {{ promo.fundingName }}</small>
               <div v-else class="ld-promo-form">
                 <input aria-label="Promo code" v-model="promoInput" type="text" class="ld-promo-input" placeholder="Promo code"
                   @keyup.enter="applyPromo" :disabled="promoBusy" />
@@ -1255,6 +1256,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .ld-bk-total strong { font-size: 20px; font-weight: 900; }
 .ld-err { font-size: 13px; color: var(--danger-ink, #dc2626); margin-bottom: 10px; }
 .ld-promo { margin: 0 0 16px; }
+.ld-offer-source { display: block; margin-top: 6px; color: var(--muted); }
 .ld-promo-form { display: flex; gap: 8px; }
 .ld-promo-input { flex: 1; min-width: 0; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 9px 12px; font-size: 13.5px; text-transform: uppercase; }
 .ld-promo-input:focus { outline: none; border-color: var(--brand); }

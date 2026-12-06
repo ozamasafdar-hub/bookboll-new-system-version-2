@@ -6,10 +6,6 @@ export const MARKET_GROUPS = [
     { key: 'booking_offline', label: 'Provider dashboard · offline', detail: 'Charged when staff create a booking or collect a membership payment, including dues.' },
   ] },
   { key: 'events', label: 'Event fees', short: 'Events', help: 'Platform fee on event seats booked through Bookboll.', fields: [{ key: 'event', label: 'Event seats' }] },
-  { key: 'comeback', label: 'Come back to the same venue', short: 'Comeback offer', help: 'After a customer’s first completed marketplace booking at each venue, send a personal code by email and WhatsApp where they have opted in. Valid for 7 days, once, at that venue on the marketplace. The discount comes only from Bookboll’s fee and is capped at that fee; the venue’s share stays unchanged.', fields: [
-    { key: 'comeback_enabled', label: 'Send comeback offers', boolean: true },
-    { key: 'comeback_discount_pct', label: 'Booking discount' },
-  ] },
   { key: 'services', label: 'Services businesses can add', short: 'Services', help: 'Control which new services can be created. Existing listings, programs and events stay available.', fields: [
     { key: 'module_listings', label: 'Booking listings', boolean: true }, { key: 'module_classes', label: 'Membership listings', boolean: true }, { key: 'module_matchmaking', label: 'Events & tournaments', boolean: true },
   ] },

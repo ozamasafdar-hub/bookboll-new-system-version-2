@@ -537,6 +537,8 @@ class ListingDashboardService
         $listing['name'] = trim($name) !== '' ? trim($name) : $this->copyName((string) ($listing['name'] ?? 'Listing'));
         $listing['location_id'] = (string) $targetVenueId;
         $listing['venue_id'] = (string) $targetVenueId;
+        // A copied listing needs its own explicit marketing authorization.
+        $listing['comeback_offer'] = ['enabled' => false];
 
         return array_merge($listing, [
             'hours'          => $data['hours'] ?? [],
@@ -753,7 +755,7 @@ class ListingDashboardService
             'show_on_provider_site'  => 'sometimes|boolean',
             'show_slot_capacity'     => 'sometimes|boolean',
             'sort_order'             => 'sometimes|integer|min:0',
-            'approval_status'        => 'sometimes|in:pending,approved,rejected',
+            'approval_status'        => 'sometimes|in:pending,approved,rejected,changes_requested',
             'pending_content'        => 'nullable|array',
         ]);
 
@@ -1157,6 +1159,7 @@ class ListingDashboardService
             // Presentational only — capacity is still enforced either way.
             'show_slot_capacity'      => $l->show_slot_capacity !== false,
             'extension_pricing'       => $l->extension_pricing ?? 'none',
+            'comeback_offer'          => $l->comeback_offer,
             'extension_value'         => (float) ($l->extension_value ?? 0),
             'extension_max_slots'     => 1,
             'booking_hold_minutes'    => (int) ($l->booking_hold_minutes ?? 0),
@@ -1338,6 +1341,7 @@ class ListingDashboardService
             'show_on_admin'         => array_key_exists('show_on_admin', $v) ? (bool) $v['show_on_admin'] : true,
             'show_on_customer'      => array_key_exists('show_on_customer', $v) ? (bool) $v['show_on_customer'] : true,
             'extension_pricing'     => $v['extension_pricing'] ?? 'none',
+            ...(array_key_exists('comeback_offer', $v) ? ['comeback_offer' => $v['comeback_offer']] : []),
             'extension_value'       => $v['extension_value'] ?? 0,
             'extension_max_slots'   => 1,
             'booking_hold_minutes'  => $v['booking_hold_minutes'] ?? null,
@@ -1486,7 +1490,7 @@ class ListingDashboardService
             'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'photo_url'               => 'nullable|string|max:1024',
             'photos'                  => 'nullable|array',
-            'approval_status'         => 'nullable|in:pending,approved,rejected',
+            'approval_status'         => 'nullable|in:pending,approved,rejected,changes_requested',
             'eligibility_status'      => 'nullable|in:eligible,paused,ineligible',
             'admin_note'              => 'nullable|string',
             'previous_snapshot'       => 'nullable|array',
@@ -1494,6 +1498,10 @@ class ListingDashboardService
             'show_on_marketplace'     => 'nullable|boolean',
             'show_on_provider_site'   => 'nullable|boolean',
             'extension_pricing'       => 'nullable|string|max:32',
+            'comeback_offer'          => 'sometimes|nullable|array',
+            'comeback_offer.enabled'  => 'sometimes|boolean',
+            'comeback_offer.discount_pct' => 'nullable|numeric|gt:0|max:100',
+            'comeback_offer.max_discount' => 'nullable|numeric|gt:0',
             'extension_value'         => 'nullable|numeric',
             'extension_max_slots'     => 'nullable|integer|min:1',
             'booking_hold_minutes'    => 'nullable|integer|min:0',

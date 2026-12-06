@@ -325,6 +325,12 @@ class Booking extends Model
     protected static function booted()
     {
         static::creating(function ($booking) {
+            // The contracting-owner snapshot and an operating-business cutover
+            // serialize on the same venue lock in transactional checkout paths.
+            if (\Illuminate\Support\Facades\DB::transactionLevel()>0 && $booking->venue_id) {
+                $venue=Venue::whereKey($booking->venue_id)->lockForUpdate()->first();
+                if($venue)$booking->setRelation('venue',$venue);
+            }
             if (auth()->check()) $booking->created_by ??= auth()->id();
             if (\Illuminate\Support\Facades\Schema::hasColumn('bookings', 'creation_context')) {
                 $booking->creation_context = \App\Support\BookingProvenance::forNew($booking) + [

@@ -41,6 +41,12 @@ Artisan::command('business-wallets:month-end', function () {
     });
 })->purpose('Create month-end requests from matured business earnings; never transfers money');
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
+Artisan::command('venues:activate-business-changes',function(){
+    \App\Models\VenueBusinessTransfer::where('status','scheduled')->where('effective_at','<=',now())->orderBy('id')->chunkById(50,function($rows){
+        foreach($rows as $row) app(\App\Services\VenueReassignmentService::class)->activate($row);
+    });
+})->purpose('Activate reviewed operating-business changes without moving bank funds');
+Schedule::command('venues:activate-business-changes')->everyFiveMinutes()->withoutOverlapping();
 Artisan::command('memberships:sync-payments', function () {
     \App\Models\MembershipCollection::whereIn('status',['open','settling','invoice_due'])
         ->where(fn ($q) => $q->whereNotNull('session_id')->orWhereNotNull('stripe_invoice_id')->orWhereNotNull('stripe_subscription_id'))

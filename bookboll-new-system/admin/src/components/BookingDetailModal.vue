@@ -203,6 +203,7 @@ const editTotal = computed(() => inBusinessSupport ? Number(booking.value?.total
 const editCurrency = computed(() => editLocations.value.find(l => l.id === editVenueId.value)?.currency_override || '')
 
 async function openEdit() {
+  if (booking.value?.history_readonly || booking.value?.fulfillment_only) return
   editError.value = ''
   editVenueId.value       = booking.value.location_id || ''
   editListingId.value     = booking.value.listing_id  || ''
@@ -613,7 +614,7 @@ const paidSoFar = computed(() =>
 // ── Pay by QR: the customer scans and pays the balance online ─────────────────
 // Availability follows the current online-payment configuration for this booking.
 const qrPayAvailable = computed(() => {
-  if (!(totalPending.value > 0) || !location.value || !can(CAP.ACCEPT_PAYMENTS)) return false
+  if (booking.value?.history_readonly || booking.value?.fulfillment_only || !(totalPending.value > 0) || !location.value || !can(CAP.ACCEPT_PAYMENTS)) return false
   return onlinePaymentReady.value
 })
 // Fallback link when a Stripe link can't be minted. It uses the booking's uuid,
@@ -625,7 +626,7 @@ const collectRowPaid = computed(() =>
   !!collectFor.value && payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid')
 
 async function openCollect(pmt) {
-  if (!activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
+  if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
   collectFor.value = pmt
   markMethod.value = ''
   linkCopied.value = false
@@ -678,7 +679,7 @@ function collectAmountFor(pmt) {
 
 // ── Mark as paid ──────────────────────────────────────────────────────────────
 async function markPaid(pmtId) {
-  if (!activeBooking.value || !can(CAP.ACCEPT_PAYMENTS)) return
+  if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS)) return
   markSaving.value = true
 
   const pmtRow = payments.value.find(p => String(p.id) === String(pmtId))
@@ -910,8 +911,8 @@ function sendConfirmationEmail() {
             <span v-if="booking" class="bdm-ref">{{ bookingRef }}</span>
           </div>
           <div class="bdm-header-actions">
-            <button v-if="activeBooking && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
-            <button v-if="booking && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit"><Pencil :size="14" />Edit</button>
+            <button v-if="activeBooking && !booking?.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
+            <button v-if="booking && !booking.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit"><Pencil :size="14" />Edit</button>
             <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           </div>
         </div>
@@ -927,6 +928,8 @@ function sendConfirmationEmail() {
           <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
+          <p v-if="booking.fulfillment_only" class="bdm-section">Service details for your business. Historical payments remain with the original seller.</p>
+          <p v-else-if="booking.history_readonly" class="bdm-section">Historical booking record. This venue is now operated by another business.</p>
           <section class="bdm-section">
             <div class="bdm-info-grid">
               <div class="bdm-info-item">
@@ -974,7 +977,7 @@ function sendConfirmationEmail() {
           </section>
 
           <!-- ── Payment Summary ────────────────────────────────── -->
-          <section v-if="booking.origin !== 'class_program' && booking.payment_method !== 'payment_skipped'" class="bdm-section">
+          <section v-if="!booking.fulfillment_only && booking.origin !== 'class_program' && booking.payment_method !== 'payment_skipped'" class="bdm-section">
             <div class="bdm-section-header"><Receipt :size="15" />Payment</div>
             <div class="bdm-summary-table">
               <div class="bdm-summary-row">
@@ -1062,7 +1065,7 @@ function sendConfirmationEmail() {
 
 
           <!-- ── Booking Payments ───────────────────────────────── -->
-          <section class="bdm-section">
+          <section v-if="!booking.fulfillment_only" class="bdm-section">
             <div class="bdm-section-header"><CreditCard :size="15" />Customer payments</div>
 
             <div v-if="!visiblePayments.length" class="bdm-empty-state">No payment records found</div>
@@ -1091,7 +1094,7 @@ function sendConfirmationEmail() {
               <p v-if="pmt.collection" class="bdm-activity-sub">Collected by {{pmt.collection.recorded_by}} · {{fmtDateTime(pmt.collection.recorded_at)}}</p>
               <p v-if="inBusinessSupport&&activeBooking&&pmt.status==='pending'&&pmt.method!=='online'" class="bdm-activity-sub">Payment collection is restricted in support sessions. Use your authorised business or superadmin account.</p>
               <!-- ONE collect button → the Accept Payment sheet (methods + link + QR) -->
-              <div v-if="!inBusinessSupport && activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
+              <div v-if="(!booking.history_readonly || booking.can_collect_remaining) && !booking.fulfillment_only && !inBusinessSupport && activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
                 <button class="bdm-btn-mark" @click="openCollect(pmt)">
                   Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>

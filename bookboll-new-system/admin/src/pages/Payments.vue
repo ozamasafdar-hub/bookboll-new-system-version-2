@@ -117,14 +117,17 @@ function openAnalytics() {
 }
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))
 const query = () => ({ ...queryFilters(filters), report_version:2, presentation:props.feeRegister ? 'fees' : platform.value ? 'receipts' : 'payments', sort:sort.value, sort_dir:sortDir.value })
+let reportAbort
 async function load(refresh = false) {
+  reportAbort?.abort()
+  reportAbort = new AbortController()
   if (refresh === true) clearSelection()
   clearTimeout(timer)
   const id = ++requestId
   if (invalid.value) { loading.value = false; return }
   loading.value = true; error.value = ''
   try {
-    const result = await fetchPaymentsDashboard({ ...query(), page:page.value, records_per_page:perPage.value, group_by:'stripe', ...(refresh === true ? { refresh:1 } : {}) })
+    const result = await fetchPaymentsDashboard({ ...query(), page:page.value, records_per_page:perPage.value, group_by:'stripe', ...(refresh === true ? { refresh:1 } : {}) }, {signal:reportAbort.signal})
     if (id !== requestId) return
     if (!result.success) throw new Error(result.message || 'Could not load payments.')
     const data = result.data || {}
@@ -273,7 +276,7 @@ watch(historyScope, () => {
 }, {flush:'sync'})
 onMounted(() => { mounted=true; enterView() })
 onBeforeRouteLeave(() => { rememberView() })
-onBeforeUnmount(() => { mounted=false; ++requestId; clearTimeout(timer) })
+onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearTimeout(timer) })
 </script>
 
 <template>

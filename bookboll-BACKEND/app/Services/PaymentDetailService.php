@@ -65,11 +65,14 @@ final class PaymentDetailService
         $rows = [];
         $venueIds = AccessScope::allowedVenueIds($actor);
         $records = app(TransactionRecords::class);
+        $costDetails = app(PaymentCostDetails::class);
+        $costCache = [];
         foreach ($related->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
             $booking = $group->first()->booking;
             $linkedBooking = $booking ?: $records->paymentBooking($group->first());
             $canOpenBooking = $linkedBooking && $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar'])
-                && AccessScope::canAccessBooking($actor, $linkedBooking);
+                && AccessScope::canReadBooking($actor, $linkedBooking);
+            $canCollectBooking = $linkedBooking && AccessScope::canCollectBooking($actor,$linkedBooking);
             // Classification may need excluded siblings, but they are not returned.
             $siblings = $booking ? Payment::where('booking_id', $booking->id)->with('ownedAllocations')->get()
                 : ($group->first()->subscription_id ? Payment::where('subscription_id', $group->first()->subscription_id)->get() : $group);
@@ -78,16 +81,21 @@ final class PaymentDetailService
                 $payment = $group->firstWhere('id', (int)($row['source_payment_id'] ?? $row['id']));
                 if (!$payment) continue;
                 $row = $this->report->describe($row, $payment, true);
+                $member = $payment->source_type === 'membership' ? $records->payment($actor, $payment) : null;
+                $row['member_id'] = $member['member_id'] ?? null;
+                $promotion = $booking?->promotion_snapshot ?? $payment->financial_context['promotion_snapshot'] ?? null;
+                $row['promotion'] = is_array($promotion) && $promotion ? $promotion : null;
                 $cost = $row['processing_cost'] ?? null;
                 if ($cost && ($cost['payer'] === 'provider' || AccessScope::isPlatform($actor))) {
                     $receiptIds = $row['source_receipt_ids'] ?? [];
                     $feeReceipt = count($receiptIds) === 1 ? $group->firstWhere('id', (int)$receiptIds[0]) : $payment;
                     $settledCost = $feeReceipt?->processing_cost;
+                    $row['cost_components'] = $feeReceipt ? ($costCache[$feeReceipt->id] ??= $costDetails->forPayment($feeReceipt)) : [];
                     $settlement = $settledCost['settlement_currency'] ?? null;
                     $confirmed = $cost['status'] === 'confirmed' && isset($cost['amount_minor']) && ($cost['currency'] ?? $payment->currency) === $row['currency'];
                     $row['gateway_fee'] = [
                         'payer' => $cost['payer'], 'confirmed' => $confirmed, 'currency' => $row['currency'],
-                        'amount' => $confirmed ? Money::toMajor((int)$cost['amount_minor'], $row['currency']) : null,
+                        'amount' => $confirmed ? Money::toMajor((int)$cost['amount_minor']-(int)($cost['dispute_amount_minor'] ?? 0), $row['currency']) : null,
                         'converted' => $settlement && $settlement !== $row['currency'],
                         'settlement_currency' => $settlement,
                         'settlement_amount' => $confirmed && $settlement && isset($settledCost['settlement_fee_minor'])
@@ -100,7 +108,7 @@ final class PaymentDetailService
                 }
                 $row['can_view_booking'] = !empty($row['booking_id']) ? $canOpenBooking
                     : $venueIds === null || in_array((int)$row['venue_id'], $venueIds, true);
-                $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'];
+                $row['can_collect'] = $row['can_collect'] && ($linkedBooking ? $canCollectBooking : $row['can_view_booking']);
                 $row['relationship'] = $payment->id === $selected->id ? 'Same payment'
                     : ((($anchor->charge_id && $payment->charge_id === $anchor->charge_id)
                         || ($anchor->payment_intent_id && $payment->payment_intent_id === $anchor->payment_intent_id)) ? 'Same Stripe payment'
@@ -150,11 +158,9 @@ final class PaymentDetailService
             $offlineBreakdown = collect(\App\Support\ProviderPaymentView::entries($allocations))->first(fn ($entry) =>
                 !$entry['is_adjustment'] && $entry['fee_amount'] > 0 && collect($entry['allocations'])->contains('id', $current['id']));
         }
-        // Deposit processing is Bookboll's expense, not a charge against the
-        // provider's payment. Keep its evidence in Bookboll's financial records.
         // Cash/arrival records must never inherit an associated online fee.
         $showProcessingCost = ($current['method'] ?? null) === 'online'
-            && $source->method === 'online' && in_array($source->type, ['full', 'remaining'], true)
+            && $source->method === 'online' && in_array($source->type, ['full', 'remaining','deposit','commission'], true)
             && (AccessScope::isPlatform($actor) || ($source->processing_cost['payer'] ?? null) === 'provider');
         $customer = $records->payment($actor,$selected);
         $bookings = $related->whereNotNull('booking_id')->pluck('booking','booking_id');
@@ -185,6 +191,7 @@ final class PaymentDetailService
             'refund_source_payment_id'=>$source->id,
             'wallet_adjustments'=>$this->walletAdjustments($actor, $source),
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
+            'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
             'can_request_refund'=>PaymentRefundAccess::allows($actor) && $source->method === 'online'
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
@@ -214,6 +221,7 @@ final class PaymentDetailService
                 : (int)$entry->amount_minor+$returned;
             return ['type'=>'cancellation_fee','label'=>'Cancellation fee · earlier refund policy',
                 'currency'=>$entry->wallet->currency,'amount'=>Money::toMajor(max(0,-$net),$entry->wallet->currency),
+                'payer'=>'provider','payer_label'=>'Provider','wallet_id'=>$entry->wallet_id,'business_id'=>$entry->wallet->business_id,'entry_id'=>$entry->id,
                 'status'=>$net<0?'Deducted':'Reversed','recorded_at'=>$entry->created_at?->toIso8601String()];
         })->all();
     }

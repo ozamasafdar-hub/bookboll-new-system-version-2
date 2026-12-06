@@ -112,8 +112,63 @@ it('confirms a zero-deposit checkout while leaving the arrival balance pending w
         ->and($b->payments()->where('type','remaining')->value('status'))->toBe('pending');
     expect($this->customer->fresh()->stripe_id)->toBeNull();
 });
-it('records the same internal fee and venue shares for Bookboll owned customer bookings',function(){
-    $this->venue->update(['owner_user_id'=>null]);$this->listing->unsetRelation('venue');
+it('records one company entitlement for Bookboll owned discounted bookings',function(){
+    $this->venue->forceFill(['operator_type'=>'bookboll','business_id'=>null,'owner_user_id'=>null])->save();$this->listing->unsetRelation('venue');
     $b=fundedBooking('bookboll','online_payment');$c=PaymentFinancialContext::forNewBooking($b);
-    expect($c['net_fee_minor'])->toBe(1000)->and((int)$b->merchant_share_minor)->toBe(8000);
+    expect($c['operator'])->toBe('bookboll')->and($c['total_minor'])->toBe(9000)
+        ->and($b->promotion_snapshot['bookboll_minor'])->toBe(9000)->and($b->promotion_snapshot['provider_minor'])->toBe(0);
+});
+
+it('allows owned-venue discounts above an internal fee while retaining one company entitlement',function(){
+    $this->venue->update(['operator_type'=>'bookboll','business_id'=>null,'owner_user_id'=>null]);
+    $this->listing->unsetRelation('venue');
+    $p=new Promocode(['recipient'=>'bookboll','discount_type'=>'percentage','discount_value'=>50]);
+    $q=BookingPromotion::breakdown($p,$this->listing,[100],'site','online_payment');
+    expect($q['discount'])->toBe(50.0)->and($q['platform_discount'])->toBe(0.0);
+    $b=fundedBooking('bookboll','online_payment');
+    expect($b->promotion_snapshot['bookboll_minor'])->toBe(9000)->and($b->promotion_snapshot['provider_minor'])->toBe(0);
+});
+
+it('honors newly issued listing comeback codes on both surfaces and preserves legacy channel limits',function(){
+    $p=new Promocode(['comeback_booking_id'=>99,'recipient'=>'provider','discount_type'=>'percentage','discount_value'=>10,'channels'=>['marketplace','site']]);
+    expect(BookingPromotion::discount($p,$this->listing,100,'site','online_payment'))->toBe(10.0);
+});
+
+it('rejects monetary discount limits from another currency',function(){
+    $p=new Promocode(['recipient'=>'provider','discount_type'=>'fixed','discount_value'=>10,'currency'=>'AUD']);
+    BookingPromotion::breakdown($p,$this->listing,[100],'marketplace','online_payment');
+})->throws(\Illuminate\Validation\ValidationException::class);
+
+it('distributes zero and three decimal currencies without dropping minor units',function(){
+    expect(BookingPromotion::distribute(5,[10,10,10],'JPY'))->toBe([2.0,2.0,1.0]);
+    expect(BookingPromotion::distribute(0.005,[1,1,1],'KWD'))->toBe([0.002,0.002,0.001]);
+});
+
+it('keeps assessed system fees and financial ownership when repricing an unpaid staff booking',function(){
+    $business=\App\Models\Business::where('owner_id',$this->owner->id)->firstOrFail();
+    $this->venue->forceFill(['operator_type'=>'provider','business_id'=>$business->id])->save();
+    $this->owner->assignRole(\Spatie\Permission\Models\Role::findOrCreate('super_admin','web'));
+    $this->actingAs($this->owner);
+    $context=['operator'=>'provider','business_id'=>$business->id,'currency'=>'QAR','total_minor'=>10000,
+        'merchant_share_minor'=>10000,'offline_fee_assessed'=>true,'offline_fee_rate'=>2.5,'offline_fee_minor'=>250];
+    $b=Booking::create(['user_id'=>$this->customer->id,'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,
+        'date'=>'2026-12-10','start_time'=>'10:00','end_time'=>'11:00','subtotal'=>100,'total_price'=>100,
+        'discount_amount'=>0,'status'=>'confirmed','payment_status'=>'pending','payment_method'=>'cash_on_arrival',
+        'origin'=>'manual_admin','creation_context'=>['channel'=>'admin'],'financial_context'=>$context]);
+    $b->forceFill(['financial_context'=>$context])->save();
+    $payment=Payment::create(['payment_id'=>'QA-STAFF-REPRICE','booking_id'=>$b->id,'user_id'=>$this->customer->id,'amount'=>100,
+        'currency'=>'QAR','status'=>'pending','method'=>'cash','type'=>'full','financial_context'=>$context]);
+    $p=Promocode::create(['code'=>'STAFFSAFE','description'=>'Staff repricing fixture','status'=>'active','discount_type'=>'percentage','discount_value'=>10,
+        'recipient'=>'provider','owner_user_id'=>$this->owner->id,'payment_methods'=>'all']);
+    $response=app(\App\Services\PromocodeService::class)->applyPromocode(new Request(['booking_id'=>$b->id]),$p);
+    $this->assertTrue($response->getData()->success,json_encode($response->getData()));
+    $b->refresh();
+    expect((float)$b->total_price)->toBe(90.0)->and($b->financial_context['business_id'])->toBe($business->id)
+        ->and($b->financial_context['offline_fee_minor'])->toBe(250)
+        ->and($b->promotion_snapshot['fee_basis_minor'])->toBe(10000)
+        ->and($b->promotion_snapshot['fee_type'])->toBe('system_fee')
+        ->and((float)$payment->fresh()->amount)->toBe(90.0);
+    app(\App\Services\PromocodeService::class)->removePromocodeFromBooking($b->id);
+    expect((float)$b->fresh()->total_price)->toBe(100.0)
+        ->and($b->fresh()->financial_context['offline_fee_minor'])->toBe(250)->and($p->fresh()->used_count)->toBe(0);
 });

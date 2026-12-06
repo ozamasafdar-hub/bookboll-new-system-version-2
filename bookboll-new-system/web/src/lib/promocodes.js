@@ -64,7 +64,7 @@ export async function validatePromo(rawCode, ctx = {}) {
   const discount = Number(p?.discount_amount) || 0
   if (discount <= 0) return { ok: false, reason: 'This code gives no discount on this order.' }
 
-  return { ok: true, code: { code: p?.code || code, discount: p?.discount || '' }, discount, platformFunded: Number(p?.platform_funded_amount) || 0, depositDue: p?.deposit_due == null ? null : Number(p.deposit_due), platformFee: p?.platform_fee == null ? null : Number(p.platform_fee) }
+  return { ok: true, code: { code: p?.code || code, discount: p?.discount || '' }, discount, fundingName: p?.funding_name || '', fundedBy: p?.funded_by || '', platformFunded: Number(p?.platform_funded_amount) || 0, depositDue: p?.deposit_due == null ? null : Number(p.deposit_due), platformFee: p?.platform_fee == null ? null : Number(p.platform_fee) }
 }
 
 /** @deprecated No-op. Laravel records the redemption and bumps usage_count itself
