@@ -39,6 +39,10 @@ async function load() {
     if (scoped.redemption_checkout_v1 !== true) { message.value = 'Points cannot be applied to this checkout yet. Your balance stays available for future eligible bookings.'; return }
     const res = await apiFetch('/customer/loyalty/checkout-quote', {method:'POST',body:{kind:props.kind,country_id:props.countryId,currency:props.currency,checkout:props.checkout}})
     if (current !== generation || scope.value !== key || token !== getCustomerToken()) return
+    if (res.success && res.data?.quote_id === null && res.data.points === 0 && res.data.discount === 0 && String(res.data.country_id) === String(props.countryId) && res.data.currency === props.currency) {
+      message.value = res.data.reason || 'No points discount is available for this checkout.'
+      return
+    }
     const valid = res.success && validateRedemptionQuote(res.data, {countryId:props.countryId,currency:props.currency,balance:balance.value,rules,total:props.total,dueNow:props.dueNow})
     if (!valid) { message.value = 'No points discount is confirmed for this checkout. You can retry or continue without points.'; retryable.value = true; return }
     quote.value = {...valid, contextKey:key}

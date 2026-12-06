@@ -43,6 +43,14 @@ test('an older unscoped or unsupported API cannot display or apply a checkout di
     assert.match(s.message.value,/not available|cannot be applied/)
   }
 })
+test('a confirmed zero offer explains the funding limit without a misleading retry',async t=>{
+  const {state:s,props}=setup(t,{quoteHandler:async()=>({success:true,data:{quote_id:null,country_id:179,currency:'QAR',points:0,discount:0,reason:'This booking has no Bookboll fee for rewards to come out of.'}})})
+  await tick()
+  assert.match(s.message.value,/no Bookboll fee/)
+  assert.equal(s.retryable.value,false)
+  assert.equal(s.quote.value,null)
+  assert.equal(props.modelValue,null)
+})
 test('a confirmed country quote can be applied and removed; expiry removes an applied quote',async t=>{
   const {state:s,props,timers}=setup(t)
   await tick()
