@@ -46,7 +46,7 @@ The command requires `preview.enabled`, `preview.workspace` and database `bookbo
 
 Its ten assertions cover exact pending transfer, no premature available credit, internal verified-clearing evidence, later refund attribution, immutable original receipt ownership, replay idempotency and atomic denial of an unfunded paid-out share. It does **not** create an external Stripe refund or bank transfer and does not claim to verify external settlement arrival.
 
-Deployment results and the final integration regression should be appended here by the deployment owner.
+Deployment results and the final integration regression are recorded below.
 
 ## Booking promotions, comeback offers and loading
 
@@ -77,7 +77,7 @@ Command: `php artisan preview:verify-promotion-funding`
 
 The command checks the isolated preview database and workspace configuration, prevents external processor calls and rolls back all fixtures. Its **87 assertions** cover booking and membership funding, channel parity, currency and discount caps, owned revenue, exact AUD membership allocations, full refunds, first payment versus renewals, usage holds/releases and immutable offline fee ownership after an operator change. Local output: `{"promotion_funding":"passed","assertions":87,"rolled_back":true,"external_calls":false}`.
 
-A separate **1-case / 16-assertion** verifier test checks unchanged before/after counts across 15 affected tables. This validates deployed application accounting with simulated processor evidence; it does not claim that an external Stripe payment or bank transfer was performed. Deployment execution results remain the deployment owner's responsibility.
+A separate **1-case / 16-assertion** verifier test checks unchanged before/after counts across 15 affected tables. This validates application accounting with simulated processor evidence; it does not claim that an external Stripe payment or bank transfer was performed. Deployed execution is recorded below.
 
 ## Venue reassignment, approvals and access
 
@@ -86,3 +86,43 @@ A separate **1-case / 16-assertion** verifier test checks unchanged before/after
 - Final focused privacy regressions passed **2 / 33 assertions**: future fulfillment access does not reveal prior sales; each business retains only its own receipts and PDF access; the former owner cannot infer the new owner's paid/due/overdue state through filters; shared membership activity is platform-only after financial handover.
 - Canonical staff-enrolment concurrency-lock regression passed **1 / 6 assertions**. Final admin build passed.
 - `preview:verify-venue-transfers` performs 13 rollback-only assertions and no external calls. Scheduled activation is idempotent and revalidates approved ownership before applying.
+
+## Deployed Railway results
+
+Code commit `87105dc563d7bbcd4b6bec048b5fa9026dae0f04` deployed successfully to the isolated preview on 6 December 2026. Backend/admin deployment: `dc47595d-8f8d-4842-9cb7-cb878123b816`; customer marketplace/provider-site frontend: `5849dc35-2f30-428c-8fbd-9f072a69426b`. The business marketing service had no relevant source changes and was not rebuilt. All four preview services are online, without deployment failures or pending configuration.
+
+The deployed startup verification passed: provider wallet **38 assertions**, company wallet **44**, shadow journal **49 checks**, processor adapters **15**, promotion funding **87**, venue transfers **13**, financial handovers **10**. Every verifier rolled back its fixtures; no external money moved. Existing production release gates and journal-authority gates remain closed. `FINANCIAL_HANDOVERS_ENABLED` is enabled in preview only.
+
+Authenticated HTTP checks passed:
+
+- Company coverage sums exactly to the displayed negative balance: **-AUD34.79 across 12 entries**.
+- Payment PAY-024179 separates **AUD2.59 original processing** from **AUD25 dispute fee**, names the original provider as payer, and links to membership 54. Separate equal/opposite FX movements remain visible; no extra debit is created by this view.
+- The selected-business wallet response contains only that business's wallets.
+- The approvals API, public frontend and application health endpoints respond successfully.
+
+Individual API samples, first/repeat requests in milliseconds:
+
+| Endpoint | Before | After |
+| --- | ---: | ---: |
+| Transactions | 12558 / 1198 | 11706 / 431 |
+| Wallet directory | 1652 / 1578 | 596 / 591 |
+| Selected wallet | 1565 / 1576 | 1076 / 928 |
+| Wallet statement | 614 / 677 | 656 / 656 |
+| Bookings | 2443 / 2537 | 2151 / 2008 |
+| Calendar | 692 / 644 | 713 / 694 |
+
+These are two samples from the same client, not complete browser-load measurements or latency percentiles. Wallet directory and repeat Transactions improved materially; statement and calendar API timings are effectively unchanged. Calendar and booking frontend changes also avoid duplicate/stale requests. The uncached payment-history rebuild still takes approximately 12 seconds; no durable reporting projection is claimed.
+
+Sanitized machine-readable evidence is in [WALLET_OPERATIONS_PREVIEW_EVIDENCE_2026-12-06.json](WALLET_OPERATIONS_PREVIEW_EVIDENCE_2026-12-06.json). This delivery does not claim a new external Stripe-to-Wise settlement rehearsal, production deployment, historical journal reconciliation, or authoritative journal cutover.
+
+## Reconciliation replay follow-up
+
+The final loading review found unnecessary cache invalidation and a payment-date defect:
+
+- System-fee replay assigned the current time to an already-collected charge. Reconciliation now preserves its recorded payment date; a missing date uses the saved collection timestamp. This patch does not retrospectively rewrite existing payment dates.
+- Membership receipt replay rewrote unchanged reversal amounts. It now saves only a genuinely changed reversal projection.
+- Refund polling still updates its last-checked timestamp for fresh payment details. Only timestamp-only updates bypass the report invalidator; changed status, processor evidence, receipt identity, amounts and all insert/delete operations still invalidate after commit. Four isolated tests passed **26 assertions**, including rollback, commit and repeated replay.
+- The preview warmer now uses HTTP-style string query values, matching the actual UI response-cache key.
+- Final cancellation, membership and report-cache regression passed **146 tests / 2,079 assertions**, including the two new replay cases. These overlap previous financial runs and are not an additional unique-case total.
+
+These changes reduce avoidable rebuilds; they do not remove the full-history rebuild on a legitimate financial change.

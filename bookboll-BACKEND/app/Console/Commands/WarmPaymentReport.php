@@ -19,8 +19,9 @@ class WarmPaymentReport extends Command
             $admin->forceFill(['workspace_access'=>true])->save();
         }
         $request = Request::create('/api/admin/payments/dashboard', 'GET', [
-            'refresh'=>1,'report_version'=>2,'presentation'=>'receipts','scope'=>'all',
-            'sort'=>'date','sort_dir'=>'desc','page'=>1,'records_per_page'=>25,'group_by'=>'stripe',
+            // Match HTTP query-string types so this fills the actual UI cache key.
+            'refresh'=>'1','report_version'=>'2','presentation'=>'receipts','scope'=>'all',
+            'sort'=>'date','sort_dir'=>'desc','page'=>'1','records_per_page'=>'25','group_by'=>'stripe',
         ]);
         $request->setUserResolver(fn () => $admin);
         app(PaymentReportService::class)->dashboard($request);

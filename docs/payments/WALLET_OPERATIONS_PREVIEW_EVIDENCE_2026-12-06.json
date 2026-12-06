@@ -1,0 +1,576 @@
+{
+  "environment": "Railway preview",
+  "commit": "87105dc563d7bbcd4b6bec048b5fa9026dae0f04",
+  "backend_deployment": "dc47595d-8f8d-4842-9cb7-cb878123b816",
+  "marketplace_deployment": "5849dc35-2f30-428c-8fbd-9f072a69426b",
+  "production_money_movement": false,
+  "verifiers": [
+    {
+      "at": "2026-12-06T02:33:02.622923088Z",
+      "wallet_accounting": "passed",
+      "assertions": 38,
+      "environment": "Railway preview",
+      "processor_evidence": "simulated",
+      "writes": "rolled back",
+      "external_money_moved": false
+    },
+    {
+      "at": "2026-12-06T02:33:05.644045078Z",
+      "bookboll_wallet": "passed",
+      "assertions": 44,
+      "environment": "Railway preview",
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T02:33:12.152050342Z",
+      "accounting_journal": "passed",
+      "policy_version": "bookboll-accounting-2026-12-06-v1",
+      "checks": 49,
+      "literal_scenarios": 19,
+      "examples_sha256": "59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b",
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged",
+      "boundary": "Synthetic shadow core and literal specifications only; not historical/full-source reconciliation or external bank settlement."
+    },
+    {
+      "at": "2026-12-06T02:33:13.942860627Z",
+      "accounting_processor": "passed",
+      "checks": 15,
+      "database": "bookboll_preview",
+      "rolled_back": true,
+      "external_calls": false,
+      "dispatcher": "unchanged"
+    },
+    {
+      "at": "2026-12-06T02:33:34.029918389Z",
+      "promotion_funding": "passed",
+      "assertions": 87,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T02:33:34.029921336Z",
+      "venue_transfers": "passed",
+      "assertions": 13,
+      "rolled_back": true,
+      "external_calls": false
+    },
+    {
+      "at": "2026-12-06T02:33:36.129781416Z",
+      "financial_handovers": "passed",
+      "assertions": 10,
+      "rolled_back": true,
+      "external_calls": false
+    }
+  ],
+  "api_smoke": {
+    "at": "2026-12-06T02:34:44.444Z",
+    "environment": "Railway preview",
+    "reads_only": true,
+    "checks": [
+      "Company coverage rows reconcile to the displayed available/negative balance",
+      "Membership processing AUD2.59 and dispute AUD25 costs are separate, provider-paid, and linked to member54",
+      "Selected wallet response contains only its business wallets",
+      "Approval dashboard endpoint responds successfully"
+    ],
+    "coverage": {
+      "amount_minor": -3479,
+      "entries": 12
+    },
+    "cost_components": [
+      {
+        "key": "processing",
+        "label": "Original processing fee",
+        "payer": "provider",
+        "payer_label": "QA Self Transfer 17 Nov",
+        "currency": "QAR",
+        "amount_minor": 622,
+        "settlement_currency": "AUD",
+        "settlement_amount_minor": 259
+      },
+      {
+        "key": "dispute:du_1UjNmpRNzQvTDvNUCQFUjXA7",
+        "label": "Dispute fee",
+        "payer": "provider",
+        "payer_label": "QA Self Transfer 17 Nov",
+        "currency": "QAR",
+        "amount_minor": 6001,
+        "settlement_currency": "AUD",
+        "settlement_amount_minor": 2500
+      },
+      {
+        "key": "refund-fee:txn_3UjNmpRNzQvTDvNU034g4XwE",
+        "label": "Additional refund fee",
+        "payer": "provider",
+        "payer_label": "QA Self Transfer 17 Nov",
+        "currency": "QAR",
+        "amount_minor": null,
+        "settlement_currency": "AUD",
+        "settlement_amount_minor": 0
+      },
+      {
+        "key": "fx:txn_1UjNmqRNzQvTDvNUIViganEc",
+        "label": "Exchange-rate loss",
+        "payer": "provider",
+        "payer_label": "QA Self Transfer 17 Nov",
+        "currency": "QAR",
+        "amount_minor": null,
+        "settlement_currency": "AUD",
+        "settlement_amount_minor": 4166
+      },
+      {
+        "key": "fx:txn_1UjNpTRNzQvTDvNU2lNlnnPS",
+        "label": "Exchange-rate gain",
+        "payer": "provider",
+        "payer_label": "QA Self Transfer 17 Nov",
+        "currency": "QAR",
+        "amount_minor": null,
+        "settlement_currency": "AUD",
+        "settlement_amount_minor": -4166
+      }
+    ],
+    "approval_keys": [
+      "listings",
+      "programs",
+      "items",
+      "history",
+      "providers"
+    ],
+    "passed": true
+  },
+  "loading_before": {
+    "phase": "before",
+    "at": "2026-12-06T02:17:34.215Z",
+    "environment": "Railway preview",
+    "reads_only": true,
+    "results": {
+      "payments": [
+        {
+          "request": 1,
+          "ms": 12558,
+          "bytes": 203377,
+          "keys": [
+            "report_version",
+            "perspective",
+            "presentation",
+            "can_bulk_edit",
+            "group_by",
+            "payments",
+            "summary",
+            "review_count",
+            "fee_split_count",
+            "fee_split_statuses",
+            "filter_options"
+          ],
+          "total": 22388
+        },
+        {
+          "request": 2,
+          "ms": 1198,
+          "bytes": 203377,
+          "keys": [
+            "report_version",
+            "perspective",
+            "presentation",
+            "can_bulk_edit",
+            "group_by",
+            "payments",
+            "summary",
+            "review_count",
+            "fee_split_count",
+            "fee_split_statuses",
+            "filter_options"
+          ],
+          "total": 22388
+        }
+      ],
+      "wallet_directory": [
+        {
+          "request": 1,
+          "ms": 1652,
+          "bytes": 26012,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 1578,
+          "bytes": 26012,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        }
+      ],
+      "selected_wallet": [
+        {
+          "request": 1,
+          "ms": 1565,
+          "bytes": 26012,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 1576,
+          "bytes": 26012,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        }
+      ],
+      "wallet_statement": [
+        {
+          "request": 1,
+          "ms": 614,
+          "bytes": 87920,
+          "keys": [
+            "entries",
+            "statement_summary",
+            "payouts",
+            "balances"
+          ],
+          "total": 94
+        },
+        {
+          "request": 2,
+          "ms": 677,
+          "bytes": 87920,
+          "keys": [
+            "entries",
+            "statement_summary",
+            "payouts",
+            "balances"
+          ],
+          "total": 94
+        }
+      ],
+      "bookings": [
+        {
+          "request": 1,
+          "ms": 2443,
+          "bytes": 89369,
+          "keys": [
+            "locations",
+            "listings",
+            "customers",
+            "cities",
+            "countries",
+            "activity",
+            "filters",
+            "perspective",
+            "business_options",
+            "currency_options",
+            "bookings",
+            "pagination",
+            "country_options",
+            "city_options",
+            "scope_total"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 2537,
+          "bytes": 89369,
+          "keys": [
+            "locations",
+            "listings",
+            "customers",
+            "cities",
+            "countries",
+            "activity",
+            "filters",
+            "perspective",
+            "business_options",
+            "currency_options",
+            "bookings",
+            "pagination",
+            "country_options",
+            "city_options",
+            "scope_total"
+          ]
+        }
+      ],
+      "calendar": [
+        {
+          "request": 1,
+          "ms": 692,
+          "bytes": 28727,
+          "keys": [
+            "locations",
+            "listings",
+            "bookings",
+            "location_hours",
+            "special_days",
+            "programs",
+            "subscriptions",
+            "program_exceptions",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 644,
+          "bytes": 28727,
+          "keys": [
+            "locations",
+            "listings",
+            "bookings",
+            "location_hours",
+            "special_days",
+            "programs",
+            "subscriptions",
+            "program_exceptions",
+            "from",
+            "to"
+          ]
+        }
+      ]
+    }
+  },
+  "loading_after": {
+    "phase": "after",
+    "at": "2026-12-06T02:35:02.239Z",
+    "environment": "Railway preview",
+    "reads_only": true,
+    "results": {
+      "payments": [
+        {
+          "request": 1,
+          "ms": 11706,
+          "bytes": 203365,
+          "keys": [
+            "report_version",
+            "perspective",
+            "presentation",
+            "can_bulk_edit",
+            "group_by",
+            "payments",
+            "summary",
+            "review_count",
+            "fee_split_count",
+            "fee_split_statuses",
+            "filter_options"
+          ],
+          "total": 22388
+        },
+        {
+          "request": 2,
+          "ms": 431,
+          "bytes": 203365,
+          "keys": [
+            "report_version",
+            "perspective",
+            "presentation",
+            "can_bulk_edit",
+            "group_by",
+            "payments",
+            "summary",
+            "review_count",
+            "fee_split_count",
+            "fee_split_statuses",
+            "filter_options"
+          ],
+          "total": 22388
+        }
+      ],
+      "wallet_directory": [
+        {
+          "request": 1,
+          "ms": 596,
+          "bytes": 22404,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 591,
+          "bytes": 22404,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        }
+      ],
+      "selected_wallet": [
+        {
+          "request": 1,
+          "ms": 1076,
+          "bytes": 18487,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 928,
+          "bytes": 18487,
+          "keys": [
+            "can_manage_payouts",
+            "pending_settlements",
+            "businesses",
+            "pending_debts",
+            "wallets",
+            "pending_payouts",
+            "countries"
+          ]
+        }
+      ],
+      "wallet_statement": [
+        {
+          "request": 1,
+          "ms": 656,
+          "bytes": 88320,
+          "keys": [
+            "entries",
+            "statement_summary",
+            "payouts",
+            "balances"
+          ],
+          "total": 94
+        },
+        {
+          "request": 2,
+          "ms": 656,
+          "bytes": 88320,
+          "keys": [
+            "entries",
+            "statement_summary",
+            "payouts",
+            "balances"
+          ],
+          "total": 94
+        }
+      ],
+      "bookings": [
+        {
+          "request": 1,
+          "ms": 2151,
+          "bytes": 84050,
+          "keys": [
+            "locations",
+            "listings",
+            "customers",
+            "cities",
+            "countries",
+            "activity",
+            "filters",
+            "perspective",
+            "business_options",
+            "currency_options",
+            "bookings",
+            "pagination",
+            "country_options",
+            "city_options",
+            "scope_total"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 2008,
+          "bytes": 84050,
+          "keys": [
+            "locations",
+            "listings",
+            "customers",
+            "cities",
+            "countries",
+            "activity",
+            "filters",
+            "perspective",
+            "business_options",
+            "currency_options",
+            "bookings",
+            "pagination",
+            "country_options",
+            "city_options",
+            "scope_total"
+          ]
+        }
+      ],
+      "calendar": [
+        {
+          "request": 1,
+          "ms": 713,
+          "bytes": 28727,
+          "keys": [
+            "locations",
+            "listings",
+            "bookings",
+            "location_hours",
+            "special_days",
+            "programs",
+            "subscriptions",
+            "program_exceptions",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "request": 2,
+          "ms": 694,
+          "bytes": 28727,
+          "keys": [
+            "locations",
+            "listings",
+            "bookings",
+            "location_hours",
+            "special_days",
+            "programs",
+            "subscriptions",
+            "program_exceptions",
+            "from",
+            "to"
+          ]
+        }
+      ]
+    }
+  }
+}

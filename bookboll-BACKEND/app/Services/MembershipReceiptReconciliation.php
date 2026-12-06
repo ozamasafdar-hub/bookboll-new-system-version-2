@@ -17,8 +17,12 @@ class MembershipReceiptReconciliation
         $refund = $payment->paymentRefund;
         $loss = $payment->status === 'refunded' || ($refund && !in_array($refund->status, ['failed','canceled'], true))
             ? $total : min($total, max(0, (int)($payment->processor_adjustment['loss_minor'] ?? 0)));
-        $member->payments()->where('request_id', $order->reference)->where('method', 'stripe')
-            ->update(['reversed_amount'=>Money::toMajor($loss, $payment->currency)]);
+        $reversed = Money::toMajor($loss, $payment->currency);
+        foreach ($member->payments()->where('request_id', $order->reference)->where('method', 'stripe')->get() as $receipt) {
+            $receipt->forceFill(['reversed_amount'=>$reversed]);
+            // Replaying processor evidence must not rewrite the receipt or invalidate reports.
+            if ($receipt->isDirty('reversed_amount')) $receipt->saveQuietly();
+        }
     }
 
     /** Only affected access periods are blocked; another fully paid period remains usable. */

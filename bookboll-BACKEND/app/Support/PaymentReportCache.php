@@ -43,8 +43,21 @@ final class PaymentReportCache
         // Session bookkeeping does not change a report's customer or scope data.
         if (strtolower($m[1]) === 'users' && preg_match('/^\s*update/i', $event->sql)
             && !preg_match('/[`"]?(?:name|email|status|owner_user_id|assigned_country_ids|assigned_location_ids|assigned_listing_ids|assigned_program_ids|custom_permissions)[`"]?\s*=/i', $event->sql)) return;
+        // A replay still records its last check for the fresh refund detail.
+        // Only timestamp-only writes can bypass invalidation; changed refund
+        // status, processor evidence, receipts or money must rebuild reports.
+        if (strtolower($m[1]) === 'payment_refunds' && self::refundSyncTimestampsOnly($event->sql)) return;
         $invalidate = fn () => Cache::forever(self::prefix().':version', (string) Str::uuid());
         if ($event->connection->transactionLevel() > 0) $event->connection->afterCommit($invalidate);
         else $invalidate();
+    }
+
+    private static function refundSyncTimestampsOnly(string $sql): bool
+    {
+        if (!preg_match('/^\s*update\s+[`"]?payment_refunds[`"]?\s+set\s+(.+?)\s+where\b/is', $sql, $m)) return false;
+        foreach (explode(',', $m[1]) as $assignment) {
+            if (!preg_match('/^(?:[`"]?payment_refunds[`"]?\.)?[`"]?(?:synced_at|updated_at)[`"]?\s*=\s*\?$/i', trim($assignment))) return false;
+        }
+        return true;
     }
 }

@@ -129,7 +129,7 @@ class SystemFeeCollections
         $debt->update(['conversion'=>$conversion]);
         if ($debt->charge_record_id) {
             $p = Payment::find($debt->charge_record_id);
-            $p?->forceFill(['status'=>$full ? 'paid' : 'unpaid', 'paid_at'=>$full ? now() : null,
+            $p?->forceFill(['status'=>$full ? 'paid' : 'unpaid', 'paid_at'=>$full ? ($p->paid_at ?? $conversion['collected_at']) : null,
                 'notes'=>$full ? 'System fee collected from reconciled provider funds' : 'System fee assessed · awaiting collection',
                 'financial_context'=>array_merge($p->financial_context ?? [], ['wallet_conversion'=>$conversion])])->saveQuietly();
         }

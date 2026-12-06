@@ -318,6 +318,89 @@ it('collects assessed fees from Stripe-cleared provider funds without requiring 
     expect($account->cashEntries()->count())->toBe(0);
     expect($debt->fresh()->conversion['rate_source'])->toBe('same_currency');
 });
+
+it('replays membership receipt reversals without changing dates or invalidating unchanged reports', function () {
+    [$payment] = auditMember($this);
+    $receipt = ProviderMember::sole()->payments()->where('method', 'stripe')->sole();
+    $original = $receipt->only(['amount','paid_on','created_at','platform_fee_minor']);
+    $service = app(\App\Services\MembershipReceiptReconciliation::class);
+
+    foreach ([0,2500,10000,0] as $loss) {
+        $this->travel(1)->minutes();
+        $payment->forceFill(['processor_adjustment'=>['loss_minor'=>$loss],
+            'status'=>$loss === 10000 ? 'refunded' : 'paid'])->saveQuietly();
+        $before = $receipt->fresh();
+        $version = \App\Support\PaymentReportCache::version();
+        DB::transaction(fn () => $service->sync($payment->fresh()));
+        $receipt->refresh();
+        expect((float)$receipt->reversed_amount)->toBe($loss/100.0)
+            ->and($receipt->only(array_keys($original)))->toEqual($original);
+        if ((float)$before->reversed_amount === $loss/100.0) {
+            expect(\App\Support\PaymentReportCache::version())->toBe($version)
+                ->and($receipt->updated_at->toDateTimeString())->toBe($before->updated_at->toDateTimeString());
+        } else {
+            expect(\App\Support\PaymentReportCache::version())->not->toBe($version);
+        }
+
+        $version = \App\Support\PaymentReportCache::version();
+        $updatedAt = $receipt->updated_at->toDateTimeString();
+        $this->travel(5)->minutes();
+        DB::transaction(fn () => $service->sync($payment->fresh()));
+        expect(\App\Support\PaymentReportCache::version())->toBe($version)
+            ->and($receipt->fresh()->updated_at->toDateTimeString())->toBe($updatedAt)
+            ->and((float)$receipt->fresh()->reversed_amount)->toBe($loss/100.0);
+    }
+});
+
+it('preserves system fee collection dates and cache versions on replay while collecting new funds once', function () {
+    [$payment,,$wallet] = auditReceipt($this,'AUD');
+    walletStripePayoutEvidence($wallet);
+    $debt = auditFee($this,10000);
+    $account = app(BookbollTreasury::class)->account('recorded');
+    $collector = app(\App\Services\SystemFeeCollections::class);
+    $version = \App\Support\PaymentReportCache::version();
+    expect($collector->collect($this->business->id))->toBe(8700)
+        ->and(\App\Support\PaymentReportCache::version())->not->toBe($version)
+        ->and($debt->fresh()->conversion['collected_minor'])->toBe(8700);
+    $fee = Payment::findOrFail($debt->charge_record_id);
+    expect($fee->status)->toBe('unpaid')->and($fee->paid_at)->toBeNull();
+
+    $version = \App\Support\PaymentReportCache::version();
+    $updatedAt = $fee->updated_at->toDateTimeString();
+    $this->travel(2)->minutes();
+    expect($collector->collect($this->business->id))->toBe(0)
+        ->and(\App\Support\PaymentReportCache::version())->toBe($version)
+        ->and($fee->fresh()->updated_at->toDateTimeString())->toBe($updatedAt);
+
+    [$second] = auditReceipt($this,'AUD');
+    walletStripePayoutEvidence($wallet, now(), [$second->id]);
+    $version = \App\Support\PaymentReportCache::version();
+    expect($collector->collect($this->business->id))->toBe(1300)
+        ->and(\App\Support\PaymentReportCache::version())->not->toBe($version)
+        ->and($debt->fresh()->conversion['collected_minor'])->toBe(10000);
+    $fee->refresh();
+    $paidAt = $fee->paid_at->toDateTimeString();
+    $updatedAt = $fee->updated_at->toDateTimeString();
+    $collectedAt = $debt->fresh()->conversion['collected_at'];
+    expect($fee->status)->toBe('paid')->and($paidAt)->toBe(now()->toDateTimeString());
+
+    $version = \App\Support\PaymentReportCache::version();
+    $this->travel(1)->days();
+    expect($collector->collect($this->business->id))->toBe(0)
+        ->and(\App\Support\PaymentReportCache::version())->toBe($version)
+        ->and($fee->fresh()->paid_at->toDateTimeString())->toBe($paidAt)
+        ->and($fee->fresh()->updated_at->toDateTimeString())->toBe($updatedAt)
+        ->and($debt->fresh()->conversion['collected_at'])->toBe($collectedAt)
+        ->and((int)$account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe(10000)
+        ->and($account->entries()->where('type','system_fee_collection')->count())->toBe(2);
+
+    // A missing display date can use the recorded collection evidence, never the replay time.
+    $fee->forceFill(['paid_at'=>null])->saveQuietly();
+    $version = \App\Support\PaymentReportCache::version();
+    expect($collector->collect($this->business->id))->toBe(0)
+        ->and($fee->fresh()->paid_at->toDateTimeString())->toBe($paidAt)
+        ->and(\App\Support\PaymentReportCache::version())->not->toBe($version);
+});
 it('fixes a foreign-currency system fee to the existing verified Stripe rate without waiting for another sale',function () {
     [$p,$charge,$wallet]=auditReceipt($this);walletStripePayoutEvidence($wallet);
     $this->travel(1)->hours();$debt=auditFee($this,400,'QAR');
