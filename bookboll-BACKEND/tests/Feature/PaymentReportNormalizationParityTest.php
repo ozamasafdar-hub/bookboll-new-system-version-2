@@ -162,22 +162,30 @@ it('keeps original receipt ownership after venue transfer in both report builder
     expect(parityResponse($this->b,['booking_id'=>$new->booking_id])['payments']['total'])->toBe(1);
 });
 
-it('reconciles siblings across the thousand-row batch boundary before filters and paging', function () {
+it('reconciles interleaved siblings across the configured batch boundary before filters and paging', function () {
     $booking=parityBooking($this->venue,$this->a);
     $root=parityPayment($booking,$this->a,['charge_id'=>'ch_parity_boundary']);
+    $secondBooking=parityBooking($this->venue,$this->a);
+    $secondRoot=parityPayment($secondBooking,$this->a,['charge_id'=>'ch_parity_boundary_second']);
     $filler=[];
-    for ($i=0;$i<1001;$i++) $filler[]=['payment_id'=>'PARITY-FILL-'.$i,'user_id'=>$this->platform->id,'source_type'=>'hosted_game',
+    for ($i=0;$i<\App\Support\PaymentReportBatch::SIZE+1;$i++) $filler[]=['payment_id'=>'PARITY-FILL-'.$i,'user_id'=>$this->platform->id,'source_type'=>'hosted_game',
         'type'=>'commission','amount'=>1,'currency'=>'QAR','method'=>'online','status'=>'paid','date'=>'2026-12-05',
         'financial_context'=>json_encode(['operator'=>'bookboll','channel'=>'marketplace']),'created_at'=>'2026-12-05 12:00:00','updated_at'=>'2026-12-05 12:00:00'];
     foreach (array_chunk($filler,250) as $chunk) DB::table('payments')->insert($chunk);
-    foreach (['booking_commission'=>10,'booking_earning'=>90] as $type=>$amount) parityPayment($booking,$this->a,
-        ['type'=>$type,'amount'=>$amount,'charge_id'=>null,'payment_intent_id'=>null,
-            'financial_context'=>$booking->financial_context+['receipt_ids'=>[$root->id]]]);
+    // A fee, B fee, A share, B share: releasing a classifier group early must
+    // not drop its later allocation, including when its receipt was in an earlier batch.
+    foreach (['booking_commission'=>10,'booking_earning'=>90] as $type=>$amount) {
+        foreach ([[$booking,$root],[$secondBooking,$secondRoot]] as [$sourceBooking,$receipt]) parityPayment($sourceBooking,$this->a,
+            ['type'=>$type,'amount'=>$amount,'charge_id'=>null,'payment_intent_id'=>null,
+                'financial_context'=>$sourceBooking->financial_context+['receipt_ids'=>[$receipt->id]]]);
+    }
     $this->actingAs($this->platform);
     foreach ([['page'=>2],['booking_id'=>$booking->id],['from_date'=>'2026-12-06','to_date'=>'2026-12-06'],
         ['amount_min'=>95],['sort'=>'amount','sort_dir'=>'asc','page'=>17]] as $criteria) parityResponse($this->platform,$criteria);
     $matched=parityResponse($this->platform,['booking_id'=>$booking->id]);
     expect($matched['payments']['total'])->toBe(1)->and($matched['summary'][0]['total_sales'])->toBe(100);
+    $other=parityResponse($this->platform,['booking_id'=>$secondBooking->id]);
+    expect($other['payments']['total'])->toBe(1)->and($other['summary'][0]['total_sales'])->toBe(100);
 });
 
 it('preserves receipt timestamps and payment dates in a non UTC application timezone', function () {

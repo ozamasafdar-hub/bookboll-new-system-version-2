@@ -108,7 +108,7 @@ final class PaymentReportService
         }
         $rows = PaymentReportCache::remember($scope, 'rows', function () use ($query, $hasAllocations, $actor) {
             $rows = [];
-            $query->toBase()->chunkById(1000, function ($batch) use (&$rows, $hasAllocations) {
+            $query->toBase()->chunkById(\App\Support\PaymentReportBatch::SIZE, function ($batch) use (&$rows, $hasAllocations) {
                 foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations) as $row) $rows[] = $row;
             });
             return $this->withProcessorIdentity($actor, $rows);

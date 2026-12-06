@@ -11,13 +11,18 @@ use Illuminate\Support\Collection;
  */
 final class PaymentReportBatch
 {
+    // Bound normalization memory while reducing database round trips across history.
+    public const SIZE = 5000;
+
     public static function rows(Collection $batch, bool $hasAllocations): \Generator
     {
         $payments = $batch->keyBy('id')->all();
-        $bookingIds = []; $subscriptionIds = [];
+        $bookingIds = []; $subscriptionIds = []; $remaining = [];
         foreach ($payments as $p) {
             if ($p->booking_id) $bookingIds[$p->booking_id] = true;
             elseif ($p->subscription_id) $subscriptionIds[$p->subscription_id] = true;
+            $key = $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id);
+            $remaining[$key] = ($remaining[$key] ?? 0) + 1;
         }
         // The current batch is already authorized. Extra siblings are facts for
         // reconciliation only and never become independently visible rows.
@@ -93,6 +98,9 @@ final class PaymentReportBatch
             foreach ($classified[$key][(string)$p->id] ?? [] as $row) {
                 if ($row['row_kind'] !== 'receipt') yield self::describe($row, $p);
             }
+            // Keep all sibling facts until their last visible payment is processed,
+            // then release the expanded classification instead of retaining the batch.
+            if (--$remaining[$key] === 0) unset($classified[$key]);
         }
     }
 
