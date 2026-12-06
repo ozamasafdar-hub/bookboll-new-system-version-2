@@ -14,6 +14,7 @@ import { disconnectEcho } from './echo.js'
 import { resetPlan } from './premium.js'
 import { supportSession, returnToSuperadmin, clearSupportSession } from './businessSupport.js'
 import { clearPaymentViews } from './paymentViewHistory.js'
+import { readStartupSession } from './startupSession.js'
 import {
   applyLaravelUser,
   clearLaravelUser,
@@ -94,7 +95,7 @@ export async function initAuth() {
     return
   }
 
-  const res = await apiFetch('/me', { method: 'GET', token })
+  const res = await readStartupSession(token)
   if (!res.success || res.status === 401) {
     if (wasSupport) { returnToSuperadmin('ended'); authLoading.value=false; return }
     clearSession()
