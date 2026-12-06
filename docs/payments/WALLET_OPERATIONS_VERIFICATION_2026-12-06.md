@@ -126,3 +126,7 @@ The final loading review found unnecessary cache invalidation and a payment-date
 - Final cancellation, membership and report-cache regression passed **146 tests / 2,079 assertions**, including the two new replay cases. These overlap previous financial runs and are not an additional unique-case total.
 
 These changes reduce avoidable rebuilds; they do not remove the full-history rebuild on a legitimate financial change.
+
+The follow-up commit `741e18e6cb98ba3fdc5c8985f53532633b32f5b0` deployed successfully as backend deployment `01bfe960-bc29-4cb9-90aa-256bacdb3575`. All seven startup verifiers passed again with the same counts and rolled-back fixtures. Authenticated coverage, cost-component, wallet-scope and approval checks passed again; recorded coverage remains -AUD34.79.
+
+Final first/repeat API samples (ms): Transactions **11839 / 461**, directory **589 / 620**, selected wallet **838 / 892**, statement **691 / 740**, bookings **2157 / 2066**, calendar **772 / 742**. The uncached report remains the principal performance limitation. The final deployment and samples are preserved under `final_release` in the evidence JSON; earlier samples are retained for comparison.
