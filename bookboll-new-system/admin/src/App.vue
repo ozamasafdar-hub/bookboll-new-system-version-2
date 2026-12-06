@@ -211,7 +211,7 @@ const crumbs = computed(() => {
     if (route.path.startsWith('/nav/')) {
       out.push({ label: g.label, to: null })   // ON the group landing page
     } else {
-      const item = g.items.find(i => i.path === route.path || route.path.startsWith(i.path + '/'))
+      const item = g.items.find(navItemActive) || g.items.find(i => !i.query && route.path.startsWith(i.path + '/'))
       out.push({ label: g.label, to: `/nav/${g.key}` })
       out.push({ label: item?.label || currentTitle.value, to: null })
     }

@@ -71,7 +71,7 @@ function save() {
 <template>
   <section class="dated" aria-label="Classes on specific dates">
     <button type="button" class="dated-heading" :aria-expanded="open" @click="open=!open">
-      <CalendarDays :size="19" aria-hidden="true"/><span>Schedule calendar</span><small v-if="rows.length">{{ rows.length }} date-specific classes</small><component :is="open ? ChevronLeft : ChevronRight" :size="16" aria-hidden="true" :class="{expanded:open}"/>
+      <CalendarDays :size="19" aria-hidden="true"/><span>Schedule calendar</span><small v-if="rows.length">{{ rows.length }} date-specific {{rows.length===1?'class':'classes'}}</small><component :is="open ? ChevronLeft : ChevronRight" :size="16" aria-hidden="true" :class="{expanded:open}"/>
     </button>
     <div v-if="open" class="dated-body">
       <div class="dated-picker"><div class="dated-month"><button type="button" class="icon" aria-label="Previous month" :disabled="min && month<=min.slice(0,7)" @click="moveMonth(-1)"><ChevronLeft :size="17"/></button><strong aria-live="polite">{{monthTitle}}</strong><button type="button" class="icon" aria-label="Next month" :disabled="max && month>=max.slice(0,7)" @click="moveMonth(1)"><ChevronRight :size="17"/></button></div>
