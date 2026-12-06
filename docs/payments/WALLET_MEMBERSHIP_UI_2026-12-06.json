@@ -1,0 +1,57 @@
+{
+  "source_commits": [
+    "a17ad8f3c76883e74bd62c72a4acd36fe185f68c",
+    "d2a4f195293f35e40353081118628cc387faac15",
+    "c1e007afe284ae3e2bb74b737b6f585d469985c2"
+  ],
+  "deployments": {
+    "admin": "0e9c1d3f-2e10-4e68-8e63-7818a946289b",
+    "marketplace": "21007843-3b70-4343-9dc6-16b31d10126a",
+    "status": "SUCCESS"
+  },
+  "regressions": {
+    "backend": 180,
+    "admin_frontend": 9,
+    "customer_frontend": 11,
+    "builds": [
+      "admin",
+      "web"
+    ],
+    "database": "isolated bookboll_test",
+    "processor_calls": "mocked"
+  },
+  "browser": {
+    "at": "2026-12-06T19:31:46.491Z",
+    "environment": "Railway preview",
+    "checks": [
+      "All four wallet directory columns sort in both directions",
+      "PAY-024068 displays QAR 100.00 actually refunded to the customer",
+      "Refund link opens the matching wallet adjustment; closing details retains its highlighted row",
+      "Clear filters restores the complete wallet statement",
+      "Provider booking API and booking drawer omit Bookboll loyalty balance",
+      "Memberships and Listings menus link to membership listings; Listings also links to venue bookings",
+      "Membership calendar applies times to two selected dates and allows editing/removing one date separately",
+      "Weekly timetable changes immediately update calendar dots and selected-date class times",
+      "Batch dates and weekly times persist through Save draft and a fresh API read on Railway",
+      "Marketplace Rewards and terms explain Bookboll-funded redemption limits",
+      "No browser JavaScript errors"
+    ],
+    "errors": []
+  },
+  "quote": {
+    "environment": "Railway preview",
+    "at": "2026-12-06T19:31:59.584Z",
+    "currency": "QAR",
+    "discount": 10,
+    "eligibleBookbollFee": 10,
+    "points": 1000,
+    "pointsDebited": 0,
+    "paymentSubmitted": false
+  },
+  "preview_mutations": "One private QA draft persisted and archived in each schedule run. No payment or payout submitted. Existing membership edits were discarded.",
+  "boundaries": [
+    "Weekly classes remain edited through the weekly timetable; date-specific classes can be edited individually.",
+    "Verified customer refund amounts are distinct from provider AUD adjustments and dispute losses.",
+    "Unknown historical refund amounts are not inferred."
+  ]
+}
