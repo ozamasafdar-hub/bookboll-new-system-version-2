@@ -95,6 +95,10 @@ class MembershipCollectionController extends Controller
     {
         $order = MembershipCollection::where('reference', $reference)->firstOrFail();
         $status = $this->collections->refresh($order);
+        $resumeUrl = $status === 'open'
+            && parse_url($order->url ?? '', PHP_URL_SCHEME) === 'https'
+            && parse_url($order->url ?? '', PHP_URL_HOST) === 'checkout.stripe.com'
+                ? '/api/membership-pay/'.$order->reference : null;
         $accountUrl = null;
         if ($order->customer_id && in_array($order->channel, ['marketplace', 'provider_site'], true)) {
             $business = $order->channel === 'provider_site' ? Business::find($order->business_id) : null;
@@ -106,10 +110,12 @@ class MembershipCollectionController extends Controller
             'past_due','unpaid' => 'Your membership payment is due. Open My memberships for your Stripe invoice.',
             'canceled','incomplete_expired' => 'This membership checkout has ended. Open My memberships to see your access and payments.',
             'expired' => $accountUrl ? 'This checkout has expired. Open your memberships to continue.' : 'Payment link expired. Ask the provider for a new link.',
-            default => $request->boolean('cancelled') ? 'Checkout closed. You can return to the original payment link.' : 'Waiting for Stripe to confirm your payment.',
+            default => $request->boolean('cancelled')
+                ? ($resumeUrl ? 'Your payment was not completed. You can resume checkout when you are ready.' : 'Your payment was not completed. Return to your membership or ask the provider for a new payment link.')
+                : 'Waiting for Stripe to confirm your payment.',
         };
 
-        return response()->view('membership-receipt', compact('message', 'accountUrl'))
+        return response()->view('membership-receipt', compact('message', 'accountUrl', 'resumeUrl'))
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 }
