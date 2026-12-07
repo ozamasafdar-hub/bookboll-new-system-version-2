@@ -2,7 +2,6 @@
 
 use App\Models\{Business, BusinessMembership, User, Venue, Booking, Payment};
 use App\Support\AccessScope;
-use App\Mail\BusinessEmailOtpEmail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{DB, Mail};
 use Spatie\Permission\Models\Role;
@@ -24,10 +23,7 @@ function lifecycleMember(Business $b, string $role='facility_admin'): User {
     return $u;
 }
 function lifecycleSignup(User $u) {
-    test()->postJson('/api/business/email/send-otp',['email'=>$u->email])->assertOk();
-    $code=null; Mail::assertSent(BusinessEmailOtpEmail::class,function ($m) use(&$code,$u){if($m->email!==$u->email)return false;$code=$m->otp;return true;});
-    $proof=test()->postJson('/api/business/email/verify-otp',['email'=>$u->email,'otp'=>$code])->assertOk()->json('data.email_verification_token');
-    return test()->postJson('/api/business/register',['bank'=>qaBusinessBank(),'phone'=>'+97455500001','name'=>$u->name,'business_name'=>'QA Signup','username'=>'signup-'.uniqid(),'business_types'=>['sports_facility'],'email'=>$u->email,'password'=>'QA-lifecycle-12345','password_confirmation'=>'QA-lifecycle-12345','email_verification_token'=>$proof]);
+    return test()->postJson('/api/business/register',['bank'=>qaBusinessBank(),'phone'=>'+97455500001','name'=>$u->name,'business_name'=>'QA Signup','username'=>'signup-'.uniqid(),'business_types'=>['sports_facility'],'email'=>$u->email,'password'=>'QA-lifecycle-12345','password_confirmation'=>'QA-lifecycle-12345']);
 }
 
 it('refuses business signup by an inactive account or an existing team account',function ($type) {

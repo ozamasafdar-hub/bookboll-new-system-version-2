@@ -12,12 +12,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 /**
- * Email ownership proof for provider signup.
- *
- * The signup form proves the address BEFORE the account is written: the visitor asks
- * for a code, types it back, and registration then presents the token this issues.
- * So `users.email_verified_at` is true from the first moment the row exists — there is
- * no window in which an unverified provider account is sitting in the database.
+ * Optional email ownership proof for older provider signup clients.
+ * Current signup does not request a code. A legacy client can still verify the
+ * mailbox and supply its proof when registering.
  *
  * Three endpoints' worth of rules live here rather than in the controller, because the
  * send and the verify halves have to agree on the same expiry and attempt budget.

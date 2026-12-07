@@ -146,9 +146,8 @@ class BusinessService
             'email'                 => 'required|email|max:255',
             'password'              => 'required|string|min:8|confirmed',
             'country_id'            => 'nullable|integer|exists:countries,id',
-            // Proof that the signer can read the address they typed, issued by
-            // EmailVerificationService::verifyOtp() before this endpoint is called.
-            'email_verification_token' => 'required|string|max:128',
+            // Optional for older clients that already completed email verification.
+            'email_verification_token' => 'nullable|string|max:128',
         ], \App\Support\BusinessPhone::messages());
         $bank = \App\Services\BusinessWalletLedger::enabled() ? \App\Support\BusinessBankDetails::validate($request->input('bank',[])) : null;
 
@@ -173,19 +172,19 @@ class BusinessService
             ], 422);
         }
 
-        // An email already on file belongs to an existing account — most often a
-        // customer adding a business. Attach the business to that account rather
-        // than refusing, but only once the password proves they own it; this
-        // endpoint is public, so accepting the email alone would be takeover.
-        // Checked before the username/password branches below so a stale or forged
-        // token is refused on its own terms, rather than surfacing as some unrelated
-        // validation error further down.
-        if (! $this->emailVerification->tokenIsValid($data['email'], $data['email_verification_token'] ?? null)) {
-            $msg = 'Please confirm your email address before continuing.';
+        // Retain optional verification for clients opened before direct signup.
+        $emailProved = false;
+        if (! empty($data['email_verification_token'])) {
+            $emailProved = $this->emailVerification->tokenIsValid($data['email'], $data['email_verification_token']);
+        }
+        if (! empty($data['email_verification_token']) && ! $emailProved) {
+            $msg = 'This email verification has expired or is invalid. Reload signup to continue without a code.';
 
             return sendError($msg, ['email_verification_token' => [$msg]], 422);
         }
 
+        // An existing customer can add a business only with their account password.
+        // This public endpoint must never grant account access from an email alone.
         $existing = $this->user::where('email', $data['email'])->first();
 
         if ($existing) {
@@ -229,15 +228,9 @@ class BusinessService
                 $existing->forceFill(['country_id' => (int) $data['country_id']])->save();
             }
 
-            // The OTP above proved this mailbox, which is exactly what the column
-            // records — for a brand-new account and equally for an older one adding a
-            // business, so a provider is never left unconfirmed by which branch they
-            // came down.
-            //
-            // forceFill, not mass assignment: `email_verified_at` is deliberately NOT
-            // in User::$fillable, and must not be — it would then be settable by any
-            // request that reaches a fill(), which is the whole thing this proves.
-            if (! $user->email_verified_at) {
+            // Direct signup does not prove mailbox ownership. Preserve an existing
+            // verified timestamp, and only set one when a legacy client supplied proof.
+            if ($emailProved && ! $user->email_verified_at) {
                 $user->forceFill(['email_verified_at' => now()])->save();
             }
 
@@ -281,7 +274,9 @@ class BusinessService
 
         // Only now — a registration that failed on a taken username must not cost the
         // visitor another round-trip through their inbox.
-        $this->emailVerification->consume($data['email']);
+        if ($emailProved) {
+            $this->emailVerification->consume($data['email']);
+        }
 
         AdminAlerts::toPlatform('provider', 'ok',
             'New provider signed up — '.($business->name ?: $user->name),

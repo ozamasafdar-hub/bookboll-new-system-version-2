@@ -1,13 +1,9 @@
 <?php
 
 /**
- * Provider signup proves the email BEFORE the account is written.
- *
- * The point of taking the proof first is that `users.email_verified_at` is true from
- * the moment the row exists — there is never an unconfirmed provider account sitting
- * in the database. These tests pin that ordering, and the refusals around it: the code
- * is a six-digit secret on a public endpoint, so expiry, the attempt budget and the
- * resend cooldown are the whole security story.
+ * Provider signup works without email verification. Legacy clients may still
+ * supply proof, but unverified signup must never claim mailbox ownership or
+ * bypass an existing account's password and business-access protections.
  */
 
 use App\Mail\BusinessEmailOtpEmail;
@@ -88,13 +84,61 @@ it('creates a verified account when the code is confirmed first', function () {
     expect(Business::where('owner_id', $user->id)->exists())->toBeTrue();
 });
 
-it('refuses to create an account without the proof', function () {
+it('refuses an invalid optional proof', function () {
     $this->postJson('/api/business/register', signupPayload([
         'email_verification_token' => 'not-a-real-token',
     ]))->assertStatus(422);
 
     expect(User::where('email', SIGNUP_EMAIL)->exists())->toBeFalse();
 });
+
+it('registers and logs in a provider without sending or verifying an email code', function () {
+    $response = $this->postJson('/api/business/register', signupPayload([
+        'email_verified_at' => now()->toIso8601String(),
+    ]))->assertCreated();
+
+    $user = User::where('email', SIGNUP_EMAIL)->firstOrFail();
+    $business = Business::findOrFail($response->json('data.business.id'));
+    expect($user->email_verified_at)->toBeNull()
+        ->and($user->hasRole('provider_admin'))->toBeTrue()
+        ->and($business->owner_id)->toBe($user->id)
+        ->and($business->status)->toBe(Business::STATUS_PENDING)
+        ->and($response->json('data.token'))->not->toBeEmpty();
+    $this->assertDatabaseHas('business_memberships', [
+        'business_id' => $business->id, 'user_id' => $user->id,
+        'role' => 'owner', 'status' => 'active',
+    ]);
+    $this->postJson('/api/login', ['email' => SIGNUP_EMAIL, 'password' => 'secret12345'])->assertOk();
+    Mail::assertNotSent(BusinessEmailOtpEmail::class);
+    expect(DB::table('email_verification_otps')->count())->toBe(0);
+
+    $this->postJson('/api/business/register', signupPayload(['username' => 'anotherbusiness']))->assertStatus(422);
+    expect(Business::where('owner_id', $user->id)->count())->toBe(1);
+});
+
+it('requires the existing customer password without an email code', function () {
+    $customer = User::factory()->create([
+        'email' => SIGNUP_EMAIL, 'password' => 'existing-secret123', 'status' => User::ACTIVE,
+    ]);
+    $customer->assignRole('customer');
+    $this->postJson('/api/business/register', signupPayload())->assertStatus(422);
+    expect(Business::where('owner_id', $customer->id)->exists())->toBeFalse()
+        ->and($customer->fresh()->hasRole('provider_admin'))->toBeFalse();
+});
+
+it('preserves existing customer verification and roles during direct signup', function ($verified) {
+    $timestamp = $verified ? now()->subDays(2)->startOfSecond() : null;
+    $customer = User::factory()->create([
+        'email' => SIGNUP_EMAIL, 'password' => 'secret12345',
+        'status' => User::ACTIVE, 'email_verified_at' => $timestamp,
+    ]);
+    $customer->assignRole('customer');
+    $this->postJson('/api/business/register', signupPayload())->assertCreated();
+    expect($customer->fresh()->email_verified_at?->toIso8601String())->toBe($timestamp?->toIso8601String())
+        ->and($customer->hasRole('customer'))->toBeTrue()
+        ->and($customer->fresh()->hasRole('provider_admin'))->toBeTrue()
+        ->and(User::where('email', SIGNUP_EMAIL)->count())->toBe(1);
+})->with([true, false]);
 
 it('will not accept a token issued for a different address', function () {
     $otp = requestOtp('someone.else@example.com');

@@ -117,8 +117,8 @@ Route::prefix('business')->name('business.')->group(function () {
     Route::post('register', [BusinessController::class, 'register'])->middleware('throttle:10,10')->name('register');
     Route::get('username-available', [BusinessController::class, 'usernameAvailable'])->name('username-available');
 
-    // Email ownership proof, taken BEFORE the account is written (see
-    // EmailVerificationService). Public, and each one sends mail or guesses at a
+    // Optional email proof for older signup clients (see EmailVerificationService).
+    // Public, and each one sends mail or guesses at a
     // secret, so both are throttled per IP on top of the service's own per-address
     // cooldown and attempt budget.
     Route::post('email/send-otp', [BusinessController::class, 'sendEmailOtp'])
