@@ -48,3 +48,26 @@ Before preview deployment, nine lots had complete original QAR evidence. Their g
 8. Native and AUD totals reconcile across customer statements, provider/Bookboll wallets and shadow journal; migration preserves historical AUD amounts.
 9. Zero- and three-decimal currencies preserve minor units; interface formatting follows currency precision.
 10. Railway preview verification distinguishes rollback fixtures from actual Stripe/Wise external settlement. No production money movement is authorized by this change.
+
+## Verification completed — 7 December 2026
+
+Implementation commit `176b5e2522eed07ee8219e98ade660fb5d6ea43c` is deployed successfully to Railway preview:
+
+- Backend/admin deployment: `e60acd2d-d71a-4510-8858-a6142c5479b0`.
+- Marketplace deployment: `e04202cf-6b18-4439-aee3-f9e85964cb57`.
+- The separate business marketing service had no changed build inputs and was skipped.
+
+Local targeted suite: **82 tests passed, 590 assertions**. Coverage includes native credit migration and rounding, event release, membership/event credit refunds, mixed payments, original fee allocation, Bookboll-owned venues, provider payout reservations, FX gains/losses and their reversal, unfunded FX rejection, returned-subsidy holds, duplicate protection, loyalty caps and the shadow journal. Admin and marketplace frontend builds passed.
+
+Deployed checks:
+
+- `preview:verify-customer-wallets`: **25 checks passed**, covering spending, mixed payments, refunds, payout reservations/recovery, source clearing and currency restrictions.
+- `preview:verify-bookboll-wallet`: **44 assertions passed**.
+- `preview:verify-wallet-accounting`: **38 assertions passed**, including the deliberately simulated processor-timeout path.
+- All three commands used rollback-only fixtures with external calls blocked. No Stripe charge, Wise transfer or persistent test financial row was created by these checks. This run does not establish external bank-transfer completion.
+
+Post-migration reconciliation matched the pre-deployment snapshot: **9 lots; 65,500 AUD minor units gross recorded backing; zero active historical use backing**. Every historical use retained its original AUD amount and returned state. Each lot now has its original QAR amount. Revoked lots remain revoked; the gross lot total is not spendable cash.
+
+An additional rollback-only quote check used an existing migrated customer and the saved Stripe sandbox settlement evidence from payment `25749`: QAR 800 available credit with AUD 333.81 recorded backing; a QAR 100 booking quoted exactly QAR 100 credit and AUD 41.63 allocation. An AUD booking could not use that QAR balance. The temporary quote was rolled back.
+
+Browser verification confirmed the Customer Wallets overview and drawer show QAR balances/activity separately from AUD backing. At a 390px viewport the drawer stayed within the document width without horizontal overflow; the viewport was restored afterward. Reloaded marketplace terms show original-currency refunds, same-currency spending and native 80% event earnings. Customer checkout behavior was verified through the automated and deployed service tests, not a new interactive card purchase in this run.
