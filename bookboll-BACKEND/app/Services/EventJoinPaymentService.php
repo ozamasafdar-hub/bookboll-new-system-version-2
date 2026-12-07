@@ -18,6 +18,7 @@ class EventJoinPaymentService
 
     public function assertJoinable(HostedGame $game, User $user): void
     {
+        abort_if($game->payment_policy['manual_only'] ?? false, 422, 'This game is for players already added by the host. Use your invitation to claim your place.');
         abort_if($game->host_customer_id === $user->uuid, 422, 'You cannot buy a spot in your own event.');
         abort_if($game->status === 'cancelled' || $game->moderation_status === 'removed', 422, 'This event is no longer available.');
         $timezone = $game->location_id ? Venue::find($game->location_id)?->timezone_override : null;

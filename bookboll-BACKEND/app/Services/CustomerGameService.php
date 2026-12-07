@@ -873,6 +873,7 @@ class CustomerGameService
         $allConfirmed = count($data['manual_participants'] ?? []) === (int)($data['max_players'] ?? 0) && (int)($data['max_players'] ?? 0)>0;
         $policy = $allConfirmed ? \App\Support\EventPaymentPolicy::quote('full_online', 0, $currency, 0, true)
             : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null);
+        if ($allConfirmed) $policy['manual_only'] = true;
         // Guests pay the event fee when joining; hosting only pays for the court.
         $serviceFee = 0;
 

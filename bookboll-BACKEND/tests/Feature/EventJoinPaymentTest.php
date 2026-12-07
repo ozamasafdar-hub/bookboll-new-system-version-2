@@ -302,3 +302,9 @@ it('keeps invitation delivery behind publication and marks preview delivery with
     Notification::assertNothingSent();
     expect(Payment::count())->toBe(0);
 });
+
+it('does not open free public spots when a manually filled game loses a player',function(){
+ $this->game->update(['payment_policy'=>array_merge(EventPaymentPolicy::quote('full_online',0,'QAR',0,true),['manual_only'=>true])]);
+ expect(fn()=>$this->service->join($this->joiner,$this->game,[]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+ expect(Payment::count())->toBe(0)->and(GameJoinRequest::count())->toBe(0);
+});

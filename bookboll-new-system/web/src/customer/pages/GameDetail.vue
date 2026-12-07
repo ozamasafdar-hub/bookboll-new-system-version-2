@@ -150,6 +150,7 @@ const isLockedNow = computed(() => ['locked', 'active', 'archived'].includes(lif
 // Host's join-request deadline (if set + migrated) — superseded by the lifecycle lock,
 // kept for the explanatory copy.
 const requestsClosed = computed(() => {
+  if (game.value?.payment_summary?.manual_only) return true
   const d = game.value?.request_deadline
   return (!!d && new Date(d).getTime() < Date.now()) || isLockedNow.value
 })
