@@ -264,7 +264,7 @@ async function goDashboard() {
       <!-- ── STEP 1 — business details ─────────────────────────────────── -->
       <template v-if="step === 1">
         <h1 class="auth-heading">{{ accountPanel === 1 ? 'Tell us about your business' : 'Create your account' }}</h1>
-        <p class="auth-sub">{{ accountPanel === 1 ? 'Choose how customers will find you. You can add locations and listings after signup.' : 'Verify your email to keep your business account secure.' }}</p>
+        <p class="auth-sub">{{ accountPanel === 1 ? 'Choose how customers will find you. You can add locations and listings after signup.' : 'Use your email and a password to sign in to your dashboard.' }}</p>
 
         <form ref="formElement" @submit.prevent="accountPanel === 1 ? continueBusiness() : createAccount()" class="auth-form" novalidate>
           <template v-if="accountPanel === 1">
@@ -289,7 +289,7 @@ async function goDashboard() {
 
           <p v-if="accountPanel === 2" class="auth-terms">By creating your account you agree to the <router-link to="/terms" class="auth-link">Provider Terms &amp; Conditions</router-link>.</p>
 
-          <section v-if="accountPanel !== 1" style="margin:24px 0"><h3>Bank account for monthly payouts</h3><p class="auth-hint">Your online booking and membership earnings are held for 14 days, then included in monthly payout requests. Only business owners can change this account.</p><BusinessBankFields :form="bank" :countries="countries"/></section>
+          <section v-if="accountPanel !== 1" style="margin:24px 0"><h3>Bank account for monthly payouts</h3><p class="auth-hint">Add the bank account for your monthly payouts. Only business owners can change this account.</p><BusinessBankFields :form="bank" :countries="countries"/></section>
           <button type="submit" class="auth-btn" :disabled="creating">
             <Loader v-if="creating" :size="16" class="auth-spin" />
             {{ creating ? 'Creating account…' : accountPanel === 1 ? 'Continue to your account' : 'Create account' }}
