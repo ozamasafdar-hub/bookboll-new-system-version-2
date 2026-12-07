@@ -473,6 +473,13 @@ it('requires agreement and verified clearing and does not issue unfunded credit'
     expect(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
 });
 
+it('rejects credit when the original company allocation cannot be debited',function(){
+    fundedCreditRefundFixture($this);
+    $this->payment->forceFill(['processing_cost'=>array_merge($this->payment->processing_cost,['payer'=>'provider'])])->saveQuietly();
+    $funding=app(\App\Services\CreditRefundFunding::class)->preview(collect([$this->payment->fresh()]));
+    expect($funding['available'])->toBeFalse()->and(PaymentRefund::count())->toBe(0);
+});
+
 it('lets the original provider owner refund with the recorded fee allocation and no extra privileges',function(){
     fundedCreditRefundFixture($this,true);$this->actingAs($this->owner);$fingerprint=refundPreviewForTest();
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();

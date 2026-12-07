@@ -60,6 +60,7 @@ class PaymentDetailController extends Controller
     }
     public function refundReview(Request $request, int $id, PaymentDetailService $details)
     {
+        abort_unless(\App\Support\PaymentRefundAccess::canRefund($request->user()),403,'Refund review is restricted to authorised financial users.');
         $data=$request->validate(['reason'=>'required|string|min:10|max:1000']);
         $business=\App\Support\AccessScope::managedBusiness($request->user());
         $payment=$details->find($request->user(),$id);

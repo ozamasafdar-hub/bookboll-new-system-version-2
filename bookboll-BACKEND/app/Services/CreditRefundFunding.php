@@ -27,6 +27,8 @@ final class CreditRefundFunding
                     && !empty($c['balance_transaction_id']) && isset($c['settlement_payment_minor'],$c['settlement_bookboll_fee_minor'],$c['settlement_fee_minor'])
                     && in_array($c['payer']??'', ['bookboll','provider'],true),409,'This receipt needs verified AUD settlement before credit can be offered.');
                 abort_unless(app(BookbollEarnings::class)->query()->whereKey($p->id)->exists(),409,'The original Bookboll allocation must be reconciled before a credit refund.');
+                abort_unless(app(BookbollWallet::class)->fundingAvailable($p)
+                    && ($ctx['operator']!=='event_host' || $c['payer']==='bookboll'),409,'The original allocation and fee payer need verified settlement before a credit refund.');
                 abort_if(DB::table('financial_handover_lots')->where('payment_id',$p->id)->exists(),409,'This receipt has a financial handover and needs platform review.');
                 $gross=(int)$c['settlement_payment_minor']; $fee=(int)$c['settlement_bookboll_fee_minor'];
                 abort_unless($gross>0 && $fee>=0 && $fee<=$gross,409,'The payment allocation needs review.');
