@@ -24,7 +24,9 @@ final class CreditRefundPosting
             $r=collect($source['receipts']??[])->firstWhere('id',$request['receipt_id']);
             if (!$r || !in_array($r['operator'],['provider','bookboll','event_host'],true)) throw new DomainException('Verified refundable receipt required.');
             $m=$source['movement'];
-            if (!DB::table('accounting_evidence')->where('scope_id',$scope)->where('source_id','banked:'.$m['id'])->exists()) throw new DomainException('Credit refund backing must be confirmed in Wise.');
+            $banked=DB::table('accounting_evidence')->where('scope_id',$scope)->where('source_id','banked:'.$m['id'])->exists();
+            $reserve=($request['reserve_policy']??'')==='receipt_reserve_v1';
+            if (!$banked && !$reserve) throw new DomainException('Credit refund backing must be confirmed in Wise.');
             // This adapter accepts the complete saved receipt; partial items need their own reviewed allocation.
             $company=$r['operator']==='bookboll'?$r['gross_minor']:$r['company_minor'];
             $provider=$r['gross_minor']-$company;
@@ -34,14 +36,16 @@ final class CreditRefundPosting
             if (($request['original_minor']??null)!==$r['original_gross_minor'] || ($request['company_minor']??null)!==$company) throw new DomainException('Exact original refund allocation required.');
             $owner='provider:'.($r['business_id']??'');
             $capacity=(new PayoutPosting($this->journal))->creditFunding($scope);
-            if ($provider>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
-                || $company>$capacity['company'] || $r['gross_minor']>$capacity['unreserved']+$host
+            $pendingProvider=$banked?0:min($provider,max(0,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$m['currency'],$r['id'])));
+            $pendingCompany=$banked?0:max(0,$company-($r['fee_payer']==='bookboll'?$r['processing_minor']:0));
+            if ($provider-$pendingProvider>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
+                || $company-$pendingCompany>$capacity['company'] || $r['gross_minor']-$pendingProvider-$pendingCompany>$capacity['unreserved']+$host
                 || $company>max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$m['currency']))) throw new DomainException('Cleared owner funds must cover the credit refund.');
             // Reuse the same entitlement guard as cash refunds, then transfer its liability.
             $auth=(new RefundPosting($this->journal))->authorize($scope,$request);
             $lines=DB::table('accounting_lines')->where('event_id',$auth)->get();
-            if ($lines->contains(fn($l)=>in_array($l->account,['D_PROVIDER','D_CUSTOMER_CREDIT','L_PROVIDER_PENDING'],true))) throw new DomainException('Pending money or debt cannot fund instant credit.');
-            $base=['currency'=>$m['currency'],'lot'=>$r['id'],'location'=>'credit:banked','amount_minor'=>$r['gross_minor']];
+            if ($lines->contains(fn($l)=>in_array($l->account,$reserve?['D_PROVIDER','D_CUSTOMER_CREDIT']:['D_PROVIDER','D_CUSTOMER_CREDIT','L_PROVIDER_PENDING'],true))) throw new DomainException('Unfunded debt requires admin review before issuing credit.');
+            $base=['currency'=>$m['currency'],'lot'=>$r['id'],'location'=>$banked?'credit:banked':'credit:pending','amount_minor'=>$r['gross_minor']];
             return $this->journal->post($scope,['movement_id'=>$request['id'],'purpose'=>'refund_credit_issued','allocation_id'=>$r['id'],
                 'actor'=>$request['actor'],'reason'=>'Refund transferred to customer credit with agreement','occurred_at'=>$request['occurred_at'],
                 'source'=>['request'=>$request,'authorization_id'=>$auth,'customer_owner'=>'customer:'.$request['customer_id']]],[

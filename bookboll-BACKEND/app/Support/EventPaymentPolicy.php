@@ -7,7 +7,7 @@ final class EventPaymentPolicy
 {
     public const VERSION = 2;
 
-    public static function quote(string $mode, float|int|string $price, string $currency, float|int|string $basePrice = 0, bool $allowFree = false, float|int|string|null $deposit = null): array
+    public static function quote(string $mode, float|int|string $price, string $currency, float|int|string $basePrice = 0, bool $allowFree = false, float|int|string|null $deposit = null, float $rate = 10): array
     {
         if (!in_array($mode, ['full_online', 'deposit'], true)) {
             throw new \RuntimeException('Choose how guests pay for their spot.');
@@ -21,7 +21,7 @@ final class EventPaymentPolicy
             throw new \RuntimeException('The minimum spot price is '.$currency.' '.number_format(Money::toMajor($minimum, $currency), Money::exponent($currency)).'.');
         }
         if ($spot <= 0 && !$allowFree) throw new \RuntimeException('Enter a price greater than zero for each spot.');
-        $rate = $mode === 'full_online' ? 20 : 30;
+        if (!is_finite($rate) || $rate < 0 || $rate > 100) throw new \RuntimeException('The event fee needs a valid percentage.');
         $split = Money::split($spot, $rate);
         $online = $mode === 'full_online' ? $spot : ($deposit === null ? $split['fee'] : Money::toMinor($deposit, $currency));
         if ($online < $split['fee'] || $online > $spot) {

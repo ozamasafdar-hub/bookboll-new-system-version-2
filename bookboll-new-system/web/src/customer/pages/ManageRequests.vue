@@ -8,7 +8,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
-import { loadGame, loadGameRequests, respondToRequest, markAttendance, acceptAllRequests } from '../../customer/apiGames.js'
+import { loadGame, loadGameRequests, respondToRequest, markAttendance, acceptAllRequests, addGameParticipant } from '../../customer/apiGames.js'
 import { totalGames } from '../../customer/bracket.js'
 import { meetupState } from '../../customer/meetup.js'
 import { pushToast } from '../../lib/toast.js'
@@ -16,7 +16,7 @@ import { useConfirm } from '../../lib/confirm.js'
 import { useSeo } from '../../lib/seo.js'
 import FormAnswers from '../../components/FormAnswers.vue'
 import WhatsappIcon from '../../components/WhatsappIcon.vue'
-import { ArrowLeft, Users, Check, X, Phone, Search, Trophy, Clock, UserCheck, UserX, Star } from 'lucide-vue-next'
+import { ArrowLeft, Users, Check, X, Phone, Search, Trophy, Clock, UserCheck, UserX, Star, Plus, ShieldCheck } from 'lucide-vue-next'
 
 const route = useRoute()
 const confirm = useConfirm()
@@ -30,6 +30,18 @@ const err = ref('')
 const busyId = ref('')
 const fStatus = ref('pending')   // default to the ones that need action
 const q = ref('')
+const adding = ref(false), addBusy = ref(false), addError = ref('')
+const newPlayer = ref({name:'',email:'',phone:'',request_key:''})
+function openAdd() {newPlayer.value={name:'',email:'',phone:'',request_key:crypto.randomUUID()};addError.value='';adding.value=true}
+async function savePlayer() {
+  addBusy.value=true;addError.value=''
+  try {
+    const result=await addGameParticipant(game.value.id,newPlayer.value)
+    if(result.error){addError.value=result.error;return}
+    requests.value=await loadGameRequests(game.value.id);fStatus.value='accepted';adding.value=false
+    pushToast('Player added. No payment required.')
+  } finally {addBusy.value=false}
+}
 
 const isTournament = computed(() => game.value?.game_type === 'tournament')
 // Accurate type label, matching GameCard / GameDetail (game_type 'event' = hangout).
@@ -155,6 +167,18 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
         </div>
       </header>
 
+      <section v-if="game.status!=='cancelled' && lifeState!=='archived'" class="mrq-add">
+        <div><h2>Add someone you already know</h2><p><ShieldCheck :size="15"/> No platform fees. No payment required from this player.</p></div>
+        <button type="button" class="mrq-add-button" :disabled="capFull" @click="openAdd"><Plus :size="17"/> Add player</button>
+      </section>
+      <form v-if="adding" class="mrq-add-form" @submit.prevent="savePlayer">
+        <label>Player name<input v-model.trim="newPlayer.name" required maxlength="120" autocomplete="off"/></label>
+        <label>Email <small>Optional invitation</small><input v-model.trim="newPlayer.email" type="email" maxlength="191"/></label>
+        <label>WhatsApp <small>Optional · include country code</small><input v-model.trim="newPlayer.phone" type="tel" pattern="\+[1-9][0-9]{6,14}" placeholder="+974…"/></label>
+        <p v-if="addError" role="alert" class="mrq-add-error">{{addError}}</p>
+        <div class="mrq-add-actions"><button type="button" :disabled="addBusy" @click="adding=false">Cancel</button><button class="mrq-add-button" :disabled="addBusy">{{addBusy?'Adding…':'Add free player'}}</button></div>
+      </form>
+
       <!-- Confirmed-capacity hint for tournaments/capped events -->
       <div v-if="capFull" class="mrq-full"><Check :size="15" /> All {{ cap }} spots are filled.</div>
 
@@ -219,6 +243,7 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
 </template>
 
 <style scoped>
+.mrq-add{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--success-bg,#ecfdf5);border:1px solid var(--success-border,#bbf7d0);border-radius:12px;padding:18px;margin:20px 0}.mrq-add h2{font-size:16px;margin:0 0 7px}.mrq-add p{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:var(--success-ink,#047857)}.mrq-add-button{display:inline-flex;justify-content:center;align-items:center;gap:6px;border:0;border-radius:9px;background:var(--brand,#1768ff);color:var(--brand-contrast,#fff);font:inherit;font-weight:700;padding:12px 16px;cursor:pointer;white-space:nowrap}.mrq-add-button:disabled{opacity:.5;cursor:default}.mrq-add-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:20px;background:var(--surface)}.mrq-add-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.mrq-add-form small{font-weight:400;color:var(--text-muted)}.mrq-add-form input{min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface);color:var(--text);font:inherit}.mrq-add-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:12px}.mrq-add-actions>button:first-child{background:var(--surface);color:var(--text);border:1px solid var(--border);padding:10px 16px;border-radius:8px}.mrq-add-error{grid-column:1/-1;color:var(--danger-ink,#b91c1c)}@media(max-width:600px){.mrq-add{align-items:stretch;flex-direction:column}.mrq-add-form{grid-template-columns:1fr}.mrq-add p{align-items:flex-start}.mrq-add p svg{flex-shrink:0}}
 .req-invitation{display:flex;flex-direction:column;gap:5px;padding:10px 0;font-size:12px;color:var(--success-ink,#047857)}.req-invitation span{color:var(--text-muted);font-size:11px}
 
 .mrq { max-width: 920px; margin: 0 auto; }

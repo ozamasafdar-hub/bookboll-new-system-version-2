@@ -50,7 +50,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, payment_pending:{t:'Payme
           <div class="mg-icon host"><Gamepad2 :size="20" /></div>
           <div class="mg-info">
             <div class="mg-title">{{ g.title || g.sport }}</div>
-            <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(g.game_date) }} · {{ g.locationName }}</div><div v-if="g.payment_model_version === 2" class="mg-meta">{{ g.payment_mode === 'deposit' ? 'Deposit + on arrival · 30% fee' : 'Full online · 80% booking credit' }}</div>
+            <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(g.game_date) }} · {{ g.locationName }}</div><div v-if="g.payment_model_version === 2" class="mg-meta">{{ g.payment_mode === 'deposit' ? 'Deposit + on arrival' : 'Full online · booking credit' }}</div>
           </div>
           <div class="mg-right">
             <span v-if="isRemoved(g)" class="mg-removed" :title="g.moderation_reason || ''">Removed by Bookboll</span>

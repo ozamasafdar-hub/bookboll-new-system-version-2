@@ -336,6 +336,12 @@ export async function cancelJoinRequest(requestId) {
 }
 
 /** Host edits an event after publishing. */
+export async function addGameParticipant(gameId, player) {
+  const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/participants`, {method:'POST',body:player})
+  return res.success ? {ok:true,request:res.data?.request} : {error:formatErr(res,'Could not add this player.')}
+}
+
+/** Host edits an event after publishing. */
 export async function updateHostedGame(gameId, patch) {
   const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}`, { method: 'PATCH', body: patch })
   if (!res.success) return { error: formatErr(res, 'Could not save.') }

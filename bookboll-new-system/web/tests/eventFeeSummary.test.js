@@ -19,22 +19,22 @@ const icon = { render: () => vue.h('svg') }
 const component = new Function('imports', code)({ vue, 'lucide-vue-next': {CreditCard:icon, Info:icon}, '../../lib/eventPayments.js':{eventSpotAmounts} })
 const render = props => renderToString(vue.createSSRApp(component, {currency:'QAR', price:100, unit:'player', ...props}))
 
-test('full online payment gives exactly 80% host credit without an upfront fee', async () => {
+test('full online payment gives exactly 90% host credit without an upfront fee', async () => {
   const html=await render({mode:'full_online'})
   assert.match(html,/Guest pays online<\/dt><dd>QAR 100/)
-  assert.match(html,/Bookboll fee<\/dt><dd>QAR 20/)
-  assert.match(html,/Your booking credit<\/dt><dd>QAR 80/)
+  assert.match(html,/Bookboll fee<\/dt><dd>QAR 10/)
+  assert.match(html,/Your booking credit<\/dt><dd>QAR 90/)
   assert.match(html,/includes processing costs/)
   assert.match(html,/available after the event/i)
   assert.match(html,/cannot be withdrawn/)
   assert.doesNotMatch(html,/fee due at publish|your Stripe/)
 })
 
-test('deposit is Bookboll fee and only the remaining 70% is paid to the host',async()=>{
+test('deposit is Bookboll fee and only the remaining 90% is paid to the host',async()=>{
  const html=await render({mode:'deposit'})
- assert.match(html,/Guest pays online<\/dt><dd>QAR 30/)
- assert.match(html,/Bookboll fee<\/dt><dd>QAR 30/)
- assert.match(html,/You collect on arrival<\/dt><dd>QAR 70/)
+ assert.match(html,/Guest pays online<\/dt><dd>QAR 10/)
+ assert.match(html,/Bookboll fee<\/dt><dd>QAR 10/)
+ assert.match(html,/You collect on arrival<\/dt><dd>QAR 90/)
  assert.doesNotMatch(html,/Your booking credit/)
 })
 
@@ -56,9 +56,9 @@ test('legacy events do not inherit the new payment contract',()=>{
 test('custom deposit shows host credit separately from arrival cash',async()=>{
  const html=await render({mode:'deposit',deposit:50})
  assert.match(html,/Guest pays online<\/dt><dd>QAR 50/)
- assert.match(html,/Bookboll fee<\/dt><dd>QAR 30/)
+ assert.match(html,/Bookboll fee<\/dt><dd>QAR 10/)
  assert.match(html,/You collect on arrival<\/dt><dd>QAR 50/)
- assert.match(html,/Your booking credit<\/dt><dd>QAR 20/)
+ assert.match(html,/Your booking credit<\/dt><dd>QAR 40/)
  assert.doesNotMatch(html,/30% deposit|remaining 70%|not paid out to you/)
 })
 test('suggested prices cover venue cost after per-spot rounding',()=>{

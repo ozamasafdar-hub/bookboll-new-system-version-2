@@ -72,16 +72,35 @@ beforeEach(function () {
     $this->host = User::find(1); $this->joiner = User::find(2);
     $this->game = HostedGame::create(['uuid' => (string) Str::uuid(), 'host_customer_id' => 'host-uuid', 'title' => 'Test game', 'game_date' => now()->addWeek()->toDateString(),
         'start_time' => '18:00:00', 'end_time' => '19:00:00', 'max_players' => 1, 'price_per_person' => 100, 'currency' => 'QAR',
-        'payment_model_version' => 2, 'payment_mode' => 'full_online', 'payment_policy' => EventPaymentPolicy::quote('full_online', 100, 'QAR', 500), 'published_at' => now()]);
+        'payment_model_version' => 2, 'payment_mode' => 'full_online', 'payment_policy' => EventPaymentPolicy::quote('full_online', 100, 'QAR', 500, false, null, 20), 'published_at' => now()]);
     $this->service = new EventCheckoutFixture;
     app()->instance(EventJoinPaymentService::class, $this->service);
 });
 
 afterEach(function () { Model::setEventDispatcher($this->events); DB::disconnect('sqlite'); });
 
+it('uses ten percent for new events in both modes and accepts an explicit market override',function(){
+ foreach(['full_online','deposit'] as $mode){
+  $p=EventPaymentPolicy::quote($mode,100,'CAD',0,false,$mode==='deposit'?50:null);
+  expect($p['platform_fee_minor'])->toBe(1000)->and($p['host_credit_minor'])->toBe($mode==='deposit'?4000:9000);
+  $override=EventPaymentPolicy::quote($mode,100,'CAD',0,false,null,12.5);
+  expect($override['platform_fee_minor'])->toBe(1250);
+ }
+});
+
+it('lets only the host add free players after publication without duplicate or oversold seats',function(){
+ \Illuminate\Support\Facades\Queue::fake();
+ $invites=app(\App\Services\GameParticipantInvitations::class);$key=(string)Str::uuid();
+ expect(fn()=>$invites->addToPublished($this->joiner,$this->game->uuid,['name'=>'Guest'],$key))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+ $invites->addToPublished($this->host,$this->game->uuid,['name'=>'Guest','email'=>'invite@example.com'],$key);
+ $invites->addToPublished($this->host,$this->game->uuid,['name'=>'Guest','email'=>'invite@example.com'],$key);
+ expect(GameJoinRequest::count())->toBe(1)->and(Payment::count())->toBe(0)->and(GameJoinRequest::first()->payment_status)->toBe('not_required');
+ expect(fn()=>$invites->addToPublished($this->host,$this->game->uuid,['name'=>'Extra'],(string)Str::uuid()))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+});
+
 it('conserves full online and deposit allocations without charging the host upfront', function () {
-    $full = EventPaymentPolicy::quote('full_online', 100, 'QAR', 500);
-    $deposit = EventPaymentPolicy::quote('deposit', 100, 'QAR', 500);
+    $full = EventPaymentPolicy::quote('full_online', 100, 'QAR', 500, false, null, 20);
+    $deposit = EventPaymentPolicy::quote('deposit', 100, 'QAR', 500, false, null, 30);
     expect($full)->toMatchArray(['online_minor' => 10000, 'platform_fee_minor' => 2000, 'host_credit_minor' => 8000, 'arrival_due_minor' => 0]);
     expect($deposit)->toMatchArray(['online_minor' => 3000, 'platform_fee_minor' => 3000, 'host_credit_minor' => 0, 'arrival_due_minor' => 7000]);
     foreach ([$full, $deposit] as $p) expect($p['platform_fee_minor'] + $p['host_credit_minor'])->toBe($p['online_minor']);
@@ -157,7 +176,7 @@ it('reserves an opened waitlist spot but never confirms it without payment', fun
 });
 
 it('records only the deposit as online funds and grants no host credit', function () {
-    $this->game->update(['payment_mode' => 'deposit', 'payment_policy' => EventPaymentPolicy::quote('deposit', 100, 'QAR', 500)]);
+    $this->game->update(['payment_mode' => 'deposit', 'payment_policy' => EventPaymentPolicy::quote('deposit', 100, 'QAR', 500, false, null, 30)]);
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
     $payment = Payment::first();
     expect((float)$payment->amount)->toBe(30.0)->and($payment->financial_context)->toMatchArray([
@@ -256,10 +275,10 @@ it('cancels the host court through its normal reviewed cancellation policy', fun
 
 
 it('splits a custom deposit into the exact fee, credit and arrival balance', function () {
-    $policy=EventPaymentPolicy::quote('deposit',100,'QAR',500,false,50);
+    $policy=EventPaymentPolicy::quote('deposit',100,'QAR',500,false,50,30);
     expect($policy)->toMatchArray(['online_minor'=>5000,'platform_fee_minor'=>3000,'host_credit_minor'=>2000,'arrival_due_minor'=>5000]);
-    foreach ([29.99,100.01,-1] as $amount) expect(fn()=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,$amount))->toThrow(RuntimeException::class);
-    expect(EventPaymentPolicy::quote('deposit',100,'QAR',500,false,100)['host_credit_minor'])->toBe(7000);
+    foreach ([29.99,100.01,-1] as $amount) expect(fn()=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,$amount,30))->toThrow(RuntimeException::class);
+    expect(EventPaymentPolicy::quote('deposit',100,'QAR',500,false,100,30)['host_credit_minor'])->toBe(7000);
     $this->game->update(['payment_mode'=>'deposit','payment_policy'=>$policy]);
     $this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true]);
     $payment=Payment::first();

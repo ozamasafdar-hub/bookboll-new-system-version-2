@@ -5,7 +5,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { customer, isCustomer, selectedCountry } from '../../lib/customerSession.js'
 import { getCustomerToken } from '../../lib/api.js'
-import { loadCustomerBookings, previewCustomerCancellation, cancelCustomerBooking } from '../../customer/apiBooking.js'
+import { loadCustomerBookings, previewCustomerCancellation, cancelCustomerBooking, requestCustomerCreditReview } from '../../customer/apiBooking.js'
 import { CalendarCheck, Search, Clock, MapPin, CheckCircle2, XCircle, CircleDashed, X } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import { fmt12 } from '../../lib/slots.js'
@@ -38,11 +38,18 @@ const reason = ref('')
 const cancelError = ref('')
 const notice = ref('')
 const refundMethod=ref('online'), refundAgreed=ref(false)
+const creditReviewSent=ref(false), creditReviewBusy=ref(false)
+async function requestCreditReview() {
+  creditReviewBusy.value=true
+  try { const result=await requestCustomerCreditReview(selected.value.id); if(result.error) cancelError.value=result.error; else creditReviewSent.value=true }
+  finally { creditReviewBusy.value=false }
+}
 
 async function reviewCancellation(b) {
   selected.value = b
   reason.value = ''
   refundMethod.value='online'; refundAgreed.value=false
+  creditReviewSent.value=false
   estimate.value = null
   cancelError.value = ''
   if (!dialog.value.open) dialog.value.showModal()
@@ -132,6 +139,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
         <RefundMethodChoice v-if="estimate.state==='preview'&&Number(estimate.refund_amount)>0&&!estimate.review" v-model="refundMethod" v-model:agreed="refundAgreed" :credit="estimate.credit_refund" :amount="refundMoney(estimate.refund_amount)" :busy="!!cancelling"/>
         <dl v-else><div><dt>{{estimate.state==='credited'?'Refunded as Bookboll credit':'Online refund'}}</dt><dd>{{refundMoney(estimate.refund_amount)}}</dd></div></dl>
+        <div v-if="estimate.state==='preview'&&estimate.credit_refund?.review_required" class="booking-notice"><p v-if="creditReviewSent" role="status">Sent to Bookboll for review. Your booking and payment are unchanged.</p><button v-else type="button" class="personal-button primary" :disabled="creditReviewBusy||!!cancelling" @click="requestCreditReview">{{creditReviewBusy?'Sending…':'Request credit refund review'}}</button></div>
         <p v-if="estimate.state==='credited'">{{creditMoney(estimate.credit_issued.amount_minor, estimate.credit_issued.currency)}} was credited to your Bookboll wallet.</p>
         <p v-if="Number(estimate.booking_credit_refund_amount) > 0"><strong>{{creditMoney(estimate.booking_credit_refund_minor, estimate.booking_credit_currency)}} credit returned.</strong> The exact credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded.</p>
         <p v-if="estimate.state === 'refunded' && Number(estimate.refund_amount) > 0">Your refund was issued to the original payment method.</p>

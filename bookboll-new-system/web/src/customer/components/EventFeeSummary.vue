@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { CreditCard, Info } from 'lucide-vue-next'
 import { eventSpotAmounts } from '../../lib/eventPayments.js'
-const props = defineProps({currency:String, price:Number, mode:{type:String,default:'full_online'}, deposit:{type:Number,default:null}, minorFactor:Number, unit:{type:String,default:'spot'}, ownSpot:Boolean})
-const split = computed(() => eventSpotAmounts(props.price,props.mode,props.minorFactor,props.deposit))
+const props = defineProps({currency:String, price:Number, mode:{type:String,default:'full_online'}, deposit:{type:Number,default:null}, feeRate:{type:Number,default:10}, minorFactor:Number, unit:{type:String,default:'spot'}, ownSpot:Boolean})
+const split = computed(() => eventSpotAmounts(props.price,props.mode,props.minorFactor,props.deposit,props.feeRate))
 const amount = value => Number(value || 0).toLocaleString(undefined, {maximumFractionDigits:2})
 </script>
 <template>

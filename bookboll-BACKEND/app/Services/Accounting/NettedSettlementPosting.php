@@ -113,6 +113,7 @@ final class NettedSettlementPosting
                 $this->journal->evidence($scope, 'banked:'.$id, ['arrival_event_id' => $arrival, 'payout_id' => $p['payout_id']]);
             }
             $result = ['arrival_event_id' => $arrival, 'release_event_ids' => $this->release($scope, $arrival, $p, $bank)];
+            $result['release_event_ids']=array_merge($result['release_event_ids'],(new CreditReserveRelease($this->journal))->release($scope,$p['movement_ids'],$bank));
             $this->journal->evidence($scope, 'release-complete:'.$arrival, $result);
 
             return $result;

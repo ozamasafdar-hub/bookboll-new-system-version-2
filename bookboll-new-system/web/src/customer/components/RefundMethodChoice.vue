@@ -21,7 +21,7 @@ const creditLabel=c=>c?.native_balances?.length?c.native_balances.map(b=>money(b
   </div>
   <p v-if="modelValue==='bookboll_credit'" class="refund-method-hint">Your refund keeps its original amount and currency. Use it on eligible bookings in the same currency. Credit cannot be withdrawn as cash.</p>
   <p v-else class="refund-method-hint">Bank timing starts after the refund is issued and may vary.</p>
-  <p v-if="!credit?.available" class="refund-method-hint">{{staff&&credit?.reason?credit.reason:'Instant credit is currently unavailable for this payment.'}}</p>
+  <p v-if="!credit?.available" class="refund-method-hint">{{staff&&credit?.reason?credit.reason:credit?.customer_reason||'Instant credit is currently unavailable for this payment.'}}</p>
   <label v-if="modelValue==='bookboll_credit'" class="refund-consent"><input type="checkbox" :checked="agreed" :disabled="busy" @change="emit('update:agreed',$event.target.checked)"/><span>{{staff?'The customer agreed to receive nonwithdrawable Bookboll credit.':'I agree to receive Bookboll credit for future bookings instead of a bank refund.'}}</span></label>
 </template>
 <style scoped>

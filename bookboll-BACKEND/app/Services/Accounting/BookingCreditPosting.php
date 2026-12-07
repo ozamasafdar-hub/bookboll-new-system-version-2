@@ -27,7 +27,9 @@ final class BookingCreditPosting
                     ->where('purpose','refund_credit_issued')->where('allocation_id',$receipt['id'])->first();
                 if (!$creditRefund) throw new DomainException('Posted credit refund required.');
             }
-            if (!DB::table('accounting_evidence')->where('scope_id', $scope)->where('source_id', 'banked:'.$source['movement']['id'])->exists()) throw new DomainException('Source credit cash must be confirmed in Wise.');
+            $banked=DB::table('accounting_evidence')->where('scope_id', $scope)->where('source_id', 'banked:'.$source['movement']['id'])->exists();
+            $receiptReserve=$creditRefund && (json_decode($creditRefund->source,true)['request']['reserve_policy']??'')==='receipt_reserve_v1';
+            if (!$banked && !$receiptReserve) throw new DomainException('Source credit cash must be confirmed in Wise.');
             $amount = $use['amount_minor'] ?? null;
             $company = $use['company_minor'] ?? null;
             $target = $use['tender_aud_minor'] ?? $amount;
@@ -42,14 +44,14 @@ final class BookingCreditPosting
             if ($fx>0 && $fx>(new PayoutPosting($this->journal))->creditFunding($scope)['company']) throw new DomainException('Cleared Bookboll funds must cover credit FX.');
             $owner = 'provider:'.($use['business_id'] ?? '');
             if ($provider && !preg_match('/^provider:[1-9][0-9]*$/D', $owner)) throw new DomainException('Saved booking business required.');
-            $base = ['currency'=>$use['currency'],'location'=>'credit:banked','lot'=>$receipt['id']];
+            $base = ['currency'=>$use['currency'],'location'=>$banked?'credit:banked':'credit:pending','lot'=>$receipt['id']];
             $lines = $amount ? [['account'=>'L_CUSTOMER_CREDIT','owner'=>$host,'side'=>'debit','amount_minor'=>$amount] + $base] : [];
             if ($fx) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>$fx>0?'debit':'credit','amount_minor'=>abs($fx)] + $base;
             if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>'credit','amount_minor'=>$company] + $base;
-            if ($provider) $lines[] = ['account'=>'L_PROVIDER_AVAILABLE','owner'=>$owner,'side'=>'credit','amount_minor'=>$provider] + $base;
+            if ($provider) $lines[] = ['account'=>$banked?'L_PROVIDER_AVAILABLE':'L_PROVIDER_PENDING','owner'=>$owner,'side'=>'credit','amount_minor'=>$provider] + $base;
             return $this->journal->post($scope, ['movement_id'=>$use['id'],'purpose'=>'booking_credit_spent','allocation_id'=>$receipt['id'],
                 'actor'=>'system:saved-credit-use','reason'=>'Existing banked customer credit used for a venue booking','occurred_at'=>$use['occurred_at'],
-                'source'=>['use'=>$use,'host_owner'=>$host]], $lines);
+                'source'=>['use'=>$use,'host_owner'=>$host,'backing_banked'=>$banked]], $lines);
         });
     }
 
@@ -71,6 +73,10 @@ final class BookingCreditPosting
             if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>$company>0?'debit':'credit','amount_minor'=>abs($company)] + $base;
             $debt = 0; $owner = 'provider:'.($use['business_id'] ?? '');
             if ($provider) {
+                $pending=empty($source['backing_banked']) && array_key_exists('backing_banked',$source)
+                    ? min($provider,max(0,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$use['currency'],$use['source_receipt_id']))) : 0;
+                if ($pending) $lines[] = ['account'=>'L_PROVIDER_PENDING','owner'=>$owner,'side'=>'debit','amount_minor'=>$pending] + array_replace($base,['location'=>'credit:pending']);
+                $provider-=$pending;
                 $available = min($provider, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $use['currency'])));
                 if ($available) $lines[] = ['account'=>'L_PROVIDER_AVAILABLE','owner'=>$owner,'side'=>'debit','amount_minor'=>$available] + $base;
                 $debt = $provider-$available;

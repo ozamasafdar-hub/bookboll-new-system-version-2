@@ -36,6 +36,11 @@ class StripeWalletAvailability
             ->where('sw_payout.reconciliation_status', 'completed')
             ->whereNotNull('sw_payout.transactions_synced_at')
             ->where('sw_payout.paid_at', '<=', $cutoff)
+            ->when($paymentColumn==='business_wallet_entries.payment_id',fn($q)=>$q->where(function($gate) use($cutoff) {
+                $gate->whereNull('business_wallet_entries.metadata->release_policy')
+                    ->orWhere('business_wallet_entries.metadata->release_policy','!=','customer_credit_reserve')
+                    ->orWhereExists(DB::table('bookboll_wise_deposits as credit_bank')->whereColumn('credit_bank.stripe_payout','sw_payout.payout_id')->where('credit_bank.received_at','<=',$cutoff)->selectRaw('1'));
+            }))
             ->selectRaw('1');
     }
 

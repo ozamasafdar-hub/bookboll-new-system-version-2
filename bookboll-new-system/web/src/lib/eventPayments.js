@@ -1,8 +1,8 @@
 /** Preview only: checkout always uses the event's server-side payment snapshot. */
-export function eventSpotAmounts(price, mode = 'full_online', factor = 100, deposit = null) {
+export function eventSpotAmounts(price, mode = 'full_online', factor = 100, deposit = null, feeRate = 10) {
   const scale = Number(factor) > 0 ? Number(factor) : 100
   const total = Math.max(0, Math.round((Number(price) || 0) * scale))
-  const rate = mode === 'deposit' ? 30 : 20
+  const rate = Math.max(0, Math.min(100, Number(feeRate) || 0))
   const fee = Math.round(total * rate / 100)
   const online = mode === 'deposit' ? (deposit == null || deposit === '' ? fee : Math.round(Number(deposit) * scale)) : total
   return { price: total / scale, rate, platformFee: fee / scale,
@@ -22,11 +22,11 @@ export function eventPaymentSummary(game) {
 }
 
 /** Round up until net proceeds cover the venue cost, using per-seat fee rounding. */
-export function suggestedSpotPrice(cost, spots, mode = 'full_online', factor = 100) {
+export function suggestedSpotPrice(cost, spots, mode = 'full_online', factor = 100, feeRate = 10) {
   const scale = Number(factor) > 0 ? Number(factor) : 100
-  if (!(spots > 0)) return 0
+  if (!(spots > 0) || Number(feeRate) >= 100) return 0
   const target = Math.ceil(Math.max(0, Number(cost) || 0) * scale)
-  const rate = mode === 'deposit' ? 30 : 20
+  const rate = Math.max(0, Math.min(100, Number(feeRate) || 0))
   let price = Math.ceil(target / spots / (1 - rate / 100))
   while ((price - Math.round(price * rate / 100)) * spots < target) price++
   return price / scale

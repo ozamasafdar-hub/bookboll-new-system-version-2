@@ -14,6 +14,7 @@ export function paymentQuote(cost, currency, factor) {
 
 export function entryQuote(entry, walletCurrency) {
   if (!entry || walletCurrency !== 'AUD' || ['payout', 'payout_return'].includes(entry.kind)) return null
+  if (entry.statement_conversion) return entry.statement_conversion.currency === 'AUD' ? null : entry.statement_conversion
   const meta = entry.metadata || {}
   const currency = meta.original_currency || entry.payment?.currency
   const factor = entry.original_minor_factor
@@ -33,19 +34,21 @@ export function originalEntryFee(entry) {
 }
 
 export function originalPlatformFee(entry) {
+  if (entry?.statement_conversion) return null
   const meta = entry?.metadata
   const fee = meta?.original_fee_minor ?? (meta?.membership_reference ? entry.payment?.financial_context?.net_fee_minor : null)
   return fee == null ? null : -fee
 }
 
 export function processingEquivalent(entry) {
+  if (entry?.statement_conversion) return null
   const cost = entry?.payment?.processing_cost
   if (cost?.status !== 'confirmed' || cost.amount_minor == null || -entry.processing_minor !== cost.settlement_fee_minor) return null
   return -cost.amount_minor
 }
 
 export function netEquivalent(entry) {
-  if (entry?.kind !== 'payment') return null
+  if (entry?.kind !== 'payment' || entry.statement_conversion) return null
   const gross = entry.metadata?.original_amount_minor
   const platform = originalPlatformFee(entry)
   const processing = processingEquivalent(entry)

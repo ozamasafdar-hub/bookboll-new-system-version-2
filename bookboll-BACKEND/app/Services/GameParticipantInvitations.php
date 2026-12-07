@@ -6,6 +6,26 @@ use Illuminate\Support\Str;
 
 /** Host-added seats reserve capacity but never create payments or wallet credit. */
 class GameParticipantInvitations {
+    public function addToPublished(User $host, string $uuid, array $player, string $key) {
+        return DB::transaction(function() use($host,$uuid,$player,$key) {
+            $game=HostedGame::where('uuid',$uuid)->lockForUpdate()->firstOrFail();
+            abort_unless($game->host_customer_id===$host->uuid,403,'Only the host can add players.');
+            $existing=GameJoinRequest::where('game_id',$game->id)->where('payment_snapshot->host_add_key',$key)->first();
+            if ($existing) return sendSuccess('Player already added',['request'=>app(CustomerGameService::class)->mapRequest($existing)]);
+            $zone=$game->location_id ? \App\Models\Venue::find($game->location_id)?->timezone_override : null;
+            $end=\Illuminate\Support\Carbon::parse($game->game_date->format('Y-m-d').' '.$game->end_time,$zone ?: config('app.timezone'));
+            if ($game->end_time <= $game->start_time) $end->addDay();
+            abort_if($game->status==='cancelled' || $game->moderation_status==='removed' || $end->isPast(),422,'This game is no longer open for new players.');
+            abort_if(app(EventJoinPaymentService::class)->occupied($game)>=(int)$game->max_players,409,'All places are confirmed or reserved. Increase total players before adding someone.');
+            $email=strtolower(trim($player['email']??'')); $phone=trim($player['phone']??'');
+            if($email || $phone) abort_if(GameJoinRequest::where('game_id',$game->id)->whereNotIn('status',['cancelled','rejected'])->where(function($q)use($email,$phone){if($email)$q->where('joiner_email',$email);if($phone)$q->orWhere('joiner_phone',$phone);})->exists(),409,'This player already has a place or request.');
+            $this->add($game,[$player]);
+            $guest=GameJoinRequest::where('game_id',$game->id)->latest('id')->firstOrFail();
+            $guest->update(['payment_snapshot'=>array_merge($guest->payment_snapshot,['host_add_key'=>$key])]);
+            \App\Jobs\DeliverGameInvitation::dispatch($guest->id)->afterCommit();
+            return sendSuccess('Player added — no payment required',['request'=>app(CustomerGameService::class)->mapRequest($guest)]);
+        });
+    }
     public function add(HostedGame $game, array $players): void {
         if (count($players) > (int)$game->max_players) throw new \RuntimeException('Total players cannot be fewer than confirmed players.');
         foreach ($players as $player) {

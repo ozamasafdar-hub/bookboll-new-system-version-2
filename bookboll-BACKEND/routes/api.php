@@ -873,6 +873,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::get('bookings/recent', [BookingController::class, 'recent'])->name('bookings.recent');
         Route::get('bookings/by-ids', [BookingController::class, 'getBookingsByIds'])->name('bookings.byIds');
         Route::get('bookings/cancellation-preview', [\App\Services\CustomerBookingCancellation::class, 'preview']);
+        Route::post('bookings/credit-refund-review', [\App\Services\CustomerBookingCancellation::class, 'requestCreditReview'])->middleware('throttle:10,1');
         Route::post('bookings/cancel', [\App\Services\CustomerBookingCancellation::class, 'cancel'])->name('customer.bookings.cancel');
         Route::put('bookings/{id}/update', [BookingController::class, 'mobileUpdateBooking'])->name('bookings.mobileUpdate');
         Route::post('payments/create-payment-intent', [PaymentController::class, 'createPaymentIntent'])->name('payments.createPaymentIntent');
@@ -997,6 +998,7 @@ Route::prefix('customer')->group(function () {
         Route::post('games/{uuid}/requests/accept-all', [CustomerGameController::class, 'acceptAllRequests'])->name('customer.games.requests.accept-all');
         Route::get('games/{uuid}/my-request', [CustomerGameController::class, 'myRequest'])->name('customer.games.my-request');
         Route::post('games/{uuid}/claim-invitation', [CustomerGameController::class, 'claimInvitation'])->middleware('throttle:20,1');
+        Route::post('games/{uuid}/participants', [CustomerGameController::class, 'addParticipant'])->middleware('throttle:30,1');
         Route::post('games/{uuid}/join', [CustomerGameController::class, 'join'])->name('customer.games.join');
         Route::post('games/{uuid}/checkout', [CustomerGameController::class, 'checkout'])->middleware('rewards.unsupported')->name('customer.games.checkout');
         Route::patch('games/{uuid}', [CustomerGameController::class, 'update'])->name('customer.games.update');

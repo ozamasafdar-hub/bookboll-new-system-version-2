@@ -1881,13 +1881,15 @@ class PaymentService
                 ? "Deposit: {$listingName} @ {$venueName} ({$totalSlots} slots)"
                 : "Payment: {$listingName} @ {$venueName} ({$totalSlots} slots)";
 
+            $descriptionCurrency = strtoupper($allBookings->first()?->currency ?: Booking::currencyForVenue($listing->venue_id ?? null));
+            $descriptionDigits = \App\Support\Money::exponent($descriptionCurrency);
             $productDescription = trim(implode(' | ', array_filter([
                 "Slots ({$totalSlots}): " . $allSlotsSummary,
                 ! empty($validated['promocode'] ?? null) ? "Promo: {$validated['promocode']}" : null,
-                "Subtotal: QAR " . number_format($combinedSubtotal, 2),
-                $totalDiscount > 0 ? "Discount: -QAR " . number_format($totalDiscount, 2) : null,
-                "Total: QAR " . number_format($totalPrice, 2),
-                $paymentType === 'deposit' ? "Deposit due: QAR " . number_format($paymentAmount, 2) : null,
+                "Subtotal: {$descriptionCurrency} " . number_format($combinedSubtotal, $descriptionDigits),
+                $totalDiscount > 0 ? "Discount: -{$descriptionCurrency} " . number_format($totalDiscount, $descriptionDigits) : null,
+                "Total: {$descriptionCurrency} " . number_format($totalPrice, $descriptionDigits),
+                $paymentType === 'deposit' ? "Deposit due: {$descriptionCurrency} " . number_format($paymentAmount, $descriptionDigits) : null,
             ])));
             $productDescription = strlen($productDescription) > 500 ? substr($productDescription, 0, 497) . '...' : $productDescription;
 

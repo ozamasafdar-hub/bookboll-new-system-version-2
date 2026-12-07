@@ -114,6 +114,12 @@ class CustomerGameController extends Controller
         return $this->games->requests(auth()->user(), $uuid);
     }
 
+    public function addParticipant(Request $request, string $uuid) {
+        $data=$request->validate(['name'=>['required','string','max:120',new NotBlank], 'email'=>'nullable|email|max:191',
+            'phone'=>'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/','request_key'=>'required|uuid']);
+        return app(\App\Services\GameParticipantInvitations::class)->addToPublished($request->user(),$uuid,$data,$data['request_key']);
+    }
+
     public function claimInvitation(Request $request, string $uuid) {
         $data=$request->validate(['token'=>'required|string|size:64']);
         return app(\App\Services\GameParticipantInvitations::class)->claim($request->user(),$uuid,$data['token']);

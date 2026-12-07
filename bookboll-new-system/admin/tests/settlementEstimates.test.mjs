@@ -26,6 +26,16 @@ test('uses the allocation pair when a shared checkout hides full-charge amounts'
   assert.equal(label(-25, q), '≈ -QAR 0.63')
 })
 
+test('uses the combined checkout conversion for grouped wallet net amounts', () => {
+  const grouped = {...entry, gross_minor: 5326, amount_minor: 4470,
+    statement_conversion: {currency: 'CAD', factor: 100, originalMinor: 5000, audMinor: 5326}}
+  const q = entryQuote(grouped, 'AUD')
+  assert.equal(netEquivalent(grouped), null)
+  assert.equal(label(grouped.gross_minor, q, q.originalMinor), 'CAD 50.00')
+  assert.equal(label(grouped.amount_minor, q, null, netEquivalent(grouped)), '≈ CAD 41.96')
+  assert.equal(entryQuote({...grouped, statement_conversion: {...q, currency: 'AUD'}}, 'AUD'), null)
+})
+
 test('uses each record’s currency and precision, including offline fees and reversals', () => {
   for (const [currency, factor, amount, expected] of [['JPY', 1, 715, 'JPY 715'], ['KWD', 1000, 127, 'KWD 0.127']]) {
     const fee = {kind: 'offline_fee', amount_minor: -50, original_minor_factor: factor,

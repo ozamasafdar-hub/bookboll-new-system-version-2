@@ -173,6 +173,7 @@ final class SettlementPosting
                 }
             }
 
+            $released=array_merge($released,(new CreditReserveRelease($this->journal))->release($scope,array_keys($p['captures']),$bank));
             return ['arrival_event_id' => $arrival, 'release_event_ids' => $released];
         });
     }

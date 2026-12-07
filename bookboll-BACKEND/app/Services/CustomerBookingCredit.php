@@ -95,7 +95,7 @@ class CustomerBookingCredit
         if ($credit->source_type==='refund_credit') return !$credit->blocked_at && !$credit->revoked_at
             && $credit->available_at->lte(now()) && $credit->currency==='AUD' && $credit->amount_minor>0
             && !empty($credit->metadata['funded_at']) && $p?->paymentRefund?->delivery_method==='bookboll_credit'
-            && $p?->paymentRefund?->status==='succeeded' && $this->banked($credit);
+            && $p?->paymentRefund?->status==='succeeded' && (($credit->metadata['reserve_policy']??'')==='receipt_reserve_v1' || $this->banked($credit));
         return !$credit->blocked_at && $credit->available_at->lte(now()) && $p?->status === 'paid'
             && ($p->processing_cost['status']??'')==='confirmed'
             && ($p->processing_cost['settlement_currency']??'')==='AUD' && $credit->currency==='AUD' && $credit->amount_minor>0 && $this->banked($credit);
@@ -114,7 +114,7 @@ class CustomerBookingCredit
             $nativeAmount=$c->native_amount_minor ?? $c->amount_minor;
             $nativeLoss=$this->nativeLoss($c);
             $remaining=$nativeAmount-$nativeLoss-(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
-            $key=$this->ready($c) || $audRemaining<0 ? 'available_minor':'pending_minor';
+            $key=($this->ready($c) && $this->banked($c)) || $audRemaining<0 ? 'available_minor':'pending_minor';
             $backing[$key]+=$audRemaining;
             foreach(['reserved','spent','refund_pending'] as $state) $backing[$state.'_minor']+=(int)$c->uses->where('state',$state)->sum('amount_minor');
             $balance=&$balances[$nativeCurrency];
@@ -284,7 +284,7 @@ class CustomerBookingCredit
                     $loss=(int)ceil(-$remaining*$backing/max(1,$c->amount_minor));
                     $debt+=$loss; $evidence[]=['payment_id'=>$c->payment_id,'credit_id'=>$c->id,'debt_minor'=>$loss,
                         'pending_provider_recovery_minor'=>$pendingRecovery[$c->id]??0];
-                } elseif ($remaining>0 && $this->ready($c) && ($c->source_type==='refund_credit' || app(BookbollWallet::class)->fundingAvailable($c->payment))) {
+                } elseif ($remaining>0 && $this->ready($c) && $this->banked($c) && ($c->source_type==='refund_credit' || app(BookbollWallet::class)->fundingAvailable($c->payment))) {
                     $reserved=(int)$c->uses->where('state','reserved')->sum('amount_minor');
                     $cover+=intdiv(max(0,$remaining-$reserved)*$backing,max(1,$c->amount_minor));
                 }
@@ -317,8 +317,10 @@ class CustomerBookingCredit
             $ledger=app(BusinessWalletLedger::class); $w=$ledger->wallet((int)$context['business_id'],'AUD');
             $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,now(),[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
-                'stripe_settlement_required'=>false,'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
-                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,'release_policy'=>'cleared_customer_credit']]);
+                'stripe_settlement_required'=>($use->credit->metadata['reserve_policy']??'')==='receipt_reserve_v1',
+                'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
+                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,
+                    'release_policy'=>($use->credit->metadata['reserve_policy']??'')==='receipt_reserve_v1'?'customer_credit_reserve':'cleared_customer_credit']]);
         }
         $fx=$use->settlement_minor-$use->amount_minor;
         if ($fx) {

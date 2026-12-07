@@ -67,7 +67,7 @@ const f = ref({
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
   manual_participants: [], deposit_per_person: '',
-  payment_mode: 'full_online',   // joiners pay in full online, or a 30% deposit
+  payment_mode: 'full_online',   // joiners pay in full online, or a host-selected deposit
   approval_mode: 'instant',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
   prize_on: false, prize_places: [{ amount: '' }],   // optional prize pot, split by place (1st, 2nd…)
   lock_minutes_before: 0,    // roster lock: 0 = at start time, else minutes before start
@@ -447,9 +447,10 @@ const gameRange = computed(() => {
 
 // Joiners pay Bookboll; hosts never need a Stripe account.
 const openSpots = computed(() => Math.max(0, (Number(f.value.max_players) || 0) - f.value.manual_participants.length))
-const spotSplit = computed(() => eventSpotAmounts(f.value.price_per_person, effectiveTicketMode.value, eventConfig.value.minorFactor, f.value.deposit_per_person))
+const eventFeeRate = computed(() => Number(eventConfig.value.seatFeePct ?? 10))
+const spotSplit = computed(() => eventSpotAmounts(f.value.price_per_person, effectiveTicketMode.value, eventConfig.value.minorFactor, f.value.deposit_per_person, eventFeeRate.value))
 const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue))
-const recommendedPrice = computed(() => Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor)))
+const recommendedPrice = computed(() => Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor, eventFeeRate.value)))
 const money = value => currency.value + ' ' + Number(value || 0).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:3})
 const effectiveTicketMode = computed(() => f.value.payment_mode === 'deposit' ? 'deposit' : 'full_online')
 const instantJoinHint = computed(() => Number(f.value.price_per_person) > 0
@@ -1316,19 +1317,19 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div class="hg-tk-grid">
             <button type="button" class="hg-tk hg-tk-online" :class="{ on: effectiveTicketMode === 'full_online' }" :aria-pressed="effectiveTicketMode === 'full_online'" @click="f.payment_mode = 'full_online'">
               <span class="hg-tk-t"><CreditCard :size="20" /> Full online payment <span class="hg-tk-chip">Recommended</span></span>
-              <strong>20% Bookboll fee</strong>
-              <span class="hg-tk-d">Guests pay online. You receive 80% as booking credit.</span>
+              <strong>{{ eventFeeRate }}% Bookboll fee</strong>
+              <span class="hg-tk-d">Guests pay online. You receive {{ 100 - eventFeeRate }}% as booking credit.</span>
               <span class="hg-tk-foot">Use it for future bookings. No cash withdrawals.</span>
             </button>
             <button type="button" class="hg-tk hg-tk-deposit" :class="{ on: effectiveTicketMode === 'deposit' }" :aria-pressed="effectiveTicketMode === 'deposit'" @click="f.payment_mode = 'deposit'">
               <span class="hg-tk-t"><Banknote :size="20" /> Deposit + on arrival <span class="hg-tk-chip hg-tk-risk">Risky · less secure</span></span>
-              <strong>30% Bookboll fee</strong>
+              <strong>{{ eventFeeRate }}% Bookboll fee</strong>
               <span class="hg-tk-d">Choose the online deposit. Collect the rest directly on arrival.</span>
               <span class="hg-tk-foot">A small deposit may not deter no-shows. Set your price carefully.</span>
             </button>
           </div>
           <div v-if="effectiveTicketMode === 'deposit'" class="hg-deposit-field"><label for="host-deposit" class="hg-l">Online deposit per spot ({{ currency }})</label><input id="host-deposit" v-model="f.deposit_per_person" class="hg-in" type="number" :min="spotSplit.platformFee" :max="Number(f.price_per_person)" :step="1 / (eventConfig.minorFactor || 100)" :placeholder="String(spotSplit.platformFee)" /><small>Minimum {{ money(spotSplit.platformFee) }} · maximum {{ money(Number(f.price_per_person)) }}</small></div>
-          <EventFeeSummary :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
+          <EventFeeSummary :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </section>
 
         <p class="hg-minimum"><ShieldCheck :size="14" /> A paid spot is confirmed instantly after payment. For a private group, host through your community.</p>
@@ -1731,13 +1732,13 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <div class="hg-review-row"><span>When</span><b>{{ fmtDate(ownSpot ? f.own_date : gDate) }} · {{ fmtTime(gameRange.start) }}–{{ fmtTime(gameRange.end) }}<span v-if="ownSpot" class="hg-review-dur"> ({{ durLabel(gameHours) }})</span></b></div>
             <div class="hg-review-row"><span>{{ type === 'event' ? 'People' : 'Players' }}</span><b>{{ f.max_players }} total · {{ f.manual_participants.length }} confirmed · {{ openSpots }} open</b></div>
             <div class="hg-review-row"><span>Joining</span><b>{{ f.approval_mode === 'instant' ? 'Instant — no approval' : 'You approve requests' }}</b></div>
-            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ effectiveTicketMode === 'full_online' ? 'Full online · 20% fee' : 'Deposit + on arrival · 30% fee' }}</b></div>
+            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ `${effectiveTicketMode === 'full_online' ? 'Full online' : 'Deposit + on arrival'} · ${eventFeeRate}% fee` }}</b></div>
           </template>
           <template v-else-if="type === 'tournament'">
             <div class="hg-review-row"><span>Format</span><b>{{ numTeams }} teams · {{ totalGames(numTeams) }} games</b></div>
             <div class="hg-review-row"><span>Venue slots reserved</span><b>{{ totalGames(numTeams) }} slots</b></div>
             <div class="hg-review-row"><span>Joining</span><b>{{ f.approval_mode === 'instant' ? 'Instant — no approval' : 'You approve registrations' }}</b></div>
-            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Entry fees</span><b>{{ effectiveTicketMode === 'full_online' ? 'Full online · 20% fee' : 'Deposit + on arrival · 30% fee' }}</b></div>
+            <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Entry fees</span><b>{{ `${effectiveTicketMode === 'full_online' ? 'Full online' : 'Deposit + on arrival'} · ${eventFeeRate}% fee` }}</b></div>
           </template>
           <div class="hg-review-contact"><b>{{ f.host_name }}</b><span>{{ f.host_whatsapp || f.host_phone }}</span><button type="button" class="hg-review-edit" @click="step=lastStep-1">Edit contact &amp; rules</button></div><div v-if="prizeTotal > 0" class="hg-review-row hg-review-prize"><span><Gift :size="14" /> Prize pot</span><b>{{ currency }} {{ prizeTotal.toLocaleString() }}<span v-if="prizeBreakdown"> · {{ prizeBreakdown }}</span></b></div>
         </div>
@@ -1780,7 +1781,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div v-else class="hg-pay-row hg-pay-arr"><span>To pay on arrival</span><span>Nothing — all paid online</span></div>
 
           <div class="hg-pay-warn"><Info :size="14" /><span>No spot fees upfront. Bookboll takes {{ seatPct }}% only when a guest pays. Venue payments are separate.</span></div>
-          <EventFeeSummary v-if="openSpots > 0 && Number(f.price_per_person) > 0" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
+          <EventFeeSummary v-if="openSpots > 0 && Number(f.price_per_person) > 0" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </div>
         </aside>
         </div><!-- /hg-final -->

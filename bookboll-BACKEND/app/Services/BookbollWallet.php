@@ -89,9 +89,12 @@ class BookbollWallet
             if (!$receipt || !$this->fundingAvailable($receipt)) $hold += max(0,(int)$entries->sum('amount_minor'));
         }
         $creditStates=$this->availability->paymentStates($local->whereIn('type',['booking_credit_income','booking_credit_return'])->pluck('payment_id')->unique()->all());
+        $creditHold=0;
         foreach ($local->whereIn('type',['booking_credit_income','booking_credit_return'])->groupBy('payment_id') as $id=>$entries) {
-            if (empty($creditStates[$id]['released_at'])) $hold+=max(0,(int)$entries->sum('amount_minor'));
+            $proof=new \App\Models\CustomerBookingCredit; $proof->setRelation('payment',Payment::find($id));
+            if (empty($creditStates[$id]['released_at']) || !app(CustomerBookingCredit::class)->banked($proof)) $creditHold+=max(0,(int)$entries->sum('amount_minor'));
         }
+        $hold+=$creditHold;
         // A returned FX subsidy is not cash while the provider still owes the
         // refund. Only release a positive company return after backing recovery.
         $creditReturns=$local->whereIn('type',['booking_credit_return','booking_credit_fx_return'])->groupBy('metadata.credit_use_id');
@@ -118,8 +121,8 @@ class BookbollWallet
         return [
             'cash_minor'=>$cash, 'available_minor'=>max(0,$cash-$reserved-$a->reserve_minor),
             'negative_minor'=>min(0,$cash-$reserved-$a->reserve_minor),
-            'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
-            'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
+            'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
+            'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
             'reserved_minor'=>$reserved, 'credit_fx_reserved_minor'=>$fxReserved, 'reserve_minor'=>$a->reserve_minor,
             'host_credit_backing_hold_minor'=>$creditRisk['hold_minor'],
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),

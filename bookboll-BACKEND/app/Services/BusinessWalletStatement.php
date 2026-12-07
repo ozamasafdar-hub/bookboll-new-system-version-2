@@ -89,6 +89,12 @@ class BusinessWalletStatement
             $entry->setAttribute('related_bookings',$parts->pluck('booking_id')->filter()->unique()->map(fn($id)=>$bookings->get($id))->filter()->values());
             $entry->setAttribute('allocation_payment_ids',$parts->pluck('payment_id')->filter()->unique()->values());
             $entry->setAttribute('booking_count',$entry->related_bookings->count());
+            $sources=$entry->allocation_payment_ids->map(fn($id)=>$payments->get($id))->filter();
+            if ($group->kind==='payment' && $sources->count()>1 && $sources->pluck('currency')->unique()->count()===1 && $group->gross_minor>0) {
+                $currency=$sources->first()->currency;
+                $entry->setAttribute('statement_conversion',['currency'=>$currency,'factor'=>\App\Support\Money::factor($currency),
+                    'originalMinor'=>$sources->sum(fn($p)=>\App\Support\Money::toMinor($p->amount,$currency)),'audMinor'=>(int)$group->gross_minor]);
+            }
             $entry->setAttribute('handover',$handovers[$entry->metadata['handover_lot_id']??0]??null);
             $refund = $refunds->get($entry->payment?->payment_refund_id);
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);

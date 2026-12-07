@@ -64,9 +64,9 @@ class PaymentDetailController extends Controller
         $data=$request->validate(['reason'=>'required|string|min:10|max:1000']);
         $business=\App\Support\AccessScope::managedBusiness($request->user());
         $payment=$details->find($request->user(),$id);
-        abort_unless($business && (int)($payment->financial_context['business_id']??0)===(int)$business->id
+        abort_unless((\App\Support\PaymentRefundAccess::platform($request->user()) || ($business && (int)($payment->financial_context['business_id']??0)===(int)$business->id))
             && $payment->method==='online' && $payment->status==='paid' && !$payment->payment_refund_id,403,'Only your own unrefunded online receipts may be submitted for review.');
-        \Illuminate\Support\Facades\DB::table('payment_refund_reviews')->insertOrIgnore(['payment_id'=>$id,'business_id'=>$business->id,
+        \Illuminate\Support\Facades\DB::table('payment_refund_reviews')->insertOrIgnore(['payment_id'=>$id,'business_id'=>$payment->financial_context['business_id']??null,
             'requested_by'=>$request->user()->id,'reason'=>$data['reason'],'status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
         return sendSuccess('Sent to Bookboll for refund review. No money has moved.');
     }

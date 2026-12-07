@@ -281,6 +281,11 @@ export async function previewCustomerCancellation(id) {
   return res.success ? res.data : { error: res.message || 'Could not load the refund estimate.' }
 }
 
+export async function requestCustomerCreditReview(id) {
+  const res = await apiFetch('/customer/bookings/credit-refund-review', {method:'POST',body:{booking_id:id}})
+  return res.success ? {ok:true} : {error:res.message || 'Could not send the review request.'}
+}
+
 export async function cancelCustomerBooking(id, reason, fingerprint, deliveryMethod='online', customerAgreed=false) {
   const res = await apiFetch('/customer/bookings/cancel', {
     method: 'POST',

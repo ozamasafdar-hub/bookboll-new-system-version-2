@@ -123,9 +123,9 @@ class CustomerGameService
             'tournaments_enabled' => false,
             'hangout_enabled'     => false,
             'court_commission_pct' => $this->courtCommissionPct($listing),
-            'seat_fee_pct'         => 20,
+            'seat_fee_pct'         => $this->seatFeePct($listing, false, auth()->user()?->country_id),
             'minimum_online_amount' => $plan ? (\App\Support\StripeMinimumCharge::floorFor($plan['currency']) ?? 0.01) : null,
-            'event_payment_modes' => ['full_online' => 20, 'deposit' => 30],
+            'event_payment_modes' => array_fill_keys(['full_online','deposit'], $this->seatFeePct($listing, false, auth()->user()?->country_id)),
             'minimum_spot_price' => $listing ? \App\Support\Money::toMajor((int) ceil(\App\Support\Money::toMinor($listing->base_price, $plan['currency']) / 10), $plan['currency']) : 0,
             // What a FREE event at the host's own spot pays to publish, so the wizard
             // can say so before the host picks that option rather than at checkout.
@@ -872,7 +872,7 @@ class CustomerGameService
 
         $allConfirmed = count($data['manual_participants'] ?? []) === (int)($data['max_players'] ?? 0) && (int)($data['max_players'] ?? 0)>0;
         $policy = $allConfirmed ? \App\Support\EventPaymentPolicy::quote('full_online', 0, $currency, 0, true)
-            : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null);
+            : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null, $this->seatFeePct($listing));
         if ($allConfirmed) $policy['manual_only'] = true;
         // Guests pay the event fee when joining; hosting only pays for the court.
         $serviceFee = 0;
@@ -2174,7 +2174,7 @@ class CustomerGameService
             if (array_key_exists('price_per_person', $patch) || array_key_exists('payment_mode', $patch) || array_key_exists('deposit_per_person', $patch)) {
                 $listing = Listing::find($game->listing_id);
                 try {
-                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0, false, $patch['deposit_per_person'] ?? ($game->payment_mode === 'deposit' ? ($game->payment_policy['onlineDue'] ?? null) : null));
+                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0, false, $patch['deposit_per_person'] ?? ($game->payment_mode === 'deposit' ? ($game->payment_policy['onlineDue'] ?? null) : null), (float)($game->payment_policy['eventFeeRate'] ?? $this->seatFeePct($listing)));
                 } catch (\RuntimeException $e) { return sendError($e->getMessage(), [], 422); }
             }
             if (array_key_exists('max_players', $patch) && (int)$patch['max_players'] > (int)$game->max_players && (float)$game->price_per_person <= 0) return sendError('This game has only host-added players. Create a priced game before opening paid spots.', [], 422);

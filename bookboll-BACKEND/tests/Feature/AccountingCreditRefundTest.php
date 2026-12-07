@@ -21,6 +21,36 @@ beforeEach(function () {
 });
 afterEach(fn()=>DB::disconnect('sqlite'));
 
+it('carries pending receipt backing through credit spending, cancellation and eventual bank release',function(){
+    $scope=$this->journal->scope('testing','bookboll','acct_pending_reserve');
+    $movement=array_replace($this->movement,['id'=>'txn_pending_reserve','charge_id'=>'ch_pending_reserve','location'=>'stripe:acct_pending_reserve']);
+    $receipt=array_replace($this->receipt,['operator'=>'provider','business_id'=>9,'company_minor'=>400,'fee_payer'=>'provider']);
+    $capture=(new CapturePosting($this->journal))->post($scope,$movement,[$receipt]);
+    $request=array_replace($this->request,['capture_event_id'=>$capture,'company_minor'=>400,'reserve_policy'=>'receipt_reserve_v1']);
+    $refund=(new CreditRefundPosting($this->journal))->post($scope,$request);
+    $use=['id'=>'pending-use:1','capture_event_id'=>$capture,'credit_refund_event_id'=>$refund,'source_receipt_id'=>'payment:1',
+        'currency'=>'AUD','amount_minor'=>4000,'company_minor'=>400,'operator'=>'provider','business_id'=>17,'occurred_at'=>'2026-12-05T00:00:00Z'];
+    $spend=new BookingCreditPosting($this->journal);$id=$spend->spend($scope,$use);
+    expect($spend->spend($scope,$use))->toBe($id)
+        ->and($this->journal->balance($scope,'L_PROVIDER_PENDING','provider:9','AUD'))->toBe(0)
+        ->and($this->journal->balance($scope,'L_PROVIDER_PENDING','provider:17','AUD'))->toBe(-3600)
+        ->and($this->journal->balance($scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(0)
+        ->and($this->journal->balance($scope,'A_WISE','treasury','AUD'))->toBe(0);
+    $proof=['state'=>'returned','occurred_at'=>'2026-12-05T01:00:00Z'];
+    $returned=$spend->returnCredit($scope,$use['id'],$proof);
+    expect($spend->returnCredit($scope,$use['id'],$proof))->toBe($returned)
+        ->and($this->journal->balance($scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-4000);
+    $spend->spend($scope,array_replace($use,['id'=>'pending-use:2']));
+    $settle=new SettlementPosting($this->journal);
+    $settle->available($scope,$capture,['id'=>$movement['id'],'status'=>'available','currency'=>'AUD','available_on'=>'2026-12-06T00:00:00Z']);
+    $departure=$settle->depart($scope,['id'=>'po_pending_reserve','automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','currency'=>'AUD','amount_minor'=>4000,'balance_transaction_ids'=>[$movement['id']],'created_at'=>'2026-12-06T01:00:00Z'],[$capture]);
+    $bank=['stripe_payout_id'=>'po_pending_reserve','stripe_status'=>'paid','currency'=>'AUD','amount_minor'=>4000,'matched'=>true,'statement_id'=>'wise:pending-reserve','wise_location'=>'wise:1','received_at'=>'2026-12-06T02:00:00Z'];
+    $settle->arrive($scope,$departure,$bank);$settle->arrive($scope,$departure,$bank);
+    expect($this->journal->balance($scope,'L_PROVIDER_PENDING','provider:17','AUD'))->toBe(0)
+        ->and($this->journal->balance($scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(-3600)
+        ->and($this->journal->balance($scope,'A_WISE','treasury','AUD'))->toBe(4000);
+});
+
 it('moves refund ownership once without changing cash, then spends and restores the same AUD',function(){
     $service=new CreditRefundPosting($this->journal);$event=$service->post($this->scope,$this->request);
     expect($service->post($this->scope,$this->request))->toBe($event)

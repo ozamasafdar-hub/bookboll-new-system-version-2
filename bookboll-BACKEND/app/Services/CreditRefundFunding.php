@@ -6,13 +6,14 @@ use App\Support\Money;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
-/** Convert existing, cleared ownership into customer liability. Never create cash. */
+/** Reserve verified receipt ownership for customer credit. Clearing still gates payouts. */
 final class CreditRefundFunding
 {
     public function preview(Collection $payments, bool $eventCancellation = false): array
     {
         $result = ['available'=>false, 'currency'=>'AUD', 'amount_minor'=>0, 'provider_minor'=>0,
-            'bookboll_minor'=>0, 'host_minor'=>0, 'original_processing_minor'=>0, 'rows'=>[]];
+            'bookboll_minor'=>0, 'host_minor'=>0, 'original_processing_minor'=>0, 'rows'=>[],
+            'native_balances'=>$payments->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum(fn($p)=>Money::toMinor($p->amount,$currency))])->values()->all()];
         try {
             abort_unless($payments->isNotEmpty() && $payments->pluck('user_id')->filter()->unique()->count()===1
                 && $payments->every(fn($p)=>(int)$p->user_id>0), 409, 'The refund must belong to one verified customer account.');
@@ -27,14 +28,12 @@ final class CreditRefundFunding
                     && !empty($c['balance_transaction_id']) && isset($c['settlement_payment_minor'],$c['settlement_bookboll_fee_minor'],$c['settlement_fee_minor'])
                     && in_array($c['payer']??'', ['bookboll','provider'],true),409,'This receipt needs verified AUD settlement before credit can be offered.');
                 abort_unless(app(BookbollEarnings::class)->query()->whereKey($p->id)->exists(),409,'The original Bookboll allocation must be reconciled before a credit refund.');
-                abort_unless(app(BookbollWallet::class)->fundingAvailable($p)
+                $companyRow=app(BookbollWallet::class)->receipt($p);
+                abort_unless($companyRow['amount_minor']!==null && !$companyRow['reversal_minor']
                     && ($ctx['operator']!=='event_host' || $c['payer']==='bookboll'),409,'The original allocation and fee payer need verified settlement before a credit refund.');
                 abort_if(DB::table('financial_handover_lots')->where('payment_id',$p->id)->exists(),409,'This receipt has a financial handover and needs platform review.');
                 $gross=(int)$c['settlement_payment_minor']; $fee=(int)$c['settlement_bookboll_fee_minor'];
                 abort_unless($gross>0 && $fee>=0 && $fee<=$gross,409,'The payment allocation needs review.');
-                // Exact cash-arrival evidence, not a forecast or the day of the week.
-                $proof=new Credit; $proof->setRelation('payment',$p);
-                abort_unless(app(CustomerBookingCredit::class)->banked($proof),409,'The original payment has not yet cleared into Wise.');
                 $business=$ctx['operator']==='provider' ? (int)($ctx['business_id']??0) : null;
                 $host=$ctx['operator']==='event_host' ? $gross-$fee : 0;
                 if ($host) {
@@ -48,26 +47,33 @@ final class CreditRefundFunding
                 if ($provider) {
                     $w=BusinessWallet::where('business_id',$business)->where('currency','AUD')->first();
                     abort_unless($w && $w->entries()->where('payment_id',$p->id)->where('type','online_payment')->exists(),409,'The original provider earning has not been reconciled.');
-                    $providers[$business]=($providers[$business]??0)+$provider;
+                    // Only this receipt's pending share may replace cleared funding.
+                    // Processing fees remain with their original payer and need cover.
+                    $pending=max(0,(int)$w->entries()->where('payment_id',$p->id)->processingAt(now())->sum('amount_minor'));
+                    $providers[$business]=($providers[$business]??0)+max(0,$provider-$pending);
                 }
-                $company+=$bookboll;
+                $company+=max(0,$bookboll-max(0,(int)$companyRow['under_process_minor']));
                 $result['rows'][]=['payment_id'=>$p->id,'user_id'=>$p->user_id,'native_minor'=>Money::toMinor($p->amount,$p->currency),
                     'currency'=>$p->currency,'aud_minor'=>$gross,'provider_minor'=>$provider,'host_minor'=>$host,'bookboll_minor'=>$bookboll,
-                    'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$c['payer']];
+                    'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$c['payer'],
+                    'reserve_policy'=>'receipt_reserve_v1'];
                 $result['amount_minor']+=$gross; $result['provider_minor']+=$provider; $result['bookboll_minor']+=$bookboll;
                 $result['host_minor']+=$host;
                 $result['original_processing_minor']+=(int)($c['settlement_fee_minor']??0);
             }
             foreach ($providers as $business=>$needed) {
                 $wallet=BusinessWallet::where('business_id',$business)->where('currency','AUD')->firstOrFail();
-                abort_unless(app(BusinessWalletLedger::class)->balances($wallet)['available_minor'] >= $needed,409,'The provider needs more cleared, unreserved funds to cover this refund.');
+                abort_unless(app(BusinessWalletLedger::class)->balances($wallet)['available_minor'] >= $needed,409,'Admin review required: the provider has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
             }
             $account=BookbollTreasuryAccount::where('mode','recorded')->first();
-            abort_unless(!$company || ($account && app(BookbollWallet::class)->balances($account)['available_minor'] >= $company),409,'Bookboll needs more cleared, unreserved funds to cover this refund.');
+            $companyBalance=$account?app(BookbollWallet::class)->balances($account):['available_minor'=>0,'negative_minor'=>0];
+            abort_unless($companyBalance['negative_minor']>=0 && $companyBalance['available_minor'] >= $company,409,'Admin review required: Bookboll has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
             $result['native_balances']=collect($result['rows'])->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum('native_minor')])->values()->all();
             $result['available']=true;
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
             $result['reason']=$e->getMessage();
+            $result['review_required']=true;
+            $result['customer_reason']='Bookboll needs to review the funds for this credit refund. You can request a review or choose the original payment method.';
         }
         return $result;
     }
@@ -82,6 +88,7 @@ final class CreditRefundFunding
                 'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'native_currency'=>$row['currency'],'native_amount_minor'=>$row['native_minor'],'available_at'=>now(),
                 'metadata'=>['title'=>'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],
+                    'reserve_policy'=>$row['reserve_policy']??null,
                     'consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String(),'refund_id'=>$refund->id],
             ]);
         }

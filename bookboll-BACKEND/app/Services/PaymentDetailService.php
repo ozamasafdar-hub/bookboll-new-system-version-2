@@ -201,8 +201,8 @@ final class PaymentDetailService
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
             'refund_review'=>\Illuminate\Support\Facades\DB::table('payment_refund_reviews')->where('payment_id',$source->id)->first(['status','reason','created_at']),
-            'provider_refund_review_allowed'=>!PaymentRefundAccess::platform($actor) && PaymentRefundAccess::canRefund($actor)
-                && (int)($source->financial_context['business_id']??0)===(int)AccessScope::businessId($actor),
+            'provider_refund_review_allowed'=>PaymentRefundAccess::canRefund($actor)
+                && (PaymentRefundAccess::platform($actor) || (int)($source->financial_context['business_id']??0)===(int)AccessScope::businessId($actor)),
             'wallet_adjustments'=>$this->walletAdjustments($actor, $source),
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],

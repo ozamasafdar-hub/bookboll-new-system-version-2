@@ -795,7 +795,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
       <template v-else>
         <!-- Host select-mode banner -->
         <div v-if="selectMode" class="ld-selbar">
-          <div class="ld-selbar-msg"><Trophy :size="16" /> Hosting your {{ selectKind }} — pick a date &amp; time for this venue</div>
+          <div class="ld-selbar-msg"><Trophy :size="16" /> <span><b>Choose your game time</b><small>Select a date and available slots below.</small></span></div>
           <button type="button" class="ld-selbar-cancel" @click="cancelSelect"><ArrowLeft :size="15" /> Back to venues</button>
         </div>
 
@@ -1163,8 +1163,9 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .ld-main h1 { font-size: 28px; font-weight: 900; color: var(--text, #0f172a); margin: 0; }
 
 /* Select mode (host picking this court for a game) */
-.ld-selbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; background: linear-gradient(135deg,var(--warning-bg, #fffbeb),var(--warning-bg, #fef3c7)); border: 1.5px solid var(--warning-border, #fcd34d); border-radius: 14px; padding: 12px 16px; position: sticky; top: 12px; z-index: 5; }
-.ld-selbar-msg { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 800; color: var(--warning-ink, #92400e); }
+.ld-selbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 20px 0; background: var(--brand-tint,#eff6ff); border: 1px solid var(--border,#dbeafe); border-radius: 12px; padding: 16px 18px; }
+.ld-selbar-msg { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 800; color: var(--brand-ink,var(--brand)); }
+.ld-selbar-msg svg{flex-shrink:0}.ld-selbar-msg span{display:grid;gap:4px}.ld-selbar-msg small{font-size:13px;font-weight:400;color:var(--text-muted)}
 .ld-selbar-actions { display: flex; align-items: center; gap: 8px; }
 .ld-selbar-cancel { display: inline-flex; align-items: center; gap: 5px; background: var(--surface, #ffffff); border: 1.5px solid var(--border, #e2e8f0); color: var(--text-secondary, #334155); font-weight: 700; font-size: 13.5px; padding: 9px 14px; border-radius: 999px; cursor: pointer; }
 .ld-selbar-go { display: inline-flex; align-items: center; gap: 6px; background: #b45309; color: #fff; font-weight: 800; font-size: 13.5px; padding: 9px 16px; border-radius: 999px; border: none; cursor: pointer; }

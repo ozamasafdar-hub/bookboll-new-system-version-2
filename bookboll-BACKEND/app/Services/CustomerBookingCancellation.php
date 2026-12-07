@@ -75,7 +75,7 @@ final class CustomerBookingCancellation
         if ($amount>0 && !$decision['review']) {
             $decision['credit_refund']=app(CreditRefundFunding::class)->preview($receipts->whereIn('type',['full','remaining'])->values());
             // Customers receive their amount/availability, not another party's wallet information.
-            $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor','native_balances']));
+            $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor','native_balances','review_required','customer_reason']));
         }
         return $decision;
     }
@@ -113,6 +113,22 @@ final class CustomerBookingCancellation
             }
         }
         return $this->cancelWithPlans($request);
+    }
+
+    public function requestCreditReview(Request $request)
+    {
+        $booking=$this->ownerBooking($request,false);
+        $decision=$this->decision($booking);
+        abort_unless($decision['early'] && !$decision['review'] && $decision['refund_minor']>0
+            && !empty($decision['credit_refund']['review_required']),409,'Review the current refund options first.');
+        DB::transaction(function()use($booking,$request){
+            foreach ($booking->payments()->where('method','online')->where('status','paid')->whereIn('type',['full','remaining'])->whereNull('payment_refund_id')->lockForUpdate()->get() as $p) {
+                DB::table('payment_refund_reviews')->insertOrIgnore(['payment_id'=>$p->id,'business_id'=>$p->financial_context['business_id']??null,
+                    'requested_by'=>$request->user()->id,'reason'=>'Customer requests a Bookboll credit refund. Funding shortfall requires review. Booking '.$booking->booking_id,
+                    'status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
+            }
+        });
+        return sendSuccess('Sent to Bookboll for review. Your booking and payment are unchanged.');
     }
 
     private function cancelWithPlans(Request $request, array $creditPlans=[])
