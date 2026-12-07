@@ -550,9 +550,8 @@ function venueName(id) { return venues.value.find(v => v.id === id)?.name || 'th
 // Group the on-arrival amounts by venue + date so the host sees each separate payment.
 const arrivalBreakdown = computed(() => {
   if (isGameLike.value) {
-    if (gOwned.value) return []
     const arrival = hostCharge.value.courtArrival
-    return arrival > 0 ? [{ name: venueName(gVenue.value), date: gDate.value, amount: arrival, games: 1 }] : []
+    return arrival > 0 ? [{ name: gVenueName.value || venueName(gVenue.value), date: gDate.value, amount: arrival, games: 1 }] : []
   }
   const map = {}
   rounds.value.forEach(rd => rd.games.forEach(gm => {
@@ -1298,7 +1297,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
            the host to publish before it lapses, with a Refresh to re-hold for a fresh window. -->
       <div v-if="holdActive || holdExpired" class="hg-hold" :class="{ warn: holdLow || holdExpired }">
         <Clock :size="15" />
-        <span v-if="holdActive" class="hg-hold-t">Your court{{ type === 'tournament' ? 's are' : ' is' }} reserved — <b>{{ holdMMSS }}</b> left. Publish to lock {{ type === 'tournament' ? 'them' : 'it' }} in.</span>
+        <span v-if="holdActive" class="hg-hold-t">Your court{{ type === 'tournament' ? 's are' : ' is' }} reserved — <b>{{ holdMMSS }}</b> left. Complete checkout to confirm.</span>
         <span v-else class="hg-hold-t">Reservation timed out — publish now to re-check &amp; secure your court{{ type === 'tournament' ? 's' : '' }}.</span>
         <button type="button" class="hg-hold-btn" :disabled="holdRefreshing" @click="refreshHolds">
           <Loader v-if="holdRefreshing" :size="13" class="hg-spin" /><RefreshCw v-else :size="13" /> {{ holdRefreshing ? 'Refreshing…' : 'Refresh' }}
@@ -2565,7 +2564,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-pay{padding:24px;border:1px solid var(--border);border-radius:16px}
 .hg-pay-total{background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:16px;border-radius:10px}
 .hg-review-title{overflow-wrap:anywhere}
-@media(max-width:650px){.hg-community-callout{flex-wrap:wrap}
+@media(max-width:650px){.hg-community-callout{flex-wrap:wrap}.hg-community-callout>div{flex-basis:calc(100% - 36px)}
 .hg-community-callout a{margin-left:32px}
 .hg-contact-fields{grid-template-columns:1fr}
 .hg-coverage{padding:14px}
