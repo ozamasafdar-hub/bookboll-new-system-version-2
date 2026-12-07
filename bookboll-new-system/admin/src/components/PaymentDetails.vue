@@ -212,7 +212,7 @@ onBeforeUnmount(() => { request++ })
         <RecordLinks @navigate="emit('close',{navigating:true})" v-if="(!providerPayment && !checkout || data?.records?.member_id) && !loading && !error" :booking-id="current.booking_id" :member-id="data?.records?.member_id" :booking-ref="current.booking_ref" :payment-id="sourceId" :hide-booking="current.can_view_booking === false" current="payment"/>
         <Teleport to="body"><div v-if="refundOpen" class="refund-choice-overlay" @click.self="!refundBusy&&(refundOpen=false)">
           <section v-dialog-focus class="refund-choice-dialog" role="dialog" aria-modal="true" aria-labelledby="refund-title" @keydown.esc.stop="!refundBusy&&(refundOpen=false)">
-            <header><div><h3 id="refund-title"><RotateCcw :size="19"/> Choose a refund method</h3><small>{{shortPaymentRef(sourceId)}}</small></div><button class="btn" aria-label="Close refund choices" :disabled="refundBusy" @click="refundOpen=false"><X :size="18"/></button></header>
+            <header><div><h3 id="refund-title"><RotateCcw :size="19"/> Choose a refund method</h3><small>{{shortPaymentRef({id:sourceId})}}</small></div><button class="btn" aria-label="Close refund choices" :disabled="refundBusy" @click="refundOpen=false"><X :size="18"/></button></header>
             <div class="refund-choice-body">
               <p v-if="data.refund_review?.status==='pending'" class="pay-notice">Refund review requested: {{data.refund_review.reason}}</p>
               <p v-if="data.refund_disabled_reason" class="pay-notice">{{data.refund_disabled_reason}}</p>
