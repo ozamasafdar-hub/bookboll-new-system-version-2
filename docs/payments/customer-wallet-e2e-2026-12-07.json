@@ -1,0 +1,256 @@
+{
+  "date": "2026-12-07",
+  "environment": "Railway preview",
+  "stripe_account": "acct_1UOIFBRNzQvTDvNU",
+  "live_money_moved": false,
+  "deployment": {
+    "commit": "fe45490a5c69929df8a2311a45e6e782c6b5a202",
+    "admin": "86db88e9-c505-45c3-a8e0-298499edcefa",
+    "marketplace": "910f9bdd-98e1-410d-9238-8e4212f83c83",
+    "status": "SUCCESS"
+  },
+  "stripe_refunds": [
+    {
+      "payment_id": 25201,
+      "refunds": [
+        {
+          "id": "re_3UjqM2RNzQvTDvNU0Ly5KZaH",
+          "amount": 10000,
+          "currency": "qar",
+          "status": "succeeded",
+          "balance_transaction": {
+            "id": "txn_3UjqM2RNzQvTDvNU0gqA3O2j",
+            "amount": -4171,
+            "fee": 0,
+            "net": -4171,
+            "currency": "aud"
+          }
+        }
+      ],
+      "provider_net_minor": -259,
+      "company_net_minor": 0,
+      "fx_adjustment_minor": 0
+    },
+    {
+      "payment_id": 25202,
+      "refunds": [
+        {
+          "id": "re_3UjqQdRNzQvTDvNU1VhJzYzW",
+          "amount": 10000,
+          "currency": "qar",
+          "status": "succeeded",
+          "balance_transaction": {
+            "id": "txn_3UjqQdRNzQvTDvNU12AQrNiL",
+            "amount": -4171,
+            "fee": 0,
+            "net": -4171,
+            "currency": "aud"
+          }
+        }
+      ],
+      "provider_net_minor": -259,
+      "company_net_minor": 0,
+      "fx_adjustment_minor": 0
+    },
+    {
+      "payment_id": 25203,
+      "refunds": [
+        {
+          "id": "re_3UjqRfRNzQvTDvNU1S3uAtM7",
+          "amount": 60000,
+          "currency": "qar",
+          "status": "succeeded",
+          "balance_transaction": {
+            "id": "txn_3UjqRfRNzQvTDvNU1d5SXO3s",
+            "amount": -25024,
+            "fee": 0,
+            "net": -25024,
+            "currency": "aud"
+          }
+        }
+      ],
+      "provider_net_minor": 0,
+      "company_net_minor": -1405,
+      "fx_adjustment_minor": 0
+    },
+    {
+      "payment_id": 25275,
+      "refunds": [
+        {
+          "id": "re_3UjqlERNzQvTDvNU1JT26LZP",
+          "amount": 1995,
+          "currency": "qar",
+          "status": "succeeded",
+          "balance_transaction": {
+            "id": "txn_3UjqlERNzQvTDvNU10KuY6t8",
+            "amount": -832,
+            "fee": 0,
+            "net": -832,
+            "currency": "aud"
+          }
+        }
+      ],
+      "provider_net_minor": -76,
+      "company_net_minor": 0,
+      "fx_adjustment_minor": 0
+    }
+  ],
+  "actual_record_checks": {
+    "commit": "fe45490a5c69929df8a2311a45e6e782c6b5a202",
+    "checks": {
+      "new refund recovery hold active": true,
+      "no spendable or reserved revoked credit": true,
+      "exact AUD pending restoration retained": true,
+      "synthetic bank evidence removed": true,
+      "provider retained costs only": true,
+      "event gateway fee stays with Bookboll": true,
+      "credit spend and returns net to zero": true,
+      "no stale paid flags on cancelled QA bookings": true
+    },
+    "host_pending_provider_recovery_minor": 12235,
+    "credit": {
+      "currency": "AUD",
+      "factor": 100,
+      "available_minor": 0,
+      "pending_minor": 0,
+      "reserved_minor": 0,
+      "spent_minor": 0,
+      "refund_pending_minor": 20019,
+      "debt_minor": 20019
+    }
+  },
+  "rollback_only_verifiers": [
+    {
+      "command": "preview:verify-customer-wallets",
+      "exit": 0,
+      "result": {
+        "passed": true,
+        "checks": [
+          "Event must end first",
+          "Stripe paid alone does not prove Wise receipt",
+          "Exact source bank evidence releases AUD credit",
+          "Credit deducted once",
+          "Provider receives AUD 36 from AUD 40 credit",
+          "Replay creates no duplicate provider income",
+          "Credit-only receipts fully cover booking",
+          "Month end reserves cleared credit provider share",
+          "Superadmin approval remains required",
+          "Month-end request is idempotent",
+          "Reserved provider payout blocks credit refund release",
+          "Cancelled reservation restores funded credit",
+          "Refund restores exact AUD debit",
+          "Already-paid provider funds cannot become spendable credit",
+          "Uncleared recovery does not fund a refund",
+          "Cleared provider recovery funds the refund",
+          "Recovered refund restores exact AUD amount",
+          "Mixed payment charges Stripe only for remainder",
+          "Abandoned checkout releases reservation",
+          "Saved QAR to AUD quote uses verified settlement reference",
+          "Bookboll-owned credit receipt creates no provider share",
+          "Cross-currency refund restores original AUD",
+          "Review hold prevents new spending"
+        ],
+        "external_money_moved": false,
+        "settlement_evidence": "synthetic rollback-only fixture",
+        "rows_persisted": 0
+      }
+    },
+    {
+      "command": "preview:verify-wallet-accounting",
+      "exit": 0,
+      "result": {
+        "wallet_accounting": "passed",
+        "assertions": 38,
+        "environment": "Railway preview",
+        "processor_evidence": "simulated",
+        "writes": "rolled back",
+        "external_money_moved": false
+      }
+    },
+    {
+      "command": "preview:verify-bookboll-wallet",
+      "exit": 0,
+      "result": {
+        "bookboll_wallet": "passed",
+        "assertions": 44,
+        "environment": "Railway preview",
+        "rolled_back": true,
+        "external_calls": false
+      }
+    },
+    {
+      "command": "preview:verify-accounting-journal",
+      "exit": 0,
+      "result": {
+        "accounting_journal": "passed",
+        "policy_version": "bookboll-accounting-2026-12-06-v1",
+        "checks": 49,
+        "literal_scenarios": 19,
+        "examples_sha256": "59cd3533c0f4d7e0d05d4c512ce2529cde8fd352344182bc4efe8d8e485e562b",
+        "database": "bookboll_preview",
+        "rolled_back": true,
+        "external_calls": false,
+        "dispatcher": "unchanged",
+        "boundary": "Synthetic shadow core and literal specifications only; not historical/full-source reconciliation or external bank settlement."
+      }
+    },
+    {
+      "command": "preview:verify-accounting-processor",
+      "exit": 0,
+      "result": {
+        "accounting_processor": "passed",
+        "checks": 15,
+        "database": "bookboll_preview",
+        "rolled_back": true,
+        "external_calls": false,
+        "dispatcher": "unchanged"
+      }
+    }
+  ],
+  "history": {
+    "at": "2026-12-07T04:48:42+03:00",
+    "journal_events": 0,
+    "unbalanced_journal_events": [],
+    "credit_overspend": [],
+    "stale_refunded_bookings": 0,
+    "shadow_readiness": {
+      "accounting_shadow_readiness": {
+        "policy_version": "bookboll-accounting-2026-12-06-v1",
+        "shadow_ingestion_enabled": false,
+        "authoritative": false,
+        "money_dispatcher": "existing system only",
+        "online_receipts": 6112,
+        "complete_receipt_snapshots": 88,
+        "by_module": {
+          "booking": 6059,
+          "event_join": 1,
+          "membership": 52
+        },
+        "gaps": {
+          "exact_settlement_amounts_missing": 6023,
+          "processing_cost_not_confirmed": 6017,
+          "saved_operator_missing": 1,
+          "saved_processing_payer_missing": 6017,
+          "settlement_identity_missing": 6017
+        },
+        "boundary": "Saved-field inventory only; not external account identity, complete-charge reconciliation, historical reconciliation or payout approval.",
+        "unresolved_receipt_snapshots": 6024
+      }
+    }
+  },
+  "boundaries": {
+    "stripe_to_wise": "Synthetic QA bridge was used and removed; no actual bank receipt proved",
+    "wise_transfers": [
+      {
+        "id": 2150060109,
+        "aud_minor": 10000
+      },
+      {
+        "id": 2150060110,
+        "aud_minor": 6000
+      }
+    ],
+    "wise_status": "Funded but blocked in processing by sandbox; actual sent and returned states not proven",
+    "journal": "Shadow ingestion disabled; zero journal events is not reconciliation proof"
+  }
+}
