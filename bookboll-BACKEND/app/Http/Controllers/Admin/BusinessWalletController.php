@@ -199,6 +199,10 @@ class BusinessWalletController extends Controller
             $e->setAttribute('can_view_booking', $b && AccessScope::canReadBooking($r->user(), $b)
                 && (! $listings || in_array((int) $b->listing_id, $listings, true))
                 && ($platform || empty($b->financial_context) || (($b->financial_context['operator'] ?? '') === 'provider' && (int) ($b->financial_context['business_id'] ?? 0) === (int) $w->business_id)));
+            $e->setAttribute('related_bookings',collect($e->related_bookings??[])->filter(fn($booking)=>AccessScope::canReadBooking($r->user(),$booking)
+                && (!$listings || in_array((int)$booking->listing_id,$listings,true))
+                && ($platform || empty($booking->financial_context) || (($booking->financial_context['operator']??'')==='provider' && (int)($booking->financial_context['business_id']??0)===(int)$w->business_id)))
+                ->map(fn($booking)=>['id'=>$booking->id,'booking_id'=>$booking->booking_id,'date'=>$booking->date,'start_time'=>$booking->start_time,'end_time'=>$booking->end_time,'status'=>$booking->status,'listing'=>$booking->listing?->only(['id','name']),'venue'=>$booking->venue?->only(['id','name'])])->values());
             // The wallet needs a booking summary, not the internal financial snapshot.
             $b?->makeHidden('financial_context');
         });

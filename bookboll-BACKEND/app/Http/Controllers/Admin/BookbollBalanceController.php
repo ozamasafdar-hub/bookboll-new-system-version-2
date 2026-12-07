@@ -123,7 +123,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r); $d=$this->filters($r);
         $rows=$wallet->statement($service->account('recorded'))->filter(function ($x) use ($d) {
             $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();
-            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',array_map(fn($key)=>$x[$key]??'', ['description','payment_ref','booking_ref','listing_name','venue_name']))),mb_strtolower($d['search'])))
+            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',array_map(fn($key)=>$x[$key]??'', ['description','payment_ref','booking_ref','listing_name','venue_name','checkout_search']))),mb_strtolower($d['search'])))
                 && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
                 && (empty($d['channel']) || $x['channel'] === $d['channel'])
                 && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : $x['state']===$d['status']));

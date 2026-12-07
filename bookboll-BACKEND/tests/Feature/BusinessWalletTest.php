@@ -561,3 +561,27 @@ it('links payment adjustments only inside the permitted wallet and filters their
     $rows=$this->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries?statement=1&entry_id='.$adjustment->id)->assertOk()->json('data.entries.data');
     expect($rows)->toHaveCount(1);
 });
+
+it('groups one Stripe checkout across bookings without merging refunds or another wallet', function () {
+    $a=walletBooking($this);$b=walletBooking($this);$p=walletReceipt($a);$q=walletReceipt($b);$q->update(['charge_id'=>$p->charge_id]);
+    $w=$this->ledger->wallet($this->business->id,'AUD');
+    foreach([$p,$q] as $pay){foreach(['online_payment'=>4000,'platform_fee'=>-400,'processing_fee'=>-100] as $type=>$amount)$w->entries()->create(['booking_id'=>$pay->booking_id,'payment_id'=>$pay->id,'description'=>'QA grouped checkout','event_key'=>'group-'.$pay->id.'-'.$type,'type'=>$type,'amount_minor'=>$amount,'available_at'=>now()]);}
+    $refund=$w->entries()->create(['booking_id'=>$a->id,'payment_id'=>$p->id,'description'=>'QA grouped refund','event_key'=>'group-refund','type'=>'refund','amount_minor'=>-3500,'available_at'=>now()]);
+    $this->actingAs($this->owner);
+    $rows=$this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->json('data.entries.data');
+    expect($rows)->toHaveCount(2);$credit=collect($rows)->firstWhere('kind','payment');
+    expect($credit['amount_minor'])->toBe(7000)->and($credit['gross_minor'])->toBe(8000)->and($credit['platform_minor'])->toBe(-800)->and($credit['processing_minor'])->toBe(-200)->and($credit['related_bookings'])->toHaveCount(2)->and($credit['balance_after_minor'])->toBe(7000);
+    expect($rows[0]['balance_after_minor'])->toBe(3500);
+    $filtered=$this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1&booking_id='.$b->id)->assertOk()->json('data.entries.data');
+    expect($filtered)->toHaveCount(1)->and($filtered[0]['amount_minor'])->toBe(7000)->and($filtered[0]['related_bookings'])->toHaveCount(2);
+    $q->update(['charge_id'=>'ch_separate_checkout']);
+    expect($this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->json('data.entries.total'))->toBe(3);
+});
+
+it('groups company statement checkout allocations while keeping its balances unchanged', function () {
+    $p=walletReceipt(walletBooking($this));$q=walletReceipt(walletBooking($this));
+    foreach([$p,$q] as $pay)$pay->forceFill(['charge_id'=>$p->charge_id,'financial_context'=>['operator'=>'provider','processing_fee_policy'=>App\Services\StripeProcessingFees::POLICY],'processing_cost'=>['status'=>'confirmed','payer'=>'provider','settlement_currency'=>'AUD','settlement_payment_minor'=>4000,'settlement_bookboll_fee_minor'=>400,'settlement_fee_minor'=>100,'balance_transaction_id'=>'txn_group']])->saveQuietly();
+    $wallet=app(App\Services\BookbollWallet::class);$account=app(App\Services\BookbollTreasury::class)->account('recorded');$before=$wallet->balances($account);
+    $rows=$wallet->statement($account)->where('type','receipt');
+    expect($rows)->toHaveCount(1)->and($rows->first()['amount_minor'])->toBe(800)->and($rows->first()['related_bookings'])->toHaveCount(2)->and($rows->first()['payment_id'])->toBe($p->id)->and($wallet->balances($account))->toBe($before);
+});

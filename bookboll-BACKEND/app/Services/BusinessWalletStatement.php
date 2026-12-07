@@ -16,14 +16,14 @@ class BusinessWalletStatement
         // A payment and its deductions are one wallet credit. Processing hold
         // transfers net to zero and must never look like extra payments/refunds.
         $key = "CASE
-            WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',payment_id)
+            WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',COALESCE((SELECT CONCAT(currency,':',COALESCE(NULLIF(charge_id,''),NULLIF(payment_intent_id,''),CONCAT('id:',id))) FROM payments WHERE payments.id=business_wallet_entries.payment_id),payment_id))
             WHEN event_key LIKE 'settlement-refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),':',SUBSTRING_INDEX(event_key,':',-1))
             WHEN event_key LIKE 'refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),IF(event_key LIKE '%:release',':release',':original'))
             ELSE CONCAT('entry:',id) END";
         $base = DB::table('business_wallet_entries')->where('wallet_id', $wallet->id)->select('*')->selectRaw("$key AS statement_key");
         $groups = DB::query()->fromSub(clone $base, 'ledger')->selectRaw("statement_key, MIN(id) AS first_id,
-            COALESCE(MAX(CASE WHEN type = 'online_payment' THEN id END), MAX(CASE WHEN type IN ('refund','refund_failed') THEN id END), MIN(id)) AS entry_id,
-            MIN(created_at) AS recorded_at, MAX(payment_id) AS payment_id, SUM(amount_minor) AS net_minor,
+            COALESCE(MIN(CASE WHEN type = 'online_payment' THEN id END), MAX(CASE WHEN type IN ('refund','refund_failed') THEN id END), MIN(id)) AS entry_id,
+            MIN(created_at) AS recorded_at, MIN(payment_id) AS payment_id, SUM(amount_minor) AS net_minor,
             SUM(CASE WHEN type='online_payment' THEN amount_minor ELSE 0 END) AS gross_minor,
             SUM(CASE WHEN type='platform_fee' THEN amount_minor ELSE 0 END) AS platform_minor,
             SUM(CASE WHEN type='processing_fee' THEN amount_minor ELSE 0 END) AS processing_minor,
@@ -80,8 +80,15 @@ class BusinessWalletStatement
         $stripeStates = app(StripeWalletAvailability::class)->paymentStates($paymentIds->all());
         $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
         $handovers=app(FinancialHandoverDetails::class)->forLots($rows->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers) {
+        $members=DB::query()->fromSub(clone $base,'members')->whereIn('statement_key',$page->getCollection()->pluck('statement_key'))->get()->groupBy('statement_key');
+        $bookings=\App\Models\Booking::whereIn('id',$members->flatten(1)->pluck('booking_id')->filter()->unique())->with(['listing:id,name','venue:id,name'])->get()->keyBy('id');
+        $payments=\App\Models\Payment::with('paymentRefund')->whereIn('id',$members->flatten(1)->pluck('payment_id')->filter()->unique())->get()->keyBy('id');
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments) {
             $entry = $rows[$group->entry_id];
+            $parts=$members->get($group->statement_key,collect());
+            $entry->setAttribute('related_bookings',$parts->pluck('booking_id')->filter()->unique()->map(fn($id)=>$bookings->get($id))->filter()->values());
+            $entry->setAttribute('allocation_payment_ids',$parts->pluck('payment_id')->filter()->unique()->values());
+            $entry->setAttribute('booking_count',$entry->related_bookings->count());
             $entry->setAttribute('handover',$handovers[$entry->metadata['handover_lot_id']??0]??null);
             $refund = $refunds->get($entry->payment?->payment_refund_id);
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
@@ -96,6 +103,11 @@ class BusinessWalletStatement
                 $status=$entry->stripe_settlement_required?($stripeStates[$group->payment_id]['status']??'Under process'):'Completed';
             }
             $entry->setAttribute('amount_minor',(int)$group->net_minor);
+            if ($group->kind==='payment' && $entry->allocation_payment_ids->count()>1) {
+                $statuses=$entry->allocation_payment_ids->map(fn($id)=>$payments->get($id)?->status)->unique();
+                if($entry->allocation_payment_ids->contains(fn($id)=>$payments->get($id)?->paymentRefund && !in_array($payments->get($id)->paymentRefund->status,['succeeded','failed','canceled','cancelled'],true))) $status='Refund pending';
+                elseif($statuses->contains('refunded')) $status=$statuses->count()>1?'Partially refunded':'Refunded';
+            }
             $entry->setAttribute('statement_id',$group->statement_key);
             $entry->setAttribute('kind',$group->kind);
             $entry->setAttribute('statement_status',$status);

@@ -159,7 +159,19 @@ class BookbollWallet
     public function statement(BookbollTreasuryAccount $a): Collection
     {
         app(FinancialHandoverAccounting::class)->synchronize(null,true);
-        $rows = $this->rows();
+        $rows = $this->rows()->groupBy(fn($r)=>!empty($r['charge_id']) ? 'charge:'.$r['original_currency'].':'.$r['charge_id'] : $r['key'])->map(function($parts){
+            $row=$parts->sortBy('payment_id')->first();
+            $row['related_bookings']=$parts->filter(fn($r)=>!empty($r['booking_id']))->map(fn($r)=>['id'=>$r['booking_id'],'booking_id'=>$r['booking_ref'],'listing_name'=>$r['listing_name']])->unique('id')->values()->all();
+            $row['allocation_payment_ids']=$parts->pluck('payment_id')->values()->all();
+            $row['checkout_search']=$parts->map(fn($r)=>implode(' ',[$r['payment_ref']??'', $r['booking_ref']??'', $r['listing_name']??'', $r['venue_name']??'']))->implode(' ');
+            if($parts->count()>1){
+                foreach(array_keys($row) as $field) if(str_ends_with($field,'_minor')) $row[$field]=$parts->contains(fn($r)=>($r[$field]??null)===null)?null:(int)$parts->sum($field);
+                $row['description']=count($row['related_bookings'])>1?'Online payment · '.count($row['related_bookings']).' bookings':'Online payment';
+                $row['state']=$parts->pluck('state')->unique()->count()>1?'Mixed · view payment':$row['state'];
+                $row['booking_id']=null;$row['booking_ref']=null;$row['listing_name']=null;
+            }
+            return $row;
+        })->values();
         $local=$this->localEntries($a);
         $handovers=app(FinancialHandoverDetails::class)->forLots($local->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
         $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
