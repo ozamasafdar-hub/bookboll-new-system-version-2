@@ -8,7 +8,7 @@ import { ensureSignedIn } from '../../lib/authGate.js'
 import { setCheckoutSession, clearCheckoutSession, checkoutSession } from '../../customer/bookingSession.js'
 import { useSeo, productLd } from '../../lib/seo.js'
 import { facilityPath } from '../../lib/cityPages.js'
-import { hostDraft } from '../../customer/hostDraft.js'
+import { hostDraft, saveHostDraft } from '../../customer/hostDraft.js'
 import { loadListing } from '../../customer/data.js'
 import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
 import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
@@ -70,7 +70,7 @@ const selectKind = computed(() => route.query.host === 'tournament' ? 'match' : 
 async function useForGame() {
   const sel = (selectedByDate.value[date.value] || []).slice().sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
   if (!sel.length) return
-  // Reserve the picked slots for this device (the same 10-min hold a normal checkout uses)
+  // Event setup has a 20-minute hold, separate from ordinary booking checkout.
   // so nobody grabs them while the host finishes setting up, and pass the deadline back so
   // the wizard can show a countdown. Best-effort: degrades to no-hold if holds aren't live.
   let holdExpiresAt = 0
@@ -79,11 +79,13 @@ async function useForGame() {
     if (held && held.ok === false) { err.value = 'That time was just taken — please pick another slot.'; loadDay(); return }
     if (held?.expiresAt) holdExpiresAt = new Date(held.expiresAt).getTime()
   } catch { /* holds unavailable — proceed without a reservation */ }
-  hostDraft.selectedCourtId = route.params.id
-  hostDraft.gameDate = date.value
-  hostDraft.gameSlots = sel.map(s => ({ start_time: s.start_time, end_time: s.end_time, price: Number(s.price) || 0 }))
-  hostDraft.pickHoldExpiresAt = holdExpiresAt
-  hostDraft.active = true
+  saveHostDraft({
+    type: route.query.host || 'game',
+    selectedCourtId: route.params.id,
+    gameDate: date.value,
+    gameSlots: sel.map(s => ({ start_time: s.start_time, end_time: s.end_time, price: Number(s.price) || 0 })),
+    pickHoldExpiresAt: holdExpiresAt,
+  })
   router.push('/host-game')
 }
 function cancelSelect() { router.push('/host-game') }
