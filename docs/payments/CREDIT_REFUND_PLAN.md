@@ -1,6 +1,6 @@
 # Optional Bookboll credit refunds
 
-Status: implementation in progress, 7 December 2026. Owner approved fully funded credit only, recorded customer agreement, and direct provider-owner/admin refunds within policy with platform review for exceptions. No production release authorized.
+Status: implemented and deployed to Railway preview, 7 December 2026. Owner approved fully funded credit only, recorded customer agreement, direct provider-owner/admin refunds within policy with platform review for exceptions, and optional event cancellation preference with bank refund as default. [Acceptance evidence and external limits](credit-refund-e2e-2026-12-07.md). No production release authorized.
 
 ## Customer outcome
 
