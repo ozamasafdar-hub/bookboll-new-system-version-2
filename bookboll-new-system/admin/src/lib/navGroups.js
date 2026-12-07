@@ -59,7 +59,7 @@ export const NAV_GROUPS = [
     { path: '/payout-requests', label: 'Payout requests', icon: Banknote, desc: 'Approve payouts and track bank transfers or returns' },
     { path: '/bookboll-fees', label: 'Bookboll fees', icon: Banknote, desc: 'Platform fees by payment' },
     { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings, transfer fees and receipts' },
-    { path: '/customer-wallets', label: 'Customer wallets', icon: Wallet, desc: 'AUD booking credit, funding and returns' },
+    { path: '/customer-wallets', label: 'Customer wallets', icon: Wallet, desc: 'Customer credit, AUD backing and returns' },
   ]},
   { key: 'website', label: 'My Website', icon: Globe2,
     blurb: 'Create, edit and publish your own booking website with your own branding — customers book you directly, no coding needed.',

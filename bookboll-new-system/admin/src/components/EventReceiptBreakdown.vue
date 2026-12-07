@@ -18,7 +18,7 @@ const creditLabel = status => ({ reversed:'Reversed', held:'On hold for refund',
       <div v-if="payment.host_credit>0" class="event-receipt-credit"><dt><WalletCards :size="16"/> Host booking credit<small>{{payment.host_name || 'Event host'}} · {{creditLabel(payment.credit_status)}}</small></dt><dd>{{money(payment.host_credit,payment.currency)}}</dd></div>
       <div v-if="payment.arrival_due>0" class="event-receipt-arrival"><dt>Pay directly to host at arrival<small>Not collected by Bookboll; payment is unverified</small></dt><dd>{{money(payment.arrival_due,payment.currency)}}</dd></div>
     </dl>
-    <p v-if="payment.credit_aud_minor" class="event-receipt-note">AUD credit recorded: {{ money(payment.credit_aud_minor / 100,'AUD') }}</p><p v-if="payment.host_credit>0" class="event-receipt-note">Host credit is held in AUD and becomes spendable after the event ends and its funds clear into Wise. It cannot be withdrawn.</p>
+    <p v-if="payment.credit_aud_minor" class="event-receipt-note">AUD backing recorded: {{ money(payment.credit_aud_minor / 100,'AUD') }}</p><p v-if="payment.host_credit>0" class="event-receipt-note">Host credit keeps the event currency and becomes spendable after the event ends and its funds clear into Wise. It cannot be withdrawn.</p>
     <p class="event-receipt-note"><ShieldCheck :size="15"/> Joiner cancellation and no-show are non-refundable. Host or platform cancellation refunds the online payment.</p>
     <router-link v-if="payment.can_view_event" class="event-receipt-link" :to="{path:'/moderation',query:{event:String(payment.event_id)}}" @click="$emit('navigate')">View event <ArrowUpRight :size="15"/></router-link>
   </section>

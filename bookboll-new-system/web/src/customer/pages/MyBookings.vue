@@ -20,6 +20,10 @@ const cancelling = ref('')
 const view = ref('upcoming')
 const search = ref('')
 const cur = computed(() => selectedCountry.value?.currency_code || '')
+const creditMoney = (minor, currency) => {
+  const format = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' })
+  return format.format(Number(minor || 0) / 10 ** format.resolvedOptions().maximumFractionDigits)
+}
 const signedIn = computed(() => isCustomer.value && !!getCustomerToken())
 
 function canCancel(b) {
@@ -70,15 +74,15 @@ async function confirmCancellation() {
     await router.push({ path:'/terms', query:{ cancellation:'late' }, hash:'#refunds' })
     return
   }
-  notice.value = result.cancellation.state === 'credited' ? `Booking cancelled. AUD ${(result.cancellation.credit_issued.amount_minor/100).toFixed(2)} is available in your Bookboll wallet.`
+  notice.value = result.cancellation.state === 'credited' ? `Booking cancelled. ${creditMoney(result.cancellation.credit_issued.amount_minor, result.cancellation.credit_issued.currency)} is available in your Bookboll wallet.`
     : result.cancellation.state === 'refunded' ? 'Booking cancelled. Your refund has been issued to the original payment method.'
     : result.cancellation.state === 'review' ? 'Booking cancelled. Your payment needs review. Contact Bookboll with your booking reference.'
     : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
     : 'Booking cancelled. Your online refund is being processed.'
   if (Number(result.cancellation.booking_credit_refund_amount) > 0) {
     const creditNotice = result.cancellation.booking_credit_refund_state === 'returned'
-      ? 'The exact AUD credit has been returned to your wallet.'
-      : 'Your AUD credit refund is pending in your wallet. It becomes spendable once its backing funds are recovered.'
+      ? 'The exact credit has been returned to your wallet.'
+      : 'Your credit refund is pending in your wallet. It becomes spendable once its backing funds are recovered.'
     notice.value = Number(result.cancellation.refund_amount) > 0
       ? `${notice.value} ${creditNotice}`
       : `Booking cancelled. ${creditNotice}`
@@ -128,8 +132,8 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
         <RefundMethodChoice v-if="estimate.state==='preview'&&Number(estimate.refund_amount)>0&&!estimate.review" v-model="refundMethod" v-model:agreed="refundAgreed" :credit="estimate.credit_refund" :amount="refundMoney(estimate.refund_amount)" :busy="!!cancelling"/>
         <dl v-else><div><dt>{{estimate.state==='credited'?'Refunded as Bookboll credit':'Online refund'}}</dt><dd>{{refundMoney(estimate.refund_amount)}}</dd></div></dl>
-        <p v-if="estimate.state==='credited'">AUD {{(estimate.credit_issued.amount_minor/100).toFixed(2)}} was credited to your Bookboll wallet.</p>
-        <p v-if="Number(estimate.booking_credit_refund_amount) > 0"><strong>AUD {{Number(estimate.booking_credit_refund_amount).toFixed(2)}} credit returned.</strong> The exact credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded.</p>
+        <p v-if="estimate.state==='credited'">{{creditMoney(estimate.credit_issued.amount_minor, estimate.credit_issued.currency)}} was credited to your Bookboll wallet.</p>
+        <p v-if="Number(estimate.booking_credit_refund_amount) > 0"><strong>{{creditMoney(estimate.booking_credit_refund_minor, estimate.booking_credit_currency)}} credit returned.</strong> The exact credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded.</p>
         <p v-if="estimate.state === 'refunded' && Number(estimate.refund_amount) > 0">Your refund was issued to the original payment method.</p>
         <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
         <RouterLink :to="{ path: '/terms', query: $route.query, hash: '#refunds' }" target="_blank" rel="noopener">Read the cancellation terms</RouterLink>

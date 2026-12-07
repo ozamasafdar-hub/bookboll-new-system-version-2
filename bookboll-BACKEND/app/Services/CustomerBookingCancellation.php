@@ -66,16 +66,16 @@ final class CustomerBookingCancellation
         $onlinePaid = $booking->payment_method === 'online_payment' && $booking->payment_status === 'fully_paid';
         if ($timing['early'] && $onlinePaid && $receipts->isEmpty() && $creditReceipts->isEmpty() && !$booking->payments()->where('status','refunded')->exists()) $review = true;
         $amount = array_sum(array_column($groups, 'minor'));
-        $creditRefund = $timing['early'] ? $creditReceipts->where('type','!=','deposit')->sum(fn($p)=>(int)($p->financial_context['credit_aud_minor']??0)) : 0;
+        $creditRefund = $timing['early'] ? $creditReceipts->where('type','!=','deposit')->sum(fn($p)=>Money::toMinor($p->amount,$p->currency)) : 0;
         $decision = $timing + ['currency' => $currency, 'refund_minor' => $amount, 'refund_amount' => Money::toMajor($amount, $currency),
-            'booking_credit_refund_minor'=>$creditRefund, 'booking_credit_refund_amount'=>Money::toMajor($creditRefund,'AUD'),'booking_credit_currency'=>'AUD',
+            'booking_credit_refund_minor'=>$creditRefund, 'booking_credit_refund_amount'=>Money::toMajor($creditRefund,$currency),'booking_credit_currency'=>$currency,
             'deposit_amount' => Money::toMajor($deposit, $currency), 'deposit_paid' => $deposit > 0 || $booking->hasPaidDeposit(),
             'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty()))];
         $decision['fingerprint'] = hash('sha256', json_encode([$booking->id, $decision]));
         if ($amount>0 && !$decision['review']) {
             $decision['credit_refund']=app(CreditRefundFunding::class)->preview($receipts->whereIn('type',['full','remaining'])->values());
             // Customers receive their amount/availability, not another party's wallet information.
-            $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor']));
+            $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor','native_balances']));
         }
         return $decision;
     }
@@ -86,7 +86,7 @@ final class CustomerBookingCancellation
         if ($bookingId && ($decision['booking_credit_refund_minor'] ?? 0) > 0) {
             $uses = \App\Models\CustomerBookingCreditUse::where('booking_id', $bookingId)
                 ->whereIn('state', ['returned', 'refund_pending'])->get();
-            $returned = (int) $uses->where('state', 'returned')->sum('amount_minor');
+            $returned = (int) $uses->where('state', 'returned')->sum(fn($u)=>($decision['booking_credit_currency']??'AUD')===$u->credit->native_currency ? ($u->native_amount_minor ?? $u->amount_minor) : $u->amount_minor);
             $decision['booking_credit_refund_state'] = $returned >= $decision['booking_credit_refund_minor'] ? 'returned' : 'pending';
             $decision['booking_credit_returned_minor'] = min($returned, $decision['booking_credit_refund_minor']);
         }

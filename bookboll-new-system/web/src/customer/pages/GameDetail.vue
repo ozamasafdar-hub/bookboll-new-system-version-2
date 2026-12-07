@@ -779,7 +779,7 @@ function hostAgain() {
               <button type="button" class="gd-vis-toggle" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
             </div>
             <button v-if="pendingCount && !paymentSummary" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
-            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your 80% share becomes AUD booking credit after the event ends and funds clear. It cannot be withdrawn.' : 'Collect the remaining 70% from each guest on arrival.' }}</div>
+            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your 80% share becomes booking credit in the event currency after the event ends and funds clear. It cannot be withdrawn.' : 'Collect the remaining 70% from each guest on arrival.' }}</div>
             <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
             <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host this again</button>
             <button class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>

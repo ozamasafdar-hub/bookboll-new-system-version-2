@@ -36,8 +36,8 @@ class VerifyCustomerWalletPreview extends Command
             $source=Payment::withoutEvents(fn()=>Payment::forceCreate(['payment_id'=>'QA-CREDIT-'.$id,'user_id'=>$user->id,'source_type'=>'event_join','method'=>'online','type'=>'full','status'=>'paid','amount'=>$gross/40,'currency'=>'QAR','paid_at'=>now(),'charge_id'=>'ch_qa_credit_'.$id,
                 'financial_context'=>['operator'=>'event_host','total_minor'=>$gross*5/2,'host_credit_minor'=>$host*5/2,'platform_fee_minor'=>$fee*5/2,'net_fee_minor'=>$fee*5/2,'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY],
                 'processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','settlement_currency'=>'AUD','settlement_payment_minor'=>$gross,'settlement_bookboll_fee_minor'=>$fee,'settlement_fee_minor'=>300,'balance_transaction_id'=>'txn_qa_credit_'.$id]]));
-            $credit=Credit::create(['user_id'=>$user->id,'payment_id'=>$source->id,'game_id'=>0,'request_id'=>0,'currency'=>'AUD','amount_minor'=>$host,'available_at'=>now()->addHour()]);
-            $available=fn()=>$creditService->statement($user)['balances'][0]['available_minor'];
+            $credit=Credit::create(['user_id'=>$user->id,'payment_id'=>$source->id,'game_id'=>0,'request_id'=>0,'currency'=>'AUD','amount_minor'=>$host,'native_currency'=>'QAR','native_amount_minor'=>(int)($host*5/2),'available_at'=>now()->addHour()]);
+            $available=fn()=>$creditService->statement($user)['backing']['available_minor'];
             $this->same($available(),0,'Event must end first');$credit->update(['available_at'=>now()->subHour()]);
             $this->same($available(),0,'Stripe paid alone does not prove Wise receipt');
             $po='po_qa_credit_'.$id;
@@ -45,14 +45,14 @@ class VerifyCustomerWalletPreview extends Command
             DB::table('stripe_wallet_payouts')->insert(['payout_id'=>$po,'currency'=>'AUD','status'=>'paid','automatic'=>true,'reconciliation_status'=>'completed','payout_created_at'=>now()->subDay(),'arrival_at'=>now(),'paid_at'=>now(),'checked_at'=>now(),'transactions_synced_at'=>now()]);
             DB::table('stripe_wallet_payout_items')->insert(['payout_id'=>$po,'charge_id'=>$source->charge_id,'balance_transaction_id'=>'txn_qa_credit_'.$id,'currency'=>'AUD']);
             DB::table('bookboll_wise_deposits')->insert(['account_id'=>$account->id,'wise_reference'=>'qa-credit-'.$id,'stripe_payout'=>$po,'wise_balance'=>'qa-synthetic-rollback','received_minor'=>$gross-300,'company_minor'=>$fee-300,'received_at'=>now()]);
-            $this->same($available(),$host,'Exact source bank evidence releases AUD credit');
-            $makeBooking=function(string $operator='provider',int $minor=4000,string $currency='AUD')use($user,$business,$venue,$listing){
+            $this->same($available(),$host,'Exact source bank evidence releases AUD backing for QAR credit');
+            $makeBooking=function(string $operator='provider',int $minor=10000,string $currency='QAR')use($user,$business,$venue,$listing){
                 $ctx=['wallet_version'=>2,'operator'=>$operator,'business_id'=>$business->id,'channel'=>'marketplace','total_minor'=>$minor,'net_fee_minor'=>intdiv($minor,10),'currency'=>$currency];
                 $b=Booking::create(['user_id'=>$user->id,'venue_id'=>$venue->id,'listing_id'=>$listing->id,'date'=>now()->addMonths(2)->toDateString(),'start_time'=>'17:00','end_time'=>'18:00','subtotal'=>$minor/100,'total_price'=>$minor/100,'currency'=>$currency,'status'=>'pending','origin'=>'bookboll_web','payment_method'=>'online_payment']);
                 $b->forceFill(['financial_context'=>$ctx])->saveQuietly();
                 Payment::create(['payment_id'=>'QA-CREDIT-BOOKING-'.Str::uuid(),'booking_id'=>$b->id,'user_id'=>$user->id,'amount'=>$minor/100,'currency'=>$currency,'status'=>'pending','method'=>'online','type'=>'full','financial_context'=>$ctx]);return $b;
             };
-            $b=$makeBooking();$quote=app(CustomerCreditQuote::class)->create($user,'AUD',4000);
+            $b=$makeBooking();$quote=app(CustomerCreditQuote::class)->create($user,'QAR',10000);
             $creditService->reserve($user,[$b->id],$quote['id']);$creditService->consumeBookings([$b->id]);$creditService->consumeBookings([$b->id]);
             $wallet=$ledger->wallet($business->id,'AUD');$use=CreditUse::where('booking_id',$b->id)->firstOrFail();
             $this->same($available(),$host-4000,'Credit deducted once');
@@ -68,7 +68,7 @@ class VerifyCustomerWalletPreview extends Command
             $payout->update(['status'=>'cancelled']);$creditService->reconcileReturns($b->id);
             $this->same($use->fresh()->state,'returned','Cancelled reservation restores funded credit');
             $this->same($available(),$host,'Refund restores exact AUD debit');
-            $b2=$makeBooking();$q2=app(CustomerCreditQuote::class)->create($user,'AUD',4000);$creditService->reserve($user,[$b2->id],$q2['id']);$creditService->consumeBookings([$b2->id]);
+            $b2=$makeBooking();$q2=app(CustomerCreditQuote::class)->create($user,'QAR',10000);$creditService->reserve($user,[$b2->id],$q2['id']);$creditService->consumeBookings([$b2->id]);
             $ledger->entry($wallet,'qa-credit-paid-'.$id,'payout',-3600,now(),['stripe_settlement_required'=>false]);
             $creditService->cancelBooking($b2,true);$use2=CreditUse::where('booking_id',$b2->id)->firstOrFail();
             $this->same($use2->state,'refund_pending','Already-paid provider funds cannot become spendable credit');
@@ -77,7 +77,7 @@ class VerifyCustomerWalletPreview extends Command
             $recovery->update(['available_at'=>now()->subSecond()]);$creditService->reconcileReturns($b2->id);
             $this->same($use2->fresh()->state,'returned','Cleared provider recovery funds the refund');
             $this->same($available(),$host,'Recovered refund restores exact AUD amount');
-            $mixed=$makeBooking('provider',$host+2000);$q=app(CustomerCreditQuote::class)->create($user,'AUD',$host+2000);$creditService->reserve($user,[$mixed->id],$q['id']);
+            $mixed=$makeBooking('provider',(int)($host*5/2)+2000);$q=app(CustomerCreditQuote::class)->create($user,'QAR',(int)($host*5/2)+2000);$creditService->reserve($user,[$mixed->id],$q['id']);
             $this->same((int)round(Payment::where('booking_id',$mixed->id)->where('method','online')->value('amount')*100),2000,'Mixed payment charges Stripe only for remainder');
             $creditService->cancelBooking($mixed,false);$this->same($available(),$host,'Abandoned checkout releases reservation');
             $cross=$makeBooking('bookboll',5000,'QAR');$q=app(CustomerCreditQuote::class)->create($user,'QAR',5000);
@@ -85,7 +85,9 @@ class VerifyCustomerWalletPreview extends Command
             $this->same($q['aud_minor'],$expectedAud,'Saved QAR to AUD quote uses verified settlement reference');
             $creditService->reserve($user,[$cross->id],$q['id']);$creditService->consumeBookings([$cross->id]);
             $this->same($ledger->balances($wallet)['available_minor'],0,'Bookboll-owned credit receipt creates no provider share');
-            $creditService->cancelBooking($cross,true);$this->same($available(),$host,'Cross-currency refund restores original AUD');
+            $creditService->cancelBooking($cross,true);$this->same($available(),$host,'Native refund restores original AUD backing');
+            $this->same($creditService->statement($user)['balances'][0]['available_minor'],(int)($host*5/2),'Refund restores exact QAR face value');
+            try{app(CustomerCreditQuote::class)->create($user,'AUD',1000);throw new \RuntimeException('Cross-currency credit incorrectly allowed');}catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){$this->checks[]='Credit cannot pay another currency';}
             $credit->update(['blocked_at'=>now(),'blocked_reason'=>'QA review']);$this->same($available(),0,'Review hold prevents new spending');
             $this->line(json_encode(['passed'=>true,'checks'=>$this->checks,'external_money_moved'=>false,'settlement_evidence'=>'synthetic rollback-only fixture','rows_persisted'=>0],JSON_PRETTY_PRINT));return self::SUCCESS;
         }catch(\Throwable $e){$this->error($e->getMessage().' at '.$e->getFile().':'.$e->getLine());return self::FAILURE;}

@@ -1301,7 +1301,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <button type="button" class="hg-tk hg-tk-online" :class="{ on: effectiveTicketMode === 'full_online' }" :aria-pressed="effectiveTicketMode === 'full_online'" @click="f.payment_mode = 'full_online'">
               <span class="hg-tk-t"><CreditCard :size="20" /> Full online payment <span class="hg-tk-chip">Recommended</span></span>
               <strong>20% Bookboll fee</strong>
-              <span class="hg-tk-d">Guests pay the full spot price online. Your 80% becomes AUD booking credit after the event and funds clear.</span>
+              <span class="hg-tk-d">Guests pay the full spot price online. Your 80% becomes booking credit in the event currency after the event and funds clear.</span>
               <span class="hg-tk-foot">Use it for future bookings. No cash withdrawals.</span>
             </button>
             <button type="button" class="hg-tk hg-tk-deposit" :class="{ on: effectiveTicketMode === 'deposit' }" :aria-pressed="effectiveTicketMode === 'deposit'" @click="f.payment_mode = 'deposit'">

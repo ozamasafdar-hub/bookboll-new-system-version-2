@@ -50,3 +50,24 @@ it('blocks consent omissions and payout-reserved funds without posting a refund'
     expect(fn()=>$service->post($this->scope,$this->request))->toThrow(DomainException::class,'Cleared owner funds');
     expect(DB::table('accounting_events')->where('purpose','refund_authorized')->count())->toBe(0);
 });
+
+it('balances native-credit FX gains and losses against company funds without new cash',function(int $target){
+    $event=(new CreditRefundPosting($this->journal))->post($this->scope,$this->request);
+    $this->journal->post($this->scope,['movement_id'=>'company-funding','purpose'=>'funding','allocation_id'=>'company','actor'=>'test','reason'=>'Verified company funding fixture','occurred_at'=>'2026-12-04T01:00:00Z','source'=>[]],[
+        ['account'=>'A_WISE','owner'=>'treasury','currency'=>'AUD','location'=>'wise:1','side'=>'debit','amount_minor'=>1000],
+        ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','currency'=>'AUD','location'=>'wise:1','side'=>'credit','amount_minor'=>1000],
+    ]);
+    $company=intdiv($target,10);$spend=new BookingCreditPosting($this->journal);
+    $use=['id'=>'native-use','capture_event_id'=>$this->capture,'credit_refund_event_id'=>$event,'source_receipt_id'=>'payment:1',
+        'currency'=>'AUD','amount_minor'=>2000,'tender_aud_minor'=>$target,'company_minor'=>$company,'operator'=>'provider','business_id'=>17,'occurred_at'=>'2026-12-05T00:00:00Z'];
+    $id=$spend->spend($this->scope,$use);expect($spend->spend($this->scope,$use))->toBe($id);
+    expect($this->journal->balance($this->scope,'A_WISE','treasury','AUD'))->toBe(5000)
+        ->and($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-2000)
+        ->and($this->journal->balance($this->scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(-($target-$company))
+        ->and($this->journal->balance($this->scope,'L_COMPANY_DEFERRED','company','AUD'))->toBe(-(1000+$company-($target-2000)));
+    $proof=['state'=>'returned','occurred_at'=>'2026-12-06T00:00:00Z'];$returned=$spend->returnCredit($this->scope,'native-use',$proof);
+    expect($spend->returnCredit($this->scope,'native-use',$proof))->toBe($returned);
+    expect($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-4000)
+        ->and($this->journal->balance($this->scope,'L_COMPANY_DEFERRED','company','AUD'))->toBe(-1000)
+        ->and($this->journal->balance($this->scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(0);
+})->with([1900,2100]);

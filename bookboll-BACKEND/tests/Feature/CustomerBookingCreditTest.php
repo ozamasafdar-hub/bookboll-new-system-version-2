@@ -24,6 +24,7 @@ beforeEach(function () {
     Schema::create('loyalty_checkout_quotes',function(Blueprint $t){$t->id();$t->string('quote_id')->nullable();});
     (require database_path('migrations/2026_12_10_000002_create_customer_booking_credits.php'))->up();
     (require database_path('migrations/2026_12_11_000001_add_credit_refund_delivery.php'))->up();
+    (require database_path('migrations/2026_12_12_000001_add_native_customer_credit.php'))->up();
     Schema::create('bookboll_treasury_accounts',function(Blueprint $t){$t->id();$t->string('mode')->unique();$t->string('currency');$t->timestamps();});
     Schema::create('bookboll_treasury_entries',function(Blueprint $t){$t->id();$t->unsignedBigInteger('account_id');$t->unsignedBigInteger('payment_id');$t->string('event_key')->unique();$t->string('type');$t->bigInteger('amount_minor');$t->string('description');$t->json('metadata')->nullable();$t->timestamps();});
     Schema::create('stripe_wallet_payouts',function(Blueprint $t){$t->string('payout_id');$t->string('currency');$t->string('status');$t->boolean('automatic');$t->string('reconciliation_status');$t->timestamp('transactions_synced_at');});
@@ -37,7 +38,7 @@ beforeEach(function () {
     $this->source=Payment::forceCreate(['user_id'=>$this->user->id,'source_type'=>'event_join','method'=>'online','type'=>'full','status'=>'paid','amount'=>100,'currency'=>'QAR','charge_id'=>'ch_credit','paid_at'=>now(),
         'financial_context'=>['operator'=>'event_host','host_credit_minor'=>8000,'net_fee_minor'=>2000],
         'processing_cost'=>['status'=>'confirmed','balance_transaction_id'=>'txn_credit','settlement_currency'=>'AUD','settlement_payment_minor'=>4000,'settlement_bookboll_fee_minor'=>800,'settlement_fee_minor'=>150]]);
-    $this->credit=Credit::create(['user_id'=>$this->user->id,'payment_id'=>$this->source->id,'game_id'=>1,'request_id'=>1,'currency'=>'AUD','amount_minor'=>3200,'available_at'=>now()->subHour()]);
+    $this->credit=Credit::create(['user_id'=>$this->user->id,'payment_id'=>$this->source->id,'game_id'=>1,'request_id'=>1,'currency'=>'AUD','amount_minor'=>3200,'native_currency'=>'QAR','native_amount_minor'=>8000,'available_at'=>now()->subHour()]);
 });
 afterEach(function(){Model::setEventDispatcher($this->dispatcher);DB::disconnect('sqlite');});
 
@@ -58,13 +59,13 @@ function creditCompanyFunds($t,int &$negative): void {
 }
 
 it('requires both event completion and exact Wise receipt evidence',function(){
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200);
     $this->credit->update(['available_at'=>now()->addHour()]);
-    expect($this->service->statement($this->user)['balances'][0])->toMatchArray(['available_minor'=>0,'pending_minor'=>3200]);
+    expect($this->service->statement($this->user)['backing'])->toMatchArray(['available_minor'=>0,'pending_minor'=>3200]);
     $this->credit->update(['available_at'=>now()->subHour()]);DB::table('bookboll_wise_deposits')->delete();
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(0);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(0);
     DB::table('bookboll_wise_deposits')->insert(['stripe_payout'=>'po_wrong','received_at'=>now()]);
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(0);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(0);
 });
 
 it('allocates 80 percent of actual AUD settlement without deducting platform processing costs',function(){
@@ -82,7 +83,7 @@ it('quotes cross-currency credit and conserves cash plus credit and the saved fe
     $cash=Payment::where('booking_id',$b->id)->where('method','online')->first();$credit=Payment::where('method','account_credit')->first();
     expect($cash->amount)->toBe('20.00')->and($credit->amount)->toBe('80.00')
         ->and($credit->financial_context['net_fee_minor']+$cash->financial_context['net_fee_minor'])->toBe(1000)
-        ->and(CreditUse::sum('amount_minor'))->toBe(3200)->and($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(0);
+        ->and(CreditUse::sum('amount_minor'))->toBe(3200)->and($this->service->statement($this->user)['backing']['available_minor'])->toBe(0);
 });
 
 it('rejects stale, mismatched and foreign quotes without reserving money',function(){
@@ -110,28 +111,28 @@ it('consumes once and refunds exact AUD despite a later exchange rate change',fu
     $negative=0;creditCompanyFunds($this,$negative);
     DB::transaction(function()use($b){$this->service->cancelBooking($b,true);$this->service->cancelBooking($b,true);});
     expect(CreditUse::first()->state)->toBe('returned')->and(DB::table('bookboll_treasury_entries')->sum('amount_minor'))->toBe(0)
-        ->and($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200)
+        ->and($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200)
         ->and(Payment::where('method','account_credit')->first()->status)->toBe('refunded');
 });
 
 it('keeps a refund unspendable until the recipient has recovered its backing',function(){
     $b=creditBooking($this,5000);creditReserve($this,$b,5000);DB::transaction(fn()=>$this->service->consumeBookings([$b->id]));
     $negative=-2000;creditCompanyFunds($this,$negative);DB::transaction(fn()=>$this->service->cancelBooking($b,true));
-    expect(CreditUse::first()->state)->toBe('refund_pending')->and($this->service->statement($this->user)['balances'][0])->toMatchArray(['available_minor'=>1200,'refund_pending_minor'=>2000]);
+    expect(CreditUse::first()->state)->toBe('refund_pending')->and($this->service->statement($this->user)['backing'])->toMatchArray(['available_minor'=>1200,'refund_pending_minor'=>2000]);
     $display = new ReflectionMethod(\App\Services\CustomerBookingCancellation::class, 'display');
     $cancellation = app(\App\Services\CustomerBookingCancellation::class);
     $decision = ['booking_credit_refund_minor' => 2000];
     expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'pending','booking_credit_returned_minor'=>0]);
     $negative=0;creditCompanyFunds($this,$negative);$this->service->reconcileReturns();
-    expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200);
+    expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200);
     expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'returned','booking_credit_returned_minor'=>2000]);
 });
 
 it('releases an abandoned checkout and rejects a held source credit',function(){
     $b=creditBooking($this,5000);creditReserve($this,$b,5000);DB::transaction(fn()=>$this->service->cancelBooking($b,false));
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200);
     $this->credit->update(['blocked_at'=>now(),'blocked_reason'=>'Review test']);
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(0);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(0);
 });
 
 it('retains customer-cancelled credit deposits but returns them for a venue cancellation',function(){
@@ -143,16 +144,16 @@ it('retains customer-cancelled credit deposits but returns them for a venue canc
 
 it('holds unknown refunds and disputes and recovers credit only from verified reversals',function(){
     DB::table('payment_refunds')->insert(['id'=>1,'status'=>'unknown']);$this->source->forceFill(['payment_refund_id'=>1])->save();
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(0);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(0);
     DB::table('payment_refunds')->where('id',1)->update(['status'=>'failed']);
     $this->source->forceFill(['processor_adjustment'=>['loss_minor'=>5000,'state'=>'disputed']])->save();
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(1600);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(1600);
     $this->source->forceFill(['processor_adjustment'=>['loss_minor'=>0,'state'=>'recovered']])->save();
-    expect($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200);
+    expect($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200);
 });
 
 it('does not use stale currency rates or create a fake conversion',function(){
-    $q=creditQuote($this,1000,'AUD');expect($q['aud_minor'])->toBe(1000)->and($q['rate']['source'])->toBe('same_currency');
+    expect(fn()=>creditQuote($this,1000,'AUD'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
     $this->source->update(['paid_at'=>now()->subDays(4)]);
     expect(fn()=>creditQuote($this,5000))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });

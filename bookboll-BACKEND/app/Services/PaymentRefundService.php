@@ -431,7 +431,7 @@ final class PaymentRefundService
             DB::table('payments')->whereIn('id',$selected->modelKeys())->update(['payment_refund_id'=>$refund->id]);
             $this->completeCredit($refund,$part,$actorId);
         }
-        return ['amount_minor'=>$funding['amount_minor'],'currency'=>'AUD'];
+        return ['amount_minor'=>(int)collect($funding['rows'])->sum('native_minor'),'currency'=>$funding['rows'][0]['currency'],'backing_aud_minor'=>$funding['amount_minor']];
     }
 
     private function lockFinancialBusinesses($payments): void

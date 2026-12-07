@@ -111,7 +111,7 @@ function submit() {
       </template>
       <EventPaymentNotice :summary="paymentSummary" />
       <label v-if="paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand my online payment is non-refundable if I cancel or do not attend. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
-      <label v-if="paymentSummary?.onlineDue>0" class="jm-refund-accept jm-credit-preference"><input type="checkbox" v-model="creditRefundPreferred"/><span><strong>Prefer instant Bookboll credit if the event is cancelled</strong><small>Optional · If the host or Bookboll cancels, receive AUD credit for future bookings when fully funded. Cannot be withdrawn. Otherwise, your original payment method is refunded.</small></span></label>
+      <label v-if="paymentSummary?.onlineDue>0" class="jm-refund-accept jm-credit-preference"><input type="checkbox" v-model="creditRefundPreferred"/><span><strong>Prefer instant Bookboll credit if the event is cancelled</strong><small>Optional · If the host or Bookboll cancels, receive the same amount as credit in the payment currency for future bookings in that currency when fully funded. Cannot be withdrawn. Otherwise, your original payment method is refunded.</small></span></label>
       <!-- condensed marketplace waiver -->
       <div class="jm-waiver">
         <div class="jm-w-row"><span class="jm-w-ico"><Store :size="14" /></span> Bookboll just connects you — the host runs it.</div>

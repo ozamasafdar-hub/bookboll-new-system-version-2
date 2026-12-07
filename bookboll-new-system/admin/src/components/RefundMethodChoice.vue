@@ -2,14 +2,15 @@
 import { Wallet, CreditCard, Zap, Clock, Check } from 'lucide-vue-next'
 defineProps({ modelValue:String, credit:Object, amount:String, busy:Boolean, agreed:Boolean, staff:Boolean })
 const emit=defineEmits(['update:modelValue','update:agreed'])
-const aud=n=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD',currencyDisplay:'code'}).format(Number(n||0)/100)
+const money=(n,c='AUD')=>{const f=new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:'code'});return f.format(Number(n||0)/10**f.resolvedOptions().maximumFractionDigits)}
+const creditLabel=c=>c?.native_balances?.length?c.native_balances.map(b=>money(b.amount_minor,b.currency)).join(' + '):c?.amount_minor?money(c.amount_minor,c.currency):'Booking credit'
 </script>
 <template>
   <div class="refund-methods" role="group" aria-label="Refund method">
     <button type="button" class="refund-method credit" :class="{selected:modelValue==='bookboll_credit'}" :aria-pressed="modelValue==='bookboll_credit'" :disabled="busy||!credit?.available" @click="emit('update:modelValue','bookboll_credit')">
       <span class="method-top"><Wallet :size="21"/><Check v-if="modelValue==='bookboll_credit'" :size="18"/></span>
       <strong>Bookboll credit</strong><span class="method-speed"><Zap :size="13"/> {{credit?.available?'Instant':'Not available yet'}}</span>
-      <b>{{credit?.amount_minor?aud(credit.amount_minor):'AUD credit'}}</b>
+      <b>{{creditLabel(credit)}}</b>
       <span class="method-note">For future eligible bookings.<br>No additional refund fee.</span>
     </button>
     <button type="button" class="refund-method bank" :class="{selected:modelValue==='online'}" :aria-pressed="modelValue==='online'" :disabled="busy" @click="emit('update:modelValue','online')">
@@ -18,7 +19,7 @@ const aud=n=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD',curr
       <b>{{amount}}</b><span class="method-note">Returned to the original payment method.<template v-if="staff"><br>Additional bank refund fees may apply.</template></span>
     </button>
   </div>
-  <p v-if="modelValue==='bookboll_credit'" class="refund-method-hint">Your credit stays in AUD and cannot be withdrawn as cash. The amount uses the original payment’s recorded settlement.</p>
+  <p v-if="modelValue==='bookboll_credit'" class="refund-method-hint">Your refund keeps its original amount and currency. Use it on eligible bookings in the same currency. Credit cannot be withdrawn as cash.</p>
   <p v-else class="refund-method-hint">Bank timing starts after the refund is issued and may vary.</p>
   <p v-if="!credit?.available" class="refund-method-hint">{{staff&&credit?.reason?credit.reason:'Instant credit is currently unavailable for this payment.'}}</p>
   <label v-if="modelValue==='bookboll_credit'" class="refund-consent"><input type="checkbox" :checked="agreed" :disabled="busy" @change="emit('update:agreed',$event.target.checked)"/><span>{{staff?'The customer agreed to receive nonwithdrawable Bookboll credit.':'I agree to receive Bookboll credit for future bookings instead of a bank refund.'}}</span></label>

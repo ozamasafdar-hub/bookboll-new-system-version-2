@@ -6,7 +6,7 @@ use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
-/** AUD-only non-withdrawable tender; every lot retains its original receipt and bank evidence. */
+/** Native-currency non-withdrawable tender with separate AUD backing; every lot retains its original receipt and bank evidence. */
 class CustomerBookingCredit
 {
     public function grantEventCredit(Payment $payment, HostedGame $game, GameJoinRequest $request, int $creditMinor, string $currency): void
@@ -24,8 +24,8 @@ class CustomerBookingCredit
         if ($end->lte($start)) $end = $end->addDay();
         Credit::firstOrCreate(['payment_id'=>$payment->id,'source_type'=>'event_earnings'], [
             'user_id'=>$host->id, 'game_id'=>$game->id, 'request_id'=>$request->id,
-            'currency'=>'AUD', 'amount_minor'=>0, 'available_at'=>$end->setTimezone(config('app.timezone')),
-            'metadata'=>['event_title'=>$game->title, 'policy'=>'event-host-credit-aud-v2','original_currency'=>$currency,'original_minor'=>$creditMinor],
+            'currency'=>'AUD', 'amount_minor'=>0, 'native_currency'=>strtoupper($currency), 'native_amount_minor'=>$creditMinor, 'available_at'=>$end->setTimezone(config('app.timezone')),
+            'metadata'=>['event_title'=>$game->title, 'policy'=>'event-host-credit-native-v3','original_currency'=>$currency,'original_minor'=>$creditMinor],
         ]);
         $this->syncPayment($payment);
     }
@@ -67,25 +67,26 @@ class CustomerBookingCredit
         });
     }
 
-    private function loss(Credit $credit): int
+    private function loss(Credit $credit, bool $native = false): int
     {
+        $basis=$native ? ($credit->native_amount_minor ?? $credit->amount_minor) : $credit->amount_minor;
         $p=$credit->payment;
         if ($credit->source_type==='refund_credit') {
             if ($credit->revoked_at || !$p || $p->paymentRefund?->delivery_method!=='bookboll_credit'
-                || $p->paymentRefund?->status!=='succeeded') return $credit->amount_minor;
+                || $p->paymentRefund?->status!=='succeeded') return $basis;
             // A real external refund/dispute can still remove backing after an
             // internal refund. Unused credit is held; spent credit creates debt.
-            return min($credit->amount_minor,(int)ceil($credit->amount_minor*max(0,(int)($p->processor_adjustment['loss_minor']??0))
+            return min($basis,(int)ceil($basis*max(0,(int)($p->processor_adjustment['loss_minor']??0))
                 /max(1,Money::toMinor($p->amount,$p->currency))));
         }
-        if ($credit->revoked_at || !$p || $p->status === 'refunded') return $credit->amount_minor;
+        if ($credit->revoked_at || !$p || $p->status === 'refunded') return $basis;
         if (in_array($credit->game?->status,['cancelled','removed'],true)
             || $credit->game?->moderation_status==='removed'
             || in_array($credit->request?->refund_state,['host_removed','event_cancelled','needs_review'],true)
-            || !empty($p->financial_context['event_refund_required'])) return $credit->amount_minor;
-        if ($p->paymentRefund && !in_array($p->paymentRefund->status,['failed','canceled','cancelled'],true)) return $credit->amount_minor;
+            || !empty($p->financial_context['event_refund_required'])) return $basis;
+        if ($p->paymentRefund && !in_array($p->paymentRefund->status,['failed','canceled','cancelled'],true)) return $basis;
         $gross=max(1,Money::toMinor($p->amount,$p->currency));
-        return min($credit->amount_minor,(int)round($credit->amount_minor*max(0,(int)($p->processor_adjustment['loss_minor']??0))/$gross));
+        return min($basis,(int)round($basis*max(0,(int)($p->processor_adjustment['loss_minor']??0))/$gross));
     }
 
     private function ready(Credit $credit): bool
@@ -105,33 +106,53 @@ class CustomerBookingCredit
         $credits=Credit::where('user_id',$user->id)->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
             ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund',
                 'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'game','request'])->orderByDesc('id')->get();
-        $balances=['AUD'=>['currency'=>'AUD','factor'=>100,'available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0]]; $entries=[];
+        $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
         foreach ($credits as $c) {
             $used=(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum('amount_minor');
-            $remaining=$c->amount_minor-$this->loss($c)-$used;
-            $balance=&$balances[$c->currency];
-            if (!$balance) $balance=['currency'=>$c->currency,'factor'=>Money::factor($c->currency),'available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0];
+            $audRemaining=$c->amount_minor-$this->loss($c)-$used;
+            $nativeCurrency=$c->native_currency ?: $c->currency;
+            $nativeAmount=$c->native_amount_minor ?? $c->amount_minor;
+            $nativeLoss=$this->nativeLoss($c);
+            $remaining=$nativeAmount-$nativeLoss-(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $key=$this->ready($c) || $audRemaining<0 ? 'available_minor':'pending_minor';
+            $backing[$key]+=$audRemaining;
+            foreach(['reserved','spent','refund_pending'] as $state) $backing[$state.'_minor']+=(int)$c->uses->where('state',$state)->sum('amount_minor');
+            $balance=&$balances[$nativeCurrency];
+            if (!$balance) $balance=['currency'=>$nativeCurrency,'factor'=>Money::factor($nativeCurrency),'available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0];
             $balance[$this->ready($c) || $remaining<0 ? 'available_minor':'pending_minor'] += $remaining;
-            $balance['reserved_minor']+=(int)$c->uses->where('state','reserved')->sum('amount_minor');
-            $balance['spent_minor']+=(int)$c->uses->where('state','spent')->sum('amount_minor');
-            $balance['refund_pending_minor']+=(int)$c->uses->where('state','refund_pending')->sum('amount_minor');
+            $balance['reserved_minor']+=(int)$c->uses->where('state','reserved')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $balance['spent_minor']+=(int)$c->uses->where('state','spent')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $balance['refund_pending_minor']+=(int)$c->uses->where('state','refund_pending')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
             $entries[]=['id'=>$c->id,'event_id'=>$c->game_id,'source_type'=>$c->source_type,'refund_id'=>$c->refund_id,
-                'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$c->currency,
-                'amount_minor'=>$c->amount_minor,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$this->loss($c),
-                'available_at'=>$c->available_at->toIso8601String(),'state'=>$this->loss($c)>0?'adjusted':($c->blocked_at?'on_hold':($this->ready($c)?'available':'pending')),
+                'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
+                'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),
+                'available_at'=>$c->available_at->toIso8601String(),'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($this->ready($c)?'available':'pending')),
                 'created_at'=>$c->created_at->toIso8601String()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
                 'original_minor'=>$c->metadata['original_minor']??null,'settlement_pending'=>$c->amount_minor===0,'blocked_reason'=>$c->blocked_reason,
-                'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'payment_id'=>$u->payment_id,'amount_minor'=>$u->amount_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
+                'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
             unset($balance);
         }
         foreach ($balances as &$b) { $b['debt_minor']=max(0,-$b['available_minor']); $b['available_minor']=max(0,$b['available_minor']); }
-        return ['balances'=>array_values($balances),'entries'=>$entries,'withdrawable'=>false];
+        $backing['debt_minor']=max(0,-$backing['available_minor']); $backing['available_minor']=max(0,$backing['available_minor']);
+        return ['balances'=>array_values($balances),'backing'=>$backing,'entries'=>$entries,'withdrawable'=>false,'currency_policy'=>'same_currency'];
+    }
+
+    private function nativeLoss(Credit $c): int
+    {
+        return $this->loss($c,true);
+    }
+
+    public function fxReserved(): int
+    {
+        return (int) CreditUse::where('state','reserved')->whereNotNull('tender_aud_minor')
+            ->get(['amount_minor','tender_aud_minor'])->sum(fn($u)=>max(0,$u->tender_aud_minor-$u->amount_minor));
     }
 
     /** Caller holds its checkout transaction. Reserve credit once, without calling it a discount. */
     public function reserve(User $user, array $bookingIds, ?string $quoteId = null): int
     {
+        app(FinancialHandoverAccounting::class)->lockPayoutOwner();
         User::whereKey($user->id)->lockForUpdate()->firstOrFail();
         $payments=Payment::whereIn('booking_id',$bookingIds)->where('user_id',$user->id)->where('status','pending')->where('method','online')->whereIn('type',['full','deposit'])->orderBy('id')->lockForUpdate()->get();
         if ($payments->isEmpty()) return 0;
@@ -143,9 +164,11 @@ class CustomerBookingCredit
         $quote=DB::table('customer_credit_quotes')->where('id',$quoteId)->where('user_id',$user->id)->lockForUpdate()->first();
         abort_unless($quote && !$quote->reserved_at && now()->lt($quote->expires_at) && $quote->currency===$currency
             && (int)$quote->due_minor===$payments->sum(fn($p)=>Money::toMinor($p->amount,$currency)),409,'Review a fresh credit quote before paying.');
-        $available=(int)$this->statement($user)['balances'][0]['available_minor'];
-        abort_unless($quote->aud_minor>0 && $quote->aud_minor<=$available,409,'Available credit changed. Refresh your quote.');
-        $credits=Credit::where('user_id',$user->id)->where('currency','AUD')->orderBy('id')->lockForUpdate()->with(['payment.paymentRefund','uses','game','request'])->get()->filter(fn($c)=>$this->ready($c));
+        $balance=collect($this->statement($user)['balances'])->firstWhere('currency',$currency);
+        $available=(int)($balance['available_minor']??0);
+        abort_unless($quote->native_minor>0 && $quote->native_minor<=$available && $quote->aud_minor>0,409,'Available credit changed. Refresh your quote.');
+        $fxCapacity=null; $fxNeeded=0;
+        $credits=Credit::where('user_id',$user->id)->where(fn($q)=>$q->where('native_currency',$currency)->orWhere(fn($q)=>$q->whereNull('native_currency')->where('currency',$currency)))->orderBy('id')->lockForUpdate()->with(['payment.paymentRefund','uses','game','request'])->get()->filter(fn($c)=>$this->ready($c));
         $total=0; $nativeLeft=(int)$quote->native_minor; $audAllocated=0;
         foreach ($payments as $p) {
             $gross=Money::toMinor($p->amount,$currency); $take=min($gross,$nativeLeft);
@@ -162,13 +185,28 @@ class CustomerBookingCredit
                 'payment_id'=>'CREDIT-'.\Illuminate\Support\Str::uuid(),
                 'source_type'=>'booking_credit','amount'=>Money::toMajor($take,$currency),'currency'=>$currency,'date'=>now()->toDateString(),
                 'recipient'=>$p->recipient,'notes'=>'Booking credit reserved','financial_context'=>$creditContext]);
-            $left=$aud; $allocated=0; $audFee=(int)round($aud*$creditFee/max(1,$take));
+            $left=$take; $allocated=0; $audFee=(int)round($aud*$creditFee/max(1,$take));
             foreach ($credits as $c) {
-                $used=(int)CreditUse::where('credit_id',$c->id)->whereIn('state',['reserved','spent','refund_pending'])->lockForUpdate()->get()->sum('amount_minor');
-                $part=min($left,max(0,$c->amount_minor-$this->loss($c)-$used));
+                $uses=CreditUse::where('credit_id',$c->id)->whereIn('state',['reserved','spent','refund_pending'])->lockForUpdate()->get();
+                $nativeRemaining=($c->native_amount_minor ?? $c->amount_minor)-$this->nativeLoss($c)-(int)$uses->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+                $backingRemaining=$c->amount_minor-$this->loss($c)-(int)$uses->sum('amount_minor');
+                $part=min($left,max(0,$nativeRemaining));
                 if (!$part) continue;
-                $partFee=intdiv(($allocated+$part)*$audFee,$aud)-intdiv($allocated*$audFee,$aud);
-                CreditUse::create(['credit_id'=>$c->id,'booking_id'=>$p->booking_id,'payment_id'=>$tender->id,'amount_minor'=>$part,'fee_minor'=>$partFee,'state'=>'reserved','metadata'=>['quote_id'=>$quote->id,'currency'=>'AUD']]);
+                $backing=intdiv($part*max(0,$backingRemaining),$nativeRemaining);
+                $partAud=intdiv(($allocated+$part)*$aud,$take)-intdiv($allocated*$aud,$take);
+                $partFee=intdiv(($allocated+$part)*$audFee,$take)-intdiv($allocated*$audFee,$take);
+                abort_unless($partAud>0,422,'This credit allocation is below one settlement cent. Use credit on a larger booking.');
+                $fxNeeded+=max(0,$partAud-$backing);
+                if ($fxNeeded && $fxCapacity===null) {
+                    $account=BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->first();
+                    $fxCapacity=$account?app(BookbollWallet::class)->balances($account)['available_minor']:0;
+                    // Earlier lots in this checkout may already have reserved a top-up.
+                    $fxCapacity+=max(0,$fxNeeded-max(0,$partAud-$backing));
+                }
+                abort_unless($fxNeeded<=($fxCapacity??0),409,'Bookboll needs more cleared funds to cover the credit exchange rate. You can pay online instead.');
+                CreditUse::create(['credit_id'=>$c->id,'booking_id'=>$p->booking_id,'payment_id'=>$tender->id,'amount_minor'=>$backing,
+                    'native_amount_minor'=>$part,'tender_aud_minor'=>$partAud,'fee_minor'=>$partFee,'state'=>'reserved',
+                    'metadata'=>['quote_id'=>$quote->id,'currency'=>$currency,'fx_payer'=>'bookboll','policy'=>'native-credit-v1']]);
                 $left-=$part; $allocated+=$part;
                 if (!$left) break;
             }
@@ -198,7 +236,7 @@ class CustomerBookingCredit
             $source=Payment::whereKey($credit->payment_id)->lockForUpdate()->firstOrFail();
             $credit->setRelation('payment',$source); $cost=$source->processing_cost;
             abort_unless($this->ready($credit) && $this->loss($credit)===0,409,'Reserved booking credit needs review before this booking can be confirmed.');
-            $settlement=$use->amount_minor; $fee=$use->fee_minor;
+            $settlement=$use->tender_aud_minor ?? $use->amount_minor; $fee=$use->fee_minor;
             $use->update(['state'=>'spent','settlement_minor'=>$settlement,'settlement_fee_minor'=>$fee]);
             $this->postUse($use,false);
         }
@@ -280,7 +318,16 @@ class CustomerBookingCredit
             $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,now(),[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
                 'stripe_settlement_required'=>false,'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
-                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,'release_policy'=>'stripe_automatic_payout']]);
+                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,'release_policy'=>'cleared_customer_credit']]);
+        }
+        $fx=$use->settlement_minor-$use->amount_minor;
+        if ($fx) {
+            $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
+            BookbollTreasuryEntry::firstOrCreate(['event_key'=>'booking-credit-fx:'.$use->id.$suffix],[
+                'account_id'=>$account->id,'type'=>$reverse?'booking_credit_fx_return':'booking_credit_fx','amount_minor'=>-$sign*$fx,
+                'payment_id'=>$source->id,'description'=>($reverse?'Reversed credit exchange difference':'Credit exchange difference').' · '.$p->booking?->booking_id,
+                'metadata'=>['credit_use_id'=>$use->id,'booking_id'=>$use->booking_id,'credit_payment_id'=>$p->id,'payer'=>'bookboll',
+                    'backing_aud_minor'=>$use->amount_minor,'tender_aud_minor'=>$use->settlement_minor]]);
         }
         if ($company) {
             $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
@@ -322,7 +369,8 @@ class CustomerBookingCredit
                     \App\Models\BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
                     if(app(BusinessWalletLedger::class)->balances($w)['available_minor']<0)continue;
                 }
-                if($company){
+                $companyReturn=$company-($use->settlement_minor-$use->amount_minor);
+                if($companyReturn>0){
                     $a=BookbollTreasuryAccount::where('mode','recorded')->firstOrFail();
                     if(app(BookbollWallet::class)->balances($a)['negative_minor']<0)continue;
                 }

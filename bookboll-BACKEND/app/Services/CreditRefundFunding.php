@@ -64,6 +64,7 @@ final class CreditRefundFunding
             }
             $account=BookbollTreasuryAccount::where('mode','recorded')->first();
             abort_unless(!$company || ($account && app(BookbollWallet::class)->balances($account)['available_minor'] >= $company),409,'Bookboll needs more cleared, unreserved funds to cover this refund.');
+            $result['native_balances']=collect($result['rows'])->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum('native_minor')])->values()->all();
             $result['available']=true;
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
             $result['reason']=$e->getMessage();
@@ -78,7 +79,7 @@ final class CreditRefundFunding
         foreach (collect($funding['rows'])->pluck('user_id')->unique()->sort() as $id) User::whereKey($id)->lockForUpdate()->firstOrFail();
         foreach ($funding['rows'] as $row) {
             Credit::firstOrCreate(['payment_id'=>$row['payment_id'],'source_type'=>'refund_credit'],[
-                'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'available_at'=>now(),
+                'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'native_currency'=>$row['currency'],'native_amount_minor'=>$row['native_minor'],'available_at'=>now(),
                 'metadata'=>['title'=>'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],
                     'consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String(),'refund_id'=>$refund->id],

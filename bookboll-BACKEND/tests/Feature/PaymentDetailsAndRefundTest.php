@@ -450,18 +450,19 @@ it('issues a funded credit refund once without a Stripe refund and preserves its
     $this->assertTrue($funding['available'], $funding['reason']??'Funded');
     $fingerprint=refundPreviewForTest();$before=app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'];
     $body=['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk()->assertJsonPath('data.delivery_method','bookboll_credit')->assertJsonPath('data.credit_amount_minor',4000);
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk()->assertJsonPath('data.delivery_method','bookboll_credit')->assertJsonPath('data.credit_amount_minor',10000)->assertJsonPath('data.credit_currency','QAR');
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
     $this->service=app(\App\Services\CustomerBookingCredit::class);
     expect($this->gateway->calls)->toBe(0)->and(\App\Models\CustomerBookingCredit::count())->toBe(1)
-        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and($this->service->statement($this->customer)['balances'][0])->toMatchArray(['currency'=>'QAR','available_minor'=>10000])
+        ->and($this->service->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe($before-4000);
     app(PaymentRefundService::class)->sync(PaymentRefund::first(),$this->gateway->data);
-    expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000);
+    expect($this->service->statement($this->customer)['backing']['available_minor'])->toBe(4000);
     $this->gateway->data['amount_refunded']=10000;
     $this->gateway->data['refunds']['data']=[['id'=>'re_external_after_credit','amount'=>10000,'status'=>'succeeded']];
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
-    expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+    expect($this->service->statement($this->customer)['backing']['available_minor'])->toBe(0);
 });
 
 it('requires agreement and verified clearing and does not issue unfunded credit',function(){
@@ -485,7 +486,7 @@ it('lets the original provider owner refund with the recorded fee allocation and
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(1800)
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(10000)
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and(\App\Support\PaymentRefundAccess::allows($this->owner))->toBeFalse();
 });
 
@@ -496,7 +497,7 @@ it('atomically cancels an eligible customer booking into AUD credit without queu
     $preview->assertOk();
     $this->postJson('/api/customer/bookings/cancel',['booking_id'=>$this->booking->id,'fingerprint'=>$preview->json('data.fingerprint'),'delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk()->assertJsonPath('data.cancellation.state','credited');
     expect($this->gateway->calls)->toBe(0)->and($this->booking->fresh()->status)->toBe('cancelled')
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000);
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000);
 });
 
 it('refuses payout-reserved credit funding and lets the provider request review once',function(){
@@ -524,8 +525,8 @@ it('uses the joiner event preference only when funded and reverses the host cred
     $result=app(PaymentRefundService::class)->refundCancelledEvent($this->payment->fresh(),$host->id,'event_cancelled');
     expect($result)->toBe('succeeded')->and(PaymentRefund::sole()->delivery_method)->toBe($funded?'bookboll_credit':'online')
         ->and($this->gateway->calls)->toBe($funded?0:1)
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe($funded?4000:0)
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($host)['balances'][0]['available_minor'])->toBe(0);
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe($funded?4000:0)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($host)['backing']['available_minor'])->toBe(0);
 })->with([true,false]);
 
 it('reconciles membership receipts and access when refunded to credit',function(){
@@ -540,6 +541,6 @@ it('reconciles membership receipts and access when refunded to credit',function(
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     expect((float)$receipt->fresh()->reversed_amount)->toBe(100.0)
         ->and(app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($member))->toBeTrue()
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and($this->gateway->calls)->toBe(0);
 });

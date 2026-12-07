@@ -30,17 +30,21 @@ final class BookingCreditPosting
             if (!DB::table('accounting_evidence')->where('scope_id', $scope)->where('source_id', 'banked:'.$source['movement']['id'])->exists()) throw new DomainException('Source credit cash must be confirmed in Wise.');
             $amount = $use['amount_minor'] ?? null;
             $company = $use['company_minor'] ?? null;
-            if (!is_int($amount) || $amount <= 0 || !is_int($company) || $company < 0 || $company > $amount
+            $target = $use['tender_aud_minor'] ?? $amount;
+            if (!is_int($amount) || $amount < 0 || !is_int($company) || $company < 0 || $company > $target || !is_int($target) || $target<=0
                 || ($use['currency'] ?? '') !== $source['movement']['currency']) throw new DomainException('Exact settlement credit allocation required.');
             $host = $creditRefund ? json_decode($creditRefund->source,true)['customer_owner'] : 'customer:'.$receipt['host_customer_id'];
             if ($this->journal->balance($scope, 'D_CUSTOMER_CREDIT', $host, $use['currency']) > 0) throw new DomainException('Customer credit debt must be recovered before spending.');
             if ($amount > max(0, -$this->journal->balance($scope, 'L_CUSTOMER_CREDIT', $host, $use['currency'], $receipt['id']))) throw new DomainException('Credit redemption exceeds its source lot.');
-            if (!in_array($use['operator'] ?? '', ['provider','bookboll'], true) || ($use['operator']==='bookboll' && $company!==$amount)) throw new DomainException('Saved booking owner required.');
-            $provider = $amount - $company;
+            if (!in_array($use['operator'] ?? '', ['provider','bookboll'], true) || ($use['operator']==='bookboll' && $company!==$target)) throw new DomainException('Saved booking owner required.');
+            $provider = $target - $company;
+            $fx=$target-$amount;
+            if ($fx>0 && $fx>(new PayoutPosting($this->journal))->creditFunding($scope)['company']) throw new DomainException('Cleared Bookboll funds must cover credit FX.');
             $owner = 'provider:'.($use['business_id'] ?? '');
             if ($provider && !preg_match('/^provider:[1-9][0-9]*$/D', $owner)) throw new DomainException('Saved booking business required.');
             $base = ['currency'=>$use['currency'],'location'=>'credit:banked','lot'=>$receipt['id']];
-            $lines = [['account'=>'L_CUSTOMER_CREDIT','owner'=>$host,'side'=>'debit','amount_minor'=>$amount] + $base];
+            $lines = $amount ? [['account'=>'L_CUSTOMER_CREDIT','owner'=>$host,'side'=>'debit','amount_minor'=>$amount] + $base] : [];
+            if ($fx) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>$fx>0?'debit':'credit','amount_minor'=>abs($fx)] + $base;
             if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>'credit','amount_minor'=>$company] + $base;
             if ($provider) $lines[] = ['account'=>'L_PROVIDER_AVAILABLE','owner'=>$owner,'side'=>'credit','amount_minor'=>$provider] + $base;
             return $this->journal->post($scope, ['movement_id'=>$use['id'],'purpose'=>'booking_credit_spent','allocation_id'=>$receipt['id'],
@@ -60,11 +64,11 @@ final class BookingCreditPosting
             }
             $source = json_decode($spent->source, true); $use = $source['use']; $host = $source['host_owner'];
             $base = ['currency'=>$use['currency'],'location'=>'credit:banked','lot'=>$use['source_receipt_id']];
-            $lines = []; $company = $use['company_minor']; $provider = $use['amount_minor']-$company;
+            $lines = []; $target=$use['tender_aud_minor']??$use['amount_minor']; $fx=$target-$use['amount_minor']; $company = $use['company_minor']-$fx; $provider = $target-$use['company_minor'];
             if ($company > max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$use['currency']))) {
                 throw new DomainException('Company funding must be reconciled before restoring spendable credit.');
             }
-            if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>'debit','amount_minor'=>$company] + $base;
+            if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>$company>0?'debit':'credit','amount_minor'=>abs($company)] + $base;
             $debt = 0; $owner = 'provider:'.($use['business_id'] ?? '');
             if ($provider) {
                 $available = min($provider, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $use['currency'])));

@@ -182,9 +182,9 @@ final class PaymentDetailService
         return ['booking_contacts'=>array_values($contacts), 'records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
             'event_payment'=>$this->eventPayment($actor, $source),
             'booking_credit'=>$selected->method==='account_credit' ? [
-                'currency'=>'AUD','amount_minor'=>$selected->financial_context['credit_aud_minor']??0,
+                'currency'=>$selected->currency,'amount_minor'=>Money::toMinor($selected->amount,$selected->currency),'settlement_aud_minor'=>$selected->financial_context['credit_aud_minor']??0,
                 'quote'=>$selected->financial_context['credit_rate']??null,
-                'uses'=>\App\Models\CustomerBookingCreditUse::where('payment_id',$selected->id)->get(['id','amount_minor','state']),
+                'uses'=>\App\Models\CustomerBookingCreditUse::where('payment_id',$selected->id)->get()->map(fn($u)=>['id'=>$u->id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'currency'=>$u->credit->native_currency ?: 'AUD','backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state]),
                 'customer_wallet_id'=>AccessScope::isPlatform($actor)?$selected->user_id:null,
             ] : null,
             'perspective'=>AccessScope::isPlatform($actor) ? 'platform' : 'provider',

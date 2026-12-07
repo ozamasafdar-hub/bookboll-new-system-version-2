@@ -73,7 +73,7 @@ class BookbollWallet
     {
         // Imported Wise shares and FX postings are already represented in receipt rows.
         return $a->entries()->where(fn ($q) => $q
-            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return'])->whereNotNull('payment_id'))
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return'])->whereNotNull('payment_id'))
             ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
             ->orderBy('id')->get();
     }
@@ -92,13 +92,21 @@ class BookbollWallet
         foreach ($local->whereIn('type',['booking_credit_income','booking_credit_return'])->groupBy('payment_id') as $id=>$entries) {
             if (empty($creditStates[$id]['released_at'])) $hold+=max(0,(int)$entries->sum('amount_minor'));
         }
+        // A returned FX subsidy is not cash while the provider still owes the
+        // refund. Only release a positive company return after backing recovery.
+        $creditReturns=$local->whereIn('type',['booking_credit_return','booking_credit_fx_return'])->groupBy('metadata.credit_use_id');
+        $pendingReturns=\App\Models\CustomerBookingCreditUse::whereIn('id',$creditReturns->keys())->where('state','refund_pending')->pluck('id')->all();
+        foreach ($creditReturns as $useId=>$entries) {
+            if (in_array((int)$useId,$pendingReturns,true)) $hold+=max(0,(int)$entries->sum('amount_minor'));
+        }
         $contractStates=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
         $contractHold=(int)$local->filter(fn($e)=>in_array($e->type,['contract_transfer','contract_backing'],true)
             && in_array($e->metadata['component']??'', ['held','backing_held'],true)
             && empty($contractStates[$e->payment_id]['released_at']))->sum('amount_minor');
         $creditRisk=app(CustomerBookingCredit::class)->backingRisk();
         $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold - $creditRisk['hold_minor'];
-        $reserved = (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
+        $fxReserved=app(CustomerBookingCredit::class)->fxReserved();
+        $reserved = $fxReserved + (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
             ->whereNotIn('id',$local->where('type','bank_transfer')->pluck('transfer_id'))->sum('debit_minor');
         $states = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['fx_held_minor'] ? [] : $r['stripe_availability']])->all();
         $pending = $rows->mapWithKeys(fn ($r) => [$r['payment_id']=>$r['under_process_minor']])->all();
@@ -112,7 +120,7 @@ class BookbollWallet
             'negative_minor'=>min(0,$cash-$reserved-$a->reserve_minor),
             'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
             'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold),
-            'reserved_minor'=>$reserved, 'reserve_minor'=>$a->reserve_minor,
+            'reserved_minor'=>$reserved, 'credit_fx_reserved_minor'=>$fxReserved, 'reserve_minor'=>$a->reserve_minor,
             'host_credit_backing_hold_minor'=>$creditRisk['hold_minor'],
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
             'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),

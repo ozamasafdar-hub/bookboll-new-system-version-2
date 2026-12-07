@@ -14,7 +14,7 @@ class CustomerWalletController extends Controller
         $d=$r->validate(['search'=>'nullable|string|max:100','sort'=>'nullable|in:name,available,pending,refunds','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1']);
         $q=User::whereIn('id',Credit::select('user_id'))->select(['id','name','email']);
         if($search=trim($d['search']??''))$q->where(fn($q)=>$q->where('name','like','%'.$search.'%')->orWhere('email','like','%'.$search.'%'));
-        $rows=$q->get()->map(function($u)use($service){$s=$service->statement($u);return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->email]+$s['balances'][0]+['receipt_count'=>count($s['entries'])];});
+        $rows=$q->get()->map(function($u)use($service){$s=$service->statement($u);return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->email]+$s['backing']+['balances'=>$s['balances'],'receipt_count'=>count($s['entries'])];});
         $sort=['name'=>'name','available'=>'available_minor','pending'=>'pending_minor','refunds'=>'refund_pending_minor'][$d['sort']??'name'];
         $rows=($d['direction']??'asc')==='desc'?$rows->sortByDesc($sort):$rows->sortBy($sort);
         $totals=[];foreach(['available_minor','pending_minor','reserved_minor','refund_pending_minor','debt_minor']as$key)$totals[$key]=(int)$rows->sum($key);

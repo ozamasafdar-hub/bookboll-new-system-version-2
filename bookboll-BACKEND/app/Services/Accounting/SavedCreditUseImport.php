@@ -24,6 +24,8 @@ final class SavedCreditUseImport
         $company = ($context['operator'] ?? '') === 'bookboll' ? $use->settlement_minor : $use->settlement_fee_minor;
         $id = 'booking-credit:'.$use->id;
         $extra=[];
+        $native=($use->metadata['policy']??'')==='native-credit-v1';
+        if ($native) $extra+=['tender_aud_minor'=>$use->settlement_minor,'native_currency'=>$use->credit->native_currency,'native_minor'=>$use->native_amount_minor,'fx_payer'=>'bookboll'];
         if ($use->credit->source_type==='refund_credit') {
             $refund=$source->paymentRefund;
             if (!$refund || $refund->delivery_method!=='bookboll_credit' || $refund->status!=='succeeded') throw new DomainException('Confirmed credit refund required.');
@@ -38,7 +40,7 @@ final class SavedCreditUseImport
         }
         $spent = $this->posting->spend($scope, $extra+['id'=>$id,'capture_event_id'=>(int)$capture,'source_receipt_id'=>$receipt,
             'target_receipt_id'=>'payment:'.$payment->id,'booking_id'=>$use->booking_id,'currency'=>$currency,
-            'amount_minor'=>$use->settlement_minor,'company_minor'=>$company,'operator'=>$context['operator'] ?? null,
+            'amount_minor'=>$native?$use->amount_minor:$use->settlement_minor,'company_minor'=>$company,'operator'=>$context['operator'] ?? null,
             'business_id'=>$context['business_id'] ?? null,'original_amount_minor'=>$use->amount_minor,'original_currency'=>$use->credit->currency,
             'occurred_at'=>($payment->paid_at ?? $use->created_at)->toIso8601String()]);
         $returned = $use->state === 'returned' ? $this->posting->returnCredit($scope,$id,['state'=>'returned','occurred_at'=>$use->updated_at->toIso8601String()]) : null;
