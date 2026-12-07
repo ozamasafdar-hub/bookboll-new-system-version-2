@@ -66,7 +66,7 @@ const f = ref({
   title: '', sport: '', skill_level: 'all', description: '', images: [],
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
-  manual_participants: [], deposit_per_person: '', include_manual_contributions: false,
+  manual_participants: [], deposit_per_person: '',
   payment_mode: 'full_online',   // joiners pay in full online, or a host-selected deposit
   approval_mode: 'instant',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
   prize_on: false, prize_places: [{ amount: '' }],   // optional prize pot, split by place (1st, 2nd…)
@@ -449,7 +449,7 @@ const gameRange = computed(() => {
 const openSpots = computed(() => Math.max(0, (Number(f.value.max_players) || 0) - f.value.manual_participants.length))
 const eventFeeRate = computed(() => Number(eventConfig.value.seatFeePct ?? 10))
 const spotSplit = computed(() => eventSpotAmounts(f.value.price_per_person, effectiveTicketMode.value, eventConfig.value.minorFactor, f.value.deposit_per_person, eventFeeRate.value))
-const manualContributors = computed(() => f.value.include_manual_contributions ? f.value.manual_participants.length : 0)
+const manualContributors = computed(() => f.value.manual_participants.length)
 const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue) + manualContributors.value * (Number(f.value.price_per_person) || 0))
 const depositError = computed(() => {
   if (effectiveTicketMode.value !== 'deposit' || f.value.deposit_per_person === '') return ''
@@ -1342,7 +1342,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
         <div class="hg-community-callout"><ShieldCheck :size="20" /><div><b>Only your own group?</b><span>Host a members-only game through a community.</span></div><router-link to="/communities/new" target="_blank" rel="noopener">Create community <ArrowRight :size="15" /></router-link></div>
 
-        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Cover your booking</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><label v-if="f.manual_participants.length" class="hg-contribution"><input type="checkbox" v-model="f.include_manual_contributions" /> Players I add will contribute {{ money(Number(f.price_per_person) || 0) }} each directly</label><small>Estimate only · assumes all open spots sell. Direct contributions are not collected by Bookboll.</small></section>
+        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Cover your booking</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><small>Assumes all {{ Number(f.max_players) || 0 }} players pay. Players you add pay you directly; Bookboll does not collect their contribution.</small></section>
         <div v-if="openSpots > 0 && projectedReturn < hostCharge.courtTotal" class="hg-price-warning" role="status"><Info :size="22" /><div><b>We suggest to increase your price to cover the booking fees</b><p>Suggested price: {{ currency }} {{ recommendedPrice.toLocaleString() }} · based on {{ openSpots + manualContributors }} contributing players.</p><button type="button" class="hg-small-action" @click="f.price_per_person = recommendedPrice">Use suggested price</button></div></div>
         </template><p v-if="!openSpots" class="hg-note">All places are already filled. No public spot payments or platform fees will be collected.</p>
 </section>
