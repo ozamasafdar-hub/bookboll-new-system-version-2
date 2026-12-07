@@ -72,15 +72,15 @@ it('rejects claiming an email invitation while signed into a different account',
     $this->actingAs($user,'sanctum')->postJson('/api/customer/booking-claims/claim',['token'=>$this->token])->assertForbidden();
     expect($this->invitation->fresh()->claimed_at)->toBeNull();
 });
-it('does not send real messages or permit copied-account login in Railway preview',function(){
+it('keeps messages disabled but allows existing customers to claim their own Railway preview invitation',function(){
     Mail::fake();config(['preview.enabled'=>true,'preview.workspace'=>true]);
     $result=$this->service->deliver($this->invitation,$this->token);
     expect($result['status'])->toBe('preview')->and($result['preview_url'])->toContain('/claim-booking#token=');
     Mail::assertNothingSent();
     $user=User::factory()->create(['email'=>$this->contact['contact']]);$user->assignRole('customer');
     $user->workspace_access=false;$user->save();
-    $this->postJson('/api/customer/booking-claims/claim',['token'=>$this->token])->assertForbidden();
-    expect($user->tokens()->count())->toBe(0);
+    $this->postJson('/api/customer/booking-claims/claim',['token'=>$this->token])->assertOk()->assertJsonPath('data.user.id',$user->id);
+    expect($user->tokens()->count())->toBe(1)->and((bool)$user->fresh()->workspace_access)->toBeFalse();
 });
 it('sends an email claim link and reports failed WhatsApp delivery without losing the booking',function(){
     Mail::fake();

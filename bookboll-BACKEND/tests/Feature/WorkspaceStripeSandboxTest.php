@@ -78,13 +78,14 @@ it('allows only customer checkout creation, test session status and abandonment'
     }
 });
 
-it('still requires a workspace account and leaves unrelated integrations blocked', function () {
+it('allows authenticated customer accounts while leaving unrelated integrations blocked', function () {
     $middleware=new PaymentsPreviewAccess();
     $request=Request::create('/api/customer/payments/create-checkout-session','POST');
     $next=fn()=>response()->json(['reached'=>true]);
     expect($middleware->handle($request,$next)->getStatusCode())->toBe(401);
     Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'copied@example.com','workspace_access'=>false]));
-    expect($middleware->handle($request,$next)->getStatusCode())->toBe(403);
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(200);
+    expect($middleware->handle(Request::create('/api/admin/payments/dashboard','GET'),$next)->getStatusCode())->toBe(403);
     Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'qa@example.com','workspace_access'=>true]));
     expect($middleware->handle($request,$next)->getStatusCode())->toBe(200);
     foreach (['/api/admin/notifications/email','/api/admin/plan/checkout','/api/customer/stripe/payouts/connect'] as $path) {

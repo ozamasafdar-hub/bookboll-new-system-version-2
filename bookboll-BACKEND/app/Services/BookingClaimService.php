@@ -125,7 +125,6 @@ class BookingClaimService
             }
             abort_unless($user,401,'Sign in or create your account to claim this booking.');
             abort_unless($user->status === User::ACTIVE,403,'This account cannot claim bookings.');
-            abort_if(config('preview.workspace') && !$user->workspace_access,403,'Copied accounts cannot claim workspace bookings.');
             if ($claim->channel === 'email') {
                 abort_unless(strtolower($user->email) === $claim->contact,403,'Sign in using the email address on this invitation.');
                 $user->email_verified_at ??= now();

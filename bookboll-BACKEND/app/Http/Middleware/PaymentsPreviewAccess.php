@@ -42,28 +42,42 @@ class PaymentsPreviewAccess
             'api/*whatsapp/action', 'api/*whatsapp/queue/process', 'api/*forgot-password', 'api/*reset-password')) {
             return response()->json(['success'=>false,'message'=>'This integration is disabled in the Railway workspace. No real payment or message is sent.'], 409);
         }
-        if ($request->is('api/login', 'api/customer/login')) {
+        // Customer storefronts use ordinary signup and password authentication for
+        // every email domain. Do not require a manually flagged workspace identity.
+        // Integration restrictions above and normal route authorization still apply.
+        if ($request->is('api/customer/login', 'api/register')) return $next($request);
+        if ($request->is('api/login')) {
             $allowed = \App\Models\User::where('email', strtolower(trim((string) $request->input('email'))))
                 ->where(fn ($q) => $q->where('workspace_access', true)->orWhere('email', config('preview.admin_email')))->exists();
-            if (!$allowed) return response()->json(['success'=>false,'message'=>'Use a workspace account. Copied customer and staff logins are disabled.'],403);
+            if (!$allowed) return response()->json(['success'=>false,'message'=>'Use a preview dashboard account. Customers can sign in on the marketplace or provider website.'],403);
             return $next($request);
         }
-        if ($request->is('api/register', 'api/business/register', 'api/business/email/*')) {
+        if ($request->is('api/business/register', 'api/business/email/*')) {
             // Registration must not reactivate or grant roles to a copied identity.
             if (\App\Models\User::where('email', strtolower(trim((string) $request->input('email'))))->where('workspace_access', false)->exists()) {
                 return response()->json(['success'=>false,'message'=>'Use a new email for your workspace test account.'],422);
             }
             return $next($request);
         }
-        // Claim links authenticate their own random capability; the service rejects
-        // copied identities and deliveries remain disabled in the workspace.
+        // Claim links authenticate their own random capability. Customer account
+        // ownership checks still apply and deliveries remain disabled in preview.
         if ($request->is('api/customer/booking-claims/inspect', 'api/customer/booking-claims/claim')) return $next($request);
         $user = Auth::guard('sanctum')->user();
         if (!$user && !in_array($request->method(), ['GET','HEAD','OPTIONS'], true)) {
-            return response()->json(['success'=>false,'message'=>'Sign in with a workspace account to save changes.'],401);
+            return response()->json(['success'=>false,'message'=>'Sign in to save changes.'],401);
         }
         $workspaceActor = $request->attributes->get('business_support_actor') ?? $user;
-        if ($workspaceActor && !$workspaceActor->workspace_access && $workspaceActor->email !== config('preview.admin_email')) {
+        if ($workspaceActor && !$workspaceActor->workspace_access && $workspaceActor->email !== config('preview.admin_email')
+            && !$request->is(
+                'api/customer/*', 'api/marketplace/*', 'api/me', 'api/logout',
+                'api/uploads/image', 'api/update-profile', 'api/change-password',
+                'api/fetch-time-slots', 'api/lock-slot', 'api/lock-slots',
+                'api/unlock-slot', 'api/unlock-all-slots', 'api/extend-slot-lock',
+                'api/check-slot-availability', 'api/fetch-addons/*',
+                'api/fetch-recurring-booked-slots', 'api/fetch-suggested-listings',
+                'api/fetch-listing/*', 'api/promocodes/apply',
+                'api/blog-articles', 'api/blog-articles/*', 'api/marketing/unsubscribe'
+            )) {
             return response()->json(['success'=>false,'message'=>'This copied account is not enabled in the workspace.'],403);
         }
         // Public marketplace reads remain public; protected routes keep their
