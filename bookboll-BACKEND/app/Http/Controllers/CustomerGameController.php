@@ -115,8 +115,8 @@ class CustomerGameController extends Controller
     }
 
     public function addParticipant(Request $request, string $uuid) {
-        $data=$request->validate(['name'=>['required','string','max:120',new NotBlank], 'email'=>'nullable|email|max:191',
-            'phone'=>'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/','request_key'=>'required|uuid']);
+        $data=$request->validate(['name'=>'nullable|string|max:120', 'email'=>'nullable|required_without:phone|email|max:191',
+            'phone'=>'nullable|required_without:email|string|regex:/^\+[1-9][0-9]{6,14}$/','request_key'=>'required|uuid']);
         return app(\App\Services\GameParticipantInvitations::class)->addToPublished($request->user(),$uuid,$data,$data['request_key']);
     }
 
@@ -344,9 +344,9 @@ class CustomerGameController extends Controller
             'payment_mode' => 'nullable|in:full_online,deposit',
             'deposit_per_person' => 'nullable|numeric|min:0',
             'manual_participants' => 'nullable|array|max:1000',
-            'manual_participants.*.name' => ['required', 'string', 'max:120', new NotBlank],
-            'manual_participants.*.email' => 'nullable|email|max:191|distinct:ignore_case',
-            'manual_participants.*.phone' => 'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
+            'manual_participants.*.name' => 'nullable|string|max:120',
+            'manual_participants.*.email' => 'nullable|required_without:manual_participants.*.phone|email|max:191|distinct:ignore_case',
+            'manual_participants.*.phone' => 'nullable|required_without:manual_participants.*.email|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
             // How the host pays for the court — refused if the provider doesn't take it.
             'payment_method'          => 'nullable|in:online,deposit,cash',
         ];

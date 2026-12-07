@@ -163,7 +163,7 @@ const isOwnSpot = computed(() => !!game.value?.custom_location_name)
 // Luma-style online tickets: host connected Stripe → joiners pay online on acceptance
 // (fee split per ticket). Otherwise the default: settle with the host on arrival.
 const paymentSummary = computed(() => eventPaymentSummary(game.value))
-const needsSpotPayment = computed(() => ['payment_pending','pending','accepted','waitlisted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment' || (!!paymentSummary.value && myReq.value?.status === 'waitlisted' && spotsLeft.value > 0 && !requestsClosed.value)))
+const needsSpotPayment = computed(() => ['payment_pending','pending','accepted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment' || (!!paymentSummary.value && myReq.value?.status === 'waitlisted' && spotsLeft.value > 0 && !requestsClosed.value)))
 const stripeTickets = computed(() => !!paymentSummary.value?.onlineDue || game.value?.charge?.ticketMode === 'stripe' && Number(game.value?.price_per_person) > 0)
 // Instant-join events: no host approval — requestToJoin inserts an accepted row directly.
 const instantJoin = computed(() => game.value?.approval_mode === 'instant')

@@ -166,13 +166,55 @@ it('recovers a webhook arriving before the checkout response persisted its alloc
 it('reserves an opened waitlist spot but never confirms it without payment', function () {
     $this->game->update(['allow_waitlist' => true]);
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
-    $this->service->join(User::find(3), $this->game, ['non_refundable_accepted' => true]);
+    $this->service->join(User::find(3), $this->game, []);
     $queued = GameJoinRequest::where('joiner_customer_id', 'other-uuid')->first();
     expect($queued->status)->toBe('waitlisted')->and(Payment::count())->toBe(1);
+    expect($queued->accepted_policy_at)->toBeNull()
+        ->and(app(CustomerGameService::class)->mapRequest($queued)['checkout_required'])->toBeFalse();
+    expect(fn() => $this->service->checkout(User::find(3), $this->game->uuid, true))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
     $this->service->cancelRequest($this->joiner, GameJoinRequest::first());
     expect($queued->refresh()->status)->toBe('payment_pending')->and($queued->payment_status)->toBe('awaiting_payment')
         ->and($queued->payment_id)->toBeNull()->and(Payment::count())->toBe(1);
     Notification::assertSentTo(User::find(3), \App\Notifications\HostedEvents\EventSpotAvailableNotification::class);
+});
+
+it('expires unpaid waitlist offers once and offers the place to the next person without charging', function () {
+    $this->game->update(['allow_waitlist'=>true]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted'=>true]);
+    $this->service->join(User::find(3), $this->game, []);
+    User::insert(['uuid'=>'fourth-uuid','name'=>'Fourth','email'=>'fourth@example.com']);
+    $fourth = User::where('uuid','fourth-uuid')->first();
+    $this->service->join($fourth, $this->game, []);
+    $this->service->cancelRequest($this->joiner, GameJoinRequest::first());
+    $offer = GameJoinRequest::where('joiner_customer_id','other-uuid')->first();
+    $offer->update(['seat_reserved_until'=>now()->subSecond()]);
+    expect(fn() => $this->service->checkout(User::find(3), $this->game->uuid, true))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($this->service->expireWaitlistOffers())->toBe(1)->and($this->service->expireWaitlistOffers())->toBe(0);
+    expect($offer->fresh()->status)->toBe('cancelled')->and(Payment::count())->toBe(1);
+    $next = GameJoinRequest::where('joiner_customer_id','fourth-uuid')->first();
+    expect($next->status)->toBe('payment_pending')->and($next->payment_id)->toBeNull()->and($next->payment_status)->toBe('awaiting_payment');
+    Notification::assertSentToTimes($fourth, \App\Notifications\HostedEvents\EventSpotAvailableNotification::class, 1);
+});
+
+it('requires contact but not a name for a free host-added player', function () {
+    $invites = app(\App\Services\GameParticipantInvitations::class);
+    expect(fn() => $invites->add($this->game, [['name'=>'No contact']]))->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect(fn() => $invites->add($this->game, [['email'=>'broken']]))->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect(GameJoinRequest::count())->toBe(0);
+    $invites->add($this->game, [['phone'=>'+97455001234']]);
+    expect(GameJoinRequest::first()->joiner_name)->toBe('Invited player')->and(Payment::count())->toBe(0);
+    $guest = GameJoinRequest::first();
+    $invites->claim($this->joiner, $this->game->uuid, $guest->invitation_token);
+    expect($guest->fresh()->joiner_name)->toBe($this->joiner->name);
+});
+
+it('offers newly added capacity without auto-confirming a paid waitlisted player', function () {
+    $this->game->update(['allow_waitlist'=>true]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted'=>true]);
+    $this->service->join(User::find(3), $this->game, []);
+    app(CustomerGameService::class)->updateGame($this->host, $this->game->uuid, ['max_players'=>2]);
+    $next = GameJoinRequest::where('joiner_customer_id','other-uuid')->first();
+    expect($next->status)->toBe('payment_pending')->and($next->payment_id)->toBeNull()->and(Payment::count())->toBe(1);
 });
 
 it('records only the deposit as online funds and grants no host credit', function () {

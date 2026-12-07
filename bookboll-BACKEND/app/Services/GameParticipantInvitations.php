@@ -28,11 +28,16 @@ class GameParticipantInvitations {
     }
     public function add(HostedGame $game, array $players): void {
         if (count($players) > (int)$game->max_players) throw new \RuntimeException('Total players cannot be fewer than confirmed players.');
+        \Illuminate\Support\Facades\Validator::make(['players'=>$players], [
+            'players.*.name'=>'nullable|string|max:120',
+            'players.*.email'=>'nullable|required_without:players.*.phone|email|max:191|distinct:ignore_case',
+            'players.*.phone'=>'nullable|required_without:players.*.email|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
+        ])->validate();
         foreach ($players as $player) {
             $email = strtolower(trim($player['email'] ?? ''));
             $phone = trim($player['phone'] ?? '');
             GameJoinRequest::create([
-                'game_id'=>$game->id, 'joiner_customer_id'=>null, 'joiner_name'=>trim($player['name']),
+                'game_id'=>$game->id, 'joiner_customer_id'=>null, 'joiner_name'=>trim($player['name'] ?? '') ?: 'Invited player',
                 'joiner_email'=>$email ?: null, 'joiner_phone'=>$phone, 'joiner_whatsapp'=>$phone,
                 'host_added'=>true, 'status'=>'accepted', 'payment_status'=>'not_required',
                 'payment_snapshot'=>['currency'=>$game->currency,'onlineDue'=>0,'arrivalDue'=>0,'platformFee'=>0,'hostCredit'=>0,'source'=>'host_added'],
@@ -56,7 +61,7 @@ class GameParticipantInvitations {
             abort_if($invite->joiner_customer_id && $invite->joiner_customer_id !== $user->uuid,409,'This invitation has already been claimed.');
             if ($game->community_id) abort_unless(CommunityMember::where('community_id',$game->community_id)->where('customer_id',$user->uuid)->where('status','accepted')->exists(),403,'Join the community first, then return to this invitation.');
             abort_if(GameJoinRequest::where('game_id',$game->id)->where('joiner_customer_id',$user->uuid)->where('id','!=',$invite->id)->whereNotIn('status',['cancelled','rejected'])->exists(),409,'You already have a place or request for this game. Contact the host to reconcile the duplicate.');
-            $invite->forceFill(['joiner_customer_id'=>$user->uuid,'invitation_claimed_at'=>$invite->invitation_claimed_at ?: now()])->save();
+            $invite->forceFill(['joiner_customer_id'=>$user->uuid,'joiner_name'=>$invite->joiner_name === 'Invited player' ? $user->name : $invite->joiner_name,'invitation_claimed_at'=>$invite->invitation_claimed_at ?: now()])->save();
             return sendSuccess('Your free place is confirmed',['request'=>app(CustomerGameService::class)->mapRequest($invite)]);
         });
     }

@@ -69,3 +69,15 @@ test('suggested prices cover venue cost after per-spot rounding',()=>{
  }
  assert.equal(suggestedSpotPrice(100,0),0)
 })
+
+test('whole-number suggestions include confirmed direct contributions without charging them fees',()=>{
+ assert.equal(suggestedSpotPrice(250,9,'full_online',100,10),31)
+ assert.equal(suggestedSpotPrice(250,9,'full_online',100,10,1),28)
+ assert.equal(suggestedSpotPrice(250,0,'full_online',100,10,10),25)
+ for(const rate of [0,10,12.5,30,100]) {
+  const price=suggestedSpotPrice(250.17,9,'deposit',100,rate,1)
+  assert.ok(Number.isInteger(price))
+  const split=eventSpotAmounts(price,'deposit',100,null,rate)
+  assert.ok((split.hostCredit+split.arrivalDue)*9+price>=250.17)
+ }
+})

@@ -22,7 +22,7 @@ import { phoneProblem, dialForIso } from '../../customer/phone.js'
 import { fmt12, dayPeriod, toMinutes, endMinutes, durationLabel } from '../../lib/slots.js'
 import DateField from '../components/DateField.vue'
 import PhoneInput from '../components/PhoneInput.vue'
-import { ArrowLeft, ArrowRight, MapPin, Clock, Building2, Check, Plus, Minus, Navigation, CalendarCheck, Calendar, ShieldCheck, User, Mail, Phone, Loader, Sparkles, X, Trophy, MousePointerClick, Tag, Info, Expand, Sun, Moon } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowDown, MapPin, Clock, Building2, Check, Plus, Minus, Navigation, CalendarCheck, Calendar, ShieldCheck, User, Mail, Phone, Loader, Sparkles, X, Trophy, MousePointerClick, Tag, Info, Expand, Sun, Moon } from 'lucide-vue-next'
 import Lightbox from '../components/Lightbox.vue'
 import BrowseBreadcrumb from '../components/BrowseBreadcrumb.vue'
 import ExpandableDescription from '../components/ExpandableDescription.vue'
@@ -58,10 +58,10 @@ const selectMode = computed(() => ['game', 'tournament', 'event'].includes(route
 // Desktop replaces the booking/directions cards in place; mobile focuses the picker.
 const bookingOpen = ref(false)
 const bookingHeading = ref(null)
-async function openBooking() {
+async function openBooking(scroll = false) {
   bookingOpen.value = true
   await nextTick()
-  if (window.matchMedia('(max-width: 760px)').matches) bookingHeading.value?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  if (scroll === true || window.matchMedia('(max-width: 760px)').matches) bookingHeading.value?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   bookingHeading.value?.focus({ preventScroll: true })
 }
 const selectKind = computed(() => route.query.host === 'tournament' ? 'match' : route.query.host === 'event' ? 'event' : 'game')
@@ -75,7 +75,7 @@ async function useForGame() {
   // the wizard can show a countdown. Best-effort: degrades to no-hold if holds aren't live.
   let holdExpiresAt = 0
   try {
-    const held = await holdSlots(l.value, date.value, sel.map(s => ({ start_time: s.start_time, end_time: s.end_time })))
+    const held = await holdSlots(l.value, date.value, sel.map(s => ({ start_time: s.start_time, end_time: s.end_time })), { purpose: 'event' })
     if (held && held.ok === false) { err.value = 'That time was just taken — please pick another slot.'; loadDay(); return }
     if (held?.expiresAt) holdExpiresAt = new Date(held.expiresAt).getTime()
   } catch { /* holds unavailable — proceed without a reservation */ }
@@ -165,7 +165,7 @@ async function syncHolds() {
   syncing = true
   let earliest = null, bad = null
   for (const d of dates) {
-    const held = await holdSlots(listing, d, selection[d])
+    const held = await holdSlots(listing, d, selection[d], { purpose: selectMode.value ? 'event' : 'booking' })
     if (generation !== listingLoad) { syncing = false; return { ok: false, stale: true } }
     if (!held.ok) { bad = { date: d, start_time: held.start_time, reason: held.reason }; break }
     if (held.expiresAt) { const t = new Date(held.expiresAt).getTime(); earliest = earliest ? Math.min(earliest, t) : t }
@@ -966,7 +966,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
                 </div>
                 <div class="ld-side-action ld-side-action-sm"><button type="button" class="ld-book-btn" @click="useForGame">Use this venue &amp; time <ArrowRight :size="17" /></button></div>
               </template>
-              <div v-else class="ld-side-hint"><MousePointerClick :size="15" /> Pick a slot above to continue</div>
+              <button v-else type="button" class="ld-side-hint ld-slot-jump" @click="openBooking(true)"><MousePointerClick :size="17" /> Choose a date &amp; time <ArrowDown :size="16" /></button>
             </template>
 
             <template v-else>
@@ -1694,4 +1694,5 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 @media(max-width:1060px) { .checkout-contact { grid-template-columns:minmax(0,1fr); gap:12px; }.checkout-grid { gap:24px; } }
 @media(max-width:760px) { .ld-checkout .checkout-grid { gap:8px; margin-top:20px; }.ld-checkout .checkout-grid .ld-co-head { display:flex; align-items:flex-start; gap:12px; margin-bottom:22px; }.checkout-grid .ld-co-head h1 { font-size:21px; }.checkout-photo { width:64px; height:64px; }.checkout-grid .ld-co-venue { font-size:12px; margin-top:6px; }.checkout-section { padding:20px 0; }.checkout-section-head { gap:8px; }.checkout-section-head .ld-h2 { font-size:17px; }.checkout-edit { font-size:12px; }.checkout-grid .ld-cart { padding:2px 12px; }.checkout-grid .ld-cart-row { gap:8px; }.checkout-grid .ld-cart-l { font-size:13px; gap:5px; }.checkout-grid .ld-cart-p { font-size:14px; }.checkout-grid .ld-cart-r { gap:2px; }.checkout-grid .ld-cart-x { width:32px; }.checkout-grid .ld-pay-methods.wrap { grid-template-columns:minmax(0,1fr); }.checkout-grid .ld-pay-methods.wrap .ld-pay-opt { padding:16px; }.checkout-grid .checkout-total { padding:20px; }.checkout-grid .checkout-total .ld-map-btn { display:flex; } }
 
+.ld-slot-jump{width:100%;border:1px solid var(--brand,#1a6aff);color:var(--brand,#1a6aff);background:var(--brand-tint,#eff6ff);font:inherit;font-weight:650;cursor:pointer;min-height:48px}.ld-slot-jump:hover{filter:brightness(.96)}
 </style>

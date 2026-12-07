@@ -2334,6 +2334,7 @@ class ListingService
     {
         $request->validate([
             'listing_id' => 'required|numeric|exists:listings,id',
+            'hold_purpose' => 'nullable|in:booking,event',
             'date'       => 'required|date|after_or_equal:today',
             'start_time' => 'required|date_format:H:i',
             'end_time'   => 'required|date_format:H:i',
@@ -2445,7 +2446,7 @@ class ListingService
             return sendError('This slot is no longer available. All courts are taken for this time.');
         }
 
-        $lockDuration = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
+        $lockDuration = $request->input('hold_purpose') === 'event' ? 20 : \App\Support\BookingPolicies::published()['booking_hold_minutes'];
 
         $lock = SlotLock::updateOrCreate(
             [

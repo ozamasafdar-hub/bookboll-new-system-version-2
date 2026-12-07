@@ -66,7 +66,7 @@ const f = ref({
   title: '', sport: '', skill_level: 'all', description: '', images: [],
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
-  manual_participants: [], deposit_per_person: '',
+  manual_participants: [], deposit_per_person: '', include_manual_contributions: false,
   payment_mode: 'full_online',   // joiners pay in full online, or a host-selected deposit
   approval_mode: 'instant',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
   prize_on: false, prize_places: [{ amount: '' }],   // optional prize pot, split by place (1st, 2nd…)
@@ -342,7 +342,7 @@ const supportsRounds = computed(() => {
 watch(supportsRounds, (ok) => { if (!ok) { f.value.play_format = ''; f.value.courts_count = 1; f.value.team_size = 2 } })
 const steps = computed(() => type.value === 'tournament'
   ? ['Details', 'Teams', 'Schedule', 'Contact & rules', 'Review']
-  : ['Venue & slots', 'Players', 'Price & payments', 'Game details', 'Review'])
+  : ['Venue & slots', 'Players', 'Price & payments', 'Game details', 'Checkout'])
 const lastStep = computed(() => steps.value.length)
 const stepHeading = ref(null)
 watch(step, async () => { await nextTick(); stepHeading.value?.focus({ preventScroll: true }); stepHeading.value?.scrollIntoView({block:'start',behavior:'auto'}) })
@@ -370,7 +370,7 @@ const isWideStep = computed(() =>
 // A clear title + helper line for every step, so each screen reads as a designed page.
 const stepHead = computed(() => {
   const T = type.value, S = step.value, city = selectedCity.value?.name || 'your city'
-  if (S === lastStep.value) return { title: 'Review your event', sub: 'Check your game, guest payments and venue booking.' }
+  if (S === lastStep.value) return { title: 'Checkout', sub: 'Pay for your venue and publish your game.' }
   if (T === 'game') return ({1:{title:'Where are we playing?',sub:'Choose a listing, then book your slots.'},2:{title:'Who’s playing?',sub:'Set your total, then add players already confirmed.'},3:{title:'Set the price for open spots',sub:'Choose how new players pay. See exactly what you receive.'},4:{title:'Make it your game',sub:'Add a title, photo and contact details.'}})[S] || {}
   if (S === lastStep.value - 1) return { title: 'Contact & joining rules', sub: 'Tell guests how to reach you and decide when joining closes.' }
   if (T === 'tournament') {
@@ -449,8 +449,17 @@ const gameRange = computed(() => {
 const openSpots = computed(() => Math.max(0, (Number(f.value.max_players) || 0) - f.value.manual_participants.length))
 const eventFeeRate = computed(() => Number(eventConfig.value.seatFeePct ?? 10))
 const spotSplit = computed(() => eventSpotAmounts(f.value.price_per_person, effectiveTicketMode.value, eventConfig.value.minorFactor, f.value.deposit_per_person, eventFeeRate.value))
-const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue))
-const recommendedPrice = computed(() => Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor, eventFeeRate.value)))
+const manualContributors = computed(() => f.value.include_manual_contributions ? f.value.manual_participants.length : 0)
+const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue) + manualContributors.value * (Number(f.value.price_per_person) || 0))
+const depositError = computed(() => {
+  if (effectiveTicketMode.value !== 'deposit' || f.value.deposit_per_person === '') return ''
+  const deposit = Number(f.value.deposit_per_person), price = Number(f.value.price_per_person)
+  if (!Number.isFinite(deposit) || deposit > price) return `Deposit cannot exceed the spot price of ${money(price)}.`
+  if (deposit < spotSplit.value.platformFee) return `Deposit must cover the Bookboll fee of ${money(spotSplit.value.platformFee)}.`
+  if (deposit < Number(eventConfig.value.minimumOnlineAmount || 0)) return 'Increase the deposit to meet the minimum online payment.'
+  return ''
+})
+const recommendedPrice = computed(() => Math.ceil(Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor, eventFeeRate.value, manualContributors.value))))
 const money = value => currency.value + ' ' + Number(value || 0).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:3})
 const effectiveTicketMode = computed(() => f.value.payment_mode === 'deposit' ? 'deposit' : 'full_online')
 const instantJoinHint = computed(() => Number(f.value.price_per_person) > 0
@@ -858,11 +867,12 @@ function validateStep(checkStep = step.value) {
   if (checkStep === 2) {
     if (basicsErrors.value.max_players) return (err.value = basicsErrors.value.max_players), false
     if (f.value.manual_participants.length > Number(f.value.max_players)) return (err.value = 'Total players cannot be fewer than the players you added.'), false
-    if (f.value.manual_participants.some(p => !p.name.trim())) return (err.value = 'Add a name for each confirmed player.'), false
+    if (f.value.manual_participants.some(p => !p.email?.trim() && !p.phone?.trim())) return (err.value = 'Add an email or WhatsApp number for each player.'), false
     if (f.value.manual_participants.some(p => p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email))) return (err.value = 'Check each player’s email address.'), false
     if (f.value.manual_participants.some(p => p.phone && !/^\+[1-9][0-9]{6,14}$/.test(p.phone))) return (err.value = 'Use a full WhatsApp number with country code, such as +974…'), false
   }
   if (checkStep === 3 && openSpots.value > 0) {
+    if (depositError.value) return (err.value = depositError.value), false
     if (basicsErrors.value.price_per_person) return (err.value = basicsErrors.value.price_per_person), false
     if (spotSplit.value.onlineDue < spotSplit.value.platformFee || spotSplit.value.onlineDue > Number(f.value.price_per_person)) return (err.value = 'Your deposit must cover the Bookboll fee and cannot exceed the spot price.'), false
     if (eventConfig.value.minimumOnlineAmount && spotSplit.value.onlineDue < Number(eventConfig.value.minimumOnlineAmount)) return (err.value = 'Increase the deposit to meet the minimum online payment.'), false
@@ -902,6 +912,7 @@ function validateStep(checkStep = step.value) {
       if (!numTeams.value) return (err.value = 'Choose how many teams will play.'), false
     }
     if (checkStep === 3 && openSpots.value > 0) {
+    if (depositError.value) return (err.value = depositError.value), false
       if (!allGamesScheduled.value) return (err.value = 'Tap every game in the bracket to set its court, date & time.'), false
       if (slotClashes.value) return (err.value = slotClashes.value), false
       if (orderError.value) return (err.value = orderError.value), false
@@ -1136,11 +1147,11 @@ async function refreshHolds() {
     const stamp = held => held?.expiresAt ? new Date(held.expiresAt).getTime() : 0
     if (isGameLike.value) {
       if (gCourt.value && gDate.value && gSel.value.length)
-        gHoldExpiresAt.value = stamp(await holdSlots({ id: gCourt.value }, gDate.value, gSel.value.map(s => ({ start_time: s.start_time, end_time: s.end_time }))))
+        gHoldExpiresAt.value = stamp(await holdSlots({ id: gCourt.value }, gDate.value, gSel.value.map(s => ({ start_time: s.start_time, end_time: s.end_time })), { purpose: 'event' }))
     } else {
       for (const rd of rounds.value) for (const gm of rd.games) {
         if (!gm.slot || !gm.listing_id || !gm.date) continue
-        gm.holdExpiresAt = stamp(await holdSlots({ id: gm.listing_id }, gm.date, [{ start_time: gm.slot.start_time, end_time: gm.slot.end_time }]))
+        gm.holdExpiresAt = stamp(await holdSlots({ id: gm.listing_id }, gm.date, [{ start_time: gm.slot.start_time, end_time: gm.slot.end_time }], { purpose: 'event' }))
       }
     }
   } catch { /* best-effort */ }
@@ -1297,14 +1308,13 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <section v-if="step === 2" class="hg-card hg-players">
         <label for="host-total-players" class="hg-l">How many total players are you hosting?</label>
         <p class="hg-note">Already confirmed + new players needed. Include yourself if you’re playing.</p>
-        <input id="host-total-players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" placeholder="e.g. 10" />
+        <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= Math.max(2, f.manual_participants.length)" @click="f.max_players = Math.max(2, f.manual_participants.length, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" placeholder="10" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
         <div class="hg-seat-count" aria-live="polite"><div><b>{{ f.manual_participants.length }}</b><span>Already added</span></div><div><b>{{ Number(f.max_players) || 0 }}</b><span>Total players</span></div><div class="open"><b>{{ openSpots }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
         <h3>Your confirmed players</h3><p class="hg-free-note"><ShieldCheck :size="18" /> No platform fees or payment required for players you add here.</p>
-        <div v-for="(person, i) in f.manual_participants" :key="i" class="hg-person-row"><span class="hg-person-number">{{ i + 1 }}</span><div class="hg-person-fields"><label :for="'guest-name-'+i">Name *</label><input :id="'guest-name-'+i" v-model="person.name" class="hg-in" maxlength="120" placeholder="Player’s name" /><div class="hg-row"><div><label :for="'guest-email-'+i">Email (optional)</label><input :id="'guest-email-'+i" v-model="person.email" type="email" class="hg-in" placeholder="Email address" /></div><div><label :for="'guest-phone-'+i">WhatsApp (optional)</label><input :id="'guest-phone-'+i" v-model="person.phone" type="tel" class="hg-in" placeholder="+974…" /></div></div></div><button type="button" class="hg-remove-person" :aria-label="'Remove player '+(i+1)" @click="f.manual_participants.splice(i,1)"><X :size="18" /></button></div>
+        <div v-for="(person, i) in f.manual_participants" :key="i" class="hg-person-row"><span class="hg-person-number">{{ i + 1 }}</span><div class="hg-person-fields"><p class="hg-contact-required">Email or WhatsApp required</p><label :for="'guest-name-'+i">Name (optional)</label><input :id="'guest-name-'+i" v-model="person.name" class="hg-in" maxlength="120" placeholder="Player’s name" /><div class="hg-row"><div><label :for="'guest-email-'+i">Email</label><input :id="'guest-email-'+i" v-model="person.email" type="email" class="hg-in" placeholder="Email address" /></div><div><label :for="'guest-phone-'+i">WhatsApp</label><input :id="'guest-phone-'+i" v-model="person.phone" type="tel" class="hg-in" placeholder="+974…" /></div></div></div><button type="button" class="hg-remove-person" :aria-label="'Remove player '+(i+1)" @click="f.manual_participants.splice(i,1)"><X :size="18" /></button></div>
         <button type="button" class="hg-small-action" :disabled="!openSpots" @click="f.manual_participants.push({name:'',email:'',phone:''})"><Plus :size="16" /> Add a confirmed player</button>
-        <p class="hg-note">Add email or WhatsApp to send an invitation after the game is published. They can sign in or complete their profile from the invitation.</p>
         <div class="hg-seat-result">{{ f.manual_participants.length }} out of {{ Number(f.max_players) || 0 }} players added. <b>{{ openSpots }} {{ communityId ? 'spots open to community members' : 'spots open for public bookings' }}.</b></div>
-        <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full</label>
+        <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full <small>Free to join · pay only when offered a spot</small></label>
       </section>
       <section v-if="step === 3" class="hg-card"><template v-if="openSpots > 0">        <div class="hg-row">
           <div><label class="hg-l">{{ type === 'tournament' ? 'Price per team' : 'Price per spot' }} ({{ currency }})</label><input ref="priceInput" :aria-invalid="mediaAttempted && !!basicsErrors.price_per_person" :aria-describedby="mediaAttempted && basicsErrors.price_per_person ? 'host-price-error' : undefined" aria-label="Price per person" v-model="f.price_per_person" type="number" :min="minimumSpotPrice" step="0.01" class="hg-in" placeholder="0" /><p v-if="mediaAttempted && basicsErrors.price_per_person" id="host-price-error" class="hg-field-error">{{ basicsErrors.price_per_person }}</p></div>
@@ -1318,29 +1328,27 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <button type="button" class="hg-tk hg-tk-online" :class="{ on: effectiveTicketMode === 'full_online' }" :aria-pressed="effectiveTicketMode === 'full_online'" @click="f.payment_mode = 'full_online'">
               <span class="hg-tk-t"><CreditCard :size="20" /> Full online payment <span class="hg-tk-chip">Recommended</span></span>
               <strong>{{ eventFeeRate }}% Bookboll fee</strong>
-              <span class="hg-tk-d">Guests pay online. You receive {{ 100 - eventFeeRate }}% as booking credit.</span>
               <span class="hg-tk-foot">Use it for future bookings. No cash withdrawals.</span>
             </button>
             <button type="button" class="hg-tk hg-tk-deposit" :class="{ on: effectiveTicketMode === 'deposit' }" :aria-pressed="effectiveTicketMode === 'deposit'" @click="f.payment_mode = 'deposit'">
               <span class="hg-tk-t"><Banknote :size="20" /> Deposit + on arrival <span class="hg-tk-chip hg-tk-risk">Risky · less secure</span></span>
               <strong>{{ eventFeeRate }}% Bookboll fee</strong>
               <span class="hg-tk-d">Choose the online deposit. Collect the rest directly on arrival.</span>
-              <span class="hg-tk-foot">A small deposit may not deter no-shows. Set your price carefully.</span>
             </button>
           </div>
-          <div v-if="effectiveTicketMode === 'deposit'" class="hg-deposit-field"><label for="host-deposit" class="hg-l">Online deposit per spot ({{ currency }})</label><input id="host-deposit" v-model="f.deposit_per_person" class="hg-in" type="number" :min="spotSplit.platformFee" :max="Number(f.price_per_person)" :step="1 / (eventConfig.minorFactor || 100)" :placeholder="String(spotSplit.platformFee)" /><small>Minimum {{ money(spotSplit.platformFee) }} · maximum {{ money(Number(f.price_per_person)) }}</small></div>
-          <EventFeeSummary :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
+          <div v-if="effectiveTicketMode === 'deposit'" class="hg-deposit-field"><label for="host-deposit" class="hg-l">Online deposit per spot ({{ currency }})</label><input id="host-deposit" v-model="f.deposit_per_person" class="hg-in" :class="{ invalid: depositError }" :aria-invalid="!!depositError" aria-describedby="host-deposit-help" type="number" :min="spotSplit.platformFee" :max="Number(f.price_per_person)" :step="1 / (eventConfig.minorFactor || 100)" :placeholder="String(spotSplit.platformFee)" /><small id="host-deposit-help" :class="{'hg-field-error': depositError }">{{ depositError || `Minimum ${money(spotSplit.platformFee)} · maximum ${money(Number(f.price_per_person))}` }}</small></div>
+          <EventFeeSummary v-if="!depositError" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </section>
 
-        <p class="hg-minimum"><ShieldCheck :size="14" /> A paid spot is confirmed instantly after payment. For a private group, host through your community.</p>
+        <div class="hg-community-callout"><ShieldCheck :size="20" /><div><b>Only your own group?</b><span>Host a members-only game through a community.</span></div><router-link to="/communities/new" target="_blank" rel="noopener">Create community <ArrowRight :size="15" /></router-link></div>
 
-        <section class="hg-cover-summary" aria-label="Booking cost coverage"><div><span>Venue booking</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div><span>{{ openSpots }} open spots · your total if all sell</span><b>{{ money(projectedReturn) }}</b></div><small>Includes booking credit and money collected on arrival. Credit is available after the event and funds clear.</small></section>
-        <div v-if="openSpots > 0 && projectedReturn < hostCharge.courtTotal" class="hg-price-warning" role="status"><Info :size="22" /><div><b>We suggest to increase your price to cover the booking fees</b><p>Suggested price: {{ money(recommendedPrice) }} per open spot, assuming all {{ openSpots }} sell.</p><button type="button" class="hg-small-action" @click="f.price_per_person = recommendedPrice">Use suggested price</button></div></div>
+        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Cover your booking</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><label v-if="f.manual_participants.length" class="hg-contribution"><input type="checkbox" v-model="f.include_manual_contributions" /> Players I add will contribute {{ money(Number(f.price_per_person) || 0) }} each directly</label><small>Estimate only · assumes all open spots sell. Direct contributions are not collected by Bookboll.</small></section>
+        <div v-if="openSpots > 0 && projectedReturn < hostCharge.courtTotal" class="hg-price-warning" role="status"><Info :size="22" /><div><b>We suggest to increase your price to cover the booking fees</b><p>Suggested price: {{ currency }} {{ recommendedPrice.toLocaleString() }} · based on {{ openSpots + manualContributors }} contributing players.</p><button type="button" class="hg-small-action" @click="f.price_per_person = recommendedPrice">Use suggested price</button></div></div>
         </template><p v-if="!openSpots" class="hg-note">All places are already filled. No public spot payments or platform fees will be collected.</p>
 </section>
 
       <!-- Game details -->
-      <div v-if="step === 4" class="hg-card">
+      <div v-if="step === 4" class="hg-card hg-game-details"><div class="hg-section-title"><Trophy :size="22" /><h3>Game details</h3></div>
         <label class="hg-l">{{ type === 'tournament' ? 'Tournament name *' : type === 'event' ? 'Hangout title *' : 'Title *' }}</label>
         <input ref="titleInput" required :aria-invalid="mediaAttempted && !!basicsErrors.title" :aria-describedby="mediaAttempted && basicsErrors.title ? 'host-title-error' : undefined" aria-label="Event title" v-model="f.title" class="hg-in" :placeholder="type === 'tournament' ? 'e.g. Ramadan Cup' : type === 'event' ? 'e.g. Sunday picnic & football' : 'e.g. Friday night 5-a-side'" />
         <p v-if="mediaAttempted && basicsErrors.title" id="host-title-error" class="hg-field-error">{{ basicsErrors.title }}</p>
@@ -1669,13 +1677,12 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <div v-if="step >= lastStep - 1" class="hg-card">
         <div class="hg-final" :class="{review:step===lastStep}">
         <div v-if="step===lastStep-1" class="hg-final-main">
-        <h3 class="hg-h3">How players reach you</h3>
-        <div class="hg-column">
+        <div class="hg-section-title"><UsersRound :size="22" /><div><h3>Your host profile</h3><p>Players use these details to reach you.</p></div></div>
+        <div class="hg-row hg-contact-fields">
           <div><label class="hg-l">Your name *</label><input aria-label="Host name" v-model="f.host_name" class="hg-in" /></div>
           <div><label class="hg-l">WhatsApp *</label><PhoneInput v-model="f.host_whatsapp" :default-iso="selectedCountry?.iso_code" placeholder="WhatsApp number" /></div>
         </div>
-        <label class="hg-l">Phone (optional)</label>
-        <PhoneInput v-model="f.host_phone" :default-iso="selectedCountry?.iso_code" placeholder="Phone number" />
+        <details class="hg-disclosure"><summary>Add another phone number <span>Optional</span></summary><PhoneInput v-model="f.host_phone" :default-iso="selectedCountry?.iso_code" placeholder="Phone number" /></details>
 
         <details class="hg-disclosure"><summary>Joining deadline &amp; roster lock <span>Optional</span></summary>
         <label class="hg-l">Joining deadline <span class="hg-rec">Recommended</span></label>
@@ -1725,13 +1732,12 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
         <aside v-if="step===lastStep" class="hg-final-side">
         <div class="hg-review">
-          <div class="hg-review-h">Your event <button type="button" class="hg-review-edit" @click="step=4"><Pencil :size="14" /> Edit details</button></div>
+          <div class="hg-review-h">Your game <button type="button" class="hg-review-edit" @click="step=4"><Pencil :size="14" /> Edit details</button></div>
           <h3 class="hg-review-title">{{ f.title }}</h3><p v-if="f.sport" class="hg-review-sport">{{ f.sport }}</p>
           <template v-if="isGameLike && gameRange">
-            <div v-if="!ownSpot" class="hg-review-row"><span>Venue</span><b>{{ gVenueName }}</b><button type="button" class="hg-review-edit" @click="step=1">Change</button></div><div v-if="ownSpot" class="hg-review-row"><span>Where</span><b>{{ f.loc_name }}<span v-if="f.hide_location"> · exact spot hidden</span></b></div>
+            <div v-if="!ownSpot" class="hg-review-row hg-review-venue"><span>Venue</span><b>{{ gVenueName }}</b><button type="button" class="hg-review-edit" @click="step=1">Change</button></div><div v-if="ownSpot" class="hg-review-row"><span>Where</span><b>{{ f.loc_name }}<span v-if="f.hide_location"> · exact spot hidden</span></b></div>
             <div class="hg-review-row"><span>When</span><b>{{ fmtDate(ownSpot ? f.own_date : gDate) }} · {{ fmtTime(gameRange.start) }}–{{ fmtTime(gameRange.end) }}<span v-if="ownSpot" class="hg-review-dur"> ({{ durLabel(gameHours) }})</span></b></div>
             <div class="hg-review-row"><span>{{ type === 'event' ? 'People' : 'Players' }}</span><b>{{ f.max_players }} total · {{ f.manual_participants.length }} confirmed · {{ openSpots }} open</b></div>
-            <div class="hg-review-row"><span>Joining</span><b>{{ f.approval_mode === 'instant' ? 'Instant — no approval' : 'You approve requests' }}</b></div>
             <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ `${effectiveTicketMode === 'full_online' ? 'Full online' : 'Deposit + on arrival'} · ${eventFeeRate}% fee` }}</b></div>
           </template>
           <template v-else-if="type === 'tournament'">
@@ -1764,7 +1770,6 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div class="hg-pay-h">What you'll pay now</div>
           <div v-if="hostCharge.courtNow > 0" class="hg-pay-row"><span><template v-if="hostCharge.courtArrival > 0">Venue deposit (secures the venue{{ type === 'tournament' ? 's' : '' }}) <span class="hg-pay-nr">non-refundable</span></template><template v-else>Venue — full online</template></span><b>{{ hostCharge.cur }} {{ hostCharge.courtNow.toLocaleString() }}</b></div>
           <div v-else-if="!ownSpot && hostCharge.courtTotal > 0" class="hg-pay-row"><span>Venue — paid on arrival</span><b class="hg-pay-free">{{ hostCharge.cur }} 0</b></div>
-          <div class="hg-pay-row"><span>Upfront spot fees</span><b class="hg-pay-free">{{ hostCharge.cur }} 0</b></div>
           <div class="hg-pay-row hg-pay-total"><span>Total due now</span><b>{{ hostCharge.cur }} {{ hostCharge.dueNow.toLocaleString() }}</b></div>
 
           <CheckoutRewards v-if="!isWhiteLabel" ref="rewardsControl" v-model="rewardSelection" :kind="type === 'tournament' ? 'host_tournament' : 'host_game'" :country-id="loyaltyCountryId" :currency="hostCharge.cur" :checkout="rewardsCheckout" :total="hostCharge.courtTotal + hostCharge.serviceFee" :due-now="hostCharge.dueNow" :active="step === lastStep && hostCharge.dueNow > 0" />
@@ -1778,10 +1783,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             </div>
             <div v-if="arrivalBreakdown.length > 1" class="hg-pay-arrtotal">Balance on arrival, total: {{ hostCharge.cur }} {{ hostCharge.dueArrival.toLocaleString() }}</div>
           </template>
-          <div v-else class="hg-pay-row hg-pay-arr"><span>To pay on arrival</span><span>Nothing — all paid online</span></div>
 
-          <div class="hg-pay-warn"><Info :size="14" /><span>No spot fees upfront. Bookboll takes {{ seatPct }}% only when a guest pays. Venue payments are separate.</span></div>
-          <EventFeeSummary v-if="openSpots > 0 && Number(f.price_per_person) > 0" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </div>
         </aside>
         </div><!-- /hg-final -->
@@ -1797,7 +1799,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
       <div v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" class="hg-actions">
         <button class="hg-back" @click="back"><ArrowLeft :size="16" /> Back</button>
-        <button v-if="step < lastStep && !needsSpotChoice" class="hg-next" :disabled="pricingVenue" @click="next">{{ pricingVenue ? 'Checking venue price…' : step===lastStep-1 ? 'Review event' : 'Continue' }} <ArrowRight :size="16" /></button>
+        <button v-if="step < lastStep && !needsSpotChoice" class="hg-next" :disabled="pricingVenue" @click="next">{{ pricingVenue ? 'Checking venue price…' : step===lastStep-1 ? 'Go to checkout' : 'Continue' }} <ArrowRight :size="16" /></button>
         <button v-else-if="step >= lastStep" class="hg-submit" :disabled="saving" @click="publish">{{ saving ? 'Publishing…' : (dueNowNet > 0 ? `Pay ${hostCharge.cur} ${dueNowNet.toLocaleString()} & publish` : (type === 'tournament' ? 'Publish tournament' : type === 'event' ? 'Publish hangout' : 'Publish game')) }}</button>
       </div>
     </template>
@@ -2502,6 +2504,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-actions { position: sticky; bottom: 12px; z-index: 20; border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 14px; margin-top: 20px; box-shadow: 0 6px 22px #0000000d; }.hg-back,.hg-next,.hg-submit { min-height: 46px; border-radius: 9px; }.hg-next,.hg-submit { background: var(--brand); }.hg :is(button,a,input,textarea,select,summary):focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 3px; }
 @media(max-width:760px) { .hg > h1 { font-size: 29px; }.hg-choose { grid-template-columns: 1fr; gap: 14px; }.hg-choice { display: block; padding: 22px; }.hg-choice-ico { width: 44px; height: 44px; margin-bottom: 16px; }.hg-choice-t { font-size: 22px; }.hg-choice-d { display: block; font-size: 14px; -webkit-line-clamp: unset; }.hg-choice-go { margin-top: 18px; padding-top: 14px; }.hg-how-steps { grid-template-columns: 1fr; gap: 18px; }.hg-how-step > div > span { display: block; -webkit-line-clamp: unset; }.hg-card { padding: 20px 16px; }.hg-steptitle { font-size: 25px; scroll-margin-top: 90px; }.hg-step-t { display: none; }.hg-step.on .hg-step-t { display: inline; font-size: 12px; }.hg-steps { gap: 8px; }.hg-step-bar { min-width: 8px; }.hg-final.review .hg-final-side { grid-template-columns: 1fr; }.hg-actions { bottom: 12px; padding: 10px; }.hg-actions button { font-size: 14px; }.hg-row { gap: 14px; }.hg-reviewing .hg-card { border: 0; padding: 0; background: none; }.hg-sub { display: block; } }
 @media(prefers-reduced-motion:reduce) { .hg * { transition: none !important; animation: none !important; } }
+
 </style>
 
 <style scoped>
@@ -2516,4 +2519,61 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-in[aria-invalid="true"] { border-color:var(--danger-ink, #b91c1c); background:color-mix(in srgb, var(--danger-ink, #b91c1c) 5%, var(--bg)); }.hg-in[aria-invalid="true"]:focus { outline-color:var(--danger-ink, #b91c1c); box-shadow:0 0 0 3px color-mix(in srgb, var(--danger-ink, #b91c1c) 18%, transparent); }
 .hg-drop-btn { min-height:44px; }
 @media(max-width:600px) { .hg-media .hg-twocol { grid-template-columns:minmax(0,1fr); } }
+
+/* Game setup: clear controls, compact forecasts and a focused venue checkout. */
+.hg-player-control{display:flex;align-items:center;gap:12px;max-width:360px;padding:10px;background:var(--brand-tint,#eff6ff);border:2px solid var(--brand,#1a6aff);border-radius:16px}
+.hg-player-control button{width:44px;height:44px;border:0;border-radius:10px;background:var(--surface,#fff);color:var(--brand,#1a6aff);font-size:26px;cursor:pointer;flex-shrink:0}
+.hg-player-control button:disabled{opacity:.4}
+.hg-player-control .hg-in{width:80px;min-width:0;background:transparent;border:0;padding:0;text-align:center;font-size:30px;font-weight:750;appearance:textfield;box-shadow:none}
+.hg-player-control input::-webkit-inner-spin-button{appearance:none}
+.hg-player-control>span{flex:1;font-size:14px;color:var(--text-muted)}
+.hg-contact-required{font-size:12px;font-weight:650;color:var(--brand-ink,var(--brand));margin:4px 0}
+.hg-waitlist-label{flex-wrap:wrap;padding:16px;background:var(--canvas,#f8fafc);border-radius:12px}
+.hg-waitlist-label small{flex-basis:100%;padding-left:22px;color:var(--text-muted);font-size:12px}
+.hg-in.invalid{border:2px solid #dc2626;background:#fff5f5}
+.hg-deposit-field .hg-field-error{color:#b91c1c}
+.hg-community-callout{display:flex;align-items:center;gap:12px;margin:22px 0;padding:16px;background:var(--brand-tint,#eff6ff);border-radius:12px}
+.hg-community-callout>svg{color:var(--brand);flex-shrink:0}
+.hg-community-callout>div{flex:1}
+.hg-community-callout b,.hg-community-callout span{display:block;font-size:13px}
+.hg-community-callout span{margin-top:4px;color:var(--text-muted)}
+.hg-community-callout a{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--brand)}
+.hg-coverage{padding:20px;background:var(--canvas,#f8fafc);border:1px solid var(--border);border-radius:14px}
+.hg-coverage h3{margin:0 0 16px;font-size:16px}
+.hg-coverage-figures{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.hg-coverage-figures>div{padding:16px;background:var(--surface,#fff);border-radius:10px}
+.hg-coverage-figures span{font-size:12px;color:var(--text-muted);display:block}
+.hg-coverage-figures b{font-size:24px;display:block;margin-top:8px;font-variant-numeric:tabular-nums}
+.hg-coverage-figures .hg-coverage-return{background:var(--success-bg,#ecfdf5);color:var(--success-ink,#047857)}
+.hg-coverage p{font-size:13px;margin:14px 0}
+.hg-coverage small{display:block;font-size:12px;color:var(--text-muted);line-height:1.5}
+.hg-contribution{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5;margin:14px 0}
+.hg-section-title{display:flex;gap:12px;align-items:center;margin-bottom:24px}
+.hg-section-title>svg{color:var(--brand);box-sizing:content-box;background:var(--brand-tint,#eff6ff);padding:12px;border-radius:12px;flex-shrink:0}
+.hg-section-title h3{margin:0;font-size:20px}
+.hg-section-title p{margin:5px 0 0;font-size:13px;color:var(--text-muted)}
+.hg-game-details>.hg-l{margin-top:20px}
+.hg-contact-fields{align-items:start;gap:20px}
+.hg-final.review .hg-final-side{align-items:start;gap:24px}
+.hg-review{background:var(--canvas,#f8fafc);border:1px solid var(--border);padding:24px;border-radius:16px}
+.hg-review-row{align-items:start;gap:14px;padding:12px 0}
+.hg-review-row>b{min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.hg-review-venue{display:grid;grid-template-columns:1fr auto}
+.hg-review-venue>span{grid-column:1/-1}
+.hg-review-venue>b{text-align:left}
+.hg-review-contact{flex-wrap:wrap;gap:8px;font-size:13px}
+.hg-pay{padding:24px;border:1px solid var(--border);border-radius:16px}
+.hg-pay-total{background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:16px;border-radius:10px}
+.hg-review-title{overflow-wrap:anywhere}
+@media(max-width:650px){.hg-community-callout{flex-wrap:wrap}
+.hg-community-callout a{margin-left:32px}
+.hg-contact-fields{grid-template-columns:1fr}
+.hg-coverage{padding:14px}
+.hg-coverage-figures>div{padding:12px}
+.hg-coverage-figures b{font-size:20px}
+.hg-review,.hg-pay{padding:18px}
+.hg-final.review .hg-final-side{grid-template-columns:1fr}
+.hg-review-row{font-size:13px}
+.hg-player-control{max-width:none}}
+
 </style>

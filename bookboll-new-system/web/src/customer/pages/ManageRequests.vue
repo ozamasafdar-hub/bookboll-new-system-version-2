@@ -34,6 +34,7 @@ const adding = ref(false), addBusy = ref(false), addError = ref('')
 const newPlayer = ref({name:'',email:'',phone:'',request_key:''})
 function openAdd() {newPlayer.value={name:'',email:'',phone:'',request_key:crypto.randomUUID()};addError.value='';adding.value=true}
 async function savePlayer() {
+  if (!newPlayer.value.email.trim() && !newPlayer.value.phone.trim()) { addError.value='Add an email or WhatsApp number for this player.'; return }
   addBusy.value=true;addError.value=''
   try {
     const result=await addGameParticipant(game.value.id,newPlayer.value)
@@ -172,9 +173,9 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
         <button type="button" class="mrq-add-button" :disabled="capFull" @click="openAdd"><Plus :size="17"/> Add player</button>
       </section>
       <form v-if="adding" class="mrq-add-form" @submit.prevent="savePlayer">
-        <label>Player name<input v-model.trim="newPlayer.name" required maxlength="120" autocomplete="off"/></label>
-        <label>Email <small>Optional invitation</small><input v-model.trim="newPlayer.email" type="email" maxlength="191"/></label>
-        <label>WhatsApp <small>Optional · include country code</small><input v-model.trim="newPlayer.phone" type="tel" pattern="\+[1-9][0-9]{6,14}" placeholder="+974…"/></label>
+        <label>Player name (optional)<input v-model.trim="newPlayer.name" maxlength="120" autocomplete="off"/></label>
+        <label>Email <small>Email or WhatsApp required</small><input v-model.trim="newPlayer.email" type="email" maxlength="191"/></label>
+        <label>WhatsApp <small>Include country code</small><input v-model.trim="newPlayer.phone" type="tel" pattern="\+[1-9][0-9]{6,14}" placeholder="+974…"/></label>
         <p v-if="addError" role="alert" class="mrq-add-error">{{addError}}</p>
         <div class="mrq-add-actions"><button type="button" :disabled="addBusy" @click="adding=false">Cancel</button><button class="mrq-add-button" :disabled="addBusy">{{addBusy?'Adding…':'Add free player'}}</button></div>
       </form>

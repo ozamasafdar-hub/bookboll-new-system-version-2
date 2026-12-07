@@ -105,14 +105,14 @@ export function cheapestAvailableForDay(_listing, date, month) {
   return min === Infinity ? null : min
 }
 
-export async function holdSlots(listing, date, slots) {
+export async function holdSlots(listing, date, slots, { purpose = 'booking' } = {}) {
   const list = (slots || []).map(s => ({ start_time: hm(s.start_time), end_time: hm(s.end_time) }))
   if (!list.length) return { ok: true }
   let earliest = null
   for (const s of list) {
     const res = await apiFetch('/lock-slot', {
       method: 'POST',
-      body: { listing_id: listing.id, date, start_time: s.start_time, end_time: s.end_time },
+      body: { listing_id: listing.id, date, start_time: s.start_time, end_time: s.end_time, hold_purpose: purpose },
     })
     if (!res.success) return { ok: false, start_time: s.start_time, reason: res.message }
     const until = res.data?.locked_until

@@ -71,6 +71,17 @@ function theSlot(): array
     return ['date' => test()->date, 'start_time' => '20:00', 'end_time' => '21:00', 'quantity' => 1];
 }
 
+it('reserves event creation for twenty minutes without extending ordinary booking holds', function () {
+    $this->freezeTime();
+    $payload = ['listing_id'=>$this->listing->id] + theSlot();
+    $this->actingAs($this->customer)->postJson('/api/lock-slot', $payload + ['hold_purpose'=>'event'])->assertOk();
+    expect(SlotLock::where('listing_id',$this->listing->id)->first()->locked_until->timestamp)->toBe(now()->addMinutes(20)->timestamp);
+    $this->actingAs($this->customer)->postJson('/api/lock-slot', $payload + ['hold_purpose'=>'booking'])->assertOk();
+    expect(SlotLock::where('listing_id',$this->listing->id)->first()->locked_until->timestamp)
+        ->toBe(now()->addMinutes(\App\Support\BookingPolicies::published()['booking_hold_minutes'])->timestamp);
+    $this->actingAs($this->customer)->postJson('/api/lock-slot', $payload + ['hold_purpose'=>'unlimited'])->assertUnprocessable();
+});
+
 /** Book it with cash. Pass [] for the selection the expired checkout sends. */
 function bookTheSlot(?array $slots = null)
 {

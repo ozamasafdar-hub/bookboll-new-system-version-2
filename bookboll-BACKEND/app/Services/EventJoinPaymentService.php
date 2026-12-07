@@ -50,7 +50,7 @@ class EventJoinPaymentService
             abort_if($full && !$game->allow_waitlist, 422, 'This event is full.');
             $paid = (int) ($policy['online_minor'] ?? 0) > 0;
             $status = $full ? 'waitlisted' : ($paid ? 'payment_pending' : 'accepted');
-            abort_if($paid && empty($data['non_refundable_accepted']), 422, 'Confirm that your payment is non-refundable if you cancel or do not attend.');
+            abort_if($paid && !$full && empty($data['non_refundable_accepted']), 422, 'Confirm that your payment is non-refundable if you cancel or do not attend.');
             // A new attempt retains any earlier cancelled request and its receipt.
             return GameJoinRequest::create([
                 'game_id' => $game->id, 'joiner_customer_id' => $user->uuid,
@@ -59,7 +59,7 @@ class EventJoinPaymentService
                 'joiner_whatsapp' => $data['joiner_whatsapp'] ?? '',
                 'joiner_message' => $data['joiner_message'] ?? '', 'form_answers' => $data['form_answers'] ?? [],
                 'status' => $status, 'payment_status' => $paid ? 'awaiting_payment' : 'not_required',
-                'payment_snapshot' => $policy, 'accepted_policy_at' => $paid ? now() : null,
+                'payment_snapshot' => $policy, 'accepted_policy_at' => $paid && !$full ? now() : null,
                 'seat_reserved_until' => $status === 'payment_pending' ? now()->addMinutes(30) : null,
             ]);
         });
@@ -78,6 +78,8 @@ class EventJoinPaymentService
             $this->assertJoinable($game, $user);
             $request = GameJoinRequest::where('game_id', $game->id)->where('joiner_customer_id', $user->uuid)->whereIn('status', ['accepted','payment_pending','waitlisted'])->orderByDesc('id')->lockForUpdate()->first();
             abort_unless($request, 422, 'Join this event before paying for a spot.');
+            abort_if($request->status === 'waitlisted', 409, 'You are on the waitlist. We will notify you when a spot is offered. No payment was taken.');
+            abort_if(!empty($request->payment_snapshot['waitlist_offer']) && $request->seat_reserved_until?->isPast(), 409, 'Your spot offer has expired. Join the waitlist again. No payment was taken.');
             abort_unless(in_array($request->payment_status, ['awaiting_payment','pending'], true), 409, 'This spot does not need another payment.');
             abort_if($this->occupied($game, $request->id) >= (int) $game->max_players, 409, 'This event is full. No payment was taken.');
             $policy = $request->payment_snapshot;
@@ -294,6 +296,28 @@ class EventJoinPaymentService
     }
 
     /** A waitlist invitation reserves time to pay; it never confirms a paid spot. */
+    /** Release unanswered offers; a checkout in progress is owned by its Stripe expiry flow. */
+    public function expireWaitlistOffers(): int
+    {
+        $count = 0;
+        $gameIds = GameJoinRequest::where('status', 'payment_pending')->where('payment_status', 'awaiting_payment')
+            ->where('seat_reserved_until', '<=', now())->where('payment_snapshot->waitlist_offer', true)->distinct()->pluck('game_id');
+        foreach ($gameIds as $gameId) {
+            $count += DB::transaction(function () use ($gameId) {
+                // Same lock order as join/checkout/refund: game, then its participant rows.
+                $game = HostedGame::whereKey($gameId)->lockForUpdate()->first();
+                if (!$game) return 0;
+                $expired = GameJoinRequest::where('game_id', $gameId)->where('status', 'payment_pending')
+                    ->where('payment_status', 'awaiting_payment')->where('seat_reserved_until', '<=', now())
+                    ->where('payment_snapshot->waitlist_offer', true)->lockForUpdate()->get();
+                foreach ($expired as $request) $request->update(['status'=>'cancelled', 'seat_reserved_until'=>null, 'refund_state'=>'waitlist_offer_expired']);
+                $this->promoteWaitlist($gameId);
+                return $expired->count();
+            });
+        }
+        return $count;
+    }
+
     public function promoteWaitlist(int $gameId): void
     {
         DB::transaction(function () use ($gameId) {
@@ -305,7 +329,7 @@ class EventJoinPaymentService
                 $user = User::where('uuid', $request->joiner_customer_id)->first();
                 if (!$user) continue;
                 try { $this->assertJoinable($game, $user); } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { continue; }
-                $request->update(['status' => 'payment_pending', 'payment_status' => 'awaiting_payment', 'seat_reserved_until' => now()->addMinutes(30)]);
+                $request->update(['status' => 'payment_pending', 'payment_status' => 'awaiting_payment', 'seat_reserved_until' => now()->addMinutes(30), 'payment_snapshot' => array_merge($request->payment_snapshot ?? [], ['waitlist_offer' => true])]);
                 DB::afterCommit(function () use ($user, $game) {
                     try { $user->notify(new \App\Notifications\HostedEvents\EventSpotAvailableNotification($game)); }
                     catch (\Throwable $e) { report($e); }

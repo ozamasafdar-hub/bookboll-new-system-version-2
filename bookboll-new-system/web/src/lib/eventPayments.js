@@ -21,13 +21,16 @@ export function eventPaymentSummary(game) {
     nonRefundable: Number(summary.onlineDue || 0) > 0 }
 }
 
-/** Round up until net proceeds cover the venue cost, using per-seat fee rounding. */
-export function suggestedSpotPrice(cost, spots, mode = 'full_online', factor = 100, feeRate = 10) {
+/** Whole-unit suggestion; manual contributions have no Bookboll fee and are forecasts only. */
+export function suggestedSpotPrice(cost, spots, mode = 'full_online', factor = 100, feeRate = 10, manualContributors = 0) {
   const scale = Number(factor) > 0 ? Number(factor) : 100
-  if (!(spots > 0) || Number(feeRate) >= 100) return 0
-  const target = Math.ceil(Math.max(0, Number(cost) || 0) * scale)
+  const publicCount = Math.max(0, Math.floor(Number(spots) || 0))
+  const manualCount = Math.max(0, Math.floor(Number(manualContributors) || 0))
   const rate = Math.max(0, Math.min(100, Number(feeRate) || 0))
-  let price = Math.ceil(target / spots / (1 - rate / 100))
-  while ((price - Math.round(price * rate / 100)) * spots < target) price++
-  return price / scale
+  const units = publicCount * (1 - rate / 100) + manualCount
+  if (units <= 0) return 0
+  const target = Math.ceil(Math.max(0, Number(cost) || 0) * scale)
+  let price = Math.ceil(target / scale / units)
+  while ((price * scale - Math.round(price * scale * rate / 100)) * publicCount + price * scale * manualCount < target) price++
+  return price
 }

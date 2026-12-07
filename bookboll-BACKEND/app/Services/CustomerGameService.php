@@ -2109,6 +2109,10 @@ class CustomerGameService
      */
     protected function promoteFromWaitlist(HostedGame $game): void
     {
+        if (EventJoinPaymentService::uses($game)) {
+            app(EventJoinPaymentService::class)->promoteWaitlist($game->id);
+            return;
+        }
         $cap = (int) $game->max_players;
 
         if ($cap <= 0) {
@@ -2213,6 +2217,10 @@ class CustomerGameService
         }
 
         $game->update($patch);
+
+        if (array_key_exists('max_players', $patch) && EventJoinPaymentService::uses($game)) {
+            app(EventJoinPaymentService::class)->promoteWaitlist($game->id);
+        }
 
         if ($changed && $game->status !== 'cancelled') {
             $fresh = $game->fresh();
@@ -2362,7 +2370,7 @@ class CustomerGameService
             'online_due' => $r->payment_snapshot['onlineDue'] ?? 0,
             'arrival_due' => $r->payment_snapshot['arrivalDue'] ?? 0,
             'currency' => $r->payment_snapshot['currency'] ?? $r->game?->currency,
-            'checkout_required' => in_array($r->status,['accepted','payment_pending','waitlisted'],true) && in_array($r->payment_status,['awaiting_payment','pending'],true),
+            'checkout_required' => in_array($r->status,['accepted','payment_pending'],true) && in_array($r->payment_status,['awaiting_payment','pending'],true),
             'created_at'         => optional($r->created_at)?->toIso8601String(),
         ];
     }

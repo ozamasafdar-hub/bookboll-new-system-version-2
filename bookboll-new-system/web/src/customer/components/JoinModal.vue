@@ -69,7 +69,7 @@ watch(() => props.open, (o) => {
 
 function submit() {
   localErr.value = ''
-  if (props.paymentSummary?.nonRefundable && !refundAccepted.value) { localErr.value = 'Please accept the cancellation policy before continuing.'; return }
+  if (!props.waitlist && props.paymentSummary?.nonRefundable && !refundAccepted.value) { localErr.value = 'Please accept the cancellation policy before continuing.'; return }
   if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value}); return }
   if (!form.value.name.trim()) { localErr.value = isTourn.value ? 'Enter your team name.' : 'Enter your name.'; return }
   if (!form.value.whatsapp.trim() && !form.value.phone.trim()) { localErr.value = 'Add a WhatsApp or phone number so the host can reach you.'; return }
@@ -87,7 +87,7 @@ function submit() {
     <div ref="dialog" class="jm" role="dialog" aria-modal="true" aria-labelledby="event-join-title" @keydown="dialogKeydown">
       <button type="button" class="jm-x" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
       <div id="event-join-title" class="jm-head">{{ waitlist ? 'Join the waitlist' : paymentOnly ? 'Confirm your spot' : isTourn ? 'Enter your team' : instant ? 'Join this event' : 'Request to join' }}</div>
-      <p class="jm-sub">{{ waitlist ? 'No payment now. When a spot opens, complete payment to confirm it.' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Your spot is confirmed after payment succeeds.' : instant ? 'No approval needed — join while spots remain.' : 'Send your request first. Pay only after the host accepts.' }}</p>
+      <p class="jm-sub">{{ waitlist ? 'Join free. We’ll notify you when a spot opens. Pay then to confirm your place.' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Your spot is confirmed after payment succeeds.' : instant ? 'No approval needed — join while spots remain.' : 'Send your request first. Pay only after the host accepts.' }}</p>
 
       <template v-if="!paymentOnly">
       <label class="jm-l">{{ isTourn ? 'Team name' : 'Your name' }} *</label>
@@ -109,9 +109,9 @@ function submit() {
       </div>
 
       </template>
-      <EventPaymentNotice :summary="paymentSummary" />
-      <label v-if="paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand my online payment is non-refundable if I cancel or do not attend. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
-      <label v-if="paymentSummary?.onlineDue>0" class="jm-refund-accept jm-credit-preference"><input type="checkbox" v-model="creditRefundPreferred"/><span><strong>Prefer instant Bookboll credit if the event is cancelled</strong><small>Optional · If the host or Bookboll cancels, receive the same amount as credit in the payment currency for future bookings in that currency when fully funded. Cannot be withdrawn. Otherwise, your original payment method is refunded.</small></span></label>
+      <EventPaymentNotice v-if="!waitlist" :summary="paymentSummary" />
+      <label v-if="!waitlist && paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand my online payment is non-refundable if I cancel or do not attend. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
+      <label v-if="!waitlist && paymentSummary?.onlineDue>0" class="jm-refund-accept jm-credit-preference"><input type="checkbox" v-model="creditRefundPreferred"/><span><strong>Prefer instant Bookboll credit if the event is cancelled</strong><small>Optional · If the host or Bookboll cancels, receive the same amount as credit in the payment currency for future bookings in that currency when fully funded. Cannot be withdrawn. Otherwise, your original payment method is refunded.</small></span></label>
       <!-- condensed marketplace waiver -->
       <div class="jm-waiver">
         <div class="jm-w-row"><span class="jm-w-ico"><Store :size="14" /></span> Bookboll just connects you — the host runs it.</div>
@@ -123,7 +123,7 @@ function submit() {
 
       <div class="jm-actions">
         <button type="button" class="jm-cancel" @click="emit('close')">Cancel</button>
-        <button type="button" class="jm-send" :disabled="busy || (paymentSummary?.nonRefundable && !refundAccepted)" @click="submit">{{ busy ? 'Please wait…' : waitlist ? 'Join the waitlist' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Continue to payment' : instant ? 'Agree & join' : 'Send request' }}</button>
+        <button type="button" class="jm-send" :disabled="busy || (!waitlist && paymentSummary?.nonRefundable && !refundAccepted)" @click="submit">{{ busy ? 'Please wait…' : waitlist ? 'Join the waitlist' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Continue to payment' : instant ? 'Agree & join' : 'Send request' }}</button>
       </div>
     </div>
   </div>

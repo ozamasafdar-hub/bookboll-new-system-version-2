@@ -157,3 +157,8 @@ Schedule::command('business-wallets:reconcile-system-fees')->everyFiveMinutes()-
 // imports, and works through the pre-existing backlog a few hundred at a time.
 // Off the hour and withoutOverlapping for the same reasons as the Stripe sweep.
 Schedule::command('images:variants --limit=300')->hourlyAt(45)->withoutOverlapping();
+
+Artisan::command('events:expire-waitlist-offers', function () {
+    $this->info('Expired offers: '.app(\App\Services\EventJoinPaymentService::class)->expireWaitlistOffers());
+})->purpose('Release unanswered event places and notify the next waiting player');
+Schedule::command('events:expire-waitlist-offers')->everyMinute()->withoutOverlapping();
