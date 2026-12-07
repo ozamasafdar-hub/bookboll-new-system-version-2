@@ -9,7 +9,7 @@ const creditLabel=c=>c?.native_balances?.length?c.native_balances.map(b=>money(b
   <div class="refund-methods" role="group" aria-label="Refund method">
     <button type="button" class="refund-method credit" :class="{selected:modelValue==='bookboll_credit'}" :aria-pressed="modelValue==='bookboll_credit'" :disabled="busy||!credit?.available" @click="emit('update:modelValue','bookboll_credit')">
       <span class="method-top"><Wallet :size="21"/><Check v-if="modelValue==='bookboll_credit'" :size="18"/></span>
-      <strong>Bookboll credit</strong><span class="method-speed"><Zap :size="13"/> {{credit?.available?'Instant':'Not available yet'}}</span>
+      <strong>Bookboll credit</strong><span class="method-speed"><Zap :size="13"/> {{credit?.available?'Instant':credit?.review_required?'Admin review':'Not available yet'}}</span>
       <b>{{creditLabel(credit)}}</b>
       <span class="method-note">For future eligible bookings.<br>No additional refund fee.</span>
     </button>

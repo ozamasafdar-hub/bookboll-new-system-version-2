@@ -177,10 +177,15 @@ class BookbollWallet
         })->values();
         $local=$this->localEntries($a);
         $handovers=app(FinancialHandoverDetails::class)->forLots($local->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
-        $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing'])->pluck('payment_id')->unique()->all());
+        $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing','booking_credit_income','booking_credit_return'])->pluck('payment_id')->unique()->all());
+        $creditPayments=Payment::whereIn('id',$local->whereIn('type',['booking_credit_income','booking_credit_return'])->pluck('payment_id'))->get()->keyBy('id');
         foreach ($local as $e) {
             $held=in_array($e->type,['contract_transfer','contract_backing'],true)
                 && in_array($e->metadata['component']??'', ['held','backing_held'],true) && empty($states[$e->payment_id]['released_at']);
+            if (in_array($e->type,['booking_credit_income','booking_credit_return'],true)) {
+                $proof=new \App\Models\CustomerBookingCredit; $proof->setRelation('payment',$creditPayments->get($e->payment_id));
+                $held=empty($states[$e->payment_id]['released_at']) || !app(CustomerBookingCredit::class)->banked($proof);
+            }
             $rows->push([
             'id'=>$e->id, 'key'=>'entry:'.$e->id,'payment_id'=>$e->payment_id,'payment_ref'=>null,
             'description'=>$e->description,'created_at'=>$e->created_at,'amount_minor'=>$e->amount_minor,

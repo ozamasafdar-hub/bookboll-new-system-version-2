@@ -21,7 +21,11 @@ final class CreditReserveRelease
                     ->where('e.scope_id',$scope)->where('l.lot',$receipt['id'])->where('l.account','L_PROVIDER_PENDING')
                     ->where('l.location','credit:pending')->where('l.currency',$currency)->distinct()->pluck('l.owner');
                 foreach ($owners as $owner) {
-                    $pending=max(0,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$currency,$receipt['id']));
+                    $creditPending=(int)DB::table('accounting_lines as l')->join('accounting_events as e','e.id','=','l.event_id')
+                        ->where('e.scope_id',$scope)->where('l.lot',$receipt['id'])->where('l.account','L_PROVIDER_PENDING')
+                        ->where('l.owner',$owner)->where('l.currency',$currency)->where('l.location','credit:pending')
+                        ->selectRaw("COALESCE(SUM(CASE WHEN l.side='credit' THEN l.amount_minor ELSE -l.amount_minor END),0) AS amount")->value('amount');
+                    $pending=max(0,min($creditPending,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$currency,$receipt['id'])));
                     if (!$pending) continue;
                     $base=['currency'=>$currency,'owner'=>$owner,'lot'=>$receipt['id'],'amount_minor'=>$pending];
                     $released[]=$this->journal->post($scope,[

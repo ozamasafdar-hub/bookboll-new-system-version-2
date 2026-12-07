@@ -78,12 +78,13 @@ class BusinessWalletStatement
         $paymentIds = $page->getCollection()->pluck('payment_id')->filter()->unique();
         $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->processingAt(now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
         $stripeStates = app(StripeWalletAvailability::class)->paymentStates($paymentIds->all());
+        $pendingCreditIds=$wallet->entries()->whereIn('id',$rows->keys())->where('metadata->release_policy','customer_credit_reserve')->processingAt(now())->pluck('id')->all();
         $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
         $handovers=app(FinancialHandoverDetails::class)->forLots($rows->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
         $members=DB::query()->fromSub(clone $base,'members')->whereIn('statement_key',$page->getCollection()->pluck('statement_key'))->get()->groupBy('statement_key');
         $bookings=\App\Models\Booking::whereIn('id',$members->flatten(1)->pluck('booking_id')->filter()->unique())->with(['listing:id,name','venue:id,name'])->get()->keyBy('id');
         $payments=\App\Models\Payment::with('paymentRefund')->whereIn('id',$members->flatten(1)->pluck('payment_id')->filter()->unique())->get()->keyBy('id');
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments) {
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments,$pendingCreditIds) {
             $entry = $rows[$group->entry_id];
             $parts=$members->get($group->statement_key,collect());
             $entry->setAttribute('related_bookings',$parts->pluck('booking_id')->filter()->unique()->map(fn($id)=>$bookings->get($id))->filter()->values());
@@ -100,7 +101,9 @@ class BusinessWalletStatement
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
             $activeRefund = $refund && !in_array($refund->status,['failed','canceled'],true);
             $status = 'Completed';
-            if ($group->kind==='payment') {
+            if (($entry->metadata['release_policy']??null)==='customer_credit_reserve' && $group->net_minor>0) {
+                $status=in_array($entry->id,$pendingCreditIds)?'Under process':'Completed';
+            } elseif ($group->kind==='payment') {
                 $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
                     : (($entry->payment?->processor_adjustment['loss_minor']??0)>0 ? 'Adjusted' : ($stripeStates[$group->payment_id]['status'] ?? 'Awaiting Stripe confirmation'));
             } elseif ($group->kind==='refund' || $group->kind==='cancellation_fee') {

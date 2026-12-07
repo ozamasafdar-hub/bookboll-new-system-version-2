@@ -500,9 +500,14 @@ it('reserves pending refund receipts, holds the receiving provider payout, and r
     $balance=app(\App\Services\BusinessWalletLedger::class)->balances($recipient);
     expect($balance['available_minor'])->toBe(0)->and($balance['under_process_minor'])->toBe(3600)
         ->and($service->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+    $walletStatement=app(\App\Services\BusinessWalletStatement::class);
+    expect($walletStatement->paginate($recipient,[],$recipient->entries())->getCollection()->first()->statement_status)->toBe('Under process');
+    expect(app(\App\Services\BookbollWallet::class)->statement($this->account)->firstWhere('type','booking_credit_income')['state'])->toBe('Under process');
     \App\Services\StripeWalletAvailability::recordBankProof('po_credit_refund',now()->subMinute(),[
         ['id'=>'txn_credit_refund','source'=>$this->payment->charge_id],['id'=>'txn_credit_buffer','source'=>'ch_credit_buffer']]);
     expect(app(\App\Services\BusinessWalletLedger::class)->balances($recipient)['available_minor'])->toBe(3600);
+    expect($walletStatement->paginate($recipient,[],$recipient->entries())->getCollection()->first()->statement_status)->toBe('Completed');
+    expect(app(\App\Services\BookbollWallet::class)->statement($this->account)->firstWhere('type','booking_credit_income')['state'])->toBe('Completed');
     DB::transaction(function()use($service,$booking){$service->cancelBooking($booking,true);$service->cancelBooking($booking,true);});
     expect(app(\App\Services\BusinessWalletLedger::class)->balances($recipient)['available_minor'])->toBe(0)
         ->and($service->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000)
