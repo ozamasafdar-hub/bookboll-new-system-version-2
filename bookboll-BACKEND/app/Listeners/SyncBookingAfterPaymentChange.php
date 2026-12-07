@@ -28,7 +28,11 @@ final class SyncBookingAfterPaymentChange
         try {
             $booking = $payment->booking()->first();
             if ($booking) {
-                $this->sync->run($booking);
+                if ($event->to === \PaymentStatus::REFUNDED) {
+                    $this->sync->reversal($booking);
+                } else {
+                    $this->sync->run($booking);
+                }
             }
         } catch (\Throwable $e) {
             Log::error('Booking payment sync failed: ' . $e->getMessage(), [

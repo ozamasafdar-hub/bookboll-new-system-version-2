@@ -130,7 +130,7 @@ class CustomerGameService
             // can say so before the host picks that option rather than at checkout.
             'own_spot_min_fee'          => 0,
             'own_spot_min_fee_currency' => self::OWN_SPOT_MIN_FEE_CURRENCY,
-            'bookboll_owned'       => $listing ? ! $this->venueFor($listing)?->owner_user_id : false,
+            'bookboll_owned'       => $listing ? $this->isBookbollVenue($this->venueFor($listing)) : false,
             // What the provider takes on this court, so the host is offered the
             // same choice a customer booking it would get.
             'payment_methods'      => $plan['methods'] ?? [],
@@ -871,6 +871,7 @@ class CustomerGameService
         );
 
         $charge = $this->charge($currency, $courtTotal, $courtNow, $serviceFee, $method === 'online', $loyalty);
+        $charge['bookbollOwned'] = $this->isBookbollVenue($venue);
         $charge['paymentMethod']  = $method;
         $charge['paymentMethods'] = $plan['methods'];
         $charge = array_merge($charge, $policy);
@@ -940,6 +941,13 @@ class CustomerGameService
     }
 
     /** @return array<string, mixed> */
+    protected function isBookbollVenue(?Venue $venue): bool
+    {
+        if (!$venue) return false;
+        if (in_array($venue->operator_type, ['bookboll', 'provider'], true)) return $venue->operator_type === 'bookboll';
+        return !$venue->business_id && !$venue->owner_user_id;
+    }
+
     protected function charge(string $currency, float $courtTotal, float $courtNow, float $serviceFee, bool $owned, float $loyalty): array
     {
         return [
@@ -949,6 +957,7 @@ class CustomerGameService
             'courtArrival'  => round($courtTotal - $courtNow, 2),
             'serviceFee'    => round($serviceFee, 2),
             'bookbollOwned' => $owned,
+            'fullOnline'    => $owned,
             'loyaltyRedeem' => round($loyalty, 2),
             'dueNow'        => round(max(0, $courtNow + $serviceFee - $loyalty), 2),
             'dueArrival'    => round($courtTotal - $courtNow, 2),
@@ -1180,11 +1189,11 @@ class CustomerGameService
 
         if ($courtNet > 0) {
             $rows[] = [
-                'type'      => $charge['bookbollOwned'] ? 'full' : 'deposit',
+                'type'      => ($charge['fullOnline'] ?? $charge['bookbollOwned']) ? 'full' : 'deposit',
                 'amount'    => $courtNet,
                 'recipient' => '@bookboll',
                 'status'    => $nowStatus,
-                'notes'     => $charge['bookbollOwned'] ? 'Court paid in full online' : 'Court deposit',
+                'notes'     => ($charge['fullOnline'] ?? $charge['bookbollOwned']) ? 'Court paid in full online' : 'Court deposit',
             ];
         }
 
@@ -1342,7 +1351,7 @@ class CustomerGameService
 
         $lines = array_filter([
             $charge['courtNow'] > 0
-                ? ($charge['bookbollOwned'] ? 'Court' : 'Court deposit').': '.$currency.' '.number_format($charge['courtNow'], 2)
+                ? (($charge['fullOnline'] ?? $charge['bookbollOwned']) ? 'Court' : 'Court deposit').': '.$currency.' '.number_format($charge['courtNow'], 2)
                 : null,
             $charge['serviceFee'] > 0
                 ? ((! $game->listing_id && (float) $game->price_per_person <= 0) ? 'Publish fee' : 'Seats service fee')
@@ -2601,10 +2610,11 @@ class CustomerGameService
             array_sum(array_column($lines, 'courtTotal')),
             array_sum(array_column($lines, 'courtNow')),
             $serviceFee,
-            $lines !== [] && ! in_array(false, array_column($lines, 'bookbollOwned'), true),
+            $lines !== [] && ! in_array(false, array_column($lines, 'fullOnline'), true),
             $loyalty
         );
         $total['matches'] = $lines;
+        $total['bookbollOwned'] = $lines !== [] && !in_array(false, array_column($lines, 'bookbollOwned'), true);
         $total['serviceFeeLoyalty'] = 0;
         $total = array_merge($total, $policy);
 

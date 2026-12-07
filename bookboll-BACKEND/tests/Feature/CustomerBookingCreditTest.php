@@ -117,8 +117,13 @@ it('keeps a refund unspendable until the recipient has recovered its backing',fu
     $b=creditBooking($this,5000);creditReserve($this,$b,5000);DB::transaction(fn()=>$this->service->consumeBookings([$b->id]));
     $negative=-2000;creditCompanyFunds($this,$negative);DB::transaction(fn()=>$this->service->cancelBooking($b,true));
     expect(CreditUse::first()->state)->toBe('refund_pending')->and($this->service->statement($this->user)['balances'][0])->toMatchArray(['available_minor'=>1200,'refund_pending_minor'=>2000]);
+    $display = new ReflectionMethod(\App\Services\CustomerBookingCancellation::class, 'display');
+    $cancellation = app(\App\Services\CustomerBookingCancellation::class);
+    $decision = ['booking_credit_refund_minor' => 2000];
+    expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'pending','booking_credit_returned_minor'=>0]);
     $negative=0;creditCompanyFunds($this,$negative);$this->service->reconcileReturns();
     expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->user)['balances'][0]['available_minor'])->toBe(3200);
+    expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'returned','booking_credit_returned_minor'=>2000]);
 });
 
 it('releases an abandoned checkout and rejects a held source credit',function(){
@@ -149,5 +154,15 @@ it('does not use stale currency rates or create a fake conversion',function(){
     $q=creditQuote($this,1000,'AUD');expect($q['aud_minor'])->toBe(1000)->and($q['rate']['source'])->toBe('same_currency');
     $this->source->update(['paid_at'=>now()->subDays(4)]);
     expect(fn()=>creditQuote($this,5000))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+});
+
+it('ignores future-dated receipts when choosing the actual settlement reference',function(){
+    $future=$this->source->replicate();
+    $future->fill(['paid_at'=>now()->addDays(14),'charge_id'=>'ch_future',
+        'processing_cost'=>array_merge($future->processing_cost,['settlement_payment_minor'=>9000])])->save();
+    $q=creditQuote($this,1000);
+    expect($q['rate']['payment_id'])->toBe($this->source->id)->and($q['aud_minor'])->toBe(400);
+    $this->source->update(['paid_at'=>now()->subDays(4)]);
+    expect(fn()=>creditQuote($this,1000))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });
 

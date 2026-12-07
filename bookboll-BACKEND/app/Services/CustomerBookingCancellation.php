@@ -74,9 +74,16 @@ final class CustomerBookingCancellation
         return $decision;
     }
 
-    private function display(array $decision, string $state): array
+    private function display(array $decision, string $state, ?int $bookingId = null): array
     {
         unset($decision['groups']);
+        if ($bookingId && ($decision['booking_credit_refund_minor'] ?? 0) > 0) {
+            $uses = \App\Models\CustomerBookingCreditUse::where('booking_id', $bookingId)
+                ->whereIn('state', ['returned', 'refund_pending'])->get();
+            $returned = (int) $uses->where('state', 'returned')->sum('amount_minor');
+            $decision['booking_credit_refund_state'] = $returned >= $decision['booking_credit_refund_minor'] ? 'returned' : 'pending';
+            $decision['booking_credit_returned_minor'] = min($returned, $decision['booking_credit_refund_minor']);
+        }
         return $decision + ['state' => $state];
     }
 
@@ -84,7 +91,7 @@ final class CustomerBookingCancellation
     {
         $booking = $this->ownerBooking($request, false);
         $saved = DB::table(self::TABLE)->where('booking_id', $booking->id)->first();
-        if ($saved) return sendSuccess('Cancellation details', $this->display(json_decode($saved->decision, true), $saved->state));
+        if ($saved) return sendSuccess('Cancellation details', $this->display(json_decode($saved->decision, true), $saved->state, $booking->id));
         return sendSuccess('Cancellation estimate', $this->display($this->decision($booking), 'preview'));
     }
 
@@ -125,7 +132,7 @@ final class CustomerBookingCancellation
         $row = DB::table(self::TABLE)->where('booking_id', $id)->first();
         $booking = Booking::with(['venue:id,name,maps_url', 'payments', 'history.user:id,name'])->findOrFail($id);
         return sendSuccess('Booking cancelled', ['booking' => $booking,
-            'cancellation' => $this->display(json_decode($row->decision, true), $row->state)]);
+            'cancellation' => $this->display(json_decode($row->decision, true), $row->state, $id)]);
     }
 
     public function process(int $id): void

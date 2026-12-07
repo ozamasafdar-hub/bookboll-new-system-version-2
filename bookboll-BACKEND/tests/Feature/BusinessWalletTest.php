@@ -507,6 +507,18 @@ it('credits hosted court payments to the shared business wallet', function () {
     expect($this->ledger->balances(BusinessWallet::firstOrFail())['balance_minor'])->toBe(9000)->and(WalletTransaction::count())->toBe(0);
 });
 
+it('keeps a provider venue external when its hosted court is paid fully online', function () {
+    $this->listing->update(['online_payment' => true, 'payment_options' => ['online_payment_enabled' => true]]);
+    $response = app(CustomerGameService::class)->quote($this->owner, [
+        'listing_id' => $this->listing->id, 'game_date' => now()->addDays(3)->toDateString(),
+        'start_time' => '10:00', 'end_time' => '11:00', 'max_players' => 4,
+        'price_per_person' => 20, 'payment_mode' => 'full_online', 'payment_method' => 'online',
+    ]);
+    $charge = $response->getData(true)['data']['charge'];
+    expect($charge['bookbollOwned'])->toBeFalse()->and($charge['fullOnline'])->toBeTrue()
+        ->and($charge['courtNow'])->toEqual($charge['courtTotal'])->and($charge['dueArrival'])->toEqual(0);
+});
+
 it('excludes funds that mature after the local month-end cutoff',function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-17 01:00:00','Asia/Qatar'));
     $b = walletBooking($this);

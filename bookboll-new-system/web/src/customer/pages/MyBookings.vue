@@ -72,9 +72,12 @@ async function confirmCancellation() {
     : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
     : 'Booking cancelled. Your online refund is being processed.'
   if (Number(result.cancellation.booking_credit_refund_amount) > 0) {
+    const creditNotice = result.cancellation.booking_credit_refund_state === 'returned'
+      ? 'The exact AUD credit has been returned to your wallet.'
+      : 'Your AUD credit refund is pending in your wallet. It becomes spendable once its backing funds are recovered.'
     notice.value = Number(result.cancellation.refund_amount) > 0
-      ? `${notice.value} The exact AUD credit refund is recorded in your wallet. It becomes spendable once its backing is recovered.`
-      : 'Booking cancelled. The exact AUD credit refund is recorded in your wallet. It becomes spendable once its backing is recovered.'
+      ? `${notice.value} ${creditNotice}`
+      : `Booking cancelled. ${creditNotice}`
   }
   await load()
 }

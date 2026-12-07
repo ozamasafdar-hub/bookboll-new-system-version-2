@@ -73,6 +73,22 @@ function invoiceCount(Booking $booking): int
     return Invoice::where('booking_id', $booking->id)->count();
 }
 
+it('updates a cancelled credit booking after its receipt is refunded without confirming it again', function () {
+    $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
+    $payment = pendingPayment($booking, PaymentType::FULL, 200, 'CREDIT_REFUND');
+    $payment->forceFill(['method' => 'account_credit', 'status' => PaymentStatus::PAID])->saveQuietly();
+    $booking->forceFill(['status' => 'cancelled', 'full_payment_received' => true])->saveQuietly();
+    $before = invoiceCount($booking);
+
+    $payment->update(['status' => PaymentStatus::REFUNDED]);
+
+    expect($booking->fresh()->status)->toBe('cancelled')
+        ->and($booking->fresh()->payment_status)->toBe(BookingPaymentStatus::CANCELLED)
+        ->and($booking->fresh()->full_payment_received)->toBeFalse()
+        ->and(invoiceCount($booking))->toBe($before + 1);
+    Notification::assertNothingSent();
+});
+
 it('raises PaymentStatusChanged once for a pending row that becomes paid, and once for a row born paid', function () {
     Event::fake([PaymentStatusChanged::class]);
     $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING);

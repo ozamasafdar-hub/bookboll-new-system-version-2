@@ -13,7 +13,7 @@ final class CustomerCreditQuote
     {
         if ($currency==='AUD') return ['numerator'=>1,'denominator'=>1,'source'=>'same_currency','as_of'=>now()->toIso8601String()];
         $p=Payment::where('currency',$currency)->where('method','online')->where('processing_cost->status','confirmed')
-            ->where('processing_cost->settlement_currency','AUD')->where('paid_at','>=',now()->subHours(72))
+            ->where('processing_cost->settlement_currency','AUD')->whereBetween('paid_at',[now()->subHours(72),now()])
             ->whereNotNull('charge_id')->orderByDesc('paid_at')->first();
         $a=(int)($p?->processing_cost['settlement_payment_minor']??0); $b=$p?Money::toMinor($p->amount,$currency):0;
         abort_unless($a>0 && $b>0,422,'A recent verified conversion rate is unavailable for this currency. You can pay online instead.');
