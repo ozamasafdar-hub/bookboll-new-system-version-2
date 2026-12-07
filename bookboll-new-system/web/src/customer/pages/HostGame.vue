@@ -1164,19 +1164,23 @@ async function refreshHolds() {
 // draft as the host types; the court-pick round trip's own richer save (which also
 // carries slots / the bracket) is never clobbered.
 let draftTimer = null
+function persistDraft() {
+  clearTimeout(draftTimer)
+  if (!type.value || published.value || restoringDraft.value || hostDraft.selectedCourtId) return
+  const patch = { type: type.value, basics: { ...f.value }, step: step.value, communityId: communityId.value,
+    savedGameBooking: type.value === 'game' && gCourt.value ? { listingId:gCourt.value, date:gDate.value, slots:gSel.value.map(s=>({...s})), holdExpiresAt:gHoldExpiresAt.value, paymentMethod:payMethod.value } : null }
+  if (type.value === 'tournament' && numTeams.value) {
+    patch.numTeams = numTeams.value
+    patch.games = serializeGames()
+  }
+  saveHostDraft(patch)
+}
+onMounted(() => window.addEventListener('pagehide', persistDraft))
+onBeforeUnmount(() => { persistDraft(); window.removeEventListener('pagehide', persistDraft) })
 watch([f, type, step, numTeams, gCourt, gDate, gSel, gHoldExpiresAt, payMethod], () => {
   if (!type.value || published.value || restoringDraft.value) return
   clearTimeout(draftTimer)
-  draftTimer = setTimeout(() => {
-    if (published.value || restoringDraft.value || hostDraft.selectedCourtId) return   // publish landed / court pick in flight
-    const patch = { type: type.value, basics: { ...f.value }, step: step.value, communityId: communityId.value,
-      savedGameBooking: type.value === 'game' && gCourt.value ? { listingId:gCourt.value, date:gDate.value, slots:gSel.value.map(s=>({...s})), holdExpiresAt:gHoldExpiresAt.value, paymentMethod:payMethod.value } : null }
-    if (type.value === 'tournament' && numTeams.value) {
-      patch.numTeams = numTeams.value
-      patch.games = serializeGames()
-    }
-    saveHostDraft(patch)
-  }, 400)
+  draftTimer = setTimeout(persistDraft, 400)
 }, { deep: true })
 const linkCopied = ref(false)
 const TYPE_LABEL = { game: 'game', event: 'hangout', tournament: 'tournament' }
