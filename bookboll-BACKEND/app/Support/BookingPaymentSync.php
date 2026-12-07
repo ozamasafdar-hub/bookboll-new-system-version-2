@@ -8,6 +8,7 @@ use BookingPaymentStatus;
 use BookingStatus;
 use PaymentStatus;
 use PaymentType;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * The one place a booking is brought in line with its payments.
@@ -26,12 +27,6 @@ final class BookingPaymentSync
 {
     /** The customer's own money. Split-ledger rows share the booking but are not receipts. */
     public const CUSTOMER_TYPES = [PaymentType::FULL, PaymentType::DEPOSIT, PaymentType::REMAINING];
-
-    /**
-     * @var array<int, string> booking id => fingerprint of its customer payments
-     *                         at the moment its invoice was last (re)generated
-     */
-    private array $invoiced = [];
 
     public static function concerns(Payment $payment): bool
     {
@@ -137,23 +132,37 @@ final class BookingPaymentSync
      */
     public function markInvoiced(Booking $booking): void
     {
-        $this->invoiced[$booking->id] = self::fingerprint($booking);
+        $invoice = $booking->invoices()->whereNull('payment_id')->latest('id')->first();
+        if ($invoice && $this->hasUsableFile($invoice->path)) {
+            $invoice->forceFill(['payment_fingerprint' => self::fingerprint($booking)])->saveQuietly();
+        }
     }
 
     public function invoiceIsCurrent(Booking $booking): bool
     {
-        return ($this->invoiced[$booking->id] ?? null) === self::fingerprint($booking);
+        // Polling starts a fresh process each time. An in-memory fingerprint
+        // regenerated the same refund invoice on every Stripe status check.
+        $invoice = $booking->invoices()->whereNull('payment_id')->latest('id')->first();
+        return $invoice && $invoice->payment_fingerprint === self::fingerprint($booking)
+            && $this->hasUsableFile($invoice->path);
+    }
+
+    private function hasUsableFile(?string $path): bool
+    {
+        $disk = Storage::disk('public');
+        return $path && $disk->exists($path) && $disk->size($path) > 0;
     }
 
     private static function fingerprint(Booking $booking): string
     {
-        return md5(json_encode(
+        return hash('sha256', json_encode([
+            $booking->only(['status', 'payment_status', 'total_price', 'subtotal', 'discount_amount']),
             $booking->payments()
                 ->whereIn('type', self::CUSTOMER_TYPES)
                 ->orderBy('id')
                 ->get(['id', 'status', 'amount', 'processor_adjustment'])
                 ->map(fn (Payment $p) => [$p->id, $p->status, (string) $p->amount, $p->processor_adjustment])
-                ->all()
-        ));
+                ->all(),
+        ]));
     }
 }

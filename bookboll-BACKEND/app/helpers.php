@@ -974,7 +974,13 @@ if (! function_exists('generateAndStoreInvoicePdf')) {
         $relativePath = 'invoices/' . $fileName;
 
         Storage::disk('public')->makeDirectory('invoices');
-        Storage::disk('public')->put($relativePath, $pdf->output());
+        $bytes = $pdf->output();
+        if (! Storage::disk('public')->put($relativePath, $bytes)) {
+            // A full volume can leave an empty/partial file. Do not create an
+            // invoice row or mark its payments invoiced after a failed write.
+            Storage::disk('public')->delete($relativePath);
+            throw new \RuntimeException('Could not store the booking invoice. Check available storage.');
+        }
 
         return $relativePath;
     }

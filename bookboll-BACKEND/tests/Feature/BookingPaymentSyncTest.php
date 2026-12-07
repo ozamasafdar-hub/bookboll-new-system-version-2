@@ -278,6 +278,64 @@ it('is idempotent: running the sync again changes nothing', function () {
         ->and($booking->fresh()->latestInvoice->id)->toBe($latest);
 });
 
+it('does not regenerate an unchanged refund invoice in a new sync process', function () {
+    $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
+    $payment = pendingPayment($booking, PaymentType::FULL, 200, 'REFUND_POLL');
+    $payment->forceFill(['status' => PaymentStatus::REFUNDED])->saveQuietly();
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    $count = invoiceCount($booking);
+
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    (new BookingPaymentSync())->reversal($booking->fresh());
+
+    expect(invoiceCount($booking))->toBe($count)
+        ->and($booking->fresh()->latestInvoice->payment_fingerprint)->not->toBeNull();
+});
+
+it('regenerates when a later partial reversal changes the payment amount collected', function () {
+    $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
+    $payment = pendingPayment($booking, PaymentType::FULL, 200, 'PARTIAL_POLL');
+    $payment->forceFill(['status' => PaymentStatus::PAID, 'currency' => 'QAR', 'processor_adjustment' => ['loss_minor' => 1000]])->saveQuietly();
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    $count = invoiceCount($booking);
+    $payment->forceFill(['processor_adjustment' => ['loss_minor' => 2000]])->saveQuietly();
+
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    (new BookingPaymentSync())->reversal($booking->fresh());
+
+    expect(invoiceCount($booking))->toBe($count + 1)
+        ->and(BookingPaymentSync::collected($booking->fresh()))->toBe(180.0);
+});
+
+it('repairs an empty or missing invoice instead of accepting its saved fingerprint', function () {
+    $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
+    pendingPayment($booking, PaymentType::FULL, 200, 'MISSING_PDF')->forceFill(['status' => PaymentStatus::REFUNDED])->saveQuietly();
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    $count = invoiceCount($booking);
+    Storage::disk('public')->put($booking->fresh()->latestInvoice->path, '');
+
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    expect(invoiceCount($booking))->toBe($count + 1);
+    Storage::disk('public')->delete($booking->fresh()->latestInvoice->path);
+    (new BookingPaymentSync())->reversal($booking->fresh());
+    expect(invoiceCount($booking))->toBe($count + 2)
+        ->and(Storage::disk('public')->size($booking->fresh()->latestInvoice->path))->toBeGreaterThan(0);
+});
+
+it('does not register a new invoice when the storage write fails', function () {
+    $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
+    $count = invoiceCount($booking);
+    $disk = Mockery::mock(\Illuminate\Filesystem\FilesystemAdapter::class);
+    $disk->shouldReceive('makeDirectory')->with('invoices')->once()->andReturnTrue();
+    $disk->shouldReceive('put')->once()->andReturnFalse();
+    $disk->shouldReceive('delete')->once()->andReturnTrue();
+    Storage::shouldReceive('disk')->with('public')->andReturn($disk);
+
+    regenerateBookingInvoice($booking);
+
+    expect(invoiceCount($booking))->toBe($count);
+});
+
 it('THE SCREENSHOT BUG: a paid deposit confirms the booking, and it stays deposit_paid', function () {
     // Client report: payment shows "Deposit_paid" while the booking still reads
     // "Pending". autoConfirmBookingIfPaid() bailed whenever totalPaid was below
