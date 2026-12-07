@@ -605,3 +605,61 @@ it('still resolves a customer inside the caller\'s scope, and anyone for a platf
     expect(resolveDashboardCustomerAs($this->provA, $this->booker->id)?->id)->toBe($this->booker->id);
     expect(resolveDashboardCustomerAs($this->super, $this->rival->id)?->id)->toBe($this->rival->id);
 });
+
+/* ─────────── the mobile list and the dashboard are one query ─────────── */
+/*
+ * GET /admin/customers (admin mobile app) and GET /admin/customers/dashboard
+ * (admin web) are two doors to the same people. They used to carry separate
+ * search and status code; the mobile one matched status with LIKE, so an
+ * "inactive" filter also returned every "active" account. Both now read
+ * CustomerService::filteredCustomerQuery(), so only the row shape may differ.
+ */
+function listEmails($test, User $actor, string $query = ''): array
+{
+    return customersSeenBy($test, $actor, '/api/admin/customers?records_per_page=50' . $query);
+}
+function dashboardEmails($test, User $actor, string $query = ''): array
+{
+    return customersSeenBy($test, $actor, '/api/admin/customers/dashboard?records_per_page=50' . $query);
+}
+
+it('answers the mobile list and the dashboard with the same people', function () {
+    foreach ([$this->provA, $this->provB, $this->super] as $actor) {
+        expect(listEmails($this, $actor))->toBe(dashboardEmails($this, $actor));
+    }
+    expect(listEmails($this, $this->provA))->toBe(['booked-at-a@test.local', 'subscribed-to-a@test.local']);
+});
+
+it('searches both doors the same way', function () {
+    foreach (['booked', 'subscribed-to-a', 'test.local'] as $term) {
+        expect(listEmails($this, $this->provA, "&search={$term}"))
+            ->toBe(dashboardEmails($this, $this->provA, "&search={$term}"), "search={$term}");
+    }
+});
+
+it('matches status exactly on both doors — inactive never includes active', function () {
+    $this->booker->update(['status' => User::INACTIVE]);
+
+    expect(listEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local'])
+        ->and(dashboardEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local']);
+
+    expect(listEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local'])
+        ->and(dashboardEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local']);
+
+    // A blank status is no filter at all, on either door.
+    expect(listEmails($this, $this->provA, '&status='))->toBe(dashboardEmails($this, $this->provA, '&status='))
+        ->toHaveCount(2);
+});
+
+it('answers the picker (customers/list) from the same query, defaulting to active accounts', function () {
+    // customers/list feeds pickers (the mobile app's customer select, promo
+    // targeting): inactive accounts are out unless a status is asked for.
+    $this->booker->update(['status' => User::INACTIVE]);
+    $picker = fn (string $q = '') => customersSeenBy($this, $this->provA, '/api/admin/customers/list?records_per_page=50' . $q);
+
+    expect($picker())->toBe(listEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local']);
+    expect($picker('&search=test.local'))->toBe(listEmails($this, $this->provA, '&search=test.local&status=active'));
+    // An explicit status is honoured exactly, as on every other door.
+    expect($picker('&status=inactive'))->toBe(listEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local']);
+    expect($picker('&status=active'))->toBe(listEmails($this, $this->provA, '&status=active'));
+});
