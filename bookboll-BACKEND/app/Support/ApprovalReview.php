@@ -36,9 +36,24 @@ class ApprovalReview
     public static function readiness(Model $item): array {
         $issues = [];
         $venue = self::venue($item);
-        if ($venue?->business_id && Business::find($venue->business_id)?->status !== Business::STATUS_ACTIVE) $issues[] = 'The operating business must be active.';
+        if ($venue?->business_id) {
+            $business = Business::find($venue->business_id);
+            if ($business?->status === Business::STATUS_PENDING) $issues[] = 'Approve “'.$business->name.'” before approving its venues or listings.';
+            elseif ($business?->status === Business::STATUS_SUSPENDED) $issues[] = '“'.$business->name.'” is suspended. Reinstate the business before approving its venues or listings.';
+            elseif ($business?->status !== Business::STATUS_ACTIVE) $issues[] = 'The operating business is unavailable. Review the venue’s business assignment.';
+        }
         if (($item instanceof Listing || $item instanceof ClassProgram) && (!$venue || $venue->approval_status !== Venue::APPROVAL_APPROVED)) $issues[] = 'The venue must be approved.';
         if ($item instanceof ClassProgram && !MembershipListingPolicy::phoneReady($item)) $issues[] = 'Add a valid membership contact number.';
         return $issues;
+    }
+
+    /** Pending parent reviews the dashboard can open without bypassing approval. */
+    public static function prerequisites(Model $item): array {
+        $parents = [];
+        $venue = self::venue($item);
+        $business = $venue?->business_id ? Business::find($venue->business_id) : null;
+        if ($business?->status === Business::STATUS_PENDING) $parents[] = ['type'=>'business', 'id'=>(string)$business->id];
+        if (($item instanceof Listing || $item instanceof ClassProgram) && $venue?->approval_status === Venue::APPROVAL_PENDING) $parents[] = ['type'=>'venue', 'id'=>(string)$venue->id];
+        return $parents;
     }
 }

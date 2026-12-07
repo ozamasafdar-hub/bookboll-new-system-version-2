@@ -145,7 +145,7 @@ class ApprovalsDashboardService
 
     private function mapSimple($item, string $type): array
     {
-        return array_merge($item->only(['phone','address','username','business_types']),['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name, 'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'), 'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item), 'readiness'=>ApprovalReview::readiness($item), 'approval_status'=>'pending']);
+        return array_merge($item->only(['phone','address','username','business_types']),['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name, 'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'), 'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item), 'readiness'=>ApprovalReview::readiness($item), 'prerequisites'=>ApprovalReview::prerequisites($item), 'approval_status'=>'pending']);
     }
 
     // ── Listing ──────────────────────────────────────────────────────────────
@@ -433,6 +433,8 @@ class ApprovalsDashboardService
             'id'                    => (string) $l->id,
             'review_version' => ApprovalReview::version($l),
             'readiness' => ApprovalReview::readiness($l),
+            'prerequisites' => ApprovalReview::prerequisites($l),
+            'business_name' => $venue?->business_id ? Business::find($venue->business_id)?->name : 'Bookboll',
             'location_id'           => $l->venue_id ? (string) $l->venue_id : null,
             'venue_id'              => $l->venue_id ? (string) $l->venue_id : null,
             'owner_user_id'         => $ownerId,
@@ -478,6 +480,8 @@ class ApprovalsDashboardService
             'id'                       => $p->id,
             'review_version' => ApprovalReview::version($p),
             'readiness' => ApprovalReview::readiness($p),
+            'prerequisites' => ApprovalReview::prerequisites($p),
+            'business_name' => $p->venue?->business_id ? Business::find($p->venue->business_id)?->name : 'Bookboll',
             'uuid'                     => $p->uuid,
             'name'                     => $p->name,
             'description'              => $p->description,

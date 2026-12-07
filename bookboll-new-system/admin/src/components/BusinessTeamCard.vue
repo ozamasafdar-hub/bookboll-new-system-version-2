@@ -18,6 +18,7 @@ const businessStatus = status => ({active:'Active business',approved:'Active bus
       </button>
       <div class="business-counts"><strong>{{ group.provider.owner_count }} {{ group.provider.owner_count===1?'owner':'owners' }}</strong><small>{{ group.staff.length }} team {{ group.staff.length===1?'member':'members' }}</small></div>
       <div class="business-actions">
+        <router-link v-if="superadmin && group.provider.business_status==='pending'" :to="{path:'/approvals',query:{type:'business',review:group.provider.business_id}}" class="btn btn-sm btn-primary">Review business</router-link>
         <button v-if="superadmin" class="btn btn-sm btn-secondary" @click="$emit('support')">Log in as business</button>
         <a v-if="website" :href="website" target="_blank" rel="noopener" class="btn btn-sm btn-secondary"><ExternalLink :size="14" />{{ group.provider.brand_enabled?'Website':'Preview site' }}</a>
         <button v-if="superadmin && !group.provider.owner_count" class="btn btn-sm btn-primary" @click="$emit('invite')"><Plus :size="14" />Add owner</button>

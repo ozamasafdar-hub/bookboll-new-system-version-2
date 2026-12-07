@@ -44,6 +44,48 @@ it('requires business and venue readiness before new publication',function () {
     $this->postJson('/api/admin/approvals/listing/'.$this->submission->id.'/approve',['review_version'=>ApprovalReview::version($this->submission->fresh())])->assertUnprocessable();
     expect($this->submission->fresh()->approval_status)->toBe('pending');
 });
+it('lets a pending business be approved before returning to its listing review', function () {
+    $business=Business::create(['username'=>'operator-'.uniqid(),'name'=>'Pending operator','status'=>'pending']);
+    $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
+    $listing=$this->submission->fresh();
+    $stale=ApprovalReview::version($listing);
+    expect(ApprovalReview::readiness($business))->toBe([])
+        ->and(ApprovalReview::prerequisites($listing))->toBe([['type'=>'business','id'=>(string)$business->id]])
+        ->and(ApprovalReview::readiness($listing)[0])->toContain('Approve “Pending operator”');
+    $queue=$this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items');
+    $row=collect($queue)->first(fn($i)=>$i['_type']==='listing' && (int)$i['id']===$listing->id);
+    expect($row['business_name'])->toBe('Pending operator')->and($row['prerequisites'][0]['id'])->toBe((string)$business->id);
+
+    $this->postJson('/api/admin/approvals/business/'.$business->id.'/approve',['review_version'=>ApprovalReview::version($business->fresh())])->assertOk();
+    expect($business->fresh()->status)->toBe('active')->and($listing->fresh()->approval_status)->toBe('pending');
+    $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>$stale])->assertStatus(409);
+    $listing=$listing->fresh();
+    expect(ApprovalReview::readiness($listing))->toBe([])->and(ApprovalReview::prerequisites($listing))->toBe([]);
+    $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>ApprovalReview::version($listing)])->assertOk();
+    expect($listing->fresh()->approval_status)->toBe('approved');
+});
+it('keeps venue approval separate after business approval', function () {
+    $business=Business::create(['username'=>'parent-'.uniqid(),'name'=>'New operator','status'=>'pending']);
+    $this->reviewVenue->forceFill(['business_id'=>$business->id,'approval_status'=>'pending'])->save();
+    expect(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([
+        ['type'=>'business','id'=>(string)$business->id],['type'=>'venue','id'=>(string)$this->reviewVenue->id],
+    ]);
+    $this->postJson('/api/admin/approvals/business/'.$business->id.'/approve',['review_version'=>ApprovalReview::version($business->fresh())])->assertOk();
+    expect(ApprovalReview::readiness($this->submission->fresh()))->toBe(['The venue must be approved.']);
+    $venue=$this->reviewVenue->fresh();
+    $this->postJson('/api/admin/approvals/venue/'.$venue->id.'/approve',['review_version'=>ApprovalReview::version($venue)])->assertOk();
+    expect(ApprovalReview::readiness($this->submission->fresh()))->toBe([]);
+});
+it('does not treat suspended businesses as pending approvals', function () {
+    $business=Business::create(['username'=>'suspended-'.uniqid(),'name'=>'Suspended operator','status'=>'suspended']);
+    $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
+    $listing=$this->submission->fresh();
+    expect(ApprovalReview::readiness($listing)[0])->toContain('is suspended')
+        ->and(ApprovalReview::prerequisites($listing))->toBe([]);
+    $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>ApprovalReview::version($listing)])->assertUnprocessable();
+    $this->postJson('/api/admin/approvals/business/'.$business->id.'/approve',['review_version'=>ApprovalReview::version($business->fresh())])->assertStatus(409);
+    expect($business->fresh()->status)->toBe('suspended');
+});
 it('retires agreement creation while retaining archive reads',function () {
     $this->reviewVenue->forceFill(['operator_type'=>'bookboll'])->save();
     $this->postJson('/api/admin/venues/'.$this->reviewVenue->id.'/operating-agreements',[])->assertStatus(405);

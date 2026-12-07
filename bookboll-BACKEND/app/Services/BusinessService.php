@@ -280,7 +280,7 @@ class BusinessService
 
         AdminAlerts::toPlatform('provider', 'ok',
             'New provider signed up — '.($business->name ?: $user->name),
-            'Review their business in My Team', '/team',
+            'Review and approve their business', '/approvals?type=business&review='.$business->id,
             $business->country_id ? (int) $business->country_id : null);
 
         $token = $user->createToken('bookboll-business-api-token')->plainTextToken;
