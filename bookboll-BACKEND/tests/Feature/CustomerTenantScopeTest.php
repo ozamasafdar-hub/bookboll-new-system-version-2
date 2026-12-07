@@ -450,3 +450,222 @@ it('keeps platform loyalty points out of provider customer screens', function ()
     $this->getJson("/api/admin/customers/{$this->booker->id}/crm")->assertOk()->assertJsonMissingPath('data.customer.loyalty_points')->assertJsonMissingPath('data.customer.loyalty_tier')->assertJsonPath('data.customer_loyalty', []);
     $this->actingAs($this->super)->getJson("/api/admin/customers/{$this->booker->id}/crm")->assertOk()->assertJsonStructure(['data'=>['customer'=>['loyalty_points']]]);
 });
+
+/* ─────────── the desk of a Bookboll-operated venue sees what it typed in ─────────── */
+/*
+ * Live, 2026-12: a `staff` login pinned to a Bookboll-operated venue (no owner,
+ * no business, no membership) added three clients and could not see them —
+ * nor could anyone. BusinessCustomer::link() had no owner to attribute to, and
+ * the pivot/created_by block in applyCustomerScope is gated on $ownerIds, which
+ * is empty for such an account. The venue-team branch is what fixes it.
+ */
+function deskStaff($test, string $email, Venue $venue): User
+{
+    Role::findOrCreate('staff', 'web');
+    $u = User::factory()->create([
+        'email'           => $email,
+        'status'          => User::ACTIVE,
+        'loyalty_tier_id' => (int) LoyaltyTier::where('slug', 'bronze')->value('id'),
+        'owner_user_id'   => null,            // no business behind this account
+    ]);
+    $u->assignRole('staff');
+    DB::table('user_venue')->insert(['user_id' => $u->id, 'venue_id' => $venue->id]);
+
+    return $u->fresh();
+}
+
+function deskVenue(string $name): Venue
+{
+    return Venue::create(['name' => $name, 'owner_user_id' => null, 'operator_type' => 'bookboll']);
+}
+
+it('lets desk staff on a Bookboll-operated venue see the clients they typed in', function () {
+    $desk  = deskVenue('Bookboll Desk Venue');
+    $jana  = deskStaff($this, 'jana@test.local', $desk);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    // No owner to attribute to, so the pivot is (correctly) untouched…
+    expect(BusinessCustomer::where('user_id', User::where('email', 'walk-in@test.local')->value('id'))->exists())->toBeFalse();
+    // …and the client is still visible to the person who typed them in.
+    expect(customersSeenBy($this, $jana, '/api/admin/customers?records_per_page=50'))
+        ->toContain('walk-in@test.local');
+});
+
+it('shares a desk-added client with colleagues pinned to the same venue', function () {
+    $desk      = deskVenue('Bookboll Desk Venue');
+    $jana      = deskStaff($this, 'jana@test.local', $desk);
+    $colleague = deskStaff($this, 'colleague@test.local', $desk);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+    $client = User::where('email', 'walk-in@test.local')->firstOrFail();
+
+    expect(customersSeenBy($this, $colleague, '/api/admin/customers?records_per_page=50'))
+        ->toContain('walk-in@test.local');
+    // The single-record endpoints agree with the list.
+    $this->actingAs($colleague)->getJson("/api/admin/customers/{$client->id}/profile")->assertOk();
+});
+
+it('keeps a desk-added client from staff pinned to a different venue', function () {
+    $deskA   = deskVenue('Bookboll Desk A');
+    $deskB   = deskVenue('Bookboll Desk B');
+    $jana    = deskStaff($this, 'jana@test.local', $deskA);
+    $other   = deskStaff($this, 'other-desk@test.local', $deskB);
+
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+    $client = User::where('email', 'walk-in@test.local')->firstOrFail();
+
+    expect(customersSeenBy($this, $other, '/api/admin/customers?records_per_page=50'))
+        ->not->toContain('walk-in@test.local');
+    $this->actingAs($other)->getJson("/api/admin/customers/{$client->id}/profile")->assertNotFound();
+});
+
+it('never treats a platform admin pinned to the venue as the desk', function () {
+    // HQ accounts are pinned to venues too. If they counted as the desk, every
+    // customer a super admin ever created would appear in that venue's list.
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    DB::table('user_venue')->insert(['user_id' => $this->super->id, 'venue_id' => $desk->id]);
+
+    $this->actingAs($this->super)->postJson('/api/admin/customers', [
+        'full_name' => 'HQ Created', 'email' => 'hq-created@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(customersSeenBy($this, $jana, '/api/admin/customers?records_per_page=50'))
+        ->not->toContain('hq-created@test.local');
+});
+
+it('does not widen a real business through the venue-team branch', function () {
+    // Provider A's own scope is unchanged by the new branch: still bookers,
+    // members and its own typed-in clients — nothing from an unrelated desk.
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(customersSeenBy($this, $this->provA, '/api/admin/customers?records_per_page=50'))
+        ->toBe(['booked-at-a@test.local', 'subscribed-to-a@test.local']);
+});
+
+/* ─────────── the new-booking drawer draws the same boundary ─────────── */
+/*
+ * The drawer's customer picker was the one list left unscoped: every admin
+ * user downloaded the entire marketplace (16,892 rows on live) and could book
+ * in any other business's customer's name. Both its lookup and the booking
+ * save now use applyCustomerScope — the Customers page's rule.
+ */
+function bookingLookupCustomers($test, User $actor): array
+{
+    return collect($test->actingAs($actor)
+        ->getJson('/api/admin/bookings/dashboard?lookups_only=1&with_customers=1')
+        ->assertOk()->json('data.customers') ?? [])->pluck('email')->sort()->values()->all();
+}
+
+function resolveDashboardCustomerAs(User $actor, int $id): ?User
+{
+    test()->actingAs($actor);
+    $svc = app(\App\Services\BookingService::class);
+    $m = (new ReflectionClass($svc))->getMethod('resolveDashboardCustomer');
+    $m->setAccessible(true);
+    try { return $m->invoke($svc, $id); }
+    catch (\Illuminate\Database\Eloquent\ModelNotFoundException) { return null; }
+}
+
+it('gives the booking drawer the same customers as the Customers page', function () {
+    expect(bookingLookupCustomers($this, $this->provA))
+        ->toBe(customersSeenBy($this, $this->provA, '/api/admin/customers?records_per_page=50'));
+    expect(bookingLookupCustomers($this, $this->provB))->toBe(['booked-at-b@test.local']);
+});
+
+it('keeps another business\'s customers out of the booking drawer', function () {
+    expect(bookingLookupCustomers($this, $this->provA))->not->toContain('booked-at-b@test.local');
+    expect(bookingLookupCustomers($this, $this->provA))->not->toContain('no-relationship@test.local');
+});
+
+it('shows desk staff their typed-in clients in the booking drawer', function () {
+    $desk = deskVenue('Bookboll Desk Venue');
+    $jana = deskStaff($this, 'jana@test.local', $desk);
+    $this->actingAs($jana)->postJson('/api/admin/customers', [
+        'full_name' => 'Walk-in Client', 'email' => 'walk-in@test.local', 'status' => 'active',
+    ])->assertCreated();
+
+    expect(bookingLookupCustomers($this, $jana))->toContain('walk-in@test.local')
+        ->not->toContain('no-relationship@test.local');
+});
+
+it('refuses to book in the name of a customer outside the caller\'s scope', function () {
+    // provB's customer, by id: a provider used to be able to create a booking
+    // under any marketplace customer this way.
+    expect(resolveDashboardCustomerAs($this->provA, $this->rival->id))->toBeNull();
+    expect(resolveDashboardCustomerAs($this->provA, $this->stranger->id))->toBeNull();
+});
+
+it('still resolves a customer inside the caller\'s scope, and anyone for a platform admin', function () {
+    expect(resolveDashboardCustomerAs($this->provA, $this->booker->id)?->id)->toBe($this->booker->id);
+    expect(resolveDashboardCustomerAs($this->super, $this->rival->id)?->id)->toBe($this->rival->id);
+});
+
+/* ─────────── the mobile list and the dashboard are one query ─────────── */
+/*
+ * GET /admin/customers (admin mobile app) and GET /admin/customers/dashboard
+ * (admin web) are two doors to the same people. They used to carry separate
+ * search and status code; the mobile one matched status with LIKE, so an
+ * "inactive" filter also returned every "active" account. Both now read
+ * CustomerService::filteredCustomerQuery(), so only the row shape may differ.
+ */
+function listEmails($test, User $actor, string $query = ''): array
+{
+    return customersSeenBy($test, $actor, '/api/admin/customers?records_per_page=50' . $query);
+}
+function dashboardEmails($test, User $actor, string $query = ''): array
+{
+    return customersSeenBy($test, $actor, '/api/admin/customers/dashboard?records_per_page=50' . $query);
+}
+
+it('answers the mobile list and the dashboard with the same people', function () {
+    foreach ([$this->provA, $this->provB, $this->super] as $actor) {
+        expect(listEmails($this, $actor))->toBe(dashboardEmails($this, $actor));
+    }
+    expect(listEmails($this, $this->provA))->toBe(['booked-at-a@test.local', 'subscribed-to-a@test.local']);
+});
+
+it('searches both doors the same way', function () {
+    foreach (['booked', 'subscribed-to-a', 'test.local'] as $term) {
+        expect(listEmails($this, $this->provA, "&search={$term}"))
+            ->toBe(dashboardEmails($this, $this->provA, "&search={$term}"), "search={$term}");
+    }
+});
+
+it('matches status exactly on both doors — inactive never includes active', function () {
+    $this->booker->update(['status' => User::INACTIVE]);
+
+    expect(listEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local'])
+        ->and(dashboardEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local']);
+
+    expect(listEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local'])
+        ->and(dashboardEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local']);
+
+    // A blank status is no filter at all, on either door.
+    expect(listEmails($this, $this->provA, '&status='))->toBe(dashboardEmails($this, $this->provA, '&status='))
+        ->toHaveCount(2);
+});
+
+it('answers the picker (customers/list) from the same query, defaulting to active accounts', function () {
+    // customers/list feeds pickers (the mobile app's customer select, promo
+    // targeting): inactive accounts are out unless a status is asked for.
+    $this->booker->update(['status' => User::INACTIVE]);
+    $picker = fn (string $q = '') => customersSeenBy($this, $this->provA, '/api/admin/customers/list?records_per_page=50' . $q);
+
+    expect($picker())->toBe(listEmails($this, $this->provA, '&status=active'))->toBe(['subscribed-to-a@test.local']);
+    expect($picker('&search=test.local'))->toBe(listEmails($this, $this->provA, '&search=test.local&status=active'));
+    // An explicit status is honoured exactly, as on every other door.
+    expect($picker('&status=inactive'))->toBe(listEmails($this, $this->provA, '&status=inactive'))->toBe(['booked-at-a@test.local']);
+    expect($picker('&status=active'))->toBe(listEmails($this, $this->provA, '&status=active'));
+});

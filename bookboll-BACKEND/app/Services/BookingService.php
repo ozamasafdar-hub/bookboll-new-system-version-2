@@ -5474,7 +5474,12 @@ class BookingService
     protected function resolveDashboardCustomer($id): User
     {
         if ($id) {
-            return User::findOrFail($id);
+            // The same boundary the Customers page draws: a caller may only book
+            // on behalf of a customer they can see. `exists:users,id` alone let
+            // any marketplace customer's id through, so a provider could create
+            // bookings in a stranger's name. Out of scope answers 404, exactly
+            // as the customer's own profile endpoint does.
+            return AccessScope::applyCustomerScope(User::role('customer'), auth()->user())->findOrFail($id);
         }
 
         $email = 'walkin@bookboll.local';
@@ -5545,7 +5550,13 @@ class BookingService
             ->map(fn(Listing $l) => $this->mapDashboardListing($l))
             ->values();
 
-        $customers = ! $withCustomers ? collect() : User::role('customer')
+        // Scoped like the Customers page — this was the one customer list left
+        // unscoped: every admin user downloaded the whole marketplace (16,892
+        // rows, ~1.9 MB, live 2026-12) and could pick any other business's
+        // customer. The drawer no longer asks for this at all; it searches
+        // /admin/customers/dashboard server-side. Kept, scoped, for any older
+        // client still sending with_customers=1.
+        $customers = ! $withCustomers ? collect() : AccessScope::applyCustomerScope(User::role('customer'), auth()->user())
             ->orderBy('name')
             ->get(['id', 'name', 'email', 'phone', 'status'])
             ->map(fn(User $u) => [
