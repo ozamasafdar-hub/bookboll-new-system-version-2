@@ -12,9 +12,12 @@ class GameJoinRequest extends Model
 {
     use GeneratesUuid, LogsModelActivity;
 
+    protected $hidden = ['invitation_token'];
+
     protected $table = 'game_join_requests';
 
     protected $fillable = [
+        'host_added', 'joiner_email', 'invitation_token', 'invitation_claimed_at', 'invitation_delivery',
         'uuid',
         'game_id',
         'joiner_customer_id',
@@ -32,6 +35,7 @@ class GameJoinRequest extends Model
     ];
 
     protected $casts = [
+        'host_added' => 'boolean', 'invitation_token' => 'encrypted', 'invitation_claimed_at' => 'datetime', 'invitation_delivery' => 'array',
         'form_answers' => 'array',
         'payment_snapshot' => 'array',
         'accepted_policy_at' => 'datetime',
@@ -60,7 +64,8 @@ class GameJoinRequest extends Model
     {
         return [
             'id',
-            'uuid',
+            'host_added', 'joiner_email', 'invitation_claimed_at', 'invitation_delivery',
+        'uuid',
             'game_id',
             'joiner_customer_id',
             'joiner_name',

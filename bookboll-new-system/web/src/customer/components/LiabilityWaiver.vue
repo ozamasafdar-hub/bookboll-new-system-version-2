@@ -16,7 +16,7 @@ const emit = defineEmits(['update:modelValue'])
 
 const HOST = [
   { icon: Store, lead: 'Bookboll is just the marketplace.', text: "We help people find your event. We don't run it or take part in it." },
-  { icon: Wallet, lead: 'Choose how guests pay.', text: 'Full online payments give you 80% in booking credit in the event currency after the event ends and funds clear, with no cash withdrawal. With a 30% online deposit, you collect the remaining 70% on arrival. Venue charges are separate.' },
+  { icon: Wallet, lead: 'Choose how guests pay.', text: 'Full online payments give you 80% in booking credit in the event currency after the event ends and funds clear, with no cash withdrawal. With a deposit, Bookboll retains 30% of the spot price. Any extra deposit becomes booking credit; you collect the rest on arrival. Venue charges are separate.' },
   { icon: Trophy, lead: 'Any prize pot is 100% yours to pay.', text: 'If you offer a prize, you pay the winners yourself. Bookboll does not hold, guarantee, or pay any prize.' },
   { icon: AlertTriangle, lead: "We don't promise it fills up.", text: "We can't guarantee enough players/teams join. If it doesn't fill and you cancel, guests’ online payments are refunded and their related host credit is reversed." },
 ]

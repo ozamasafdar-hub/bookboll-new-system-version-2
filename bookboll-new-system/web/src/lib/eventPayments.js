@@ -1,13 +1,14 @@
 /** Preview only: checkout always uses the event's server-side payment snapshot. */
-export function eventSpotAmounts(price, mode = 'full_online', factor = 100) {
+export function eventSpotAmounts(price, mode = 'full_online', factor = 100, deposit = null) {
   const scale = Number(factor) > 0 ? Number(factor) : 100
   const total = Math.max(0, Math.round((Number(price) || 0) * scale))
   const rate = mode === 'deposit' ? 30 : 20
   const fee = Math.round(total * rate / 100)
+  const online = mode === 'deposit' ? (deposit == null || deposit === '' ? fee : Math.round(Number(deposit) * scale)) : total
   return { price: total / scale, rate, platformFee: fee / scale,
-    onlineDue: (mode === 'deposit' ? fee : total) / scale,
-    arrivalDue: (mode === 'deposit' ? total - fee : 0) / scale,
-    hostCredit: (mode === 'deposit' ? 0 : total - fee) / scale }
+    onlineDue: online / scale,
+    arrivalDue: (total - online) / scale,
+    hostCredit: (online - fee) / scale }
 }
 export function eventPaymentSummary(game) {
   if (!game || !(Number(game.payment_model_version) === 2 || game.charge?.policyVersion === 'event_join_v2')) return null
@@ -18,4 +19,15 @@ export function eventPaymentSummary(game) {
     onlineDue: Number(summary.onlineDue || 0), arrivalDue: Number(summary.arrivalDue || 0),
     platformFee: Number(summary.platformFee || 0), hostCredit: Number(summary.hostCredit || 0),
     nonRefundable: Number(summary.onlineDue || 0) > 0 }
+}
+
+/** Round up until net proceeds cover the venue cost, using per-seat fee rounding. */
+export function suggestedSpotPrice(cost, spots, mode = 'full_online', factor = 100) {
+  const scale = Number(factor) > 0 ? Number(factor) : 100
+  if (!(spots > 0)) return 0
+  const target = Math.ceil(Math.max(0, Number(cost) || 0) * scale)
+  const rate = mode === 'deposit' ? 30 : 20
+  let price = Math.ceil(target / spots / (1 - rate / 100))
+  while ((price - Math.round(price * rate / 100)) * spots < target) price++
+  return price / scale
 }

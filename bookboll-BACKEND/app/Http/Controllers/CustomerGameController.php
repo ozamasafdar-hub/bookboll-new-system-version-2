@@ -20,6 +20,13 @@ class CustomerGameController extends Controller
         );
     }
 
+    public function venueQuote(Request $request) {
+        return $this->games->venueQuote($request->validate([
+            'listing_id'=>'required|integer|exists:listings,id','game_date'=>'required|date_format:Y-m-d',
+            'start_time'=>'required|date_format:H:i','end_time'=>'required|date_format:H:i','max_players'=>'required|integer|min:2|max:1000',
+        ]));
+    }
+
     /** Price a selection without publishing it. */
     public function quote(Request $request)
     {
@@ -107,6 +114,11 @@ class CustomerGameController extends Controller
         return $this->games->requests(auth()->user(), $uuid);
     }
 
+    public function claimInvitation(Request $request, string $uuid) {
+        $data=$request->validate(['token'=>'required|string|size:64']);
+        return app(\App\Services\GameParticipantInvitations::class)->claim($request->user(),$uuid,$data['token']);
+    }
+
     /** Ask to join an event. */
     public function join(Request $request, string $uuid)
     {
@@ -169,6 +181,7 @@ class CustomerGameController extends Controller
             'price_per_person' => 'sometimes|numeric|min:0',
             'max_players'      => 'sometimes|integer|min:1|max:1000',
             'payment_mode' => 'sometimes|in:full_online,deposit',
+            'deposit_per_person' => 'sometimes|numeric|min:0',
             'host_name'        => 'sometimes|string|max:120',
             'host_phone'       => 'sometimes|nullable|string|max:40',
             'host_whatsapp'    => 'sometimes|nullable|string|max:40',
@@ -323,6 +336,11 @@ class CustomerGameController extends Controller
             'loyalty_redeem'          => 'nullable|numeric|min:0',
             'ticket_mode'             => 'nullable|in:arrival,stripe',
             'payment_mode' => 'nullable|in:full_online,deposit',
+            'deposit_per_person' => 'nullable|numeric|min:0',
+            'manual_participants' => 'nullable|array|max:1000',
+            'manual_participants.*.name' => ['required', 'string', 'max:120', new NotBlank],
+            'manual_participants.*.email' => 'nullable|email|max:191|distinct:ignore_case',
+            'manual_participants.*.phone' => 'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
             // How the host pays for the court — refused if the provider doesn't take it.
             'payment_method'          => 'nullable|in:online,deposit,cash',
         ];

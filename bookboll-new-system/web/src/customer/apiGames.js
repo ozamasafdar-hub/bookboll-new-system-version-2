@@ -52,6 +52,7 @@ export async function gameConfig(listingId = null, community = false) {
   _config[key] = {
     courtCommissionPct: Number(data.court_commission_pct),
     seatFeePct: Number(data.seat_fee_pct),
+    minimumOnlineAmount: Number(data.minimum_online_amount || 0),
     minimumSpotPrice: Number(data.minimum_spot_price ?? data.minimumSpotPrice ?? 0),
     bookbollOwned: !!data.bookboll_owned,
     paymentMethods: Array.isArray(data.payment_methods) ? data.payment_methods : [],
@@ -157,6 +158,8 @@ function gamePayload(game) {
     host_phone: game.host_phone || '',
     host_whatsapp: game.host_whatsapp || game.host_phone || '',
     ...redemptionFields(game.rewards),
+    deposit_per_person: game.deposit_per_person === '' ? null : (game.deposit_per_person ?? null),
+    manual_participants: game.manual_participants || [],
     payment_mode: game.payment_mode || 'full_online',
     payment_method: game.payment_method || null,
   }
@@ -500,4 +503,14 @@ export async function loadNotificationFeed(customerId) {
 export async function payForGameSpot(gameId, accepted, preferCredit=false) {
   const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/checkout`, {method:'POST',body:{non_refundable_accepted:accepted === true,credit_refund_preferred:preferCredit===true}})
   return res.success ? {checkoutUrl:res.data?.checkout_url || '', request:res.data?.request} : {error:formatErr(res,'Could not start payment.')}
+}
+
+export async function claimGameInvitation(gameId, token) {
+  const res = await apiFetch('/customer/games/'+gameId+'/claim-invitation', {method:'POST', body:{token}})
+  return res.success ? {request:res.data?.request} : {error:formatErr(res,'Could not claim this invitation.')}
+}
+
+export async function quoteGameVenue(data) {
+  const res = await apiFetch('/customer/games/venue-quote',{method:'POST',body:data})
+  return res.success ? res.data : {error:formatErr(res,'Could not price these venue slots.')}
 }

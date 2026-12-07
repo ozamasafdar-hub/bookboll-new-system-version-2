@@ -88,6 +88,8 @@ return [
 
 
     'whatsapp' => [
+        'game_invitation_template' => env('WHATSAPP_GAME_INVITATION_TEMPLATE'),
+        'game_invitation_language' => env('WHATSAPP_GAME_INVITATION_LANGUAGE', 'en_US'),
         'chat_template' => env('WHATSAPP_CHAT_TEMPLATE'),
         'chat_language' => env('WHATSAPP_CHAT_LANGUAGE', 'en_US'),
         'comeback_template' => env('WHATSAPP_COMEBACK_TEMPLATE'),

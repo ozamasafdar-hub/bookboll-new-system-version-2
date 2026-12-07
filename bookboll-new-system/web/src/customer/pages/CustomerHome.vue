@@ -131,7 +131,7 @@ const faqs = computed(() => {
     { q: 'Can I play even if I don\'t have a group?',
       a: 'Yes. Browse player-hosted games, hangouts and tournaments near you. Some events are instant join — your spot is confirmed the moment you join — while others need the host to approve your request first; each event page says which. You can also host your own game at any bookable venue.' },
     { q: 'How do I pay for a hosted game or tournament?',
-      a: 'The event shows either full online payment or a 30% online deposit with 70% paid to the host on arrival. Your online payment is non-refundable if you cancel or do not attend. If the host or Bookboll cancels, it is refunded.' },
+      a: 'The event shows either full online payment or a deposit online with the rest paid to the host on arrival. Your online payment is non-refundable if you cancel or do not attend. If the host or Bookboll cancels, it is refunded.' },
     { q: 'Who manages academy memberships?', a: 'Pay online and manage your plan in My memberships. Your academy records attendance.' },
     { q: 'Can I cancel or change a booking?',
       a: 'Cancellation and refund terms are agreed between you and the venue or host, so they aren\'t the same everywhere. Check the listing and our Terms page, and contact the venue directly if your plans change.' },

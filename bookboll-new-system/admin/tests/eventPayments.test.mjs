@@ -6,7 +6,7 @@ import { eventActivity, filtersForActivity } from '../src/lib/programActivity.js
 test('legacy events retain their terms and are never reclassified from their price', () => {
   assert.equal(eventPaymentTerms({price_per_person:100,payment_mode:'full_online'}).mode,'legacy')
   const current={payment_model_version:2,payment_mode:'deposit',currency:'QAR',payment_policy:{spotPrice:100,onlineDue:30,arrivalDue:70,platformFee:30,hostCredit:0,eventFeeRate:30}}
-  assert.deepEqual(eventPaymentTerms(current),{mode:'deposit',label:'30% online deposit',rate:30,currency:'QAR',price:100,online:30,arrival:70,platform:30,credit:0,minimum:0})
+  assert.deepEqual(eventPaymentTerms(current),{mode:'deposit',label:'Deposit + on arrival',rate:30,currency:'QAR',price:100,online:30,arrival:70,platform:30,credit:0,minimum:0})
 })
 
 test('financial totals preserve currencies and count a receipt summary once', () => {

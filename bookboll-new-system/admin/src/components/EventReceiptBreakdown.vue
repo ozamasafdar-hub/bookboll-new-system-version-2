@@ -8,7 +8,7 @@ const creditLabel = status => ({ reversed:'Reversed', held:'On hold for refund',
 
 <template>
   <section class="event-receipt" aria-label="Event payment breakdown">
-    <header><span class="event-receipt-icon"><CalendarDays :size="20"/></span><div><h3>{{payment.title}}</h3><small>{{payment.payment_mode==='deposit'?'30% deposit · 70% at arrival':'Full online payment · 20% Bookboll fee'}}</small></div></header>
+    <header><span class="event-receipt-icon"><CalendarDays :size="20"/></span><div><h3>{{payment.title}}</h3><small>{{payment.payment_mode==='deposit'?'Deposit + on arrival · 30% Bookboll fee':'Full online payment · 20% Bookboll fee'}}</small></div></header>
     <p v-if="payment.refunded || payment.refund_pending" class="event-receipt-notice">{{payment.refunded?'Online payment refunded. The original split is shown below; host credit has been reversed.':'Refund in progress. This payment and its host credit are held until the refund is resolved.'}}</p>
     <p v-else-if="payment.processor_reversal_amount>0" class="event-receipt-notice">Processor {{payment.processor_reversal_state==='disputed'?'dispute':'reversal'}}: {{money(payment.processor_reversal_amount,payment.currency)}}. The original payment split is shown below; affected host credit is unavailable.</p>
     <dl>

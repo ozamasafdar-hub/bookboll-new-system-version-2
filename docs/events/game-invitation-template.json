@@ -1,0 +1,20 @@
+{
+  "name": "bookboll_game_invitation",
+  "language": "en_US",
+  "category": "UTILITY",
+  "headerText": "You’re invited to a game",
+  "bodyText": "Hi {{1}}, {{2}} invited you to {{3}}. Your place is confirmed. No payment is required. Complete your profile and view the game: {{4}}",
+  "footerText": "Bookboll · Your game, your community",
+  "samples": [
+    "Sam",
+    "Alex",
+    "Friday football",
+    "https://bookboll.com/games/example?invite=example"
+  ],
+  "deployment": {
+    "templateEnvironmentVariable": "WHATSAPP_GAME_INVITATION_TEMPLATE",
+    "languageEnvironmentVariable": "WHATSAPP_GAME_INVITATION_LANGUAGE",
+    "status": "Prepared for Meta approval. Do not enable until approved.",
+    "preview": "Delivery recorded as preview; no external messages sent."
+  }
+}

@@ -56,7 +56,7 @@ beforeEach(function () {
         $t->timestamp('published_at'); $t->timestamps();
     });
     Schema::create('game_join_requests', function (Blueprint $t) {
-        $t->id(); $t->string('uuid')->nullable(); $t->unsignedBigInteger('game_id'); $t->string('joiner_customer_id'); $t->string('joiner_name')->nullable();
+        $t->id(); $t->string('uuid')->nullable(); $t->unsignedBigInteger('game_id'); $t->string('joiner_customer_id')->nullable(); $t->boolean('host_added')->default(false); $t->string('joiner_email')->nullable(); $t->text('invitation_token')->nullable(); $t->timestamp('invitation_claimed_at')->nullable(); $t->json('invitation_delivery')->nullable(); $t->string('joiner_name')->nullable();
         $t->string('joiner_phone')->nullable(); $t->string('joiner_whatsapp')->nullable(); $t->text('joiner_message')->nullable(); $t->json('form_answers')->nullable();
         $t->string('status'); $t->string('payment_status')->nullable(); $t->unsignedBigInteger('payment_id')->nullable(); $t->json('payment_snapshot')->nullable();
         $t->timestamp('accepted_policy_at')->nullable(); $t->timestamp('seat_reserved_until')->nullable(); $t->string('refund_state')->nullable(); $t->boolean('attended')->default(false); $t->timestamps();
@@ -252,4 +252,53 @@ it('cancels the host court through its normal reviewed cancellation policy', fun
     $response = app(EventGameCancellationFixture::class)->cancelGame($this->host, $this->game->uuid);
     expect($response->getStatusCode())->toBe(200)->and($response->getData(true)['data']['court_cancellation']['refund_amount'])->toBe(0)
         ->and($this->game->refresh()->status)->toBe('cancelled')->and(DB::table('bookings')->value('status'))->toBe('cancelled');
+});
+
+
+it('splits a custom deposit into the exact fee, credit and arrival balance', function () {
+    $policy=EventPaymentPolicy::quote('deposit',100,'QAR',500,false,50);
+    expect($policy)->toMatchArray(['online_minor'=>5000,'platform_fee_minor'=>3000,'host_credit_minor'=>2000,'arrival_due_minor'=>5000]);
+    foreach ([29.99,100.01,-1] as $amount) expect(fn()=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,$amount))->toThrow(RuntimeException::class);
+    expect(EventPaymentPolicy::quote('deposit',100,'QAR',500,false,100)['host_credit_minor'])->toBe(7000);
+    $this->game->update(['payment_mode'=>'deposit','payment_policy'=>$policy]);
+    $this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true]);
+    $payment=Payment::first();
+    expect((float)$payment->amount)->toBe(50.0)->and($payment->financial_context['host_credit_minor'])->toBe(2000);
+    $credit=Mockery::mock(CustomerBookingCredit::class);
+    $credit->shouldReceive('grantEventCredit')->once()->withArgs(fn($p,$g,$r,$minor,$cur)=>$minor===2000 && $cur==='QAR');
+    app()->instance(CustomerBookingCredit::class,$credit);
+    $session=$this->service->sessions[$payment->id];
+    $this->service->settleCheckout($session,'ch_custom','pi_custom');
+    $this->service->settleCheckout($session,'ch_custom','pi_custom');
+    expect(Payment::count())->toBe(1)->and($payment->fresh()->status)->toBe('paid');
+});
+
+it('reserves host-added players without payments, fees or credit and prevents overbooking', function () {
+    $invites=app(\App\Services\GameParticipantInvitations::class);
+    expect(fn()=>$invites->add($this->game,[['name'=>'One'],['name'=>'Two']]))->toThrow(RuntimeException::class);
+    expect(GameJoinRequest::count())->toBe(0);
+    $invites->add($this->game,[['name'=>'Invited player','email'=>'guest@example.com']]);
+    $guest=GameJoinRequest::first();
+    expect($guest->payment_status)->toBe('not_required')->and($guest->payment_id)->toBeNull()
+        ->and($guest->payment_snapshot['platformFee'])->toBe(0)->and($this->service->occupied($this->game))->toBe(1)
+        ->and(Payment::count())->toBe(0)->and($guest->toArray())->not->toHaveKey('invitation_token');
+    expect(fn()=>$this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(Payment::count())->toBe(0);
+    $token=$guest->invitation_token;
+    $invites->claim($this->joiner,$this->game->uuid,$token);
+    $invites->claim($this->joiner,$this->game->uuid,$token);
+    expect(GameJoinRequest::count())->toBe(1)->and($guest->fresh()->joiner_customer_id)->toBe($this->joiner->uuid)->and(Payment::count())->toBe(0);
+    expect(fn()=>$invites->claim(User::find(3),$this->game->uuid,$token))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+});
+
+it('keeps invitation delivery behind publication and marks preview delivery without sending',function(){
+    config(['preview.enabled'=>true]);
+    $invites=app(\App\Services\GameParticipantInvitations::class);
+    $invites->add($this->game,[['name'=>'Guest','email'=>'guest@example.com','phone'=>'+97455001234']]);
+    $guest=GameJoinRequest::first();
+    (new \App\Jobs\DeliverGameInvitation($guest->id))->handle();
+    (new \App\Jobs\DeliverGameInvitation($guest->id))->handle();
+    expect($guest->fresh()->invitation_delivery)->toBe(['email'=>'preview','whatsapp'=>'preview']);
+    Notification::assertNothingSent();
+    expect(Payment::count())->toBe(0);
 });

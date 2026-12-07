@@ -5,7 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { eventSpotAmounts, eventPaymentSummary } from '../src/lib/eventPayments.js'
+import { eventSpotAmounts, eventPaymentSummary, suggestedSpotPrice } from '../src/lib/eventPayments.js'
 
 const source = readFileSync(new URL('../src/customer/components/EventFeeSummary.vue', import.meta.url), 'utf8')
 let code = compileScript(parse(source).descriptor, { id: 'event-fee-test', inlineTemplate: true }).content
@@ -25,7 +25,7 @@ test('full online payment gives exactly 80% host credit without an upfront fee',
   assert.match(html,/Bookboll fee<\/dt><dd>QAR 20/)
   assert.match(html,/Your booking credit<\/dt><dd>QAR 80/)
   assert.match(html,/includes processing costs/)
-  assert.match(html,/available after the event/)
+  assert.match(html,/available after the event/i)
   assert.match(html,/cannot be withdrawn/)
   assert.doesNotMatch(html,/fee due at publish|your Stripe/)
 })
@@ -50,4 +50,22 @@ test('legacy events do not inherit the new payment contract',()=>{
  assert.equal(eventPaymentSummary({price_per_person:100,charge:{ticketMode:'stripe'}}),null)
  const summary=eventPaymentSummary({payment_model_version:2,payment_mode:'deposit',currency:'QAR',payment_summary:{onlineDue:30,arrivalDue:70,platformFee:30,hostCredit:0}})
  assert.equal(summary.mode,'deposit');assert.equal(summary.nonRefundable,true);assert.equal(summary.onlineDue,30)
+})
+
+
+test('custom deposit shows host credit separately from arrival cash',async()=>{
+ const html=await render({mode:'deposit',deposit:50})
+ assert.match(html,/Guest pays online<\/dt><dd>QAR 50/)
+ assert.match(html,/Bookboll fee<\/dt><dd>QAR 30/)
+ assert.match(html,/You collect on arrival<\/dt><dd>QAR 50/)
+ assert.match(html,/Your booking credit<\/dt><dd>QAR 20/)
+ assert.doesNotMatch(html,/30% deposit|remaining 70%|not paid out to you/)
+})
+test('suggested prices cover venue cost after per-spot rounding',()=>{
+ for(const mode of ['deposit','full_online']) for(const spots of [1,3,8,17]) for(const factor of [1,100,1000]) {
+  const cost=137.23; const price=suggestedSpotPrice(cost,spots,mode,factor)
+  const split=eventSpotAmounts(price,mode,factor)
+  assert.ok(Math.round((split.hostCredit+split.arrivalDue)*factor)*spots >= Math.ceil(cost*factor))
+ }
+ assert.equal(suggestedSpotPrice(100,0),0)
 })

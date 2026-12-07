@@ -184,6 +184,7 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
             <div v-else class="req-name">{{ r.joiner_name }}</div>
             <span class="req-pill" :class="PILL[r.status]">{{ r.status === 'payment_pending' ? 'Awaiting payment' : r.status === 'accepted' ? 'Confirmed' : r.status }}</span>
           </div>
+          <div v-if="r.host_added" class="req-invitation"><b>Added by you · no payment required</b><span v-for="(status, channel) in r.invitation_delivery" :key="channel" v-show="status !== 'not_requested'">{{ channel === 'email' ? 'Email' : 'WhatsApp' }}: {{ ({pending:'Queued',sending:'Sending',sent:'Sent',preview:'Preview only · not sent',needs_review:'Not confirmed · needs attention'})[status] || status }}</span></div>
           <p v-if="instantPaid && r.payment_status === 'paid'" class="req-msg">Paid online: {{ r.currency || game.currency }} {{ Number(r.amount_paid || 0).toLocaleString() }}<span v-if="Number(r.arrival_due) > 0"> · {{ r.currency || game.currency }} {{ Number(r.arrival_due).toLocaleString() }} due to you on arrival</span></p>
           <!-- Refund / no-show markers -->
           <div v-if="r.refund_state === 'refunded' || r.refund_state === 'forfeited'" class="req-aids">
@@ -218,6 +219,8 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
 </template>
 
 <style scoped>
+.req-invitation{display:flex;flex-direction:column;gap:5px;padding:10px 0;font-size:12px;color:var(--success-ink,#047857)}.req-invitation span{color:var(--text-muted);font-size:11px}
+
 .mrq { max-width: 920px; margin: 0 auto; }
 .cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; }
 .mrq-msg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }

@@ -5,7 +5,7 @@ import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { loadGame, loadGameRequests, requestToJoin, payForGameSpot, respondToRequest, cancelJoinRequest, cancelHostedGame, myRequestForGame, loadCountryIso, updateHostedGame, markAttendance, saveRounds } from '../../customer/apiGames.js'
+import { claimGameInvitation, loadGame, loadGameRequests, requestToJoin, payForGameSpot, respondToRequest, cancelJoinRequest, cancelHostedGame, myRequestForGame, loadCountryIso, updateHostedGame, markAttendance, saveRounds } from '../../customer/apiGames.js'
 import { meetupState, STATE_META, lockCountdown } from '../../customer/meetup.js'
 import { nextRound, standings, PLAY_FORMATS } from '../../customer/matchmaking.js'
 import { groupKey, loadGroupThread, sendGroupMessage, giveStreetCred, myPropsForGame, STREET_CRED_BADGES } from '../../customer/community.js'
@@ -33,6 +33,19 @@ const game = ref(null)
 const loading = ref(true)
 const requests = ref([])         // host view
 const myReq = ref(null)          // joiner view
+const claimingInvite = ref(false)
+const inviteError = ref('')
+async function claimInvitation() {
+  if (!isCustomer.value && !(await ensureSignedIn())) return
+  claimingInvite.value = true; inviteError.value = ''
+  try {
+    const result = await claimGameInvitation(route.params.id, String(route.query.invite || ''))
+    if (result.error) { inviteError.value = result.error; return }
+    myReq.value = result.request
+    const query = {...route.query}; delete query.invite
+    await router.replace({query}); await load()
+  } finally { claimingInvite.value = false }
+}
 const submitting = ref(false)
 const err = ref('')
 const checkingPayment = ref(false)
@@ -571,6 +584,7 @@ function hostAgain() {
       <!-- Luma-inspired top: poster shown IN FULL (left) + title & key facts (right).
            The old wide hero cropped square/portrait event posters into a thin slice —
            here the image keeps its natural aspect ratio, so it's always fully visible. -->
+      <section v-if="route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
       <div class="gd-top">
         <div class="gd-top-media">
           <button v-if="cover" type="button" class="gd-poster" @click="openLightbox(0)">
@@ -735,7 +749,7 @@ function hostAgain() {
         <!-- SIDEBAR -->
         <aside class="gd-side">
           <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>/person</span></template><template v-else>Free</template></div>
-          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? '30% online deposit · 70% on arrival' : 'Pay in full online' }}</div>
+          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · rest on arrival' : 'Pay in full online' }}</div>
           <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
           <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
           <div class="gd-host">
@@ -779,7 +793,7 @@ function hostAgain() {
               <button type="button" class="gd-vis-toggle" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
             </div>
             <button v-if="pendingCount && !paymentSummary" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
-            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your 80% share becomes booking credit in the event currency after the event ends and funds clear. It cannot be withdrawn.' : 'Collect the remaining 70% from each guest on arrival.' }}</div>
+            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your 80% share becomes booking credit in the event currency after the event ends and funds clear. It cannot be withdrawn.' : 'Collect the arrival amount shown below. Any deposit above the 30% fee becomes booking credit after the event and funds clear.' }}</div>
             <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
             <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host this again</button>
             <button class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
@@ -792,6 +806,7 @@ function hostAgain() {
               <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : statusMeta[myReq.status]?.label }}</div>
             </div>
             <template v-if="myReq.status === 'accepted'">
+              <p v-if="myReq.host_added" class="gd-paid-note"><Gift :size="15" /> Added by your host · no payment required</p>
               <p v-if="paymentSummary && myReq.payment_status === 'paid'" class="gd-paid-note"><ShieldCheck :size="13" /> Paid online: {{ game.currency }} {{ Number(myReq.amount_paid || 0).toLocaleString() }}<span v-if="Number(myReq.arrival_due) > 0"> · {{ game.currency }} {{ Number(myReq.arrival_due).toLocaleString() }} to the host on arrival.</span></p>
               <a v-if="game.host_whatsapp" :href="waLink(game.host_whatsapp)" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
@@ -1022,6 +1037,8 @@ function hostAgain() {
 </template>
 
 <style scoped>
+.gd-invitation{display:flex;gap:16px;padding:22px;margin:20px 0;background:var(--success-bg,#ecfdf5);border:1px solid var(--success-border,#a7f3d0);border-radius:14px}.gd-invitation>svg{flex-shrink:0;color:var(--success-ink,#047857)}.gd-invitation h2{font-size:20px;margin:0}.gd-invitation p{font-size:14px;line-height:1.5}.gd-invitation .gd-join{width:auto;padding:12px 20px}
+
 .cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
 /* ── Luma-inspired top block: poster (left, shown in full) + title/facts (right) ── */

@@ -1,5 +1,5 @@
 export const eventPaymentModes = [
-  ['full_online', 'Full online · 20%'], ['deposit', '30% deposit'], ['legacy', 'Earlier payment terms'],
+  ['full_online', 'Full online · 20%'], ['deposit', 'Deposit · 30% fee'], ['legacy', 'Earlier payment terms'],
 ]
 
 export function eventPaymentTerms(event) {
@@ -8,7 +8,7 @@ export function eventPaymentTerms(event) {
     ? event.payment_mode : 'legacy'
   return {
     mode,
-    label: mode === 'full_online' ? 'Full online' : mode === 'deposit' ? '30% online deposit' : 'Earlier payment terms',
+    label: mode === 'full_online' ? 'Full online' : mode === 'deposit' ? 'Deposit + on arrival' : 'Earlier payment terms',
     rate: Number(policy.eventFeeRate || (mode === 'full_online' ? 20 : mode === 'deposit' ? 30 : 0)),
     currency: policy.currency || event?.currency || '',
     price: Number(policy.spotPrice ?? event?.price_per_person ?? 0),

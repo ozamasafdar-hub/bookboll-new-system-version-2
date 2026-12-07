@@ -989,12 +989,14 @@ Route::prefix('customer')->group(function () {
         Route::post('stripe/payouts/sync', [HostPayoutController::class, 'sync'])->name('customer.stripe.payouts.sync');
         Route::post('stripe/payouts/keys', [HostPayoutController::class, 'saveKeys'])->name('customer.stripe.payouts.keys');
         Route::delete('stripe/payouts', [HostPayoutController::class, 'destroy'])->name('customer.stripe.payouts.destroy');
+        Route::post('games/venue-quote', [CustomerGameController::class, 'venueQuote'])->middleware('throttle:60,1');
         Route::post('games/quote', [CustomerGameController::class, 'quote'])->name('customer.games.quote');
         Route::post('games', [CustomerGameController::class, 'store'])->middleware('rewards.unsupported')->name('customer.games.store');
         Route::patch('games/{uuid}/community', [CustomerGameController::class, 'setCommunity'])->name('customer.games.community');
         Route::get('games/{uuid}/requests', [CustomerGameController::class, 'requests'])->name('customer.games.requests');
         Route::post('games/{uuid}/requests/accept-all', [CustomerGameController::class, 'acceptAllRequests'])->name('customer.games.requests.accept-all');
         Route::get('games/{uuid}/my-request', [CustomerGameController::class, 'myRequest'])->name('customer.games.my-request');
+        Route::post('games/{uuid}/claim-invitation', [CustomerGameController::class, 'claimInvitation'])->middleware('throttle:20,1');
         Route::post('games/{uuid}/join', [CustomerGameController::class, 'join'])->name('customer.games.join');
         Route::post('games/{uuid}/checkout', [CustomerGameController::class, 'checkout'])->middleware('rewards.unsupported')->name('customer.games.checkout');
         Route::patch('games/{uuid}', [CustomerGameController::class, 'update'])->name('customer.games.update');

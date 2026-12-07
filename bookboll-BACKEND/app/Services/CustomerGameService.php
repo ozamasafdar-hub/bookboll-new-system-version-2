@@ -124,6 +124,7 @@ class CustomerGameService
             'hangout_enabled'     => false,
             'court_commission_pct' => $this->courtCommissionPct($listing),
             'seat_fee_pct'         => 20,
+            'minimum_online_amount' => $plan ? (\App\Support\StripeMinimumCharge::floorFor($plan['currency']) ?? 0.01) : null,
             'event_payment_modes' => ['full_online' => 20, 'deposit' => 30],
             'minimum_spot_price' => $listing ? \App\Support\Money::toMajor((int) ceil(\App\Support\Money::toMinor($listing->base_price, $plan['currency']) / 10), $plan['currency']) : 0,
             // What a FREE event at the host's own spot pays to publish, so the wizard
@@ -145,6 +146,12 @@ class CustomerGameService
      * Price the host's selection without creating anything, so the wizard can show
      * the bill. Same numbers the create call will charge.
      */
+    public function venueQuote(array $data) {
+        $listing=Listing::with('pricingGroups')->findOrFail($data['listing_id']);
+        try { return sendSuccess('Venue quote',['total'=>$this->courtPrice($listing,$data),'currency'=>$this->venueCurrency($this->venueFor($listing))]); }
+        catch (\RuntimeException $e) { return sendError($e->getMessage(),[],422); }
+    }
+
     public function quote(User $host, array $data)
     {
         $listing = ! empty($data['listing_id']) ? Listing::with('pricingGroups')->find($data['listing_id']) : null;
@@ -306,7 +313,7 @@ class CustomerGameService
                     'game_date'               => $data['game_date'],
                     'start_time'              => $data['start_time'],
                     'end_time'                => $data['end_time'],
-                    'price_per_person'        => round((float) ($data['price_per_person'] ?? 0), 2),
+                    'price_per_person'        => $charge['spotPrice'] ?? round((float) ($data['price_per_person'] ?? 0), 2),
                     'currency'                => $gameCurrency,
                     'max_players'             => (int) ($data['max_players'] ?? 0),
                     'skill_level'             => $data['skill_level'] ?? 'all',
@@ -335,6 +342,9 @@ class CustomerGameService
                     // Nothing is live until the money is in.
                     'published_at'            => $needsPayment ? null : now(),
                 ]);
+
+                app(GameParticipantInvitations::class)->add($game, $data['manual_participants'] ?? []);
+                app(GameParticipantInvitations::class)->dispatch($game);
 
                 if ($booking) {
                     $this->recordHostPayments($host, $booking, $charge, $currency, true, ! $needsPayment);
@@ -860,7 +870,9 @@ class CustomerGameService
         $split  = $this->splitCourt($courtTotal, $method, $plan);
         $courtNow = $split['now'];
 
-        $policy = \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price);
+        $allConfirmed = count($data['manual_participants'] ?? []) === (int)($data['max_players'] ?? 0) && (int)($data['max_players'] ?? 0)>0;
+        $policy = $allConfirmed ? \App\Support\EventPaymentPolicy::quote('full_online', 0, $currency, 0, true)
+            : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null);
         // Guests pay the event fee when joining; hosting only pays for the court.
         $serviceFee = 0;
 
@@ -1479,6 +1491,7 @@ class CustomerGameService
         }
 
         $game->forceFill(['published_at' => now()])->save();
+        app(GameParticipantInvitations::class)->dispatch($game);
 
         if ($game->community_id && ($community = Community::find($game->community_id))) {
             app(CommunityNotifier::class)->eventPosted($community, $game, $host);
@@ -2144,7 +2157,8 @@ class CustomerGameService
         }
 
         if (EventJoinPaymentService::uses($game)) {
-            $financialFields = array_filter(array_intersect(array_keys($patch), ['price_per_person','payment_mode','game_date','start_time','end_time']), function ($field) use ($game, $patch) {
+            $financialFields = array_filter(array_intersect(array_keys($patch), ['price_per_person','payment_mode','deposit_per_person','game_date','start_time','end_time']), function ($field) use ($game, $patch) {
+                if ($field === 'deposit_per_person') return \App\Support\Money::toMinor($patch[$field], $game->currency) !== \App\Support\Money::toMinor($game->payment_policy['onlineDue'] ?? 0, $game->currency);
                 if ($field === 'price_per_person') return \App\Support\Money::toMinor($patch[$field], $game->currency) !== \App\Support\Money::toMinor($game->$field, $game->currency);
                 if ($field === 'game_date') return Carbon::parse($patch[$field])->toDateString() !== $game->game_date->toDateString();
                 if (in_array($field, ['start_time','end_time'], true)) return Carbon::parse($patch[$field])->format('H:i:s') !== Carbon::parse($game->$field)->format('H:i:s');
@@ -2156,17 +2170,19 @@ class CustomerGameService
             if ($financialFields && GameJoinRequest::where('game_id', $game->id)->exists()) {
                 return sendError('Payment terms cannot change after someone joins or enters the waitlist. Cancel the event to refund paid guests, then create a new game.', [], 422);
             }
-            if (array_key_exists('price_per_person', $patch) || array_key_exists('payment_mode', $patch)) {
+            if (array_key_exists('price_per_person', $patch) || array_key_exists('payment_mode', $patch) || array_key_exists('deposit_per_person', $patch)) {
                 $listing = Listing::find($game->listing_id);
                 try {
-                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0);
+                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0, false, $patch['deposit_per_person'] ?? ($game->payment_mode === 'deposit' ? ($game->payment_policy['onlineDue'] ?? null) : null));
                 } catch (\RuntimeException $e) { return sendError($e->getMessage(), [], 422); }
             }
+            if (array_key_exists('max_players', $patch) && (int)$patch['max_players'] > (int)$game->max_players && (float)$game->price_per_person <= 0) return sendError('This game has only host-added players. Create a priced game before opening paid spots.', [], 422);
             if (array_key_exists('max_players', $patch) && app(EventJoinPaymentService::class)->occupied($game) > (int) $patch['max_players']) {
                 return sendError('The number of spots cannot be lower than confirmed and reserved spots.', [], 422);
             }
         }
 
+        unset($patch['deposit_per_person']);
         // The cap can never drop below the players already holding a spot.
         if (array_key_exists('max_players', $patch) && (int) $patch['max_players'] > 0) {
             $accepted = GameJoinRequest::where('game_id', $game->id)->where('status', 'accepted')->count();
@@ -2329,6 +2345,8 @@ class CustomerGameService
             'id'                 => $r->uuid,
             'game_id'            => $r->game?->uuid,
             'joiner_customer_id' => $r->joiner_customer_id,
+            'host_added' => (bool)$r->host_added,
+            'invitation_delivery' => $r->invitation_delivery ?? [],
             'joiner_name'        => $r->joiner_name ?? '',
             'joiner_phone'       => $r->joiner_phone ?? '',
             'joiner_whatsapp'    => $r->joiner_whatsapp ?? '',
