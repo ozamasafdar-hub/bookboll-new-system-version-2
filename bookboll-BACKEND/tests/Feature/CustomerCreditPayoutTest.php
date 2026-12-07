@@ -91,3 +91,25 @@ it('stops a provider payout when spent event credit loses its backing',function(
     expect($payout->fresh()->status)->toBe('pending')
         ->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
 });
+
+it('keeps reversed source backing held while a credit refund awaits provider recovery',function(){
+    $ledger=app(BusinessWalletLedger::class);
+    $ledger->entry($this->wallet,'qa-source-loss-paid','payout',-3600,now(),['stripe_settlement_required'=>false]);
+    DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
+    $this->source->update(['status'=>'refunded']);
+    expect(CreditUse::first()->state)->toBe('refund_pending')
+        ->and($this->service->backingRisk()['hold_minor'])->toBe(3600)
+        ->and(app(BookbollWallet::class)->balances($this->account)['host_credit_backing_hold_minor'])->toBe(3600);
+    // Recover the provider's actual debt; the returned company fee was already
+    // debited and must neither be held twice nor cause a circular refund hold.
+    $ledger->entry($this->wallet,'qa-source-loss-part-recovered','online_payment',1800,now(),['stripe_settlement_required'=>false]);
+    expect($this->service->backingRisk()['hold_minor'])->toBe(1800);
+    $ledger->entry($this->wallet,'qa-source-loss-recovered','online_payment',1800,now(),['stripe_settlement_required'=>false]);
+    expect($this->service->backingRisk()['hold_minor'])->toBe(0);
+    // The original processor cost is still Bookboll's loss. Recovery removes
+    // only the provider hold; it must not invent cash to cover that fee.
+    expect(app(BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-300);
+    $this->service->reconcileReturns();
+    expect(CreditUse::first()->state)->toBe('refund_pending')
+        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+});

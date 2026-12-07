@@ -199,19 +199,40 @@ class CustomerBookingCredit
      * unspent host credit offsets that debt only after its own cash has cleared. */
     public function backingRisk(): array
     {
-        $groups=Credit::with(['payment.paymentRefund','uses','game','request'])->get()->groupBy(fn($c)=>$c->user_id.':'.$c->currency);
+        $credits=Credit::with(['payment.paymentRefund','uses.payment','game','request'])->orderBy('id')->get();
+        $pendingRecovery=[]; $providerDebt=[];
+        foreach ($credits as $c) {
+            if (!$this->loss($c)) continue;
+            foreach ($c->uses->where('state','refund_pending')->sortBy('id') as $use) {
+                $ctx=$use->payment?->financial_context??[];
+                if (($ctx['operator']??'')!=='provider') continue;
+                $business=(int)($ctx['business_id']??0);
+                if (!array_key_exists($business,$providerDebt)) {
+                    $wallet=\App\Models\BusinessWallet::where('business_id',$business)->where('currency','AUD')->first();
+                    $providerDebt[$business]=$wallet ? max(0,-app(BusinessWalletLedger::class)->balances($wallet)['available_minor']) : 0;
+                }
+                // The recipient reversal has already debited Bookboll's fee.
+                // Only the provider share still awaiting recovery is unbacked;
+                // count each business's debt once across all affected lots.
+                $unfunded=min($providerDebt[$business],max(0,$use->settlement_minor-$use->settlement_fee_minor));
+                $pendingRecovery[$c->id]=($pendingRecovery[$c->id]??0)+$unfunded;
+                $providerDebt[$business]-=$unfunded;
+            }
+        }
+        $groups=$credits->groupBy(fn($c)=>$c->user_id.':'.$c->currency);
         $result=['hold_minor'=>0,'entries'=>[]];
         foreach ($groups as $credits) {
-            if (!$credits->contains(fn($c)=>$c->amount_minor-$this->loss($c)-(int)$c->uses->where('state','spent')->sum('amount_minor')<0)) continue;
+            if (!$credits->contains(fn($c)=>$c->amount_minor-$this->loss($c)-(int)$c->uses->where('state','spent')->sum('amount_minor')-($pendingRecovery[$c->id]??0)<0)) continue;
             $debt=0; $cover=0; $evidence=[];
             foreach ($credits as $c) {
                 $cost=$c->payment?->processing_cost??[];
                 $backing=max(0,(int)($cost['settlement_payment_minor']??0)-(int)($cost['settlement_bookboll_fee_minor']??0));
                 $spent=(int)$c->uses->where('state','spent')->sum('amount_minor');
-                $remaining=$c->amount_minor-$this->loss($c)-$spent;
+                $remaining=$c->amount_minor-$this->loss($c)-$spent-($pendingRecovery[$c->id]??0);
                 if ($remaining<0) {
                     $loss=(int)ceil(-$remaining*$backing/max(1,$c->amount_minor));
-                    $debt+=$loss; $evidence[]=['payment_id'=>$c->payment_id,'credit_id'=>$c->id,'debt_minor'=>$loss];
+                    $debt+=$loss; $evidence[]=['payment_id'=>$c->payment_id,'credit_id'=>$c->id,'debt_minor'=>$loss,
+                        'pending_provider_recovery_minor'=>$pendingRecovery[$c->id]??0];
                 } elseif ($remaining>0 && $this->ready($c) && app(BookbollWallet::class)->fundingAvailable($c->payment)) {
                     $reserved=(int)$c->uses->where('state','reserved')->sum('amount_minor');
                     $cover+=intdiv(max(0,$remaining-$reserved)*$backing,max(1,$c->amount_minor));

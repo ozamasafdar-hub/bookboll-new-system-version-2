@@ -12,7 +12,7 @@ const amount = value => Number(value || 0).toLocaleString(undefined, {maximumFra
     <dl class="event-fee-amounts">
       <div><dt>Guest pays online</dt><dd>{{ currency }} {{ amount(split.onlineDue) }}</dd><p>{{ mode === 'deposit' ? '30% deposit · Bookboll’s fee' : 'The full spot price' }}</p></div>
       <div><dt>Bookboll fee</dt><dd>{{ currency }} {{ amount(split.platformFee) }}</dd><p>{{ split.rate }}% · includes processing costs</p></div>
-      <div class="event-fee-total"><dt>{{ mode === 'deposit' ? 'You collect on arrival' : 'Your booking credit' }}</dt><dd>{{ currency }} {{ amount(mode === 'deposit' ? split.arrivalDue : split.hostCredit) }}</dd><p>{{ mode === 'deposit' ? 'Paid directly to you by the guest' : '80% · available after the event' }}</p></div>
+      <div class="event-fee-total"><dt>{{ mode === 'deposit' ? 'You collect on arrival' : 'Your booking credit' }}</dt><dd>{{ currency }} {{ amount(mode === 'deposit' ? split.arrivalDue : split.hostCredit) }}</dd><p>{{ mode === 'deposit' ? 'Paid directly to you by the guest' : '80% · after the event ends and funds clear' }}</p></div>
     </dl>
     <div class="event-fee-note"><Info :size="16" /><p>{{ mode === 'deposit' ? 'The online deposit is not paid out to you. Collect the remaining balance at the event.' : 'Your credit pays for future Bookboll bookings. It cannot be withdrawn or exchanged for cash.' }}</p></div>
     <p class="event-fee-venue">{{ ownSpot ? 'No venue booking is needed for your own spot.' : 'Your venue booking is paid separately.' }}</p>
