@@ -54,3 +54,43 @@ The button only appears for open checkouts with a trusted HTTPS Stripe URL. It i
 Temporary booking listings 186/187 were hidden. Membership programmes 788/789/811 were deactivated. Financial records were retained as QA evidence; no customer credits were minted or spent in these four purchases.
 
 The browser purchases exercised full card booking payments and one-time membership packs. Recurring membership behaviour, deposits and further payment-state variants were covered by the focused automated regression suite, not by advancing live Stripe billing periods in this run. This validates Railway preview, not production custom domains or live-bank settlement. Preview blocks customer messages, so delivery of the booking email was not asserted despite the confirmation page's generic email wording.
+
+## Fresh-customer repeat after customer access fix
+
+Completed on 7 December 2026 against Railway deployment `59a99355-6adb-4fa2-ad14-8afde66142c8`, commit `299c5623052be98a13a579fbde0ffabe9218094f`.
+
+Two new customer-only accounts were registered through the visible signup forms: customer 41472 on the marketplace with an `example.org` address, and customer 41473 on the provider-branded preview with a `yopmail.com` address. No existing customer account or saved payment method was used. Each customer completed a booking and a one-time five-visit membership purchase through the actual hosted Stripe sandbox card form.
+
+### Marketplace booking and membership
+
+| Purchase | Payment | Result |
+| --- | --- | --- |
+| Booking at Bookboll-owned venue | PAY-025746 | Booking 21114 / BKN_2026_12_00040; confirmed, paid in full, QAR 100 |
+| Membership at Bookboll-owned venue | PAY-025747 | Collection 795 / member 742; active, 5 of 5 visits, access through 3 January 2027, QAR 100 |
+
+### Provider-site booking and membership
+
+| Purchase | Payment | Result |
+| --- | --- | --- |
+| Provider booking | PAY-025748 | Booking 21115 / BKN_2026_12_00041; confirmed, paid in full, QAR 100 |
+| Provider membership | PAY-025749 | Collection 796 / member 743; active, 5 of 5 visits, access through 3 January 2027, QAR 100 |
+
+The provider's branding and `b=qa-self-transfer-20261117` context survived checkout and return. Booking commission channels were `marketplace` and `site`, respectively; membership channels were `marketplace` and `provider_site`.
+
+### Reconciliation and repeat handling
+
+| Payment | AUD gross | Stripe fee | Provider net | Bookboll net |
+| --- | ---: | ---: | ---: | ---: |
+| PAY-025746 | 41.62 | 2.59 | 0.00 | 39.03 |
+| PAY-025747 | 41.62 | 2.59 | 0.00 | 39.03 |
+| PAY-025748 | 41.63 | 2.59 | 34.88 | 4.16 |
+| PAY-025749 | 41.63 | 2.59 | 34.88 | 4.16 |
+
+- All four Stripe charges were captured in test mode for QAR 100 and matched their local receipts. Each charge had exactly one payment record.
+- Provider net plus Bookboll net equalled the actual Stripe balance transaction net for every payment. The one-cent gross conversion difference is from Stripe's per-charge settlement.
+- Bookboll-owned purchases created no provider-wallet entries. Provider purchases each created one gross credit, one platform-fee debit and one processing-fee debit. Processing costs followed the existing fee-payer rules.
+- Reloading all four completion/receipt pages produced no extra payments, bookings or membership receipts. Each new customer owned exactly one booking and two payments, with one membership collection for the selected programme.
+- No new funds became available for payout before clearing evidence.
+- Both QA customers were then explicitly tested with `workspace_access=false`: normal password sign-in succeeded again, and the appropriate booking or membership history remained accessible. This required no dashboard role or privileged session.
+
+Temporary booking listings 194/195 were hidden, and membership listings 833/834 were deactivated after testing. A final read verified that all four paid receipts, both confirmed bookings and both active memberships remained intact. Browser QA sessions were signed out. No blocking checkout issue or allocation mismatch was found in this four-purchase run. Email delivery remains outside this preview test because outbound messages are disabled; no production domain, live charge or bank payout was exercised.
