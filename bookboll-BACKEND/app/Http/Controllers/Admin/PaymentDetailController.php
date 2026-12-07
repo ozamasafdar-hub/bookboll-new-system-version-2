@@ -58,6 +58,17 @@ class PaymentDetailController extends Controller
     {
         return sendSuccess('Review full Stripe refund', $refunds->preview($request->user(), $id));
     }
+    public function refundReview(Request $request, int $id, PaymentDetailService $details)
+    {
+        $data=$request->validate(['reason'=>'required|string|min:10|max:1000']);
+        $business=\App\Support\AccessScope::managedBusiness($request->user());
+        $payment=$details->find($request->user(),$id);
+        abort_unless($business && (int)($payment->financial_context['business_id']??0)===(int)$business->id
+            && $payment->method==='online' && $payment->status==='paid' && !$payment->payment_refund_id,403,'Only your own unrefunded online receipts may be submitted for review.');
+        \Illuminate\Support\Facades\DB::table('payment_refund_reviews')->insertOrIgnore(['payment_id'=>$id,'business_id'=>$business->id,
+            'requested_by'=>$request->user()->id,'reason'=>$data['reason'],'status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
+        return sendSuccess('Sent to Bookboll for refund review. No money has moved.');
+    }
     private function reviewInput(Request $request, bool $save = false): array
     {
         $request->merge(['reason'=>trim((string)$request->input('reason'))]);
@@ -85,8 +96,9 @@ class PaymentDetailController extends Controller
     }
     public function refund(Request $request, int $id, PaymentRefundService $refunds)
     {
-        $data = $request->validate(['fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'required|in:provider,bookboll,customer']);
-        return sendSuccess('Stripe refund request recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for']));
+        $data = $request->validate(['fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'required|in:provider,bookboll,customer',
+            'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean']);
+        return sendSuccess('Refund recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for'], $data['delivery_method']??'online', $data['customer_agreed']??false));
     }
     public function refresh(Request $request, int $id, PaymentRefundService $refunds)
     {

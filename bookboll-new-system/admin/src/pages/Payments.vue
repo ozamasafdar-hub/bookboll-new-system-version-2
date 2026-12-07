@@ -33,7 +33,7 @@ const { currentUser, can } = useCurrentUser()
 const { requirePremium } = usePremium()
 const perspective = ref('')
 const platform = computed(() => perspective.value ? perspective.value === 'platform' : ['super_admin', 'admin', 'country_admin', 'platform_staff'].includes(currentUser.value?.role))
-const canRefund = computed(() => ['super_admin','admin'].includes(currentUser.value?.role) && platform.value && !currentUser.value?.owner_user_id)
+const canRefund = computed(() => currentUser.value?.role==='provider_admin' || (['super_admin','admin'].includes(currentUser.value?.role) && platform.value && !currentUser.value?.owner_user_id))
 const bulkAllowed=ref(false), selection=ref(new Map()), bulkAction=ref('')
 const selectingAll=ref(false), allFiltered=ref(false)
 let selectionRequest=0
@@ -288,7 +288,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
 
     <nav v-if="platform" class="pay-register-tabs" aria-label="Payment registers"><router-link to="/payments" :aria-current="!feeRegister?'page':undefined">Payment records</router-link><router-link to="/bookboll-fees" :aria-current="feeRegister?'page':undefined">Bookboll fees</router-link></nav>
     <OfflineReceiptDetails v-if="offlineReceipt" :member-id="String(route.query.member)" :receipt-id="String(route.query.memberReceipt)" @close="closeOfflineReceipt"/>
-    <PaymentReleaseChecks v-if="canRefund && route.query.diagnostics==='payments'" />
+    <PaymentReleaseChecks v-if="canRefund && platform && route.query.diagnostics==='payments'" />
 
     <section class="pay-period" aria-label="Payment reporting period">
       <label>Reporting period<select v-model="period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="year">This year</option><option value="last_year">Last year</option><option value="custom">Custom dates</option></select></label>

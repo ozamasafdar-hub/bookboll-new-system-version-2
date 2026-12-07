@@ -2,6 +2,7 @@
 use App\Models\{Booking, Business, BusinessMembership, LoyaltyTier, Payment, PaymentRefund, User, Venue};
 use App\Services\{PaymentRefundService, StripeRefundGateway};
 use App\Support\Capabilities;
+use Illuminate\Support\Facades\DB;
 use Database\Seeders\LoyaltyTierTableSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\{Permission, Role};
@@ -409,4 +410,129 @@ it('shows verified customer refund amounts without describing dispute losses as 
     expect(\App\Support\ReceiptRefundEvidence::forPayment($this->payment->fresh()))->toMatchArray(['amount'=>100.0,'currency'=>'QAR']);
     $response=$this->getJson('/api/admin/payments/'.$this->payment->id.'/details')->assertOk();
     expect(collect($response->json('data.checkout_payment.bookings'))->flatMap(fn($b)=>$b['allocations'])->pluck('refund_evidence')->filter()->first())->toMatchArray(['amount'=>100.0,'currency'=>'QAR']);
+});
+
+
+function fundedCreditRefundFixture($t, bool $provider=false): void
+{
+    $t->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+    $t->account=app(\App\Services\BookbollTreasury::class)->account('recorded');
+    $context=['version'=>2,'operator'=>$provider?'provider':'bookboll','channel'=>'marketplace','wallet_version'=>2,
+        'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY,'payment_recorded_at'=>now()->subDay()->toDateTimeString(),'total_minor'=>10000,'net_fee_minor'=>1000,'currency'=>'QAR'];
+    if($provider){
+        $t->owner=User::factory()->create(['status'=>User::ACTIVE]);$t->owner->assignRole('provider_admin');
+        $t->business=Business::create(['name'=>'Credit refund owner','username'=>'credit-refund-owner','owner_id'=>$t->owner->id,'status'=>'active']);
+        $context['business_id']=$t->business->id;
+        $t->venue->forceFill(['owner_user_id'=>$t->owner->id,'business_id'=>$t->business->id,'operator_type'=>'provider'])->save();
+    }
+    $t->booking->forceFill(['date'=>'2027-01-20','financial_context'=>$context,'creation_context'=>['channel'=>'marketplace','refundable_window'=>['hours'=>24,'timezone'=>'UTC']]])->saveQuietly();
+    $cost=['status'=>'confirmed','payer'=>$provider?'provider':'bookboll','currency'=>'QAR','amount_minor'=>500,
+        'payment_recorded_at'=>now()->subDay()->toDateTimeString(),'settlement_currency'=>'AUD','settlement_payment_minor'=>4000,'settlement_bookboll_fee_minor'=>400,'settlement_fee_minor'=>200,
+        'balance_transaction_id'=>'txn_credit_refund','charge_amount_minor'=>10000,'settlement_amount_minor'=>4000,'exchange_rate'=>.4];
+    $t->payment->forceFill(['financial_context'=>$context,'processing_cost'=>$cost,'paid_at'=>now()->subDay()])->saveQuietly();
+    $t->payment->ownedAllocations()->delete();
+    $buffer=Payment::withoutEvents(fn()=>Payment::forceCreate(['payment_id'=>'QA-CREDIT-BUFFER','user_id'=>$t->customer->id,'type'=>'full','method'=>'online','status'=>'paid','amount'=>100,'currency'=>'AUD','paid_at'=>now()->subDay(),'charge_id'=>'ch_credit_buffer',
+        'financial_context'=>['operator'=>'bookboll','net_fee_minor'=>0,'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY],
+        'processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','settlement_currency'=>'AUD','settlement_payment_minor'=>10000,'settlement_bookboll_fee_minor'=>0,'settlement_fee_minor'=>0,'balance_transaction_id'=>'txn_credit_buffer']]));
+    \App\Services\StripeWalletAvailability::recordBankProof('po_credit_refund',now()->subHour(),[
+        ['id'=>'txn_credit_refund','source'=>$t->payment->charge_id],['id'=>'txn_credit_buffer','source'=>'ch_credit_buffer']]);
+    DB::table('bookboll_wise_deposits')->insert(['account_id'=>$t->account->id,'wise_reference'=>'wise_credit_refund','stripe_payout'=>'po_credit_refund','wise_balance'=>'qa','received_minor'=>13800,'company_minor'=>13800,'received_at'=>now()->subHour()]);
+    if($provider){
+        app(\App\Services\SettlementWalletLedger::class)->sync($t->payment->fresh());
+        $t->wallet=app(\App\Services\BusinessWalletLedger::class)->wallet($t->business->id,'AUD');
+        app(\App\Services\BusinessWalletLedger::class)->entry($t->wallet,'qa-credit-buffer','online_payment',2000,now()->subDay(),['stripe_settlement_required'=>false]);
+    }
+}
+
+it('issues a funded credit refund once without a Stripe refund and preserves its backing',function(){
+    fundedCreditRefundFixture($this);
+    $funding=app(\App\Services\CreditRefundFunding::class)->preview(collect([$this->payment->fresh()]));
+    $this->assertTrue($funding['available'], $funding['reason']??'Funded');
+    $fingerprint=refundPreviewForTest();$before=app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'];
+    $body=['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk()->assertJsonPath('data.delivery_method','bookboll_credit')->assertJsonPath('data.credit_amount_minor',4000);
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
+    $this->service=app(\App\Services\CustomerBookingCredit::class);
+    expect($this->gateway->calls)->toBe(0)->and(\App\Models\CustomerBookingCredit::count())->toBe(1)
+        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe($before-4000);
+    app(PaymentRefundService::class)->sync(PaymentRefund::first(),$this->gateway->data);
+    expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000);
+    $this->gateway->data['amount_refunded']=10000;
+    $this->gateway->data['refunds']['data']=[['id'=>'re_external_after_credit','amount'=>10000,'status'=>'succeeded']];
+    app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
+    expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+});
+
+it('requires agreement and verified clearing and does not issue unfunded credit',function(){
+    fundedCreditRefundFixture($this);$fingerprint=refundPreviewForTest();
+    $body=['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit'];
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertStatus(422);
+    DB::table('bookboll_wise_deposits')->delete();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body+['customer_agreed'=>true])->assertStatus(409);
+    expect(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
+});
+
+it('lets the original provider owner refund with the recorded fee allocation and no extra privileges',function(){
+    fundedCreditRefundFixture($this,true);$this->actingAs($this->owner);$fingerprint=refundPreviewForTest();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
+    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(1800)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(10000)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and(\App\Support\PaymentRefundAccess::allows($this->owner))->toBeFalse();
+});
+
+it('atomically cancels an eligible customer booking into AUD credit without queueing a bank refund',function(){
+    fundedCreditRefundFixture($this);
+    $this->actingAs($this->customer);
+    $preview=$this->getJson('/api/customer/bookings/cancellation-preview?booking_id='.$this->booking->id);
+    $preview->assertOk();
+    $this->postJson('/api/customer/bookings/cancel',['booking_id'=>$this->booking->id,'fingerprint'=>$preview->json('data.fingerprint'),'delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk()->assertJsonPath('data.cancellation.state','credited');
+    expect($this->gateway->calls)->toBe(0)->and($this->booking->fresh()->status)->toBe('cancelled')
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000);
+});
+
+it('refuses payout-reserved credit funding and lets the provider request review once',function(){
+    fundedCreditRefundFixture($this,true);$this->actingAs($this->owner);
+    $this->account->update(['reserve_minor'=>20000]);
+    $fingerprint=refundPreviewForTest();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertStatus(409);
+    $path='/api/admin/payments/'.$this->payment->id.'/refund-review';
+    $this->postJson($path,['reason'=>'Please review the funding exception.'])->assertOk();
+    $this->postJson($path,['reason'=>'Please review the funding exception.'])->assertOk();
+    expect(DB::table('payment_refund_reviews')->count())->toBe(1)->and(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
+});
+
+it('uses the joiner event preference only when funded and reverses the host credit',function(bool $funded){
+    fundedCreditRefundFixture($this);
+    $host=User::factory()->create();
+    $game=\App\Models\HostedGame::withoutEvents(fn()=>\App\Models\HostedGame::forceCreate(['uuid'=>(string)\Illuminate\Support\Str::uuid(),'host_customer_id'=>$host->uuid,'title'=>'Refund preference test','status'=>'cancelled','moderation_status'=>'active','payment_model_version'=>2,'payment_mode'=>'full_online','game_date'=>'2027-01-20','start_time'=>'10:00','end_time'=>'11:00']));
+    $join=\App\Models\GameJoinRequest::create(['game_id'=>$game->id,'joiner_customer_id'=>$this->customer->uuid,'status'=>'cancelled','refund_state'=>'event_cancelled']);
+    $ctx=array_merge($this->payment->financial_context,['operator'=>'event_host','hosted_game_id'=>$game->id,'event_join_request_id'=>$join->id,'host_customer_id'=>$host->id,'net_fee_minor'=>2000,
+        'cancellation_refund_preference'=>'bookboll_credit','credit_refund_consented_by'=>$this->customer->id,'credit_refund_consented_at'=>now()->toIso8601String()]);
+    $cost=array_merge($this->payment->processing_cost,['settlement_bookboll_fee_minor'=>800]);
+    $this->payment->forceFill(['booking_id'=>null,'source_type'=>'event_join','financial_context'=>$ctx,'processing_cost'=>$cost])->saveQuietly();
+    $credit=\App\Models\CustomerBookingCredit::create(['user_id'=>$host->id,'payment_id'=>$this->payment->id,'game_id'=>$game->id,'request_id'=>$join->id,'source_type'=>'event_earnings','currency'=>'AUD','amount_minor'=>3200,'available_at'=>now()->addDay()]);
+    if(!$funded)DB::table('bookboll_wise_deposits')->delete();
+    $result=app(PaymentRefundService::class)->refundCancelledEvent($this->payment->fresh(),$host->id,'event_cancelled');
+    expect($result)->toBe('succeeded')->and(PaymentRefund::sole()->delivery_method)->toBe($funded?'bookboll_credit':'online')
+        ->and($this->gateway->calls)->toBe($funded?0:1)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe($funded?4000:0)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($host)['balances'][0]['available_minor'])->toBe(0);
+})->with([true,false]);
+
+it('reconciles membership receipts and access when refunded to credit',function(){
+    fundedCreditRefundFixture($this);
+    $program=\App\Models\ClassProgram::create(['name'=>'Credit membership','owner_user_id'=>(string)$this->admin->id,'status'=>'active','currency'=>'QAR','venue_id'=>$this->venue->id]);
+    $member=\App\Models\ProviderMember::create(['program_id'=>$program->id,'name'=>'Credit member','currency'=>'QAR','starts_on'=>now()->toDateString(),'agreed_fee'=>100,'billing_interval'=>'monthly','status'=>'active','created_by'=>$this->admin->id]);
+    app(\App\Services\ProviderMemberLedger::class)->sync($member);
+    $reference=(string)\Illuminate\Support\Str::uuid();
+    $order=\App\Models\MembershipCollection::create(['reference'=>$reference,'program_id'=>$program->id,'member_id'=>$member->id,'customer_id'=>$this->customer->id,'payment_id'=>$this->payment->id,'channel'=>'marketplace','status'=>'paid','title'=>'Credit membership','currency'=>'QAR','amount_minor'=>10000,'interval'=>'monthly']);
+    $receipt=$member->payments()->create(['request_id'=>$reference,'charge_id'=>$member->charges()->firstOrFail()->id,'amount'=>100,'method'=>'stripe','paid_on'=>today(),'recorded_by'=>$this->admin->id]);
+    $this->payment->forceFill(['booking_id'=>null,'source_type'=>'membership'])->saveQuietly();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
+    expect((float)$receipt->fresh()->reversed_amount)->toBe(100.0)
+        ->and(app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($member))->toBeTrue()
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and($this->gateway->calls)->toBe(0);
 });

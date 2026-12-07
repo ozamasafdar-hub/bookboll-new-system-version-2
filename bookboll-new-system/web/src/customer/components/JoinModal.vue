@@ -38,6 +38,7 @@ const answers = ref({})
 const ansErrors = ref({})
 const localErr = ref('')
 const refundAccepted = ref(false)
+const creditRefundPreferred = ref(false)
 const dialog = ref(null)
 let returnFocus = null, previousOverflow = ''
 watch(() => props.open, async open => {
@@ -62,13 +63,14 @@ watch(() => props.open, (o) => {
     ansErrors.value = {}
     localErr.value = ''
     refundAccepted.value = false
+    creditRefundPreferred.value = false
   }
 })
 
 function submit() {
   localErr.value = ''
   if (props.paymentSummary?.nonRefundable && !refundAccepted.value) { localErr.value = 'Please accept the cancellation policy before continuing.'; return }
-  if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value}); return }
+  if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value}); return }
   if (!form.value.name.trim()) { localErr.value = isTourn.value ? 'Enter your team name.' : 'Enter your name.'; return }
   if (!form.value.whatsapp.trim() && !form.value.phone.trim()) { localErr.value = 'Add a WhatsApp or phone number so the host can reach you.'; return }
   if (fields.value.length) {
@@ -76,7 +78,7 @@ function submit() {
     ansErrors.value = v.errors
     if (!v.ok) { localErr.value = 'Please answer the required questions.'; return }
   }
-  emit('submit', { ...form.value, form_answers: answers.value, non_refundable_accepted:refundAccepted.value })
+  emit('submit', { ...form.value, form_answers: answers.value, non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value })
 }
 </script>
 
@@ -109,6 +111,7 @@ function submit() {
       </template>
       <EventPaymentNotice :summary="paymentSummary" />
       <label v-if="paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand my online payment is non-refundable if I cancel or do not attend. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
+      <label v-if="paymentSummary?.onlineDue>0" class="jm-refund-accept jm-credit-preference"><input type="checkbox" v-model="creditRefundPreferred"/><span><strong>Prefer instant Bookboll credit if the event is cancelled</strong><small>Optional · If the host or Bookboll cancels, receive AUD credit for future bookings when fully funded. Cannot be withdrawn. Otherwise, your original payment method is refunded.</small></span></label>
       <!-- condensed marketplace waiver -->
       <div class="jm-waiver">
         <div class="jm-w-row"><span class="jm-w-ico"><Store :size="14" /></span> Bookboll just connects you — the host runs it.</div>
@@ -127,6 +130,7 @@ function submit() {
 </template>
 
 <style scoped>
+.jm-credit-preference{background:#effaf6;border-color:#cde6df!important}.jm-credit-preference strong{display:block;color:#0f766e;font-size:13px}.jm-credit-preference small{display:block;margin-top:4px;color:var(--text-muted);font-size:12px;line-height:1.5}
 .jm-refund-accept{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.55;margin:16px 0;padding:12px;border:1px solid var(--border);border-radius:10px;cursor:pointer}.jm-refund-accept input{flex-shrink:0;width:20px;height:20px;margin:1px 0;accent-color:var(--brand)}.jm-refund-accept a{color:var(--brand-ink);text-decoration:underline}.jm-head{padding-inline-end:30px}.jm-x{min-width:44px;min-height:44px}
 .jm-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(15,23,42,.55); display: flex; align-items: center; justify-content: center; padding: 18px; overflow-y: auto; }
 .jm { position: relative; width: 440px; max-width: 100%; background: var(--surface, #ffffff); border-radius: 20px; padding: 24px 22px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.3); margin: auto; }

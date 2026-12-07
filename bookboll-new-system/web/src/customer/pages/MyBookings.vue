@@ -1,5 +1,6 @@
 <script setup>
 import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
+import RefundMethodChoice from '../components/RefundMethodChoice.vue'
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { customer, isCustomer, selectedCountry } from '../../lib/customerSession.js'
@@ -32,10 +33,12 @@ const estimate = ref(null)
 const reason = ref('')
 const cancelError = ref('')
 const notice = ref('')
+const refundMethod=ref('online'), refundAgreed=ref(false)
 
 async function reviewCancellation(b) {
   selected.value = b
   reason.value = ''
+  refundMethod.value='online'; refundAgreed.value=false
   estimate.value = null
   cancelError.value = ''
   if (!dialog.value.open) dialog.value.showModal()
@@ -52,10 +55,10 @@ function refundMoney(amount) {
 }
 
 async function confirmCancellation() {
-  if (!estimate.value || cancelling.value) return
+  if (!estimate.value || cancelling.value || (refundMethod.value==='bookboll_credit'&&!refundAgreed.value)) return
   const b = selected.value
   cancelling.value = b.id
-  const result = await cancelCustomerBooking(b.id, reason.value.trim(), estimate.value.fingerprint)
+  const result = await cancelCustomerBooking(b.id, reason.value.trim(), estimate.value.fingerprint, refundMethod.value, refundAgreed.value)
   cancelling.value = ''
   if (result.error) {
     await reviewCancellation(b)
@@ -67,7 +70,8 @@ async function confirmCancellation() {
     await router.push({ path:'/terms', query:{ cancellation:'late' }, hash:'#refunds' })
     return
   }
-  notice.value = result.cancellation.state === 'refunded' ? 'Booking cancelled. Your refund has been issued to the original payment method.'
+  notice.value = result.cancellation.state === 'credited' ? `Booking cancelled. AUD ${(result.cancellation.credit_issued.amount_minor/100).toFixed(2)} is available in your Bookboll wallet.`
+    : result.cancellation.state === 'refunded' ? 'Booking cancelled. Your refund has been issued to the original payment method.'
     : result.cancellation.state === 'review' ? 'Booking cancelled. Your payment needs review. Contact Bookboll with your booking reference.'
     : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
     : 'Booking cancelled. Your online refund is being processed.'
@@ -122,15 +126,17 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <p v-if="estimate.early === false" class="cancel-warning">The {{ estimate.hours }}-hour refundable window has closed. You can still cancel. You will receive no refund.</p>
         <p v-if="estimate.deposit_paid">Your online deposit is non-refundable when you cancel.</p>
         <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
-        <dl><div><dt>Bank charges / online payment gateway fees</dt><dd>{{ refundMoney(estimate.gateway_fee) }}</dd></div><div><dt>Refund to payment method{{ estimate.review ? ' confirmed' : '' }}</dt><dd>{{ refundMoney(estimate.refund_amount) }}</dd></div><div v-if="Number(estimate.booking_credit_refund_amount) > 0"><dt>Credit refund (AUD)</dt><dd>AUD {{ Number(estimate.booking_credit_refund_amount).toFixed(2) }}</dd></div></dl>
-        <p v-if="Number(estimate.booking_credit_refund_amount) > 0">The exact AUD credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded. Credit cannot be withdrawn as cash.</p>
+        <RefundMethodChoice v-if="estimate.state==='preview'&&Number(estimate.refund_amount)>0&&!estimate.review" v-model="refundMethod" v-model:agreed="refundAgreed" :credit="estimate.credit_refund" :amount="refundMoney(estimate.refund_amount)" :busy="!!cancelling"/>
+        <dl v-else><div><dt>{{estimate.state==='credited'?'Refunded as Bookboll credit':'Online refund'}}</dt><dd>{{refundMoney(estimate.refund_amount)}}</dd></div></dl>
+        <p v-if="estimate.state==='credited'">AUD {{(estimate.credit_issued.amount_minor/100).toFixed(2)}} was credited to your Bookboll wallet.</p>
+        <p v-if="Number(estimate.booking_credit_refund_amount) > 0"><strong>AUD {{Number(estimate.booking_credit_refund_amount).toFixed(2)}} credit returned.</strong> The exact credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded.</p>
         <p v-if="estimate.state === 'refunded' && Number(estimate.refund_amount) > 0">Your refund was issued to the original payment method.</p>
         <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
         <RouterLink :to="{ path: '/terms', query: $route.query, hash: '#refunds' }" target="_blank" rel="noopener">Read the cancellation terms</RouterLink>
         <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>
       </template>
       <p v-if="cancelError" role="alert">{{ cancelError }}</p>
-      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :disabled="!!cancelling" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : 'Confirm cancellation' }}</button></footer>
+      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :class="{'credit-confirm':refundMethod==='bookboll_credit'}" :disabled="!!cancelling||(refundMethod==='bookboll_credit'&&!refundAgreed)" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : refundMethod==='bookboll_credit'?'Cancel & receive credit':Number(estimate.refund_amount)>0?'Cancel & refund online':'Confirm cancellation' }}</button></footer>
     </dialog>
     <div v-if="!signedIn" class="personal-empty"><CalendarCheck :size="32" /><h2>Your bookings belong here</h2><p>Sign in to view and manage your reservations.</p><router-link to="/account" class="personal-button primary">Sign in</router-link></div>
     <div v-else-if="loading" class="personal-empty" role="status">Loading your bookings…</div>
@@ -165,4 +171,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
 .booking-heading { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }.booking-heading h2 { margin: 0; font-size: 16px; line-height: 1.45; font-weight: 700; }.booking-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); }.booking-status.confirmed, .booking-status.completed { color: var(--success-ink, #16835a); }.booking-status.pending { color: var(--warning-ink, #986004); }.booking-status.cancelled, .booking-status.canceled { color: var(--danger-ink, #b91c1c); }
 .booking-info p { display: flex; gap: 6px; align-items: flex-start; color: var(--text-muted); font-size: 13px; margin: 8px 0; }.booking-info p svg { flex: 0 0 14px; margin-top: 2px; }.booking-info p span { min-width: 0; }.booking-info small { font-size: 12px; color: var(--text-muted); }.booking-info small span { font-weight: 600; }.booking-payment { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; text-align: right; }.booking-payment strong { font-size: 18px; }.booking-payment > span, .booking-payment small { font-size: 12px; color: var(--text-muted); }.booking-payment .payment-paid, .booking-payment .payment-partial { color: var(--success-ink, #16835a); }.booking-payment button { min-height: 44px; display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--danger-ink, #b91c1c); padding: 8px 0; cursor: pointer; font-size: 13px; }
 @media(max-width:760px) { .booking-row { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; padding: 18px 14px; }.booking-date strong { font-size: 23px; }.booking-payment { grid-column: 2; align-items: flex-start; text-align: left; }.booking-heading { gap: 6px; }.booking-heading h2 { font-size: 15px; } }
+.cancel-dialog .credit-confirm{background:#0f766e;border-color:#0f766e;color:#fff}.cancel-dialog .cancel-confirm:not(.credit-confirm){background:#245cf6;border-color:#245cf6;color:#fff}.cancel-dialog{width:min(660px,calc(100vw - 24px))}
+.cancel-dialog{box-sizing:border-box;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}.cancel-dialog footer{flex-wrap:wrap}.cancel-dialog footer button{min-height:44px}.cancel-dialog .refund-consent{display:flex;margin:12px 0}.cancel-dialog .refund-consent input{min-width:18px}
+@media(max-width:540px){.cancel-dialog{padding:18px}.cancel-dialog footer button{flex:1 1 100%}.cancel-dialog footer .cancel-confirm{order:-1}}
 </style>

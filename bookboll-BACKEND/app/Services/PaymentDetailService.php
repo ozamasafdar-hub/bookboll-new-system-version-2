@@ -200,13 +200,16 @@ final class PaymentDetailService
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$source->id,
+            'refund_review'=>\Illuminate\Support\Facades\DB::table('payment_refund_reviews')->where('payment_id',$source->id)->first(['status','reason','created_at']),
+            'provider_refund_review_allowed'=>!PaymentRefundAccess::platform($actor) && PaymentRefundAccess::canRefund($actor)
+                && (int)($source->financial_context['business_id']??0)===(int)AccessScope::businessId($actor),
             'wallet_adjustments'=>$this->walletAdjustments($actor, $source),
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
-            'can_request_refund'=>$source->source_type !== 'event_join' && PaymentRefundAccess::allows($actor) && $source->method === 'online'
+            'can_request_refund'=>$source->source_type !== 'event_join' && PaymentRefundAccess::canRefund($actor) && $source->method === 'online'
                 && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
-            'can_refresh_refund'=>PaymentRefundAccess::allows($actor) && (bool)$refund,
+            'can_refresh_refund'=>PaymentRefundAccess::canRefund($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Online refunds are currently unavailable. No refund has been submitted.' : null,
             'collection_restriction'=>\App\Support\BusinessSupport::session() ? 'Payments cannot be collected in a support session. Return to superadmin or sign in as an authorised business team member to record a payment.' : null,
             'collections'=>$related->filter(fn ($p) => $p->marked_paid_by && ($p->id === $selected->id
@@ -224,7 +227,7 @@ final class PaymentDetailService
         $currency = strtoupper($payment->currency);
         $arrival = (int) ($context['arrival_due_minor'] ?? 0);
         $online = Money::toMinor($payment->amount, $currency);
-        $credit = \App\Models\CustomerBookingCredit::where('payment_id', $payment->id)->first();
+        $credit = \App\Models\CustomerBookingCredit::where('payment_id', $payment->id)->where('source_type','event_earnings')->first();
         $refundStatus = $payment->paymentRefund?->status;
         $reversed = $payment->status === 'refunded' || $refundStatus === 'succeeded';
         $held = in_array($refundStatus, ['submitting','unknown','pending','requires_action'], true)

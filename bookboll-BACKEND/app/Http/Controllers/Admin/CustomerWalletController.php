@@ -23,7 +23,13 @@ class CustomerWalletController extends Controller
     public function show(int $id,CustomerBookingCredit $service)
     {
         $u=User::whereIn('id',Credit::select('user_id'))->findOrFail($id,['id','name','email']);
-        return sendSuccess('Customer wallet',['customer'=>$u]+$service->statement($u));
+        $statement=$service->statement($u);
+        $sources=Credit::where('user_id',$u->id)->get()->keyBy('id');
+        foreach($statement['entries'] as &$entry) {
+            $meta=$sources[$entry['id']]->metadata??[];
+            if($entry['source_type']==='refund_credit')$entry['refund_consent']=['recorded_by'=>$meta['consented_by']??null,'recorded_at'=>$meta['consented_at']??null];
+        }
+        return sendSuccess('Customer wallet',['customer'=>$u]+$statement);
     }
     public function refresh(CustomerBookingCredit $service)
     {

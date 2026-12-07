@@ -20,13 +20,19 @@ final class BookingCreditPosting
             $capture = DB::table('accounting_events')->where('scope_id', $scope)->where('id', $use['capture_event_id'])->where('purpose', 'capture_and_processing')->first();
             $source = $capture ? json_decode($capture->source, true) : null;
             $receipt = collect($source['receipts'] ?? [])->firstWhere('id', $use['source_receipt_id']);
-            if (!$receipt || $receipt['operator'] !== 'event_host') throw new DomainException('Captured event credit source required.');
+            if (!$receipt) throw new DomainException('Captured credit source required.');
+            $creditRefund=null;
+            if ($receipt['operator']!=='event_host' || !empty($use['credit_refund_event_id'])) {
+                $creditRefund=DB::table('accounting_events')->where('scope_id',$scope)->where('id',$use['credit_refund_event_id']??0)
+                    ->where('purpose','refund_credit_issued')->where('allocation_id',$receipt['id'])->first();
+                if (!$creditRefund) throw new DomainException('Posted credit refund required.');
+            }
             if (!DB::table('accounting_evidence')->where('scope_id', $scope)->where('source_id', 'banked:'.$source['movement']['id'])->exists()) throw new DomainException('Source credit cash must be confirmed in Wise.');
             $amount = $use['amount_minor'] ?? null;
             $company = $use['company_minor'] ?? null;
             if (!is_int($amount) || $amount <= 0 || !is_int($company) || $company < 0 || $company > $amount
                 || ($use['currency'] ?? '') !== $source['movement']['currency']) throw new DomainException('Exact settlement credit allocation required.');
-            $host = 'customer:'.$receipt['host_customer_id'];
+            $host = $creditRefund ? json_decode($creditRefund->source,true)['customer_owner'] : 'customer:'.$receipt['host_customer_id'];
             if ($this->journal->balance($scope, 'D_CUSTOMER_CREDIT', $host, $use['currency']) > 0) throw new DomainException('Customer credit debt must be recovered before spending.');
             if ($amount > max(0, -$this->journal->balance($scope, 'L_CUSTOMER_CREDIT', $host, $use['currency'], $receipt['id']))) throw new DomainException('Credit redemption exceeds its source lot.');
             if (!in_array($use['operator'] ?? '', ['provider','bookboll'], true) || ($use['operator']==='bookboll' && $company!==$amount)) throw new DomainException('Saved booking owner required.');
@@ -38,7 +44,7 @@ final class BookingCreditPosting
             if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>'credit','amount_minor'=>$company] + $base;
             if ($provider) $lines[] = ['account'=>'L_PROVIDER_AVAILABLE','owner'=>$owner,'side'=>'credit','amount_minor'=>$provider] + $base;
             return $this->journal->post($scope, ['movement_id'=>$use['id'],'purpose'=>'booking_credit_spent','allocation_id'=>$receipt['id'],
-                'actor'=>'system:saved-credit-use','reason'=>'Existing banked host credit used for a venue booking','occurred_at'=>$use['occurred_at'],
+                'actor'=>'system:saved-credit-use','reason'=>'Existing banked customer credit used for a venue booking','occurred_at'=>$use['occurred_at'],
                 'source'=>['use'=>$use,'host_owner'=>$host]], $lines);
         });
     }

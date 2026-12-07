@@ -42,6 +42,13 @@ class ApprovalsDashboardService
             if (!DB::table('approval_decisions')->where(['entity_type'=>'business','entity_id'=>$business->id,'review_version'=>ApprovalReview::version($business)])->exists()) $items[] = $this->mapSimple($business, 'business');
         }
         if (AccessScope::isGlobal($request->user())) {
+            foreach (DB::table('payment_refund_reviews as r')->join('businesses as b','b.id','=','r.business_id')
+                ->join('payments as p','p.id','=','r.payment_id')->where('r.status','pending')->whereNull('p.payment_refund_id')
+                ->select('r.*','b.name as business_name')->get() as $review) {
+                $items[]=['id'=>(string)$review->id,'_type'=>'refund','name'=>'Refund review · PAY-'.str_pad($review->payment_id,6,'0',STR_PAD_LEFT),
+                    'business_name'=>$review->business_name,'created_at'=>$review->created_at,'status'=>'pending',
+                    'review_url'=>'/payments?payment='.$review->payment_id,'readiness'=>[$review->reason]];
+            }
             foreach (\App\Models\BusinessWalletPayout::with(['wallet.business','wiseTransfer'])->where('status','pending')->get() as $payout) {
                 $transfer = $payout->wiseTransfer;
                 $items[] = ['id'=>(string)$payout->id, '_type'=>'payout', 'name'=>'Payout · '.$payout->cycle,

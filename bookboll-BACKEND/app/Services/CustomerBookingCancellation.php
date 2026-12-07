@@ -34,7 +34,8 @@ final class CustomerBookingCancellation
 
     private function ownerBooking(Request $request, bool $lock): Booking
     {
-        $data = $request->validate(['booking_id' => 'required|integer', 'fingerprint' => 'nullable|string|size:64', 'cancel_reason' => 'nullable|string|max:255']);
+        $data = $request->validate(['booking_id' => 'required|integer', 'fingerprint' => 'nullable|string|size:64', 'cancel_reason' => 'nullable|string|max:255',
+            'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean']);
         $query = Booking::where('user_id', $request->user()->id)->whereKey($data['booking_id']);
         return ($lock ? $query->lockForUpdate() : $query)->firstOrFail();
     }
@@ -71,6 +72,11 @@ final class CustomerBookingCancellation
             'deposit_amount' => Money::toMajor($deposit, $currency), 'deposit_paid' => $deposit > 0 || $booking->hasPaidDeposit(),
             'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty()))];
         $decision['fingerprint'] = hash('sha256', json_encode([$booking->id, $decision]));
+        if ($amount>0 && !$decision['review']) {
+            $decision['credit_refund']=app(CreditRefundFunding::class)->preview($receipts->whereIn('type',['full','remaining'])->values());
+            // Customers receive their amount/availability, not another party's wallet information.
+            $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor']));
+        }
         return $decision;
     }
 
@@ -97,8 +103,25 @@ final class CustomerBookingCancellation
 
     public function cancel(Request $request)
     {
-        [$id, $created] = DB::transaction(function () use ($request) {
+        if ($request->input('delivery_method')==='bookboll_credit') {
+            abort_unless($request->boolean('customer_agreed'),422,'Confirm that you agree to nonwithdrawable Bookboll credit.');
+            $booking=$this->ownerBooking($request,false);
+            if (!DB::table(self::TABLE)->where('booking_id',$booking->id)->exists()) {
+                $decision=$this->decision($booking);
+                abort_unless($decision['early'] && !$decision['review'] && !empty($decision['credit_refund']['available']),409,'Instant credit is unavailable. Please review the original-payment refund option.');
+                return app(PaymentRefundService::class)->withCustomerCreditPlans($booking,$decision['groups'],fn($plans)=>$this->cancelWithPlans($request,$plans));
+            }
+        }
+        return $this->cancelWithPlans($request);
+    }
+
+    private function cancelWithPlans(Request $request, array $creditPlans=[])
+    {
+        [$id, $created] = DB::transaction(function () use ($request,$creditPlans) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+            $businesses=Payment::where('booking_id',$request->input('booking_id'))->get()
+                ->map(fn($p)=>$p->financial_context['business_id']??null)->filter()->unique()->sort();
+            \App\Models\Business::whereIn('id',$businesses)->orderBy('id')->lockForUpdate()->get();
             $booking = $this->ownerBooking($request, true);
             if (DB::table(self::TABLE)->where('booking_id', $booking->id)->exists()) return [$booking->id, false];
             $decision = $this->decision($booking);
@@ -113,6 +136,11 @@ final class CustomerBookingCancellation
             $booking->update(['status' => 'cancelled', 'cancelled_by' => $request->user()->id, 'cancelled_at' => now(), 'cancel_reason' => $reason]);
             processBookingCancellation($booking, $request->user()->id, $reason, false, $previous, $booking->payment_status, $decision);
             $state = $decision['groups'] ? 'queued' : ($decision['review'] ? 'review' : 'none');
+            if ($creditPlans) {
+                $decision['credit_issued']=app(PaymentRefundService::class)->creditCancelledBooking($booking,$creditPlans,(int)$request->user()->id);
+                $decision['delivery_method']='bookboll_credit';
+                $state='credited';
+            }
             DB::table(self::TABLE)->insert(['booking_id' => $booking->id, 'decision' => json_encode($decision),
                 'state' => $state, 'next_attempt_at' => $state === 'queued' ? now() : null, 'created_at' => now(), 'updated_at' => now()]);
             $context = $booking->creation_context ?? [];

@@ -63,15 +63,15 @@ class EventJoinPaymentService
             ]);
         });
         if (in_array($request->status, ['accepted','payment_pending'], true) && in_array($request->payment_status, ['awaiting_payment','pending'], true)) {
-            return $this->checkout($user, $game->uuid, !empty($data['non_refundable_accepted']));
+            return $this->checkout($user, $game->uuid, !empty($data['non_refundable_accepted']), !empty($data['credit_refund_preferred']));
         }
         return sendSuccess('Request sent', ['request' => app(CustomerGameService::class)->mapRequest($request)]);
     }
 
-    public function checkout(User $user, string $uuid, bool $acknowledged)
+    public function checkout(User $user, string $uuid, bool $acknowledged, bool $preferCredit = false)
     {
         abort_unless($acknowledged, 422, 'Confirm the non-refundable cancellation policy before paying.');
-        [$game, $request, $payment] = DB::transaction(function () use ($user, $uuid) {
+        [$game, $request, $payment] = DB::transaction(function () use ($user, $uuid, $preferCredit) {
             $game = HostedGame::where('uuid', $uuid)->lockForUpdate()->firstOrFail();
             abort_unless(self::uses($game), 422, 'This event uses its original payment arrangement.');
             $this->assertJoinable($game, $user);
@@ -106,6 +106,12 @@ class EventJoinPaymentService
                     ],
                 ]);
             }
+            // Explicit opt-in belongs to the joiner and this receipt, never the host.
+            $payment->forceFill(['financial_context'=>array_merge($payment->financial_context??[],[
+                'cancellation_refund_preference'=>$preferCredit?'bookboll_credit':'online',
+                'credit_refund_consented_by'=>$preferCredit?$user->id:null,
+                'credit_refund_consented_at'=>$preferCredit?now()->toIso8601String():null,
+            ])])->saveQuietly();
             $request->update(['status' => 'payment_pending', 'payment_id' => $payment->id, 'payment_status' => 'pending', 'accepted_policy_at' => now(), 'seat_reserved_until' => $payment->created_at->copy()->addMinutes(36)]);
             return [$game, $request, $payment];
         });

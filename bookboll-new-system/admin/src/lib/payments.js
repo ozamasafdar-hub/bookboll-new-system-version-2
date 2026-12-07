@@ -11,6 +11,7 @@ export async function fetchPaymentsDashboard(query = {}, { signal } = {}) {
 export const fetchPaymentDetails = (id, rowId, providerShare = false) => apiFetch(`/admin/payments/${id}/details`, { query:{ row_id:rowId, share:providerShare ? 'provider' : undefined } })
 export const previewPaymentRefund = id => apiFetch(`/admin/payments/${id}/refund-preview`)
 export const requestPaymentRefund = (id, body) => apiFetch(`/admin/payments/${id}/refund`, { method:'POST', body })
+export const requestRefundReview = (id, body) => apiFetch(`/admin/payments/${id}/refund-review`, { method:'POST', body })
 export const refreshPaymentRefund = id => apiFetch(`/admin/payments/${id}/refund-refresh`, { method:'POST' })
 export const previewCheckoutCollection = (id, rowId) => apiFetch(`/admin/payments/${id}/collection-preview`, { query:{ row_id:rowId } })
 export const collectCheckoutPayment = (id, body) => apiFetch(`/admin/payments/${id}/collect-checkout`, { method:'POST', body })

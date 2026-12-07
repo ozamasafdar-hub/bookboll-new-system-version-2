@@ -10,6 +10,14 @@ final class PayoutPosting
 {
     public function __construct(private Journal $journal) {}
 
+    public function creditFunding(int $scope): array
+    {
+        $wise=$this->journal->balance($scope,'A_WISE','treasury','AUD');
+        $claims=$this->claims($scope);
+        if ($this->journal->balance($scope,'A_PROCESSOR_UNALLOCATED','unallocated','AUD')!==0) return ['company'=>0,'unreserved'=>0];
+        return ['company'=>max(0,$wise-$claims['all']),'unreserved'=>max(0,$wise-$claims['reserved'])];
+    }
+
     public function reserve(int $scope, array $request): int
     {
         return $this->journal->locked($scope, function () use ($scope, $request) {

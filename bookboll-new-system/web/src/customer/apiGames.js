@@ -293,6 +293,7 @@ export async function requestToJoin(gameId, joiner = {}) {
       joiner_message: joiner.message || '',
       form_answers: joiner.form_answers || {},
       non_refundable_accepted: joiner.non_refundable_accepted === true,
+      credit_refund_preferred: joiner.credit_refund_preferred === true,
     },
   })
   if (!res.success) {
@@ -496,7 +497,7 @@ export async function loadNotificationFeed(customerId) {
 }
 
 /** Start or resume payment after the host accepts a join request. */
-export async function payForGameSpot(gameId, accepted) {
-  const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/checkout`, {method:'POST',body:{non_refundable_accepted:accepted === true}})
+export async function payForGameSpot(gameId, accepted, preferCredit=false) {
+  const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/checkout`, {method:'POST',body:{non_refundable_accepted:accepted === true,credit_refund_preferred:preferCredit===true}})
   return res.success ? {checkoutUrl:res.data?.checkout_url || '', request:res.data?.request} : {error:formatErr(res,'Could not start payment.')}
 }

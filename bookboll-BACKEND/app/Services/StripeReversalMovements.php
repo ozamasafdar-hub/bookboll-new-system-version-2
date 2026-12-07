@@ -21,7 +21,8 @@ class StripeReversalMovements
         $payments=Payment::where('charge_id',$charge['id'])->where('method','online')
             ->whereIn('type',['full','remaining','deposit','commission'])->orderBy('id')->get();
         if ($payments->isEmpty()) return;
-        $internal=PaymentRefund::where('charge_id',$charge['id'])->whereNotIn('status',['failed','canceled'])->get();
+        $internal=PaymentRefund::where('charge_id',$charge['id'])->whereNotIn('status',['failed','canceled'])->get()
+            ->reject(fn($r)=>$r->delivery_method==='bookboll_credit');
         foreach ($charge['refunds']['data'] ?? [] as $refund) {
             abort_unless(($refund['charge'] ?? $charge['id'])===$charge['id']
                 && strtoupper($refund['currency']??$charge['currency'])===strtoupper($charge['currency'])

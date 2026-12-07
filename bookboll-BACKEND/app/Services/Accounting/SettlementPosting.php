@@ -138,6 +138,7 @@ final class SettlementPosting
             foreach ($p['captures'] as $capture) {
                 $source = $this->capture($scope, $capture);
                 $m = $source['movement'];
+                $this->journal->evidence($scope,'banked:'.$m['id'],['arrival_event_id'=>$arrival,'payout_id'=>$p['payout_id']]);
                 foreach ($source['receipts'] as $r) {
                     if ($r['operator'] !== 'provider') {
                         continue;

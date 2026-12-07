@@ -281,10 +281,10 @@ export async function previewCustomerCancellation(id) {
   return res.success ? res.data : { error: res.message || 'Could not load the refund estimate.' }
 }
 
-export async function cancelCustomerBooking(id, reason, fingerprint) {
+export async function cancelCustomerBooking(id, reason, fingerprint, deliveryMethod='online', customerAgreed=false) {
   const res = await apiFetch('/customer/bookings/cancel', {
     method: 'POST',
-    body: { booking_id: id, cancel_reason: reason || undefined, fingerprint },
+    body: { booking_id: id, cancel_reason: reason || undefined, fingerprint, delivery_method:deliveryMethod, customer_agreed:customerAgreed },
   })
   if (!res.success) return { error: res.message || 'Sorry — the booking could not be cancelled. Please try again.' }
   return { ok: true, booking: res.data?.booking, cancellation: res.data?.cancellation }

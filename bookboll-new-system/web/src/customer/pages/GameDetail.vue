@@ -345,7 +345,7 @@ async function submitJoin(data) {
   err.value = ''
   submitting.value = true
   if (needsSpotPayment.value) {
-    const result = await payForGameSpot(game.value.id,data.non_refundable_accepted)
+    const result = await payForGameSpot(game.value.id,data.non_refundable_accepted,data.credit_refund_preferred)
     submitting.value = false
     if (result.error) { err.value = result.error; return }
     if (result.checkoutUrl) { window.location.href = result.checkoutUrl; return }
@@ -357,6 +357,7 @@ async function submitJoin(data) {
     whatsapp: data.whatsapp || data.phone, message: data.message,
     form_answers: data.form_answers || {},
     non_refundable_accepted: data.non_refundable_accepted,
+    credit_refund_preferred: data.credit_refund_preferred,
   })
   submitting.value = false
   if (res.error) { err.value = res.error; return }   // modal shows err, stays open

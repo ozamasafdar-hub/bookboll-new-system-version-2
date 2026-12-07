@@ -62,7 +62,8 @@ class BusinessWalletProcessor
         $total = (int) $charge['amount'];
         abort_unless($total > 0 && $payments->every(fn ($p) => $p->currency === $currency), 409, 'Processor reversal currency does not match its receipts.');
         // Each in-app refund already reverses its own booking's wallet entries.
-        $internal = PaymentRefund::where('charge_id', $charge['id'])->whereNotIn('status', ['failed','canceled'])->get();
+        $internal = PaymentRefund::where('charge_id', $charge['id'])->whereNotIn('status', ['failed','canceled'])->get()
+            ->reject(fn($r)=>$r->delivery_method==='bookboll_credit');
         $processorRefunds = collect($charge['refunds']['data'] ?? []);
         $known = fn ($r) => $internal->contains(fn ($saved) => ($r['id'] ?? '') === $saved->stripe_refund_id
             || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key);

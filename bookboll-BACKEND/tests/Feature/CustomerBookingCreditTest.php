@@ -23,6 +23,7 @@ beforeEach(function () {
     Schema::create('payment_allocations',function(Blueprint $t){$t->id();$t->unsignedBigInteger('payment_id');$t->string('bucket');$t->bigInteger('amount_minor');$t->string('currency');$t->decimal('fee_rate')->nullable();$t->string('basis');$t->timestamps();});
     Schema::create('loyalty_checkout_quotes',function(Blueprint $t){$t->id();$t->string('quote_id')->nullable();});
     (require database_path('migrations/2026_12_10_000002_create_customer_booking_credits.php'))->up();
+    (require database_path('migrations/2026_12_11_000001_add_credit_refund_delivery.php'))->up();
     Schema::create('bookboll_treasury_accounts',function(Blueprint $t){$t->id();$t->string('mode')->unique();$t->string('currency');$t->timestamps();});
     Schema::create('bookboll_treasury_entries',function(Blueprint $t){$t->id();$t->unsignedBigInteger('account_id');$t->unsignedBigInteger('payment_id');$t->string('event_key')->unique();$t->string('type');$t->bigInteger('amount_minor');$t->string('description');$t->json('metadata')->nullable();$t->timestamps();});
     Schema::create('stripe_wallet_payouts',function(Blueprint $t){$t->string('payout_id');$t->string('currency');$t->string('status');$t->boolean('automatic');$t->string('reconciliation_status');$t->timestamp('transactions_synced_at');});

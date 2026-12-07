@@ -23,7 +23,20 @@ final class SavedCreditUseImport
         $currency = $source->processing_cost['settlement_currency'] ?? null;
         $company = ($context['operator'] ?? '') === 'bookboll' ? $use->settlement_minor : $use->settlement_fee_minor;
         $id = 'booking-credit:'.$use->id;
-        $spent = $this->posting->spend($scope, ['id'=>$id,'capture_event_id'=>(int)$capture,'source_receipt_id'=>$receipt,
+        $extra=[];
+        if ($use->credit->source_type==='refund_credit') {
+            $refund=$source->paymentRefund;
+            if (!$refund || $refund->delivery_method!=='bookboll_credit' || $refund->status!=='succeeded') throw new DomainException('Confirmed credit refund required.');
+            $row=collect($refund->credit_context['rows']??[])->firstWhere('payment_id',$source->id);
+            if (!$row) throw new DomainException('Exact saved credit funding required.');
+            $extra['credit_refund_event_id']=(new CreditRefundPosting(app(Journal::class)))->post($scope,[
+                'id'=>'credit-refund:'.$refund->id.':'.$source->id,'capture_event_id'=>(int)$capture,'receipt_id'=>$receipt,
+                'original_minor'=>$row['native_minor'],'company_minor'=>$row['bookboll_minor'],'customer_id'=>(int)$use->credit->user_id,
+                'customer_agreed'=>!empty($refund->credit_context['consented_at']),'actor'=>'user:'.$refund->requested_by,
+                'reason'=>'Saved funded credit refund','occurred_at'=>$refund->credit_context['consented_at'],
+            ]);
+        }
+        $spent = $this->posting->spend($scope, $extra+['id'=>$id,'capture_event_id'=>(int)$capture,'source_receipt_id'=>$receipt,
             'target_receipt_id'=>'payment:'.$payment->id,'booking_id'=>$use->booking_id,'currency'=>$currency,
             'amount_minor'=>$use->settlement_minor,'company_minor'=>$company,'operator'=>$context['operator'] ?? null,
             'business_id'=>$context['business_id'] ?? null,'original_amount_minor'=>$use->amount_minor,'original_currency'=>$use->credit->currency,

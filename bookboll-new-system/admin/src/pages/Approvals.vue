@@ -8,7 +8,7 @@ import { pushToast } from '../lib/toast.js'
 const { currentUser, isSuperAdmin } = useCurrentUser()
 const items=ref([]), history=ref([]), loading=ref(false), error=ref(''), busy=ref(false), selected=ref([]), review=ref(null), reason=ref('')
 const tab=ref('review'), type=ref(''), search=ref('')
-const types={business:'Business',venue:'Venue',listing:'Booking listing',program:'Membership listing',payout:'Payout'}
+const types={business:'Business',venue:'Venue',listing:'Booking listing',program:'Membership listing',payout:'Payout',refund:'Refund review'}
 const icons={business:Building2,venue:MapPin,listing:CalendarDays,program:GraduationCap,payout:Landmark}
 let request=0
 async function load(){const seq=++request;loading.value=true;try{const r=await fetchApprovalsDashboard();if(seq!==request)return;if(!r.success)throw Error(firstError(r));items.value=r.data.items||[];history.value=r.data.history||[];selected.value=[];error.value=''}catch(e){if(seq===request)error.value=e.message}finally{if(seq===request)loading.value=false}}

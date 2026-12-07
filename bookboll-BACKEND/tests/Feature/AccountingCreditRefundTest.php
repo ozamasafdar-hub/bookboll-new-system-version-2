@@ -1,0 +1,52 @@
+<?php
+
+use App\Services\Accounting\{Journal,CapturePosting,SettlementPosting,CreditRefundPosting,BookingCreditPosting,RefundPosting,PayoutPosting};
+use Illuminate\Support\Facades\DB;
+
+beforeEach(function () {
+    config(['database.default'=>'sqlite','database.connections.sqlite.database'=>':memory:']); DB::purge('sqlite');
+    (require database_path('migrations/2026_12_06_130000_create_accounting_shadow_journal.php'))->up();
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07T12:00:00Z'));
+    $this->journal=new Journal; $this->scope=$this->journal->scope('testing','bookboll','acct_credit_refund');
+    $this->movement=['id'=>'txn_credit_refund','charge_id'=>'ch_credit_refund','currency'=>'AUD','location'=>'stripe:acct_credit_refund',
+        'gross_minor'=>4000,'fee_minor'=>0,'net_minor'=>4000,'occurred_at'=>'2026-12-01T00:00:00Z'];
+    $this->receipt=['id'=>'payment:1','operator'=>'bookboll','fee_payer'=>'bookboll','gross_minor'=>4000,'company_minor'=>4000,'processing_minor'=>0,'original_currency'=>'QAR','original_gross_minor'=>10000];
+    $this->capture=(new CapturePosting($this->journal))->post($this->scope,$this->movement,[$this->receipt]);
+    $settle=new SettlementPosting($this->journal);
+    $settle->available($this->scope,$this->capture,['id'=>'txn_credit_refund','status'=>'available','currency'=>'AUD','available_on'=>'2026-12-02T00:00:00Z']);
+    $departure=$settle->depart($this->scope,['id'=>'po_credit_refund','automatic'=>true,'status'=>'paid','reconciliation_status'=>'completed','currency'=>'AUD','amount_minor'=>4000,'balance_transaction_ids'=>['txn_credit_refund'],'created_at'=>'2026-12-02T09:00:00Z'],[$this->capture]);
+    $settle->arrive($this->scope,$departure,['stripe_payout_id'=>'po_credit_refund','stripe_status'=>'paid','currency'=>'AUD','amount_minor'=>4000,'matched'=>true,'statement_id'=>'wise:refund','wise_location'=>'wise:1','received_at'=>'2026-12-03T00:00:00Z']);
+    $this->request=['id'=>'refund-credit:1','capture_event_id'=>$this->capture,'receipt_id'=>'payment:1','original_minor'=>10000,'company_minor'=>4000,
+        'customer_id'=>52,'customer_agreed'=>true,'actor'=>'user:52','reason'=>'Eligible customer cancellation','occurred_at'=>'2026-12-04T00:00:00Z'];
+});
+afterEach(fn()=>DB::disconnect('sqlite'));
+
+it('moves refund ownership once without changing cash, then spends and restores the same AUD',function(){
+    $service=new CreditRefundPosting($this->journal);$event=$service->post($this->scope,$this->request);
+    expect($service->post($this->scope,$this->request))->toBe($event)
+        ->and($this->journal->balance($this->scope,'A_WISE','treasury','AUD'))->toBe(4000)
+        ->and($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-4000)
+        ->and((new PayoutPosting($this->journal))->creditFunding($this->scope)['company'])->toBe(0);
+    $spend=new BookingCreditPosting($this->journal);
+    $use=['id'=>'use:1','capture_event_id'=>$this->capture,'credit_refund_event_id'=>$event,'source_receipt_id'=>'payment:1',
+        'currency'=>'AUD','amount_minor'=>4000,'company_minor'=>400,'operator'=>'provider','business_id'=>17,'occurred_at'=>'2026-12-05T00:00:00Z'];
+    $spend->spend($this->scope,$use);
+    expect($this->journal->balance($this->scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(-3600)
+        ->and($this->journal->balance($this->scope,'A_WISE','treasury','AUD'))->toBe(4000);
+    $spend->returnCredit($this->scope,'use:1',['state'=>'returned','occurred_at'=>'2026-12-06T00:00:00Z']);
+    expect($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-4000)
+        ->and($this->journal->balance($this->scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(0);
+    expect(fn()=>(new RefundPosting($this->journal))->settle($this->scope,$this->request['id'],[]))->toThrow(DomainException::class,'also be settled');
+    expect(fn()=>(new RefundPosting($this->journal))->authorize($this->scope,array_replace($this->request,['id'=>'second-refund'])))->toThrow(DomainException::class,'Overlapping');
+});
+
+it('blocks consent omissions and payout-reserved funds without posting a refund',function(){
+    $service=new CreditRefundPosting($this->journal);
+    expect(fn()=>$service->post($this->scope,array_replace($this->request,['customer_agreed'=>false])))->toThrow(DomainException::class,'agreement');
+    $this->journal->post($this->scope,['movement_id'=>'reserve','purpose'=>'payout_reserved','allocation_id'=>'company','actor'=>'test','reason'=>'Reserve bank funds','occurred_at'=>'2026-12-03T01:00:00Z','source'=>[]],[
+        ['account'=>'A_WISE','owner'=>'treasury','currency'=>'AUD','location'=>'wise:1','side'=>'credit','amount_minor'=>4000],
+        ['account'=>'A_WISE_RESERVE','owner'=>'treasury','currency'=>'AUD','location'=>'wise:1','side'=>'debit','amount_minor'=>4000],
+    ]);
+    expect(fn()=>$service->post($this->scope,$this->request))->toThrow(DomainException::class,'Cleared owner funds');
+    expect(DB::table('accounting_events')->where('purpose','refund_authorized')->count())->toBe(0);
+});

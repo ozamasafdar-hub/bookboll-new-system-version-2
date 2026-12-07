@@ -111,6 +111,7 @@ final class RefundPosting
     public function settle(int $scope, string $refund, array $evidence): int
     {
         return $this->journal->locked($scope, function () use ($scope, $refund, $evidence) {
+            if ($this->event($scope,$refund,'refund_credit_issued')) throw new DomainException('Issued credit cannot also be settled as a cash refund. Reconcile external overlap separately.');
             $auth = $this->event($scope, $refund, 'refund_authorized');
             if (! $auth || $this->event($scope, $refund, 'refund_failed')) {
                 throw new DomainException('Active refund authorization required.');
@@ -191,6 +192,7 @@ final class RefundPosting
     public function failBeforeCash(int $scope, string $refund, array $proof): int
     {
         return $this->journal->locked($scope, function () use ($scope, $refund, $proof) {
+            if ($this->event($scope,$refund,'refund_credit_issued')) throw new DomainException('Issued credit cannot be reversed as a failed bank refund.');
             $auth = $this->event($scope, $refund, 'refund_authorized');
             if (! $auth || $this->event($scope, $refund, 'refund_settled')) {
                 throw new DomainException('Settled refunds need actual return accounting.');

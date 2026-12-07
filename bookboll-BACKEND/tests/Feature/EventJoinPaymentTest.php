@@ -208,6 +208,16 @@ it('creates and reuses a real Checkout API request with frozen totals and an ide
     } finally { \Stripe\ApiRequestor::setHttpClient(\Stripe\HttpClient\CurlClient::instance()); }
 });
 
+it('records an explicit joiner credit-refund preference and defaults to the bank method', function () {
+    $this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true,'credit_refund_preferred'=>true]);
+    $p=Payment::first();
+    expect($p->financial_context['cancellation_refund_preference'])->toBe('bookboll_credit')
+        ->and($p->financial_context['credit_refund_consented_by'])->toBe($this->joiner->id);
+    $this->service->checkout($this->joiner,$this->game->uuid,true,false);
+    expect($p->fresh()->financial_context['cancellation_refund_preference'])->toBe('online')
+        ->and($p->fresh()->financial_context['credit_refund_consented_at'])->toBeNull();
+});
+
 it('does not allow voluntary cancellation to invoke the event refund exception', function () {
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
     $request = GameJoinRequest::first(); $payment = Payment::first();

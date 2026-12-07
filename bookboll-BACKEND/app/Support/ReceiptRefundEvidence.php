@@ -25,6 +25,7 @@ final class ReceiptRefundEvidence
                 $minor = min(Money::toMinor($payment->amount,$payment->currency), max(0,(int)($adjustment['loss_minor'] ?? 0)));
             }
         }
-        return $minor > 0 ? ['payment_id'=>$payment->id,'amount'=>Money::toMajor($minor,$payment->currency),'currency'=>$payment->currency] : null;
+        return $minor > 0 ? ['payment_id'=>$payment->id,'amount'=>Money::toMajor($minor,$payment->currency),'currency'=>$payment->currency,
+            'delivery_method'=>$refund?->delivery_method??'online'] : null;
     }
 }

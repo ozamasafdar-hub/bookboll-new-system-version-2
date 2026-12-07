@@ -29,7 +29,7 @@ class MembershipWalletLedger
 
         $this->locked($payment, function (Payment $p) use ($charge, $dispute) {
             $total = Money::toMinor($p->amount, $p->currency);
-            $internal = PaymentRefund::where('charge_id', $p->charge_id)->get();
+            $internal = PaymentRefund::where('charge_id', $p->charge_id)->get()->reject(fn($r)=>$r->delivery_method==='bookboll_credit');
             $refunds = collect($charge['refunds']['data'] ?? []);
             $matches = fn ($r, $saved) => (!empty($saved->stripe_refund_id) && ($r['id'] ?? '') === $saved->stripe_refund_id)
                 || ($r['metadata']['bookboll_refund_key'] ?? '') === $saved->idempotency_key;
