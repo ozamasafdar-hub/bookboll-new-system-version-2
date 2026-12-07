@@ -37,7 +37,7 @@ class DeliverGameInvitation implements ShouldQueue, ShouldBeUnique {
                     $result=app(WhatsappService::class)->send(['action'=>'send_template','to'=>$r->joiner_whatsapp,
                         'template'=>['name'=>$template,'language'=>config('services.whatsapp.game_invitation_language','en_US')],
                         'variables'=>[$r->joiner_name,$r->game->host_name ?: 'Your host',$r->game->title,$url],
-                        'bodyText'=>'Hi {{1}}, {{2}} invited you to {{3}}. Your place is confirmed. No payment is required. Complete your profile and view the game: {{4}}']);
+                        'bodyText'=>'Hi {{1}}, {{2}} invited you to {{3}}. Your place is confirmed. No payment is required. Complete your profile and view the game: {{4}}. Keep this invitation link private.']);
                     if (!($result['ok']??false)) throw new \RuntimeException('Game invitation delivery could not be confirmed.');
                 }
             } catch (\Throwable $e) { $status='needs_review'; report($e); }

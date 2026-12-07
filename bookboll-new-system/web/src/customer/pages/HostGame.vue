@@ -1310,7 +1310,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         </div>
         <p v-if="minimumSpotPrice > 0" class="hg-minimum">Minimum {{ currency }} {{ minimumSpotPrice.toFixed(2) }} per spot — one tenth of the listing’s base price.</p>
         <p v-else-if="!ownSpot" class="hg-minimum">Your venue selection sets the minimum spot price. You can adjust it before publishing.</p>
-        <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note"><Info :size="14" /><span v-if="ownSpot">Free for guests and free to publish at your own spot.</span><span v-else>Choose your venue to see the minimum price per spot.</span></div>
+        <div v-if="!(Number(f.price_per_person) > 0)" class="hg-note"><Info :size="14" /><span>Set a price for each open spot, or use the suggested price below.</span></div>
         <section v-else class="hg-tickets hg-event-payments" aria-labelledby="event-payment-heading">
           <h3 id="event-payment-heading" class="hg-l">How will guests pay?</h3>
           <div class="hg-tk-grid">

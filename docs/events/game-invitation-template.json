@@ -3,7 +3,7 @@
   "language": "en_US",
   "category": "UTILITY",
   "headerText": "You’re invited to a game",
-  "bodyText": "Hi {{1}}, {{2}} invited you to {{3}}. Your place is confirmed. No payment is required. Complete your profile and view the game: {{4}}",
+  "bodyText": "Hi {{1}}, {{2}} invited you to {{3}}. Your place is confirmed. No payment is required. Complete your profile and view the game: {{4}}. Keep this invitation link private.",
   "footerText": "Bookboll · Your game, your community",
   "samples": [
     "Sam",
