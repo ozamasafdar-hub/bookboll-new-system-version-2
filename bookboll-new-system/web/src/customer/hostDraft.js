@@ -28,6 +28,7 @@ const EMPTY = {
   active: false,         // is there a draft to restore?
   type: '',              // 'game' | 'event' | 'tournament'
   basics: null,          // a shallow copy of the wizard's basics form
+  savedGameBooking: null, // persisted venue/slots; kept separate from an in-flight listing pick
   step: 0,               // wizard step at autosave time (0 = unknown → restore picks)
   // chosen court + date + time (set by the listing page's "Use this court & time")
   selectedCourtId: '',   // chosen listing id

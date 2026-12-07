@@ -404,7 +404,7 @@ async function loadGameSlots() {
   gLoading.value = false
 }
 // Apply a chosen court (from its loaded listing detail) to the game state.
-function applyCourt(card, d) {
+function applyCourt(card, d, preferredPayment = '') {
   quotedVenue.value = null
   gCourt.value = card.id; gVenue.value = card.locationId; gVenueName.value = card.pinText
   gDate.value = ''; gSel.value = []; gSlots.value = []
@@ -415,7 +415,7 @@ function applyCourt(card, d) {
   courtPaymentPlan(card.id).then(pl => {
     if (gCourt.value !== card.id) return
     payPlan.value = pl
-    payMethod.value = pl.methods[0] || ''
+    payMethod.value = pl.methods.includes(preferredPayment) ? preferredPayment : pl.methods[0] || ''
   })
   loadEventConfig(card.id)
   if (!f.value.sport && gCourtObj.value?.sport_category) f.value.sport = gCourtObj.value.sport_category
@@ -518,7 +518,7 @@ const rewardsCheckout = computed(() => ({
   game_type:type.value,listing_id:ownSpot.value ? null : gCourt.value,
   country_id:loyaltyCountryId.value,city_id:selectedCity.value?.id,
   game_date:ownSpot.value ? f.value.own_date : gDate.value,
-  start_time:gameRange.value.start,end_time:gameRange.value.end,
+  start_time:gameRange.value?.start,end_time:gameRange.value?.end,
   price_per_person:Number(f.value.price_per_person)||0,max_players:Number(f.value.max_players)||0,
   num_teams:Number(numTeams.value)||0,payment_mode:effectiveTicketMode.value,
   payment_method:payMethod.value,community_id:communityId.value || null,
@@ -958,31 +958,33 @@ const draftLabel = computed(() =>
   ({ game: 'game', event: 'hangout', tournament: 'tournament' })[hostDraft.type] || 'event')
 const draftTitle = computed(() => hostDraft.basics?.title || '')
 function discardDraft() { clearHostDraft(); draftAvailable.value = false }
-function continueDraft() {
-  const dType = hostDraft.type
-  if (dType !== 'game') { discardDraft(); return }
+const restoringDraft = ref(false)
+async function continueDraft() {
+  if (hostDraft.type !== 'game') { discardDraft(); return }
+  const saved = { basics: hostDraft.basics, booking: hostDraft.savedGameBooking, communityId: hostDraft.communityId }
+  restoringDraft.value = true
   draftAvailable.value = false
-  communityId.value = communityId.value || String(hostDraft.communityId || '')
-  if (dType === 'game' || dType === 'event') {
-    type.value = dType
-    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics, { approval_mode: 'instant', spot_mode: 'venue' })
-    step.value = hostDraft.step >= 1 && hostDraft.step <= 5 ? hostDraft.step : 1
-  } else if (dType === 'tournament') {
-    type.value = 'tournament'
-    if (hostDraft.basics) Object.assign(f.value, hostDraft.basics)
-    if (hostDraft.numTeams) {
-      pickTeams(hostDraft.numTeams)
-      ;(hostDraft.games || []).forEach(sg => {
-        const gm = rounds.value[sg.round]?.games[sg.index]
-        if (gm) Object.assign(gm, { location_id: sg.location_id, listing_id: sg.listing_id, owned: sg.owned, date: sg.date, slot: sg.slot, venueName: sg.venueName, courtName: sg.courtName, paymentPlan: sg.paymentPlan, capacity: sg.capacity, holdExpiresAt: sg.holdExpiresAt })
-      })
-      activeBracketRound.value = hostDraft.matchRound != null ? hostDraft.matchRound : defaultBracketRound()
-      step.value = 3
+  communityId.value = communityId.value || String(saved.communityId || '')
+  type.value = 'game'
+  step.value = 1
+  if (saved.basics) Object.assign(f.value, saved.basics, { approval_mode: 'instant', spot_mode: 'venue' })
+  try {
+    const booking = saved.booking
+    if (booking?.listingId && booking.date && booking.slots?.length) {
+      gCourtLoading.value = true
+      const d = await loadListing(booking.listingId)
+      if (!d?.listing || !d?.location) { err.value = 'Choose an available venue to continue your saved game.'; return }
+      applyCourt({ id: booking.listingId, locationId: d.location.id, pinText: d.location.name }, d, booking.paymentMethod)
+      gDate.value = booking.date
+      gSel.value = booking.slots
+      gHoldExpiresAt.value = booking.holdExpiresAt || 0
+      // Recheck player counts and current venue pricing before returning to checkout.
+      step.value = 2
     } else {
-      step.value = hostDraft.step >= 1 && hostDraft.step <= 5 ? hostDraft.step : 1
+      err.value = 'Your game details are saved. Choose your venue and time to continue.'
     }
-  }
-  clearHostDraft()
+  } catch { err.value = 'Could not restore the venue. Choose it again to continue your saved game.' }
+  finally { gCourtLoading.value = false; restoringDraft.value = false; clearHostDraft() }
 }
 
 // ── publish ──
@@ -1162,12 +1164,13 @@ async function refreshHolds() {
 // draft as the host types; the court-pick round trip's own richer save (which also
 // carries slots / the bracket) is never clobbered.
 let draftTimer = null
-watch([f, type, step, numTeams], () => {
-  if (!type.value || published.value) return
+watch([f, type, step, numTeams, gCourt, gDate, gSel, gHoldExpiresAt, payMethod], () => {
+  if (!type.value || published.value || restoringDraft.value) return
   clearTimeout(draftTimer)
   draftTimer = setTimeout(() => {
-    if (published.value || hostDraft.selectedCourtId) return   // publish landed / court pick in flight
-    const patch = { type: type.value, basics: { ...f.value }, step: step.value, communityId: communityId.value }
+    if (published.value || restoringDraft.value || hostDraft.selectedCourtId) return   // publish landed / court pick in flight
+    const patch = { type: type.value, basics: { ...f.value }, step: step.value, communityId: communityId.value,
+      savedGameBooking: type.value === 'game' && gCourt.value ? { listingId:gCourt.value, date:gDate.value, slots:gSel.value.map(s=>({...s})), holdExpiresAt:gHoldExpiresAt.value, paymentMethod:payMethod.value } : null }
     if (type.value === 'tournament' && numTeams.value) {
       patch.numTeams = numTeams.value
       patch.games = serializeGames()
