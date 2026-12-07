@@ -34,20 +34,13 @@ class CustomerService
     public function list($request)
     {
         $records_per_page = $request->records_per_page ?? 10;
-        $search           = $request->search ?? null;
-        $status           = $request->status ?? null;
-        $tags             = $request->tag ?? null;
 
-        $customers = $this->scopedCustomerQuery($request)
+        // Same scope, search and status as the admin web's /customers/dashboard —
+        // this used to carry its own copy of each, and its status filter was a
+        // LIKE, so asking for "inactive" also returned every "active" account.
+        $customers = $this->filteredCustomerQuery($request)
             ->withCount(['bookings'])
             ->with(['tags'])
-            ->when($search, function ($query, $search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'LIKE', "%{$search}%")
-                        ->orWhere('email', 'LIKE', "%{$search}%")
-                        ->orWhere('phone', 'LIKE', "%{$search}%");
-                });
-            })
             ->addSelect([
                 'loyalty_balance'  => function ($q) {
                     $q->selectRaw('
@@ -71,9 +64,6 @@ class CustomerService
                         ->where('payments.status', PaymentStatus::PAID);
                 },
             ])
-            ->when($status, function ($query, $status) {
-                $query->where('status', 'LIKE', "%{$status}%");
-            })
             ->latest('id')
             ->paginate($records_per_page);
 
@@ -86,19 +76,13 @@ class CustomerService
         // Accept both, and clamp like dashboard() so a client cannot ask for the
         // whole base in one page.
         $perPage = min(max((int) ($request->input('records_per_page') ?? $request->input('per_page') ?? 15), 1), 250);
-        $search  = trim($request->search ?? '');
 
-        $query = $this->scopedCustomerQuery($request)
-            ->active()
+        // A picker: the people a caller can act on right now. Inactive accounts
+        // stay out by default — but only by default. A caller that asks for a
+        // status explicitly gets the builder's exact match, like every other door.
+        $query = $this->filteredCustomerQuery($request)
+            ->when(! $request->filled('status'), fn ($q) => $q->active())
             ->select('users.id', 'users.name', 'users.email', 'users.phone');
-
-        if (! empty($search)) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%");
-            });
-        }
 
         $customers = $query->latest()->paginate($perPage);
 
@@ -279,21 +263,12 @@ class CustomerService
 
     public function getCustomersForExport($request)
     {
-        $search    = $request->search ?? null;
-        $status    = $request->status ?? null;
         $tags      = $request->tag ?? null;
         $exportAll = $request->export_all == 1 || $request->export_all === '1';
 
-        $query = $this->scopedCustomerQuery($request)
+        $query = $this->filteredCustomerQuery($request)
             ->withCount(['bookings'])
             ->with(['tags'])
-            ->when($search, function ($query, $search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'LIKE', "%{$search}%")
-                        ->orWhere('email', 'LIKE', "%{$search}%")
-                        ->orWhere('phone', 'LIKE', "%{$search}%");
-                });
-            })
             ->addSelect([
                 'loyalty_balance'  => function ($q) {
                     $q->selectRaw('
@@ -316,9 +291,6 @@ class CustomerService
                         ->where('payments.status', PaymentStatus::PAID);
                 },
             ])
-            ->when($status, function ($query, $status) {
-                $query->where('status', 'LIKE', "%{$status}%");
-            })
             ->when($tags, function ($query, $tags) {
                 $query->whereHas('tags', function ($q) use ($tags) {
                     $q->where('name', $tags);
@@ -552,25 +524,8 @@ class CustomerService
     {
         $perPage = min(max((int) ($request->input('records_per_page') ?? $request->input('per_page') ?? 25), 1), 250);
 
-        $query = $this->scopedCustomerQuery($request)
+        $query = $this->filteredCustomerQuery($request)
             ->with(['tags', 'preferences', 'customerLoyalty', 'loyaltyTier']);
-
-        $search = trim((string) ($request->input('search') ?? ''));
-        if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'LIKE', "%{$search}%")
-                    ->orWhere('email', 'LIKE', "%{$search}%")
-                    ->orWhere('phone', 'LIKE', "%{$search}%");
-            });
-        }
-
-        $statuses = $request->input('status');
-        if (is_string($statuses) && $statuses !== '') {
-            $statuses = [$statuses];
-        }
-        if (is_array($statuses) && $statuses) {
-            $query->whereIn('status', $statuses);
-        }
 
         // Product types, applied BEFORE sorting, pagination, counts, export and
         // id selection — so the page, its total and a select-all all describe
@@ -1080,6 +1035,41 @@ class CustomerService
     public function directoryCount(Request $request): int
     {
         return $this->scopedCustomerQuery($request)->where(fn ($q) => $q->whereNull('email')->orWhere('email', '!=', 'walkin@bookboll.local'))->count();
+    }
+
+    /**
+     * Scope plus the filters every customer LIST shares: search and status.
+     *
+     * Both doors read from here — GET /admin/customers (the admin mobile app's
+     * Clients screen, the legacy admin) and GET /admin/customers/dashboard (the
+     * admin web). They used to carry separate copies of the same search and
+     * status code, which is how two surfaces drift apart: a fix lands in one
+     * and the other quietly keeps the old answer. Only the row SHAPE may differ
+     * between them now; which people come back cannot.
+     */
+    protected function filteredCustomerQuery(Request $request)
+    {
+        $query = $this->scopedCustomerQuery($request);
+
+        $search = trim((string) ($request->input('search') ?? ''));
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'LIKE', "%{$search}%")
+                    ->orWhere('email', 'LIKE', "%{$search}%")
+                    ->orWhere('phone', 'LIKE', "%{$search}%");
+            });
+        }
+
+        // A status is matched exactly — one value or a list of them.
+        $statuses = $request->input('status');
+        if (is_string($statuses)) {
+            $statuses = trim($statuses) !== '' ? [trim($statuses)] : [];
+        }
+        if (is_array($statuses) && $statuses) {
+            $query->whereIn('status', $statuses);
+        }
+
+        return $query;
     }
 
     protected function scopedCustomerQuery(?Request $request = null)
