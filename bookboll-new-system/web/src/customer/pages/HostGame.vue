@@ -54,7 +54,7 @@ const quotedVenue = ref(null)
 const pricingVenue = ref(false)
 const currency = computed(() => quotedVenue.value?.currency || selectedCountry.value?.currency_code || '')
 
-const type = ref('game')        // '' (chooser) | 'game' | 'tournament'
+const type = ref('')        // Choose the audience before selecting a venue.
 const step = ref(1)
 const signupForm = ref([])  // optional custom sign-up questions for this event
 const saving = ref(false)
