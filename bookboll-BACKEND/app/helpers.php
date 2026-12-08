@@ -1946,7 +1946,10 @@ if (! function_exists('processBookingCancellation')) {
         $cancelledByUserId     = $cancelledByUserId ?? ($isSystemCancel ? null : auth()->id());
         $historyNotes          = [];
 
-        app(\App\Services\CustomerBookingCredit::class)->cancelBooking($booking, $customerDecision === null || $customerDecision['early'] === true, $customerDecision === null);
+        // Cancelling a reservation alone never authorises returning its deposit,
+        // including a deposit paid with customer credit. Platform exceptions
+        // must use an explicit refund action rather than this shared helper.
+        app(\App\Services\CustomerBookingCredit::class)->cancelBooking($booking, $customerDecision === null || $customerDecision['early'] === true, false);
         $voided = $booking->payments()->whereIn('status', ['pending','unpaid'])->update(['status'=>'cancelled']);
         if ($voided) $historyNotes[] = "{$voided} unpaid payment records cancelled; no further collection is due.";
 

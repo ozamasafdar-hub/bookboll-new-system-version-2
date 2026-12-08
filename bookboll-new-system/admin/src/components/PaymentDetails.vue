@@ -107,7 +107,7 @@ async function loadRefundSelection() {
     const response = await previewPaymentRefund(sourceId.value,refundBookingId.value)
     if (!response.success) throw new Error(response.message)
     refundPreview.value = response.data
-  } catch(e) { refundError.value = e.message }
+  } catch(e) { refundError.value = e.message; refundPreview.value = null }
   finally { refundBusy.value = false }
 }
 async function confirmRefund() {

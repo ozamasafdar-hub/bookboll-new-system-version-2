@@ -37,6 +37,17 @@ beforeEach(function(){
     $this->wallet=app(BusinessWalletLedger::class)->wallet($this->business->id,'AUD');
 });
 
+it('retains a credit-paid deposit when staff only cancel the booking',function(){
+    $this->actingAs($this->owner);
+    $use=CreditUse::firstOrFail();$use->payment->update(['type'=>'deposit']);
+    $this->booking->update(['status'=>'cancelled']);
+    processBookingCancellation($this->booking,$this->owner->id,'Cancel reservation only',false,'confirmed','deposit_paid');
+    expect($use->fresh()->state)->toBe('spent')
+        ->and($use->payment->fresh()->status)->toBe('paid')
+        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
+        ->and(app(BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(3600);
+});
+
 it('moves credit ownership exactly once and makes the provider share eligible for month end',function(){
     $ledger=app(BusinessWalletLedger::class);$this->wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
     expect($ledger->balances($this->wallet)['available_minor'])->toBe(3600)
