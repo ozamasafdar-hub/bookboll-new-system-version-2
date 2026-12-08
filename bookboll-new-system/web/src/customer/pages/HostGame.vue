@@ -942,6 +942,7 @@ async function next() {
     } catch {err.value='Could not price the venue. Please try again.';return}
     finally {pricingVenue.value=false}
   }
+  mediaAttempted.value = false
   step.value++
 }
 // Backing all the way out to the type chooser is an explicit "start over" —

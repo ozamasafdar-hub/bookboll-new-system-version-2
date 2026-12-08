@@ -42,7 +42,7 @@ class GameParticipantInvitations {
             $this->add($game,[$player]);
             $guest=GameJoinRequest::where('game_id',$game->id)->latest('id')->firstOrFail();
             $guest->update(['payment_snapshot'=>array_merge($guest->payment_snapshot,['host_add_key'=>$key])]);
-            \App\Jobs\DeliverGameInvitation::dispatch($guest->id)->afterCommit();
+            if ($guest->invitation_token) \App\Jobs\DeliverGameInvitation::dispatch($guest->id)->afterCommit();
             return sendSuccess('Player added — no payment required',['request'=>app(CustomerGameService::class)->mapRequest($guest)]);
         });
     }
