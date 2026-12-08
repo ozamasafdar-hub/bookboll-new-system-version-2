@@ -291,18 +291,28 @@ onMounted(async () => {
 // Shown on the type chooser. Picking a community stamps community_id on publish
 // (same mechanism as arriving via a community's Host button / ?community=).
 const myManagedCommunities = ref([])
+const communityChoiceOpen = ref(false)
+const managedCommunitiesLoading = ref(false)
 async function loadMyManagedCommunities() {
   if (!isCustomer.value) return
+  managedCommunitiesLoading.value = true
   try {
     const { myCommunities } = await import('../../customer/community.js')
     const rows = await myCommunities(customer.value.id)
     // Same rule as the API's canHostEvent: owner, admins and moderators.
     myManagedCommunities.value = rows.filter(c => canModerateCommunity(c, customer.value.id))
   } catch { myManagedCommunities.value = [] }
+  finally { managedCommunitiesLoading.value = false }
 }
 function postAs(id, name) {
   communityId.value = id
   communityName.value = name
+  listPublic.value = false
+}
+function startPublicGame() { postAs('', ''); chooseType('game') }
+function selectManagedCommunity(event) {
+  const cm = myManagedCommunities.value.find(c => String(c.id) === event.target.value)
+  postAs(cm ? String(cm.id) : '', cm?.name || '')
 }
 
 // ── step model ──
@@ -1241,38 +1251,31 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         </div>
       </div>
 
-      <!-- Post as: yourself, or a community you own/admin -->
-      <div v-if="myManagedCommunities.length" class="hg-postas">
-        <span class="hg-postas-l">Post as</span>
-        <div class="hg-postas-chips">
-          <button type="button" class="hg-pa" :class="{ on: !communityId }" @click="postAs('', '')">
-            {{ customer?.full_name || 'Myself' }}
-          </button>
-          <button v-for="cm in myManagedCommunities" :key="cm.id" type="button" class="hg-pa"
-                  :class="{ on: communityId === cm.id }" @click="postAs(cm.id, cm.name)">
-            {{ cm.name }}
-          </button>
+      <section class="hg-audience" aria-labelledby="host-audience-title">
+        <h2 id="host-audience-title">Who can join your game?</h2>
+        <div class="hg-audience-options">
+          <div class="hg-audience-public">
+            <Gamepad2 :size="26" /><h3>Open to everyone</h3>
+            <p>Players book a spot and join after payment.</p>
+            <button type="button" class="hg-next" @click="startPublicGame">Skip &amp; choose venue <ArrowRight :size="17" /></button>
+          </div>
+          <div class="hg-audience-community">
+            <ShieldCheck :size="26" /><h3>Only approved players?</h3>
+            <p>Use a private community. Approve people once, then members can join your games.</p>
+            <button v-if="!communityChoiceOpen && !communityId" type="button" class="hg-audience-open" @click="communityChoiceOpen = true">Host for a community <ArrowRight :size="17" /></button>
+            <div v-else class="hg-audience-picker">
+              <label for="host-community">Your community</label>
+              <select id="host-community" :value="communityId" @change="selectManagedCommunity" :disabled="managedCommunitiesLoading">
+                <option value="">{{ managedCommunitiesLoading ? 'Loading communities…' : 'Choose a community' }}</option>
+                <option v-for="cm in myManagedCommunities" :key="cm.id" :value="String(cm.id)">{{ cm.name }} · {{ cm.is_private ? 'Private' : 'Open' }}</option>
+              </select>
+              <p v-if="communityId" class="hg-audience-selected">Members of {{ communityName }} can join. Private communities require approval first.</p>
+              <button v-if="communityId" type="button" class="hg-next" @click="chooseType('game')">Choose venue <ArrowRight :size="17" /></button>
+              <router-link class="hg-audience-create" to="/communities/new?next=host-game&amp;privacy=private">Create a private community <Plus :size="16" /></router-link>
+            </div>
+          </div>
         </div>
-        <small v-if="communityId" class="hg-postas-hint">Posting to {{ communityName || 'the community' }}. Players must join the community before joining your game.</small>
-      </div>
-
-      <div class="hg-choose">
-        <button class="hg-choice" @click="chooseType('game')">
-          <div class="hg-choice-ico game"><Gamepad2 :size="30" /></div>
-          <div class="hg-choice-t">Host a game</div>
-          <div class="hg-choice-d">For football, pickleball and other sports. Choose the level, book a listing and bring players together.</div><span class="hg-choice-go">Set up a game <ArrowRight :size="17" /></span>
-        </button>
-      </div>
-
-      <div class="hg-how">
-        <div class="hg-how-h">How it works</div>
-        <div class="hg-how-steps">
-          <div class="hg-how-step"><span class="hg-how-n">1</span><div><b>Set it up</b><span>Choose a venue and time, then set your spots and price.</span></div></div>
-          <div class="hg-how-step"><span class="hg-how-n">2</span><div><b>Players pay to join</b><span>Share your game. A player’s spot is confirmed after payment.</span></div></div>
-          <div class="hg-how-step"><span class="hg-how-n">3</span><div><b>Meet up &amp; play</b><span>Share updates and welcome your players. No join requests to approve.</span></div></div>
-        </div>
-        <div class="hg-rules"><ShieldCheck :size="16" /><span><b>Keep it respectful.</b> Keep games safe and respectful. Use a private community for a members-only game. Hosts who break this can be removed.</span></div>
-      </div>
+      </section>
     </template>
 
     <!-- WIZARD -->
@@ -1328,13 +1331,14 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         <label for="host-total-players" class="hg-l">How many total players are you hosting?</label>
         <p class="hg-note">Already confirmed + new players needed. Include yourself if you’re playing.</p>
         <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= Math.max(2, f.manual_participants.length)" @click="f.max_players = Math.max(2, f.manual_participants.length, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" placeholder="10" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
-        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p><div class="hg-seat-count" aria-live="polite"><div><input v-model.number="confirmedCount" aria-label="Already added players" type="number" min="0" :max="Number(f.max_players)" /><span>Already added · edit</span></div><div><b>{{ Number(f.max_players) || 0 }}</b><span>Total players</span></div><div class="open"><b>{{ openSpots }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
-        <p class="hg-free-note"><ShieldCheck :size="18" /> These places are free on Bookboll. Send invitations after publishing.</p>
+        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p><div class="hg-seat-count" aria-live="polite"><div class="hg-confirmed"><div class="hg-confirmed-control"><button type="button" aria-label="Fewer confirmed players" :disabled="confirmedCount <= 0" @click="confirmedCount--">−</button><input v-model.number="confirmedCount" aria-label="Already confirmed players" type="number" min="0" :max="Number(f.max_players)" /><button type="button" aria-label="More confirmed players" :disabled="confirmedCount >= Number(f.max_players || 0)" @click="confirmedCount++">+</button></div><span>Already confirmed</span></div><div><b>{{ Number(f.max_players) || 0 }}</b><span>Total players</span></div><div class="open"><b>{{ openSpots }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
         <div class="hg-seat-result">{{ f.manual_participants.length }} out of {{ Number(f.max_players) || 0 }} players added. <b>{{ openSpots }} {{ communityId ? 'spots open to community members' : 'spots open for public bookings' }}.</b></div>
         <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full <small>Free to join · pay only when offered a spot</small></label>
       </section>
       <section v-if="step === 3" class="hg-card"><template v-if="openSpots > 0">        <div class="hg-row">
-          <div><label class="hg-l">{{ type === 'tournament' ? 'Price per team' : 'Price per spot' }} ({{ currency }}) <span class="hg-tip" tabindex="0" aria-label="Price help"><Info :size="15" /><span role="tooltip">Set a price for each open spot, or use the suggested price below.</span></span></label><input ref="priceInput" :aria-invalid="mediaAttempted && !!basicsErrors.price_per_person" :aria-describedby="mediaAttempted && basicsErrors.price_per_person ? 'host-price-error' : undefined" aria-label="Price per person" v-model="f.price_per_person" type="number" :min="minimumSpotPrice" step="0.01" class="hg-in" placeholder="0" /><p v-if="mediaAttempted && basicsErrors.price_per_person" id="host-price-error" class="hg-field-error">{{ basicsErrors.price_per_person }}</p></div>
+          <div><label class="hg-l">{{ type === 'tournament' ? 'Price per team' : 'Price per spot' }} ({{ currency }}) <span class="hg-tip" tabindex="0" aria-label="Price help"><Info :size="15" /><span role="tooltip">Set a price for each open spot, or use the suggested price below.</span></span></label><input ref="priceInput" :aria-invalid="mediaAttempted && !!basicsErrors.price_per_person" :aria-describedby="mediaAttempted && basicsErrors.price_per_person ? 'host-price-error' : undefined" aria-label="Price per person" v-model="f.price_per_person" type="number" :min="minimumSpotPrice" step="0.01" class="hg-in" placeholder="0" /><p v-if="mediaAttempted && basicsErrors.price_per_person" id="host-price-error" class="hg-field-error">{{ basicsErrors.price_per_person }}</p>
+            <div v-if="projectedReturn < hostCharge.courtTotal" class="hg-price-tip" role="status"><Info :size="16" /><span>Cover your venue cost: try <b>{{ currency }} {{ recommendedPrice.toLocaleString() }}</b> per spot.</span><button type="button" @click="f.price_per_person = recommendedPrice">Use price</button></div>
+          </div>
         </div>
         <p v-if="minimumSpotPrice > 0" class="hg-minimum">Minimum {{ currency }} {{ minimumSpotPrice.toFixed(2) }} per spot — one tenth of the listing’s base price.</p>
         <p v-else-if="!ownSpot" class="hg-minimum">Your venue selection sets the minimum spot price. You can adjust it before publishing.</p>
@@ -1356,10 +1360,8 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <EventFeeSummary v-if="!depositError" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </section>
 
-        <div class="hg-community-callout"><ShieldCheck :size="20" /><div><b>Only your own group?</b><span>Host a members-only game through a community.</span></div><router-link to="/communities/new" target="_blank" rel="noopener">Create community <ArrowRight :size="15" /></router-link></div>
 
-        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Cover your booking</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><small>Assumes all {{ Number(f.max_players) || 0 }} players pay. Players you add pay you directly; Bookboll does not collect their contribution.</small></section>
-        <div v-if="openSpots > 0 && projectedReturn < hostCharge.courtTotal" class="hg-price-warning" role="status"><Info :size="22" /><div><b>We suggest to increase your price to cover the booking fees</b><p>Suggested price: {{ currency }} {{ recommendedPrice.toLocaleString() }} · based on {{ openSpots + manualContributors }} contributing players.</p><button type="button" class="hg-small-action" @click="f.price_per_person = recommendedPrice">Use suggested price</button></div></div>
+        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Tip: Cover your venue booking cost</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><small>Assumes all {{ Number(f.max_players) || 0 }} players pay. Players you add pay you directly; Bookboll does not collect their contribution.</small></section>
         </template><p v-if="!openSpots" class="hg-note">All places are already filled. No public spot payments or platform fees will be collected.</p>
 </section>
 
@@ -2519,6 +2521,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
 
 .hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-seat-count input{width:100%;max-width:100px;align-self:center;font:inherit;font-size:28px;font-weight:750;text-align:center;border:2px solid var(--brand);border-radius:8px;background:var(--surface);color:var(--brand);padding:8px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
+
 </style>
 
 <style scoped>
@@ -2592,4 +2595,9 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
 
 .hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-seat-count input{width:100%;max-width:100px;align-self:center;font:inherit;font-size:28px;font-weight:750;text-align:center;border:2px solid var(--brand);border-radius:8px;background:var(--surface);color:var(--brand);padding:8px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
+
+.hg-audience{margin:26px 0}.hg-audience>h2{font-size:20px;margin:0 0 18px}.hg-audience-options{display:grid;grid-template-columns:1fr 1fr;gap:20px}.hg-audience-options>div{padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--surface);display:flex;flex-direction:column;align-items:flex-start}.hg-audience-options>div>svg{color:var(--brand)}.hg-audience-options h3{font-size:18px;margin:16px 0 8px}.hg-audience-options p{font-size:14px;line-height:1.6;color:var(--text-muted);margin:0 0 20px}.hg-audience-options .hg-next{width:100%;justify-content:center;margin-top:auto}.hg-audience-options .hg-audience-community{background:var(--brand-tint,#eff6ff)}.hg-audience-open,.hg-audience-create{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;min-height:44px;border:1px solid var(--brand);border-radius:10px;color:var(--brand);background:var(--surface);font:inherit;font-weight:650;text-decoration:none;cursor:pointer}.hg-audience-open{width:100%;margin-top:auto}.hg-audience-picker{width:100%}.hg-audience-picker label{display:block;font-size:13px;font-weight:650;margin-bottom:8px}.hg-audience-picker select{width:100%;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit}.hg-audience-create{margin-top:12px;font-size:13px}.hg-audience-picker .hg-audience-selected{font-size:12px;margin:12px 0}
+.hg-confirmed-control{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}.hg-confirmed-control button{flex:0 0 36px;min-height:40px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--brand);font-size:22px;cursor:pointer}.hg-confirmed-control button:disabled{opacity:.35;cursor:default}.hg-seat-count .hg-confirmed-control input{width:56px;min-width:0;padding:6px 0;appearance:textfield;-moz-appearance:textfield}.hg-confirmed-control input::-webkit-inner-spin-button,.hg-confirmed-control input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.hg-price-tip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);font-size:12px;line-height:1.5}.hg-price-tip>svg{flex-shrink:0}.hg-price-tip>span{flex:1;min-width:140px}.hg-price-tip button{border:0;background:none;color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;font-weight:700;padding:6px;cursor:pointer}
+@media(max-width:650px){.hg-audience-options{grid-template-columns:1fr}.hg-audience-options>div{padding:20px}.hg-seat-count{grid-template-columns:1fr 1fr}.hg-seat-count>.hg-confirmed{grid-column:1/-1;border-bottom:1px solid var(--border);padding:14px}.hg-confirmed-control button{flex-basis:44px;min-height:44px}.hg-seat-count .hg-confirmed-control input{width:72px}.hg-price-tip{padding:10px}.hg-price-tip button{min-height:40px}}
+
 </style>

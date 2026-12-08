@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { customer, isCustomer, selectedCity, selectedCountry } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { pushToast } from '../../lib/toast.js'
@@ -15,8 +15,10 @@ import { ArrowLeft, ArrowRight, UsersRound, Check, Lock, Globe2, ImagePlus, Load
 
 useSeo({ title: 'Start a community', path: '/communities/new', noindex: true })
 const router = useRouter()
+const route = useRoute()
+const forGame = route.query.next === 'host-game'
 const step = ref(1), saving = ref(false), err = ref(''), ready = ref(false), restored = ref(false), heading = ref(null)
-const f = ref({ name: '', sport: '', description: '', cover_image: '', avatar_image: '', is_private: false, settings: normalizedPermissions(), country_id: selectedCountry.value?.id || null, city_id: selectedCity.value?.id || null })
+const f = ref({ name: '', sport: '', description: '', cover_image: '', avatar_image: '', is_private: forGame && route.query.privacy === 'private', settings: normalizedPermissions(), country_id: selectedCountry.value?.id || null, city_id: selectedCity.value?.id || null })
 const locationPicker = ref(null)
 // Location is part of the form: prefilled from the header, but the host decides.
 const location = computed({
@@ -100,7 +102,7 @@ async function publish() {
     if (result.error) { err.value = result.error; return }
     try { sessionStorage.removeItem(draftKey.value) } catch {}
     pushToast(result.settingsWarning || (result.community.name + ' is live!'), result.settingsWarning ? 'warning' : 'success')
-    router.push({ path: '/communities/' + result.community.id, query: result.settingsWarning ? { permissions: 'unconfirmed' } : {} })
+    router.push(forGame && !result.settingsWarning ? { path: '/host-game', query: { community: result.community.id } } : { path: '/communities/' + result.community.id, query: result.settingsWarning ? { permissions: 'unconfirmed' } : {} })
   } catch { err.value = 'We could not confirm creation. Check Your communities before trying again.' }
   finally { saving.value = false }
 }
@@ -108,7 +110,7 @@ async function publish() {
 <template>
   <div class="community-journey">
     <router-link to="/communities" class="journey-back"><ArrowLeft :size="17" /> Communities</router-link>
-    <header class="journey-title"><h1>Start a community</h1><p>Bring your people together. Set it up your way, then invite your first members.</p></header>
+    <header class="journey-title"><h1>Start a community</h1><p>{{ forGame ? 'Create your community, then return to set up your game.' : 'Bring your people together. Set it up your way, then invite your first members.' }}</p></header>
     <p v-if="restored" class="journey-draft" role="status">Your unfinished community has been restored.</p>
     <div class="journey-layout">
       <nav class="journey-progress" aria-label="Creation progress">

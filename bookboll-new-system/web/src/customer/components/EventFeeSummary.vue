@@ -8,12 +8,11 @@ const amount = value => Number(value || 0).toLocaleString(undefined, {maximumFra
 </script>
 <template>
   <section class="event-fee" aria-label="Spot payment breakdown">
-    <div class="event-fee-heading"><h3><CreditCard :size="18" /> For each {{ unit }}</h3><span>No spot fees upfront</span></div>
+    <div class="event-fee-heading"><h3><CreditCard :size="18" /> Breakdown</h3></div>
     <dl class="event-fee-amounts">
-      <div><dt>Guest pays online</dt><dd>{{ currency }} {{ amount(split.onlineDue) }}</dd><p>{{ mode === 'deposit' ? 'Your chosen deposit' : 'The full spot price' }}</p></div>
       <div><dt>Bookboll fee</dt><dd>{{ currency }} {{ amount(split.platformFee) }}</dd><p>{{ split.rate }}% · includes processing costs</p></div>
-<div v-if="mode === 'deposit'" class="event-fee-cash"><dt>💵 You collect on arrival</dt><dd>{{ currency }} {{ amount(split.arrivalDue) }}</dd><p>Paid directly to you by the guest</p></div>
       <div v-if="split.hostCredit > 0 || mode === 'full_online'" class="event-fee-total"><dt>Your booking credit</dt><dd>{{ currency }} {{ amount(split.hostCredit) }}</dd><p>Available after the event and funds clear</p></div>
+      <div v-if="mode === 'deposit'" class="event-fee-cash"><dt>💵 You collect on arrival</dt><dd>{{ currency }} {{ amount(split.arrivalDue) }}</dd><p>Paid directly to you by the guest</p></div>
     </dl>
     <div class="event-fee-note"><Info :size="16" /><p>Your credit pays for future Bookboll bookings. It cannot be withdrawn or exchanged for cash.</p></div>
   </section>
