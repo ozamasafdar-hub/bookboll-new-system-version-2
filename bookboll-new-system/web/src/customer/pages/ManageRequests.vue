@@ -5,22 +5,23 @@
  * games, hangouts AND tournaments (all `hosted_games` rows). Filter + search make a big
  * pile manageable; accept/decline/remove mirror the inline actions they replaced.
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
-import { customer, isCustomer } from '../../lib/customerSession.js'
-import { loadGame, loadGameRequests, respondToRequest, markAttendance, acceptAllRequests, addGameParticipant } from '../../customer/apiGames.js'
+import { customer, isCustomer, selectedCountry } from '../../lib/customerSession.js'
+import { loadGame, loadGameRequests, respondToRequest, markAttendance, acceptAllRequests, addGameParticipant, inviteGameParticipant } from '../../customer/apiGames.js'
 import { totalGames } from '../../customer/bracket.js'
 import { meetupState } from '../../customer/meetup.js'
 import { pushToast } from '../../lib/toast.js'
 import { useConfirm } from '../../lib/confirm.js'
 import { useSeo } from '../../lib/seo.js'
+import PhoneInput from '../components/PhoneInput.vue'
 import FormAnswers from '../../components/FormAnswers.vue'
 import WhatsappIcon from '../../components/WhatsappIcon.vue'
-import { ArrowLeft, Users, Check, X, Phone, Search, Trophy, Clock, UserCheck, UserX, Star, Plus, ShieldCheck } from 'lucide-vue-next'
+import { ArrowLeft, Users, Check, X, Phone, Search, Trophy, Clock, UserCheck, UserX, Star, Plus, ShieldCheck, Mail, Send, CreditCard, Banknote, Copy, RefreshCw } from 'lucide-vue-next'
 
 const route = useRoute()
 const confirm = useConfirm()
-useSeo({ title: 'Manage requests', noindex: true, path: route.path })
+useSeo({ title: 'Manage participants', noindex: true, path: route.path })
 
 const game = ref(null)
 const instantPaid = computed(() => Number(game.value?.payment_model_version) === 2)
@@ -31,18 +32,44 @@ const busyId = ref('')
 const fStatus = ref('pending')   // default to the ones that need action
 const q = ref('')
 const adding = ref(false), addBusy = ref(false), addError = ref('')
-const newPlayer = ref({name:'',email:'',phone:'',request_key:''})
-function openAdd() {newPlayer.value={name:'',email:'',phone:'',request_key:crypto.randomUUID()};addError.value='';adding.value=true}
-async function savePlayer() {
-  if (!newPlayer.value.email.trim() && !newPlayer.value.phone.trim()) { addError.value='Add an email or WhatsApp number for this player.'; return }
-  addBusy.value=true;addError.value=''
+const inviteTarget = ref(null), channel = ref('email'), contact = ref({email:'',phone:''})
+const countryIso = computed(() => selectedCountry.value?.iso_code || (navigator.language?.split('-')[1]) || '')
+async function openAdd() {
+  addBusy.value=true; err.value=''
   try {
-    const result=await addGameParticipant(game.value.id,newPlayer.value)
-    if(result.error){addError.value=result.error;return}
-    requests.value=await loadGameRequests(game.value.id);fStatus.value='accepted';adding.value=false
-    pushToast('Player added. No payment required.')
+    const result=await addGameParticipant(game.value.id,{request_key:crypto.randomUUID()})
+    if(result.error){err.value=result.error;return}
+    requests.value=await loadGameRequests(game.value.id);fStatus.value='accepted'
+    pushToast('Place added. Invite your player when ready.')
   } finally {addBusy.value=false}
 }
+function openInvite(player) {inviteTarget.value=player;contact.value={email:'',phone:''};channel.value='email';addError.value='';adding.value=true;nextTick(()=>document.getElementById('invite-title')?.focus())}
+async function sendInvite() {
+  const payload={email:channel.value!=='whatsapp'?contact.value.email.trim():'',phone:channel.value!=='email'?contact.value.phone.replace(/[^+0-9]/g,''):''}
+  if ((!payload.email && channel.value!=='whatsapp') || (!payload.phone && channel.value!=='email')) {addError.value='Enter the contact details below.';return}
+  if (payload.phone && !/^\+[1-9][0-9]{6,14}$/.test(payload.phone)) {addError.value='Enter a valid number including its country code.';return}
+  addBusy.value=true;addError.value=''
+  try {
+    const result=await inviteGameParticipant(game.value.id,inviteTarget.value.id,payload)
+    if(result.error){addError.value=result.error;return}
+    requests.value=await loadGameRequests(game.value.id);adding.value=false;pushToast('Invitation queued. Check delivery below the player.')
+  } finally {addBusy.value=false}
+}
+function trapInviteFocus(event) {
+  const items=[...event.currentTarget.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')].filter(el=>el.getClientRects().length)
+  if (!items.length) return
+  const first=items[0],last=items[items.length-1]
+  if (event.shiftKey && (document.activeElement===first || document.activeElement.id==='invite-title')) {event.preventDefault();last.focus()}
+  else if (!event.shiftKey && document.activeElement===last) {event.preventDefault();first.focus()}
+}
+async function copyInvite(player) {
+  try { await navigator.clipboard.writeText(`${location.origin}/games/${game.value.id}?invite=${encodeURIComponent(player.invitation_code)}`);pushToast('Private invitation link copied') }
+  catch {err.value='Could not copy. Use the invitation code shown on the player.'}
+}
+function money(value, currency=game.value?.currency) { return `${currency || ''} ${Number(value || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}` }
+const paidTotal=computed(()=>accepted.value.reduce((n,r)=>n+Number(r.amount_paid||0),0))
+const arrivalTotal=computed(()=>accepted.value.filter(r=>!r.host_added).reduce((n,r)=>n+Number(r.arrival_due||0),0))
+const placesHeld=computed(()=>awaitingPayment.value.filter(r=>r.seat_reserved_until && new Date(r.seat_reserved_until)>new Date()).length)
 
 const isTournament = computed(() => game.value?.game_type === 'tournament')
 // Accurate type label, matching GameCard / GameDetail (game_type 'event' = hangout).
@@ -58,13 +85,14 @@ const awaitingPayment = computed(() => requests.value.filter(r => r.status === '
 const accepted = computed(() => requests.value.filter(r => r.status === 'accepted'))
 const rejected = computed(() => requests.value.filter(r => r.status === 'rejected'))
 const waitlisted = computed(() => requests.value.filter(r => r.status === 'waitlisted'))
-const capFull = computed(() => cap.value > 0 && accepted.value.length >= cap.value)
+const capFull = computed(() => cap.value > 0 && accepted.value.length + placesHeld.value >= cap.value)
 
 const TABS = computed(() => {
   if (instantPaid.value) return [
     { key:'accepted',label:'Confirmed',n:accepted.value.length },
     { key:'payment_pending',label:'Awaiting payment',n:awaitingPayment.value.length },
     ...(waitlisted.value.length ? [{key:'waitlisted',label:'Waitlist',n:waitlisted.value.length}] : []),
+    {key:'rejected',label:'Removed',n:rejected.value.length},
     {key:'all',label:'All',n:requests.value.length},
   ]
   const t = [
@@ -111,7 +139,8 @@ watch(() => customer.value?.id, load)
 
 async function decide(req, status) {
   if (instantPaid.value && status === 'accepted') return
-  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment will be refunded. Any booking credit from this spot will be reversed.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
+  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment will be refunded automatically. Bookboll covers processing costs; your credit from this spot is reversed.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
+  if (req.host_added && status === 'rejected' && !(await confirm({title:'Remove this place?',message:'The invitation will stop working and a place will open for another player.',confirmText:'Remove place',cancelText:'Keep player'}))) return
   busyId.value = req.id
   const { error } = await respondToRequest(req.id, status)
   busyId.value = ''
@@ -143,176 +172,40 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
 
 <template>
   <div class="mrq">
-    <router-link :to="backPath" class="cback"><ArrowLeft :size="16" /> Back to {{ game ? typeWord : 'event' }}</router-link>
-
-    <div v-if="loading" class="mrq-msg">Loading…</div>
-    <div v-else-if="!game" class="mrq-msg">Event not found.</div>
-    <div v-else-if="!isHost" class="mrq-msg">Only the host can manage requests for this {{ typeWord }}.</div>
-
+    <router-link :to="backPath" class="cback"><ArrowLeft :size="16" /> Back to game</router-link>
+    <p v-if="loading" class="mrq-empty">Loading players…</p>
+    <p v-else-if="!game || !isHost" class="mrq-empty">Only the host can manage this game.</p>
     <template v-else>
-      <header class="mrq-head">
-        <div class="mrq-head-main">
-          <div class="mrq-badge"><component :is="isTournament ? Trophy : Users" :size="14" /> {{ typeLabel }}</div>
-          <h1>{{ game.title || game.sport }}</h1>
-          <p v-if="instantPaid" class="mrq-sub">{{ accepted.length }}{{ cap ? ` of ${cap}` : '' }} players confirmed. Spots are confirmed automatically after payment.</p>
-          <p v-else class="mrq-sub">Accept the {{ unitLabel }} you want in{{ cap ? ` — ${accepted.length} of ${cap} confirmed` : '' }}. Decline the rest.</p>
-        </div>
-        <div v-if="!instantPaid && pending.length && !capFull" class="mrq-head-cta">
-          <template v-if="confirmAll">
-            <button type="button" class="mrq-acceptall confirm" :disabled="acceptAllBusy" @click="acceptAll"><Check :size="16" /> Confirm — accept {{ pending.length }}</button>
-            <button type="button" class="mrq-acceptall cancel" :disabled="acceptAllBusy" title="Cancel" @click="confirmAll = false"><X :size="16" /></button>
-          </template>
-          <button v-else type="button" class="mrq-acceptall" :disabled="acceptAllBusy" @click="acceptAll">
-            <Check :size="16" /> {{ acceptAllBusy ? 'Accepting…' : `Accept all (${pending.length})` }}
-          </button>
-        </div>
-      </header>
-
-      <section v-if="game.status!=='cancelled' && lifeState!=='archived'" class="mrq-add">
-        <div><h2>Add someone you already know</h2><p><ShieldCheck :size="15"/> No platform fees. No payment required from this player.</p></div>
-        <button type="button" class="mrq-add-button" :disabled="capFull" @click="openAdd"><Plus :size="17"/> Add player</button>
+      <header class="mrq-head"><div><span class="eyebrow">YOUR GAME</span><h1>Manage participants</h1><p>{{ game.title || game.sport }}</p></div><button class="quiet" @click="load"><RefreshCw :size="16" /> Refresh</button></header>
+      <section class="roster-overview" aria-label="Player and payment totals">
+        <div><Users :size="19" /><strong>{{ accepted.length }} <small>/ {{cap}}</small></strong><span>Confirmed players</span></div>
+        <div class="paid"><CreditCard :size="19" /><strong>{{money(paidTotal)}}</strong><span>Paid online</span></div>
+        <div class="arrival"><Banknote :size="19" /><strong>{{money(arrivalTotal)}}</strong><span>Due on arrival</span></div>
       </section>
-      <form v-if="adding" class="mrq-add-form" @submit.prevent="savePlayer">
-        <label>Player name (optional)<input v-model.trim="newPlayer.name" maxlength="120" autocomplete="off"/></label>
-        <label>Email <small>Email or WhatsApp required</small><input v-model.trim="newPlayer.email" type="email" maxlength="191"/></label>
-        <label>WhatsApp <small>Include country code</small><input v-model.trim="newPlayer.phone" type="tel" pattern="\+[1-9][0-9]{6,14}" placeholder="+974…"/></label>
-        <p v-if="addError" role="alert" class="mrq-add-error">{{addError}}</p>
-        <div class="mrq-add-actions"><button type="button" :disabled="addBusy" @click="adding=false">Cancel</button><button class="mrq-add-button" :disabled="addBusy">{{addBusy?'Adding…':'Add free player'}}</button></div>
-      </form>
-
-      <!-- Confirmed-capacity hint for tournaments/capped events -->
-      <div v-if="capFull" class="mrq-full"><Check :size="15" /> All {{ cap }} spots are filled.</div>
-
-      <div class="mrq-tabs" role="tablist">
-        <button v-for="tb in TABS" :key="tb.key" type="button" class="mrq-tab" :class="{ on: fStatus === tb.key }"
-          :aria-pressed="fStatus === tb.key" @click="fStatus = tb.key">
-          {{ tb.label }}<span v-if="tb.n" class="mrq-tab-n">{{ tb.n }}</span>
-        </button>
-      </div>
-
-      <div class="mrq-search">
-        <Search :size="16" />
-        <input v-model="q" type="search" :placeholder="`Search ${unitLabel} by name…`" />
-      </div>
-
-      <div v-if="err" class="mrq-err">{{ err }}</div>
-
-      <div v-if="!shown.length" class="mrq-empty">
-        <Users :size="30" />
-        <p>{{ q ? 'No matches for your search.' : (requests.length ? 'Nothing in this tab.' : 'No requests yet — share your ' + typeWord + ' so ' + unitLabel + ' can join!') }}</p>
-      </div>
-
-      <div v-else class="mrq-grid">
-        <div v-for="r in shown" :key="r.id" class="reqcard" :class="'rs-' + r.status">
-          <div class="reqcard-top">
-            <router-link v-if="r.joiner_customer_id" :to="`/u/${r.joiner_customer_id}`" class="req-name req-name-link">{{ r.joiner_name }}</router-link>
-            <div v-else class="req-name">{{ r.joiner_name }}</div>
-            <span class="req-pill" :class="PILL[r.status]">{{ r.status === 'payment_pending' ? 'Awaiting payment' : r.status === 'accepted' ? 'Confirmed' : r.status }}</span>
+      <section class="mrq-add" v-if="game.status!=='cancelled' && lifeState!=='archived'"><div><h2>Your own players</h2><p>No platform fee. No payment on Bookboll.</p></div><button class="primary" :disabled="capFull || addBusy" @click="openAdd"><Plus :size="18" /> {{ addBusy?'Adding…':'Add player' }}</button></section>
+      <p v-if="waitlisted.length || placesHeld" class="waitlist-note"><Clock :size="16" /> {{ waitlisted.length }} waiting · {{ placesHeld }} places held for payment <span>When a place opens, the next player gets 30 minutes to pay.</span></p>
+      <p v-if="err" class="error" role="alert">{{err}}</p>
+      <section class="roster-list">
+        <div class="roster-tools"><div class="mrq-tabs"><button v-for="tab in TABS" :key="tab.key" :class="{on:fStatus===tab.key}" :aria-pressed="fStatus===tab.key" @click="fStatus=tab.key">{{tab.label}} <span>{{tab.n}}</span></button></div><label class="mrq-search"><Search :size="17"/><input v-model="q" type="search" aria-label="Search players" placeholder="Search players"/></label></div>
+        <div v-if="!shown.length" class="mrq-empty"><Users :size="28"/><p>{{q?'No matching players.':'No players in this view yet.'}}</p></div>
+        <article v-for="r in shown" :key="r.id" class="player-row">
+          <div class="player-main"><span class="player-avatar" :class="{manual:r.host_added}"><Users :size="20"/></span><div><strong>{{r.joiner_name || 'Player'}}</strong><div class="player-tags"><span class="status" :class="r.status">{{r.status==='accepted'?'Confirmed':r.status==='rejected'?'Removed':r.status==='payment_pending'?'Awaiting payment':r.status}}</span><span v-if="r.host_added">Added by you · free place</span></div></div></div>
+          <div v-if="!r.host_added" class="player-money"><div><span>Paid online</span><b>{{money(r.amount_paid,r.currency)}}</b></div><div v-if="r.status==='accepted' || r.status==='payment_pending'"><span>Due on arrival</span><b class="arrival-text">{{money(r.arrival_due,r.currency)}}</b></div><div v-if="r.payment_status==='refunded'"><span>Refunded</span><b>{{money(r.amount_refunded,r.currency)}}</b></div><span v-else-if="r.payment_status==='refund_pending'" class="refund-pending">Refund processing</span></div>
+          <div class="player-actions">
+            <button v-if="r.host_added && r.status==='accepted' && !r.invitation_code && !r.invitation_claimed" class="primary compact" @click="openInvite(r)"><Send :size="15"/> Invite</button>
+            <button v-if="r.invitation_code" class="quiet" @click="copyInvite(r)"><Copy :size="15"/> Copy invite</button>
+            <button v-if="r.status==='accepted'" class="remove" :disabled="busyId===r.id" @click="decide(r,'rejected')"><X :size="15"/> {{r.payment_status==='paid'?'Remove & refund':'Remove'}}</button>
+            <template v-if="!instantPaid && r.status==='pending'"><button class="primary compact" :disabled="busyId===r.id || capFull" @click="decide(r,'accepted')">Accept</button><button class="remove" :disabled="busyId===r.id" @click="decide(r,'rejected')">Decline</button></template>
           </div>
-          <div v-if="r.host_added" class="req-invitation"><b>Added by you · no payment required</b><span v-for="(status, channel) in r.invitation_delivery" :key="channel" v-show="status !== 'not_requested'">{{ channel === 'email' ? 'Email' : 'WhatsApp' }}: {{ ({pending:'Queued',sending:'Sending',sent:'Sent',preview:'Preview only · not sent',needs_review:'Not confirmed · needs attention'})[status] || status }}</span></div>
-          <p v-if="instantPaid && r.payment_status === 'paid'" class="req-msg">Paid online: {{ r.currency || game.currency }} {{ Number(r.amount_paid || 0).toLocaleString() }}<span v-if="Number(r.arrival_due) > 0"> · {{ r.currency || game.currency }} {{ Number(r.arrival_due).toLocaleString() }} due to you on arrival</span></p>
-          <!-- Refund / no-show markers -->
-          <div v-if="r.refund_state === 'refunded' || r.refund_state === 'forfeited'" class="req-aids">
-            <span v-if="r.refund_state === 'refunded'" class="req-aid refund">Refunded</span>
-            <span v-else-if="r.refund_state === 'forfeited'" class="req-aid forfeit">No-show — forfeited</span>
-          </div>
-          <p v-if="r.joiner_message" class="req-msg">"{{ r.joiner_message }}"</p>
-          <FormAnswers v-if="game.signup_form && game.signup_form.length" :fields="game.signup_form" :answers="r.form_answers || {}" />
-          <div class="req-contact">
-            <a v-if="r.joiner_whatsapp" :href="waLink(r.joiner_whatsapp)" target="_blank" class="req-wa" title="WhatsApp"><WhatsappIcon :size="16" /></a>
-            <a v-if="r.joiner_phone" :href="`tel:${r.joiner_phone}`" class="req-tel"><Phone :size="14" /> {{ r.joiner_phone }}</a>
-          </div>
-          <div v-if="!instantPaid && (r.status === 'pending' || r.status === 'waitlisted')" class="req-actions">
-            <button class="req-accept" :disabled="busyId === r.id" @click="decide(r, 'accepted')"><Check :size="16" /> Accept</button>
-            <button class="req-reject" :disabled="busyId === r.id" @click="decide(r, 'rejected')"><X :size="16" /> Decline</button>
-          </div>
-          <!-- Live/ended: attendance marking replaces Remove — powers reliability + forfeits -->
-          <div v-else-if="r.status === 'accepted' && attendanceMode" class="req-actions">
-            <button class="req-att show" :class="{ on: r.attended === true }" :disabled="busyId === r.id" @click="setAttendance(r, true)"><UserCheck :size="15" /> Showed up</button>
-            <button class="req-att noshow" :class="{ on: r.attended === false }" :disabled="busyId === r.id" @click="setAttendance(r, false)"><UserX :size="15" /> No-show</button>
-          </div>
-          <div v-else-if="r.status === 'accepted'" class="req-actions">
-            <button class="req-reject" :disabled="busyId === r.id" @click="decide(r, 'rejected')"><X :size="16" /> Remove</button>
-          </div>
-          <div v-else-if="!instantPaid && r.status === 'rejected'" class="req-actions">
-            <button class="req-accept ghost" :disabled="busyId === r.id || capFull" @click="decide(r, 'accepted')"><Check :size="16" /> Accept instead</button>
-          </div>
-        </div>
-      </div>
+          <div v-if="r.invitation_code" class="invite-code"><span>Private code</span><code>{{r.invitation_code}}</code><span v-for="(state,channelName) in r.invitation_delivery" :key="channelName" v-show="state!=='not_requested'">{{channelName==='email'?'Email':'WhatsApp'}}: {{({pending:'Queued',sending:'Sending',sent:'Sent',preview:'Preview · not sent',needs_review:'Needs attention'})[state] || state}}</span></div>
+          <div v-if="r.status==='accepted' && attendanceMode" class="attendance"><span>Attendance</span><button :class="{selected:r.attended===true}" :disabled="busyId===r.id" @click="setAttendance(r,true)"><UserCheck :size="15"/> Arrived</button><button :class="{selected:r.attended===false}" :disabled="busyId===r.id" @click="setAttendance(r,false)">No-show</button></div>
+        </article>
+      </section>
     </template>
+    <Teleport to="body"><div v-if="adding" class="invite-overlay" @click.self="!addBusy && (adding=false)" @keydown.esc="!addBusy && (adding=false)" @keydown.tab="trapInviteFocus"><section class="invite-dialog" role="dialog" aria-modal="true" aria-labelledby="invite-title"><header><span class="invite-icon"><Send :size="22"/></span><button class="quiet" aria-label="Close invitation" :disabled="addBusy" @click="adding=false"><X :size="20"/></button></header><h2 id="invite-title" tabindex="-1">Invite your player</h2><p>{{inviteTarget?.joiner_name}} · free place</p><form @submit.prevent="sendInvite"><fieldset><legend>Send invitation by</legend><label v-for="option in ['email','whatsapp','both']" :key="option" :class="{selected:channel===option}"><input v-model="channel" type="radio" :value="option"/>{{option==='email'?'Email':option==='whatsapp'?'WhatsApp':'Both'}}</label></fieldset><label v-if="channel!=='whatsapp'" class="contact-field">Email<input v-model="contact.email" required type="email" placeholder="player@example.com" :aria-invalid="!!addError"/></label><div v-if="channel!=='email'" class="contact-field"><label for="invite-phone">WhatsApp number</label><PhoneInput v-model="contact.phone" input-id="invite-phone" :default-iso="countryIso" :invalid="!!addError" described-by="invite-error"/></div><p v-if="addError" id="invite-error" class="error" role="alert">{{addError}}</p><p class="invite-help"><ShieldCheck :size="16"/> A private code confirms this place. No checkout.</p><footer><button type="button" class="quiet" :disabled="addBusy" @click="adding=false">Cancel</button><button class="primary" :disabled="addBusy"><Send :size="16"/> {{addBusy?'Sending…':'Send invitation'}}</button></footer></form></section></div></Teleport>
   </div>
 </template>
-
 <style scoped>
-.mrq-add{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--success-bg,#ecfdf5);border:1px solid var(--success-border,#bbf7d0);border-radius:12px;padding:18px;margin:20px 0}.mrq-add h2{font-size:16px;margin:0 0 7px}.mrq-add p{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:var(--success-ink,#047857)}.mrq-add-button{display:inline-flex;justify-content:center;align-items:center;gap:6px;border:0;border-radius:9px;background:var(--brand,#1768ff);color:var(--brand-contrast,#fff);font:inherit;font-weight:700;padding:12px 16px;cursor:pointer;white-space:nowrap}.mrq-add-button:disabled{opacity:.5;cursor:default}.mrq-add-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:20px;background:var(--surface)}.mrq-add-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.mrq-add-form small{font-weight:400;color:var(--text-muted)}.mrq-add-form input{min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface);color:var(--text);font:inherit}.mrq-add-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:12px}.mrq-add-actions>button:first-child{background:var(--surface);color:var(--text);border:1px solid var(--border);padding:10px 16px;border-radius:8px}.mrq-add-error{grid-column:1/-1;color:var(--danger-ink,#b91c1c)}@media(max-width:600px){.mrq-add{align-items:stretch;flex-direction:column}.mrq-add-form{grid-template-columns:1fr}.mrq-add p{align-items:flex-start}.mrq-add p svg{flex-shrink:0}}
-.req-invitation{display:flex;flex-direction:column;gap:5px;padding:10px 0;font-size:12px;color:var(--success-ink,#047857)}.req-invitation span{color:var(--text-muted);font-size:11px}
-
-.mrq { max-width: 920px; margin: 0 auto; }
-.cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; }
-.mrq-msg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
-.mrq-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
-.mrq-head-main { min-width: 0; }
-.mrq-badge { display: inline-flex; align-items: center; gap: 6px; background: var(--danger-bg, #ffe4e6); color: var(--danger-ink, #be123c); font-size: 12.5px; font-weight: 800; padding: 4px 11px; border-radius: 999px; }
-.mrq-head h1 { font-size: 24px; font-weight: 900; color: var(--text, #0f172a); margin: 10px 0 3px; }
-.mrq-sub { font-size: 14px; color: var(--text-muted, #64748b); margin: 0; }
-.mrq-head-cta { display: flex; gap: 8px; flex-shrink: 0; }
-.mrq-acceptall { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; background: #16a34a; color: #fff; font: inherit; font-weight: 800; font-size: 14px; padding: 11px 18px; border: none; border-radius: 999px; cursor: pointer; min-height: 44px; }
-.mrq-acceptall.confirm { background: #15803d; }
-.mrq-acceptall.cancel { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #b91c1c); padding: 11px 14px; }
-.mrq-acceptall:disabled { opacity: .6; cursor: not-allowed; }
-.mrq-full { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; color: var(--success-ink, #15803d); background: var(--success-bg, #f0fdf4); border: 1px solid var(--success-border, #bbf7d0); border-radius: 12px; padding: 10px 13px; margin-bottom: 14px; }
-
-.mrq-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
-.mrq-tabs::-webkit-scrollbar { display: none; }
-.mrq-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border: 1.5px solid var(--border, #e2e8f0); background: var(--surface, #ffffff); color: var(--text-muted, #64748b); font: inherit; font-weight: 800; font-size: 13px; padding: 8px 14px; border-radius: 999px; cursor: pointer; }
-.mrq-tab.on { background: #e11d48; border-color: #e11d48; color: #fff; }
-.mrq-tab-n { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #be123c); }
-.mrq-tab.on .mrq-tab-n { background: rgba(255,255,255,.25); color: #fff; }
-
-.mrq-search { display: flex; align-items: center; gap: 8px; border: 1.5px solid var(--border, #e2e8f0); background: var(--surface, #ffffff); border-radius: 12px; padding: 0 12px; margin: 4px 0 16px; color: var(--text-light, #94a3b8); }
-.mrq-search input { flex: 1; border: none; outline: none; background: none; font: inherit; font-size: 15px; padding: 11px 0; color: var(--text, #0f172a); }
-.mrq-err { font-size: 13px; color: var(--danger-ink, #dc2626); margin-bottom: 12px; }
-.mrq-empty { text-align: center; padding: 40px 20px; color: var(--text-light, #94a3b8); }
-.mrq-empty p { margin: 10px 0 0; font-size: 14px; }
-
-.mrq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(258px, 1fr)); gap: 12px; }
-.reqcard { background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 16px; }
-.reqcard.rs-accepted { border-color: var(--success-border, #86efac); background: var(--success-bg, #f0fdf4); }
-.reqcard.rs-rejected { opacity: .72; }
-.reqcard-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.req-name { font-size: 16px; font-weight: 800; color: var(--text, #0f172a); min-width: 0; overflow-wrap: anywhere; }
-.req-name-link { text-decoration: none; }
-.req-name-link:hover { color: var(--brand-ink, var(--brand)); text-decoration: underline; }
-.req-pill { font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
-.rp-pending { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
-.rp-accepted { background: var(--success-bg, #dcfce7); color: var(--success-ink, #166534); }
-.rp-rejected { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #991b1b); }
-.req-msg { font-size: 14px; color: var(--text-secondary, #475569); font-style: italic; margin: 8px 0; }
-.req-contact { display: flex; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
-.req-wa { display: inline-flex; align-items: center; gap: 6px; background: #25d366; color: #fff; font-weight: 700; font-size: 13px; padding: 7px 12px; border-radius: 999px; text-decoration: none; }
-.req-tel { display: inline-flex; align-items: center; gap: 6px; background: var(--bg, #f1f5f9); color: var(--text-secondary, #334155); font-weight: 700; font-size: 13px; padding: 7px 12px; border-radius: 999px; text-decoration: none; }
-.req-actions { display: flex; gap: 10px; margin-top: 6px; }
-.req-accept, .req-reject { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 800; font-size: 14px; padding: 10px; border-radius: 10px; border: none; cursor: pointer; min-height: 42px; }
-.req-accept { background: #16a34a; color: #fff; }
-.req-accept.ghost { background: var(--surface, #fff); color: var(--success-ink, #16a34a); border: 1.5px solid var(--success-border, #86efac); }
-.req-reject { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #b91c1c); }
-.req-accept:disabled, .req-reject:disabled { opacity: .55; cursor: not-allowed; }
-/* Refund / no-show marker chips */
-.req-aids { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
-.req-aid { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; }
-.req-aid.refund { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1d4ed8); }
-.req-aid.forfeit { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #b91c1c); }
-/* Attendance toggles */
-.req-att { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 800; font-size: 13.5px; padding: 10px; border-radius: 10px; border: 1.5px solid var(--border, #e2e8f0); background: none; color: var(--text-muted, #64748b); cursor: pointer; min-height: 42px; }
-.req-att.show.on { background: #16a34a; border-color: #16a34a; color: #fff; }
-.req-att.noshow.on { background: #dc2626; border-color: #dc2626; color: #fff; }
-.req-att:disabled { opacity: .55; }
-
-@media (max-width: 560px) {
-  .mrq-head { flex-direction: column; gap: 12px; }
-  .mrq-head h1 { font-size: 20px; }
-  .mrq-head-cta { width: 100%; }
-  .mrq-acceptall { flex: 1; }
-  .mrq-grid { grid-template-columns: 1fr; }
-}
+.mrq{max-width:1080px;margin:0 auto;padding-bottom:40px;color:var(--text)}.cback{display:inline-flex;align-items:center;gap:7px;color:var(--brand);text-decoration:none;font-size:13px;font-weight:650;margin:8px 0 24px}.mrq-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}.eyebrow{font-size:11px;font-weight:750;letter-spacing:.08em;color:var(--brand)}h1{font-size:30px;letter-spacing:-.7px;margin:7px 0}h2{font-size:17px;margin:0 0 6px}.mrq-head p,.mrq-add p{margin:0;color:var(--text-muted);font-size:14px}.roster-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}.roster-overview>div{display:grid;gap:8px;padding:22px;background:var(--surface);border:1px solid var(--border);border-radius:14px}.roster-overview svg{color:var(--brand)}.roster-overview strong{font-size:24px;letter-spacing:-.4px}.roster-overview strong small{font-size:16px;color:var(--text-muted)}.roster-overview span{font-size:12px;color:var(--text-muted)}.roster-overview .paid{background:var(--success-bg,#effaf5);border-color:#c9e8d9}.roster-overview .paid svg,.roster-overview .paid strong{color:#087653}.roster-overview .arrival{background:var(--warning-bg,#fffbef);border-color:#efe1b7}.arrival-text,.roster-overview .arrival strong,.roster-overview .arrival svg{color:#906414}.mrq-add{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px;border:1px solid var(--border);border-radius:14px;background:var(--surface);margin-bottom:18px}button{font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary,.quiet,.remove,.attendance button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:10px 15px;border-radius:9px;font-size:13px;font-weight:650;border:1px solid transparent;text-decoration:none}.primary{background:var(--brand,#1768ff);color:white}.quiet{background:var(--surface);border-color:var(--border);color:var(--text)}.remove{color:#b42336;background:var(--danger-bg,#fff1f2);border-color:#f1d4da}.compact{padding:8px 12px}.waitlist-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);line-height:1.6;margin:18px 0}.waitlist-note>span{flex-basis:100%;margin-left:24px}.roster-list{border:1px solid var(--border);background:var(--surface);border-radius:14px;overflow:hidden}.roster-tools{padding:18px;border-bottom:1px solid var(--border)}.mrq-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:15px}.mrq-tabs button{display:flex;align-items:center;gap:7px;white-space:nowrap;border:0;border-radius:8px;padding:9px 11px;font-size:12px;font-weight:650;background:transparent;color:var(--text-muted)}.mrq-tabs button.on{background:var(--brand-tint,#edf3ff);color:var(--brand)}.mrq-tabs button span{font-size:11px;opacity:.75}.mrq-search{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;color:var(--text-muted)}.mrq-search input{border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:13px;min-width:0;width:100%}.player-row{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:16px;align-items:center;padding:22px 20px;border-bottom:1px solid var(--border)}.player-row:last-child{border-bottom:0}.player-main{display:flex;gap:12px;align-items:center;min-width:0}.player-main strong{font-size:14px;overflow-wrap:anywhere}.player-avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--brand-tint,#edf3ff);color:var(--brand);flex-shrink:0}.player-avatar.manual{background:#e9f6ef;color:#087653}.player-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--text-muted);margin-top:7px}.status{padding:4px 7px;border-radius:5px;background:var(--canvas)}.status.accepted{background:#e9f6ef;color:#087653}.status.rejected{background:#fff1f2;color:#b42336}.status.payment_pending{background:#fffbef;color:#906414}.player-money{display:flex;gap:20px}.player-money>div{display:grid;gap:5px;font-size:13px}.player-money span{font-size:11px;color:var(--text-muted)}.player-actions{display:flex;justify-content:flex-end;gap:8px}.invite-code,.attendance{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--text-muted);padding-left:54px}.invite-code code{font-size:12px;letter-spacing:1px;color:var(--text);overflow-wrap:anywhere}.attendance button{min-height:34px;padding:5px 10px;background:var(--canvas);border-color:var(--border);font-size:11px;color:var(--text-muted)}.attendance .selected{color:#087653;border-color:#a6d7bd;background:#e9f6ef}.error{color:#b42336;background:#fff1f2;border:1px solid #f1d4da;padding:12px;border-radius:8px;font-size:13px}.mrq-empty{text-align:center;padding:50px 20px;color:var(--text-muted);font-size:14px}.invite-overlay{position:fixed;inset:0;background:#0b172b88;z-index:3000;display:grid;place-items:center;padding:20px}.invite-dialog{width:100%;max-width:440px;max-height:calc(100dvh - 40px);overflow:auto;box-sizing:border-box;background:var(--surface,#fff);color:var(--text,#14213a);border-radius:20px;padding:26px;box-shadow:0 24px 80px #0003}.invite-dialog header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.invite-icon{display:grid;place-items:center;width:44px;height:44px;background:var(--brand-tint,#edf3ff);color:var(--brand);border-radius:12px}.invite-dialog h2{font-size:23px}.invite-dialog p{color:var(--text-muted);font-size:13px;line-height:1.5}.invite-dialog fieldset{border:0;padding:0;margin:20px 0;display:flex;gap:8px}.invite-dialog legend{font-size:12px;font-weight:650;margin-bottom:10px}.invite-dialog fieldset label{flex:1;padding:11px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;display:flex;gap:5px;align-items:center;cursor:pointer}.invite-dialog fieldset label.selected{color:var(--brand);background:var(--brand-tint,#edf3ff);border-color:var(--brand)}.contact-field{display:grid;gap:8px;margin:14px 0;font-size:13px;font-weight:650}.contact-field>input{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:13px;width:100%;box-sizing:border-box}.contact-field>input[aria-invalid=true]{border-color:#dc2626}.invite-help{display:flex;gap:8px;align-items:center;padding:12px;background:var(--success-bg,#effaf5);border-radius:8px}.invite-dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}.mrq :is(button,a,input):focus-visible,.invite-dialog :is(button,input):focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+@media(max-width:850px){.player-row{grid-template-columns:1fr auto}.player-money{grid-column:1/-1;grid-row:2;padding-left:54px}.roster-overview strong{font-size:20px}}@media(max-width:560px){h1{font-size:25px}.mrq-head{align-items:flex-start}.mrq-head>.quiet{font-size:0;padding:10px}.roster-overview{gap:8px}.roster-overview>div{padding:13px 10px}.roster-overview strong{font-size:17px}.roster-overview span{font-size:10px}.mrq-add{padding:16px;align-items:flex-start;flex-direction:column}.mrq-add>.primary{width:100%}.player-row{display:flex;flex-wrap:wrap;padding:18px 15px;gap:14px}.player-main{width:100%}.player-money{padding-left:54px;width:100%}.player-actions{width:100%;justify-content:flex-start;padding-left:54px;flex-wrap:wrap}.invite-code,.attendance{padding-left:0}.invite-dialog{padding:20px}.invite-dialog fieldset{gap:5px}.roster-tools{padding:12px}.mrq-tabs{padding-bottom:12px}.roster-overview strong small{font-size:12px}}
 </style>

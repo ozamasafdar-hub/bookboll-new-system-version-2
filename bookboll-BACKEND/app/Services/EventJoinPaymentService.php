@@ -330,9 +330,10 @@ class EventJoinPaymentService
                 if (!$user) continue;
                 try { $this->assertJoinable($game, $user); } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { continue; }
                 $request->update(['status' => 'payment_pending', 'payment_status' => 'awaiting_payment', 'seat_reserved_until' => now()->addMinutes(30), 'payment_snapshot' => array_merge($request->payment_snapshot ?? [], ['waitlist_offer' => true])]);
-                DB::afterCommit(function () use ($user, $game) {
+                DB::afterCommit(function () use ($user, $game, $request) {
                     try { $user->notify(new \App\Notifications\HostedEvents\EventSpotAvailableNotification($game)); }
                     catch (\Throwable $e) { report($e); }
+                    \App\Jobs\DeliverWaitlistWhatsapp::dispatch($request->id);
                 });
                 if (--$remaining <= 0) break;
             }

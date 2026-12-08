@@ -36,16 +36,11 @@ class CustomerGameController extends Controller
     /** Publish a game or a hangout. */
     public function store(Request $request)
     {
-        // Games and hangouts must show at least one photo. Validated before
-        // anything is reserved, priced or charged, so a rejected event has not
-        // taken a court or the host's money. Tournaments are exempt: their form
-        // has no photo step, so storeTournament() drops these rules.
-        // array_merge, NOT the `+` union: with `+` the left operand wins on a
-        // duplicate key, so rules()' own `images => nullable|array` silently
-        // discarded both of these and a game could be published with no photo
-        // and with an image URL belonging to somebody else.
+        if ($request->input('payment_mode') === 'deposit' && count($request->input('manual_participants', [])) < (int)$request->input('max_players')) {
+            $request->validate(['deposit_per_person'=>'required|numeric|min:0']);
+        }
         return $this->games->create(auth()->user(), $request->validate(array_merge($this->rules(), [
-            'images'   => 'required|array|min:1',
+            'images'   => 'nullable|array',
             'images.*' => ['required', 'string', 'max:2048', new UploadedEventImage],
         ])));
     }
@@ -114,14 +109,20 @@ class CustomerGameController extends Controller
         return $this->games->requests(auth()->user(), $uuid);
     }
 
+    public function inviteParticipant(Request $request, string $uuid, string $participant) {
+        $data=$request->validate(['email'=>'nullable|required_without:phone|email|max:191',
+            'phone'=>'nullable|required_without:email|string|regex:/^\+[1-9][0-9]{6,14}$/']);
+        return app(\App\Services\GameParticipantInvitations::class)->invite($request->user(),$uuid,$participant,$data);
+    }
+
     public function addParticipant(Request $request, string $uuid) {
-        $data=$request->validate(['name'=>'nullable|string|max:120', 'email'=>'nullable|required_without:phone|email|max:191',
-            'phone'=>'nullable|required_without:email|string|regex:/^\+[1-9][0-9]{6,14}$/','request_key'=>'required|uuid']);
+        $data=$request->validate(['name'=>'nullable|string|max:120', 'email'=>'nullable|email|max:191',
+            'phone'=>'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/','request_key'=>'required|uuid']);
         return app(\App\Services\GameParticipantInvitations::class)->addToPublished($request->user(),$uuid,$data,$data['request_key']);
     }
 
     public function claimInvitation(Request $request, string $uuid) {
-        $data=$request->validate(['token'=>'required|string|size:64']);
+        $data=$request->validate(['token'=>'required|string|min:16|max:64']);
         return app(\App\Services\GameParticipantInvitations::class)->claim($request->user(),$uuid,$data['token']);
     }
 
@@ -181,7 +182,7 @@ class CustomerGameController extends Controller
             // Editable, but not erasable — and only checked when sent, so an
             // older event is never forced to acquire content to stay visible.
             'description'      => ['sometimes', 'string', 'max:5000', new NotBlank],
-            'images'           => 'sometimes|array|min:1',
+            'images'           => 'sometimes|array',
             'images.*'         => ['required', 'string', 'max:2048', new UploadedEventImage],
             'skill_level'      => 'sometimes|string|max:32',
             'price_per_person' => 'sometimes|numeric|min:0',
@@ -345,8 +346,8 @@ class CustomerGameController extends Controller
             'deposit_per_person' => 'nullable|numeric|min:0',
             'manual_participants' => 'nullable|array|max:1000',
             'manual_participants.*.name' => 'nullable|string|max:120',
-            'manual_participants.*.email' => 'nullable|required_without:manual_participants.*.phone|email|max:191|distinct:ignore_case',
-            'manual_participants.*.phone' => 'nullable|required_without:manual_participants.*.email|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
+            'manual_participants.*.email' => 'nullable|email|max:191|distinct:ignore_case',
+            'manual_participants.*.phone' => 'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
             // How the host pays for the court — refused if the provider doesn't take it.
             'payment_method'          => 'nullable|in:online,deposit,cash',
         ];

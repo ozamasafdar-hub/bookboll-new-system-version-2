@@ -1774,7 +1774,7 @@ class CustomerGameService
         $rows = GameJoinRequest::where('game_id', $game->id)->orderBy('created_at')->get();
 
         return sendSuccess('Requests', [
-            'requests' => $rows->map(fn ($r) => $this->mapRequest($r))->values()->all(),
+            'requests' => $rows->map(fn ($r) => $this->mapRequest($r) + ['invitation_code'=>$r->host_added && !$r->invitation_claimed_at && $r->status==='accepted' ? $r->invitation_token : null])->values()->all(),
         ]);
     }
 
@@ -2356,6 +2356,9 @@ class CustomerGameService
             'joiner_customer_id' => $r->joiner_customer_id,
             'host_added' => (bool)$r->host_added,
             'invitation_delivery' => $r->invitation_delivery ?? [],
+            'invitation_claimed' => (bool)$r->invitation_claimed_at,
+            'refund_state' => $r->refund_state,
+            'seat_reserved_until' => $r->seat_reserved_until?->toIso8601String(),
             'joiner_name'        => $r->joiner_name ?? '',
             'joiner_phone'       => $r->joiner_phone ?? '',
             'joiner_whatsapp'    => $r->joiner_whatsapp ?? '',

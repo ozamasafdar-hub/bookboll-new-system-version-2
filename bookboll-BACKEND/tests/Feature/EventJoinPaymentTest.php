@@ -36,6 +36,7 @@ class EventGameCancellationFixture extends CustomerGameService
 
 beforeEach(function () {
     Notification::fake();
+    \Illuminate\Support\Facades\Queue::fake();
     $fees = Mockery::mock(StripeProcessingFees::class);
     $fees->shouldReceive('sync')->byDefault();
     app()->instance(StripeProcessingFees::class, $fees);
@@ -196,13 +197,12 @@ it('expires unpaid waitlist offers once and offers the place to the next person 
     Notification::assertSentToTimes($fourth, \App\Notifications\HostedEvents\EventSpotAvailableNotification::class, 1);
 });
 
-it('requires contact but not a name for a free host-added player', function () {
+it('allows an unnamed placeholder and validates contacts when supplied', function () {
     $invites = app(\App\Services\GameParticipantInvitations::class);
-    expect(fn() => $invites->add($this->game, [['name'=>'No contact']]))->toThrow(\Illuminate\Validation\ValidationException::class);
     expect(fn() => $invites->add($this->game, [['email'=>'broken']]))->toThrow(\Illuminate\Validation\ValidationException::class);
     expect(GameJoinRequest::count())->toBe(0);
     $invites->add($this->game, [['phone'=>'+97455001234']]);
-    expect(GameJoinRequest::first()->joiner_name)->toBe('Invited player')->and(Payment::count())->toBe(0);
+    expect(GameJoinRequest::first()->joiner_name)->toBe('Host-added participant 1')->and(Payment::count())->toBe(0);
     $guest = GameJoinRequest::first();
     $invites->claim($this->joiner, $this->game->uuid, $guest->invitation_token);
     expect($guest->fresh()->joiner_name)->toBe($this->joiner->name);
@@ -362,6 +362,41 @@ it('keeps invitation delivery behind publication and marks preview delivery with
     expect($guest->fresh()->invitation_delivery)->toBe(['email'=>'preview','whatsapp'=>'preview']);
     Notification::assertNothingSent();
     expect(Payment::count())->toBe(0);
+});
+
+it('reserves unnamed places then invites and claims the same seat exactly once',function(){
+    \Illuminate\Support\Facades\Queue::fake();
+    $invites=app(\App\Services\GameParticipantInvitations::class);
+    $invites->addToPublished($this->host,$this->game->uuid,[],(string)Str::uuid());
+    $guest=GameJoinRequest::first(); $guest->update(['uuid'=>(string)Str::uuid()]);
+    expect($guest->joiner_name)->toBe('Host-added participant 1')->and($guest->invitation_token)->toBeNull()
+        ->and($this->service->occupied($this->game))->toBe(1)->and(Payment::count())->toBe(0);
+    expect(fn()=>$invites->invite($this->joiner,$this->game->uuid,$guest->uuid,['email'=>'invite@example.com']))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $invites->invite($this->host,$this->game->uuid,$guest->uuid,['email'=>'invite@example.com']);
+    $code=$guest->fresh()->invitation_token;
+    expect(strlen($code))->toBe(16)->and(GameJoinRequest::count())->toBe(1);
+    expect(fn()=>$invites->invite($this->host,$this->game->uuid,$guest->uuid,['email'=>'replacement@example.com']))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $invites->claim($this->joiner,$this->game->uuid,$code);
+    $invites->claim($this->joiner,$this->game->uuid,$code);
+    expect($guest->fresh()->joiner_name)->toBe('Joiner')->and(Payment::count())->toBe(0)->and(GameJoinRequest::count())->toBe(1);
+    $this->service->respond($this->host,$guest->fresh(),'rejected');
+    expect(fn()=>$invites->claim($this->joiner,$this->game->uuid,$code))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($this->service->occupied($this->game))->toBe(0);
+});
+
+it('does not send a waitlist WhatsApp twice or charge for the offer',function(){
+    config(['preview.enabled'=>true]);
+    $this->game->update(['allow_waitlist'=>true]);
+    $this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true]);
+    $this->service->join(User::find(3),$this->game,['joiner_whatsapp'=>'+97455001234']);
+    $this->service->cancelRequest($this->joiner,GameJoinRequest::first());
+    $offer=GameJoinRequest::where('joiner_customer_id','other-uuid')->first();
+    (new \App\Jobs\DeliverWaitlistWhatsapp($offer->id))->handle();
+    (new \App\Jobs\DeliverWaitlistWhatsapp($offer->id))->handle();
+    expect($offer->fresh()->invitation_delivery['whatsapp'])->toBe('preview')
+        ->and($offer->payment_id)->toBeNull()->and($offer->status)->toBe('payment_pending')->and(Payment::count())->toBe(1);
 });
 
 it('does not open free public spots when a manually filled game loses a player',function(){

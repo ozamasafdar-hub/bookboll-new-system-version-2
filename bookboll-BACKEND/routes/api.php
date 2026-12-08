@@ -998,6 +998,7 @@ Route::prefix('customer')->group(function () {
         Route::post('games/{uuid}/requests/accept-all', [CustomerGameController::class, 'acceptAllRequests'])->name('customer.games.requests.accept-all');
         Route::get('games/{uuid}/my-request', [CustomerGameController::class, 'myRequest'])->name('customer.games.my-request');
         Route::post('games/{uuid}/claim-invitation', [CustomerGameController::class, 'claimInvitation'])->middleware('throttle:20,1');
+        Route::post('games/{uuid}/participants/{participant}/invite', [CustomerGameController::class, 'inviteParticipant'])->middleware('throttle:10,1');
         Route::post('games/{uuid}/participants', [CustomerGameController::class, 'addParticipant'])->middleware('throttle:30,1');
         Route::post('games/{uuid}/join', [CustomerGameController::class, 'join'])->name('customer.games.join');
         Route::post('games/{uuid}/checkout', [CustomerGameController::class, 'checkout'])->middleware('rewards.unsupported')->name('customer.games.checkout');

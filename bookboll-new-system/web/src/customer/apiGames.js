@@ -520,3 +520,8 @@ export async function quoteGameVenue(data) {
   const res = await apiFetch('/customer/games/venue-quote',{method:'POST',body:data})
   return res.success ? res.data : {error:formatErr(res,'Could not price these venue slots.')}
 }
+
+export async function inviteGameParticipant(gameId, participantId, contact) {
+  const res = await apiFetch(`/customer/games/${gameId}/participants/${participantId}/invite`, {method:'POST',body:contact})
+  return res.success ? {request:res.data?.request} : {error:formatErr(res,'Could not send invitation.')}
+}

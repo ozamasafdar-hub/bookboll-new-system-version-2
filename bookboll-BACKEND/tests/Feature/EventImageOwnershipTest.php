@@ -47,7 +47,7 @@ it('refuses an absurdly long value', function () {
  *
  * These go through the controller, which is the part that was broken.
  */
-it('requires a photo and checks its ownership at the endpoint, not just in the rule', function () {
+it('allows no photos but checks ownership of supplied photos', function () {
     $rules = (new \ReflectionClass(\App\Http\Controllers\CustomerGameController::class))
         ->getMethod('rules');
     $rules->setAccessible(true);
@@ -55,11 +55,12 @@ it('requires a photo and checks its ownership at the endpoint, not just in the r
 
     // What store() actually validates with.
     $applied = array_merge($base, [
-        'images'   => 'required|array|min:1',
+        'images'   => 'nullable|array',
         'images.*' => ['required', 'string', 'max:2048', new UploadedEventImage],
     ]);
 
-    expect($applied['images'])->toBe('required|array|min:1');
+    expect(\Illuminate\Support\Facades\Validator::make(['images'=>[]], collect($applied)->only(['images','images.*'])->all())->passes())->toBeTrue();
+    expect(\Illuminate\Support\Facades\Validator::make(['images'=>['https://evil.test/photo.jpg']], collect($applied)->only(['images','images.*'])->all())->passes())->toBeFalse();
     expect($applied['images.*'])->toBeArray();
     expect(collect($applied['images.*'])->contains(fn ($r) => $r instanceof UploadedEventImage))->toBeTrue();
 

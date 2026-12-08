@@ -1,0 +1,13 @@
+{
+  "name": "bookboll_game_spot_available",
+  "language": "en_US",
+  "category": "UTILITY",
+  "bodyText": "Hi {{1}}, a place is available in {{2}}. Open {{3}} to pay and confirm within 30 minutes of the offer. No payment has been taken yet.",
+  "samples": ["Sam", "Friday football", "https://bookboll.com/games/example"],
+  "deployment": {
+    "templateEnvironmentVariable": "WHATSAPP_GAME_WAITLIST_TEMPLATE",
+    "languageEnvironmentVariable": "WHATSAPP_GAME_INVITATION_LANGUAGE",
+    "status": "Prepared for Meta approval. Enable only after approval.",
+    "preview": "Delivery marked preview; no external messages sent."
+  }
+}

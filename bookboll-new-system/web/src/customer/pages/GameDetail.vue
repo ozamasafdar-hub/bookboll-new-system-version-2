@@ -35,11 +35,12 @@ const requests = ref([])         // host view
 const myReq = ref(null)          // joiner view
 const claimingInvite = ref(false)
 const inviteError = ref('')
+const invitationCode = ref('')
 async function claimInvitation() {
   if (!isCustomer.value && !(await ensureSignedIn())) return
   claimingInvite.value = true; inviteError.value = ''
   try {
-    const result = await claimGameInvitation(route.params.id, String(route.query.invite || ''))
+    const result = await claimGameInvitation(route.params.id, String(route.query.invite || invitationCode.value).trim())
     if (result.error) { inviteError.value = result.error; return }
     myReq.value = result.request
     const query = {...route.query}; delete query.invite
@@ -585,6 +586,7 @@ function hostAgain() {
       <!-- Luma-inspired top: poster shown IN FULL (left) + title & key facts (right).
            The old wide hero cropped square/portrait event posters into a thin slice —
            here the image keeps its natural aspect ratio, so it's always fully visible. -->
+      <details v-if="!route.query.invite && !isHost && myReq?.status !== 'accepted'" class="gd-code-entry"><summary>Have a host invitation code?</summary><form @submit.prevent="claimInvitation"><label for="game-invitation-code">Private invitation code</label><input id="game-invitation-code" v-model.trim="invitationCode" required minlength="16" maxlength="64" autocomplete="off" placeholder="Enter your code"/><button class="gd-join" :disabled="claimingInvite">{{claimingInvite?'Confirming…':'Claim free place'}}</button><p v-if="inviteError" role="alert">{{inviteError}}</p></form></details>
       <section v-if="route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
       <div class="gd-top">
         <div class="gd-top-media">
@@ -794,7 +796,6 @@ function hostAgain() {
               <button type="button" class="gd-vis-toggle" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
             </div>
             <button v-if="pendingCount && !paymentSummary" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
-            <div v-if="paymentSummary" class="gd-paid-note">{{ paymentSummary.mode === 'full_online' ? 'Your share becomes booking credit in the event currency after the event ends and funds clear. It cannot be withdrawn.' : 'Collect the arrival amount shown below. Any deposit above the Bookboll fee shown below becomes booking credit after the event and funds clear.' }}</div>
             <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
             <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host this again</button>
             <button class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
@@ -1434,4 +1435,5 @@ function hostAgain() {
 .gd-mgate-pending { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--warning-ink, #b45309) !important; }
 .gd-mgate-link { font-size: 12.5px; font-weight: 700; color: var(--brand, #0d9488); text-decoration: none; }
 .gd-mgate-mini { display: flex; align-items: center; gap: 7px; border: 1px solid var(--success-border, #99f6e4); background: var(--success-bg, #f0fdfa); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-weight: 700; color: var(--success-ink, #0f766e); }
+.gd-code-entry{margin:18px 0;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface);font-size:13px}.gd-code-entry summary{cursor:pointer;color:var(--brand);font-weight:650}.gd-code-entry form{display:grid;gap:10px;max-width:360px;margin-top:16px}.gd-code-entry input{padding:12px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--surface);font:inherit}.gd-code-entry button{padding:12px}
 </style>
