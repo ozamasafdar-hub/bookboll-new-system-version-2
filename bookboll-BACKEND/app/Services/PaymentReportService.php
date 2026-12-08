@@ -287,6 +287,7 @@ final class PaymentReportService
             unset($booking);
         }
         unset($entry);
+        if ($receiptView) $visible = array_map(\App\Support\BookbollPaymentView::decorate(...), $visible);
         foreach ($venues as $id => &$option) $option['business_ids'] = array_map('strval', array_keys($venueBusinesses[$id] ?? []));
         unset($option);
         foreach ($listings as $id => &$option) $option['business_ids'] = array_map('strval', array_keys($listingBusinesses[$id] ?? []));

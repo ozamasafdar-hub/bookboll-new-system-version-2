@@ -4929,6 +4929,12 @@ class BookingService
         $payCur = $booking->currency ?: null;
         $mapped = $this->mapDashboardBooking($booking, $payCur ?: null);
         $mapped['recorded_payment_summary'] = \App\Support\BookingPaymentSummary::fromBooking($booking);
+        if ($booking->status === 'cancelled') {
+            $canceller = $booking->cancelled_by ? User::find($booking->cancelled_by) : null;
+            $mapped['cancellation'] = ['at'=>$booking->cancelled_at, 'reason'=>$booking->cancel_reason,
+                'by'=>$booking->cancelled_by && (int)$booking->cancelled_by === (int)$booking->user_id ? 'customer'
+                    : ($canceller ? (AccessScope::isPlatform($canceller) ? 'Bookboll' : 'provider') : null)];
+        }
         $mapped['history_readonly'] = !AccessScope::canAccessBooking(auth()->user(),$booking);
         $mapped['can_collect_remaining'] = AccessScope::canCollectBooking(auth()->user(),$booking);
 

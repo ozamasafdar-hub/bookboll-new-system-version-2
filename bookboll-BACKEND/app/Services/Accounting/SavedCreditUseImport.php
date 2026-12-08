@@ -37,6 +37,7 @@ final class SavedCreditUseImport
                 'customer_agreed'=>!empty($refund->credit_context['consented_at']),'actor'=>'user:'.$refund->requested_by,
                 'reason'=>'Saved funded credit refund','occurred_at'=>$refund->credit_context['consented_at'],
                 ...(!empty($row['reserve_policy'])?['reserve_policy'=>$row['reserve_policy']]:[]),
+                ...(!empty($row['processing_advance_minor'])?['processing_advance_minor'=>(int)$row['processing_advance_minor']]:[]),
             ]);
         }
         $spent = $this->posting->spend($scope, $extra+['id'=>$id,'capture_event_id'=>(int)$capture,'source_receipt_id'=>$receipt,

@@ -16,7 +16,7 @@ final class PaymentReportCache
 
     private static function prefix(): string
     {
-        return 'payment-report-v31:'.hash('sha256', DB::connection()->getDatabaseName());
+        return 'payment-report-v32:'.hash('sha256', DB::connection()->getDatabaseName());
     }
 
     public static function version(): string

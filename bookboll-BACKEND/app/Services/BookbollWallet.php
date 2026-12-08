@@ -73,7 +73,7 @@ class BookbollWallet
     {
         // Imported Wise shares and FX postings are already represented in receipt rows.
         return $a->entries()->where(fn ($q) => $q
-            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return'])->whereNotNull('payment_id'))
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return','credit_refund_advance'])->whereNotNull('payment_id'))
             ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
             ->orderBy('id')->get();
     }

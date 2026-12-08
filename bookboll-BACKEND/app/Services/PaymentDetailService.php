@@ -135,6 +135,12 @@ final class PaymentDetailService
         abort_unless($current && ($walletShare || (int)($current['source_payment_id'] ?? $current['id']) === $id), 404);
         $source = $anchor;
         $refund = $source->paymentRefund;
+        $refundSource = $source;
+        if ($source->status==='refunded' && ($source->charge_id || $source->payment_intent_id)) {
+            $refundSource=$related->first(fn($p)=>$p->status==='paid' && $p->method==='online' && !$p->payment_refund_id
+                && (($source->charge_id && $p->charge_id===$source->charge_id)
+                    || ($source->payment_intent_id && $p->payment_intent_id===$source->payment_intent_id))) ?? $source;
+        }
         foreach ($rows as &$row) {
             if ((int)($row['source_payment_id'] ?? $row['id']) === $source->id
                 || in_array($source->id, $row['source_receipt_ids'] ?? [])) {
@@ -199,7 +205,7 @@ final class PaymentDetailService
                 && $g['checkout_reference'] === ($shared['checkout_reference'] ?? null))),
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
-            'refund_source_payment_id'=>$source->id,
+            'refund_source_payment_id'=>$refundSource->id,
             'refund_review'=>\Illuminate\Support\Facades\DB::table('payment_refund_reviews')->where('payment_id',$source->id)->first(['status','reason','created_at']),
             'provider_refund_review_allowed'=>PaymentRefundAccess::canRefund($actor)
                 && (PaymentRefundAccess::platform($actor) || (int)($source->financial_context['business_id']??0)===(int)AccessScope::businessId($actor)),
@@ -207,8 +213,8 @@ final class PaymentDetailService
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
-            'can_request_refund'=>$source->source_type !== 'event_join' && PaymentRefundAccess::canRefund($actor) && $source->method === 'online'
-                && $source->status === 'paid' && empty($source->processor_adjustment['loss_minor']) && !$refund && ($source->charge_id || $source->payment_intent_id),
+            'can_request_refund'=>$refundSource->source_type !== 'event_join' && PaymentRefundAccess::canRefund($actor) && $refundSource->method === 'online'
+                && $refundSource->status === 'paid' && empty($refundSource->processor_adjustment['loss_minor']) && !$refundSource->paymentRefund && ($refundSource->charge_id || $refundSource->payment_intent_id),
             'can_refresh_refund'=>PaymentRefundAccess::canRefund($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Online refunds are currently unavailable. No refund has been submitted.' : null,
             'collection_restriction'=>\App\Support\BusinessSupport::session() ? 'Payments cannot be collected in a support session. Return to superadmin or sign in as an authorised business team member to record a payment.' : null,

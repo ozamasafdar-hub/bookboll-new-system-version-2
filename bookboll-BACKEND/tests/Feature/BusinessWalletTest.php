@@ -312,8 +312,11 @@ it('reports wallet fees without inflating customer sales in payments and analyti
 });
 
 it('validates staff booking acceptance at the API and assesses the fee once', function () {
+    $customer=User::factory()->create(['status'=>'active']);
+    $customer->assignRole('customer');
+    DB::table('business_customer')->insert(['user_id'=>$customer->id,'owner_user_id'=>$this->owner->id]);
     $this->actingAs($this->owner)->withHeaders(['from' => 'admin-web']);
-    $body = ['listing_id' => $this->listing->id, 'location_id' => $this->venue->id, 'customer_id' => $this->owner->id, 'booking_date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'players' => 1, 'total' => 100, 'payment_method' => 'payment_skipped'];
+    $body = ['listing_id' => $this->listing->id, 'location_id' => $this->venue->id, 'customer_id' => $customer->id, 'booking_date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'players' => 1, 'total' => 100, 'payment_method' => 'payment_skipped'];
     $this->postJson('/api/admin/bookings/dashboard', $body)->assertUnprocessable()->assertJsonValidationErrors('offline_fee_accepted');
     $this->postJson('/api/admin/bookings/dashboard', $body + ['offline_fee_accepted'=>true,'expected_offline_fee_rate'=>3])->assertConflict();
     expect(Booking::count())->toBe(0);
@@ -584,4 +587,19 @@ it('groups company statement checkout allocations while keeping its balances unc
     $wallet=app(App\Services\BookbollWallet::class);$account=app(App\Services\BookbollTreasury::class)->account('recorded');$before=$wallet->balances($account);
     $rows=$wallet->statement($account)->where('type','receipt');
     expect($rows)->toHaveCount(1)->and($rows->first()['amount_minor'])->toBe(800)->and($rows->first()['related_bookings'])->toHaveCount(2)->and($rows->first()['payment_id'])->toBe($p->id)->and($wallet->balances($account))->toBe($before);
+});
+
+it('shows one refund per refund action across a checkout while preserving exact balances and booking links', function () {
+    $p=walletReceipt(walletBooking($this));$q=walletReceipt(walletBooking($this));$q->update(['charge_id'=>$p->charge_id]);
+    $w=$this->ledger->wallet($this->business->id,'AUD');
+    foreach([$p,$q] as $pay){
+        foreach(['online_payment'=>4000,'platform_fee'=>-400] as $type=>$amount)$w->entries()->create(['booking_id'=>$pay->booking_id,'payment_id'=>$pay->id,'description'=>'Receipt','event_key'=>'refund-group-'.$pay->id.'-'.$type,'type'=>$type,'amount_minor'=>$amount,'available_at'=>now()]);
+        foreach(['refund'=>-4000,'fee_reversal'=>400] as $type=>$amount)$w->entries()->create(['booking_id'=>$pay->booking_id,'payment_id'=>$pay->id,'description'=>'Refund','event_key'=>'settlement-refund:900:'.$pay->id.':'.$type.':1','type'=>$type,'amount_minor'=>$amount,'available_at'=>now()]);
+    }
+    $rows=$this->actingAs($this->owner)->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1')->assertOk()->json('data.entries.data');
+    expect($rows)->toHaveCount(2);
+    $refund=collect($rows)->firstWhere('kind','refund');
+    expect($refund['amount_minor'])->toBe(-7200)->and($refund['related_bookings'])->toHaveCount(2)->and(collect($rows)->sum('amount_minor'))->toBe(0);
+    $filtered=$this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1&booking_id='.$q->booking_id)->assertOk()->json('data.entries.data');
+    expect(collect($filtered)->firstWhere('kind','refund')['amount_minor'])->toBe(-7200);
 });

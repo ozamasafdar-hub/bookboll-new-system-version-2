@@ -38,20 +38,28 @@ final class CreditRefundPosting
             $capacity=(new PayoutPosting($this->journal))->creditFunding($scope);
             $pendingProvider=$banked?0:min($provider,max(0,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$m['currency'],$r['id'])));
             $pendingCompany=$banked?0:max(0,$company-($r['fee_payer']==='bookboll'?$r['processing_minor']:0));
-            if ($provider-$pendingProvider>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
-                || $company-$pendingCompany>$capacity['company'] || $r['gross_minor']-$pendingProvider-$pendingCompany>$capacity['unreserved']+$host
+            $advance=$request['processing_advance_minor']??0;
+            if (!is_int($advance) || $advance<0 || ($advance && ($r['operator']!=='provider' || $r['fee_payer']!=='provider' || $advance>$r['processing_minor']))) throw new DomainException('Only the original provider processing cost may be advanced.');
+            if ($provider-$pendingProvider-$advance>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
+                || $company-$pendingCompany+$advance>$capacity['company'] || $r['gross_minor']-$pendingProvider-$pendingCompany>$capacity['unreserved']+$host
                 || $company>max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$m['currency']))) throw new DomainException('Cleared owner funds must cover the credit refund.');
             // Reuse the same entitlement guard as cash refunds, then transfer its liability.
             $auth=(new RefundPosting($this->journal))->authorize($scope,$request);
             $lines=DB::table('accounting_lines')->where('event_id',$auth)->get();
-            if ($lines->contains(fn($l)=>in_array($l->account,$reserve?['D_PROVIDER','D_CUSTOMER_CREDIT']:['D_PROVIDER','D_CUSTOMER_CREDIT','L_PROVIDER_PENDING'],true))) throw new DomainException('Unfunded debt requires admin review before issuing credit.');
+            if ($lines->where('account','D_PROVIDER')->sum('amount_minor')>$advance
+                || $lines->contains(fn($l)=>in_array($l->account,$reserve?['D_CUSTOMER_CREDIT']:['D_CUSTOMER_CREDIT','L_PROVIDER_PENDING'],true))) throw new DomainException('Unfunded debt requires admin review before issuing credit.');
             $base=['currency'=>$m['currency'],'lot'=>$r['id'],'location'=>$banked?'credit:banked':'credit:pending','amount_minor'=>$r['gross_minor']];
-            return $this->journal->post($scope,['movement_id'=>$request['id'],'purpose'=>'refund_credit_issued','allocation_id'=>$r['id'],
+            $id=$this->journal->post($scope,['movement_id'=>$request['id'],'purpose'=>'refund_credit_issued','allocation_id'=>$r['id'],
                 'actor'=>$request['actor'],'reason'=>'Refund transferred to customer credit with agreement','occurred_at'=>$request['occurred_at'],
                 'source'=>['request'=>$request,'authorization_id'=>$auth,'customer_owner'=>'customer:'.$request['customer_id']]],[
                     ['account'=>'L_REFUND','owner'=>'customer','side'=>'debit']+$base,
                     ['account'=>'L_CUSTOMER_CREDIT','owner'=>'customer:'.$request['customer_id'],'side'=>'credit']+$base,
                 ]);
+            $debt=(int)$lines->where('account','D_PROVIDER')->sum('amount_minor');
+            if($debt) DB::table('accounting_debts')->insert(['scope_id'=>$scope,'debt_key'=>'credit-advance:'.$request['id'],
+                'owner'=>$owner,'currency'=>$m['currency'],'amount_minor'=>$debt,'provisional'=>false,
+                'due_at'=>\Carbon\CarbonImmutable::parse($request['occurred_at'])->utc(),'event_id'=>$id]);
+            return $id;
         });
     }
 }

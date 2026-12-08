@@ -101,3 +101,20 @@ it('balances native-credit FX gains and losses against company funds without new
         ->and($this->journal->balance($this->scope,'L_COMPANY_DEFERRED','company','AUD'))->toBe(-1000)
         ->and($this->journal->balance($this->scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(0);
 })->with([1900,2100]);
+
+
+it('backs a processing advance with company cash and records a recoverable debt only once',function(){
+    $movement=array_replace($this->movement,['id'=>'txn_advance','charge_id'=>'ch_advance','gross_minor'=>1000,'fee_minor'=>50,'net_minor'=>950]);
+    $receipt=['id'=>'payment:advance','operator'=>'provider','business_id'=>9,'fee_payer'=>'provider','gross_minor'=>1000,'company_minor'=>100,'processing_minor'=>50,'original_currency'=>'QAR','original_gross_minor'=>2500];
+    $capture=(new CapturePosting($this->journal))->post($this->scope,$movement,[$receipt]);
+    $request=array_replace($this->request,['id'=>'refund:advance','capture_event_id'=>$capture,'receipt_id'=>$receipt['id'],'original_minor'=>2500,'company_minor'=>100,'reserve_policy'=>'receipt_reserve_v1']);
+    $service=new CreditRefundPosting($this->journal);
+    expect(fn()=>$service->post($this->scope,$request))->toThrow(DomainException::class,'Cleared owner funds');
+    expect(fn()=>$service->post($this->scope,$request+['processing_advance_minor'=>51]))->toThrow(DomainException::class,'original provider processing');
+    $request['processing_advance_minor']=50;
+    $id=$service->post($this->scope,$request);
+    expect($service->post($this->scope,$request))->toBe($id)
+        ->and($this->journal->balance($this->scope,'D_PROVIDER','provider:9','AUD'))->toBe(50)
+        ->and($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-1000)
+        ->and(DB::table('accounting_debts')->where('debt_key','credit-advance:refund:advance')->count())->toBe(1);
+});

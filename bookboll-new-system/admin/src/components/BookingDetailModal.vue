@@ -11,6 +11,7 @@ import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus } from '../lib/bookingActivity.js'
+import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
 import { dayWindows, slotsForWindows, slotInWindows } from '../lib/specialDays.js'
 import { notifyBookingChanged, notifyPaymentReceipt } from '../customer/notificationDispatch.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -76,6 +77,7 @@ async function cancelBooking(){
   }catch(e){cancelError.value=e.message}finally{cancelBusy.value=false}
 }
 const activeBooking = computed(() => booking.value && booking.value.booking_status !== 'cancelled')
+const bookingState = computed(() => bookingStatusDescription(booking.value, payments.value))
 onBeforeUnmount(() => { bookingRequest++; clearInterval(payQrTimer) })
 
 // ── Promocode ─────────────────────────────────────────────────────────────────
@@ -906,9 +908,10 @@ function sendConfirmationEmail() {
         <!-- Header -->
         <div class="bdm-header">
           <div class="bdm-header-left">
-            <button v-if="returnLabel" class="bdm-view-history" @click="emit('close')">‹ {{returnLabel}}</button>
+            <button v-if="returnLabel" class="bdm-view-history bdm-back-payment" @click="emit('close')">‹ {{returnLabel}}</button>
             <div class="bdm-title">Booking details</div>
             <span v-if="booking" class="bdm-ref">{{ bookingRef }}</span>
+            <span v-if="booking" class="bdm-status-chip bdm-header-status" :class="statusClass(booking.booking_status)">{{bookingState.label}}</span>
           </div>
           <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           <div class="bdm-header-actions">
@@ -924,7 +927,7 @@ function sendConfirmationEmail() {
         </div>
 
         <div v-else-if="booking" class="bdm-body">
-          <section v-if="cancelOpen" class="bdm-section bdm-cancel-confirm" aria-label="Cancel booking"><h3>Cancel this booking?</h3><p v-if="inBusinessSupport">Booking cancellation is restricted during a support session. Return to superadmin or sign in as an authorised business team member.</p><template v-else><p>This releases the time slot and voids unpaid balances. Money already collected is kept in the records. Online refunds must be processed separately by Bookboll.</p><label>Reason for cancellation<textarea v-model="cancelReason" maxlength="255" rows="2" :disabled="cancelBusy" placeholder="Tell your team why this booking is cancelled"/></label><p v-if="cancelError" role="alert">{{cancelError}}</p><div><button class="bdm-edit-btn" :disabled="cancelBusy" @click="cancelOpen=false">Keep booking</button><button class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy||!cancelReason.trim()" @click="cancelBooking">{{cancelBusy?'Cancelling…':'Confirm cancellation'}}</button></div></template></section>
+          <section v-if="cancelOpen" class="bdm-section bdm-cancel-confirm" aria-label="Cancel booking"><h3>Cancel this booking?</h3><p v-if="inBusinessSupport">Booking cancellation is restricted during a support session. Return to superadmin or sign in as an authorised business team member.</p><template v-else><p>This releases the time slot and voids unpaid balances. Money already collected is kept in the records. Online deposits are non-refundable; only Bookboll platform staff can approve an exception. Other eligible refunds are handled separately from Payments.</p><label>Reason for cancellation<textarea v-model="cancelReason" maxlength="255" rows="2" :disabled="cancelBusy" placeholder="Tell your team why this booking is cancelled"/></label><p v-if="cancelError" role="alert">{{cancelError}}</p><div><button class="bdm-edit-btn" :disabled="cancelBusy" @click="cancelOpen=false">Keep booking</button><button class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy||!cancelReason.trim()" @click="cancelBooking">{{cancelBusy?'Cancelling…':'Confirm cancellation'}}</button></div></template></section>
           <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
@@ -954,7 +957,8 @@ function sendConfirmationEmail() {
               <div class="bdm-info-item">
                 <div class="bdm-info-label">Status</div>
                 <div class="bdm-info-value">
-                  <span class="bdm-status-chip" :class="statusClass(booking.booking_status)">{{ booking.booking_status }}</span>
+                  <span class="bdm-status-chip" :class="statusClass(booking.booking_status)">{{ bookingState.label }}</span>
+                  <small v-if="bookingState.note" class="bdm-status-note">{{bookingState.note}}</small>
                 </div>
               </div>
               <div class="bdm-info-item">
@@ -1456,6 +1460,9 @@ function sendConfirmationEmail() {
 }
 .bdm-loyalty { display:flex; align-items:center; gap:6px; margin:10px 0 0; color:var(--text-secondary); }
 .bdm-view-history:hover { text-decoration: underline; }
+.bdm-header-left .bdm-back-payment{margin:0;align-self:flex-start;padding:0 0 5px;text-align:left}
+.bdm-header-status{align-self:flex-start;margin-top:5px;white-space:normal}
+.bdm-status-note{display:block;margin-top:6px;font-size:12px;color:var(--text-secondary);line-height:1.5}
 
 /* ── Info grid ────────────────────────────────────────────────────────────── */
 .bdm-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }

@@ -17,8 +17,8 @@ class BusinessWalletStatement
         // transfers net to zero and must never look like extra payments/refunds.
         $key = "CASE
             WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',COALESCE((SELECT CONCAT(currency,':',COALESCE(NULLIF(charge_id,''),NULLIF(payment_intent_id,''),CONCAT('id:',id))) FROM payments WHERE payments.id=business_wallet_entries.payment_id),payment_id))
-            WHEN event_key LIKE 'settlement-refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),':',SUBSTRING_INDEX(event_key,':',-1))
-            WHEN event_key LIKE 'refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',3),IF(event_key LIKE '%:release',':release',':original'))
+            WHEN event_key LIKE 'settlement-refund:%' THEN SUBSTRING_INDEX(event_key,':',2)
+            WHEN event_key LIKE 'refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',2),IF(event_key LIKE '%:release',':release',':original'))
             ELSE CONCAT('entry:',id) END";
         $base = DB::table('business_wallet_entries')->where('wallet_id', $wallet->id)->select('*')->selectRaw("$key AS statement_key");
         $groups = DB::query()->fromSub(clone $base, 'ledger')->selectRaw("statement_key, MIN(id) AS first_id,
@@ -91,10 +91,11 @@ class BusinessWalletStatement
             $entry->setAttribute('allocation_payment_ids',$parts->pluck('payment_id')->filter()->unique()->values());
             $entry->setAttribute('booking_count',$entry->related_bookings->count());
             $sources=$entry->allocation_payment_ids->map(fn($id)=>$payments->get($id))->filter();
-            if ($group->kind==='payment' && $sources->count()>1 && $sources->pluck('currency')->unique()->count()===1 && $group->gross_minor>0) {
+            $conversionGross=$group->kind==='refund'?abs((int)$group->refunded_minor):(int)$group->gross_minor;
+            if (in_array($group->kind,['payment','refund'],true) && $sources->count()>1 && $sources->pluck('currency')->unique()->count()===1 && $conversionGross>0) {
                 $currency=$sources->first()->currency;
                 $entry->setAttribute('statement_conversion',['currency'=>$currency,'factor'=>\App\Support\Money::factor($currency),
-                    'originalMinor'=>$sources->sum(fn($p)=>\App\Support\Money::toMinor($p->amount,$currency)),'audMinor'=>(int)$group->gross_minor]);
+                    'originalMinor'=>$sources->sum(fn($p)=>\App\Support\Money::toMinor($p->amount,$currency)),'audMinor'=>$conversionGross]);
             }
             $entry->setAttribute('handover',$handovers[$entry->metadata['handover_lot_id']??0]??null);
             $refund = $refunds->get($entry->payment?->payment_refund_id);

@@ -56,7 +56,8 @@ class PaymentDetailController extends Controller
     }
     public function preview(Request $request, int $id, PaymentRefundService $refunds)
     {
-        return sendSuccess('Review full Stripe refund', $refunds->preview($request->user(), $id));
+        $data=$request->validate(['booking_id'=>'nullable|integer|min:1']);
+        return sendSuccess('Review refund selection', $refunds->preview($request->user(), $id,isset($data['booking_id'])?(int)$data['booking_id']:null));
     }
     public function refundReview(Request $request, int $id, PaymentDetailService $details)
     {
@@ -98,8 +99,10 @@ class PaymentDetailController extends Controller
     public function refund(Request $request, int $id, PaymentRefundService $refunds)
     {
         $data = $request->validate(['fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'required|in:provider,bookboll,customer',
-            'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean']);
-        return sendSuccess('Refund recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for'], $data['delivery_method']??'online', $data['customer_agreed']??false));
+            'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean',
+            'booking_id'=>'nullable|integer|min:1','cancel_booking_ids'=>'nullable|array','cancel_booking_ids.*'=>'integer|min:1|distinct']);
+        return sendSuccess('Refund recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for'], $data['delivery_method']??'online', $data['customer_agreed']??false,
+            isset($data['booking_id'])?(int)$data['booking_id']:null,$data['cancel_booking_ids']??[]));
     }
     public function refresh(Request $request, int $id, PaymentRefundService $refunds)
     {

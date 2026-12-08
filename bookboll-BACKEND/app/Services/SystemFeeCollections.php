@@ -114,7 +114,9 @@ class SystemFeeCollections
     {
         $account->entries()->create(['event_key'=>$key, 'type'=>$type, 'payment_id'=>$source->payment_id,
             'wise_deposit_id'=>$source->wise_deposit_id, 'amount_minor'=>$amount,
-            'description'=>$amount > 0 ? 'Collected system fee' : 'System fee collection reversed',
+            'description'=>$debt->type==='credit_refund_advance'
+                ? ($amount>0?'Processing advance recovered':'Processing advance recovery reversed')
+                : ($amount > 0 ? 'Collected system fee' : 'System fee collection reversed'),
             'metadata'=>['system_fee_debt_id'=>$debt->id, 'provider_entry_id'=>$debt->wallet_entry_id,
                 'business_id'=>$debt->business_id, 'original_currency'=>$debt->currency, 'original_amount_minor'=>$debt->amount_minor,
                 'conversion'=>$debt->conversion, 'funding_entry_id'=>$source->id]]);

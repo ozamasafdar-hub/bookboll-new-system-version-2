@@ -104,8 +104,8 @@ it('cancels all shared-deposit bookings only after Stripe confirms and preserves
     $paid=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$second->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'paid','payment_id'=>'QA-COLLECTED','financial_context'=>$this->context]));
     $this->gateway->data['amount']=2000;$this->gateway->resultStatus='pending';
     $fingerprint=refundPreviewForTest();
-    $response=$this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider'])->assertOk()
-        ->assertJsonPath('data.policy_version',2)->assertJsonPath('data.retains_bookboll_fee',false);
+    $response=$this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','cancel_booking_ids'=>[$this->booking->id,$second->id]])->assertOk()
+        ->assertJsonPath('data.policy_version',3)->assertJsonPath('data.retains_bookboll_fee',false);
     expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending');
     $this->putJson('/api/admin/bookings/'.$this->booking->id.'/payments/'.$arrival->id.'/collect',['method'=>'cash'])->assertStatus(409);
     $this->gateway->data['refunds']['data'][0]['status']='succeeded';
@@ -514,10 +514,11 @@ it('reserves pending refund receipts, holds the receiving provider payout, and r
         ->and(\App\Models\CustomerBookingCredit::count())->toBe(1)->and($this->gateway->calls)->toBe(0);
 });
 
-it('requires admin review when pending receipt fees have no cleared owner cover',function(){
+it('requires admin review when neither provider nor Bookboll can cover pending receipt fees',function(){
     fundedCreditRefundFixture($this,true);
     DB::table('stripe_wallet_payout_items')->where('charge_id',$this->payment->charge_id)->delete();
     $this->wallet->entries()->where('event_key','qa-credit-buffer')->delete();
+    $this->account->update(['reserve_minor'=>20000]);
     $funding=app(\App\Services\CreditRefundFunding::class)->preview(collect([$this->payment->fresh()]));
     expect($funding['available'])->toBeFalse()->and($funding['review_required'])->toBeTrue()
         ->and($funding['reason'])->toContain('Admin review')->and($funding['native_balances'][0])->toMatchArray(['currency'=>'QAR','amount_minor'=>10000]);
@@ -599,4 +600,61 @@ it('reconciles membership receipts and access when refunded to credit',function(
         ->and(app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($member))->toBeTrue()
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and($this->gateway->calls)->toBe(0);
+});
+
+
+it('refunds one booking from a pooled charge and only cancels explicitly selected bookings',function(){
+    $this->payment->ownedAllocations()->delete();
+    $this->payment->forceFill(['amount'=>50,'financial_context'=>array_replace($this->context,['total_minor'=>5000,'fee_minor'=>1000])])->saveQuietly();
+    $second=Booking::withoutEvents(function(){$b=$this->booking->replicate();$b->uuid=(string)\Illuminate\Support\Str::uuid();$b->booking_id='QA-SELECTED-REFUND';$b->save();return $b;});
+    $other=Payment::withoutEvents(function()use($second){$p=$this->payment->replicate();$p->booking_id=$second->id;$p->payment_id='QA-SELECTED-RECEIPT';$p->save();return $p;});
+    $path='/api/admin/payments/'.$this->payment->id;
+    $preview=$this->getJson($path.'/refund-preview?booking_id='.$this->booking->id)->assertOk()->assertJsonPath('data.amount',50)->json('data');
+    $body=['fingerprint'=>$preview['fingerprint'],'booking_id'=>$this->booking->id,'reason'=>'requested_by_customer','requested_for'=>'bookboll'];
+    $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$second->id]])->assertStatus(422);
+    $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$this->booking->id]])->assertOk();
+    $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$this->booking->id]])->assertOk();
+    expect($this->gateway->calls)->toBe(1)->and($this->gateway->data['amount_refunded'])->toBe(5000)
+        ->and($this->payment->fresh()->status)->toBe('refunded')->and($this->booking->fresh()->status)->toBe('cancelled')
+        ->and($other->fresh()->status)->toBe('paid')->and($second->fresh()->status)->toBe('confirmed');
+    $this->getJson($path.'/details')->assertOk()->assertJsonPath('data.can_request_refund',true)->assertJsonPath('data.refund_source_payment_id',$other->id);
+    $preview=$this->getJson($path.'/refund-preview?booking_id='.$second->id)->assertOk()->assertJsonPath('data.amount',50)->json('data');
+    $this->postJson($path.'/refund',['fingerprint'=>$preview['fingerprint'],'booking_id'=>$second->id,'reason'=>'requested_by_customer','requested_for'=>'bookboll'])->assertOk();
+    expect($this->gateway->calls)->toBe(2)->and($this->gateway->data['amount_refunded'])->toBe(10000)
+        ->and($other->fresh()->status)->toBe('refunded')->and($second->fresh()->status)->toBe('confirmed');
+});
+
+it('advances only processing costs from Bookboll and recovers them once from future cleared provider income',function(){
+    fundedCreditRefundFixture($this,true);
+    DB::table('stripe_wallet_payout_items')->where('charge_id',$this->payment->charge_id)->delete();
+    $this->wallet->entries()->where('event_key','qa-credit-buffer')->delete();
+    $funding=app(\App\Services\CreditRefundFunding::class)->preview(collect([$this->payment->fresh()]));
+    expect($funding['available'])->toBeTrue()->and($funding['processing_advance_minor'])->toBe(200);
+    expect(app(\App\Services\CreditRefundFunding::class)->preview(collect([$this->payment->fresh()]),false,false)['available'])->toBeFalse();
+    $path='/api/admin/payments/'.$this->payment->id.'/refund';
+    $body=['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
+    $this->postJson($path,$body)->assertOk();$this->postJson($path,$body)->assertOk();
+    expect($this->gateway->calls)->toBe(0)->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->count())->toBe(1)
+        ->and(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(-200)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(9800)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000);
+    $new=Payment::withoutEvents(function(){ $p=$this->payment->replicate();$p->forceFill(['payment_id'=>'QA-ADVANCE-RECOVERY','status'=>'paid','payment_refund_id'=>null,'charge_id'=>'ch_advance_recovery','processing_cost'=>array_replace($p->processing_cost,['balance_transaction_id'=>'txn_advance_recovery'])]);$p->save();return $p;});
+    app(\App\Services\SettlementWalletLedger::class)->sync($new);
+    \App\Services\StripeWalletAvailability::recordBankProof('po_credit_refund',now()->subHour(),[['id'=>'txn_advance_recovery','source'=>'ch_advance_recovery']]);
+    app(\App\Services\SystemFeeCollections::class)->collect($this->business->id);
+    app(\App\Services\SystemFeeCollections::class)->collect($this->business->id);
+    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(3200)
+        ->and($this->account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('200')
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(10400);
+});
+
+it('prevents providers from refunding deposits even when they choose provider as requester',function(){
+    fundedCreditRefundFixture($this,true);
+    $this->payment->forceFill(['type'=>'deposit'])->saveQuietly();
+    $fingerprint=refundPreviewForTest();
+    $this->actingAs($this->owner);
+    $path='/api/admin/payments/'.$this->payment->id;
+    $this->getJson($path.'/refund-preview')->assertForbidden();
+    $this->postJson($path.'/refund',['fingerprint'=>$fingerprint,'requested_for'=>'provider','reason'=>'requested_by_customer'])->assertForbidden();
+    expect($this->gateway->calls)->toBe(0)->and(PaymentRefund::count())->toBe(0)->and($this->payment->fresh()->status)->toBe('paid');
 });
