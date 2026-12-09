@@ -352,9 +352,19 @@ class CustomerBookingCredit
             User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
             $use=CreditUse::whereKey($use->id)->lockForUpdate()->firstOrFail();
             if ($use->state==='spent' && (!$refundPaid || ($use->payment->type==='deposit' && !$refundDeposit))) continue;
-            if ($use->state==='spent') $this->postUse($use,true);
+            $returnShortfall=0;
+            if ($use->state==='spent') {
+                $ctx=$use->payment->financial_context;
+                $wallet=($ctx['operator']??'')==='provider'?app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD'):null;
+                $before=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
+                $this->postUse($use,true);
+                $after=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
+                // Only this return's new shortfall is guaranteed, not a debt
+                // that the receiving business already owed for another receipt.
+                $returnShortfall=max(0,max(0,-$after)-max(0,-$before));
+            }
             $paid=$use->state==='spent';
-            $use->update(['state'=>$paid?'refund_pending':'returned']);
+            $use->update(['state'=>$paid?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],['return_provider_shortfall_minor'=>$returnShortfall])]);
             $use->payment->update(['status'=>$paid?'refunded':'cancelled']);
         }
         $this->reconcileReturns($booking->id);
@@ -376,6 +386,7 @@ class CustomerBookingCredit
                     $w=app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD');
                     \App\Models\BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
                     $shortfall=min($provider,max(0,-app(BusinessWalletLedger::class)->balances($w)['available_minor']));
+                    if($guaranteed && isset($use->metadata['return_provider_shortfall_minor']))$shortfall=min($shortfall,(int)$use->metadata['return_provider_shortfall_minor']);
                     if($shortfall && !$guaranteed)continue;
                     if($shortfall){
                         $key='credit-return-advance:'.$use->id;
