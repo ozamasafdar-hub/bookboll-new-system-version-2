@@ -122,7 +122,7 @@ it('settles an own-site booking at its own rate, not the marketplace rate', func
     expect($fn->invoke($svc, $booking, $listing))->toBe(10.0);
 });
 
-it('falls back to the live marketplace rate for bookings predating the snapshot', function () {
+it('requires review instead of applying live rates when historical fee evidence is missing', function () {
     [$listing] = premiumListing(20);
 
     $booking = Booking::create([
@@ -136,6 +136,25 @@ it('falls back to the live marketplace rate for bookings predating the snapshot'
     $fn = (new ReflectionClass($svc))->getMethod('bookingCommissionPct');
     $fn->setAccessible(true);
 
-    // Exactly how it was settled before the snapshot existed.
-    expect($fn->invoke($svc, $booking, $listing))->toBe(20.0);
+    expect(fn () => $fn->invoke($svc, $booking, $listing))
+        ->toThrow(Symfony\Component\HttpKernel\Exception\HttpException::class, 'Financial review is required');
+});
+
+it('recovers a historical rate from the recorded fee amount', function () {
+    $booking = new Booking(['total_price'=>80,'currency'=>'QAR','commission_fee_minor'=>1200]);
+    expect(App\Support\RecordedBookingFee::rate($booking))->toBe(15.0);
+});
+
+it('accepts cent rounding but rejects conflicting historical fee evidence', function () {
+    $booking = new Booking(['total_price'=>0.33,'currency'=>'QAR']);
+    $booking->financial_context = ['fee_rate'=>10,'total_minor'=>33,'fee_minor'=>3];
+    expect(App\Support\RecordedBookingFee::rate($booking))->toBe(10.0);
+    $booking->financial_context = ['fee_rate'=>10,'total_minor'=>10000,'fee_minor'=>2000];
+    expect(fn () => App\Support\RecordedBookingFee::rate($booking))
+        ->toThrow(Symfony\Component\HttpKernel\Exception\HttpException::class, 'Financial review is required');
+});
+
+it('preserves an explicit historical zero fee', function () {
+    $booking = new Booking(['total_price'=>100,'currency'=>'QAR','commission_fee_minor'=>0]);
+    expect(App\Support\RecordedBookingFee::rate($booking))->toBe(0.0);
 });

@@ -25,7 +25,8 @@ final class CreditRefundPosting
             if (!$r || !in_array($r['operator'],['provider','bookboll','event_host'],true)) throw new DomainException('Verified refundable receipt required.');
             $m=$source['movement'];
             $banked=DB::table('accounting_evidence')->where('scope_id',$scope)->where('source_id','banked:'.$m['id'])->exists();
-            $reserve=($request['reserve_policy']??'')==='receipt_reserve_v1';
+            $guaranteed=($request['reserve_policy']??'')==='bookboll_guarantee_v2';
+            $reserve=$guaranteed || ($request['reserve_policy']??'')==='receipt_reserve_v1';
             if (!$banked && !$reserve) throw new DomainException('Credit refund backing must be confirmed in Wise.');
             // This adapter accepts the complete saved receipt; partial items need their own reviewed allocation.
             $company=$r['operator']==='bookboll'?$r['gross_minor']:$r['company_minor'];
@@ -38,11 +39,11 @@ final class CreditRefundPosting
             $capacity=(new PayoutPosting($this->journal))->creditFunding($scope);
             $pendingProvider=$banked?0:min($provider,max(0,-$this->journal->balance($scope,'L_PROVIDER_PENDING',$owner,$m['currency'],$r['id'])));
             $pendingCompany=$banked?0:max(0,$company-($r['fee_payer']==='bookboll'?$r['processing_minor']:0));
-            $advance=$request['processing_advance_minor']??0;
-            if (!is_int($advance) || $advance<0 || ($advance && ($r['operator']!=='provider' || $r['fee_payer']!=='provider' || $advance>$r['processing_minor']))) throw new DomainException('Only the original provider processing cost may be advanced.');
-            if ($provider-$pendingProvider-$advance>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
+            $advance=$guaranteed?($request['provider_advance_minor']??0):($request['processing_advance_minor']??0);
+            if (!is_int($advance) || $advance<0 || ($advance && ($r['operator']!=='provider' || ($guaranteed?$advance>$provider:($r['fee_payer']!=='provider' || $advance>$r['processing_minor']))))) throw new DomainException('Only the original provider processing cost may be advanced, or its verified principal under a Bookboll guarantee.');
+            if (!$guaranteed && ($provider-$pendingProvider-$advance>max(0,-$this->journal->balance($scope,'L_PROVIDER_AVAILABLE',$owner,$m['currency']))
                 || $company-$pendingCompany+$advance>$capacity['company'] || $r['gross_minor']-$pendingProvider-$pendingCompany>$capacity['unreserved']+$host
-                || $company>max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$m['currency']))) throw new DomainException('Cleared owner funds must cover the credit refund.');
+                || $company>max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$m['currency'])))) throw new DomainException('Cleared owner funds must cover the credit refund.');
             // Reuse the same entitlement guard as cash refunds, then transfer its liability.
             $auth=(new RefundPosting($this->journal))->authorize($scope,$request);
             $lines=DB::table('accounting_lines')->where('event_id',$auth)->get();

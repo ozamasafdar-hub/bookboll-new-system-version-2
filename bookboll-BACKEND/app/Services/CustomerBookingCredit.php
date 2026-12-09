@@ -9,6 +9,10 @@ use Illuminate\Support\Facades\DB;
 /** Native-currency non-withdrawable tender with separate AUD backing; every lot retains its original receipt and bank evidence. */
 class CustomerBookingCredit
 {
+    public static function reservesReceipt(Credit $credit): bool
+    {
+        return in_array($credit->metadata['reserve_policy']??'', ['receipt_reserve_v1','bookboll_guarantee_v2'],true);
+    }
     public function grantEventCredit(Payment $payment, HostedGame $game, GameJoinRequest $request, int $creditMinor, string $currency): void
     {
         if ($creditMinor <= 0) return;
@@ -95,7 +99,7 @@ class CustomerBookingCredit
         if ($credit->source_type==='refund_credit') return !$credit->blocked_at && !$credit->revoked_at
             && $credit->available_at->lte(now()) && $credit->currency==='AUD' && $credit->amount_minor>0
             && !empty($credit->metadata['funded_at']) && $p?->paymentRefund?->delivery_method==='bookboll_credit'
-            && $p?->paymentRefund?->status==='succeeded' && (($credit->metadata['reserve_policy']??'')==='receipt_reserve_v1' || $this->banked($credit));
+            && $p?->paymentRefund?->status==='succeeded' && (self::reservesReceipt($credit) || $this->banked($credit));
         return !$credit->blocked_at && $credit->available_at->lte(now()) && $p?->status === 'paid'
             && ($p->processing_cost['status']??'')==='confirmed'
             && ($p->processing_cost['settlement_currency']??'')==='AUD' && $credit->currency==='AUD' && $credit->amount_minor>0 && $this->banked($credit);
@@ -196,7 +200,7 @@ class CustomerBookingCredit
                 $partAud=intdiv(($allocated+$part)*$aud,$take)-intdiv($allocated*$aud,$take);
                 $partFee=intdiv(($allocated+$part)*$audFee,$take)-intdiv($allocated*$audFee,$take);
                 abort_unless($partAud>0,422,'This credit allocation is below one settlement cent. Use credit on a larger booking.');
-                $fxNeeded+=max(0,$partAud-$backing);
+                $fxNeeded+=($c->metadata['reserve_policy']??'')==='bookboll_guarantee_v2'?0:max(0,$partAud-$backing);
                 if ($fxNeeded && $fxCapacity===null) {
                     $account=BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->first();
                     $fxCapacity=$account?app(BookbollWallet::class)->balances($account)['available_minor']:0;
@@ -302,7 +306,8 @@ class CustomerBookingCredit
      * to other customers cannot cover a spent-credit source reversal. */
     public function assertPayoutBacking(): void
     {
-        if (!$this->backingRisk()['hold_minor']) return;
+        $guaranteed=Credit::where('source_type','refund_credit')->where('metadata->reserve_policy','bookboll_guarantee_v2')->whereNull('revoked_at')->exists();
+        if (!$guaranteed && !$this->backingRisk()['hold_minor']) return;
         $account=BookbollTreasuryAccount::where('mode','recorded')->first();
         abort_unless($account && app(BookbollWallet::class)->balances($account)['negative_minor']>=0,
             409,'Customer credit backing has a shortfall. Recover or fund it before sending payouts.');
@@ -317,10 +322,10 @@ class CustomerBookingCredit
             $ledger=app(BusinessWalletLedger::class); $w=$ledger->wallet((int)$context['business_id'],'AUD');
             $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,now(),[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
-                'stripe_settlement_required'=>($use->credit->metadata['reserve_policy']??'')==='receipt_reserve_v1',
+                'stripe_settlement_required'=>self::reservesReceipt($use->credit),
                 'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
                 'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,
-                    'release_policy'=>($use->credit->metadata['reserve_policy']??'')==='receipt_reserve_v1'?'customer_credit_reserve':'cleared_customer_credit']]);
+                    'release_policy'=>self::reservesReceipt($use->credit)?'customer_credit_reserve':'cleared_customer_credit']]);
         }
         $fx=$use->settlement_minor-$use->amount_minor;
         if ($fx) {
@@ -365,16 +370,29 @@ class CustomerBookingCredit
             foreach($uses as $use){
                 User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
                 $ctx=$use->payment->financial_context; $company=($ctx['operator']??'')==='bookboll'?$use->settlement_minor:$use->settlement_fee_minor;
+                $guaranteed=($use->credit->metadata['reserve_policy']??'')==='bookboll_guarantee_v2';
                 $provider=$use->settlement_minor-$company;
                 if($provider){
                     $w=app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD');
                     \App\Models\BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
-                    if(app(BusinessWalletLedger::class)->balances($w)['available_minor']<0)continue;
+                    $shortfall=min($provider,max(0,-app(BusinessWalletLedger::class)->balances($w)['available_minor']));
+                    if($shortfall && !$guaranteed)continue;
+                    if($shortfall){
+                        $key='credit-return-advance:'.$use->id;
+                        $ledger=app(BusinessWalletLedger::class);
+                        $meta=['credit_use_id'=>$use->id,'business_id'=>(int)$ctx['business_id'],'reserve_policy'=>'bookboll_guarantee_v2'];
+                        $ledger->entry($w,$key,'credit_refund_advance',$shortfall,now(),['payment_id'=>$use->payment_id,'stripe_settlement_required'=>false,'description'=>'Bookboll guarantee for returned credit','metadata'=>$meta]);
+                        $repayment=$ledger->entry($w,$key.':repayment','advance_repayment',-$shortfall,now(),['payment_id'=>$use->payment_id,'stripe_settlement_required'=>false,'description'=>'Returned credit advance owed to Bookboll','metadata'=>$meta]);
+                        \App\Models\BusinessWalletDebt::firstOrCreate(['event_key'=>$key],['business_id'=>$w->business_id,'type'=>'credit_refund_advance','currency'=>'AUD','amount_minor'=>$shortfall,'wallet_entry_id'=>$repayment->id,'converted_at'=>now(),'conversion'=>['currency'=>'AUD','amount_minor'=>$shortfall,'credit_use_id'=>$use->id]]);
+                        $a=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
+                        $a->entries()->firstOrCreate(['event_key'=>$key],['payment_id'=>$use->payment_id,'type'=>'credit_refund_advance','amount_minor'=>-$shortfall,'description'=>'Returned credit shortfall · recoverable from provider','metadata'=>$meta]);
+                        SystemFeeCollections::schedule($w->business_id);
+                    }
                 }
                 $companyReturn=$company-($use->settlement_minor-$use->amount_minor);
                 if($companyReturn>0){
                     $a=BookbollTreasuryAccount::where('mode','recorded')->firstOrFail();
-                    if(app(BookbollWallet::class)->balances($a)['negative_minor']<0)continue;
+                    if(!$guaranteed && app(BookbollWallet::class)->balances($a)['negative_minor']<0)continue;
                 }
                 $use->update(['state'=>'returned','metadata'=>array_merge($use->metadata??[],['refund_backing_confirmed_at'=>now()->toIso8601String()])]);
             }

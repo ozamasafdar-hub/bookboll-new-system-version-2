@@ -568,7 +568,9 @@ class StripeService
                     }
                 }
 
-                if ($source === EventJoinPaymentService::CHECKOUT_SOURCE) {
+                if ($source === 'admin') {
+                    $settled = $this->settleAdminCollection($session, $bookingIds, (int)$userId, $chargeId, $paymentIntentId, $paidAt);
+                } elseif ($source === EventJoinPaymentService::CHECKOUT_SOURCE) {
                     app(EventJoinPaymentService::class)->settleCheckout($session,$chargeId,$paymentIntentId,$paidAt);
                 } elseif ($source === CustomerGameService::CHECKOUT_SOURCE) {
                     // A hosted event pays for its courts and the seats service fee
@@ -960,6 +962,39 @@ class StripeService
         return [$settled, $unsettled];
     }
 
+    /** A dashboard link pays the recorded receipts, including an on-arrival balance. */
+    private function settleAdminCollection($session, array $bookingIds, int $userId, string $chargeId, string $intentId, $paidAt): array
+    {
+        $bookings = Booking::whereIn('id', $bookingIds)->orderBy('id')->lockForUpdate()->get();
+        abort_unless($bookings->count() === count($bookingIds) && $bookings->every(fn($b) =>
+            (int)$b->user_id === $userId && $b->status !== BookingStatus::CANCELLED),409,'A booking changed. The received payment needs review.');
+        $ids = json_decode($session->metadata['collection_payment_ids'] ?? 'null', true);
+        $query = Payment::whereIn('booking_id', $bookingIds)->whereIn('type', \App\Support\BookingPaymentSync::CUSTOMER_TYPES);
+        // Older links have no receipt snapshot. Match only the complete, unchanged outstanding total.
+        if (is_array($ids) && $ids) $query->whereIn('id', $ids);
+        else $query->where('status', PaymentStatus::PENDING);
+        $payments = $query->orderBy('id')->lockForUpdate()->get();
+        $currency = strtoupper((string)$session->currency);
+        abort_unless($payments->isNotEmpty() && (!is_array($ids) || $payments->count() === count(array_unique($ids)))
+            && $payments->every(fn($p) => $p->status === PaymentStatus::PENDING && strtoupper($p->currency) === $currency)
+            && $payments->sum(fn($p) => \App\Support\Money::toMinor($p->amount,$currency)) === (int)$session->amount_total,
+            409,'Outstanding receipts changed. The received payment needs review before allocation.');
+        foreach ($bookings as $booking) {
+            $receipts = $payments->where('booking_id', $booking->id);
+            if ($receipts->isEmpty()) continue;
+            $priorPaid = \App\Support\BookingPaymentSync::collected($booking) > 0;
+            foreach ($receipts as $payment) {
+                $payment->update(['status'=>PaymentStatus::PAID, 'method'=>PaymentMethod::ONLINE,
+                    'charge_id'=>$chargeId, 'payment_intent_id'=>$intentId, 'paid_at'=>$paidAt, 'date'=>$paidAt->format('Y-m-d')]);
+                $booking->history()->create(['user_id'=>$userId,'action'=>'payment_received',
+                    'description'=>'Payment of '.bookingMoney($payment->amount,$booking).' received online. '.$payment->payment_id]);
+            }
+            \App\Support\BookingPaymentSync::syncPaymentStatus($booking->fresh());
+            $this->creditProviderWallet($booking, (float)$receipts->sum('amount'), $priorPaid, 0, $receipts->modelKeys());
+        }
+        return $payments->pluck('booking_id')->unique()->map(fn($id)=>(int)$id)->all();
+    }
+
     protected function applyPaymentToBooking(
         int $bookingId,
         int $userId,
@@ -1063,11 +1098,7 @@ class StripeService
             ]);
         }
 
-        $booking->update([
-            'full_payment_received' => true,
-            'payment_status'        => BookingPaymentStatus::FULLY_PAID,
-            'payment_method'        => BookingPaymentMethod::ONLINE_PAYMENT,
-        ]);
+        \App\Support\BookingPaymentSync::syncPaymentStatus($booking->fresh());
 
         // A balance after a deposit carries no reward (it was taken off the
         // deposit); a full payment's reward is Bookboll's, so the venue is paid
@@ -1126,7 +1157,7 @@ class StripeService
             return (float) $booking->commission_effective_pct;
         }
 
-        return (float) app(BookingWalletService::class)->courtCommissionPct($listing);
+        return \App\Support\RecordedBookingFee::rate($booking);
     }
 
     protected function creditProviderWallet($booking, float $collected, bool $depositAlreadyPaid, float $loyaltyRedeem = 0.0, array $receiptIds = []): void
@@ -1174,6 +1205,13 @@ class StripeService
                 'customerLabel' => $booking->user?->name ?: 'QR payment',
             ]);
         } catch (\Throwable $e) {
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode() === 409) {
+                $review = ['fee_review_required'=>true,'fee_review_reason'=>$e->getMessage()];
+                $booking->forceFill(['financial_context'=>array_merge($booking->financial_context ?? [],$review)])->saveQuietly();
+                foreach (Payment::whereIn('id',$receiptIds)->get() as $receipt) {
+                    $receipt->forceFill(['financial_context'=>array_merge($receipt->financial_context ?? [],$review)])->saveQuietly();
+                }
+            }
             Log::error('Provider wallet credit failed', [
                 'booking_id' => $booking->id ?? null,
                 'error'      => $e->getMessage(),

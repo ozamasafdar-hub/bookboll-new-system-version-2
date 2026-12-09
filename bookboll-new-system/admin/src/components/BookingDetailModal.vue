@@ -10,7 +10,7 @@ import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, 
 import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
-import { bookingInstallmentStatus } from '../lib/bookingActivity.js'
+import { bookingInstallmentStatus, bookingInstallmentLabel } from '../lib/bookingActivity.js'
 import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
 import { dayWindows, slotsForWindows, slotInWindows } from '../lib/specialDays.js'
 import { notifyBookingChanged, notifyPaymentReceipt } from '../customer/notificationDispatch.js'
@@ -1077,7 +1077,7 @@ function sendConfirmationEmail() {
             <div v-for="pmt in visiblePayments" :key="pmt.id" class="bdm-pmt-card">
               <div class="bdm-pmt-top">
                 <div class="bdm-pmt-type">{{ paymentTypeLabel(pmt.payment_type) }}</div>
-                <span class="bdm-status-chip" :class="statusClass(bookingInstallmentStatus(booking,pmt))">{{ bookingInstallmentStatus(booking,pmt) }}</span>
+                <span class="bdm-status-chip" :class="statusClass(bookingInstallmentStatus(booking,pmt))">{{ bookingInstallmentLabel(booking,pmt) }}</span>
               </div>
               <div class="bdm-pmt-meta">
                 {{ methodLabel(pmt.method) }}
@@ -1086,7 +1086,7 @@ function sendConfirmationEmail() {
                 No payment due. This booking was cancelled; the original amount is kept for reference.
               </div>
               <div v-else-if="pmt.status === 'pending'" class="bdm-pmt-ref">
-                Payment pending for booking {{ bookingRef }}
+                {{ pmt.method==='online' ? 'This receipt is awaiting online payment.' : 'The customer pays this amount to the venue on arrival.' }}
               </div>
               <div class="bdm-pmt-row">
                 <span class="bdm-pmt-amount">{{ pmt.currency }} {{ Number(pmt.amount).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>

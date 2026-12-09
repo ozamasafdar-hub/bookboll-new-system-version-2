@@ -42,15 +42,15 @@ async function download(format){
 }
 </script>
 <template>
-  <section class="stripe-cost" aria-label="Stripe processing fee evidence">
-    <div class="cost-heading"><ShieldCheck :size="20"/><h3>Stripe fee evidence</h3></div>
+  <section class="stripe-cost" aria-label="Payment gateway (Stripe) processing fee evidence">
+    <div class="cost-heading"><ShieldCheck :size="20"/><h3>Payment gateway (Stripe) fee evidence</h3></div>
     <p v-if="error" class="cost-error" role="alert">{{error}}</p>
     <p v-if="!data&&!error" role="status">Loading Stripe evidence…</p>
     <template v-if="data">
       <p v-if="data.cost.status!=='confirmed'">Waiting for Stripe to confirm the actual processing cost.</p>
       <template v-else>
         <div class="cost-allocation">
-          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Stripe fee for this online payment':'Your business’s share of the Stripe fee'):membership?'Stripe fee for this membership payment':'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}<EstimatedAmount :minor="data.cost.settlement_fee_minor" :quote="quote" :allocated-minor="data.cost.amount_minor"/></strong></div>
+          <div><span>{{data.scope==='checkout'?(data.complete_charge_access?'Payment gateway (Stripe) fee for this online payment':'Your business’s share of the Stripe fee'):membership?'Stripe fee for this membership payment':'Stripe fee allocated to this booking'}}</span><strong>{{settled(data.cost.settlement_fee_minor)}}<EstimatedAmount :minor="data.cost.settlement_fee_minor" :quote="quote" :allocated-minor="data.cost.amount_minor"/></strong></div>
           <small v-if="data.scope==='checkout' && data.booking_count">{{data.booking_count}} {{data.booking_count===1?'booking':'bookings'}} · One online payment</small><small v-if="data.booking_ref">{{data.booking_ref}}</small>
           <p>{{data.cost.payer==='provider'?'Deducted once from provider earnings. Any processing cost Stripe does not return remains after a refund.':data.cost.payer==='mixed'?'This payment includes processing costs paid by different recipients. Each booking’s wallet records its share.':'Covered by Bookboll. This cost is not deducted from the provider wallet.'}}</p>
           <small v-if="data.currency!==data.cost.settlement_currency && data.cost.settlement_currency!=='AUD'">{{money(data.cost.amount_minor,data.currency,data.minor_factor)}} equivalent in booking currency.</small>

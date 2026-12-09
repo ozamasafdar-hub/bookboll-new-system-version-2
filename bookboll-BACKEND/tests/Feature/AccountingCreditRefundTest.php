@@ -21,6 +21,31 @@ beforeEach(function () {
 });
 afterEach(fn()=>DB::disconnect('sqlite'));
 
+it('issues a guaranteed refund with no company cash and no invented bank balance',function(){
+    $scope=$this->journal->scope('testing','bookboll','acct_guaranteed');
+    $movement=array_replace($this->movement,['id'=>'txn_guaranteed','charge_id'=>'ch_guaranteed','location'=>'stripe:acct_guaranteed','gross_minor'=>1000,'fee_minor'=>50,'net_minor'=>950]);
+    $receipt=['id'=>'payment:guaranteed','operator'=>'provider','business_id'=>9,'fee_payer'=>'provider','gross_minor'=>1000,'company_minor'=>100,'processing_minor'=>50,'original_currency'=>'CAD','original_gross_minor'=>1000];
+    $capture=(new CapturePosting($this->journal))->post($scope,$movement,[$receipt]);
+    $request=array_replace($this->request,['id'=>'guaranteed-refund','capture_event_id'=>$capture,'receipt_id'=>$receipt['id'],'original_minor'=>1000,'company_minor'=>100,'reserve_policy'=>'bookboll_guarantee_v2','provider_advance_minor'=>50]);
+    $service=new CreditRefundPosting($this->journal);$event=$service->post($scope,$request);
+    expect($service->post($scope,$request))->toBe($event)
+        ->and($this->journal->balance($scope,'A_WISE','treasury','AUD'))->toBe(0)
+        ->and($this->journal->balance($scope,'D_PROVIDER','provider:9','AUD'))->toBe(50)
+        ->and($this->journal->balance($scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-1000);
+    $spend=new BookingCreditPosting($this->journal);
+    $use=['id'=>'guaranteed-spend','capture_event_id'=>$capture,'credit_refund_event_id'=>$event,'source_receipt_id'=>$receipt['id'],'currency'=>'AUD','amount_minor'=>1000,'tender_aud_minor'=>1100,'company_minor'=>110,'operator'=>'provider','business_id'=>17,'occurred_at'=>'2026-12-05T00:00:00Z'];
+    $id=$spend->spend($scope,$use);
+    expect($spend->spend($scope,$use))->toBe($id)
+        ->and($this->journal->balance($scope,'A_WISE','treasury','AUD'))->toBe(0)
+        ->and($this->journal->balance($scope,'L_PROVIDER_PENDING','provider:17','AUD'))->toBe(-990)
+        ->and($this->journal->balance($scope,'L_PROVIDER_AVAILABLE','provider:17','AUD'))->toBe(0);
+    $proof=['state'=>'returned','occurred_at'=>'2026-12-06T00:00:00Z'];
+    $returned=$spend->returnCredit($scope,$use['id'],$proof);
+    expect($spend->returnCredit($scope,$use['id'],$proof))->toBe($returned)
+        ->and($this->journal->balance($scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-1000)
+        ->and($this->journal->balance($scope,'L_PROVIDER_PENDING','provider:17','AUD'))->toBe(0);
+});
+
 it('carries pending receipt backing through credit spending, cancellation and eventual bank release',function(){
     $scope=$this->journal->scope('testing','bookboll','acct_pending_reserve');
     $movement=array_replace($this->movement,['id'=>'txn_pending_reserve','charge_id'=>'ch_pending_reserve','location'=>'stripe:acct_pending_reserve']);

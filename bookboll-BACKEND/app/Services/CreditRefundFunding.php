@@ -58,7 +58,8 @@ final class CreditRefundFunding
                     'currency'=>$p->currency,'aud_minor'=>$gross,'provider_minor'=>$provider,'host_minor'=>$host,'bookboll_minor'=>$bookboll,
                     'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$c['payer'],
                     'processing_fee_minor'=>(int)$c['settlement_fee_minor'], 'processing_advance_minor'=>0,
-                    'reserve_policy'=>'receipt_reserve_v1'];
+                    'provider_advance_minor'=>0,
+                    'reserve_policy'=>$allowProcessingAdvance?'bookboll_guarantee_v2':'receipt_reserve_v1'];
                 $result['amount_minor']+=$gross; $result['provider_minor']+=$provider; $result['bookboll_minor']+=$bookboll;
                 $result['host_minor']+=$host;
                 $result['original_processing_minor']+=(int)($c['settlement_fee_minor']??0);
@@ -66,20 +67,23 @@ final class CreditRefundFunding
             foreach ($providers as $business=>$needed) {
                 $wallet=BusinessWallet::where('business_id',$business)->where('currency','AUD')->firstOrFail();
                 $available=app(BusinessWalletLedger::class)->balances($wallet)['available_minor'];
-                $advance=max(0,$needed-$available);
+                $advance=max(0,$needed-max(0,$available));
                 abort_if($advance>0 && !$allowProcessingAdvance,409,'The original business needs funds to cover its processing cost before an online refund. Ask Bookboll to review this refund.');
-                abort_unless($advance<=($providerFees[$business]??0),409,'Admin review required: the original provider funds have already been used or paid out.');
                 $company+=$advance;
                 foreach ($result['rows'] as &$row) {
-                    if ($row['business_id']!==$business || $row['fee_payer']!=='provider') continue;
-                    $row['processing_advance_minor']=min($advance,$row['processing_fee_minor']);
-                    $advance-=$row['processing_advance_minor'];
+                    if ($row['business_id']!==$business) continue;
+                    $row['provider_advance_minor']=min($advance,$row['provider_minor']);
+                    $row['processing_advance_minor']=$row['fee_payer']==='provider'?min($row['provider_advance_minor'],$row['processing_fee_minor']):0;
+                    $advance-=$row['provider_advance_minor'];
                 }
                 unset($row);
             }
             $account=BookbollTreasuryAccount::where('mode','recorded')->first();
             $companyBalance=$account?app(BookbollWallet::class)->balances($account):['available_minor'=>0,'negative_minor'=>0];
-            abort_unless($companyBalance['negative_minor']>=0 && $companyBalance['available_minor'] >= $company,409,'Admin review required: Bookboll has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
+            if (!$allowProcessingAdvance) abort_unless($companyBalance['negative_minor']>=0 && $companyBalance['available_minor'] >= $company,409,'Admin review required: Bookboll has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
+            // Credit is a customer entitlement, not proof of cash. Bookboll owns
+            // the shortfall; payout checks continue to require real backing.
+            $result['bookboll_shortfall_minor']=max(0,$company-$companyBalance['available_minor']);
             $result['native_balances']=collect($result['rows'])->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum('native_minor')])->values()->all();
             $result['processing_advance_minor']=(int)collect($result['rows'])->sum('processing_advance_minor');
             $result['available']=true;
@@ -94,7 +98,8 @@ final class CreditRefundFunding
     /** Caller owns the common payout lock, businesses and payment/refund rows. */
     public function issue(PaymentRefund $refund, array $funding, int $consentedBy): void
     {
-        abort_unless($funding['available'] && $consentedBy>0,409,'Funded credit and customer agreement are required.');
+        abort_unless($funding['available'] && $consentedBy>0,409,'Verified credit entitlement and customer agreement are required.');
+        BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
         foreach (collect($funding['rows'])->pluck('user_id')->unique()->sort() as $id) User::whereKey($id)->lockForUpdate()->firstOrFail();
         foreach ($funding['rows'] as $row) {
             $this->advanceProcessingFee($refund, $row);
@@ -102,33 +107,35 @@ final class CreditRefundFunding
                 'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'native_currency'=>$row['currency'],'native_amount_minor'=>$row['native_minor'],'available_at'=>now(),
                 'metadata'=>['title'=>'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],
-                    'reserve_policy'=>$row['reserve_policy']??null,
+                    'reserve_policy'=>$row['reserve_policy']??null,'provider_advance_minor'=>$row['provider_advance_minor']??0,
+                    'bookboll_shortfall_minor'=>$funding['bookboll_shortfall_minor']??0,
                     'consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String(),'refund_id'=>$refund->id],
             ]);
         }
     }
 
-    /** A recoverable advance is a cash transfer, never new income or a second processing fee. */
+    /** Bookboll guarantees the shortfall. This posting does not manufacture cash. */
     private function advanceProcessingFee(PaymentRefund $refund, array $row): void
     {
-        $amount=(int)($row['processing_advance_minor']??0);
+        $amount=(int)($row['provider_advance_minor']??$row['processing_advance_minor']??0);
         if (!$amount) return;
-        $account=BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->firstOrFail();
+        $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
+        $account=BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
         $wallet=BusinessWallet::where('business_id',$row['business_id'])->where('currency','AUD')->lockForUpdate()->firstOrFail();
         $key='credit-refund-advance:'.$refund->id.':'.$row['payment_id'];
-        $metadata=['refund_id'=>$refund->id,'business_id'=>$row['business_id'],'processing_fee_advance'=>true,'original_fee_payer'=>'provider'];
+        $metadata=['refund_id'=>$refund->id,'business_id'=>$row['business_id'],'processing_fee_advance'=>$amount===($row['processing_advance_minor']??0),'original_fee_payer'=>$row['fee_payer'],'reserve_policy'=>$row['reserve_policy']??null];
         $ledger=app(BusinessWalletLedger::class);
         $ledger->entry($wallet,$key,'credit_refund_advance',$amount,now(),[
-            'payment_id'=>$row['payment_id'],'stripe_settlement_required'=>false,'description'=>'Bookboll advance for original processing cost','metadata'=>$metadata]);
+            'payment_id'=>$row['payment_id'],'stripe_settlement_required'=>false,'description'=>'Bookboll guarantee for credit refund shortfall','metadata'=>$metadata]);
         $repayment=$ledger->entry($wallet,$key.':repayment','advance_repayment',-$amount,now(),[
-            'payment_id'=>$row['payment_id'],'stripe_settlement_required'=>false,'description'=>'Processing advance owed to Bookboll','metadata'=>$metadata]);
+            'payment_id'=>$row['payment_id'],'stripe_settlement_required'=>false,'description'=>'Credit refund advance owed to Bookboll','metadata'=>$metadata]);
         \App\Models\BusinessWalletDebt::firstOrCreate(['event_key'=>$key],[
             'business_id'=>$row['business_id'],'type'=>'credit_refund_advance','currency'=>'AUD','amount_minor'=>$amount,
             'wallet_entry_id'=>$repayment->id,'converted_at'=>now(),
             'conversion'=>['currency'=>'AUD','amount_minor'=>$amount,'refund_id'=>$refund->id,'payment_id'=>$row['payment_id'],'processing_fee_advance'=>true]]);
         $account->entries()->firstOrCreate(['event_key'=>$key],[
             'payment_id'=>$row['payment_id'],'type'=>'credit_refund_advance','amount_minor'=>-$amount,
-            'description'=>'Processing fee advance · recoverable from provider','metadata'=>$metadata]);
+            'description'=>'Credit refund shortfall · recoverable from provider','metadata'=>$metadata]);
         SystemFeeCollections::schedule($row['business_id']);
     }
 }

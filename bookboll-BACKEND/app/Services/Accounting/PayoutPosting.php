@@ -52,6 +52,9 @@ final class PayoutPosting
                 throw new DomainException('Unallocated processor debit requires review before payout.');
             }
             $claims = $this->claims($scope);
+            $guaranteed=DB::table('accounting_events')->where('scope_id',$scope)->where('purpose','refund_credit_issued')
+                ->where('source->request->reserve_policy','bookboll_guarantee_v2')->exists();
+            if ($guaranteed && $wise<$claims['all']) throw new DomainException('Bookboll must fund its guaranteed credit shortfall before payouts.');
             $reserved = $claims['reserved'];
             $capacity = $provider ? max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $request['owner'], 'AUD')) : max(0, $wise - $claims['all']);
             if ($amount > $capacity || $amount > max(0, $wise - $reserved)) {

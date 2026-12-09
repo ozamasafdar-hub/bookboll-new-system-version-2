@@ -104,7 +104,9 @@ final class PaymentReportRules
                 || (($booking['origin'] ?? '') === 'customer_game' && in_array($type, ['commission', 'service_fee'], true));
             $skipped = ($booking['payment_method'] ?? '') === 'payment_skipped'
                 || ($booking['payment_status'] ?? '') === 'payment_skipped';
-            if (isset($receiptIds[$id])) {
+            if (!empty($context['fee_review_required'])) {
+                $reason = $context['fee_review_reason'] ?? 'The original fee requires financial review.';
+            } elseif (isset($receiptIds[$id])) {
                 $reason = 'Receipt split into the linked fee and provider-share records.';
             } elseif ($skipped && !$event) {
                 $reason = 'Payment exists on a skipped-payment booking. Review before including it.';

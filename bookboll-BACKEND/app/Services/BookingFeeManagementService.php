@@ -57,6 +57,7 @@ class BookingFeeManagementService
                     'overrides' => ['marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
                         'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate, 'offline'=>$listing->offline_commission_rate === null ? null : (float)$listing->offline_commission_rate],
                     'fixed' => ['marketplace' => CommissionPolicy::fixedDeposit($listing), 'website' => CommissionPolicy::fixedDeposit($listing, 'site')],
+                    'base_price' => (float)$listing->base_price, 'payment_options' => $listing->payment_options ?? [],
                     'currency' => CommissionPolicy::currencyFor($listing),
                 ])->values()->all(),
             ];
@@ -145,7 +146,12 @@ class BookingFeeManagementService
                 }
                 $ratesBefore = []; $ratesAfter = [];
                 foreach ($data['channels'] as $channel) { $ratesBefore[$channel] = $this->resolve($oldVenue, $oldListing, $channel); $ratesAfter[$channel] = $this->resolve($venue, $listing, $channel); }
-                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => $kind, 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($data['channels'])), 'currency' => $listing['currency']];
+                $deposits = [];
+                if ($kind === 'listing') foreach (array_intersect($data['channels'],['marketplace','website']) as $channel) {
+                    $deposits[$channel] = ['before'=>$this->depositPreview($oldVenue,$oldListing,$channel),
+                        'after'=>$this->depositPreview($venue,$listing,$channel), 'basis'=>$listing['base_price']];
+                }
+                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => $kind, 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($data['channels'])), 'currency' => $listing['currency'], 'deposits'=>$deposits];
             }
         }
         unset($venue);
@@ -157,6 +163,20 @@ class BookingFeeManagementService
             'unchanged_memberships' => $context['memberships']->count() - count(array_filter($rows, fn ($row) => $row['type'] === 'membership')),
             'unchanged_listings' => $context['listings']->count() - count(array_filter($rows, fn ($row) => $row['type'] === 'listing')),
             'review_token' => $token, 'changes' => $changes];
+    }
+
+    private function depositPreview(array $venue, array $listing, string $channel): array
+    {
+        $options = $listing['payment_options'];
+        $rate = $this->resolve($venue,$listing,$channel)['rate'];
+        $shared = $options['shared_deposit'] ?? false;
+        $floor = $shared ? max($this->resolve($venue,$listing,'marketplace')['rate'],$this->resolve($venue,$listing,'website')['rate']) : $rate;
+        $field = !$shared && $channel === 'website' ? 'site_online_deposit_pct' : 'online_deposit_pct';
+        $percent = min(70,max($floor,(float)($options[$field] ?? 0)));
+        $total = \App\Support\Money::toMinor($listing['base_price'],$listing['currency']);
+        $available = CommissionPolicy::canCollectDeposit($total,$rate);
+        return ['available'=>$available, 'amount'=>$available ? \App\Support\Money::toMajor(
+            CommissionPolicy::depositMinor($total,$rate,$percent,\App\Support\Money::toMinor($listing['fixed'][$channel],$listing['currency'])),$listing['currency']) : null];
     }
 
     public function preview(Request $request, string $type, int $id)

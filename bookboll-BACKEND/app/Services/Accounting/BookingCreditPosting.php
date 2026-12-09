@@ -28,7 +28,8 @@ final class BookingCreditPosting
                 if (!$creditRefund) throw new DomainException('Posted credit refund required.');
             }
             $banked=DB::table('accounting_evidence')->where('scope_id', $scope)->where('source_id', 'banked:'.$source['movement']['id'])->exists();
-            $receiptReserve=$creditRefund && (json_decode($creditRefund->source,true)['request']['reserve_policy']??'')==='receipt_reserve_v1';
+            $policy=$creditRefund?(json_decode($creditRefund->source,true)['request']['reserve_policy']??''):'';
+            $receiptReserve=in_array($policy,['receipt_reserve_v1','bookboll_guarantee_v2'],true);
             if (!$banked && !$receiptReserve) throw new DomainException('Source credit cash must be confirmed in Wise.');
             $amount = $use['amount_minor'] ?? null;
             $company = $use['company_minor'] ?? null;
@@ -41,7 +42,7 @@ final class BookingCreditPosting
             if (!in_array($use['operator'] ?? '', ['provider','bookboll'], true) || ($use['operator']==='bookboll' && $company!==$target)) throw new DomainException('Saved booking owner required.');
             $provider = $target - $company;
             $fx=$target-$amount;
-            if ($fx>0 && $fx>(new PayoutPosting($this->journal))->creditFunding($scope)['company']) throw new DomainException('Cleared Bookboll funds must cover credit FX.');
+            if ($policy!=='bookboll_guarantee_v2' && $fx>0 && $fx>(new PayoutPosting($this->journal))->creditFunding($scope)['company']) throw new DomainException('Cleared Bookboll funds must cover credit FX.');
             $owner = 'provider:'.($use['business_id'] ?? '');
             if ($provider && !preg_match('/^provider:[1-9][0-9]*$/D', $owner)) throw new DomainException('Saved booking business required.');
             $base = ['currency'=>$use['currency'],'location'=>$banked?'credit:banked':'credit:pending','lot'=>$receipt['id']];
@@ -65,9 +66,11 @@ final class BookingCreditPosting
                 return (int)$old->id;
             }
             $source = json_decode($spent->source, true); $use = $source['use']; $host = $source['host_owner'];
+            $refund=DB::table('accounting_events')->where('id',$use['credit_refund_event_id']??0)->where('scope_id',$scope)->first();
+            $guaranteed=$refund && (json_decode($refund->source,true)['request']['reserve_policy']??'')==='bookboll_guarantee_v2';
             $base = ['currency'=>$use['currency'],'location'=>'credit:banked','lot'=>$use['source_receipt_id']];
             $lines = []; $target=$use['tender_aud_minor']??$use['amount_minor']; $fx=$target-$use['amount_minor']; $company = $use['company_minor']-$fx; $provider = $target-$use['company_minor'];
-            if ($company > max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$use['currency']))) {
+            if (!$guaranteed && $company > max(0,-$this->journal->balance($scope,'L_COMPANY_DEFERRED','company',$use['currency']))) {
                 throw new DomainException('Company funding must be reconciled before restoring spendable credit.');
             }
             if ($company) $lines[] = ['account'=>'L_COMPANY_DEFERRED','owner'=>'company','side'=>$company>0?'debit':'credit','amount_minor'=>abs($company)] + $base;
@@ -80,7 +83,8 @@ final class BookingCreditPosting
                 $available = min($provider, max(0, -$this->journal->balance($scope, 'L_PROVIDER_AVAILABLE', $owner, $use['currency'])));
                 if ($available) $lines[] = ['account'=>'L_PROVIDER_AVAILABLE','owner'=>$owner,'side'=>'debit','amount_minor'=>$available] + $base;
                 $debt = $provider-$available;
-                if ($debt) throw new DomainException('Provider debt recovery must be reconciled before restoring spendable credit.');
+                if ($debt && !$guaranteed) throw new DomainException('Provider debt recovery must be reconciled before restoring spendable credit.');
+                if ($debt) $lines[]=['account'=>'D_PROVIDER','owner'=>$owner,'side'=>'debit','amount_minor'=>$debt]+$base;
             }
             $recovery = min($use['amount_minor'], max(0, $this->journal->balance($scope, 'D_CUSTOMER_CREDIT', $host, $use['currency'], $use['source_receipt_id'])));
             if ($recovery) $lines[] = ['account'=>'D_CUSTOMER_CREDIT','owner'=>$host,'side'=>'credit','amount_minor'=>$recovery] + $base;
@@ -88,6 +92,7 @@ final class BookingCreditPosting
             $event = $this->journal->post($scope, ['movement_id'=>$id,'purpose'=>'booking_credit_returned','allocation_id'=>$use['source_receipt_id'],
                 'actor'=>'system:saved-credit-use','reason'=>'Booking credit returned at its original backing and fee allocation','occurred_at'=>$proof['occurred_at'],
                 'source'=>['spend_event_id'=>$spent->id,'proof'=>$proof]], $lines);
+            if ($debt) DB::table('accounting_debts')->insert(['scope_id'=>$scope,'debt_key'=>'credit-return-advance:'.$id,'owner'=>$owner,'currency'=>$use['currency'],'amount_minor'=>$debt,'provisional'=>false,'due_at'=>\Carbon\CarbonImmutable::parse($proof['occurred_at'])->utc(),'event_id'=>$event]);
             return $event;
         });
     }

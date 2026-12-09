@@ -18,3 +18,9 @@ export function bookingInstallmentStatus(booking, payment) {
     ? 'cancelled' : payment.status
 }
 export function activityCount(value) { return value == null ? '—' : Number(value).toLocaleString() }
+export function bookingInstallmentLabel(booking, payment) {
+  const status = bookingInstallmentStatus(booking, payment)
+  if (status === 'paid') return ({online:'Paid online',account_credit:'Paid with Bookboll credit',cash:'Paid in cash',bank_transfer:'Paid by bank transfer'})[payment.method] || 'Paid'
+  if (['pending','unpaid'].includes(status)) return payment.method === 'online' ? 'Awaiting online payment' : 'Due on arrival'
+  return ({cancelled:'Cancelled · no payment due',refunded:'Refunded'})[status] || status
+}

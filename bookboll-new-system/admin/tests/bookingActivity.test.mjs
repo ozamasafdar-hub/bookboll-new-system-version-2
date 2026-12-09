@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dateError, bookingPaymentLabel, bookingInstallmentStatus, periodDates } from '../src/lib/bookingActivity.js'
+import { dateError, bookingPaymentLabel, bookingInstallmentStatus, bookingInstallmentLabel, periodDates } from '../src/lib/bookingActivity.js'
 
 const source=readFileSync(new URL('../src/lib/bookings.js',import.meta.url),'utf8')
 function exporter(api) {
@@ -44,4 +44,13 @@ test('cancelled bookings never show unpaid installments as collectable and prese
     assert.equal(bookingInstallmentStatus({booking_status:'confirmed'},payment),status)
   }
   for(const status of ['paid','refunded','failed']) assert.equal(bookingInstallmentStatus(booking,{status}),status)
+})
+
+test('a confirmed booking distinguishes its paid deposit from the remaining collection',()=>{
+  const booking={booking_status:'confirmed',payment_status:'deposit_paid'}
+  assert.equal(bookingInstallmentLabel(booking,{status:'paid',method:'online',type:'deposit'}),'Paid online')
+  assert.equal(bookingInstallmentLabel(booking,{status:'pending',method:'cash',type:'remaining'}),'Due on arrival')
+  assert.equal(bookingInstallmentLabel(booking,{status:'pending',method:'online',type:'remaining'}),'Awaiting online payment')
+  assert.equal(bookingInstallmentLabel({...booking,booking_status:'cancelled'},{status:'pending',method:'cash'}),'Cancelled · no payment due')
+  assert.equal(bookingInstallmentLabel(booking,{status:'paid',method:'bank_transfer'}),'Paid by bank transfer')
 })

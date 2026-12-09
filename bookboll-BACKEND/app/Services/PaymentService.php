@@ -951,6 +951,9 @@ class PaymentService
             $connectIds = array_values(array_unique(array_merge([$booking->id], $dueBookings->pluck('id')->all())));
             $actualDue = (float) Payment::whereIn('booking_id', $connectIds)->where('status', \PaymentStatus::PENDING)->sum('amount');
             abort_unless(abs($actualDue - (float)$totalAmount) < 0.001,422,'The amount must match the outstanding payment records.');
+            $receiptIds = Payment::whereIn('booking_id', $connectIds)->where('status', \PaymentStatus::PENDING)
+                ->whereIn('type', \App\Support\BookingPaymentSync::CUSTOMER_TYPES)->orderBy('id')->pluck('id')->all();
+            abort_unless($receiptIds && count($receiptIds) <= 50,422,'Select up to 50 outstanding payment records.');
             $connectData = app(ProviderStripeService::class)->checkoutData($connectIds, 'full', (float)$totalAmount);
 
             $metadata = [
@@ -961,6 +964,7 @@ class PaymentService
                 'booking_number' => $booking->booking_id,
                 'due_bookings'   => json_encode($dueBookings->pluck('id')),
                 'source'         => 'admin', // Admin-generated payment link (for QR codes, etc.)
+                'collection_payment_ids' => json_encode($receiptIds),
             ];
 
             $linkCurrency = strtolower($booking->currency ?: Booking::currencyForVenue($booking->venue_id));
@@ -1004,7 +1008,7 @@ class PaymentService
                         // What this booking was quoted in. Was hard-coded 'qar',
                         // which charged a Pakistani booking of PKR 50 as QAR 50.
                         'currency' => $linkCurrency,
-                        'unit_amount' => $totalAmount * 100,
+                        'unit_amount' => \App\Support\Money::toMinor($totalAmount, $linkCurrency),
                         'product_data' => [
                             'name' => "Payment for Booking #{$booking->booking_id}",
                         ],

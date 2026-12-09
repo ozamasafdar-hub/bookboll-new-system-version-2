@@ -40,7 +40,7 @@ final class PaymentCostDetails
                 'settlement_amount'=>$settled === null || !$settlement ? null : Money::toMajor($settled,$settlement),'note'=>$note];
         };
         $confirmed = ($cost['status'] ?? '') === 'confirmed';
-        $rows = [$component('processing','Original processing fee', $confirmed && isset($cost['amount_minor']) ? (int)$cost['amount_minor'] : null,
+        $rows = [$component('processing','Payment processing fee', $confirmed && isset($cost['amount_minor']) ? (int)$cost['amount_minor'] : null,
             $confirmed && isset($cost['settlement_fee_minor']) ? (int)$cost['settlement_fee_minor'] : null,
             'Charged on the original payment. This is not an additional refund charge.')];
         foreach ($disputes as $id => $dispute) {
