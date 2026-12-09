@@ -12,6 +12,14 @@ final class ProcessingCostReport
         }
         unset($row);
         foreach ($payments as $p) {
+            $context=$p['financial_context']??[];
+            if (is_string($context)) $context=json_decode($context,true)?:[];
+            if (($p['method']??'')==='account_credit' && ($context['credit_aud_minor']??0)>0 && ($context['total_minor']??0)>0) {
+                foreach ($rows as &$row) if ((string)($row['source_payment_id']??$row['id'])===(string)$p['id']) {
+                    $row['wallet_exchange']=['currency'=>'AUD','numerator'=>(int)$context['credit_aud_minor'],'denominator'=>(int)$context['total_minor']];
+                }
+                unset($row);
+            }
             $cost = $p['processing_cost'] ?? null;
             if (is_string($cost)) {
                 $cost = json_decode($cost, true);
@@ -30,6 +38,14 @@ final class ProcessingCostReport
                 $eligible = array_keys(array_filter($rows, fn ($r) => count($r['source_receipt_ids'] ?? []) === 1
                     && (int)$r['source_receipt_ids'][0] === (int)$p['id'] && $r['method'] === 'online'
                     && $r['row_kind'] !== 'receipt' && !in_array($r['category'], ['unclassified', 'cancelled_uncollected'], true)));
+            }
+            // The estimate uses this receipt's recorded settlement conversion,
+            // never today's rate. Keep it on each allocation before grouping.
+            $gross=Money::toMinor($p['amount']??0,$p['currency']??'AUD');
+            if (($cost['status']??'')==='confirmed' && ($cost['settlement_currency']??'')==='AUD'
+                && ($cost['settlement_payment_minor']??0)>0 && $gross>0) {
+                foreach ($eligible as $key) $rows[$key]['wallet_exchange']=[
+                    'currency'=>'AUD','numerator'=>(int)$cost['settlement_payment_minor'],'denominator'=>$gross];
             }
             $preferred = array_values(array_filter($eligible, fn ($i) => $rows[$i]['recipient_kind'] === $cost['payer']));
             $i = $preferred[0] ?? $eligible[0] ?? null;

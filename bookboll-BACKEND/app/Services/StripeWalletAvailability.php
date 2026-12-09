@@ -264,6 +264,7 @@ class StripeWalletAvailability
     public function forecast(BusinessWallet $wallet, $cutoff): array
     {
         $groups = $wallet->entries()->processingAt($cutoff)->where('stripe_settlement_required', true)
+            ->whereNotIn('type',['booking_credit_payment','booking_credit_return'])
             ->whereNotNull('payment_id')->selectRaw('payment_id, SUM(amount_minor) AS amount')->groupBy('payment_id')->get();
         $states = $this->paymentStates($groups->pluck('payment_id')->all());
         return $this->forecastAmounts($groups->mapWithKeys(fn ($g) => [$g->payment_id => (int)$g->amount])->all(), $states);

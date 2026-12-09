@@ -286,7 +286,6 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
       <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && !feeRegister && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
     </header>
 
-    <nav v-if="platform" class="pay-register-tabs" aria-label="Payment registers"><router-link to="/payments" :aria-current="!feeRegister?'page':undefined">Payment records</router-link><router-link to="/bookboll-fees" :aria-current="feeRegister?'page':undefined">Bookboll fees</router-link></nav>
     <OfflineReceiptDetails v-if="offlineReceipt" :member-id="String(route.query.member)" :receipt-id="String(route.query.memberReceipt)" @close="closeOfflineReceipt"/>
     <PaymentReleaseChecks v-if="canRefund && platform && route.query.diagnostics==='payments'" />
 

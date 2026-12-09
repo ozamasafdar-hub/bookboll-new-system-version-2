@@ -7,7 +7,7 @@ const options = pairs => pairs.map(([value, label]) => ({ value, label }))
 export const collectionKinds = options([
   ['online_full', 'Full online payment'], ['online_deposit', 'Online deposit'],
   ['online_balance', 'Balance paid online'], ['arrival_balance', 'Balance on arrival'],
-  ['direct', 'Direct payment'], ['wallet_adjustment', 'Wallet adjustment'], ['other', 'Other recorded type'],
+  ['direct', 'Paid directly to provider'], ['wallet_adjustment', 'Wallet adjustment'], ['other', 'Other recorded type'],
 ])
 export const refundOrigins = options([['customer', 'Customer request'], ['provider', 'Provider request'], ['bookboll', 'Bookboll decision'], ['unrecorded', 'Requester unrecorded']])
 const scopeOptions = options([

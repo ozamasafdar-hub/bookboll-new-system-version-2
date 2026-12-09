@@ -34,7 +34,9 @@ class VerifyWalletAccountingPreview extends Command
             foreach (['pending','succeeded','unknown'] as $state) {
                 [$p,$charge,$wallet] = $this->membership();
                 $this->cleared($p,$wallet,$charge);
-                $check = fn () => $this->same($ledger->balances($wallet)['available_minor'], -213, 'Refund reserved before Stripe');
+                if ($state==='succeeded') $ledger->entry($wallet,'qa-paid:'.$p->id,'payout',-3567,now(),['stripe_settlement_required'=>false]);
+                $expected=$state==='succeeded'?-3780:-213;
+                $check = fn () => $this->same($ledger->balances($wallet)['available_minor'], $expected, 'Refund reserved before Stripe');
                 app()->instance(StripeRefundGateway::class, new class($charge,$state,$check) extends StripeRefundGateway {
                     public function __construct(private array $value, private string $state, private $check) {}
                     public function charge(?string $chargeId, ?string $intentId, ?string $account = null): array { return $this->value; }
@@ -48,10 +50,15 @@ class VerifyWalletAccountingPreview extends Command
                 $refunds=app(PaymentRefundService::class);$preview=$refunds->preview($admin,$p->id);
                 $result=$refunds->refund($admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
                 $this->same($result['status'],$state,'Refund state');
-                $this->same($ledger->balances($wallet)['available_minor'],-213,'Refund stays reserved');
+                $this->same($ledger->balances($wallet)['available_minor'],$expected,'Refund stays reserved');
                 $r=PaymentRefund::where('source_payment_id',$p->id)->firstOrFail();
                 $count=$wallet->entries()->count();$ledger->refund($r,$state);
                 $this->same($wallet->entries()->count(),$count,'Duplicate refund');
+                if ($state==='succeeded') {
+                    $this->same($ledger->balances($wallet)['owed_minor'],3780,'Paid-out membership refund becomes provider debt');
+                    $ledger->entry($wallet,'qa-next:'.$p->id,'online_payment',5000,now(),['stripe_settlement_required'=>false]);
+                    $this->same($ledger->balances($wallet)['available_minor'],1220,'Next cleared earnings repay membership refund first');
+                }
                 if ($state==='pending') {
                     $r->update(['status'=>'failed']);$ledger->refund($r,'failed');
                     $this->same($ledger->balances($wallet)['available_minor'],3567,'Failed refund released');

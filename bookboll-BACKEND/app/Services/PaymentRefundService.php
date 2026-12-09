@@ -220,7 +220,10 @@ final class PaymentRefundService
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
                 $funding=null;
                 if ($delivery==='bookboll_credit' || !PaymentRefundAccess::platform($actor)) {
-                    $funding=app(CreditRefundFunding::class)->preview($locked,false,$delivery==='bookboll_credit');
+                    // Verify ownership and receipt evidence for provider refunds,
+                    // but let a refund debit become owed after an earlier payout.
+                    // Online refunds still follow the gateway's actual result.
+                    $funding=app(CreditRefundFunding::class)->preview($locked,false,true);
                     abort_unless($funding['available'],409,($funding['reason']??'This refund needs funding.').' Ask Bookboll to review exceptions.');
                 }
                 $refund = PaymentRefund::create(['charge_id'=>$charge['id'], 'booking_scope'=>$bookingScope??0, 'stripe_account_id'=>$plan['account'], 'idempotency_key'=>(string)Str::uuid(),

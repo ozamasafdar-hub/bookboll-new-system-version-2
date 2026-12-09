@@ -35,6 +35,8 @@ beforeEach(function(){
     $this->service=app(CustomerBookingCredit::class);$q=app(CustomerCreditQuote::class)->create($this->customer,'AUD',4000);
     DB::transaction(function()use($q){$this->service->reserve($this->customer,[$this->booking->id],$q['id']);$this->service->consumeBookings([$this->booking->id]);});
     $this->wallet=app(BusinessWalletLedger::class)->wallet($this->business->id,'AUD');
+    // Payout cases begin after the seven-day processing period.
+    $this->travel(7)->days();
 });
 
 it('retains a credit-paid deposit when staff only cancel the booking',function(){
@@ -51,25 +53,32 @@ it('retains a credit-paid deposit when staff only cancel the booking',function()
 it('moves credit ownership exactly once and makes the provider share eligible for month end',function(){
     $ledger=app(BusinessWalletLedger::class);$this->wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
     expect($ledger->balances($this->wallet)['available_minor'])->toBe(3600)
-        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(2100)
+        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(6100)
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
         ->and($this->booking->fresh()->status)->toBe('confirmed');
     $clock=\Carbon\CarbonImmutable::parse('2027-01-01 08:00:00','UTC');
     $payout=$ledger->requestMonthEnd($this->wallet,$clock);
     expect($payout->amount_minor)->toBe(3600)->and($payout->fresh()->status)->toBe('pending')->and($ledger->requestMonthEnd($this->wallet,$clock))->toBeNull();
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
-    expect(CreditUse::first()->state)->toBe('refund_pending')->and($ledger->balances($this->wallet)['available_minor'])->toBe(-3600);
+    expect(CreditUse::first()->state)->toBe('returned')->and($ledger->balances($this->wallet)['available_minor'])->toBe(-3600)
+        ->and($ledger->balances($this->wallet)['owed_minor'])->toBe(0);
+    expect(fn()=>$ledger->markPaid($payout,$this->admin->id,'Must not pay a stale request',null))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'reduced the balance');
     $payout->update(['status'=>'cancelled']);$this->service->reconcileReturns();
     expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
 });
 
-it('keeps a post-payout refund pending until real future cleared earnings cover the provider debt',function(){
+it('returns event-earned credit immediately after payout and carries provider debt into the next payout',function(){
     $ledger=app(BusinessWalletLedger::class);
     $ledger->entry($this->wallet,'qa-credit-paid','payout',-3600,now(),['stripe_settlement_required'=>false]);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
-    expect(CreditUse::first()->state)->toBe('refund_pending')->and($ledger->balances($this->wallet)['available_minor'])->toBe(-3600);
+    expect(CreditUse::first()->state)->toBe('returned')->and($ledger->balances($this->wallet)['available_minor'])->toBe(-3600)
+        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
+    $count=$this->wallet->entries()->count();
+    DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
+    expect($this->wallet->entries()->count())->toBe($count);
     $ledger->entry($this->wallet,'qa-credit-recovery','online_payment',3600,now()->addDay(),['stripe_settlement_required'=>false]);
-    $this->service->reconcileReturns();expect(CreditUse::first()->state)->toBe('refund_pending');
+    $this->service->reconcileReturns();expect(CreditUse::first()->state)->toBe('returned');
     $this->travel(2)->days();$this->service->reconcileReturns();
     expect(CreditUse::first()->state)->toBe('returned')->and($ledger->balances($this->wallet)['available_minor'])->toBe(0)
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
@@ -103,24 +112,69 @@ it('stops a provider payout when spent event credit loses its backing',function(
         ->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
 });
 
-it('keeps reversed source backing held while a credit refund awaits provider recovery',function(){
+it('does not count a guaranteed credit return as recovered cash when its original source is reversed',function(){
     $ledger=app(BusinessWalletLedger::class);
     $ledger->entry($this->wallet,'qa-source-loss-paid','payout',-3600,now(),['stripe_settlement_required'=>false]);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
     $this->source->update(['status'=>'refunded']);
-    expect(CreditUse::first()->state)->toBe('refund_pending')
-        ->and($this->service->backingRisk()['hold_minor'])->toBe(3600)
-        ->and(app(BookbollWallet::class)->balances($this->account)['host_credit_backing_hold_minor'])->toBe(3600);
-    // Recover the provider's actual debt; the returned company fee was already
-    // debited and must neither be held twice nor cause a circular refund hold.
-    $ledger->entry($this->wallet,'qa-source-loss-part-recovered','online_payment',1800,now(),['stripe_settlement_required'=>false]);
-    expect($this->service->backingRisk()['hold_minor'])->toBe(1800);
-    $ledger->entry($this->wallet,'qa-source-loss-recovered','online_payment',1800,now(),['stripe_settlement_required'=>false]);
-    expect($this->service->backingRisk()['hold_minor'])->toBe(0);
-    // The original processor cost is still Bookboll's loss. Recovery removes
-    // only the provider hold; it must not invent cash to cover that fee.
-    expect(app(BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-300);
+    expect(CreditUse::first()->state)->toBe('returned')
+        ->and($ledger->balances($this->wallet)['available_minor'])->toBe(-3600)
+        ->and(app(BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-3900);
+    // The guarantee is a company debt; neither it nor replay creates cash.
+    expect(fn()=>$this->service->assertPayoutBacking())
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'shortfall');
     $this->service->reconcileReturns();
-    expect(CreditUse::first()->state)->toBe('refund_pending')
+    expect(CreditUse::first()->state)->toBe('returned')
+        ->and(app(BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-3900)
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+});
+
+
+it('holds credit earnings for seven days and returns a held share without creating debt',function(){
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+    $ledger=app(BusinessWalletLedger::class);
+    expect($ledger->balances($this->wallet)['under_process_minor'])->toBe(3600)
+        ->and($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+    $this->travel(7)->days();$this->travel(-1)->seconds();
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+    $this->travel(1)->seconds();
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(3600);
+    $this->travel(-1)->seconds();
+    DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
+    expect($ledger->balances($this->wallet)['under_process_minor'])->toBe(0)
+        ->and($ledger->balances($this->wallet)['owed_minor'])->toBe(0)
+        ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
+    $this->travel(1)->days();
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+});
+
+
+it('keeps receipt-backed credit processing until both seven days and gateway release evidence exist',function(){
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+    $entry=$this->wallet->entries()->where('type','booking_credit_payment')->firstOrFail();
+    $entry->update(['stripe_settlement_required'=>true]);
+    $ledger=app(BusinessWalletLedger::class);
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+    $this->travel(7)->days();
+    DB::table('stripe_wallet_payouts')->where('payout_id','po_credit_payout')->update(['status'=>'in_transit']);
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(0)
+        ->and($ledger->balances($this->wallet)['under_process_minor'])->toBe(3600);
+    DB::table('stripe_wallet_payouts')->where('payout_id','po_credit_payout')->update(['status'=>'paid']);
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(3600);
+});
+
+it('holds only the credit-funded provider share of a mixed payment and never duplicates it',function(){
+    DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
+    $booking=$this->booking->replicate();$booking->uuid=(string)\Illuminate\Support\Str::uuid();$booking->booking_id=null;$booking->status='pending';$booking->save();
+    $ctx=$booking->financial_context;$ctx['total_minor']=10000;$ctx['net_fee_minor']=1000;
+    $payment=Payment::create(['payment_id'=>'MIXED-CREDIT-HOLD','booking_id'=>$booking->id,'user_id'=>$this->customer->id,
+        'amount'=>100,'currency'=>'AUD','status'=>'pending','method'=>'online','type'=>'full','financial_context'=>$ctx]);
+    $q=app(CustomerCreditQuote::class)->create($this->customer,'AUD',10000);
+    DB::transaction(function()use($booking,$q){$this->service->reserve($this->customer,[$booking->id],$q['id']);$this->service->consumeBookings([$booking->id]);$this->service->consumeBookings([$booking->id]);});
+    expect($payment->fresh()->amount)->toBe('20.00');
+    $ledger=app(BusinessWalletLedger::class);
+    expect($ledger->balances($this->wallet)['under_process_minor'])->toBe(7200)
+        ->and($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+    $this->travel(7)->days();
+    expect($ledger->balances($this->wallet)['available_minor'])->toBe(7200);
 });

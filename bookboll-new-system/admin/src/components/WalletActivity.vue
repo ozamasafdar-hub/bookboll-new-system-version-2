@@ -61,6 +61,7 @@ const bookingDate=v=>v?new Date(String(v).slice(0,10)+'T12:00:00').toLocaleDateS
 const original = e => walletMoney(e.metadata.original_amount_minor, e.metadata.original_currency, e.original_minor_factor)
 const isMembership = entry => Boolean(entry.metadata?.membership_reference || entry.metadata?.member_payment_id || entry.metadata?.fee_type === 'membership_fee' || (entry.kind === 'offline_fee' && entry.description?.startsWith('Offline membership fee')))
 function title(entry) {
+  if (entry.kind==='credit_payment') return 'Booking paid with Bookboll credit'
   if (entry.kind==='payment' && entry.booking_count>1) return 'Online payment · '+entry.booking_count+' bookings'
   if (entry.metadata?.handover_lot_id) return entry.metadata.component?.startsWith('backing')?'Financial handover · cash backing':'Financial handover · contract rights'
   if (entry.kind==='dispute_fee') return entry.amount_minor>0?'Stripe dispute fee returned':'Stripe dispute fee'
@@ -77,6 +78,7 @@ function explanation(entry) {
   const credit = entry.amount_minor > 0
   switch (entry.kind) {
     case 'dispute_fee': return credit ? 'Stripe returned this dispute fee. The same amount was credited back to your wallet.' : 'Stripe charged this dispute fee to the payment’s original fee payer. It is separate from the disputed booking or membership amount.'
+    case 'credit_payment': return 'Your share processes for seven days after the credit payment, then becomes available when its funding is cleared.'
     case 'payment': return 'The customer paid online. This credit is your share after the fees shown in the breakdown.'
     case 'offline_fee':
       if (membership) return credit ? 'The offline membership collection was voided. Its system fee was credited back.' : 'Your team recorded a membership payment received offline. Bookboll deducted the system fee on the amount collected.'
@@ -96,7 +98,7 @@ function viewPayout(entry) {
   closeEntry()
   emit('payouts', entry.payout_id)
 }
-const held=e=>e.kind==='payment' && ['Under process','Awaiting Stripe confirmation','Awaiting Wednesday payout','Transfer in progress','Transfer delayed'].includes(e.statement_status)
+const held=e=>['payment','credit_payment'].includes(e.kind) && ['Under process','Awaiting Stripe confirmation','Awaiting Wednesday payout','Transfer in progress','Transfer delayed'].includes(e.statement_status)
 const mayOpen=e=>e.can_view_booking&&[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALENDAR].some(cap=>can(cap))
 const selectedQuote = computed(() => entryQuote(selected.value, props.wallet.currency))
 const entries=computed(()=>props.detail?.entries?.data||[])
@@ -156,7 +158,7 @@ function period(value){
        <button v-if="e.payout_id" class="wa-text-button" @click="viewPayout(e)">Payout #{{e.payout_id}} <ArrowUpRight :size="12"/></button>
      </nav>
    </td>
-   <td class="ws-status"><span class="wa-state" :class="{held:held(e)}">{{e.statement_status}}</span><small v-if="e.stripe_availability">Payment gateway (Stripe): {{e.stripe_availability.balance_status==='available'?'Cleared':e.stripe_availability.balance_status==='pending'?'Under process':'Awaiting confirmation'}}</small><small v-if="held(e) && e.stripe_availability?.available_on">Stripe availability: {{date(e.stripe_availability.available_on)}}</small><small v-if="e.stripe_availability?.sync_delayed">Status refresh delayed</small></td>
+   <td class="ws-status"><span class="wa-state" :class="{held:held(e)}">{{e.statement_status}}</span><small v-if="e.kind==='credit_payment' && held(e)">Available from {{date(e.available_at)}} · subject to cleared funding</small><small v-if="e.stripe_availability">Payment gateway (Stripe): {{e.stripe_availability.balance_status==='available'?'Cleared':e.stripe_availability.balance_status==='pending'?'Under process':'Awaiting confirmation'}}</small><small v-if="held(e) && e.stripe_availability?.available_on">Stripe availability: {{date(e.stripe_availability.available_on)}}</small><small v-if="e.stripe_availability?.sync_delayed">Status refresh delayed</small></td>
    <td class="wa-number ws-amount"><strong :class="{'wa-credit':e.amount_minor>0}">{{signed(e.amount_minor)}}</strong><EstimatedAmount :minor="e.amount_minor" :quote="entryQuote(e,wallet.currency)" :recorded-minor="originalEntryFee(e)" :allocated-minor="netEquivalent(e)"/></td>
    <td class="wa-number ws-balance"><span class="ws-mobile-label">Balance </span>{{money(e.balance_after_minor)}}</td>
    <td class="ws-details"><button class="wa-text-button" :aria-label="'View details for '+title(e)+' '+(e.booking?.booking_id||e.id)" @click="open(e)">View details</button></td>

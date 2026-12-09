@@ -260,6 +260,9 @@ class BusinessWalletLedger
         return [
             'balance_minor' => $eligible + $hold,
             'available_minor' => $eligible - $reserved,
+            // Pending payout reservations are not debt. A refund after payment
+            // can make the actual cleared ledger negative until future income.
+            'owed_minor' => max(0, -$eligible),
             'on_hold_minor' => $hold,
             'month_end' => $end->utc()->toIso8601String(),
             'month_end_minor' => max(0, $forecast),

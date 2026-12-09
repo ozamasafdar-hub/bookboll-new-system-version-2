@@ -20,7 +20,6 @@ const Calendar = () => import('./pages/Calendar.vue')
 const Listings = () => import('./pages/Listings.vue')
 const Customers = () => import('./pages/Customers.vue')
 const Payments = () => import('./pages/Payments.vue')
-const BookbollFees = () => import('./pages/BookbollFees.vue')
 const Promocodes = () => import('./pages/Promocodes.vue')
 const SpecialDays = () => import('./pages/SpecialDays.vue')
 const Team = () => import('./pages/Team.vue')
@@ -82,7 +81,7 @@ const router = createRouter({
       const {view, ...query} = to.query
       return {path:'/payments', query:{source:'subscription',collection:'direct',...query}, replace:true}
     } },
-    admin('/bookboll-fees', BookbollFees),
+    { path:'/bookboll-fees', redirect:to=>({path:'/payments',query:to.query,hash:to.hash}) },
     admin('/promocodes', Promocodes),
     admin('/special-days', SpecialDays),
     admin('/team', Team),

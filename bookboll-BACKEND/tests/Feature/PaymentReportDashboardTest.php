@@ -67,15 +67,18 @@ function reportFixtureListing(Venue $venue, string $name): Listing {
 
 it('shows Bookboll net earnings once per checkout and keeps external arrival money out of them', function () {
     $deposits=sharedCheckoutFixture($this->externalVenue,$this->provider);
-    foreach($deposits as $p)$p->forceFill(['processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','currency'=>'QAR','amount_minor'=>100]])->saveQuietly();
+    foreach($deposits as $p)$p->forceFill(['processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','currency'=>'QAR','amount_minor'=>100,
+        'settlement_currency'=>'AUD','settlement_payment_minor'=>(int)round($p->amount*40)]])->saveQuietly();
     $path='/api/admin/payments/dashboard?report_version=2&presentation=receipts&group_by=stripe';
     $rows=$this->actingAs($this->platform)->getJson($path)->assertOk()->json('data.payments.data');
     $online=collect($rows)->firstWhere('method','online');
     expect((float)$online['amount'])->toBe(45.0)->and((float)$online['bookboll_net_amount'])->toBe(43.0);
+    expect((float)$online['bookboll_wallet_net_estimate']['amount'])->toBe(17.2);
     foreach(collect($rows)->where('method','cash') as $row)expect((float)$row['bookboll_net_amount'])->toBe(0.0);
     foreach($deposits as $p)$p->forceFill(['status'=>'refunded'])->saveQuietly();
     $online=collect($this->getJson($path)->assertOk()->json('data.payments.data'))->firstWhere('method','online');
     expect((float)$online['bookboll_net_amount'])->toBe(-2.0);
+    expect((float)$online['bookboll_wallet_net_estimate']['amount'])->toBe(-0.8);
 });
 
 it('caches derived report views without changing totals grouping or actor scope', function () {

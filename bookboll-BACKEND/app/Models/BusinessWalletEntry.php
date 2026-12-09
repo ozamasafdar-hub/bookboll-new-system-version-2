@@ -18,6 +18,7 @@ class BusinessWalletEntry extends Model
         return $query->where(function ($q) use ($cutoff) {
             $q->where(fn ($local) => $local->where('stripe_settlement_required', false)->where('available_at', '<=', $cutoff))
                 ->orWhere(fn ($stripe) => $stripe->where('stripe_settlement_required', true)
+                    ->where(fn ($hold) => $hold->whereNotIn('type',['booking_credit_payment','booking_credit_return'])->orWhere('available_at','<=',$cutoff))
                     ->where('business_wallet_entries.created_at', '<=', $cutoff)
                     ->whereExists(\App\Services\StripeWalletAvailability::releaseQuery($cutoff)));
         });
@@ -30,6 +31,7 @@ class BusinessWalletEntry extends Model
             $q->where(fn ($local) => $local->where('stripe_settlement_required', false)->where('available_at', '>', $cutoff))
                 ->orWhere(fn ($stripe) => $stripe->where('stripe_settlement_required', true)->where(function ($pending) use ($cutoff) {
                     $pending->where('business_wallet_entries.created_at', '>', $cutoff)
+                        ->orWhere(fn ($hold) => $hold->whereIn('type',['booking_credit_payment','booking_credit_return'])->where('available_at','>',$cutoff))
                         ->orWhereNotExists(\App\Services\StripeWalletAvailability::releaseQuery($cutoff));
                 }));
         });

@@ -505,6 +505,8 @@ it('reserves pending refund receipts, holds the receiving provider payout, and r
     expect(app(\App\Services\BookbollWallet::class)->statement($this->account)->firstWhere('type','booking_credit_income')['state'])->toBe('Under process');
     \App\Services\StripeWalletAvailability::recordBankProof('po_credit_refund',now()->subMinute(),[
         ['id'=>'txn_credit_refund','source'=>$this->payment->charge_id],['id'=>'txn_credit_buffer','source'=>'ch_credit_buffer']]);
+    expect(app(\App\Services\BusinessWalletLedger::class)->balances($recipient)['available_minor'])->toBe(0);
+    $this->travel(7)->days();
     expect(app(\App\Services\BusinessWalletLedger::class)->balances($recipient)['available_minor'])->toBe(3600);
     expect($walletStatement->paginate($recipient,[],$recipient->entries())->getCollection()->first()->statement_status)->toBe('Completed');
     expect(app(\App\Services\BookbollWallet::class)->statement($this->account)->firstWhere('type','booking_credit_income')['state'])->toBe('Completed');

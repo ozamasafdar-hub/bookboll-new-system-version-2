@@ -69,7 +69,12 @@ function parityResponse(User $actor,array $criteria=[],bool $analytics=false): a
     $request->attributes->set('payment_report_building',true);
     $expected=(new LegacyPaymentReportService)->dashboard($request,false,$analytics)->getData(true)['data'];
     $actual=(new PaymentReportService)->dashboard($request,false,$analytics)->getData(true)['data'];
-    expect($actual)->toBe($expected);
+    // The frozen builder predates the additive company net-earnings columns.
+    // Preserve exact parity for every original receipt and financial field.
+    $comparison=$actual;
+    foreach ($comparison['payments']['data'] as &$row) foreach (['bookboll_net_amount','bookboll_pending_amount','bookboll_processing_pending','bookboll_wallet_net_estimate'] as $key) unset($row[$key]);
+    unset($row);
+    expect($comparison)->toBe($expected);
     return $actual;
 }
 

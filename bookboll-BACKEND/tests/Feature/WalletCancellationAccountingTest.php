@@ -76,6 +76,46 @@ it('reserves membership funds as soon as an admin refund is submitted',function 
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
 })->with(['pending','succeeded']);
 
+it('lets an eligible provider refund after payout and deducts the debt from later cleared earnings',function(string $source,string $delivery) {
+    [$payment,$charge,$wallet]=$source==='membership'?auditMember($this):auditReceipt($this);
+    walletStripePayoutEvidence($wallet);
+    $account=app(BookbollTreasury::class)->account('recorded');
+    $this->ledger->entry($wallet,'qa-refund-already-paid','payout',-3567,now(),['stripe_settlement_required'=>false]);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(0);
+    $gateway=Mockery::mock(StripeRefundGateway::class);
+    $gateway->shouldReceive('charge')->andReturn($charge);
+    if($delivery==='online')$gateway->shouldReceive('create')->once()->andReturn(['id'=>'re_debt','charge'=>$payment->charge_id,'amount'=>10000,'currency'=>'qar','status'=>'succeeded']);
+    else $gateway->shouldNotReceive('create');
+    app()->instance(StripeRefundGateway::class,$gateway);
+    $service=app(PaymentRefundService::class);
+    $preview=$service->preview($this->owner,$payment->id);
+    $result=$service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider',$delivery,true);
+    expect($result['status'])->toBe('succeeded')
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-3780)
+        ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(3780);
+    $count=$wallet->entries()->count();
+    $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider',$delivery,true);
+    expect($wallet->entries()->count())->toBe($count);
+    if($delivery==='bookboll_credit')expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['available_minor'])->toBe(10000);
+    $wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
+    $clock=CarbonImmutable::parse('2027-01-01 08:00:00','UTC');
+    expect($this->ledger->requestMonthEnd($wallet,$clock))->toBeNull();
+    [$next]=auditReceipt($this,'AUD');
+    // A new payment must clear before it can cover the debt or fund a payout.
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-3780);
+    walletStripePayoutEvidence($wallet);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(4920)
+        ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(0);
+    if($delivery==='bookboll_credit'){
+        $collector=app(\App\Services\SystemFeeCollections::class);
+        expect($collector->collect($this->business->id))->toBe(3780);
+        expect($collector->collect($this->business->id))->toBe(0);
+        expect($account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('3780');
+    }
+    expect($this->ledger->requestMonthEnd($wallet,$clock)->amount_minor)->toBe(4920)
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(0);
+})->with([['booking','online'],['membership','online'],['booking','bookboll_credit'],['membership','bookboll_credit']]);
+
 it('holds membership funds on a Stripe chargeback',function () {
     [$payment,$charge,$wallet]=auditMember($this);
     walletStripePayoutEvidence($wallet);

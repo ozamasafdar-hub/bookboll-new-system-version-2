@@ -90,6 +90,7 @@ final class ProviderPaymentView
             'refunded_amount'=>Money::toMajor($refunded, $currency), 'fee_amount'=>Money::toMajor($fees, $currency),
             'processing_amount'=>Money::toMajor($cost, $currency), 'processing_pending'=>$pendingCost,
             'net_amount'=>$needsReview ? null : $net, 'pending_amount'=>$needsReview ? null : $pending,
+            'wallet_net_estimate'=>$needsReview?null:PaymentWalletEstimate::forRows($rows,'provider'),
             'is_adjustment'=>$adjustment, 'needs_review'=>$needsReview, 'status'=>$status,
             'payment_date'=>max(array_column($rows, 'payment_date')),
             'sort_id'=>max(array_map(fn ($r) => (int)($r['source_payment_id'] ?? $r['id']), $rows)),

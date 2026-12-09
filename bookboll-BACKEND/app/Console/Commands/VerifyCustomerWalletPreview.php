@@ -22,6 +22,7 @@ class VerifyCustomerWalletPreview extends Command
         if(!config('preview.enabled')||!config('preview.workspace')||DB::connection()->getDatabaseName()!=='bookboll_preview'){
             $this->error('Only the isolated Railway preview is allowed.');return self::FAILURE;
         }
+        $originalClock=\Carbon\Carbon::getTestNow();
         Http::preventStrayRequests();Notification::fake();$level=DB::transactionLevel();DB::beginTransaction();
         try{
             app(\App\Services\FinancialHandoverAccounting::class)->lockPayoutOwner();
@@ -56,7 +57,11 @@ class VerifyCustomerWalletPreview extends Command
             $creditService->reserve($user,[$b->id],$quote['id']);$creditService->consumeBookings([$b->id]);$creditService->consumeBookings([$b->id]);
             $wallet=$ledger->wallet($business->id,'AUD');$use=CreditUse::where('booking_id',$b->id)->firstOrFail();
             $this->same($available(),$host-4000,'Credit deducted once');
-            $this->same($ledger->balances($wallet)['available_minor'],3600,'Provider receives AUD 36 from AUD 40 credit');
+            $this->same($ledger->balances($wallet)['available_minor'],0,'Credit earnings cannot pay out during seven-day processing');
+            $this->same($ledger->balances($wallet)['under_process_minor'],3600,'Credit share shows under process');
+            \Carbon\Carbon::setTestNow(now()->addDays(7));
+            $source->forceFill(['paid_at'=>now()])->saveQuietly();
+            $this->same($ledger->balances($wallet)['available_minor'],3600,'Provider receives AUD 36 after seven days');
             $this->same($wallet->entries()->where('type','booking_credit_payment')->count(),1,'Replay creates no duplicate provider income');
             $this->same(\App\Support\BookingPaymentSync::derivePaymentStatus($b->fresh()),'fully_paid','Credit-only receipts fully cover booking');
             $wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
@@ -64,16 +69,18 @@ class VerifyCustomerWalletPreview extends Command
             $this->same((int)$payout->amount_minor,3600,'Month end reserves cleared credit provider share');
             $this->same($payout->fresh()->status,'pending','Superadmin approval remains required');
             $this->same($ledger->requestMonthEnd($wallet,$clock),null,'Month-end request is idempotent');
-            $creditService->cancelBooking($b,true);$this->same($use->fresh()->state,'refund_pending','Reserved provider payout blocks credit refund release');
+            $creditService->cancelBooking($b,true);$this->same($use->fresh()->state,'returned','Bookboll returns credit despite a reserved provider payout');
             $payout->update(['status'=>'cancelled']);$creditService->reconcileReturns($b->id);
             $this->same($use->fresh()->state,'returned','Cancelled reservation restores funded credit');
             $this->same($available(),$host,'Refund restores exact AUD debit');
             $b2=$makeBooking();$q2=app(CustomerCreditQuote::class)->create($user,'QAR',10000);$creditService->reserve($user,[$b2->id],$q2['id']);$creditService->consumeBookings([$b2->id]);
+            \Carbon\Carbon::setTestNow(now()->addDays(7));
+            $source->forceFill(['paid_at'=>now()])->saveQuietly();
             $ledger->entry($wallet,'qa-credit-paid-'.$id,'payout',-3600,now(),['stripe_settlement_required'=>false]);
             $creditService->cancelBooking($b2,true);$use2=CreditUse::where('booking_id',$b2->id)->firstOrFail();
-            $this->same($use2->state,'refund_pending','Already-paid provider funds cannot become spendable credit');
+            $this->same($use2->state,'returned','Bookboll advances credit after provider payout');
             $recovery=$ledger->entry($wallet,'qa-credit-recovery-'.$id,'online_payment',3600,now()->addDay(),['stripe_settlement_required'=>false]);
-            $creditService->reconcileReturns($b2->id);$this->same($use2->fresh()->state,'refund_pending','Uncleared recovery does not fund a refund');
+            $creditService->reconcileReturns($b2->id);$this->same($use2->fresh()->state,'returned','Uncleared recovery does not delay customer credit');
             $recovery->update(['available_at'=>now()->subSecond()]);$creditService->reconcileReturns($b2->id);
             $this->same($use2->fresh()->state,'returned','Cleared provider recovery funds the refund');
             $this->same($available(),$host,'Recovered refund restores exact AUD amount');
@@ -91,6 +98,6 @@ class VerifyCustomerWalletPreview extends Command
             $credit->update(['blocked_at'=>now(),'blocked_reason'=>'QA review']);$this->same($available(),0,'Review hold prevents new spending');
             $this->line(json_encode(['passed'=>true,'checks'=>$this->checks,'external_money_moved'=>false,'settlement_evidence'=>'synthetic rollback-only fixture','rows_persisted'=>0],JSON_PRETTY_PRINT));return self::SUCCESS;
         }catch(\Throwable $e){$this->error($e->getMessage().' at '.$e->getFile().':'.$e->getLine());return self::FAILURE;}
-        finally{while(DB::transactionLevel()>$level)DB::rollBack();}
+        finally{while(DB::transactionLevel()>$level)DB::rollBack();\Carbon\Carbon::setTestNow($originalClock);}
     }
 }

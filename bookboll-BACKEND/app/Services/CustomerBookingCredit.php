@@ -306,7 +306,8 @@ class CustomerBookingCredit
      * to other customers cannot cover a spent-credit source reversal. */
     public function assertPayoutBacking(): void
     {
-        $guaranteed=Credit::where('source_type','refund_credit')->where('metadata->reserve_policy','bookboll_guarantee_v2')->whereNull('revoked_at')->exists();
+        $guaranteed=Credit::where('source_type','refund_credit')->where('metadata->reserve_policy','bookboll_guarantee_v2')->whereNull('revoked_at')->exists()
+            || CreditUse::where('metadata->return_reserve_policy','bookboll_guarantee_v2')->exists();
         if (!$guaranteed && !$this->backingRisk()['hold_minor']) return;
         $account=BookbollTreasuryAccount::where('mode','recorded')->first();
         abort_unless($account && app(BookbollWallet::class)->balances($account)['negative_minor']>=0,
@@ -346,7 +347,11 @@ class CustomerBookingCredit
         $provider=$use->settlement_minor-$company; $sign=$reverse?-1:1; $suffix=$reverse?':return':'';
         if ($provider) {
             $ledger=app(BusinessWalletLedger::class); $w=$ledger->wallet((int)$context['business_id'],'AUD');
-            $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,now(),[
+            // A return cancels the same held share; it must not create temporary
+            // provider debt while the original seven-day credit is processing.
+            $original=$reverse?$w->entries()->where('event_key','booking-credit:'.$use->id)->first():null;
+            $available=$reverse?($original?->available_at ?? now()):now()->addDays(7);
+            $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,$available,[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
                 'stripe_settlement_required'=>self::reservesReceipt($use->credit),
                 'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
@@ -390,14 +395,18 @@ class CustomerBookingCredit
                 $returnShortfall=max(0,max(0,-$after)-max(0,-$before));
             }
             $paid=$use->state==='spent';
-            $use->update(['state'=>$paid?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],['return_provider_shortfall_minor'=>$returnShortfall])]);
+            $use->update(['state'=>$paid?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],[
+                'return_provider_shortfall_minor'=>$returnShortfall,
+                'return_reserve_policy'=>'bookboll_guarantee_v2',
+            ])]);
             $use->payment->update(['status'=>$paid?'refunded':'cancelled']);
         }
         $this->reconcileReturns($booking->id);
     }
 
-    /** Refund reversals debit the recipients first. Negative recipient balances
-     * are receivables, not backing; release the restoration only after recovery. */
+    /** Refund reversals debit recipients first. Bookboll guarantees new returns
+     * regardless of the original credit source; the debt still reduces payouts.
+     * Historical pending returns without a guarantee keep their recovery gate. */
     public function reconcileReturns(?int $bookingId=null): void
     {
         DB::transaction(function()use($bookingId){
@@ -406,7 +415,7 @@ class CustomerBookingCredit
             foreach($uses as $use){
                 User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
                 $ctx=$use->payment->financial_context; $company=($ctx['operator']??'')==='bookboll'?$use->settlement_minor:$use->settlement_fee_minor;
-                $guaranteed=($use->credit->metadata['reserve_policy']??'')==='bookboll_guarantee_v2';
+                $guaranteed=($use->metadata['return_reserve_policy']??$use->credit->metadata['reserve_policy']??'')==='bookboll_guarantee_v2';
                 $provider=$use->settlement_minor-$company;
                 if($provider){
                     $w=app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD');

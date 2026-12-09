@@ -106,8 +106,8 @@ it('holds pending internal refunds immediately and restores only failed refunds'
     $refund->update(['status'=>'failed']);expect($this->wallet->balances($this->account)['available_minor'])->toBe(9700);
     $refund->update(['status'=>'succeeded']);expect($this->wallet->balances($this->account)['cash_minor'])->toBe(-300);
 });
-it('carries a refund after a completed company payout as debt and offsets future receipts',function(){
-    $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
+it('carries a refund after a completed company payout as debt and offsets future receipts',function(string $source){
+    $p=bwPayment($this,'bookboll','bookboll',$source);bwClear($this,[$p]);
     $t=$this->treasury->quote($this->treasury->startSimulation(),5000,$this->actor->id,null);
     $t->update(['account_id'=>$this->account->id,'status'=>'processing']);
     expect($this->wallet->balances($this->account)['available_minor'])->toBe(4500);
@@ -119,7 +119,7 @@ it('carries a refund after a completed company payout as debt and offsets future
     expect($this->wallet->balances($this->account)['available_minor'])->toBe(4200);
     $this->treasury->transition($t,'bounced_back');$this->treasury->transition($t,'refunded',5000);$this->treasury->transition($t,'refunded',5000);
     expect($this->wallet->balances($this->account)['available_minor'])->toBe(9200);
-});
+})->with(['booking','membership']);
 it('holds positive FX until its own automatic payout and deducts negative FX immediately',function(){
     $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
     DB::table('stripe_reversal_movements')->insert(['id'=>'txn_fx','charge_id'=>$p->charge_id,'source_id'=>'re_fx','kind'=>'refund','original_minor'=>-10000,'payment_ids'=>json_encode([$p->id]),'currency'=>'AUD','allocations'=>json_encode([$p->id=>['fx_minor'=>200]]),'created_at'=>now(),'updated_at'=>now()]);

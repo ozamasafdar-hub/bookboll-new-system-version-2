@@ -22,6 +22,7 @@ final class BookbollPaymentView
         $summary = $totals->result()[0] ?? [];
         return $entry + ['bookboll_net_amount'=>$review ? null : ($summary['bookboll_net_received'] ?? $summary['bookboll_received'] ?? 0),
             'bookboll_pending_amount'=>$review ? null : Money::toMajor($pending, $entry['currency']),
-            'bookboll_processing_pending'=>$pendingCost];
+            'bookboll_processing_pending'=>$pendingCost,
+            'bookboll_wallet_net_estimate'=>$review?null:PaymentWalletEstimate::forRows($parts,'bookboll')];
     }
 }

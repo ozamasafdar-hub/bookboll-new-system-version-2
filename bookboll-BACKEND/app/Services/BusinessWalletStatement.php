@@ -33,6 +33,7 @@ class BusinessWalletStatement
             SUM(CASE WHEN type='fee_reversal' THEN amount_minor ELSE 0 END) AS returned_fee_minor,
             SUM(CASE WHEN type='retained_fee' THEN amount_minor ELSE 0 END) AS retained_fee_minor,
             CASE WHEN MAX(type='online_payment')=1 THEN 'payment'
+                WHEN MAX(type='booking_credit_payment')=1 THEN 'credit_payment'
                 WHEN MAX(type='refund_failed')=1 OR (MAX(type='refund')=1 AND SUM(amount_minor)>0) THEN 'refund_reversed'
                 WHEN MAX(type='refund')=1 THEN 'refund'
                 WHEN MAX(type='retained_fee')=1 THEN 'cancellation_fee'
@@ -62,8 +63,8 @@ class BusinessWalletStatement
             $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->processingAt(now())
                 ->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
             $query->where(function ($q) use ($filters, $heldPayments) {
-                if (in_array($filters['state'], ['held','next_month'], true)) $q->where('kind','payment')->whereIn('payment_id',$heldPayments);
-                else $q->where('kind','!=','payment')->orWhereNotIn('payment_id',$heldPayments);
+                if (in_array($filters['state'], ['held','next_month'], true)) $q->whereIn('kind',['payment','credit_payment'])->whereIn('payment_id',$heldPayments);
+                else $q->whereNotIn('kind',['payment','credit_payment'])->orWhereNotIn('payment_id',$heldPayments);
             });
         }
         $totals = DB::query()->fromSub(clone $query, 'filtered')->selectRaw('COUNT(*) AS count,
@@ -80,7 +81,7 @@ class BusinessWalletStatement
         $paymentIds = $page->getCollection()->pluck('payment_id')->filter()->unique();
         $held = $wallet->entries()->whereIn('payment_id',$paymentIds)->processingAt(now())->selectRaw('payment_id, SUM(amount_minor) AS held_minor')->groupBy('payment_id')->pluck('held_minor','payment_id');
         $stripeStates = app(StripeWalletAvailability::class)->paymentStates($paymentIds->all());
-        $pendingCreditIds=$wallet->entries()->whereIn('id',$rows->keys())->where('metadata->release_policy','customer_credit_reserve')->processingAt(now())->pluck('id')->all();
+        $pendingCreditIds=$wallet->entries()->whereIn('id',$rows->keys())->where('type','booking_credit_payment')->processingAt(now())->pluck('id')->all();
         $refunds = \App\Models\PaymentRefund::with('requester')->whereIn('id',$rows->pluck('payment.payment_refund_id')->filter())->get()->keyBy('id');
         $handovers=app(FinancialHandoverDetails::class)->forLots($rows->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
         $members=DB::query()->fromSub(clone $base,'members')->whereIn('statement_key',$page->getCollection()->pluck('statement_key'))->get()->groupBy('statement_key');
@@ -104,7 +105,7 @@ class BusinessWalletStatement
             $entry->setAttribute('refund', $refund ? \App\Support\PaymentActionEvidence::refund($refund) : null);
             $activeRefund = $refund && !in_array($refund->status,['failed','canceled'],true);
             $status = 'Completed';
-            if (($entry->metadata['release_policy']??null)==='customer_credit_reserve' && $group->net_minor>0) {
+            if ($entry->type==='booking_credit_payment' && $group->net_minor>0) {
                 $status=in_array($entry->id,$pendingCreditIds)?'Under process':'Completed';
             } elseif ($group->kind==='payment') {
                 $status = $activeRefund ? ($refund->status==='succeeded'?'Refunded':'Refund pending')
