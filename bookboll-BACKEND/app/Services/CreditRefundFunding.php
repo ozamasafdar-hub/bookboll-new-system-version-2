@@ -40,7 +40,7 @@ final class CreditRefundFunding
                     $lot=Credit::where('payment_id',$p->id)->where('source_type','event_earnings')->first();
                     abort_unless($eventCancellation && $lot && !$lot->revoked_at && !$lot->blocked_at
                         && $lot->currency==='AUD' && $lot->amount_minor===$host
-                        && !$lot->uses()->whereIn('state',['reserved','spent','refund_pending'])->exists(),409,'The original host credit is not available to fund this refund.');
+                        && ($allowProcessingAdvance || !$lot->uses()->whereIn('state',['reserved','spent','refund_pending'])->exists()),409,'The original host credit is not available to fund this refund.');
                 }
                 $provider=$business ? $gross-$fee : 0; $bookboll=$gross-$provider-$host;
                 abort_unless($ctx['operator']!=='provider' || $business>0,409,'The original financial owner needs review.');

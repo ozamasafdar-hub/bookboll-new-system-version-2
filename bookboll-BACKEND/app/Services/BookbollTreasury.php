@@ -229,8 +229,11 @@ class BookbollTreasury
         $this->testOnly();
         // Before a new reservation, confirm all receipts contributing to available funds.
         $rows = app(BookbollWallet::class)->rows()->filter(fn ($r) => $r['available_minor'] > 0);
-        foreach ($rows->pluck('charge_id')->unique() as $charge) app(StripeWalletAvailability::class)->syncCharge($charge);
-        foreach ($rows->pluck('stripe_availability.payout_id')->filter()->unique() as $payout) app(StripeWalletAvailability::class)->syncPayout($payout);
+        $credits=\App\Models\CustomerBookingCredit::whereNull('revoked_at')->with('payment')->get();
+        $creditCharges=$credits->pluck('payment.charge_id')->filter();
+        foreach ($rows->pluck('charge_id')->merge($creditCharges)->unique() as $charge) app(StripeWalletAvailability::class)->syncCharge($charge);
+        $creditStates=app(StripeWalletAvailability::class)->paymentStates($credits->pluck('payment_id')->unique()->all());
+        foreach ($rows->pluck('stripe_availability.payout_id')->merge(collect($creditStates)->pluck('payout_id'))->filter()->unique() as $payout) app(StripeWalletAvailability::class)->syncPayout($payout);
         app(SystemFeeCollections::class)->reconcile();
     }
 

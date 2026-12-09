@@ -35,6 +35,10 @@ class EventGameCancellationFixture extends CustomerGameService
 }
 
 beforeEach(function () {
+    // Ledger behavior is exercised against the full schema in PaymentDetailsAndRefundTest.
+    $credits=Mockery::mock(CustomerBookingCredit::class);
+    $credits->shouldReceive('revokeEventCredit')->byDefault();
+    app()->instance(CustomerBookingCredit::class,$credits);
     Notification::fake();
     \Illuminate\Support\Facades\Queue::fake();
     $fees = Mockery::mock(StripeProcessingFees::class);
@@ -45,6 +49,8 @@ beforeEach(function () {
     DB::purge('sqlite');
     $this->events = Model::getEventDispatcher();
     Model::unsetEventDispatcher();
+    Schema::create('bookboll_treasury_accounts',function(Blueprint $t){$t->id();$t->string('mode');});
+    DB::table('bookboll_treasury_accounts')->insert(['mode'=>'recorded']);
     Schema::create('users', function (Blueprint $t) { $t->id(); $t->string('uuid'); $t->string('name'); $t->string('email')->nullable(); $t->string('phone')->nullable(); });
     Schema::create('venues', function (Blueprint $t) { $t->id(); $t->string('timezone_override')->nullable(); });
     Schema::create('community_members', function (Blueprint $t) { $t->id(); $t->unsignedBigInteger('community_id'); $t->string('customer_id'); $t->string('status'); });

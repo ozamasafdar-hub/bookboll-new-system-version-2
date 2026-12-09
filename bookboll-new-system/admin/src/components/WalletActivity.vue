@@ -156,7 +156,7 @@ function period(value){
        <button v-if="e.payout_id" class="wa-text-button" @click="viewPayout(e)">Payout #{{e.payout_id}} <ArrowUpRight :size="12"/></button>
      </nav>
    </td>
-   <td class="ws-status"><span class="wa-state" :class="{held:held(e)}">{{e.statement_status}}</span><small v-if="held(e) && e.stripe_availability?.available_on">Stripe availability: {{date(e.stripe_availability.available_on)}}</small><small v-if="e.stripe_availability?.sync_delayed">Status refresh delayed</small></td>
+   <td class="ws-status"><span class="wa-state" :class="{held:held(e)}">{{e.statement_status}}</span><small v-if="e.stripe_availability">Payment gateway (Stripe): {{e.stripe_availability.balance_status==='available'?'Cleared':e.stripe_availability.balance_status==='pending'?'Under process':'Awaiting confirmation'}}</small><small v-if="held(e) && e.stripe_availability?.available_on">Stripe availability: {{date(e.stripe_availability.available_on)}}</small><small v-if="e.stripe_availability?.sync_delayed">Status refresh delayed</small></td>
    <td class="wa-number ws-amount"><strong :class="{'wa-credit':e.amount_minor>0}">{{signed(e.amount_minor)}}</strong><EstimatedAmount :minor="e.amount_minor" :quote="entryQuote(e,wallet.currency)" :recorded-minor="originalEntryFee(e)" :allocated-minor="netEquivalent(e)"/></td>
    <td class="wa-number ws-balance"><span class="ws-mobile-label">Balance </span>{{money(e.balance_after_minor)}}</td>
    <td class="ws-details"><button class="wa-text-button" :aria-label="'View details for '+title(e)+' '+(e.booking?.booking_id||e.id)" @click="open(e)">View details</button></td>

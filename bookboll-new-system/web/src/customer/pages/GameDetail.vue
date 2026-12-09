@@ -250,7 +250,7 @@ function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d
 const cancelling = ref(false)
 async function cancelMyRequest() {
   if (!myReq.value || cancelling.value) return
-  if (paymentSummary.value?.nonRefundable && myReq.value.payment_status === 'paid' && !(await confirm({title:'Leave this event?',message:'Your online payment will not be refunded if you leave or do not attend.',confirmText:'Leave without refund',cancelText:'Keep my spot'}))) return
+  if (!(await confirm({title:'Leave this event?',message:'Your spot will open for another player.',confirmText:'Leave event',cancelText:'Keep my spot'}))) return
   cancelling.value = true
   const { error } = await cancelJoinRequest(myReq.value.id)
   cancelling.value = false
@@ -814,9 +814,9 @@ function hostAgain() {
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
               <!-- Self-serve drop only until the lock — then the roster is final. -->
               <button v-if="!isLockedNow" class="gd-cancel" :disabled="cancelling" @click="cancelMyRequest">
-                <X :size="15" /> {{ cancelling ? 'Leaving…' : (paymentSummary?.nonRefundable ? "Leave · no refund" : "Can't make it? Leave") }}
+                <X :size="15" /> {{ cancelling ? 'Leaving…' : "Leave event" }}
               </button>
-              <div v-else-if="lifeState === 'locked'" class="gd-lock-note"><Clock :size="13" /> Roster locked — to drop out now, message the host{{ paymentSummary?.nonRefundable ? '. Your online payment remains non-refundable' : '' }}.</div>
+              <div v-else-if="lifeState === 'locked'" class="gd-lock-note"><Clock :size="13" /> Roster locked — to drop out now, message the host.</div>
             </template>
             <template v-if="myReq.status === 'pending' || myReq.status === 'payment_pending'">
               <a v-if="notifyHostUrl" :href="notifyHostUrl" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>

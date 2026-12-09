@@ -316,6 +316,7 @@ final class PaymentRefundService
     {
         abort_unless($payment->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 409, 'This is not an event spot receipt.');
         $context = $payment->financial_context ?? [];
+        abort_if(!empty($context['event_join_forfeited_at']),409,'Voluntary event cancellation is non-refundable.');
         $game = \App\Models\HostedGame::withUnpublished()->findOrFail($context['hosted_game_id'] ?? 0);
         $request = \App\Models\GameJoinRequest::findOrFail($context['event_join_request_id'] ?? 0);
         abort_unless((int) $game->payment_model_version === 2 && (int) $request->game_id === (int) $game->id
@@ -343,9 +344,11 @@ final class PaymentRefundService
                     $locked = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
                     abort_unless($locked->status === 'paid' && !$locked->payment_refund_id, 409, 'This receipt already has a refund request.');
                     $ctx=$locked->financial_context??[];
-                    $preferred=($ctx['cancellation_refund_preference']??'')==='bookboll_credit'
-                        && (int)($ctx['credit_refund_consented_by']??0)===(int)$locked->user_id && !empty($ctx['credit_refund_consented_at']);
+                    $hostRemoved=$reason==='host_removed';
+                    $preferred=$hostRemoved || (($ctx['cancellation_refund_preference']??'')==='bookboll_credit'
+                        && (int)($ctx['credit_refund_consented_by']??0)===(int)$locked->user_id && !empty($ctx['credit_refund_consented_at']));
                     $funding=$preferred?app(CreditRefundFunding::class)->preview(collect([$locked]),true):null;
+                    abort_if($hostRemoved && !$funding['available'],409,$funding['reason']??'The captured event payment needs reconciliation before credit can be issued.');
                     $credit=$preferred && $funding['available'];
                     $refund = PaymentRefund::create(['charge_id' => $charge['id'], 'stripe_account_id' => $account,
                         'idempotency_key' => (string) Str::uuid(), 'requested_by' => $actorId ?: null, 'source_payment_id' => $payment->id,
@@ -353,7 +356,9 @@ final class PaymentRefundService
                         'requested_for' => 'bookboll', 'policy_version' => 2, 'payment_ids' => [$payment->id],
                         'before' => [$locked->getAttributes()], 'status' => 'submitting',
                         'delivery_method'=>$credit?'bookboll_credit':'online','credit_context'=>$credit?$funding+[
-                            'consented_by'=>$locked->user_id,'consented_at'=>$ctx['credit_refund_consented_at'],'cancellation_reason'=>$reason]:null]);
+                            'consented_by'=>$locked->user_id,'consented_at'=>$ctx['credit_refund_consented_at']??$ctx['non_refundable_accepted_at']??null,
+                            'consent_basis'=>$hostRemoved?'host_removal_refund_policy':'customer_preference',
+                            'cancellation_reason'=>$reason,'delivery_policy'=>$hostRemoved?'host_removal_credit_v3':'customer_preference']:null]);
                     $locked->forceFill(['payment_refund_id' => $refund->id])->save();
                     if ($credit) $this->completeCredit($refund,$funding,$actorId);
                     // Credit availability observes this active refund request; a
@@ -390,6 +395,7 @@ final class PaymentRefundService
         app(BusinessWalletLedger::class)->refund($refund,'succeeded');
         foreach (Payment::whereIn('id',$refund->payment_ids)->get() as $payment) {
             Payment::withoutTimestamps(fn()=>$payment->forceFill(['status'=>'refunded'])->saveQuietly());
+            if ($payment->source_type==='event_join') app(CustomerBookingCredit::class)->revokeEventCredit($payment,'event_refunded_to_credit');
             app(MembershipReceiptReconciliation::class)->sync($payment);
         }
         app(CreditRefundFunding::class)->issue($refund,$funding,(int)($refund->credit_context['consented_by']??$actorId));

@@ -171,3 +171,15 @@ it('quarantines unverified ownership and malformed settlement allocations',funct
     $r=$this->wallet->balances($this->account);
     expect($r['available_minor'])->toBe(0)->and($r['pending_evidence_count'])->toBe(1);
 })->with([['unknown','provider',1000],['provider','unknown',1000],['bookboll','provider',1000],['provider','provider',10001],['provider','provider',-1]]);
+
+
+it('keeps a shared charge clearing status separate from a refunded booking',function(){
+    $a=bwPayment($this);$b=bwPayment($this);
+    $b->forceFill(['charge_id'=>$a->charge_id,'processing_cost'=>$a->processing_cost,'status'=>'refunded'])->saveQuietly();
+    $pending=$this->wallet->statement($this->account)->first();
+    expect($pending['state'])->not->toContain('Mixed')->and($pending['adjustment_status'])->toBe('Partially refunded / reversed');
+    bwClear($this,[$a]);
+    $cleared=$this->wallet->statement($this->account)->first();
+    expect($cleared['stripe_availability']['balance_status'])->toBe('available')
+        ->and($cleared['state'])->toBe('Cleared for payout')->and($cleared['adjustment_status'])->toBe('Partially refunded / reversed');
+});

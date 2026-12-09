@@ -63,6 +63,15 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Recipient requirements', ['routes'=>$wise->recipientRoutes($data['currency'], $data['type'] ?? null, $data['fields'] ?? [])]);
     }
 
+    public function bankCountries(Request $r)
+    {
+        $this->authorizeActor($r);
+        $countries=\Nnjeim\World\Models\Country::with('currency')->orderBy('name')->get()
+            ->filter(fn($c)=>$c->iso2 && $c->currency?->code)
+            ->map(fn($c)=>['code'=>strtoupper($c->iso2),'name'=>$c->name,'currency'=>strtoupper($c->currency->code)])->values();
+        return sendSuccess('Bank account countries',['countries'=>$countries]);
+    }
+
     public function addPayoutBank(Request $r, BookbollTreasury $service)
     {
         $this->authorizeActor($r);
@@ -75,6 +84,12 @@ class BookbollBalanceController extends Controller
             'routing'=>['required','string','regex:/^[0-9]{3}-?[0-9]{3}$/D'],
             'account'=>['required','string','regex:/^[0-9]{5,10}$/D'],
         ], ['routing.regex'=>'Enter a six-digit BSB.', 'account.regex'=>'Enter a bank account number with 5 to 10 digits.']);
+        if ($r->has('bank_country')) {
+            $r->validate(['bank_country'=>['required','regex:/^[A-Z]{2}$/D']]);
+            $country=\Nnjeim\World\Models\Country::with('currency')->where('iso2',$r->input('bank_country'))->first();
+            abort_unless($country && strtoupper((string)$country->currency?->code)===($data['currency']??'AUD'),422,'The receiving currency must match the selected bank account country.');
+            abort_if(!$r->filled('currency') && $country->iso2!=='AU',422,'Australian bank details require an Australian bank account.');
+        }
         $account = $service->account('recorded');
         \Illuminate\Support\Facades\DB::transaction(function () use ($r, $service, $account, $data) {
             $bank = $service->addPayoutBank($account, $data);

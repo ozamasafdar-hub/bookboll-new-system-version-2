@@ -5,7 +5,7 @@ defineProps({ costs:{type:Array,default:()=>[]} })
 <template>
  <div v-if="costs.length" class="payment-costs" aria-label="Costs and who paid them">
   <div v-for="cost in costs" :key="cost.key" class="payment-cost-row">
-   <div><b>{{cost.label}}</b><small>{{cost.settlement_amount_minor<0 || cost.amount_minor<0 ? 'Returned to' : 'Paid by'}} {{cost.payer_label}}</small><small v-if="cost.note">{{cost.note}}</small></div>
+   <div><b>{{cost.label}}</b><small v-if="cost.settlement_amount_minor!==0 && cost.amount_minor!==0">{{cost.settlement_amount_minor<0 || cost.amount_minor<0 ? 'Returned to' : 'Paid by'}} {{cost.payer_label}}</small><small v-if="cost.note">{{cost.note}}</small></div>
    <div class="payment-cost-value"><template v-if="cost.status==='confirmed'">
     <b v-if="cost.settlement_amount!=null">{{money(Math.abs(cost.settlement_amount),cost.settlement_currency)}}</b>
     <b v-else-if="cost.amount!=null">{{money(Math.abs(cost.amount),cost.currency)}}</b>

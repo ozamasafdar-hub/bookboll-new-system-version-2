@@ -109,11 +109,13 @@ class EventJoinPaymentService
                     ],
                 ]);
             }
-            // Explicit opt-in belongs to the joiner and this receipt, never the host.
+            // The checkout acknowledgement includes the host-removal credit policy.
             $payment->forceFill(['financial_context'=>array_merge($payment->financial_context??[],[
                 'cancellation_refund_preference'=>$preferCredit?'bookboll_credit':'online',
                 'credit_refund_consented_by'=>$preferCredit?$user->id:null,
                 'credit_refund_consented_at'=>$preferCredit?now()->toIso8601String():null,
+                'host_removal_refund_method'=>'bookboll_credit',
+                'event_cancellation_policy_version'=>3,
             ])])->saveQuietly();
             $request->update(['status' => 'payment_pending', 'payment_id' => $payment->id, 'payment_status' => 'pending', 'accepted_policy_at' => now(), 'seat_reserved_until' => $payment->created_at->copy()->addMinutes(36)]);
             return [$game, $request, $payment];
@@ -266,6 +268,7 @@ class EventJoinPaymentService
             abort_unless($game->host_customer_id === $host->uuid, 403, 'Only the host can decide this.');
             abort_if($game->status === 'cancelled' || $game->moderation_status === 'removed', 422, 'This event is no longer available.');
             $request = GameJoinRequest::whereKey($request->id)->lockForUpdate()->firstOrFail();
+            abort_if($request->refund_state==='non_refundable',409,'This player already left voluntarily. Their payment is retained.');
             $request->update(['status' => 'rejected', 'seat_reserved_until' => null, 'refund_state' => 'host_removed']);
             return $request;
         });
@@ -286,7 +289,19 @@ class EventJoinPaymentService
             $isHost = $game->host_customer_id === $user->uuid;
             abort_unless($isHost || $request->joiner_customer_id === $user->uuid, 403, 'You cannot cancel this request.');
             $request = GameJoinRequest::whereKey($request->id)->lockForUpdate()->firstOrFail();
-            // Retain the paid receipt and credit entitlement on voluntary cancellation.
+            if (in_array($request->status,['cancelled','rejected'],true)) return $isHost && $request->refund_state==='host_removed';
+            // Retain the receipt, but transfer the forfeited online entitlement
+            // from the host to Bookboll. Never create a customer refund here.
+            if (!$isHost && $request->payment_id) {
+                app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+                $payment=Payment::whereKey($request->payment_id)->lockForUpdate()->first();
+                if ($payment?->status==='paid' && !$payment->payment_refund_id) {
+                    $payment->update(['financial_context'=>array_merge($payment->financial_context??[],[
+                        'event_join_forfeited_at'=>now()->toIso8601String(),'event_join_forfeited_by'=>$user->id,
+                    ])]);
+                    app(CustomerBookingCredit::class)->revokeEventCredit($payment,'joiner_cancelled_non_refundable');
+                }
+            }
             $request->update(['status' => 'cancelled', 'seat_reserved_until' => null, 'refund_state' => $isHost ? 'host_removed' : 'non_refundable']);
             return $isHost;
         });
@@ -345,7 +360,7 @@ class EventJoinPaymentService
         $ids = DB::transaction(function () use ($game) {
             $game = HostedGame::withUnpublished()->whereKey($game->id)->lockForUpdate()->firstOrFail();
             abort_unless($game->status === 'cancelled' || $game->moderation_status === 'removed', 409, 'Cancel the event before refunding its spots.');
-            $requests = GameJoinRequest::where('game_id', $game->id)->lockForUpdate()->get();
+            $requests = GameJoinRequest::where('game_id', $game->id)->where(fn($q)=>$q->whereNull('refund_state')->orWhere('refund_state','!=','non_refundable'))->lockForUpdate()->get();
             foreach ($requests as $request) $request->update(['status' => 'cancelled', 'seat_reserved_until' => null, 'refund_state' => 'event_cancelled']);
             return $requests->pluck('id')->all();
         });

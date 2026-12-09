@@ -26,7 +26,8 @@ class BookbollEarnings
         $cost = $p->processing_cost ?? [];
         $confirmed = ($cost['status'] ?? '') === 'confirmed' && ($cost['settlement_currency'] ?? '') === 'AUD'
             && isset($cost['settlement_payment_minor'], $cost['settlement_bookboll_fee_minor'], $cost['settlement_fee_minor']);
-        $owned = ($p->financial_context['operator'] ?? '') === 'bookboll';
+        $forfeited=$p->source_type==='event_join' && !empty($p->financial_context['event_join_forfeited_at']);
+        $owned = ($p->financial_context['operator'] ?? '') === 'bookboll' || $forfeited;
         $gross = $confirmed ? (int) $cost['settlement_payment_minor'] : null;
         $commission = $confirmed ? (int) $cost['settlement_bookboll_fee_minor'] : null;
         $processing = $confirmed ? (int) $cost['settlement_fee_minor'] : null;
@@ -65,7 +66,7 @@ class BookbollEarnings
             'id'=>$p->id, 'payment_id'=>$p->id, 'payment_ref'=>$p->payment_id, 'booking_id'=>$p->booking_id,
             'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->financial_context['membership_title'] ?? $p->booking?->listing?->name,
             'venue_name'=>$p->booking?->venue?->name, 'created_at'=>$p->paid_at ?? $p->created_at,
-            'description'=>$p->source_type==='event_join' ? 'Event platform fee' : ($p->source_type==='membership' ? ($owned?'Membership income':'Membership commission') : ($owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission'))),
+            'description'=>$forfeited?'Retained event payment · player cancelled':($p->source_type==='event_join' ? 'Event platform fee' : ($p->source_type==='membership' ? ($owned?'Membership income':'Membership commission') : ($owned ? 'Bookboll venue income' : (in_array($p->type, ['deposit','commission'], true) ? 'Booking deposit' : 'Booking commission')))),
             'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
             'fx_adjustment_minor'=>$fx, 'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,

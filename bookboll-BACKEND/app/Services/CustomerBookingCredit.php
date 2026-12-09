@@ -313,6 +313,32 @@ class CustomerBookingCredit
             409,'Customer credit backing has a shortfall. Recover or fund it before sending payouts.');
     }
 
+    /** Cleared unused customer-credit backing may finance a company payout.
+     * This is an outstanding customer obligation, never earned company revenue.
+     * Recompute from lots and uses so spend, return and repeated webhooks cannot
+     * issue a second cash credit. The caller holds the common payout-owner lock.
+     */
+    public function companyCreditPool(?array $risk = null): array
+    {
+        $result=['cleared_minor'=>0,'outstanding_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0];
+        foreach (Credit::with(['payment.paymentRefund','uses','game','request'])->get() as $credit) {
+            $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
+            $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used);
+            $reserved=min($remaining,(int)$credit->uses->where('state','reserved')->sum('amount_minor'));
+            $result['outstanding_minor']+=$remaining;
+            $result['reserved_minor']+=$reserved;
+            if ($remaining && $this->ready($credit) && $this->banked($credit)) $result['cleared_minor']+=$remaining-$reserved;
+            else $result['pending_minor']+=$remaining-$reserved;
+        }
+        // Other lots used to recover a customer's revoked/spent credit are not
+        // also available for a company withdrawal. The remaining debt is held
+        // separately by BookbollWallet::balances.
+        $covered=(int)collect(($risk ?? $this->backingRisk())['entries'])->sum('cleared_backing_minor');
+        $result['cleared_minor']=max(0,$result['cleared_minor']-$covered);
+        $result['outstanding_minor']=max(0,$result['outstanding_minor']-$covered);
+        return $result;
+    }
+
     private function postUse(CreditUse $use, bool $reverse): void
     {
         $p=$use->payment; $context=$p->financial_context; $source=$use->credit->payment;

@@ -29,7 +29,7 @@ class BookbollWallet
         $row = $this->earnings->row($p,$fx);
         $state ??= $this->availability->paymentStates([$p->id])[$p->id] ?? [];
         $operator = $p->financial_context['operator'] ?? '';
-        $owned = $operator === 'bookboll';
+        $owned = $operator === 'bookboll' || ($p->source_type==='event_join' && !empty($p->financial_context['event_join_forfeited_at']));
         $confirmed = $row['gross_minor'] !== null && in_array($operator,['provider','bookboll','event_host'],true)
             && in_array($row['fee_payer'],['provider','bookboll'],true)
             && (!$owned || $row['fee_payer']==='bookboll') && $row['gross_minor'] >= 0
@@ -56,7 +56,8 @@ class BookbollWallet
             'adjustment_minor'=>-$reversed, 'amount_minor'=>$net, 'available_minor'=>$available,
             'under_process_minor'=>$net === null ? 0 : max(0,$net-$available),
             'adjustment_hold_minor'=>$reversed,
-            'state'=>$confirmed ? ($released ? ($loss ? 'Adjusted' : 'Cleared for payout') : ($net <= 0 ? 'Adjusted' : ($state['status'] ?? 'Under process'))) : 'Awaiting Stripe evidence',
+            'state'=>$confirmed ? ($state['status'] ?? 'Under process') : 'Awaiting Stripe evidence',
+            'adjustment_status'=>$loss ? ($loss >= $original ? 'Refunded / reversed' : 'Partly reversed') : null,
             'stripe_availability'=>$state, 'reversal_minor'=>$reversed, 'fx_held_minor'=>$heldFx,
             'ownership'=>$owned?'Bookboll owned':'Bookboll fee',
         ]);
@@ -107,7 +108,8 @@ class BookbollWallet
             && in_array($e->metadata['component']??'', ['held','backing_held'],true)
             && empty($contractStates[$e->payment_id]['released_at']))->sum('amount_minor');
         $creditRisk=app(CustomerBookingCredit::class)->backingRisk();
-        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold - $creditRisk['hold_minor'];
+        $creditPool=app(CustomerBookingCredit::class)->companyCreditPool($creditRisk);
+        $cash = (int)$rows->sum('available_minor') + (int)$local->sum('amount_minor') - $hold - $contractHold - $creditRisk['hold_minor'] + $creditPool['cleared_minor'];
         $fxReserved=app(CustomerBookingCredit::class)->fxReserved();
         $reserved = $fxReserved + (int)$a->transfers()->whereIn('status',['reserved','processing','bounced_back','needs_review','sent'])
             ->whereNotIn('id',$local->where('type','bank_transfer')->pluck('transfer_id'))->sum('debit_minor');
@@ -125,17 +127,18 @@ class BookbollWallet
             'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
             'reserved_minor'=>$reserved, 'credit_fx_reserved_minor'=>$fxReserved, 'reserve_minor'=>$a->reserve_minor,
             'host_credit_backing_hold_minor'=>$creditRisk['hold_minor'],
+            'customer_credit_pool'=>$creditPool,
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
             'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),
             'review_count'=>$rows->filter(fn($r)=>$r['reversal_minor']>0)->count(),
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
             'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
         ] + $this->availability->forecastAmounts($pending,$states)
-            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor,$creditRisk)] : []);
+            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor,$creditRisk,$creditPool)] : []);
     }
 
     /** Explain the existing balance; never post a second charge or count pending income as cash. */
-    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve, array $creditRisk = []): array
+    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve, array $creditRisk = [], array $creditPool = []): array
     {
         $items = $rows->filter(fn($r)=>(int)$r['available_minor']!==0)->map(function($r) {
             $retained = $r['available_minor']<0 && $r['reversal_minor']>0
@@ -144,6 +147,7 @@ class BookbollWallet
                 'label'=>$retained?'Original processing fee after refund / dispute':($r['available_minor']<0?'Payment adjustment':$r['description']),
                 'amount_minor'=>(int)$r['available_minor'],'created_at'=>$r['created_at']];
         })->values();
+        if ($creditPool['cleared_minor']??0) $items->push(['key'=>'customer-credit-backing','label'=>'Cleared customer-credit backing · still owed to customers','amount_minor'=>$creditPool['cleared_minor']]);
         foreach($local as $entry) {
             if (!$entry->amount_minor) continue;
             $items->push(['key'=>'entry:'.$entry->id,'entry_id'=>$entry->id,'payment_id'=>$entry->payment_id,
@@ -170,7 +174,11 @@ class BookbollWallet
             if($parts->count()>1){
                 foreach(array_keys($row) as $field) if(str_ends_with($field,'_minor')) $row[$field]=$parts->contains(fn($r)=>($r[$field]??null)===null)?null:(int)$parts->sum($field);
                 $row['description']=count($row['related_bookings'])>1?'Online payment · '.count($row['related_bookings']).' bookings':'Online payment';
-                $row['state']=$parts->pluck('state')->unique()->count()>1?'Mixed · view payment':$row['state'];
+                // These allocations share one captured charge. Refund state must
+                // never replace the charge's independently verified clearing state.
+                $row['state']=$parts->contains(fn($r)=>$r['amount_minor']===null)?'Awaiting Stripe evidence':($row['stripe_availability']['status']??'Under process');
+                $adjusted=$parts->filter(fn($r)=>!empty($r['adjustment_status']))->count();
+                $row['adjustment_status']=$adjusted ? ($adjusted===$parts->count()?'Refunded / reversed':'Partially refunded / reversed') : null;
                 $row['booking_id']=null;$row['booking_ref']=null;$row['listing_name']=null;
             }
             return $row;

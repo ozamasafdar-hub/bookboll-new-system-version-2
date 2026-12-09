@@ -60,10 +60,11 @@ final class PaymentCostDetails
             $allocations = is_string($movement['allocations'] ?? null) ? json_decode($movement['allocations'],true) : ($movement['allocations'] ?? []);
             $allocation = $allocations[$paymentId] ?? null;
             if (!$allocation || ($allocation['payer'] ?? null) !== $payer) continue;
-            $refundFee = ($movement['kind'] ?? '') === 'refund' ? (int)($allocation['processor_fee_minor'] ?? 0) : 0;
-            if (($movement['kind'] ?? '') === 'refund') $rows[] = $component('refund-fee:'.$movement['id'], $refundFee>=0?'Additional refund fee':'Refund fee returned',null,$refundFee);
+            $refundFee = ($movement['kind'] ?? '') === 'refund' ? (isset($allocation['processor_fee_minor']) ? (int)$allocation['processor_fee_minor'] : null) : 0;
+            if (($movement['kind'] ?? '') === 'refund') $rows[] = $component('refund-fee:'.$movement['id'], ($refundFee??0)>=0?'Additional refund fee':'Refund fee returned',null,$refundFee,
+                $refundFee===0?'No additional fee in the recorded payment gateway refund transaction. The original processing fee is shown separately.':($refundFee===null?'Awaiting payment gateway refund-fee evidence.':''));
             // Saved fx_minor includes refund fees. Add them back before showing FX separately.
-            $fx = (int)($allocation['fx_minor'] ?? 0)+$refundFee;
+            $fx = (int)($allocation['fx_minor'] ?? 0)+($refundFee??0);
             if ($fx) $rows[] = $component('fx:'.$movement['id'],$fx<0?'Exchange-rate loss':'Exchange-rate gain',null,-$fx,
                 'Actual settlement difference on the refund or dispute.');
         }

@@ -14,11 +14,12 @@ const notice = ref('')
 const emptyBank = () => ({ bank_name: '', holder: '', legal_type: 'PRIVATE', routing: '', account: '' })
 const form = ref(emptyBank())
 
-const currency = ref('AUD')
+const countries = ref([])
+const bankCountry = ref('')
+const currency = ref('')
 const useLocalBsb = ref(true)
 const domestic = computed(() => currency.value === 'AUD' && useLocalBsb.value)
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' })
-const currencies = Intl.supportedValuesOf('currency')
 const routes = ref([])
 const routeType = ref('')
 const answers = ref({})
@@ -65,6 +66,18 @@ function changeCurrency() {
   clearRoute()
   if (!domestic.value) loadRoutes()
 }
+async function changeCountry() {
+  currency.value = countries.value.find(c=>c.code===bankCountry.value)?.currency || ''
+  form.value = emptyBank()
+  useLocalBsb.value = bankCountry.value==='AU'
+  clearRoute()
+  if (!currency.value || domestic.value) return
+  await loadRoutes()
+  for (const field of routeFields.value) {
+    if (['country','bankCountry','bankCountryCode'].includes(field.key)) answers.value[field.key]=bankCountry.value
+  }
+  if (routeFields.value.some(f=>['country','bankCountry','bankCountryCode'].includes(f.key) && f.refreshRequirementsOnChange)) await loadRoutes(true)
+}
 function updateField(field, value) {
   answers.value[field.key] = value
   if (field.refreshRequirementsOnChange) loadRoutes(true)
@@ -82,7 +95,7 @@ async function refresh(path = '', options, successMessage = '') {
     adding.value = !result.banks.length
     if (successMessage) {
       form.value = emptyBank()
-      currency.value = 'AUD'
+      currency.value = ''; bankCountry.value = ''
       useLocalBsb.value = true
       clearRoute()
       notice.value = successMessage
@@ -96,8 +109,8 @@ async function refresh(path = '', options, successMessage = '') {
 }
 
 function save() {
-  if (gettingFields.value || routeError.value) return
-  const body = domestic.value ? form.value : { bank_name: form.value.bank_name, currency: currency.value, type: routeType.value, fields: answers.value }
+  if (!bankCountry.value || !currency.value || gettingFields.value || routeError.value) return
+  const body = domestic.value ? { ...form.value, bank_country: bankCountry.value } : { bank_name: form.value.bank_name, bank_country: bankCountry.value, currency: currency.value, type: routeType.value, fields: answers.value }
   refresh('', { method: 'POST', body }, 'Bank account saved.')
 }
 function remove(bank) {
@@ -123,7 +136,7 @@ async function prepare(bank) {
   }
 }
 function cancelAdd() {
-  currency.value = 'AUD'
+  currency.value = ''; bankCountry.value = ''
   useLocalBsb.value = true
   clearRoute()
   form.value = emptyBank()
@@ -133,14 +146,18 @@ function cancelAdd() {
 function close() {
   if (!busy.value) emit('close')
 }
-onMounted(() => refresh())
+onMounted(async () => {
+  await refresh()
+  try { countries.value = (await props.request('/bank-countries')).countries }
+  catch (e) { error.value=e.message }
+})
 </script>
 
 <template>
   <div class="modal-backdrop" @click.self="close">
     <section class="modal company-banks" v-dialog-focus="close" role="dialog" aria-modal="true" aria-labelledby="company-banks-title">
       <header class="modal-header">
-        <div><h2 id="company-banks-title">Payout recipients</h2><p>Choose the currency the recipient’s bank account accepts.</p></div>
+        <div><h2 id="company-banks-title">Payout recipients</h2><p>Start with the country where the bank account is held.</p></div>
         <button class="btn" type="button" aria-label="Close payout bank settings" :disabled="busy" @click="close"><X :size="18"/></button>
       </header>
       <div class="modal-body">
@@ -160,7 +177,9 @@ onMounted(() => refresh())
         <button v-if="banks && !adding" type="button" class="btn btn-primary" :disabled="busy" @click="adding=true;notice=''"><Plus :size="16"/> Add bank account</button>
         <form v-if="adding" @submit.prevent="save" autocomplete="off">
           <h3>{{banks?.length?'Add another bank':'Add your first payout bank'}}</h3>
-          <label>Receiving currency<select v-model="currency" @change="changeCurrency"><option v-for="code in currencies" :key="code" :value="code">{{code}} · {{currencyNames.of(code)}}</option></select></label>
+          <label>Bank account country<select v-model="bankCountry" required @change="changeCountry"><option value="" disabled>Select bank account country</option><option v-for="country in countries" :key="country.code" :value="country.code">{{country.name}}</option></select></label>
+          <p v-if="currency" class="bank-currency"><Landmark :size="17"/><span>Receiving currency <strong>{{currency}} · {{currencyNames.of(currency)}}</strong></span></p>
+          <template v-if="bankCountry && currency">
           <label v-if="currency === 'AUD' && sandbox">Bank details<select v-model="useLocalBsb" @change="changeCurrency"><option :value="true">Australian bank · BSB</option><option :value="false">Choose another Wise bank route</option></select></label>
           <label>Bank name<input v-model.trim="form.bank_name" required maxlength="150"/></label>
           <template v-if="domestic">
@@ -185,6 +204,7 @@ onMounted(() => refresh())
           <small v-if="!banks?.length">Your first bank account becomes the default.</small>
           <div class="bank-actions"><button class="btn btn-primary" :disabled="busy || gettingFields || (!domestic && (!routeType || !!routeError))">{{busy?'Saving…':'Save bank account'}}</button>
             <button v-if="banks?.length" type="button" class="btn" :disabled="busy" @click="cancelAdd">Cancel</button></div>
+          </template>
         </form>
       </div>
     </section>
@@ -196,6 +216,8 @@ onMounted(() => refresh())
 .company-banks .modal-body,.company-banks form,.company-banks label { display:grid; gap:12px; }
 .company-banks label { gap:5px; font-weight:600; }
 .company-banks input { width:100%; min-width:0; }
+.company-banks .bank-currency { display:flex;align-items:center;gap:10px;padding:12px;background:var(--surface-alt,#eff6ff);border-radius:8px;color:var(--text-secondary);font-size:13px; }
+.bank-currency strong { display:block;color:var(--text);margin-top:3px; }
 .company-banks h3,.company-banks p { margin:0; }
 .company-banks .numbers { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 .company-banks ul { list-style:none; padding:0; margin:0; }

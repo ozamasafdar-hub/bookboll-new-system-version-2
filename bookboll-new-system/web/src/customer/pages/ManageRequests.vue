@@ -139,7 +139,7 @@ watch(() => customer.value?.id, load)
 
 async function decide(req, status) {
   if (instantPaid.value && status === 'accepted') return
-  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment will be refunded automatically. Bookboll covers processing costs; your credit from this spot is reversed.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
+  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment returns instantly as Bookboll credit. Your earnings from this spot are reversed. Bookboll covers processing costs.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
   if (req.host_added && status === 'rejected' && !(await confirm({title:'Remove this place?',message:'The invitation will stop working and a place will open for another player.',confirmText:'Remove place',cancelText:'Keep player'}))) return
   busyId.value = req.id
   const { error } = await respondToRequest(req.id, status)

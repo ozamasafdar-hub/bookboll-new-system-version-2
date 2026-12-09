@@ -38,12 +38,16 @@ final class EventPaymentSummary
                 $groups[$key]['refunded_spots']++;
                 continue;
             }
-            if (! empty($p['event_cancelled']) || in_array($p['payment_refund']['status'] ?? '', ['submitting','unknown','pending','requires_action'], true)) {
+            if ((! empty($p['event_cancelled']) && empty($context['event_join_forfeited_at'])) || in_array($p['payment_refund']['status'] ?? '', ['submitting','unknown','pending','requires_action'], true)) {
                 $groups[$key]['refund_pending_minor'] += $amount;
                 $groups[$key]['refund_pending_spots']++;
                 continue;
             }
             $groups[$key]['paid_spots']++;
+            if (!empty($context['event_join_forfeited_at'])) {
+                $groups[$key]['platform_fee_minor']+=max(0,$amount-(int)($p['processor_adjustment']['loss_minor']??0));
+                continue;
+            }
             $adjustment = $p['processor_adjustment'] ?? [];
             $loss = min($amount, max(0, (int)($adjustment['loss_minor'] ?? 0)));
             if ($loss) {

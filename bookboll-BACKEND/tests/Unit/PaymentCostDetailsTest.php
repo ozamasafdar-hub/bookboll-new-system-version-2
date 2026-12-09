@@ -41,3 +41,13 @@ it('does not turn unverified costs or another receipts reversal into a charge',f
     ],4,'QAR',10000);
     expect($rows)->toHaveCount(1)->and($rows[0]['status'])->toBe('pending')->and($rows[0]['settlement_amount_minor'])->toBeNull();
 });
+
+
+it('distinguishes a verified zero refund fee from missing fee evidence',function(){
+    foreach ([null,0] as $fee) {
+        $allocation=['payer'=>'provider','fx_minor'=>0];
+        if($fee!==null)$allocation['processor_fee_minor']=$fee;
+        $rows=PaymentCostDetails::components(costDetailsFixture(),[],[['id'=>'refund-proof','currency'=>'AUD','kind'=>'refund','allocations'=>[4=>$allocation]]],4,'QAR',10000);
+        expect($rows[1]['settlement_amount_minor'])->toBe($fee)->and($rows[1]['status'])->toBe($fee===null?'pending':'confirmed');
+    }
+});
