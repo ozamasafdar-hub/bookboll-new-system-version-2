@@ -1052,3 +1052,15 @@ it('classifies only the refunded booking fee as retained within a pooled checkou
     $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&fee_kind=retained_refund_fee')->assertOk()
         ->assertJsonPath('data.payments.data.0.amount',200)->assertJsonPath('data.payments.data.0.net_amount',80);
 });
+
+
+it('classifies paid event joins as events and counts only the platform share as events fee', function () {
+    Payment::withoutEvents(fn()=>Payment::create(['user_id'=>$this->provider->id,'payment_id'=>'EVENT-FEE-TAXONOMY',
+        'source_type'=>'event_join','type'=>'commission','amount'=>50,'currency'=>'QAR','method'=>'online','status'=>'paid',
+        'date'=>'2026-12-10','charge_id'=>'ch_event_fee_taxonomy','financial_context'=>['operator'=>'event_host','channel'=>'marketplace',
+            'platform_fee_minor'=>500,'host_credit_minor'=>4500,'event_fee_rate'=>10]]));
+    $this->actingAs($this->platform)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=receipts&group_by=stripe&source=event&fee_kind=event_fee')
+        ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.source','event')
+        ->assertJsonPath('data.payments.data.0.amount',50)->assertJsonPath('data.summary.0.event_fees',5)
+        ->assertJsonPath('data.summary.0.event_host_credits',45);
+});

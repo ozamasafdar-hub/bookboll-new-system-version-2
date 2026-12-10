@@ -150,7 +150,7 @@ final class PaymentReportBatch
         $context = array_merge($b?->financial_context ?? [], $payment->financial_context ?? []);
         $source = match (true) {
             in_array($payment->source_type, ['membership', 'subscription'], true), (bool) $payment->subscription_id => 'subscription',
-            $b?->origin === 'customer_game', $payment->source_type === 'hosted_game' => 'event',
+            $b?->origin === 'customer_game', in_array($payment->source_type, ['hosted_game','event_join'], true) => 'event',
             (bool) $payment->booking_id, !empty($context['wallet_booking_id']), $payment->source_type === 'booking' => 'venue',
             default => 'unknown',
         };
