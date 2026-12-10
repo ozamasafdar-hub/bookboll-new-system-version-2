@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
 import PaymentOutcomeCharts from './PaymentOutcomeCharts.vue'
+import FeeTypeBreakdown from './FeeTypeBreakdown.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
 import { paymentRegisterLocation, paymentViewScope, readPaymentView } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
@@ -114,7 +115,8 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     <p v-if="!feeRegister && usable && data.fee_split_count" class="pay-notice">{{ data.fee_split_count.toLocaleString() }} own-venue allocations need a fee split. Confirmed receipts count once in Bookboll received; their fee and venue breakdowns remain incomplete.</p>
     <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="usable" />
     <p v-if="loading" class="pa-state" role="status">{{ feeRegister ? 'Loading fee analytics…' : 'Loading payment analytics…' }}</p>
-    <FeeAnalyticsOverview v-if="usable && feeRegister" v-model:currency="chartCurrency" :summary="summary" :analytics="analytics" :types="choices.allocation_type" :can-reset="canReset" @reset="reset" />
+    <FeeTypeBreakdown v-if="usable && !feeRegister" :groups="analytics.fee_types || []" :currency="chartCurrency" />
+    <FeeAnalyticsOverview v-if="usable && feeRegister" v-model:currency="chartCurrency" :summary="summary" :analytics="analytics" :types="choices.fee_kind" :can-reset="canReset" @reset="reset" />
     <template v-else-if="usable">
       <p v-if="!summary.length" class="pa-state">No classified payment records match these filters.</p>
       <template v-else>

@@ -11,7 +11,7 @@ const sections = computed(() => props.payment.bookings?.length ? props.payment.b
 }])
 defineEmits(['booking','navigate'])
 const feeCategories = ['provider_booking_fee','owned_platform_fee','provider_membership_fee','event_fee']
-const allocationLabel = row => ({provider_booking_fee:'Bookboll fee',owned_platform_fee:'Bookboll fee',provider_online:'Provider share',owned_online:'Venue share',provider_arrival:'Pay on arrival',provider_manual:'Direct collection',owned_onsite:'Direct collection'}[row.category] || labelFor(paymentCategories,row.category))
+const allocationLabel = row => row.fee_kind_label || ({provider_booking_fee:'Bookboll fee',owned_platform_fee:'Bookboll fee',provider_online:'Provider share',owned_online:'Venue share',provider_arrival:'Pay on arrival',provider_manual:'Direct collection',owned_onsite:'Direct collection'}[row.category] || labelFor(paymentCategories,row.category))
 const visibleBookingRow = booking => booking.allocations.find(row => row.can_view_booking !== false)
 const sharedStatus = booking => [...new Set(booking.allocations.map(row=>row.status))].length===1 ? booking.allocations[0]?.status : null
 const refundTotal = booking => {

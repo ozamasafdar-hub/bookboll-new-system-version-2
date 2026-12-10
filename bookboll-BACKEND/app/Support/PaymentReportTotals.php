@@ -23,7 +23,7 @@ final class PaymentReportTotals
         $currency = $row['currency'];
         $amount = Money::toMinor($row['amount'], $currency);
         $this->currencies[$currency] ??= array_fill_keys([
-            'booking_sales', 'membership_sales', 'event_sales', 'other_sales', 'commission_fees', 'system_fees',
+            'retained_refund_fees', 'booking_sales', 'membership_sales', 'event_sales', 'other_sales', 'commission_fees', 'system_fees',
             'gateway_fees', 'cancellation_charges', 'provider_gateway_fees', 'provider_cancellation_charges',
             'total_sales', 'collected_sales', 'bookboll_received', 'platform_fees', 'marketplace_fees', 'site_fees', 'other_channel_fees',
             'event_fees', 'event_host_credits', 'membership_fees', 'owned_online', 'owned_onsite', 'owned_pending',
@@ -77,6 +77,19 @@ final class PaymentReportTotals
             && in_array($category, ['provider_booking_fee', 'provider_online', 'provider_arrival'], true);
         if (!$walletCharge && $providerSale && in_array($status, ['paid', 'pending'], true)) $s['provider_sales'] += $amount;
         if ($status === 'refunded') {
+            // Reclassify the original retained commission; do not invent another
+            // customer payment or add a second wallet debit for the same refund.
+            if (!$walletCharge && BookbollFeeType::kind($row) === 'retained_refund_fee'
+                && BookbollFeeType::feeStatus($row) === 'paid') {
+                $s['retained_refund_fees'] += $amount;
+                $s['platform_fees'] += $amount;
+                $s['commission_fees'] += $amount;
+                $s['bookboll_received'] += $amount;
+                if (($row['operator'] ?? '') === 'provider') {
+                    $s['provider_received'] -= $amount;
+                    $s['provider_received_online'] -= $amount;
+                }
+            }
             $s['refunded'] += $amount;
             if (!$walletCharge) $s['customer_refunded'] += $amount;
             return;

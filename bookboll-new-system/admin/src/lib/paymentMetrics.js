@@ -8,7 +8,7 @@ export const paymentCards = platform => platform ? [
   ['owned_pending','Own bookings · to collect','Unpaid platform fees and venue share on Bookboll’s own bookings.'],
 ] : [
   ['provider_received','Your net earnings','After Bookboll fees, refunds and confirmed processing costs.'],
-  ['provider_received_online','Online wallet earnings','Your share of full online payments after fees and refunds. Bookboll keeps online deposits.'],
+  ['provider_received_online','Online wallet earnings','Your share of full online payments and online deposits, after platform fees, processing costs and refunds.'],
   ['provider_received_offline','Collected directly','Payments collected by your business, including cash, card and bank transfer.'],
   ['provider_pending','Still to collect','Unpaid amounts due to your business.'],
 ]
@@ -19,7 +19,7 @@ export const bookbollReceiptGroups = [
     ['owned_marketplace_fees','Own venue platform fees · marketplace'], ['owned_site_fees','Own venue platform fees · own website'],
     ['other_channel_fees','Booking fees · channel not recorded'],
   ]},
-  { title:'Memberships and events', rows:[['membership_fees','Provider membership fees'], ['event_fees','Event host fees']] },
+  { title:'Memberships, events & refunds', rows:[['membership_fees','Membership commission platform fee'], ['event_fees','Events fee'], ['retained_refund_fees','Retained refund fee']] },
   { title:'Bookboll venues and historical receipts', rows:[
     ['owned_online','Own venue share · online'], ['owned_onsite','Own venue share · on site'],
     ['owned_unallocated','Bookboll receipts · historical fee split missing'],

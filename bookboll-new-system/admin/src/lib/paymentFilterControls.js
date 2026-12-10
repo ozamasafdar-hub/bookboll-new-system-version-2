@@ -1,6 +1,7 @@
+import { bookbollFeeTypes } from './bookbollFeeTypes.js'
 import { methodOptions, paymentSources, salesOrigins, statusOptions } from './paymentReport.js'
 
-export const paymentFilterDefaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], fee_rate:[], allocation_type:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
+export const paymentFilterDefaults = () => ({ search:'', booking_id:'', currency:[], status:[], method:[], collection_kind:[], refund_for:[], fee_rate:[], allocation_type:[], fee_kind:[], sales_origin:[], source:[], location_id:[], listing_id:[], program_id:[], business_id:[], from_date:'', to_date:'', amount_min:'', amount_max:'', scope:'all' })
 
 const options = pairs => pairs.map(([value, label]) => ({ value, label }))
 
@@ -26,6 +27,7 @@ export const feeStatuses = options([
 ])
 export const feeMethod = {value:'wallet_system_fee',label:'Wallet system fee'}
 const feeTypes = options([
+  ['retained_refund_fee','Retained refund fee'],
   ['deposit_fee','Online booking deposit'], ['online_booking_fee','Booking commission'],
   ['provider_membership_fee','Membership commission'], ['owned_platform_fee','Own venue platform fee'],
   ['event_fee','Event fee'], ['offline_fee','Offline booking system fee'],
@@ -45,7 +47,8 @@ export function filterChoices(filters, data, platform, feeRegister = false) {
   const rates = [...(data.fee_rates || [])].sort((a,b) => a === 'unrecorded' ? 1 : b === 'unrecorded' ? -1 : Number(a)-Number(b))
   return {
     source: offered(platform && !feeRegister ? [...paymentSources, {value:'mixed',label:'Multiple purposes'}] : paymentSources,data.sources), status: offered(status, data.statuses), method: offered(method, data.methods),
-    allocation_type: feeRegister ? offered(feeTypes, data.fee_types).filter(option => option.value !== 'retained_refund_fee') : [],
+    allocation_type: feeRegister ? offered(feeTypes, data.fee_types) : [],
+    fee_kind: bookbollFeeTypes,
     fee_rate: rates.map(value => ({value:String(value), label:value === 'unrecorded' ? 'Rate unrecorded' : value+'%'})),
     sales_origin: offered([...salesOrigins,{value:'mixed',label:'Multiple origins'}],data.sales_origins), scope: platform ? scopeOptions : scopeOptions.filter(s => ['all','review'].includes(s.value)),
     collection_kind: offered(collectionKinds.filter(o => platform || Array.isArray(data.collection_kinds) || o.value !== 'online_deposit'), data.collection_kinds),
@@ -84,12 +87,12 @@ export function restoreRegisterFilters(filters, feeRegister) {
   }
 }
 
-export const advancedFields = ['status','method','collection_kind','refund_for','sales_origin','scope','allocation_type','fee_rate',
+export const advancedFields = ['status','method','collection_kind','refund_for','sales_origin','scope','allocation_type','fee_kind','fee_rate',
   'business_id','location_id','listing_id','program_id','amount_min','amount_max']
 
 export function appliedCriteria(filters, choices) {
   const labels = {search:'Search', source:'Purpose', status:'Status', method:'Method', collection_kind:'Collection',
-    refund_for:'Refund origin', sales_origin:'Origin', scope:'Records', allocation_type:'Fee type', fee_rate:'Fee rate', business_id:'Business',
+    refund_for:'Refund origin', sales_origin:'Origin', scope:'Records', allocation_type:'Recorded allocation', fee_kind:'Fee type', fee_rate:'Fee rate', business_id:'Business',
     location_id:'Venue', listing_id:'Booking listing', program_id:'Membership', amount_min:'Minimum', amount_max:'Maximum',
     currency:'Currency'}
   return Object.entries(labels).flatMap(([key, title]) => {

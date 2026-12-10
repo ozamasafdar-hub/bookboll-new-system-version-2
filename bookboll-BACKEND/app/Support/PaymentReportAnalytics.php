@@ -31,9 +31,12 @@ final class PaymentReportAnalytics
     public function add(array $row): void
     {
         if ($row['row_kind'] === 'receipt' || in_array($row['category'], ['unclassified', 'cancelled_uncollected'], true)) return;
-        if (isset($row['fee_status'])) {
-            $this->bucket('fee_types', $row['allocation_type'], $row);
-        } elseif (!in_array($row['status'], ['paid', 'pending', 'refunded'], true) && empty($row['processing_cost'])) return;
+        if ($kind = BookbollFeeType::kind($row)) {
+            $feeRow = array_merge($row, ['fee_status'=>BookbollFeeType::feeStatus($row)]);
+            if (!empty($row['retained_platform_fee'])) $feeRow['status'] = $feeRow['fee_status'];
+            $this->bucket('fee_types', $kind, $feeRow, BookbollFeeType::LABELS[$kind]);
+        }
+        if (!isset($row['fee_status']) && !in_array($row['status'], ['paid', 'pending', 'refunded'], true) && empty($row['processing_cost'])) return;
         $date = self::date($row);
         if ($date) $this->bucket('timeline', $this->grain === 'month' ? substr($date, 0, 7) : $date, $row);
         else $this->undated++;

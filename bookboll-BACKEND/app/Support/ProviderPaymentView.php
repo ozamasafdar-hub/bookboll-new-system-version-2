@@ -58,7 +58,7 @@ final class ProviderPaymentView
                 if ($r['status'] === 'paid') $collected += $amount;
                 if ($r['status'] === 'refunded') $refunded += $amount;
             }
-            if ($r['recipient_kind'] === 'bookboll' && $r['status'] === 'paid') $fees += $amount;
+            if ($r['recipient_kind'] === 'bookboll' && ($r['status'] === 'paid' || (!empty($r['retained_platform_fee']) && BookbollFeeType::feeStatus($r) === 'paid'))) $fees += $amount;
             $processing = $r['processing_cost'] ?? null;
             if ($processing && $processing['payer'] === 'provider') {
                 if ($processing['status'] === 'confirmed') $cost += (int)$processing['amount_minor'];

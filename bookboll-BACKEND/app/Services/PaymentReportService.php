@@ -60,6 +60,7 @@ final class PaymentReportService
             'group_by' => 'nullable|in:stripe,allocation',
             'fee_rate' => ['nullable','string','max:240','regex:/^(?:unrecorded|\d{1,3}(?:\.\d+)?)(?:,(?:unrecorded|\d{1,3}(?:\.\d+)?))*$/D'],
             'presentation' => 'nullable|in:payments,receipts,fees',
+            'fee_kind' => ['nullable','string','max:200','regex:/^(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee)(,(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee))*$/D'],
         ]);
         $actor = $request->user();
         $platform = AccessScope::isPlatform($actor);
@@ -114,6 +115,7 @@ final class PaymentReportService
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
         array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor));
+        $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
@@ -127,7 +129,7 @@ final class PaymentReportService
         $groups = new PaymentReportGroups($rows, $receiptView);
         $matching = []; $selection = [];
         $rowFilters = $request->query();
-        if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope','collection_kind','refund_for'] as $field) unset($rowFilters[$field]);
+        if ($providerView) foreach (['amount_min','amount_max','search','status','method','category','scope','collection_kind','refund_for','fee_kind'] as $field) unset($rowFilters[$field]);
         // Status, method, amount and date belong to the displayed customer payment.
         // A listing or search term can match any authorized allocation in that payment.
         $receiptFilters = array_intersect_key($rowFilters, array_flip(['amount_min','amount_max','status','method','from_date','to_date','source','sales_origin']));
@@ -173,7 +175,7 @@ final class PaymentReportService
                 if ($row['business_id'] && $row['operator'] !== 'bookboll') $businesses[$row['business_id']] = ['value' => (string) $row['business_id'], 'label' => $row['business_name'] ?: $row['recipient_label']];
             }
             if ($receiptView) {
-                if (!empty($row['wallet_charge'])) {
+                if (!empty($row['wallet_charge']) && !$request->filled('fee_kind')) {
                     // The headline includes standalone system fees; they have their own register.
                     if (!$selectionOnly && $matchesRow($row)) {
                         $totals->add($row);
@@ -189,7 +191,8 @@ final class PaymentReportService
             }
             if ($feeView) {
                 $row['fee_method'] = empty($row['fee_posting']) ? $row['method'] : 'wallet_system_fee';
-                $row['fee_status'] = $row['status'] === 'paid' ? ($row['fee_posting'] ?? 'paid') : $row['status'];
+                $row['fee_status'] = \App\Support\BookbollFeeType::feeStatus($row);
+                if (!empty($row['retained_platform_fee'])) $row['status'] = $row['fee_status'];
                 $feeRate = isset($row['fee_rate']) ? (string)(float)$row['fee_rate'] : 'unrecorded';
                 $statuses[$row['fee_status']] = $methods[$row['fee_method']] = true;
                 $sources[$row['source']] = $origins[$row['sales_origin']] = true;
@@ -246,6 +249,8 @@ final class PaymentReportService
                     \App\Support\PaymentReportFilter::matches($r, ['refund_for'=>$request->input('refund_for')]))) continue;
                 if ($request->filled('search') && !collect($entry['allocations'])->contains(fn ($r) =>
                     \App\Support\PaymentReportFilter::matches($r, ['search'=>$request->input('search')]))) continue;
+                if ($request->filled('fee_kind') && !collect($entry['allocations'])->contains(fn ($r) =>
+                    PaymentReportFilter::matches($r, ['fee_kind'=>$request->input('fee_kind')]))) continue;
                 $outcomes?->add($entry['allocations']);
                 foreach ($entry['allocations'] as $allocation) {
                     $totals->add($allocation);
@@ -312,6 +317,7 @@ final class PaymentReportService
             ...($outcomes ? ['customer_payment_outcomes'=>$outcomes->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
             'filter_options' => [
+                'fee_kinds'=>array_keys(\App\Support\BookbollFeeType::LABELS),
                 ...($receiptView || $feeView ? ['statuses'=>array_keys($statuses),'methods'=>array_keys($methods),
                     'sources'=>array_keys($sources),'sales_origins'=>array_keys($origins)] : []),
                 ...($feeView ? ['fee_types'=>array_keys($feeTypes),'fee_rates'=>array_map('strval',array_keys($feeRates))] : []),
@@ -329,7 +335,7 @@ final class PaymentReportService
             ->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
         $refundIds = $sources->pluck('payment_refund_id')->filter()->unique();
         $refunds = $refundIds->isEmpty() ? collect() : \App\Models\PaymentRefund::query()->whereIn('id', $refundIds)
-            ->toBase()->get(['id','status','requested_for'])->keyBy('id');
+            ->toBase()->get(['id','status','requested_for','policy_version'])->keyBy('id');
         $timestamps = [];
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];
@@ -343,6 +349,7 @@ final class PaymentReportService
             if ($refund && empty($row['refund_status'])) {
                 $row['refund_status'] = $refund->status;
                 $row['refund_for'] = $refund->requested_for ?: 'unrecorded';
+                $row['retained_platform_fee'] = $refund->requested_for === 'provider' && (int)$refund->policy_version >= 4 && $refund->status === 'succeeded';
             }
             $row['payment_intent_id'] ??= $source->payment_intent_id;
         }
@@ -404,7 +411,7 @@ final class PaymentReportService
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [
             'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
         ]);
-        return array_merge($row, [
+        return \App\Support\BookbollFeeType::annotate(array_merge($row, [
             'created_at' => $payment->created_at?->toIso8601String(),
             'wallet_charge' => !empty($context['wallet_charge']),
             'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
@@ -439,11 +446,12 @@ final class PaymentReportService
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
             'refund_status' => $payment->paymentRefund?->status,
+            'retained_platform_fee' => $payment->paymentRefund?->requested_for === 'provider' && (int)$payment->paymentRefund?->policy_version >= 4 && $payment->paymentRefund?->status === 'succeeded',
             'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),
             'stripe_refund_receipt_url' => StripeDocumentLink::sanitize($payment->paymentRefund?->receipt_url),
             'can_collect' => (!config('preview.enabled') || config('preview.workspace')) && $row['status'] === 'pending' && $row['category'] !== 'unclassified'
                 && $payment->booking_id && $b?->status !== 'cancelled' && $payment->method !== 'online',
-        ]);
+        ]));
     }
 
 }

@@ -1,5 +1,5 @@
 export const paymentCategories = [
-  ['provider_booking_fee', 'Bookboll fee on venue bookings'], ['owned_platform_fee', 'Platform fee · own venue'], ['provider_membership_fee', 'Bookboll fee on memberships'], ['event_fee', 'Bookboll event fee'], ['event_host_credit', 'Host booking credit'],
+  ['provider_booking_fee', 'Booking commission platform fee'], ['owned_platform_fee', 'Booking commission platform fee'], ['provider_membership_fee', 'Membership commission platform fee'], ['event_fee', 'Events fee'], ['event_host_credit', 'Host booking credit'],
   ['owned_online', 'Own venue share · online'], ['owned_onsite', 'Own venue share · on site'], ['owned_unallocated', 'Bookboll receipt · fee split missing'], ['provider_online', 'Provider share of online payments'],
   ['provider_arrival', 'Provider · arrival payment'], ['provider_manual', 'Provider · manual booking'], ['cancelled_uncollected', 'Cancelled · no money received'], ['unclassified', 'Needs review'],
 ].map(([value, label]) => ({ value, label }))
@@ -9,9 +9,9 @@ export const salesOrigins = [
  ['provider_dashboard','Provider dashboard'], ['dashboard_unspecified','Dashboard · staff role unrecorded'], ['auto','System generated'], ['unknown','Origin unrecorded'],
 ].map(([value,label])=>({value,label}))
 export const allocationTypes = [
- ['deposit_fee','Bookboll · online booking deposit'], ['online_booking_fee','Bookboll · venue booking commission'], ['provider_membership_fee','Bookboll · membership commission'],
- ['owned_platform_fee','Bookboll · own venue platform fee'], ['event_fee','Bookboll · event fee'], ['offline_fee','Offline booking system fee'], ['offline_membership_fee','Offline membership system fee'], ['offline_membership_collection','Offline membership collection'],
- ['retained_refund_fee','Bookboll · historical cancellation fee'], ['booking_online_share','Provider · online venue booking'], ['membership_online_share','Provider · online membership'],
+ ['deposit_fee','Booking commission platform fee'], ['online_booking_fee','Booking commission platform fee'], ['provider_membership_fee','Membership commission platform fee'],
+ ['owned_platform_fee','Booking commission platform fee'], ['event_fee','Events fee'], ['offline_fee','Offline booking system fee'], ['offline_membership_fee','Offline membership system fee'], ['offline_membership_collection','Offline membership collection'],
+ ['retained_refund_fee','Retained refund fee'], ['booking_online_share','Provider · online venue booking'], ['membership_online_share','Provider · online membership'],
  ['event_online_share','Provider · online event'], ['event_host_credit','Host · non-withdrawable booking credit'], ...paymentCategories.filter(p=>['owned_online','owned_onsite','owned_unallocated','provider_arrival','provider_manual','unclassified','cancelled_uncollected'].includes(p.value)).map(p=>[p.value,p.label]),
 ].map(([value,label])=>({value,label}))
 export function shortPaymentRef(row) {

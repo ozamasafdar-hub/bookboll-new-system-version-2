@@ -53,7 +53,7 @@ class BookbollWallet
         $available = $released ? $spendable : min(0,$spendable);
         return array_replace($row,[
             'key'=>'payment:'.$p->id, 'type'=>'receipt', 'income_minor'=>$confirmed?$basis:null,
-            'description'=>$p->source_type === 'hosted_game' ? 'Event service fee' : $row['description'],
+            'description'=>$p->source_type === 'hosted_game' ? 'Events fee' : $row['description'],
             'adjustment_minor'=>-$reversed, 'amount_minor'=>$net, 'available_minor'=>$available,
             'under_process_minor'=>$net === null ? 0 : max(0,$net-$available),
             'adjustment_hold_minor'=>$reversed,

@@ -182,7 +182,7 @@ it('filters membership sales by purpose, program and sales channel on both dashb
     $feeAnalytics = '/api/admin/payments/analytics?presentation=fees&program_id=17&fee_rate=10';
     $this->getJson($feeAnalytics)->assertOk()->assertJsonPath('data.summary.0.earned_fees',10)
         ->assertJsonPath('data.summary.0.fee_records',1)->assertJsonPath('data.summary.0.pending_fees',0)
-        ->assertJsonPath('data.analytics.fee_types.0.key','provider_membership_fee')
+        ->assertJsonPath('data.analytics.fee_types.0.key','membership_platform_fee')
         ->assertJsonPath('data.analytics.fee_types.0.summary.0.earned_fees',10);
     $this->getJson($feeAnalytics.'&status=pending')->assertOk()->assertJsonCount(0,'data.summary');
     $this->getJson('/api/admin/payments/'.$sale->id.'/details')->assertOk()
@@ -1002,4 +1002,53 @@ it('filters mixed provider payments by the actual combination of collection outc
             ->assertJsonPath('data.payments.data.0.status',$expected)->assertJsonPath('data.payments.data.0.amount',200);
     }
     $this->getJson($base.'&status=partially_paid')->assertOk()->assertJsonPath('data.payments.total',0);
+});
+
+
+it('filters the five fee types without splitting a pooled customer checkout', function () {
+    sharedCheckoutFixture($this->externalVenue,$this->provider);
+    $path='/api/admin/payments/dashboard?report_version=2&presentation=receipts&group_by=stripe';
+    $result=$this->actingAs($this->platform)->getJson($path.'&fee_kind=booking_platform_fee')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',45)
+        ->assertJsonCount(5,'data.filter_options.fee_kinds');
+    $this->getJson($path.'&fee_kind=membership_platform_fee')->assertOk()->assertJsonPath('data.payments.total',0);
+    $groups=$this->getJson('/api/admin/payments/analytics?presentation=receipts&fee_kind=booking_platform_fee')->assertOk()->json('data.analytics.fee_types');
+    expect(collect($groups)->firstWhere('key','booking_platform_fee')['summary'][0]['earned_fees'])->toEqual(45);
+});
+
+it('keeps the whole provider payment when its commission matches the selected fee type', function () {
+    $b=reportFixtureBooking($this->externalVenue,$this->provider);
+    $p=reportFixturePayment($b,'full',100,'online','paid');
+    foreach (['platform'=>1000,'venue'=>9000] as $bucket=>$minor) $p->ownedAllocations()->create([
+        'bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'provider_booking_quote']);
+    $path='/api/admin/payments/dashboard?report_version=2&presentation=payments&group_by=stripe';
+    $this->actingAs($this->provider)->getJson($path.'&fee_kind=booking_platform_fee')->assertOk()
+        ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',100);
+    $this->getJson($path.'&fee_kind=event_fee')->assertOk()->assertJsonPath('data.payments.total',0);
+});
+
+
+it('classifies only the refunded booking fee as retained within a pooled checkout', function () {
+    $payments=[];
+    foreach([1,2] as $i) {
+        $b=reportFixtureBooking($this->externalVenue,$this->provider);
+        $p=reportFixturePayment($b,'full',100,'online','paid');
+        $p->forceFill(['charge_id'=>'ch_fee_taxonomy_pool','payment_intent_id'=>'pi_fee_taxonomy_pool'])->saveQuietly();
+        foreach(['platform'=>1000,'venue'=>9000] as $bucket=>$minor) $p->ownedAllocations()->create([
+            'bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'provider_booking_quote']);
+        $payments[]=$p;
+    }
+    $p=$payments[0];
+    $refund=\App\Models\PaymentRefund::create(['charge_id'=>$p->charge_id,'idempotency_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'source_payment_id'=>$p->id,'amount_minor'=>10000,'currency'=>'QAR','status'=>'succeeded','reason'=>'requested_by_customer',
+        'payment_ids'=>[$p->id],'before'=>[],'requested_for'=>'provider','policy_version'=>4,'synced_at'=>now()]);
+    $p->forceFill(['status'=>'refunded','payment_refund_id'=>$refund->id])->saveQuietly();
+    $path='/api/admin/payments/dashboard?report_version=2&presentation=receipts&group_by=stripe&fee_kind=retained_refund_fee';
+    $this->actingAs($this->platform)->getJson($path)->assertOk()->assertJsonPath('data.payments.total',1)
+        ->assertJsonPath('data.payments.data.0.amount',200)->assertJsonPath('data.summary.0.collected_sales',100)
+        ->assertJsonPath('data.summary.0.customer_refunded',100)->assertJsonPath('data.summary.0.bookboll_received',20);
+    $this->getJson('/api/admin/payments/analytics?presentation=fees&fee_kind=retained_refund_fee')->assertOk()
+        ->assertJsonPath('data.summary.0.earned_fees',10)->assertJsonPath('data.summary.0.fee_records',1);
+    $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&fee_kind=retained_refund_fee')->assertOk()
+        ->assertJsonPath('data.payments.data.0.amount',200)->assertJsonPath('data.payments.data.0.net_amount',80);
 });

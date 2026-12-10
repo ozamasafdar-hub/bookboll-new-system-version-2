@@ -70,3 +70,15 @@ test('fee choices use the posted method, status, rate and fee types in the fee r
   assert.deepEqual(receipts.status.map(o=>o.label),['Mixed statuses','Paid'])
   assert.deepEqual(receipts.allocation_type,[])
 })
+
+
+test('both payment perspectives and analytics expose the same five fee types', () => {
+  const expected=['booking_platform_fee','membership_platform_fee','retained_refund_fee','event_fee','offline_system_fee'];
+  for(const platform of [true,false]) for(const fees of [true,false]) {
+    assert.deepEqual(filterChoices(base(),data,platform,fees).fee_kind.map(x=>x.value),expected);
+  }
+  const f={...base(),fee_kind:['retained_refund_fee']};
+  restoreRegisterFilters(f,false);
+  assert.deepEqual(f.fee_kind,['retained_refund_fee']);
+  assert.ok(appliedCriteria(f,filterChoices(f,data,true)).some(c=>c.label==='Fee type · Retained refund fee'));
+});

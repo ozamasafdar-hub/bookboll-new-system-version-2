@@ -4,7 +4,7 @@ namespace App\Support;
 /** Shared filter predicate, applied after receipt reconciliation. */
 final class PaymentReportFilter
 {
-    private const FIELDS = ['status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','fee_rate'=>'fee_rate','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'];
+    private const FIELDS = ['fee_kind'=>'fee_kind','status'=>'status','method'=>'method','category'=>'category','channel'=>'channel','sales_origin'=>'sales_origin','allocation_type'=>'allocation_type','fee_rate'=>'fee_rate','currency'=>'currency','source'=>'source','location_id'=>'venue_id','collection_kind'=>'collection_kind','refund_for'=>'refund_for','business_id'=>'business_id','booking_id'=>'booking_id'];
 
     /** The unfiltered register does not need to re-parse empty controls per row. */
     public static function matcher(array $filters): \Closure
@@ -58,7 +58,7 @@ final class PaymentReportFilter
         foreach (self::FIELDS as $filter => $key) {
             $values = self::values($filters[$filter] ?? null);
             if (!$values) continue;
-            $actual = (string) ($row[$key] ?? '');
+            $actual = (string) ($key === 'fee_kind' ? BookbollFeeType::kind($row) : ($row[$key] ?? ''));
             if ($key === 'method') $actual = self::method($actual);
             // Ownership follows the payment's historical snapshot, not today's
             // venue owner or the fee recipient (external fees also go to Bookboll).

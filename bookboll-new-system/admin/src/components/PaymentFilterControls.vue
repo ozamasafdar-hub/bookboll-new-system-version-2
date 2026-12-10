@@ -32,10 +32,10 @@ const quickOptions = computed(() => [
 ].filter(([key]) => key === 'all' || (key === 'review' ? !props.feeRegister : props.choices.status.some(s => s.value === key))))
 const showRefundSource = computed(() => props.filters.refund_for.length || props.filters.status.some(s => ['refunded','partially_refunded','disputed'].includes(s)))
 const paymentFields = computed(() => props.feeRegister ? [
-  ['allocation_type','Fee type','All fee types'], ['fee_rate','Fee rate','All fee rates'],
+  ['fee_kind','Fee type','All fee types'], ['fee_rate','Fee rate','All fee rates'],
   ['method','Fee method','All fee methods'], ['status','Fee status','All fee statuses'],
 ] : [
-  ['status','Payment status','All payment statuses'], ['method','Payment method','All payment methods'],
+  ['status','Payment status','All payment statuses'], ['fee_kind','Fee type','All fee types'], ['method','Payment method','All payment methods'],
   ...(props.ready ? [['collection_kind','Collection type','All collection types']] : []),
   ...(props.ready && showRefundSource.value ? [['refund_for','Refund requested by','All refund origins']] : []),
 ])

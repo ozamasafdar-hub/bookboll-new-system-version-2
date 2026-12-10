@@ -73,7 +73,13 @@ final class PaymentReportBatch
         $venues = self::records(Venue::class, array_unique(array_merge(self::ids($bookings,'venue_id'),self::ids($programs,'venue_id'))), ['id','name','country_id','city_id']);
         $listings = self::records(Listing::class, self::ids($bookings,'listing_id'), ['id','name']);
         $users = self::records(User::class, array_unique(array_merge(self::ids($bookings,'user_id'),self::ids($payments,'user_id'))), ['id','name','email']);
-        $refunds = self::records(PaymentRefund::class, self::ids($payments,'payment_refund_id'), ['id','status','requested_for','receipt_url']);
+        $refunds = self::records(PaymentRefund::class, self::ids($payments,'payment_refund_id'), ['id','status','requested_for','receipt_url','policy_version']);
+        $creditReturns = [];
+        $creditIds = array_keys(array_filter($payments, fn($p) => $p->method === 'account_credit'));
+        if ($creditIds && \Illuminate\Support\Facades\Schema::hasTable('customer_booking_credit_uses')) {
+            $creditReturns = \App\Models\CustomerBookingCreditUse::whereIn('payment_id', $creditIds)
+                ->where('state','returned')->where('metadata->return_retains_platform_fee',true)->pluck('payment_id')->all();
+        }
         $bookingFacts = [];
         foreach ($bookings as $b) {
             $b->financial_context = self::decode($b->financial_context) ?? [];
@@ -97,6 +103,7 @@ final class PaymentReportBatch
                     $classified[$key][(string)($row['source_payment_id'] ?? $row['id'])][] = $row;
                 }
             }
+            $p->creditFeeRetained = in_array($p->id, $creditReturns);
             $p->booking = $bookings[$p->booking_id] ?? null;
             $p->subscription = $subscriptions[$p->subscription_id] ?? null;
             $p->user = $users[$p->user_id] ?? null;
@@ -165,7 +172,7 @@ final class PaymentReportBatch
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [
             'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
         ]);
-        return array_merge($row, [
+        return BookbollFeeType::annotate(array_merge($row, [
             'created_at' => self::timestamp($payment->created_at),
             'wallet_charge' => !empty($context['wallet_charge']),
             'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
@@ -199,11 +206,14 @@ final class PaymentReportBatch
             'membership_name' => $source === 'subscription' ? ($context['membership_title'] ?? $sub?->program?->name ?? $context['listing_name'] ?? null) : null,
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
-            'refund_status' => $payment->paymentRefund?->status,
+            'refund_status' => ($payment->creditFeeRetained ?? false) ? 'succeeded' : $payment->paymentRefund?->status,
+            'retained_platform_fee' => ($payment->creditFeeRetained ?? false) || $payment->paymentRefund?->requested_for === 'provider'
+                && (int)($payment->paymentRefund?->policy_version ?? 1) >= 4
+                && $payment->paymentRefund?->status === 'succeeded',
             'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),
             'stripe_refund_receipt_url' => StripeDocumentLink::sanitize($payment->paymentRefund?->receipt_url),
             'can_collect' => (!config('preview.enabled') || config('preview.workspace')) && $row['status'] === 'pending' && $row['category'] !== 'unclassified'
                 && $payment->booking_id && $b?->status !== 'cancelled' && $payment->method !== 'online',
-        ]);
+        ]));
     }
 }
