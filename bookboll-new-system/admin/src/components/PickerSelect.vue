@@ -116,6 +116,7 @@ onUnmounted(() => {
 <template>
   <div class="psel" ref="root" @keydown="onKey">
     <button ref="trigger" :id="inputId" type="button" :disabled="disabled" :aria-controls="uid" aria-haspopup="true" class="psel-trigger" :aria-expanded="open" :aria-label="ariaLabel || undefined" :class="{ open, empty: !selected }" @click.stop="toggle" @keydown.down.stop.prevent="!open && toggle()">
+      <slot name="icon" />
       <span class="psel-value">{{ selected ? selected.label : placeholder }}</span>
       <ChevronDown :size="16" class="psel-caret" :class="{ rot: open }" />
     </button>
