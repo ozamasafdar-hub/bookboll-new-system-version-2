@@ -467,9 +467,10 @@ it('conserves a shared booking deposit in AUD and collects its arrival balance e
             ->assertOk()->assertJsonPath('success',true)->json('data.payment_link_id');
         $fulfil($link);
         $fulfil($link);
+        $arrival = Payment::findOrFail(\App\Models\BookingOnlineCollection::where('booking_id',$booking->id)->value('payment_id'));
         $record($arrival->fresh(), 3200, 110);
-        expect((int)$wallet->entries()->sum('amount_minor'))->toBe(3610)
-            ->and(app(\App\Services\BookbollEarnings::class)->row($arrival->fresh())['amount_minor'])->toBe(0);
+        expect((int)$wallet->entries()->sum('amount_minor'))->toBe(3450)
+            ->and(app(\App\Services\BookbollEarnings::class)->row($arrival->fresh())['amount_minor'])->toBe(160);
     } else {
         $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$arrival->id.'/collect', ['method'=>'cash','amount'=>80])->assertOk()->assertJsonPath('success',true);
         expect((int)$wallet->entries()->sum('amount_minor'))->toBe(520);
@@ -477,7 +478,7 @@ it('conserves a shared booking deposit in AUD and collects its arrival balance e
     expect($arrival->fresh()->status)->toBe('paid')->and($booking->fresh()->full_payment_received)->toBeTruthy()
         ->and(\App\Models\BusinessWalletDebt::where('booking_id',$booking->id)->count())->toBe(0);
     $summary = collect($this->actingAs($this->platform)->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency','QAR');
-    expect($summary['collected_sales'])->toEqual(100)->and($summary['platform_fees'])->toEqual(7);
+    expect($summary['collected_sales'])->toEqual(100)->and($summary['platform_fees'])->toEqual($online ? 11 : 7);
     if ($depositGatewayFee > 280) {
         $deposit->refresh();
         $refund = \App\Models\PaymentRefund::create(['source_payment_id'=>$deposit->id, 'requested_by'=>$this->owner->id,
@@ -491,3 +492,83 @@ it('conserves a shared booking deposit in AUD and collects its arrival balance e
             ->and(app(\App\Services\BookbollEarnings::class)->row($deposit->fresh())['amount_minor'])->toBe(-$depositGatewayFee);
     }
 })->with([[false,65],[true,65],[false,325]]);
+
+
+it('settles flexible arrival collections without duplicate money or premature booking changes', function ($amount, $owned) {
+    config(['business_wallet.enabled'=>true,'business_wallet.settlement_currency'=>true,'business_wallet.processing_fees'=>true]);
+    if ($owned) $this->venue->forceFill(['operator_type'=>'bookboll','business_id'=>null,'owner_user_id'=>null])->save();
+    $this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',[
+        'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'customer_id'=>$this->customer->id,
+        'booking_date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','payment_method'=>'cash','total'=>100,
+    ])->assertCreated()->assertJsonPath('success',true);
+    $booking = Booking::sole(); $due = $booking->payments()->whereIn('type',['full','remaining'])->sole();
+    expect($booking->status)->toBe('confirmed')->and($due->status)->toBe('pending');
+    $actor = $owned ? $this->platform : $this->owner;
+    $this->actingAs($actor);
+    $payload = ['booking_id'=>$booking->id,'payment_id'=>$due->id,'amount'=>$amount,'expected_fee_rate'=>5];
+    $link = $this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('success',true)->json('data.payment_link_id');
+    $this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('data.payment_link_id',$link);
+    expect(count($this->stripeTransport->sessions))->toBe(1)->and((float)$due->fresh()->amount)->toBe(100.0)->and((float)$booking->fresh()->total_price)->toBe(100.0);
+    $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash'])->assertJsonPath('success',false);
+    $this->postJson('/api/admin/bookings/dashboard-cancel',['booking_id'=>$booking->id])->assertJsonPath('success',false);
+    expect($booking->fresh()->status)->toBe('confirmed');
+    $this->listing->forceFill(['collection_commission_rate'=>19])->save();
+    $this->stripeTransport->unpaid[]=$link;
+    $unpaid=app(StripeService::class)->fulfillPaidCheckoutSession($link,$this->stripeTransport->paidSession($link));
+    expect($unpaid['processed'])->toBeFalse()->and((float)$due->fresh()->amount)->toBe(100.0);
+    $this->stripeTransport->unpaid=[];
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($link,$this->stripeTransport->paidSession($link));
+    expect($result['processed'])->toBeTrue($result['error']??'');
+    $again=app(StripeService::class)->fulfillPaidCheckoutSession($link,$this->stripeTransport->paidSession($link));
+    expect($again['already_processed'])->toBeTrue();
+    $this->get('/payment/success/'.$link)->assertOk()->assertSee('Remaining on arrival:')->assertSee('QAR '.number_format($amount,2));
+    $receipt=$booking->payments()->where('method','online')->sole();
+    expect((float)$receipt->amount)->toBe((float)$amount)->and((float)$receipt->financial_context['fee_rate'])->toBe(5.0)
+        ->and((float)$due->fresh()->amount)->toBe((float)max(0,100-$amount))->and((float)$booking->fresh()->total_price)->toBe((float)max(100,$amount));
+    $charge=['id'=>$receipt->charge_id,'currency'=>'qar','amount'=>$amount*100,'paid'=>true,'captured'=>true,
+        'balance_transaction'=>['id'=>'txn_collection','currency'=>'aud','amount'=>$amount*40,'fee'=>100,'net'=>$amount*40-100,'exchange_rate'=>0.4,'fee_details'=>[]]];
+    app(\App\Services\StripeProcessingFees::class)->record($charge);
+    app(\App\Services\StripeProcessingFees::class)->record($charge);
+    if (!$owned) {
+        $wallet=\App\Models\BusinessWallet::where('currency','AUD')->sole();
+        expect((int)$wallet->entries()->where('payment_id',$receipt->id)->sum('amount_minor'))->toBe($amount*38-100);
+    }
+    $summary=collect($this->actingAs($this->platform)->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency','QAR');
+    expect($summary['collected_sales'])->toEqual($amount)->and($summary['platform_fees'])->toEqual($amount*.05);
+    $rows=$this->getJson('/api/admin/payments/dashboard?report_version=2&fee_kind=online_collection_fee')->assertOk()->json('data');
+    expect($rows['payments']['total'])->toBeGreaterThan(0);
+    if ($amount < 100) {
+        $this->actingAs($actor)->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash','amount'=>100-$amount])->assertOk()->assertJsonPath('success',true);
+    }
+    expect($booking->fresh()->full_payment_received)->toBeTruthy();
+})->with([40,200])->with([false,true]);
+
+
+it('resolves arrival collection country and city defaults independently from booking commission', function () {
+    $resolve=fn()=>\App\Support\CommissionPolicy::resolve($this->listing->fresh(),'collection');
+    expect($resolve())->toBe(['rate'=>5.0,'source'=>'global']);
+    MarketSetting::updateOrCreate(['scope'=>'country','scope_id'=>$this->country->id],['values'=>['booking_collection'=>8]]);
+    app(MarketSettings::class)->clear();
+    expect($resolve())->toBe(['rate'=>8.0,'source'=>'country']);
+    MarketSetting::updateOrCreate(['scope'=>'city','scope_id'=>$this->city->id],['values'=>['booking_collection'=>0]]);
+    app(MarketSettings::class)->clear();
+    expect($resolve())->toBe(['rate'=>0.0,'source'=>'city'])->and(\App\Support\CommissionPolicy::resolve($this->listing->fresh(),'marketplace')['rate'])->toBe(10.0);
+});
+
+
+it('closes an expired collection before allowing offline collection', function () {
+    config(['business_wallet.enabled'=>true,'business_wallet.settlement_currency'=>true]);
+    $this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',[
+        'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'customer_id'=>$this->customer->id,
+        'booking_date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','payment_method'=>'cash','total'=>100,
+    ])->assertCreated();
+    $booking=Booking::sole(); $due=$booking->payments()->whereIn('type',['full','remaining'])->sole();
+    $this->actingAs($this->owner);
+    $link=$this->postJson('/api/admin/bookings/dashboard-payment-link',['booking_id'=>$booking->id,'payment_id'=>$due->id,'amount'=>40])->assertOk()->json('data.payment_link_id');
+    $this->deleteJson('/api/admin/bookings/'.$booking->id.'/online-collection')->assertStatus(409);
+    $this->stripeTransport->unpaid[]=$link;
+    $this->deleteJson('/api/admin/bookings/'.$booking->id.'/online-collection')->assertOk();
+    expect($booking->payments()->where('status','paid')->count())->toBe(0)->and((float)$due->fresh()->amount)->toBe(100.0);
+    $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash','amount'=>100])->assertOk()->assertJsonPath('success',true);
+    expect($booking->fresh()->full_payment_received)->toBeTruthy();
+});

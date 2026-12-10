@@ -584,7 +584,7 @@ class ListingService
             'allow_multiple_bookings' => $data['allow_multiple_bookings'] ? 1 : 0,
         ];
 
-        foreach (['commission_rate', 'website_commission_rate'] as $feeField) {
+        foreach (['commission_rate', 'website_commission_rate', 'collection_commission_rate'] as $feeField) {
             if (array_key_exists($feeField, $data)) $listingData[$feeField] = $data[$feeField];
         }
 

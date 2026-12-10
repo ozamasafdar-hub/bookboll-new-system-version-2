@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 /** Reviewed, channel-specific changes. Selected-only never changes the parent default. */
 class BookingFeeManagementService
 {
-    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate', 'offline' => 'offline_commission_rate'];
+    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate', 'offline' => 'offline_commission_rate', 'collection' => 'collection_commission_rate'];
 
     private function authorize(Request $request): void
     {
@@ -43,9 +43,10 @@ class BookingFeeManagementService
             $business = CommissionPolicy::businessFor($probe);
             $geography = app(MarketSettings::class)->config(app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id, $venue->city);
             return ['id' => $venue->id, 'name' => $venue->name, 'overrides' => $this->rates($venue),
-                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'offline' => null],
+                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'offline' => null, 'collection' => null],
                 'geography' => ['marketplace' => ['rate' => (float) $geography['effective']['facility'], 'source' => $geography['sources']['facility']],
                     'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']],
+                    'collection' => ['rate'=>(float)$geography['effective']['booking_collection'], 'source'=>$geography['sources']['booking_collection']],
                     'offline' => ['rate' => (float) $geography['effective']['booking_offline'], 'source' => $geography['sources']['booking_offline']]],
                 'membership_marketplace_geography' => ['rate' => (float) $geography['effective']['program'], 'source' => $geography['sources']['program']],
                 'memberships' => $memberships->where('venue_id', $venue->id)->map(fn ($program) => [
@@ -54,7 +55,7 @@ class BookingFeeManagementService
                 ])->values()->all(),
                 'listings' => $listings->where('venue_id', $venue->id)->map(fn ($listing) => [
                     'id' => $listing->id, 'name' => $listing->name,
-                    'overrides' => ['marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
+                    'overrides' => ['collection'=>$listing->collection_commission_rate === null ? null : (float)$listing->collection_commission_rate, 'marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
                         'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate, 'offline'=>$listing->offline_commission_rate === null ? null : (float)$listing->offline_commission_rate],
                     'fixed' => ['marketplace' => CommissionPolicy::fixedDeposit($listing), 'website' => CommissionPolicy::fixedDeposit($listing, 'site')],
                     'base_price' => (float)$listing->base_price, 'payment_options' => $listing->payment_options ?? [],
@@ -77,10 +78,11 @@ class BookingFeeManagementService
     private function validate(Request $request, bool $saving): array
     {
         $rules = [
-            'channels' => 'required|array|min:1|max:3', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
+            'channels' => 'required|array|min:1|max:4', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
             'marketplace' => 'present|nullable|numeric|between:0,100|decimal:0,2',
             'website' => 'present|nullable|numeric|between:0,100|decimal:0,2',
             'offline' => 'nullable|numeric|between:0,100|decimal:0,2',
+            'collection' => 'nullable|numeric|between:0,100|decimal:0,2',
             'scope' => ['required', Rule::in(['default', 'all', 'selected'])],
             'venue_ids' => 'present|array', 'venue_ids.*' => 'integer|distinct|min:1',
             'listing_ids' => 'present|array', 'listing_ids.*' => 'integer|distinct|min:1',
@@ -139,19 +141,21 @@ class BookingFeeManagementService
             foreach ($children as $oldListing) {
                 $listing = $oldListing;
                 $kind = $listing['type'] ?? 'listing';
+                $childChannels = array_values(array_filter($data['channels'],fn($channel)=>$kind !== 'membership' || $channel !== 'collection'));
+                if (!$childChannels) continue;
                 $selectedListing = in_array($listing['id'], $data[$kind.'_ids'], true);
                 if ($data['scope'] === 'all' || $selectedVenue || $selectedListing) {
-                    foreach ($data['channels'] as $channel) $listing['overrides'][$channel] = ($data['scope'] === 'all' || $selectedVenue) ? null : $data[$channel];
-                    $changes[] = ['type' => $kind, 'id' => $listing['id'], 'rates' => array_intersect_key($listing['overrides'], array_flip($data['channels']))];
+                    foreach ($childChannels as $channel) $listing['overrides'][$channel] = ($data['scope'] === 'all' || $selectedVenue) ? null : $data[$channel];
+                    $changes[] = ['type' => $kind, 'id' => $listing['id'], 'rates' => array_intersect_key($listing['overrides'], array_flip($childChannels))];
                 }
                 $ratesBefore = []; $ratesAfter = [];
-                foreach ($data['channels'] as $channel) { $ratesBefore[$channel] = $this->resolve($oldVenue, $oldListing, $channel); $ratesAfter[$channel] = $this->resolve($venue, $listing, $channel); }
+                foreach ($childChannels as $channel) { $ratesBefore[$channel] = $this->resolve($oldVenue, $oldListing, $channel); $ratesAfter[$channel] = $this->resolve($venue, $listing, $channel); }
                 $deposits = [];
-                if ($kind === 'listing') foreach (array_intersect($data['channels'],['marketplace','website']) as $channel) {
+                if ($kind === 'listing') foreach (array_intersect($childChannels,['marketplace','website']) as $channel) {
                     $deposits[$channel] = ['before'=>$this->depositPreview($oldVenue,$oldListing,$channel),
                         'after'=>$this->depositPreview($venue,$listing,$channel), 'basis'=>$listing['base_price']];
                 }
-                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => $kind, 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($data['channels'])), 'currency' => $listing['currency'], 'deposits'=>$deposits];
+                if ($ratesBefore !== $ratesAfter || $data['scope'] === 'all' || $selectedVenue || $selectedListing) $rows[] = ['type' => $kind, 'id' => $listing['id'], 'name' => $listing['name'], 'venue_name' => $venue['name'], 'before' => $ratesBefore, 'after' => $ratesAfter, 'fixed' => array_intersect_key($listing['fixed'], array_flip($childChannels)), 'currency' => $listing['currency'], 'deposits'=>$deposits];
             }
         }
         unset($venue);

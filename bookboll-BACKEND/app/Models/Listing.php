@@ -88,6 +88,7 @@ class Listing extends Model
         'commission_rate',
         'website_commission_rate',
         'offline_commission_rate',
+        'collection_commission_rate',
         'submitted_at',
         'submitted_by_name',
     ];
@@ -107,6 +108,7 @@ class Listing extends Model
         'extension_value'         => 'decimal:2',
         'commission_rate'         => 'decimal:2',
         'website_commission_rate' => 'decimal:2',
+        'collection_commission_rate' => 'decimal:2',
         'allow_multiple_bookings' => 'boolean',
         'online_payment'          => 'boolean',
         'show_on_marketplace'     => 'boolean',

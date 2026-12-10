@@ -97,6 +97,7 @@ class Business extends Model
             'plan_override_expires_on' => 'date:Y-m-d',
             'marketplace_commission_rate' => 'decimal:2',
             'website_commission_rate' => 'decimal:2',
+        'collection_commission_rate' => 'decimal:2',
             'brand_show_venues'       => 'boolean',
             'brand_show_events'       => 'boolean',
             'brand_show_programs'     => 'boolean',

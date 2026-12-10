@@ -29,7 +29,7 @@ it('publishes only current global booking fees, preserving explicit zero',functi
     MarketSetting::updateOrCreate(['scope'=>'global','scope_id'=>0],['values'=>['facility'=>17,'site'=>0,'comeback_discount'=>88]]);
     app(MarketSettings::class)->clear();
     $r=$this->getJson('/api/business/booking-fees?business_id='.$this->business->id.'&country_id='.$this->country->id)->assertOk();
-    expect($r->json('data.rates'))->toEqual(['facility'=>17,'site'=>0,'program'=>10,'booking_offline'=>4]);
+    expect($r->json('data.rates'))->toEqual(['facility'=>17,'site'=>0,'program'=>10,'booking_offline'=>4,'booking_collection'=>5]);
     expect(array_keys($r->json('data')))->toBe(['rates','sources']);
     $this->getJson('/api/admin/plan/booking-fees')->assertUnauthorized();
 });
@@ -61,7 +61,7 @@ it('publishes enabled country and city rates with independent inheritance and ex
         ->assertJsonPath('data.cities.0.rates.facility',12)->assertJsonPath('data.cities.0.rates.site',0)
         ->assertJsonPath('data.cities.0.sources.site','city')->assertJsonPath('data.cities.0.sources.facility','country');
     expect(array_keys($r->json('data.cities.0')))->toBe(['id','name','rates','sources']);
-    expect($r->json('data.cities.0.rates'))->toEqual(['facility'=>12,'site'=>0,'program'=>10,'booking_offline'=>4]);
+    expect($r->json('data.cities.0.rates'))->toEqual(['facility'=>12,'site'=>0,'program'=>10,'booking_offline'=>4,'booking_collection'=>5]);
     $this->city->update(['status'=>0]);
     $this->getJson('/api/business/booking-fees/countries/'.$this->country->id.'/cities')->assertJsonCount(0,'data.cities');
     $this->getJson('/api/business/booking-fees/countries')->assertJsonPath('data.countries.0.custom_city_count',0);

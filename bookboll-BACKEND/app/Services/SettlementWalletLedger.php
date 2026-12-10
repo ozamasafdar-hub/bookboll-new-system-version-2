@@ -25,6 +25,7 @@ class SettlementWalletLedger
     public static function bookingFee(Payment $p): int
     {
         $amount = Money::toMinor($p->amount, $p->currency);
+        if ($p->financial_context['collection_fee'] ?? false) return min($amount,max(0,(int)$p->financial_context['net_fee_minor']));
         if ($p->type === 'deposit' && isset($p->financial_context['deposit_minor'])) {
             return min($amount, max(0, (int) $p->financial_context['net_fee_minor']));
         }

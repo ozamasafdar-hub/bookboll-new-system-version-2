@@ -34,6 +34,7 @@ class ListingFeeControl
         Validator::make($data, ['commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
+            'collection_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             "$paymentKey.shared_deposit" => 'sometimes|boolean',
             "$paymentKey.online_deposit_pct" => 'nullable|numeric|between:0,70|decimal:0,2',
             "$paymentKey.site_online_deposit_pct" => 'nullable|numeric|between:0,70|decimal:0,2',
@@ -44,7 +45,7 @@ class ListingFeeControl
             "$paymentKey.site_deposit_amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,3',
             "$paymentKey.deposit.amount" => 'nullable|numeric|min:0|max:99999999.99|decimal:0,3'])->validate();
         $superadmin = AccountAdministration::isSuperAdmin($request->user() ?? auth()->user());
-        foreach (['commission_rate', 'website_commission_rate', 'offline_commission_rate'] as $key) {
+        foreach (['commission_rate', 'website_commission_rate', 'offline_commission_rate', 'collection_commission_rate'] as $key) {
             if (!$superadmin && array_key_exists($key, $data)) {
                 $old = $listing?->$key;
                 $value = $data[$key];

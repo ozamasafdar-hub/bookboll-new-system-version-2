@@ -70,7 +70,7 @@ class CommissionPolicy
     /** The same resolution is used by checkout and authenticated fee previews. */
     public static function resolve(?Listing $listing, string $channel, ?Business $business = null): array
     {
-        $slot = match ($channel) { 'site' => 'website', 'offline' => 'offline', default => 'marketplace' };
+        $slot = match ($channel) { 'site' => 'website', 'offline' => 'offline', 'collection' => 'collection', default => 'marketplace' };
         return self::resolvedRate($listing, $slot, $business);
     }
 
@@ -109,7 +109,7 @@ class CommissionPolicy
             app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id,
             $venue?->city_id ? $venue->city : null
         );
-        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', default => $item instanceof ClassProgram ? 'program' : 'facility' };
+        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', 'collection' => 'booking_collection', default => $item instanceof ClassProgram ? 'program' : 'facility' };
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 

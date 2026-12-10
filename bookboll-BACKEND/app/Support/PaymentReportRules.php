@@ -94,7 +94,7 @@ final class PaymentReportRules
             $type = $p['type'] ?? 'full';
             $recipient = trim((string) ($p['recipient'] ?? ''));
             $ownership = $context['operator'] ?? 'unknown';
-            $channel = !empty($booking['creation_context']) ? self::channel($booking) : ($context['channel'] ?? self::channel($booking));
+            $channel = !empty($context['collection_fee']) ? 'dashboard' : (!empty($booking['creation_context']) ? self::channel($booking) : ($context['channel'] ?? self::channel($booking)));
             $status = $childStatus[$id] ?? self::status($p['status'] ?? '');
             $online = in_array($p['method'] ?? '', ['online','account_credit'], true); // terminal card ≠ online tender
             $category = 'unclassified';
@@ -120,6 +120,8 @@ final class PaymentReportRules
                 $category = 'provider_booking_fee'; $recipientKind = 'bookboll';
             } elseif ($ownership === 'provider' && $online && $type === 'deposit' && isset($context['deposit_minor'])) {
                 $reason = 'This collection needs its recorded platform and provider allocations.';
+            } elseif ($ownership === 'provider' && !empty($context['collection_fee'])) {
+                $reason = 'Online collection uses its recorded fee and provider allocations.';
             } elseif ($ownership === 'provider' && $channel === 'admin') {
                 // Both parts of a reconciled receipt belong to the business;
                 // creation channel, not payment method, determines this rule.

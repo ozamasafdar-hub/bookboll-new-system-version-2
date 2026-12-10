@@ -772,6 +772,10 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('bookings/dashboard', [BookingController::class, 'dashboardStore'])->middleware('capability:manage_bookings')->name('bookings.dashboard.store');
             Route::post('bookings/{id}/claim-invitation', [\App\Services\BookingClaimService::class, 'resend'])->middleware(['capability:manage_bookings','throttle:3,10']);
             Route::post('bookings/dashboard-cancel', [BookingController::class, 'dashboardCancel'])->name('bookings.dashboard.cancel');
+            Route::delete('bookings/{id}/online-collection', function (\Illuminate\Http\Request $request, int $id) {
+                app(\App\Services\BookingOnlineCollections::class)->close($request->user(),$id);
+                return sendSuccess('Online link closed');
+            })->middleware('capability:accept_payments');
             Route::post('bookings/dashboard-payment-link', [BookingController::class, 'dashboardPaymentLink'])->name('bookings.dashboard.payment-link');
             Route::get('bookings/{id}/crm', [BookingController::class, 'crm'])->name('bookings.crm');
             Route::put('bookings/{id}/dashboard', [BookingController::class, 'dashboardUpdate'])->name('bookings.dashboard.update');

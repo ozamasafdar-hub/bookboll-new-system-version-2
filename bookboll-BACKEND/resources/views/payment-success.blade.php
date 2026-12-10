@@ -268,7 +268,13 @@
                         @if($booking->total_price)
                             <div class="info-row">
                                 <span class="info-label">Amount Paid:</span>
-                                <span class="info-value">QAR {{ number_format($booking->total_price, 2) }}</span>
+                                <span class="info-value">{{ $booking->currency }} {{ number_format(isset($collection) ? \App\Support\Money::toMajor($collection->amount_minor, $collection->currency) : $booking->total_price, 2) }}</span>
+                            </div>
+                        @endif
+                        @if(isset($collection))
+                            <div class="info-row">
+                                <span class="info-label">Remaining on arrival:</span>
+                                <span class="info-value">{{ $collection->currency }} {{ number_format(\App\Support\Money::toMajor(max(0, $collection->outstanding_minor - $collection->amount_minor), $collection->currency), 2) }}</span>
                             </div>
                         @endif
                         @if(!$loop->last)
@@ -279,7 +285,7 @@
             @endif
 
             <div class="actions">
-                <a href="https://bookboll.com" class="btn btn-primary">Visit Bookboll</a>
+                <a href="{{ config('app.frontend_url', 'https://bookboll.com') }}" class="btn btn-primary">Visit Bookboll</a>
             </div>
         </div>
     @endif

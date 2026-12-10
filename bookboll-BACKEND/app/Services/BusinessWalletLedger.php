@@ -115,7 +115,7 @@ class BusinessWalletLedger
                     continue;
                 }
                 $amount = Money::toMinor($p->amount, $p->currency);
-                $part = min($fee, $amount);
+                $part = ($p->financial_context['collection_fee'] ?? false) ? SettlementWalletLedger::bookingFee($p) : min($fee, $amount);
                 $fee -= $part;
                 $at = ($p->paid_at ?? $p->updated_at)->copy();
                 $extra = ['booking_id' => $b->id, 'payment_id' => $p->id, 'channel' => $b->financial_context['channel'] ?? 'marketplace', 'metadata' => ['charge_id' => $p->charge_id, 'fee_minor' => $part, 'release_policy' => 'stripe_automatic_payout']];

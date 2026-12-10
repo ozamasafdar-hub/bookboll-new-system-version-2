@@ -5,7 +5,7 @@ const inBusinessSupport = Boolean(supportSession())
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
-import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, firstError } from '../lib/bookings.js'
+import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
 import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
@@ -360,6 +360,10 @@ const COLLECT_METHODS = [
 // Pay-by-QR state must be declared before the bookingId watch (it resets these).
 const ownerWallets = ref([])
 const onlinePaymentReady = ref(false)
+const collectMode = ref(''), collectionAmount = ref(''), collectionFee = ref(null), onlineCollection = ref(null), collectionBusy = ref(false), collectionError = ref('')
+const collectionRate = computed(() => Number(onlineCollection.value?.status === 'open' ? onlineCollection.value.fee_rate : collectionFee.value?.rate ?? 5))
+const collectionRemaining = computed(() => Math.max(0, Number(collectFor.value?.amount || 0) - Number(collectionAmount.value || 0)))
+const collectionIncrease = computed(() => Math.max(0, Number(collectionAmount.value || 0) - Number(collectFor.value?.amount || 0)))
 const payQrImg = ref('')
 const linkCopied = ref(false)
 let payQrTimer = null
@@ -409,6 +413,8 @@ watch(() => props.bookingId, async (id) => {
     location.value = d.location || null
     ownerWallets.value = d.wallets || []
     onlinePaymentReady.value = d.online_payment_ready === true
+    collectionFee.value = d.collection_fee
+    onlineCollection.value = d.online_collection
 
     if (request !== bookingRequest) return
     // If opened from the edit shortcut, jump straight into edit mode
@@ -616,35 +622,39 @@ const paidSoFar = computed(() =>
 // ── Pay by QR: the customer scans and pays the balance online ─────────────────
 // Availability follows the current online-payment configuration for this booking.
 const qrPayAvailable = computed(() => {
-  if (booking.value?.history_readonly || booking.value?.fulfillment_only || !(totalPending.value > 0) || !location.value || !can(CAP.ACCEPT_PAYMENTS)) return false
+  if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !(totalPending.value > 0) || !location.value || !can(CAP.ACCEPT_PAYMENTS)) return false
   return onlinePaymentReady.value
 })
-// Fallback link when a Stripe link can't be minted. It uses the booking's uuid,
-// not its id — the page is public, so the identifier in it is the credential.
-const payLink = computed(() => payLinkOverride.value || (booking.value?.uuid ? `${appBaseUrl()}/pay/${booking.value.uuid}` : ''))
-// While the sheet is open the poll refreshes payments — when the customer pays
-// online, the row flips to paid and the sheet switches to its success state.
-const collectRowPaid = computed(() =>
-  !!collectFor.value && payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid')
-
+const payLink = computed(() => payLinkOverride.value)
+const collectRowPaid = computed(() => !!collectFor.value && (onlineCollection.value?.status === 'paid' && payLink.value || payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid'))
 async function openCollect(pmt) {
   if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
-  collectFor.value = pmt
-  markMethod.value = ''
-  linkCopied.value = false
-  payQrImg.value = ''
-  payLinkOverride.value = ''
-  if (qrPayAvailable.value) {
-    try {
-      const linkRes = await generateDashboardPaymentLink({
-        booking_id: booking.value.id,
-        amount: collectAmountFor(pmt),
-      })
-      if (linkRes.success && linkRes.data?.link) payLinkOverride.value = linkRes.data.link
-    } catch { /* fall back to /pay/:id */ }
-    try { payQrImg.value = await QRCode.toDataURL(payLink.value, { width: 420, margin: 1 }) } catch { payQrImg.value = '' }
+  collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
+  payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
+  if (['open','creating'].includes(onlineCollection.value?.status)) {
+    collectMode.value = 'online'; collectionAmount.value = onlineCollection.value.total_amount
+    payLinkOverride.value = onlineCollection.value.link || ''
+    if (payLink.value) payQrImg.value = await QRCode.toDataURL(payLink.value, { width: 300, margin: 1 })
     startPayPoll()
-  }
+  } else onlineCollection.value = null
+}
+async function createCollection() {
+  collectionBusy.value = true; collectionError.value = ''
+  try {
+    if (!(Number(collectionAmount.value) > 0)) throw new Error('Enter the amount to collect.')
+    const r = await generateDashboardPaymentLink({ booking_id: booking.value.id, payment_id: collectFor.value.id, amount: Number(collectionAmount.value), expected_fee_rate: collectionRate.value })
+    if (!r.success || !r.data?.link) throw new Error(firstError(r, 'Could not create payment link.'))
+    onlineCollection.value = r.data; payLinkOverride.value = r.data.link
+    payQrImg.value = await QRCode.toDataURL(r.data.link, { width: 300, margin: 1 }); startPayPoll()
+  } catch (e) { collectionError.value = e.message || 'Could not create payment link.' } finally { collectionBusy.value = false }
+}
+async function discardCollection() {
+  collectionBusy.value = true; collectionError.value = ''
+  try {
+    const r = await closeOnlineCollection(booking.value.id)
+    if (!r.success) throw new Error(firstError(r, 'Could not close payment link.'))
+    onlineCollection.value = null; payLinkOverride.value = ''; payQrImg.value = ''; clearInterval(payQrTimer)
+  } catch (e) { collectionError.value = e.message } finally { collectionBusy.value = false }
 }
 function startPayPoll() {
   clearInterval(payQrTimer)
@@ -653,9 +663,11 @@ function startPayPoll() {
     const crm = await fetchBookingCrm(booking.value.id)
     if (crm.success) {
       payments.value = crm.data?.payments || payments.value
+      collectionFee.value = crm.data?.collection_fee
+      if (onlineCollection.value?.id === crm.data?.online_collection?.id) onlineCollection.value = crm.data.online_collection
       if (crm.data?.booking) { booking.value = crm.data.booking; emit('updated', booking.value) }
     }
-    if (!payments.value.some(p => p.status === 'pending')) {
+    if (collectRowPaid.value || !payments.value.some(p => p.status === 'pending')) {
       clearInterval(payQrTimer)
     }
   }, 4000)
@@ -793,6 +805,8 @@ function generateInvoice() {
 
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${esc(bookingRef.value)}</title>
 <style>
+
+
   * { box-sizing: border-box; }
   body { font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color: var(--text, #0f172a); margin: 0; padding: 40px; }
   .wrap { max-width: 640px; margin: 0 auto; }
@@ -1348,51 +1362,40 @@ function sendConfirmationEmail() {
         <div class="bdm-collect-body">
           <template v-if="!collectRowPaid">
             <div class="bdm-collect-amt">
-              <div class="bdm-collect-amt-l">Amount to collect</div>
+              <div class="bdm-collect-amt-l">Outstanding balance</div>
               <div class="bdm-collect-amt-v">{{ collectFor.currency }} {{ collectAmountFor(collectFor).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</div>
               <div v-if="collectAmountFor(collectFor) !== Number(collectFor.amount)" class="bdm-collect-amt-promo">
                 <Tag :size="12" /> Promocode discount already deducted
               </div>
             </div>
 
-            <div class="bdm-collect-sub">How is the customer paying?</div>
-            <div class="bdm-collect-methods">
-              <button
-                v-for="m in COLLECT_METHODS" :key="m.value" type="button"
-                class="bdm-collect-method" :class="{ on: markMethod === m.value }"
-                @click="markMethod = markMethod === m.value ? '' : m.value"
-              >
-                <Check v-if="markMethod === m.value" :size="14" />{{ m.label }}
-              </button>
+            <div class="collection-choices">
+              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="!!payLink || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small>No collection fee</small></button>
+              <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''"><strong>Online payment</strong><small>{{ collectionRate }}% Bookboll fee + gateway fees</small></button>
             </div>
-            <button type="button" class="bdm-collect-confirm" :disabled="!markMethod || markSaving" @click="markPaid(collectFor.id)">
-              {{ markSaving ? 'Saving…' : (markMethod ? `Accept payment — ${COLLECT_METHODS.find(m => m.value === markMethod)?.label}` : 'Choose a payment method above') }}
-            </button>
-
-            <template v-if="qrPayAvailable">
-              <div class="bdm-collect-or"><span>or the customer pays online</span></div>
-
-              <div class="bdm-collect-link-l">Payment link</div>
-              <div class="bdm-collect-link">
-                <input readonly :value="payLink" @focus="$event.target.select()" />
-              </div>
-              <div class="bdm-collect-link-btns">
-                <a class="bdm-collect-open" :href="payLink" target="_blank" rel="noopener">Open</a>
-                <button type="button" class="bdm-collect-copy" @click="copyPayLink">{{ linkCopied ? 'Copied!' : 'Copy' }}</button>
-              </div>
-
-              <div v-if="payQrImg" class="bdm-collect-qrwrap">
-                <div class="bdm-collect-link-l" style="text-align:center">Scan QR code to pay</div>
-                <img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online" />
-                <div class="bdm-collect-qr-hint">The customer scans with their phone camera and pays by card — this screen updates by itself once it's paid.</div>
-              </div>
+            <template v-if="collectMode==='offline'">
+              <div class="bdm-collect-methods"><button v-for="m in COLLECT_METHODS" :key="m.value" type="button" class="bdm-collect-method" :class="{on:markMethod===m.value}" @click="markMethod=m.value">{{m.label}}</button></div>
+              <button type="button" class="bdm-collect-confirm" :disabled="!markMethod || markSaving" @click="markPaid(collectFor.id)">{{markSaving ? 'Saving…' : 'Mark as paid'}}</button>
             </template>
+            <template v-if="collectMode==='online'">
+              <label class="collection-amount">Amount to collect ({{ collectFor.currency }})<input v-model="collectionAmount" type="number" inputmode="decimal" min="0.01" step="any" :disabled="!!payLink || collectionBusy" /></label>
+              <div class="collection-preview"><span>Bookboll fee ({{collectionRate}}%)<b>{{collectFor.currency}} {{(Number(collectionAmount || 0)*collectionRate/100).toFixed(2)}}</b></span><small>Payment gateway processing fees are also deducted from your wallet proceeds.</small><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
+              <p v-if="collectionIncrease>0" class="collection-total" role="status">After payment, the booking total increases by {{collectFor.currency}} {{collectionIncrease.toFixed(2)}}.</p>
+              <button v-if="!payLink" type="button" class="bdm-collect-confirm" :disabled="collectionBusy || !(Number(collectionAmount)>0)" @click="createCollection">{{collectionBusy ? 'Creating…' : 'Create payment link & QR'}}</button>
+              <template v-else>
+                <div class="bdm-collect-link"><input readonly :value="payLink" aria-label="Payment link" @focus="$event.target.select()" /></div>
+                <div class="bdm-collect-link-btns"><a class="bdm-collect-open" :href="payLink" target="_blank" rel="noopener">Open payment</a><button type="button" class="bdm-collect-copy" @click="copyPayLink">{{linkCopied ? 'Copied!' : 'Copy link'}}</button></div>
+                <div v-if="payQrImg" class="bdm-collect-qrwrap"><img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online"/><p class="bdm-collect-qr-hint">Waiting for payment. This screen updates automatically.</p></div>
+                <button type="button" class="collection-close" :disabled="collectionBusy" @click="discardCollection">Close link to change amount or payment method</button>
+              </template>
+            </template>
+            <p v-if="collectionError" role="alert" class="collection-error">{{collectionError}}</p>
           </template>
 
           <div v-else class="bdm-collect-done">
             <div class="bdm-collect-done-badge"><Check :size="22" /></div>
             <div class="bdm-collect-done-t">Payment received</div>
-            <div class="bdm-collect-done-s">This payment has been settled.</div>
+            <div class="bdm-collect-done-s">Payment confirmed. Remaining on arrival: {{collectFor.currency}} {{Number(onlineCollection?.remaining_amount ?? 0).toFixed(2)}}.</div>
             <button type="button" class="bdm-collect-confirm" @click="closeCollect">Done</button>
           </div>
         </div>
@@ -1403,6 +1406,7 @@ function sendConfirmationEmail() {
 </template>
 
 <style>
+.collection-choices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}.collection-choices button{border:1px solid #d7e1eb;background:#f8fafc;padding:16px 12px;border-radius:12px;text-align:left;color:#183549;cursor:pointer}.collection-choices button.selected{border-color:#2463eb;background:#edf4ff;box-shadow:0 0 0 1px #2463eb}.collection-choices strong,.collection-choices small{display:block}.collection-choices small{margin-top:6px;font-size:12px;line-height:1.4}.collection-amount{display:block;font-weight:600;margin:18px 0 12px}.collection-amount input{display:block;width:100%;box-sizing:border-box;padding:14px;margin-top:8px;border:1px solid #9fb9da;border-radius:10px;font-size:22px}.collection-preview{padding:14px;background:#f0f8f6;border-radius:10px;display:grid;gap:12px;font-size:13px}.collection-preview span{display:flex;justify-content:space-between;gap:16px}.collection-preview small{color:#52677a;line-height:1.5}.collection-total{background:#fff4dd;border-left:3px solid #c18419;padding:12px;font-size:13px;line-height:1.5}.collection-close{background:none;border:0;color:#31567e;text-decoration:underline;font-size:12px;cursor:pointer;padding:12px 0}.collection-error{color:#b42318;background:#fff1ef;padding:12px;border-radius:8px;font-size:13px}.bdm-collect{max-height:90dvh;overflow:auto}.collection-choices button:disabled{opacity:.5;cursor:default}
 /* ── Backdrop & Panel ─────────────────────────────────────────────────────── */
 .bdm-backdrop {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);

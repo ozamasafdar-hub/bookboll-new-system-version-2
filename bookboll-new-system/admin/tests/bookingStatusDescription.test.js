@@ -16,3 +16,7 @@ test('does not falsely cancel a refunded booking or hide a known cancelling part
   assert.equal(describe({booking_status:'cancelled',cancellation:{by:'provider'}}).label,'Cancelled by provider')
   assert.equal(describe({booking_status:'cancelled',cancellation:{}}).label,'Cancelled')
 })
+
+test('partial online arrival collection takes precedence over the original cash method',()=>{
+  assert.equal(describe({booking_status:'confirmed',payment_method:'cash',recorded_payment_summary:{status:'Part paid'}},[{payment_type:'remaining',method:'online',status:'paid'}]).label,'Confirmed · partly paid')
+})

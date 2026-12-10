@@ -321,3 +321,20 @@ it('reserves booking access for platform editors on listing updates and quick ed
     $this->actingAs($this->owner)->putJson($url, ['base_price'=>350])->assertOk();
     expect((bool)$this->listing->fresh()->show_on_customer)->toBeFalse();
 });
+
+
+it('reviews collection overrides at business venue and listing levels without changing memberships', function () {
+    $program=\App\Models\ClassProgram::create(['venue_id'=>$this->venue->id,'name'=>'Unchanged membership','website_commission_rate'=>9]);
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/businesses/'.$this->business->id.'/booking-fees';
+    foreach ([['scope'=>'default','rate'=>6,'listings'=>[],'venues'=>[],'source'=>'business'],['scope'=>'selected','rate'=>3,'listings'=>[],'venues'=>[$this->venue->id],'source'=>'venue'],['scope'=>'selected','rate'=>0,'listings'=>[$this->listing->id],'venues'=>[],'source'=>'listing']] as $step) {
+        $revision=$this->getJson($url)->assertOk()->json('data.revision');
+        $payload=['marketplace'=>null,'website'=>null,'collection'=>$step['rate'],'channels'=>['collection'],'scope'=>$step['scope'],'venue_ids'=>$step['venues'],'listing_ids'=>$step['listings'],'membership_ids'=>[],'revision'=>$revision,'reason'=>'Collection contract test'];
+        $review=$this->postJson($url.'/preview',$payload)->assertOk()->json('data');
+        expect($review['membership_count'])->toBe(0);
+        $this->putJson($url,$payload+['confirmed'=>true,'review_token'=>$review['review_token']])->assertOk();
+        expect(CommissionPolicy::resolve($this->listing->fresh(),'collection'))->toBe(['rate'=>(float)$step['rate'],'source'=>$step['source']]);
+        expect((float)$program->fresh()->website_commission_rate)->toBe(9.0);
+    }
+    $this->actingAs($this->owner)->putJson('/api/admin/listings/dashboard/'.$this->listing->id,['collection_commission_rate'=>1])->assertForbidden();
+});

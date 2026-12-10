@@ -10,8 +10,8 @@ final class ProviderOnlineAllocation
         $type = $payment['type'] ?? '';
         $deposit = $type === 'deposit' && isset($context['deposit_minor']);
         if (($context['operator'] ?? '') !== 'provider' || empty($context['business_id'])
-            || !in_array($context['channel'] ?? '', ['marketplace','site'], true)
-            || (!$deposit && !in_array($type, ['full','booking'], true))
+            || !in_array($context['channel'] ?? '', ['marketplace','site','dashboard'], true)
+            || (!$deposit && !in_array($type, ['full','booking'], true) && !($context['collection_fee'] ?? false))
             || !in_array($payment['method'] ?? '', ['online','account_credit'], true)) return null;
         $currency = $payment['currency'] ?? '';
         $fee = $context['net_fee_minor'] ?? null;
@@ -36,7 +36,7 @@ final class ProviderOnlineAllocation
         if ($row['row_kind'] === 'receipt' || $row['category'] !== 'unclassified'
             || $row['operator'] !== 'provider' || !in_array($row['method'], ['online','account_credit'], true)
             || !in_array($row['payment_type'], ['deposit','remaining','full','booking'], true)
-            || (!in_array($row['channel'], ['marketplace','site'], true) && ($row['source_type'] ?? '') !== 'membership')) return [$row];
+            || (!in_array($row['channel'], ['marketplace','site','dashboard'], true) && ($row['source_type'] ?? '') !== 'membership')) return [$row];
         $allocations = $row['owned_allocations'] ?? [];
         if (!$allocations) return [$row];
         $buckets = array_column($allocations, 'bucket');

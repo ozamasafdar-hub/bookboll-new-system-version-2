@@ -15,7 +15,10 @@ final class OwnedVenueAllocation
         $amount = Money::toMinor($payment['amount'], $currency);
         $channel = $context['channel'] ?? 'unknown';
         $type = $payment['type'];
-        if ($channel === 'admin') {
+        if ($context['collection_fee'] ?? false) {
+            $fee = (int)$context['net_fee_minor'];
+            if ($fee < 0 || $fee > $amount) return null;
+        } elseif ($channel === 'admin') {
             $fee = 0;
         } elseif (!in_array($channel, ['marketplace', 'site'], true)) {
             return null;

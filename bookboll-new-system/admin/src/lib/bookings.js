@@ -118,6 +118,8 @@ export async function collectDashboardPayment(bookingId, paymentId, body) {
   })
 }
 
+export async function closeOnlineCollection(id) { return apiFetch(`/admin/bookings/${id}/online-collection`, { method: 'DELETE' }) }
+
 export async function generateDashboardPaymentLink(body) {
   return apiFetch('/admin/bookings/dashboard-payment-link', { method: 'POST', body })
 }

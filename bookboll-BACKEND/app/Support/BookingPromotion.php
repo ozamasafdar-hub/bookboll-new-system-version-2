@@ -50,7 +50,7 @@ final class BookingPromotion
 
     public static function fee(Listing $listing, float $gross, string $surface, string $method, int $count = 1): float
     {
-        if (self::bookbollOwned($listing)) return 0;
+        // Owned venues retain the same recorded commission mechanics as external venues.
         if (in_array($method,['cash','cash_on_arrival'],true)) return 0;
         $currency = CommissionPolicy::currencyFor($listing);
         return Money::toMajor(Money::percentOf(Money::toMinor($gross, $currency), CommissionPolicy::effectiveRatePct($listing, $surface)), $currency);

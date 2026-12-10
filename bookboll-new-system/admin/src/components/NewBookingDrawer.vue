@@ -100,6 +100,7 @@ const listingId     = ref('')
 const customerId    = ref('')
 const bookingDate   = ref(localCalendarDate())
 const paymentMethod = ref('')
+const paymentChoice = ref('')
 const notes         = ref('')
 const selectedSlot  = ref(null)
 const players       = ref(1)
@@ -556,7 +557,7 @@ function resetForm() {
   venueId.value = ''; listingId.value = ''; customerId.value = ''
   customerSearch.value = ''; customers.value = []; customerTotal.value = 0
   bookingDate.value = localCalendarDate()
-  paymentMethod.value = ''; notes.value = ''; selectedSlot.value = null
+  paymentMethod.value = ''; paymentChoice.value = ''; notes.value = ''; selectedSlot.value = null
   players.value = 1; saveError.value = ''; showAddCustomer.value = false
   existingBookings.value = []; listingAddons.value = []; addonQty.value = {}
   showPromo.value = false; promoInput.value = ''; promoApplied.value = null; promoError.value = ''
@@ -917,12 +918,12 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
           <div class="nbm-section-label">Payment &amp; notes</div>
 
           <div class="nbm-field">
-            <label class="nbm-label">Payment Method <span class="nbm-req">*</span></label>
-            <div class="nbm-select-wrap">
+            <label class="nbm-label">Payment status <span class="nbm-req">*</span></label>
+            <div class="nbm-payment-choice"><button type="button" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'">Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" type="button" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''">Already paid</button></div>
+            <label v-if="paymentChoice==='paid'" class="nbm-label">How was it paid?</label>
+            <div v-if="paymentChoice==='paid'" class="nbm-select-wrap">
               <select v-model="paymentMethod" aria-label="Payment method" class="nbm-select">
                 <option value="" disabled>Select payment method</option>
-                <option value="payment_skipped">Skip payment</option>
-                <option value="cash">Pay on Arrival</option>
                 <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_cash">Paid cash</option>
                 <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_cheque">Paid cheque</option>
                 <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_card">Paid by card at venue</option>
@@ -932,7 +933,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             </div>
             <p v-if="paymentMethod" class="nbm-hint" role="status">
               <template v-if="paymentMethod === 'payment_skipped'">No customer payment is recorded. The offline booking fee still applies to this staff booking.</template>
-              <template v-else-if="paymentMethod === 'cash'">Creates an unpaid balance to collect at the venue.</template>
+              <template v-else-if="paymentMethod === 'cash'">Confirmed booking. Collect the outstanding amount when the customer arrives.</template>
               <template v-else>Records money already collected. It does not charge a card or send a payment request.</template>
               <template v-if="isBookbollSide"> Bookboll-entered bookings keep their recorded allocation.</template>
             </p>
@@ -1028,6 +1029,8 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
 </template>
 
 <style>
+.nbm-payment-choice{display:flex;gap:10px;margin:8px 0 14px}.nbm-payment-choice button{flex:1;border:1px solid #d6e1e9;border-radius:10px;padding:13px;background:#f7f9fc;color:#294052;font-weight:600;cursor:pointer}.nbm-payment-choice button.active{color:#1455d9;border-color:#2463eb;background:#edf4ff}
+
 .nbm-walkin{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}.nbm-walkin-head{display:flex;gap:8px;align-items:center;margin-bottom:14px}.nbm-walkin-head .nbm-add-link{margin-inline-start:auto}.nbm-contact-method{display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:8px;margin-bottom:14px}.nbm-contact-method button{flex:1;border:0;padding:8px;border-radius:6px;background:transparent;color:var(--text);font:inherit;cursor:pointer}.nbm-contact-method button[aria-pressed=true]{background:var(--primary);color:white}.nbm-walkin p{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0 0}.nbm-walkin .nbm-walkin-error{color:#dc2626}.nbm-panel .nbm-walkin input[aria-invalid=true]{border-color:#dc2626}.nbm-walkin-choice{display:flex;width:100%;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;background:var(--surface);font:inherit;color:var(--text);cursor:pointer}.nbm-walkin-choice span{margin-inline-start:auto;color:var(--text-muted);font-size:12px}
 
 /* ── Backdrop & Panel ─────────────────────────────────────────────────────── */

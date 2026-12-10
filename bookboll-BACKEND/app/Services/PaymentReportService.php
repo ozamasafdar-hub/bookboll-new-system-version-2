@@ -60,7 +60,7 @@ final class PaymentReportService
             'group_by' => 'nullable|in:stripe,allocation',
             'fee_rate' => ['nullable','string','max:240','regex:/^(?:unrecorded|\d{1,3}(?:\.\d+)?)(?:,(?:unrecorded|\d{1,3}(?:\.\d+)?))*$/D'],
             'presentation' => 'nullable|in:payments,receipts,fees',
-            'fee_kind' => ['nullable','string','max:200','regex:/^(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee)(,(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee))*$/D'],
+            'fee_kind' => ['nullable','string','max:200','regex:/^(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee|online_collection_fee)(,(booking_platform_fee|membership_platform_fee|retained_refund_fee|event_fee|offline_system_fee|online_collection_fee))*$/D'],
         ]);
         $actor = $request->user();
         $platform = AccessScope::isPlatform($actor);
@@ -409,10 +409,12 @@ final class PaymentReportService
         if ($details) $row['notes'] = $payment->notes;
         $row['method'] = \App\Support\PaymentReportFilter::method($row['method'] ?? '');
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [
+            'collection_fee' => !empty($context['collection_fee']),
             'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
         ]);
         return \App\Support\BookbollFeeType::annotate(array_merge($row, [
             'created_at' => $payment->created_at?->toIso8601String(),
+            'collection_fee' => !empty($context['collection_fee']),
             'wallet_charge' => !empty($context['wallet_charge']),
             'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
                 ? (!empty($context['conversion_pending']) ? 'awaiting_conversion' : 'posted') : null,

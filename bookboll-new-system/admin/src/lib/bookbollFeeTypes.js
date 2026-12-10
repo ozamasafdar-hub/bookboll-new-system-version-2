@@ -1,5 +1,6 @@
 // Shared labels for reporting; stored payment allocations remain unchanged.
 export const bookbollFeeTypes = [
+  ['online_collection_fee', 'Online collection platform fee'],
   ['booking_platform_fee', 'Booking commission platform fee'],
   ['membership_platform_fee', 'Membership commission platform fee'],
   ['retained_refund_fee', 'Retained refund fee'],

@@ -53,6 +53,12 @@ class BookingPayLinkService
             return sendError('This booking was cancelled, so there is nothing to pay.');
         }
 
+        // Arrival collections need the provider's reviewed amount and fee snapshot.
+        if ($booking->payments()->whereIn('status',['pending','unpaid'])->whereIn('type',['remaining','full'])->where('method','!=','online')->exists()) {
+            $collection = app(BookingOnlineCollections::class)->active($booking->id);
+            if (!$collection?->checkout_url) return sendError('Please ask the venue for a new online payment link.');
+            return sendSuccess('Checkout session created',['url'=>$collection->checkout_url,'session_id'=>$collection->session_id,'amount'=>\App\Support\Money::toMajor($collection->amount_minor,$collection->currency),'currency'=>$collection->currency]);
+        }
         $pending = $this->pendingPayments($booking);
         $due = round((float) $pending->sum('amount'), 2);
 

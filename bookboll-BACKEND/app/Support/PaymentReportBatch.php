@@ -170,10 +170,12 @@ final class PaymentReportBatch
         if ($details) $row['notes'] = $payment->notes;
         $row['method'] = \App\Support\PaymentReportFilter::method($row['method'] ?? '');
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [
+            'collection_fee' => !empty($context['collection_fee']),
             'wallet_charge' => !empty($context['wallet_charge']), 'financial_context' => $context,
         ]);
         return BookbollFeeType::annotate(array_merge($row, [
             'created_at' => self::timestamp($payment->created_at),
+            'collection_fee' => !empty($context['collection_fee']),
             'wallet_charge' => !empty($context['wallet_charge']),
             'fee_posting' => !empty($context['wallet_charge']) && $row['type'] === 'offline_fee'
                 ? (!empty($context['conversion_pending']) ? 'awaiting_conversion' : 'posted') : null,

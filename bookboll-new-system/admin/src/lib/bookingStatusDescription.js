@@ -15,8 +15,8 @@ export function bookingStatusDescription(booking, payments = []) {
   const depositPaid = payments.some(p => (p.payment_type || p.type) === 'deposit' && p.status === 'paid')
   if (depositPaid) return {label:`${title} · deposit paid`,note:'The remaining balance is still due.'}
   if (state === 'pending') return {label:'Pending checkout',note:'Payment has not confirmed this booking.'}
+  if (['part paid','partially_paid'].includes(paymentStatus)) return {label:`${title} · partly paid`,note:'The remaining balance is still due.'}
   if (['cash','cash_on_arrival','cash_on_venue'].includes(booking.payment_method)) return {label:`${title} · cash on arrival`,note:''}
   if (booking.payment_method === 'payment_skipped') return {label:`${title} · payment waived`,note:''}
-  if (['part paid','partially_paid'].includes(paymentStatus)) return {label:`${title} · partly paid`,note:''}
   return {label:`${title} · ${paymentStatus === 'pending' ? 'payment pending' : paymentStatus || 'payment needs review'}`,note:''}
 }

@@ -66,7 +66,7 @@ class BookbollEarnings
             'id'=>$p->id, 'payment_id'=>$p->id, 'payment_ref'=>$p->payment_id, 'booking_id'=>$p->booking_id,
             'booking_ref'=>$p->booking?->booking_id, 'listing_name'=>$p->financial_context['membership_title'] ?? $p->booking?->listing?->name,
             'venue_name'=>$p->booking?->venue?->name, 'created_at'=>$p->paid_at ?? $p->created_at,
-            'description'=>$forfeited?'Retained event payment · player cancelled':($p->source_type==='event_join' ? 'Events fee' : ($p->source_type==='membership' ? ($owned?'Membership income':'Membership commission platform fee') : ($owned ? 'Bookboll venue income' : 'Booking commission platform fee'))),
+            'description'=>!empty($p->financial_context['collection_fee'])?'Online collection platform fee':($forfeited?'Retained event payment · player cancelled':($p->source_type==='event_join' ? 'Events fee' : ($p->source_type==='membership' ? ($owned?'Membership income':'Membership commission platform fee') : ($owned ? 'Bookboll venue income' : 'Booking commission platform fee')))),
             'channel'=>$p->financial_context['channel'] ?? null, 'currency'=>'AUD', 'amount_minor'=>$earnings,
             'fx_adjustment_minor'=>$fx, 'gross_minor'=>$gross, 'commission_minor'=>$commission, 'stripe_fee_minor'=>$processing,
             'bookboll_processing_minor'=>$expense, 'adjustment_minor'=>$adjustment,

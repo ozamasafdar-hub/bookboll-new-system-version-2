@@ -148,6 +148,7 @@ final class CustomerBookingCancellation
                 // Older clients can still cancel a pending unpaid reservation.
                 abort_unless($booking->status === 'pending' && $booking->payment_status === 'pending' && !$decision['deposit_paid'] && !$decision['groups'], 409, 'Review the refund estimate before cancelling.');
             }
+            abort_if(app(BookingOnlineCollections::class)->active($booking->id),409,'An arrival payment link is open. Ask the venue to close it before cancelling.');
             $previous = $booking->status;
             $reason = $request->input('cancel_reason');
             $booking->update(['status' => 'cancelled', 'cancelled_by' => $request->user()->id, 'cancelled_at' => now(), 'cancel_reason' => $reason]);

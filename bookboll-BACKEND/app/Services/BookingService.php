@@ -184,6 +184,8 @@ class BookingService
             DB::beginTransaction();
 
             if ($booking->status !== BookingStatus::CANCELLED) {
+                $booking = $this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+                abort_if(app(BookingOnlineCollections::class)->active($booking->id),409,'Close the active online payment link before cancelling this booking.');
                 $previousStatus        = $booking->status;
                 $previousPaymentStatus = $booking->payment_status;
 
@@ -284,6 +286,8 @@ class BookingService
         try {
             DB::beginTransaction();
 
+            $booking = $this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+            abort_if(app(BookingOnlineCollections::class)->active($booking->id),409,'Close the active online payment link before cancelling this booking.');
             $previousStatus        = $booking->status;
             $previousPaymentStatus = $booking->payment_status;
             $user                  = $booking->user;
@@ -4986,6 +4990,8 @@ class BookingService
             'existing_promo' => $existingPromo,
             'wallets'        => $this->mapDashboardWallets($booking->listing),
             'online_payment_ready' => app(ProviderStripeService::class)->available($booking->venue),
+            'collection_fee' => \App\Support\CommissionPolicy::resolve($booking->listing,'collection'),
+            'online_collection' => ($collection = \App\Models\BookingOnlineCollection::where('booking_id',$booking->id)->latest('id')->first()) ? app(BookingOnlineCollections::class)->present($collection) : null,
         ]));
     }
 
@@ -5071,7 +5077,7 @@ class BookingService
             'players'        => 'nullable|integer|min:1',
             'total'          => 'nullable|numeric|min:0',
             'discount'       => 'nullable|numeric|min:0',
-            'payment_method' => 'required|string',
+            'payment_method' => 'required|in:cash,paid_cash,paid_card,paid_cheque,paid_wire,payment_skipped',
             'notes'          => 'nullable|string|max:1000',
             'promocode_id'   => 'nullable|exists:promocodes,id',
             'addon_ids'      => 'nullable|array',
@@ -5135,10 +5141,8 @@ class BookingService
                 'total_price'           => $total,
                 'payment_method'        => $mapped['method'],
                 'payment_status'        => $mapped['status'],
-                // Was hardcoded CONFIRMED, which confirmed "Pay on Arrival"
-                // bookings before a fil had been collected. The rule is the
-                // same everywhere now: confirmed only when nothing is owed.
-                'status'                => initialBookingStatus($mapped['status'], (float) $total),
+                // Arrival bookings reserve the slot; payment remains independently pending.
+                'status'                => BookingStatus::CONFIRMED,
                 'notes'                 => $data['notes'] ?? '',
                 'players'               => (int) ($data['players'] ?? 1),
                 'origin'                => 'manual_admin',
@@ -5282,6 +5286,7 @@ class BookingService
         $blocked = DB::transaction(function () use ($booking,$payload) {
             $booking->refresh();
             $locked=$this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+            abort_if(array_diff(array_keys($payload),['notes']) && app(BookingOnlineCollections::class)->active($locked->id),409,'Close the active online payment link before changing the booking.');
             if (array_diff(array_keys($payload),['notes']) && $locked->payments()->where('type','deposit')->where('method','online')
                 ->whereHas('paymentRefund',fn($q)=>$q->whereNotIn('status',['failed','canceled']))->exists()) return true;
             $booking->update($payload);
@@ -5386,6 +5391,7 @@ class BookingService
                 DB::rollBack();
                 return sendError('The online deposit is being refunded or has been refunded. This arrival balance cannot be collected.', [], 409);
             }
+            abort_if(app(BookingOnlineCollections::class)->active($booking->id),409,'Close the active online payment link before marking this balance paid.');
             $discount = (float) ($data['discount'] ?? 0);
             if ($discount>0 && !AccessScope::canAccessBooking($actor,$booking)) {
                 DB::rollBack();
@@ -5425,14 +5431,8 @@ class BookingService
                 : ($context['provider_recipient'] ?? \App\Support\PaymentRecipient::forBusiness(\App\Models\Business::find($context['business_id'] ?? null)));
             $payment->save();
 
-            $remaining = $booking->payments()
-                ->where('id', '!=', $payment->id)
-                ->where('status', '!=', PaymentStatus::PAID)
-                ->exists();
-
-            $booking->payment_status        = $remaining ? BookingPaymentStatus::DEPOSIT_PAID : BookingPaymentStatus::FULLY_PAID;
-            $booking->full_payment_received = ! $remaining;
-            $booking->save();
+            \App\Support\BookingPaymentSync::syncPaymentStatus($booking->fresh());
+            $booking->refresh();
 
             $booking->history()->create([
                 'user_id'     => auth()->id(),

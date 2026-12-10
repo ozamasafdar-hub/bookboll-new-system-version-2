@@ -568,7 +568,9 @@ class StripeService
                     }
                 }
 
-                if ($source === 'admin') {
+                if ($source === BookingOnlineCollections::SOURCE) {
+                    $settled = app(BookingOnlineCollections::class)->settle($session,$chargeId,$paymentIntentId,$paidAt);
+                } elseif ($source === 'admin') {
                     $settled = $this->settleAdminCollection($session, $bookingIds, (int)$userId, $chargeId, $paymentIntentId, $paidAt);
                 } elseif ($source === EventJoinPaymentService::CHECKOUT_SOURCE) {
                     app(EventJoinPaymentService::class)->settleCheckout($session,$chargeId,$paymentIntentId,$paidAt);
