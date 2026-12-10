@@ -111,3 +111,14 @@ it('lets a viewer read bookings while a revoked export prerequisite wins over an
     $staff->update(['custom_permissions'=>['grant'=>[C::EXPORT_BOOKINGS],'revoke'=>[C::VIEW_BOOKINGS]]]);
     $this->actingAs($staff->fresh())->getJson('/api/admin/bookings/export')->assertForbidden();
 });
+
+it('normalizes only orphan platform team roles and preserves provider accounts',function(){
+    foreach(['staff','provider_viewer']as$role)Role::findOrCreate($role,'web');
+    $v=Venue::create(['name'=>'Legacy assignment']);$legacy=platformAccount('staff',['assigned_location_ids'=>[$v->id]]);
+    $viewer=platformAccount('provider_viewer',['assigned_location_ids'=>[$v->id]]);
+    $owner=User::factory()->create();$provider=platformAccount('staff',['owner_user_id'=>$owner->id]);
+    $migration=require database_path('migrations/2026_12_14_000002_normalize_legacy_platform_team.php');$migration->up();
+    expect($legacy->fresh()->hasRole('platform_staff'))->toBeTrue()->and(AccessScope::allowedVenueIds($legacy->fresh()))->toBe([$v->id]);
+    expect($viewer->fresh()->hasRole('platform_viewer'))->toBeTrue()->and($provider->fresh()->hasRole('staff'))->toBeTrue();
+    expect(DB::table('platform_access_migrations')->where('user_id',$legacy->id)->exists())->toBeTrue();
+});
