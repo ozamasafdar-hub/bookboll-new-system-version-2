@@ -17,7 +17,7 @@ import BracketUpdatePrompt from './components/BracketUpdatePrompt.vue'
 import ExploreHub from './components/ExploreHub.vue'
 import NotificationBell from './components/NotificationBell.vue'
 import MobileMenu from './components/MobileMenu.vue'
-import { Menu } from 'lucide-vue-next'
+import { Menu, Wallet } from 'lucide-vue-next'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import BrandMark from '../components/BrandMark.vue'
 import { adminLoginUrl } from '../lib/crossApp.js'
@@ -155,6 +155,7 @@ function signOut() { customerSignOut(); menuOpen.value = false; router.push('/')
               <router-link v-if="!isWhiteLabel" to="/rewards" class="cust-menu-item" @click="menuOpen=false"><Trophy :size="15" />{{ $t('account.myRewards') }}</router-link>
               <router-link to="/my-bookings" class="cust-menu-item" @click="menuOpen=false"><CalendarCheck :size="15" />{{ $t('account.myBookings') }}</router-link>
               <router-link to="/my-memberships" class="cust-menu-item" @click="menuOpen=false"><Dumbbell :size="15" />My memberships</router-link>
+              <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" class="cust-menu-item" @click="menuOpen=false"><Wallet :size="15" />My credit wallet</router-link>
 
               <router-link v-if="!isWhiteLabel" to="/my-games" class="cust-menu-item" @click="menuOpen=false"><CalendarDays :size="15" />{{ $t('account.myEvents') }}</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" class="cust-menu-item" @click="menuOpen=false"><UsersRound :size="15" />My Communities</router-link>

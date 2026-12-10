@@ -5,7 +5,7 @@ import { loadMyHostedGames, loadMyJoinRequests } from '../../customer/apiGames.j
 import { Gamepad2, Plus, Users, Bell, ArrowRight, CalendarDays, Ticket } from 'lucide-vue-next'
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
-import BookingCredit from '../components/BookingCredit.vue'
+import { Wallet } from 'lucide-vue-next'
 const view = ref('joined')
 useSeo({ title: 'My events', noindex: true, path: '/my-games' })
 
@@ -41,7 +41,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, payment_pending:{t:'Payme
     <template v-else>
       <div class="personal-tools"><div class="personal-tabs" aria-label="Your event activity"><button :aria-pressed="view === 'joined'" @click="view = 'joined'">Participating <span>{{ joined.length }}</span></button><button :aria-pressed="view === 'hosted'" @click="view = 'hosted'">Hosting <span>{{ hosted.length }}</span></button></div><router-link to="/games" class="personal-button">Browse events</router-link></div>
       <section v-if="view === 'hosted'">
-      <BookingCredit />
+      <router-link to="/my-credit-wallet" class="personal-button" style="margin-bottom:20px"><Wallet :size="18" />View my credit wallet<ArrowRight :size="16" /></router-link>
       <!-- Hosting -->
       <h2 class="personal-section-title">Events you host</h2>
       <div v-if="!hosted.length" class="personal-empty"><CalendarDays :size="36" /><h2>Bring people together</h2><p>Create an event, choose a venue and manage your guest list here.</p><router-link to="/host-game" class="personal-button primary">Host your first event</router-link></div>

@@ -10,7 +10,7 @@ import { useSeo } from '../../lib/seo.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import ChatPreferences from '../components/ChatPreferences.vue'
 import PersonalPage from '../components/PersonalPage.vue'
-import BookingCredit from '../components/BookingCredit.vue'
+import { Wallet } from 'lucide-vue-next'
 useSeo({ title: 'My account', noindex: true, path: '/account' })
 import BrandMark from '../../components/BrandMark.vue'
 import { User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
@@ -152,8 +152,8 @@ function signOut() { customerSignOut(); router.push('/') }
         </div>
       </div>
 
-      <BookingCredit v-if="!isWhiteLabel" />
       <div class="acc-links">
+        <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" class="acc-link"><Wallet :size="20" /><span>My credit wallet</span></router-link>
         <router-link to="/my-bookings" class="acc-link"><CalendarCheck :size="20" /><span>My Bookings</span></router-link>
         <router-link to="/my-memberships" class="acc-link"><Dumbbell :size="20" /><span>My memberships</span></router-link>
 

@@ -7,6 +7,7 @@ import { unreadMessages } from '../../lib/social.js'
 import { businessHomeUrl } from '../../lib/crossApp.js'
 import LanguageSwitcher from '../../components/LanguageSwitcher.vue'
 import NotificationBell from './NotificationBell.vue'
+import { Wallet } from 'lucide-vue-next'
 import { X, Home, Search, Building2, CalendarDays, UsersRound, Dumbbell, Newspaper, User, CalendarCheck, Trophy, Settings, MessageCircle, LogOut, Moon, Plus, ArrowUpRight, Info, Phone, MapPin } from 'lucide-vue-next'
 
 const props = defineProps({ open: Boolean })
@@ -73,6 +74,7 @@ onBeforeUnmount(() => { desktop?.removeEventListener('change', onResize); unlock
             <nav aria-label="Your account" class="mm-nav">
               <router-link to="/my-bookings" @click="close"><CalendarCheck :size="19" />My bookings</router-link>
               <router-link to="/my-memberships" @click="close"><Dumbbell :size="19" />My memberships</router-link>
+              <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" @click="close"><Wallet :size="19" />My credit wallet</router-link>
 
               <router-link v-if="!isWhiteLabel" to="/my-games" @click="close"><CalendarDays :size="19" />My events</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" @click="close"><UsersRound :size="19" />My communities</router-link>

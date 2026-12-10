@@ -32,6 +32,7 @@ import CustomerPrograms from './customer/pages/CustomerPrograms.vue'
 import ProgramDetail from './customer/pages/ProgramDetail.vue'
 import Rewards from './customer/pages/Rewards.vue'
 import Account from './customer/pages/Account.vue'
+import CreditWallet from './customer/pages/CreditWallet.vue'
 import MyGames from './customer/pages/MyGames.vue'
 import MyBookings from './customer/pages/MyBookings.vue'
 import ThankYou from './customer/pages/ThankYou.vue'
@@ -112,6 +113,7 @@ const router = createRouter({
     { path: '/ar/blog/:slug', redirect: (to) => `/ar/post/${to.params.slug}` },
     customer('/rewards', Rewards),
     customer('/account', Account),
+    customer('/my-credit-wallet', CreditWallet),
     customer('/my-games', MyGames),
     customer('/my-bookings', MyBookings),
     customer('/thank-you', ThankYou),
