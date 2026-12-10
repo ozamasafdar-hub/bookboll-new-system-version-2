@@ -4412,7 +4412,7 @@ class BookingService
             'venue_id.*'=>'integer|min:1','listing_id.*'=>'integer|min:1','country_id.*'=>'integer|min:1','city_id.*'=>'integer|min:1',
             'sort'=>'in:created_at,booking_date,total,booking_status,payment_status,customer,listing',
         ])->validate();
-        if ($request->boolean('export') && !AccessScope::isGlobal($request->user()) && !$request->user()->can(Capabilities::EXPORT_BOOKINGS)) {
+        if ($request->boolean('export') && !$request->user()->hasCapability(Capabilities::EXPORT_BOOKINGS)) {
             return sendError('You do not have permission to export bookings.',[],403);
         }
 

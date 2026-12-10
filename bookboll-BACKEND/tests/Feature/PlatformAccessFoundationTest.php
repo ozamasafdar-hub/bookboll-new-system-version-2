@@ -146,8 +146,10 @@ it('lets a viewer read bookings while a revoked export prerequisite wins over an
     $this->actingAs($viewer)->getJson('/api/admin/bookings/dashboard')->assertOk();
     $staff=platformAccount('platform_staff',['assigned_location_ids'=>[$v->id],'custom_permissions'=>['grant'=>[C::EXPORT_BOOKINGS]]]);
     expect($staff->hasCapability(C::EXPORT_BOOKINGS))->toBeTrue();
+    $this->actingAs($staff)->getJson('/api/admin/bookings/dashboard?export=1')->assertOk();
     $staff->update(['custom_permissions'=>['grant'=>[C::EXPORT_BOOKINGS],'revoke'=>[C::VIEW_BOOKINGS]]]);
     $this->actingAs($staff->fresh())->getJson('/api/admin/bookings/export')->assertForbidden();
+    $this->getJson('/api/admin/bookings/dashboard?export=1')->assertForbidden();
 });
 
 it('normalizes only orphan platform team roles and preserves provider accounts',function(){
