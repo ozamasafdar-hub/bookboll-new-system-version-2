@@ -11,12 +11,13 @@
  */
 import { ref, computed } from 'vue'
 import { PLATFORM_DEPS, CAP_INFO, roleBaseCaps, can, editableCapsForRole, prereqsOf, dependentsOf } from '../lib/permissions.js'
-import { Check, ChevronDown, SlidersHorizontal, MapPin, X } from 'lucide-vue-next'
+import { Check, ChevronDown, SlidersHorizontal, MapPin, X, Search, RotateCcw, LockKeyhole } from 'lucide-vue-next'
 import MultiSelect from './MultiSelect.vue'
 
 const props = defineProps({
   role:        { type: String, default: 'staff' },
   platformScope: { type: Boolean, default: false },
+  permissionsOnly: { type: Boolean, default: false },
   permissions: { type: Object, default: () => ({}) },     // { grant:[], revoke:[] }
   locationIds: { type: Array,  default: () => [] },
   listingIds:  { type: Array,  default: () => [] },
@@ -32,6 +33,8 @@ const emit = defineEmits([
 ])
 
 const advancedOpen = ref(false)
+const search = ref('')
+const changedOnly = ref(false)
 const baseCaps = computed(() => roleBaseCaps(props.role))
 const grant = computed(() => props.permissions?.grant || [])
 const revoke = computed(() => props.permissions?.revoke || [])
@@ -46,7 +49,8 @@ const groups = computed(() => {
     if (!info || info.retired) continue
     ;(m[info.group] ||= []).push({ key, label: info.label })
   }
-  return Object.entries(m).map(([group, caps]) => ({ group, caps }))
+  const query=search.value.trim().toLowerCase()
+  return Object.entries(m).map(([group,caps])=>({group,caps:caps.filter(c=>(!query||(c.label+' '+group).toLowerCase().includes(query))&&(!changedOnly.value||grant.value.includes(c.key)||revoke.value.includes(c.key)))})).filter(g=>g.caps.length)
 })
 
 const isOn = (cap) => can(cap, props.role, props.permissions)
@@ -106,7 +110,7 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
 <template>
   <div class="pse">
     <!-- Scope: locations / listings / programs -->
-    <section class="pse-scope-card" aria-labelledby="pse-scope-title">
+    <section v-if="!permissionsOnly" class="pse-scope-card" aria-labelledby="pse-scope-title">
       <div class="pse-scope-top">
         <div>
           <div id="pse-scope-title" class="pse-section-title">Access scope</div>
@@ -146,31 +150,34 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
     </section>
 
     <!-- Advanced: custom permissions (collapsed by default) -->
-    <div class="pse-adv">
-      <button type="button" class="pse-adv-head" :aria-expanded="advancedOpen" :class="{ open: advancedOpen }" @click="advancedOpen = !advancedOpen">
+    <div class="pse-adv" :class="{'pse-standalone':permissionsOnly}">
+      <button v-if="!permissionsOnly" type="button" class="pse-adv-head" :aria-expanded="advancedOpen" :class="{ open: advancedOpen }" @click="advancedOpen = !advancedOpen">
         <SlidersHorizontal :size="15" />
         <span class="pse-adv-title">Advanced — custom permissions</span>
         <span v-if="hasCustom" class="pse-adv-badge">customised</span>
         <ChevronDown :size="16" class="pse-adv-chev" :class="{ rot: advancedOpen }" />
       </button>
 
-      <div v-show="advancedOpen" class="pse-adv-body">
+      <div v-show="advancedOpen||permissionsOnly" class="pse-adv-body">
+        <div class="pse-tools"><label class="pse-search"><Search :size="16"/><input v-model="search" placeholder="Find a permission" aria-label="Find a permission"/><button v-if="search" type="button" aria-label="Clear permission search" @click="search=''"><X :size="15"/></button></label><button type="button" class="pse-changes" :aria-pressed="changedOnly" @click="changedOnly=!changedOnly">Changes <b>{{grant.length+revoke.length}}</b></button></div>
         <div class="pse-adv-note">
           Start from the role’s defaults, then tick to add or untick to remove for this person.
-          <button v-if="hasCustom" type="button" class="pse-reset" @click="resetToRole">Reset to role defaults</button>
+          <button v-if="hasCustom" type="button" class="pse-reset" @click="resetToRole"><RotateCcw :size="13"/>Reset to role defaults</button>
         </div>
         <div class="pse-groups">
           <div v-for="grp in groups" :key="grp.group" class="pse-group">
-            <div class="pse-group-name">{{ grp.group }}</div>
-            <label v-for="c in grp.caps" :key="c.key" class="pse-cap">
+            <div class="pse-group-name">{{ grp.group }}<small>{{grp.caps.filter(c=>isOn(c.key)).length}} / {{grp.caps.length}}</small></div>
+            <label v-for="c in grp.caps" :key="c.key" class="pse-cap" :class="{sensitive:c.key==='refund_stripe'||c.key.startsWith('export_')||c.key==='view_customer_wallets'}">
               <span class="pse-check" :class="{ on: isOn(c.key) }"><Check v-if="isOn(c.key)" :size="12" /></span>
-              <input type="checkbox" :checked="isOn(c.key)" @change="toggleCap(c.key)" class="pse-native-check" />
+              <input type="checkbox" :disabled="!isOn(c.key)&&editableCapabilities&&!editableCapabilities.includes(c.key)" :checked="isOn(c.key)" @change="toggleCap(c.key)" class="pse-native-check" />
               <span class="pse-cap-label">{{ c.label }}</span>
               <span v-if="!isBase(c.key) && isOn(c.key)" class="pse-tag granted">added</span>
               <span v-else-if="isBase(c.key) && !isOn(c.key)" class="pse-tag revoked">removed</span>
             </label>
           </div>
         </div>
+        <p v-if="!groups.length" class="pse-empty">{{changedOnly?'No custom changes match this filter.':'No permissions match your search.'}}</p>
+        <p v-if="platformScope" class="pse-dependency-note"><LockKeyhole :size="14"/>Related permissions update together. Role restrictions always apply.</p>
       </div>
     </div>
   </div>
@@ -178,6 +185,7 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
 
 <style scoped>
 .pse { display: flex; flex-direction: column; gap: 14px; }
+.pse-standalone{border:0!important;overflow:visible!important}.pse-standalone .pse-adv-body{padding:0}.pse-tools{display:flex;gap:8px;margin-bottom:16px}.pse-search{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:9px;padding:0 10px;flex:1;min-width:0;color:var(--text-muted)}.pse-search input{border:0;box-shadow:none;background:none;min-width:0;width:100%;padding:12px 0;color:var(--text);font:inherit;font-size:13px;outline:0}.pse-search:focus-within{outline:2px solid var(--primary)}.pse-search button{border:0;background:none;color:inherit;cursor:pointer;display:grid;place-items:center;width:30px;height:36px}.pse-changes{border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:pointer;font:inherit;font-size:12px}.pse-changes[aria-pressed=true]{border-color:var(--primary);background:var(--primary-soft)}.pse-changes b{background:var(--bg);border-radius:5px;padding:2px 5px}.pse-group-name{display:flex;justify-content:space-between;gap:8px}.pse-group-name small{color:var(--text-muted);font-weight:500;font-size:11px}.pse-standalone .pse-groups{grid-template-columns:1fr}.pse-standalone .pse-group{padding:16px}.pse-standalone .pse-cap{min-height:44px;border-top:1px solid var(--border);padding:10px 0}.pse-cap:has(input:disabled){opacity:.6;cursor:not-allowed}.pse-cap.sensitive .pse-check:not(.on){border-color:#bd8e38}.pse-dependency-note{display:flex;align-items:flex-start;gap:7px;font-size:12px;color:var(--text-muted);line-height:1.5;margin-top:16px}.pse-dependency-note svg{flex-shrink:0}.pse-reset{display:inline-flex;align-items:center;gap:5px;min-height:34px}
 .pse-section-title { font-size: 14px; font-weight: 700; color: var(--text); }
 .pse-hint { font-weight: 500; color: var(--text-muted); }
 

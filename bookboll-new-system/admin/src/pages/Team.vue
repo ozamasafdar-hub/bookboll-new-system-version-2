@@ -23,11 +23,12 @@ import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
+import { Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, ShieldCheck, Eye, BarChart3, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
 import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
 import PermissionScopeEditor from '../components/PermissionScopeEditor.vue'
+import PlatformAccessEditor from '../components/PlatformAccessEditor.vue'
 import RoleSelect from '../components/RoleSelect.vue'
 import { usePagination } from '../lib/usePagination.js'
 import { ROLE_INFO, roleLabel as roleLabelFn, PLATFORM_ROLES, PROVIDER_ROLES, CAP, effectiveCaps } from '../lib/permissions.js'
@@ -143,6 +144,7 @@ const teamView = computed(() => route?.path === '/team/platform' ? 'platform' : 
 const businessReview = ref(false)
 const securityAccount = ref(null), planBusiness = ref(null), feeBusiness = ref(null)
 const directoryStatus = ref(''), directoryRole = ref(''), directoryLogin = ref('')
+const platformRoleIcons={super_admin:Crown,admin:ShieldCheck,platform_staff:Users,platform_viewer:Eye,data_room:BarChart3}
 const loadError = ref(''), loadingDirectory = ref(true)
 const businessQuickFilter = ref('all'), businessSort = ref('name')
 const directoryRoles = computed(() => teamView.value === 'platform' ? [...new Set([...PLATFORM_ROLES, ...platformTeam.value.map(u => u.role)])] : PROVIDER_ROLES)
@@ -997,7 +999,8 @@ function avatarColor(id) {
         </div>
       </header>
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
-      <details class="team-role-guide"><summary>Understand roles &amp; access</summary>
+      <div v-if="teamView==='platform'" class="platform-role-filters" aria-label="Filter by platform role"><button :aria-pressed="!directoryRole" @click="directoryRole=''" class="platform-role-filter"><UsersRound :size="19"/><span>All accounts</span><b>{{platformTeam.length}}</b></button><button v-for="r in PLATFORM_ROLES" :key="r" class="platform-role-filter" :aria-pressed="directoryRole===r" @click="directoryRole=directoryRole===r?'':r"><component :is="platformRoleIcons[r]||Shield" :size="19"/><span>{{roleLabel(r)}}</span><b>{{platformTeam.filter(u=>u.role===r).length}}</b></button></div>
+      <details class="team-role-guide"><summary><Shield :size="16"/>Understand roles &amp; access</summary>
         <p>{{ teamView === 'platform' ? 'Platform accounts work for Bookboll. Country and venue assignments limit where they work.' : 'Business roles only work within their assigned business and venues. They never gain platform access.' }}</p>
         <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages operations and lower roles within assigned scope. Cannot manage Admins or Superadmins. Stripe refunds are restricted to Customer wallets.</dd><dt>Viewer</dt><dd>Read-only operational records within assigned scope. No exports.</dd><dt>Data Room</dt><dd>Aggregate analytics only. No customer records or exports.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
         <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
@@ -1050,7 +1053,7 @@ function avatarColor(id) {
                       <div class="account-identity"><strong>{{ u.full_name }}</strong><small>{{ u.email }}</small></div>
                     </div>
                   </td>
-                  <td data-label="Role"><span class="badge" :class="roleBadge(u.role)"><Shield :size="11" />{{ roleLabel(u.role) }}</span></td>
+                  <td data-label="Role"><span class="badge platform-role-badge" :class="roleBadge(u.role)"><component :is="platformRoleIcons[u.role]||Shield" :size="14" />{{ roleLabel(u.role) }}</span></td>
                   <td data-label="Scope" style="color:var(--text-muted);">{{ scopeText(u) }}</td>
                   <td data-label="Status"><span class="badge" :class="u.status==='active'?'badge-success':'badge-neutral'">{{ u.status }}</span></td>
                   <td data-label="Last login" style="color:var(--text-muted);">{{ timeAgo(u.last_login) }}</td>
@@ -1091,7 +1094,8 @@ function avatarColor(id) {
       <BusinessSupportDialog v-if="supportBusiness && isSuperAdmin" :business="supportBusiness" @close="supportBusiness=null" />
       <BusinessAssignment v-if="assignmentBusiness" :business="assignmentBusiness" @close="assignmentBusiness=null" @assigned="assignmentSaved"/>
       <!-- Admin modal -->
-      <div v-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
+      <PlatformAccessEditor v-if="showModal && PLATFORM_ROLES.includes(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :superadmin="isSuperAdmin" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
+      <div v-else-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
         <div class="modal team-dialog" v-dialog="requestCloseTeamModal" @input="markDirty" @change="markDirty">
           <div class="modal-header">
             <div class="modal-title">{{ newBusiness ? (businessReview ? 'Review new business' : 'Add business') : editing ? 'Edit account access' : 'Add platform account' }}</div>
@@ -1381,6 +1385,7 @@ function avatarColor(id) {
 </template>
 
 <style scoped>
+.platform-role-filters{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 14px;margin-bottom:4px;scrollbar-width:thin}.platform-role-filter{display:flex;align-items:center;gap:9px;flex-shrink:0;min-height:48px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit;font-size:13px}.platform-role-filter b{font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}.platform-role-filter[aria-pressed=true]{border-color:#245fe5;color:var(--primary-ink,#245fe5);background:color-mix(in srgb,var(--surface) 94%,#245fe5);font-weight:700}.platform-role-filter:focus-visible{outline:2px solid #245fe5;outline-offset:2px}.platform-role-badge{gap:6px;padding:6px 9px;font-size:12px}.team-role-guide summary{display:flex;align-items:center;gap:8px;min-height:42px}.team-role-guide dl{line-height:1.6}.platform-directory .row-actions{flex-wrap:wrap}.platform-directory .account-identity small{overflow-wrap:anywhere}.platform-directory .btn{min-height:38px}@media(max-width:650px){.platform-directory .row-actions .btn{min-height:44px}.platform-role-filter{padding:10px 12px}.platform-directory td[data-label=Scope]{line-height:1.6}}
 .directory-header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
 .directory-header p { margin-bottom:0; }
 .account-identity { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
