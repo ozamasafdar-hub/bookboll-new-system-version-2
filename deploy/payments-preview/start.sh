@@ -42,6 +42,14 @@ php artisan preview:verify-customer-wallets
 php artisan accounting:shadow-readiness
 php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
+# Opted-in payment deadlines need their own minute loop; the reconciliation
+# batch below can take longer. Only newly configured timed links are eligible.
+su -s /bin/sh www-data -c '
+    while :; do
+        php artisan bookings:expire-payment-links || echo "Booking payment deadline check failed; inspect application logs"
+        sleep 60
+    done
+' &
 # Exercise only the comeback workflow in this isolated workspace. Its delivery
 # job records preview outcomes and cannot send email/WhatsApp. Do not enable
 # unrelated production maintenance schedules against the imported data copy.

@@ -20,10 +20,20 @@ class FeeFlowStripeTransport implements \Stripe\HttpClient\ClientInterface
     public array $calls = [];
     public array $sessions = [];
     public array $unpaid = [];
+    public array $sessionStates = [];
+    public array $intentStates = [];
+    public bool $failSessionRead = false;
     public function request($method, $url, $headers, $params, $hasFile, $apiMode = 'v1')
     {
         $path = parse_url($url, PHP_URL_PATH);
         $this->calls[] = [$method, $path];
+        if (str_starts_with($path,'/v1/checkout/sessions/cs_test_fee_flow')) {
+            if ($this->failSessionRead) throw new RuntimeException('Processor unavailable');
+            if (str_ends_with($path,'/expire')) {
+                $id=basename(dirname($path));$this->sessionStates[$id]='expired';$this->unpaid[]=$id;
+                return [json_encode($this->paidSession($id)->toArray()),200,[]];
+            }
+        }
         $body = match (true) {
             $path === '/v1/checkout/sessions' && $method === 'post' => $this->newCheckout($params),
             str_starts_with($path, '/v1/checkout/sessions/cs_test_fee_flow') => $this->paidSession(basename($path))->toArray(),
@@ -45,7 +55,7 @@ class FeeFlowStripeTransport implements \Stripe\HttpClient\ClientInterface
     {
         $checkout = $this->sessions[str_replace('pi_', 'cs_test_', $id)];
         return array_merge([
-            'id'=>$id,'object'=>'payment_intent','status'=>'succeeded',
+            'id'=>$id,'object'=>'payment_intent','status'=>$this->intentStates[$id]??'succeeded',
             'amount_received'=>array_sum(array_map(fn($line)=>$line['price_data']['unit_amount']*($line['quantity']??1),$checkout['line_items'])),
             'currency'=>$checkout['line_items'][0]['price_data']['currency'],
             'transfer_data'=>null,
@@ -59,8 +69,8 @@ class FeeFlowStripeTransport implements \Stripe\HttpClient\ClientInterface
         $paid = !in_array($id, $this->unpaid, true);
         return \Stripe\Checkout\Session::constructFrom([
             'id'=>$id,'object'=>'checkout.session','payment_status'=>$paid?'paid':'unpaid',
-            'payment_intent'=>$paid?str_replace('cs_test_', 'pi_', $id):null,'metadata'=>$checkout['metadata'],
-            'status'=>$paid?'complete':'expired',
+            'payment_intent'=>($paid||isset($this->intentStates[str_replace('cs_test_','pi_',$id)]))?str_replace('cs_test_', 'pi_', $id):null,'metadata'=>$checkout['metadata'],
+            'status'=>$this->sessionStates[$id]??($paid?'complete':'expired'),
             'amount_total'=>array_sum(array_map(fn($line)=>$line['price_data']['unit_amount']*($line['quantity']??1),$checkout['line_items'])),
             'currency'=>$checkout['line_items'][0]['price_data']['currency'],
         ]);
@@ -122,6 +132,107 @@ function sharedLinkToken($test, array $ids): string {
         ->assertOk()->assertJsonPath('success',true)->json('data.link');
     return substr($url,strpos($url,'#token=')+7);
 }
+
+it('expires opted-in unpaid bookings once at the deadline and keeps never bookings',function(int $minutes){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $service=app(\App\Services\BookingPaymentLinks::class);
+    $link=$service->issue($this->owner,[$a->id],40,null,null,[],$minutes);
+    $never=$service->issue($this->owner,[$b->id]);
+    expect($link->cancel_after_minutes)->toBe($minutes)->and($never->cancel_unpaid_at)->toBeNull();
+    $this->travel($minutes-1)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0);
+    $this->travel(2)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(1)
+        ->and($a->fresh()->status)->toBe('cancelled')->and($b->fresh()->status)->toBe('confirmed')
+        ->and($a->payments()->whereIn('status',['pending','unpaid'])->count())->toBe(0);
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0);
+    $token=\Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->postJson('/api/customer/booking-payment-links/inspect',['token'=>$token])->assertStatus(410);
+})->with([10,30,60]);
+
+it('preserves a paid partial combined link after its deadline with a delayed webhook',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $link=app(\App\Services\BookingPaymentLinks::class)->issue($this->owner,[$a->id,$b->id],80,null,null,[],10);
+    $token=\Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->actingAs($this->customer,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $this->travel(11)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0)->and($a->fresh()->status)->toBe('confirmed');
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue($result['error']??'');
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0)
+        ->and($a->payments()->where('status','pending')->where('type','full')->value('amount'))->toEqual(60)
+        ->and($b->fresh()->status)->toBe('confirmed');
+});
+
+it('disarms closed timed links and waits for in-flight checkout creation',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $service=app(\App\Services\BookingPaymentLinks::class);
+    $link=$service->issue($this->owner,[$a->id],100,null,null,[],10);
+    $other=$service->issue($this->owner,[$b->id],100,null,null,[],10);
+    $service->close($this->owner,$link->id);$other->update(['status'=>'creating']);
+    $this->travel(11)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0)
+        ->and($a->fresh()->status)->toBe('confirmed')->and($b->fresh()->status)->toBe('confirmed');
+});
+
+it('closes an unpaid open checkout before cancelling and does not cancel on processor failure',function(){
+    $a=shareableArrival($this);
+    $link=app(\App\Services\BookingPaymentLinks::class)->issue($this->owner,[$a->id],100,null,null,[],10);
+    $token=\Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->actingAs($this->customer,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $id=array_key_last($this->stripeTransport->sessions);$this->stripeTransport->unpaid[]=$id;$this->stripeTransport->sessionStates[$id]='open';
+    $this->travel(11)->minutes();$this->stripeTransport->failSessionRead=true;
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0)->and($a->fresh()->status)->toBe('confirmed');
+    $this->stripeTransport->failSessionRead=false;
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(1)->and($a->fresh()->status)->toBe('cancelled')
+        ->and($this->stripeTransport->calls)->toContain(['post','/v1/checkout/sessions/'.$id.'/expire']);
+});
+
+it('keeps a booking during asynchronous payment processing and after partial offline collection',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $service=app(\App\Services\BookingPaymentLinks::class);
+    $link=$service->issue($this->owner,[$a->id],100,null,null,[],10);
+    $service->issue($this->owner,[$b->id],100,null,null,[],10);
+    $p=$b->payments()->where('type','full')->first();
+    $this->actingAs($this->owner)->putJson('/api/admin/bookings/'.$b->id.'/payments/'.$p->id.'/collect',['method'=>'cash','amount'=>40,'expected_amount'=>100,'discount'=>0])->assertOk();
+    $token=\Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->actingAs($this->customer,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $id=array_key_last($this->stripeTransport->sessions);$this->stripeTransport->unpaid[]=$id;$this->stripeTransport->sessionStates[$id]='complete';
+    $intent=str_replace('cs_test_','pi_',$id);$this->stripeTransport->intentStates[$intent]='processing';
+    $this->travel(11)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(0)
+        ->and($a->fresh()->status)->toBe('confirmed')->and($b->fresh()->status)->toBe('confirmed');
+    $this->stripeTransport->intentStates[$intent]='requires_payment_method';
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(1)->and($a->fresh()->status)->toBe('cancelled');
+});
+
+it('creates selected timed links atomically with a batch and preserves the timer on retry',function(string $mode){
+    config(['business_wallet.enabled'=>true,'business_wallet.settlement_currency'=>true,'business_wallet.processing_fees'=>true]);
+    $body=['batch_id'=>(string)\Illuminate\Support\Str::uuid(),'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,
+        'customer_id'=>$this->customer->id,'payment_method'=>'cash','slots'=>[
+            ['booking_date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','total'=>100],
+            ['booking_date'=>$this->date,'start_time'=>'21:00','end_time'=>'22:00','total'=>100]],
+        'payment_link_plan'=>['mode'=>$mode,'slot_indices'=>[0],'amount'=>40,'amounts'=>[40,100],'cancel_after_minutes'=>30]];
+    $r=$this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',$body)->assertCreated()->assertJsonPath('success',true);
+    $link=$r->json('data.payment_links.0');expect($link['total_amount'])->toEqual(40)->and($link['booking_ids'])->toHaveCount(1);
+    $again=$this->postJson('/api/admin/bookings/dashboard',$body)->assertOk();
+    expect($again->json('data.payment_links.0.id'))->toBe($link['id'])->and($again->json('data.payment_links.0.cancel_unpaid_at'))->toBe($link['cancel_unpaid_at']);
+    $this->travel(31)->minutes();
+    expect(app(\App\Services\BookingPaymentDeadlines::class)->sweep())->toBe(1)
+        ->and(Booking::find($r->json('data.bookings.1.id'))->status)->toBe('confirmed');
+})->with(['combined','separate']);
+
+it('rolls back a new batch if its payment-link amount is invalid',function(){
+    config(['business_wallet.enabled'=>true,'business_wallet.settlement_currency'=>true]);
+    $before=Booking::count();
+    $this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',[
+        'batch_id'=>(string)\Illuminate\Support\Str::uuid(),'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'customer_id'=>$this->customer->id,'payment_method'=>'cash',
+        'slots'=>[['booking_date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','total'=>100]],
+        'payment_link_plan'=>['mode'=>'combined','slot_indices'=>[0],'amount'=>0.001,'cancel_after_minutes'=>10],
+    ])->assertStatus(422);
+    expect(Booking::count())->toBe($before);
+});
 
 it('offers one combined walk-in link without sending messages and requires account ownership before one pooled checkout',function(){
     $walkin=User::factory()->create(['email'=>'walkin@bookboll.local']);$walkin->assignRole('customer');

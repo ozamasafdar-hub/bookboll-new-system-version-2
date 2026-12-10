@@ -27,11 +27,12 @@ class BookingPaymentLinks
         return $parts;
     }
 
-    public function issue($actor, array $ids, $amount=null, ?int $receiptId=null, ?float $rate=null, array $expected=[]): BookingPaymentLink {
+    public function issue($actor, array $ids, $amount=null, ?int $receiptId=null, ?float $rate=null, array $expected=[], ?int $cancelAfter=null): BookingPaymentLink {
+        abort_unless($cancelAfter===null || in_array($cancelAfter,[10,30,60],true),422,'Choose a valid payment deadline.');
         $ids=array_values(array_unique(array_map('intval',$ids)));sort($ids);
         abort_unless(count($ids)>0 && count($ids)<=100,422,'Choose between 1 and 100 bookings.');
         abort_if(count($ids)>1 && $receiptId!==null,422,'Choose a receipt only for a single booking.');
-        return DB::transaction(function () use ($actor,$ids,$amount,$receiptId,$rate,$expected) {
+        return DB::transaction(function () use ($actor,$ids,$amount,$receiptId,$rate,$expected,$cancelAfter) {
             $bookings=Booking::with('user')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($bookings->count()===count($ids),404);
             foreach($bookings as $b) abort_unless($actor && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403);
@@ -54,7 +55,7 @@ class BookingPaymentLinks
             if($existing?->booking_payment_link_id) {
                 $old=BookingPaymentLink::find($existing->booking_payment_link_id);
                 $oldRows=BookingOnlineCollection::whereIn('id',$old?->collection_ids ?? [])->orderBy('booking_id')->get();
-                if($old && $old->status!=='closed' && $old->expires_at->isFuture() && $bookings->every(fn($b)=>!in_array($b->status,['cancelled','refunded'])) && $oldRows->pluck('booking_id')->map(fn($id)=>(int)$id)->all()===$ids
+                if($old && $old->cancel_after_minutes===$cancelAfter && (!$old->cancel_unpaid_at || $old->cancel_unpaid_at->isFuture()) && $old->status!=='closed' && $old->expires_at->isFuture() && $bookings->every(fn($b)=>!in_array($b->status,['cancelled','refunded'])) && $oldRows->pluck('booking_id')->map(fn($id)=>(int)$id)->all()===$ids
                     && $oldRows->every(fn($c)=>$c->amount_minor===$parts[$c->booking_id])
                     && ($receiptId===null || (int)$existing->source_payment_id===$receiptId)
                     && ($rate===null || (float)$existing->fee_rate===$rate)
@@ -62,6 +63,8 @@ class BookingPaymentLinks
                         && $c->expires_at->isFuture() && in_array(Payment::find($c->source_payment_id)?->status,['pending','unpaid'])
                         && Money::toMinor(Payment::find($c->source_payment_id)?->amount ?? 0,$c->currency)===$c->outstanding_minor)) return $old;
             }
+            abort_if(BookingPaymentLink::whereIn('id',BookingOnlineCollection::whereIn('booking_id',$ids)->pluck('booking_payment_link_id'))
+                ->whereNotNull('cancel_unpaid_at')->whereNull('deadline_processed_at')->where('status','!=','closed')->exists(),409,'Close the existing timed payment link before replacing it.');
             $collections=[];
             foreach($bookings as $b) {
                 abort_if(app(BookingOnlineCollections::class)->active($b->id),409,'Close the current checkout before creating a different link.');
@@ -71,7 +74,7 @@ class BookingPaymentLinks
             $token=bin2hex(random_bytes(32));
             $link=BookingPaymentLink::create(['actor_id'=>$actor->id,'token_hash'=>hash('sha256',$token),'token_encrypted'=>Crypt::encryptString($token),
                 'collection_ids'=>collect($collections)->pluck('id')->all(),'requires_account'=>$bookings->first()->user?->email==='walkin@bookboll.local',
-                'expires_at'=>now()->addDays(7)]);
+                'expires_at'=>now()->addDays(7),'cancel_after_minutes'=>$cancelAfter,'cancel_unpaid_at'=>$cancelAfter?now()->addMinutes($cancelAfter):null]);
             foreach($collections as $c) $c->update(['booking_payment_link_id'=>$link->id]);
             return $link;
         },3);
@@ -104,13 +107,13 @@ class BookingPaymentLinks
         $currency=$rows->first()->currency;
         return ['id'=>$link->id,'link'=>$this->url($link),'currency'=>$currency,'total_amount'=>Money::toMajor($rows->sum('amount_minor'),$currency),
             'booking_ids'=>$rows->pluck('booking_id')->all(),'fee_rates'=>$rows->pluck('fee_rate')->unique()->values()->all(),
-            'requires_account'=>$link->requires_account,'expires_at'=>$link->expires_at->toIso8601String()];
+            'requires_account'=>$link->requires_account,'cancel_unpaid_at'=>$link->cancel_unpaid_at?->toIso8601String(),'expires_at'=>$link->expires_at->toIso8601String()];
     }
 
     private function find(string $token): BookingPaymentLink {
         abort_unless(preg_match('/^[a-f0-9]{64}$/D',$token),404,'This payment link is invalid.');
         $link=BookingPaymentLink::where('token_hash',hash('sha256',$token))->first();
-        abort_unless($link && $link->expires_at->isFuture() && $link->status!=='closed',410,'This link is no longer available. Please contact the venue.');
+        abort_unless($link && $link->expires_at->isFuture() && $link->status!=='closed' && (!$link->cancel_unpaid_at || $link->cancel_unpaid_at->isFuture() || $link->status==='paid'),410,'This link is no longer available. Please contact the venue.');
         return $link;
     }
 
@@ -122,7 +125,7 @@ class BookingPaymentLinks
             return $b && !in_array($b->status,['cancelled','refunded']) && in_array($c->status,['offered','creating','open','paid'])
                 && ($c->status==='paid' || ($p && in_array($p->status,['pending','unpaid']) && Money::toMinor($p->amount,$c->currency)===$c->outstanding_minor));});
         abort_unless($available,409,'This booking or balance has changed. Please ask the venue for an updated link.');
-        return sendSuccess('Booking payment',['status'=>$link->status,'requires_account'=>$link->requires_account,
+        return sendSuccess('Booking payment',['cancel_unpaid_at'=>$link->cancel_unpaid_at?->toIso8601String(),'status'=>$link->status,'requires_account'=>$link->requires_account,
             'currency'=>$rows->first()->currency,'amount'=>Money::toMajor($rows->sum('amount_minor'),$rows->first()->currency),
             'bookings'=>$rows->map(function($c)use($bookings){$b=$bookings[$c->booking_id];return [
                 'reference'=>$b->booking_id,'listing'=>$b->listing?->name,'venue'=>$b->venue?->name,
@@ -165,7 +168,7 @@ class BookingPaymentLinks
             $ids=BookingOnlineCollection::whereIn('id',$link->collection_ids)->pluck('booking_id');
             $bookings=Booking::whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $link=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
-            abort_unless($link->expires_at->isFuture() && $link->status!=='closed',410,'This payment link has expired.');
+            abort_unless($link->expires_at->isFuture() && $link->status!=='closed' && (!$link->cancel_unpaid_at || $link->cancel_unpaid_at->isFuture() || $link->status==='paid'),410,'This payment link has expired.');
             if($link->requires_account) {
                 abort_unless($customer,401,'Sign in or create your Bookboll account to continue.');
                 abort_unless($customer->status===User::ACTIVE && $customer->email!=='walkin@bookboll.local',403,'Use an active personal account.');
@@ -220,7 +223,7 @@ class BookingPaymentLinks
             Booking::whereIn('id',$rows->pluck('booking_id'))->orderBy('id')->lockForUpdate()->get();
             $locked=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
             abort_if($locked->session_id!==$link->session_id || $locked->status==='paid' || ($locked->status==='creating' && !$locked->session_id),409,'Checkout is processing. Please retry shortly.');
-            $locked->update(['status'=>'closed']);
+            $locked->update(['status'=>'closed','deadline_processed_at'=>now()]);
             BookingOnlineCollection::whereIn('id',$link->collection_ids)->whereIn('status',['offered','creating','open'])->update(['status'=>'closed']);
         });
     }

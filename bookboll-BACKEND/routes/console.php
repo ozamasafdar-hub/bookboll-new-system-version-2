@@ -10,6 +10,11 @@ Artisan::command('inspire', function () {
 
 Schedule::command('chat:send-alerts')->everyMinute()->withoutOverlapping();
 
+Artisan::command('bookings:expire-payment-links', function () {
+    $this->info('Cancelled unpaid bookings: '.app(\App\Services\BookingPaymentDeadlines::class)->sweep());
+})->purpose('Cancel opted-in unpaid bookings after safely expiring their online checkout');
+Schedule::command('bookings:expire-payment-links')->everyMinute()->withoutOverlapping();
+
 Schedule::command('slot-locks:clear')->everyFiveMinutes();
 
 // Not at 00:00: that minute already carries the five-minute, hourly and

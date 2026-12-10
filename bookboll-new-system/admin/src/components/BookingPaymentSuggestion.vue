@@ -4,10 +4,10 @@ import { Check, CheckCircle2, Link2, Copy, ExternalLink, CalendarDays, Layers, S
 import { apiFetch } from '../lib/api.js'
 import { firstError } from '../lib/bookings.js'
 import { fmt12 } from '../lib/slots.js'
-const props=defineProps({bookingIds:{type:Array,required:true}})
+const props=defineProps({bookingIds:{type:Array,required:true},initialLinks:{type:Array,default:()=>[]}})
 const emit=defineEmits(['done'])
-const rows=ref([]),selected=ref([]),mode=ref('combined'),loading=ref(true),busy=ref(false),error=ref(''),links=ref([]),copied=ref('')
-const stage=ref('confirmed')
+const rows=ref([]),selected=ref([]),mode=ref('combined'),loading=ref(true),busy=ref(false),error=ref(''),links=ref(props.initialLinks),copied=ref('')
+const stage=ref(props.initialLinks.length?'setup':'confirmed')
 const title=computed(()=>stage.value==='confirmed'?(props.bookingIds.length===1?'Booking confirmed':'Bookings confirmed'):links.value.length?'Payment links':stage.value==='bookings'?'Select bookings':'Payment link details')
 const totals=computed(()=>Object.entries(rows.value.reduce((all,b)=>{all[b.currency]=(all[b.currency]||0)+b.amount;return all},{})))
 const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})
@@ -75,7 +75,7 @@ async function copy(link){try{await navigator.clipboard.writeText(link.link);cop
         </section>
         <div v-if="chosen.length" class="bps-fees"><span class="bps-fee-tag"><Link2 :size="14"/>{{feeLabel}}</span><small>Charged only when the customer pays online.</small></div>
       </template>
-      <template v-else><h3>{{links.length===1?'Your link is ready':'Your links are ready'}}</h3><p class="bps-helper">Copy and send it to your customer. Nothing is sent automatically.</p><article v-for="link in links" :key="link.id" class="bps-link-card"><div class="bps-link-title"><strong>{{money(link.total_amount,link.currency)}}</strong><span>{{link.booking_ids.length}} booking{{link.booking_ids.length===1?'':'s'}}</span></div><small>{{rows.filter(b=>link.booking_ids.includes(b.id)).map(b=>b.reference).join(' · ')}}</small><label :for="'bps-link-'+link.id">Payment link</label><input :id="'bps-link-'+link.id" :value="link.link" readonly @focus="$event.target.select()"/><div class="bps-link-actions"><button @click="copy(link)"><Check v-if="copied===link.id" :size="17"/><Copy v-else :size="17"/>{{copied===link.id?'Copied':'Copy link'}}</button><a :href="link.link" target="_blank" rel="noopener noreferrer"><ExternalLink :size="17"/>Open</a></div><span class="bps-fee-tag">{{link.fee_rates.join('% / ')}}% Bookboll fee + payment gateway fees</span><p v-if="link.requires_account" class="bps-helper">Walk-in customers sign in or sign up before paying.</p></article></template>
+      <template v-else><h3>{{links.length===1?'Your link is ready':'Your links are ready'}}</h3><p class="bps-helper">Copy and send it to your customer. Nothing is sent automatically.</p><article v-for="link in links" :key="link.id" class="bps-link-card"><div class="bps-link-title"><strong>{{money(link.total_amount,link.currency)}}</strong><span>{{link.booking_ids.length}} booking{{link.booking_ids.length===1?'':'s'}}</span></div><small>{{rows.filter(b=>link.booking_ids.includes(b.id)).map(b=>b.reference).join(' · ')}}</small><label :for="'bps-link-'+link.id">Payment link</label><input :id="'bps-link-'+link.id" :value="link.link" readonly @focus="$event.target.select()"/><div class="bps-link-actions"><button @click="copy(link)"><Check v-if="copied===link.id" :size="17"/><Copy v-else :size="17"/>{{copied===link.id?'Copied':'Copy link'}}</button><a :href="link.link" target="_blank" rel="noopener noreferrer"><ExternalLink :size="17"/>Open</a></div><span class="bps-fee-tag">{{link.fee_rates.join('% / ')}}% Bookboll fee + payment gateway fees</span><p v-if="link.cancel_unpaid_at" class="bps-helper">Unpaid bookings cancel after {{new Date(link.cancel_unpaid_at).toLocaleString()}}.</p><p v-if="link.requires_account" class="bps-helper">Walk-in customers sign in or sign up before paying.</p></article></template>
       <p v-if="error" class="bps-error" role="alert"><CircleAlert :size="18"/><span>{{error}}</span><button v-if="!rows.length" @click="load">Retry</button><button v-else-if="stage==='setup'" :disabled="busy" @click="generate">Retry links</button></p>
     </div>
     <footer>

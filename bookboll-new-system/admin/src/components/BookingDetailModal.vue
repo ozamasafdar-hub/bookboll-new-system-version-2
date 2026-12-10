@@ -1041,53 +1041,6 @@ function paymentStatusLabel(status) {
             <template v-else><TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/><small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points}} points</small></template>
           </section>
 
-          <!-- ── Payment Summary ────────────────────────────────── -->
-          <section v-if="!booking.fulfillment_only && booking.origin !== 'class_program' && booking.payment_method !== 'payment_skipped'" class="bdm-section">
-            <div class="bdm-section-header"><Receipt :size="15" />Payment</div>
-            <div class="bdm-summary-table">
-              <div class="bdm-summary-row">
-                <span>Base Price</span>
-                <span>{{ currency }} {{ Number(booking.base_price || 0).toLocaleString() }}</span>
-              </div>
-              <div v-if="booking.addon_total" class="bdm-summary-row">
-                <span>Add-ons</span>
-                <span>{{ currency }} {{ Number(booking.addon_total).toLocaleString() }}</span>
-              </div>
-              <div v-if="booking.discount" class="bdm-summary-row discount-row">
-                <span>Discount<template v-if="existingPromo?.code"> ({{ existingPromo.code }})</template></span>
-                <span>- {{ currency }} {{ Number(booking.discount).toLocaleString() }}</span>
-              </div>
-              <div class="bdm-summary-row total-row">
-                <span>Total<template v-if="promoApplied"> (after {{ promoApplied.code }})</template></span>
-                <span>{{ currency }} {{ (Number(booking.total || 0) - (promoApplied ? discountAmount : 0)).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-              </div>
-              <!-- The receipt math, spelled out: paid so far and what's still due.
-                   ONE collect action lives on the pending installment card above —
-                   the old duplicate "Collect Full Amount" button is gone. -->
-              <div class="bdm-summary-row">
-                <span>Paid so far</span>
-                <span>{{ paidSoFar == null ? 'Needs review' : currency + ' ' + paidSoFar.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-              </div>
-              <div v-if="activeBooking && totalPending > 0" class="bdm-summary-row due-row">
-                <span>Balance due</span>
-                <span>{{ currency }} {{ amountAfterDiscount.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-              </div>
-              <div class="bdm-summary-row">
-                <span>Recorded payment status</span>
-                <span class="bdm-status-chip" :class="statusClass(booking.recorded_payment_summary?.status || booking.payment_status)">{{ paymentStatusLabel(booking.recorded_payment_summary?.status || booking.payment_status) }}</span>
-              </div>
-            </div>
-
-            <p v-if="existingPromo" class="bdm-promo-applied"><Tag :size="14"/>{{existingPromo.code}} · discount included</p>
-          </section>
-
-          <!-- ── Notes ─────────────────────────────────────────── -->
-          <section v-if="booking.notes" class="bdm-section">
-            <div class="bdm-section-header"><StickyNote :size="15" />Notes</div>
-            <div class="bdm-notes-box">{{ booking.notes }}</div>
-          </section>
-
-
           <!-- ── Booking Payments ───────────────────────────────── -->
           <section v-if="!booking.fulfillment_only" class="bdm-section">
             <div class="bdm-section-header"><CreditCard :size="15" />Booking payments</div>
@@ -1145,6 +1098,13 @@ function paymentStatusLabel(status) {
               </div>
             </div>
           </details>
+
+          <!-- ── Notes ─────────────────────────────────────────── -->
+          <section v-if="booking.notes" class="bdm-section">
+            <div class="bdm-section-header"><StickyNote :size="15" />Notes</div>
+            <div class="bdm-notes-box">{{ booking.notes }}</div>
+          </section>
+
 
           <!-- ── Actions ────────────────────────────────────────── -->
           <section class="bdm-section bdm-actions-section">

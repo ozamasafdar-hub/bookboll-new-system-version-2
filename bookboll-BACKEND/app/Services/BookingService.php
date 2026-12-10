@@ -5228,6 +5228,14 @@ class BookingService
     private function dashboardStoreBatch(Request $request)
     {
         $data = $request->validate([
+            'payment_link_plan' => 'sometimes|array',
+            'payment_link_plan.mode' => 'required_with:payment_link_plan|in:combined,separate',
+            'payment_link_plan.slot_indices' => 'required_with:payment_link_plan|array|min:1|max:100',
+            'payment_link_plan.slot_indices.*' => 'integer|min:0|distinct',
+            'payment_link_plan.amount' => 'nullable|numeric|gt:0',
+            'payment_link_plan.amounts' => 'sometimes|array',
+            'payment_link_plan.amounts.*' => 'numeric|gt:0',
+            'payment_link_plan.cancel_after_minutes' => 'nullable|integer|in:10,30,60',
             'batch_id' => 'required|uuid',
             'slots' => 'required|array|min:1|max:100',
             'slots.*.booking_date' => 'required|date_format:Y-m-d',
@@ -5236,8 +5244,13 @@ class BookingService
             'slots.*.total' => 'required|numeric|min:0',
             'slots.*.discount' => 'nullable|numeric|min:0',
         ]);
-        $common = $request->except(['slots','batch_id']);
-        $hash = hash('sha256', json_encode([$common, $data['slots']]));
+        $common = $request->except(['slots','batch_id','payment_link_plan']);
+        if(isset($data['payment_link_plan'])) {
+            abort_unless(auth()->user()->hasCapability(Capabilities::ACCEPT_PAYMENTS),403);
+            abort_unless(($common['payment_method']??'')==='cash',422,'Payment links require unpaid arrival bookings.');
+            foreach($data['payment_link_plan']['slot_indices'] as $index) abort_unless(isset($data['slots'][$index]),422,'Choose valid bookings for the link.');
+        }
+        $hash = hash('sha256', json_encode(isset($data['payment_link_plan'])?[$common,$data['slots'],$data['payment_link_plan']]:[$common,$data['slots']]));
         return DB::transaction(function () use ($request, $data, $common, $hash) {
             // Serializes retries from this actor, including a lost HTTP response.
             User::whereKey(auth()->id())->lockForUpdate()->firstOrFail();
@@ -5245,7 +5258,8 @@ class BookingService
                 ->where('payment_breakdown->dashboard_batch_id', $data['batch_id'])->get();
             if ($prior->isNotEmpty()) {
                 abort_unless(($prior->first()->payment_breakdown['dashboard_batch_hash'] ?? null) === $hash, 409, 'This booking request was already saved. Refresh before changing it.');
-                return sendSuccess('Bookings already created', ['bookings' => $prior->map(fn ($b) => $this->mapDashboardBooking($b))->values()]);
+                $links=\App\Models\BookingPaymentLink::whereIn('id',$prior->first()->payment_breakdown['dashboard_payment_link_ids']??[])->get();
+                return sendSuccess('Bookings already created', ['bookings' => $prior->map(fn ($b) => $this->mapDashboardBooking($b))->values(),'payment_links'=>$links->map(fn($l)=>app(BookingPaymentLinks::class)->staffSummary($l))->values()]);
             }
             $bookings = [];
             foreach ($data['slots'] as $slot) {
@@ -5262,7 +5276,21 @@ class BookingService
                 $booking->saveQuietly();
                 $bookings[] = $body['data']['booking'];
             }
-            return sendSuccess('Bookings created', ['bookings' => $bookings], 201);
+            $links=[];
+            if($plan=$data['payment_link_plan']??null) {
+                $indices=$plan['slot_indices'];sort($indices);
+                $groups=$plan['mode']==='combined'?[$indices]:array_map(fn($i)=>[$i],$indices);
+                foreach($groups as $group) {
+                    $amount=$plan['mode']==='combined'?($plan['amount']??null):($plan['amounts'][$group[0]]??null);
+                    abort_unless($amount!==null && (float)$amount>0,422,'Enter a positive amount for each payment link.');
+                    $links[]=app(BookingPaymentLinks::class)->issue(auth()->user(),array_map(fn($i)=>$bookings[$i]['id'],$group),$amount,null,null,[],$plan['cancel_after_minutes']??null);
+                }
+                foreach($bookings as $created) {
+                    $b=Booking::findOrFail($created['id']);
+                    $b->forceFill(['payment_breakdown'=>array_merge($b->payment_breakdown??[],['dashboard_payment_link_ids'=>array_map(fn($l)=>$l->id,$links)])])->saveQuietly();
+                }
+            }
+            return sendSuccess('Bookings created', ['bookings' => $bookings,'payment_links'=>array_map(fn($l)=>app(BookingPaymentLinks::class)->staffSummary($l),$links)], 201);
         });
     }
 
@@ -5284,7 +5312,7 @@ class BookingService
                 $b->invoices()->where('user_id',$old)->update(['user_id'=>$customer->id]);
                 \App\Models\BookingClaim::where('booking_id',$b->id)->whereNull('claimed_at')->update(['expires_at'=>now()]);
                 $links=\App\Models\BookingOnlineCollection::where('booking_id',$b->id)->where('status','offered')->pluck('booking_payment_link_id')->filter();
-                \App\Models\BookingPaymentLink::whereIn('id',$links)->where('status','offered')->update(['status'=>'closed']);
+                \App\Models\BookingPaymentLink::whereIn('id',$links)->where('status','offered')->update(['status'=>'closed','deadline_processed_at'=>now()]);
                 \App\Models\BookingOnlineCollection::whereIn('booking_payment_link_id',$links)->where('status','offered')->update(['status'=>'closed']);
                 $b->history()->create(['user_id'=>auth()->id(),'action'=>'customer_updated','description'=>'Walk-in booking assigned to customer #'.$customer->id.'. Previous invitation links closed.']);
             });
@@ -5808,6 +5836,7 @@ class BookingService
             'location_id'    => $l->venue_id ? (string) $l->venue_id : null,
             'base_price'     => (float) ($l->base_price ?? 0),
             'offline_fee_rate' => \App\Services\BusinessWalletLedger::offlineRate($l)['rate'],
+            'collection_fee_rate' => \App\Support\CommissionPolicy::resolve($l,'collection')['rate'],
             'capacity'       => (int) ($l->capacity ?? 99),
             'slot_duration'  => $mins,
             'buffer_time'    => 0,

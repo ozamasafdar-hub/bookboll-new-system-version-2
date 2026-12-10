@@ -12,7 +12,7 @@ import {
   X, MapPin, ChevronDown, Clock, User, Plus, Check, Loader,
   CircleAlert as AlertCircle, Calendar, ChevronLeft, ChevronRight,
   RefreshCw, Tag, Package, Users, ToggleLeft, ToggleRight, Minus,
-  CalendarX as CalendarX2, Info, Banknote, CreditCard, Landmark, FileCheck,
+  Link2, CalendarX as CalendarX2, Info, Banknote, CreditCard, Landmark, FileCheck,
 } from 'lucide-vue-next'
 import { slotConflicts, toMinutes, fmt12, fmtRange12 } from '../lib/slots.js'
 import { dayWindows, slotsForWindows, slotInWindows, applySpecialDayPrice } from '../lib/specialDays.js'
@@ -25,6 +25,7 @@ import { CAP } from '../lib/permissions.js'
 import BusinessPhoneInput from './BusinessPhoneInput.vue'
 import BookingPaymentSuggestion from './BookingPaymentSuggestion.vue'
 import PickerSelect from './PickerSelect.vue'
+import BookingLinkSetup from './BookingLinkSetup.vue'
 import { scheduledSlots, slotKey, weeklyDates } from '../lib/bookingSelection.js'
 import { pushToast } from '../lib/toast.js'
 
@@ -41,6 +42,8 @@ const props = defineProps({
 })
 const emit  = defineEmits(['close', 'saved'])
 const savedBookings = ref([])
+const savedLinks=ref([]),linkPlan=ref(null)
+const linkRows=computed(()=>picks.value.map((p,index)=>({index,date:p.booking_date,start_time:p.start_time,end_time:p.end_time,amount:Math.max(0,slotTotal(p)-slotDiscount(p))})))
 function finishSaved(){const ids=savedBookings.value.map(b=>b.id);savedBookings.value=[];emit('saved',ids)}
 
 // ── Master data ───────────────────────────────────────────────────────────────
@@ -418,6 +421,7 @@ function validateStep() {
     }
   }
   if(step.value===3) {
+    if(paymentChoice.value==='link' && !linkPlan.value?.valid) return fail('payment','Select bookings and enter a positive amount for each link.',3),false
     if(!paymentMethod.value) return fail('payment','Choose how this booking will be paid.',3),false
     if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value) return fail('fee','Accept the system fee before creating the bookings.',3),false
   }
@@ -462,6 +466,7 @@ async function save() {
       ...(customerMode.value==='invite' ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
       players:players.value,payment_method:paymentMethod.value,offline_fee_accepted:offlineAccepted.value,
       ...(isProviderScoped.value && !inBusinessSupport ? {expected_offline_fee_rate:offlineRate.value} : {}),
+      ...(paymentChoice.value==='link'?{payment_link_plan:linkPlan.value}:{}),
       notes:notes.value.trim(),promocode_id:promoApplied.value?.id || null,
       addons:selectedAddons.value.map(a=>({id:a.id,quantity:addonQty.value[a.id] || 1,unit_price:Number(a.price)})),
       slots:picks.value.map(p=>({booking_date:p.booking_date,start_time:p.start_time.slice(0,5),end_time:p.end_time.slice(0,5),total:Math.max(0,slotTotal(p)-slotDiscount(p)),discount:slotDiscount(p)}))
@@ -477,8 +482,9 @@ async function save() {
           code:created[0].booking_id,amount:batchTotal.value,balance_due:paymentChoice.value==='paid'?0:batchTotal.value,currency:currency.value}
       }) } catch { /* Booking is saved even if notification delivery fails. */ }
     }
+    savedLinks.value=res.data?.payment_links || []
     clearDirty();pushToast('Bookings created.','success');
-    if(paymentChoice.value==='arrival' && can(CAP.ACCEPT_PAYMENTS) && !inBusinessSupport && created.length) savedBookings.value=created
+    if(['arrival','link'].includes(paymentChoice.value) && can(CAP.ACCEPT_PAYMENTS) && !inBusinessSupport && created.length) savedBookings.value=created
     else emit('saved',created.map(b=>b.id))
   } catch(e) { saveError.value=e.message } finally { saving.value=false }
 }
@@ -490,7 +496,7 @@ async function requestClose() {
 }
 
 function resetForm() {
-  savedBookings.value=[]
+  savedBookings.value=[];savedLinks.value=[];linkPlan.value=null
   step.value=0; fieldErrors.value={}; picks.value=[]; batchId.value=crypto.randomUUID(); customerMode.value='skip'; repeatDays.value=[]; repeatWeeks.value=4; repeatNotice.value=''
   walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
   offlineAccepted.value=false; scheduleChoice.value=false
@@ -677,9 +683,10 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             <h2 class="nbm-step-title">Payment &amp; confirmation</h2>
             <div class="nbm-info-card"><Calendar :size="20"/><div><strong>{{selectedListing?.name}}</strong><p>{{picks.length}} slot{{picks.length===1?'':'s'}} · {{customerMode==='existing'?selectedCustomer?.full_name:'Walk-in customer'}}</p></div></div>
             <div v-if="isPerPerson" class="nbm-field"><label class="nbm-label" for="nbm-players">Players per booking</label><input id="nbm-players" class="nbm-input" type="number" v-model.number="players" min="1" :max="maxPlayers"/></div>
-            <div class="nbm-field" data-field="payment" :class="{invalid:fieldErrors.payment}"><label class="nbm-label">Payment status</label><div class="nbm-payment-choice"><button :aria-pressed="paymentChoice==='arrival'" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'"><Clock :size="18"/>Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='paid'" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''"><Check :size="18"/>Already paid</button></div>
+            <div class="nbm-field" data-field="payment" :class="{invalid:fieldErrors.payment}"><label class="nbm-label">Payment status</label><div class="nbm-payment-choice"><button :aria-pressed="paymentChoice==='arrival'" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'"><Clock :size="18"/>Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='paid'" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''"><Check :size="18"/>Already paid</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='link'" :class="{active:paymentChoice==='link'}" @click="paymentChoice='link';paymentMethod='cash'"><Link2 :size="18"/>Create payment link</button></div>
               <div v-if="paymentChoice==='paid'" class="nbm-payment-methods" role="group" aria-label="How was it paid?"><button v-for="m in paymentOptions" :key="m.value" :aria-pressed="paymentMethod===m.value" @click="paymentMethod=m.value"><component :is="m.icon" :size="19"/>{{m.label}}</button></div>
-              <div v-if="paymentMethod" class="nbm-info-card" :class="{'nbm-payment-pending':paymentChoice==='arrival'}" role="status"><Clock v-if="paymentChoice==='arrival'" :size="20"/><Check v-else :size="18"/><div><strong>{{paymentChoice==='arrival'?'Payment pending':'Payment already received'}}</strong><p>{{paymentChoice==='arrival'?'No payment received. Collect when the customer arrives.':'Records money already received. No online charge is made.'}}</p></div></div>
+              <BookingLinkSetup v-if="paymentChoice==='link'" :rows="linkRows" :currency="currency" :rate="Number(selectedListing?.collection_fee_rate??5)" @change="linkPlan=$event"/>
+              <div v-if="paymentMethod && paymentChoice!=='link'" class="nbm-info-card" :class="{'nbm-payment-pending':paymentChoice==='arrival'}" role="status"><Clock v-if="paymentChoice==='arrival'" :size="20"/><Check v-else :size="18"/><div><strong>{{paymentChoice==='arrival'?'Payment pending':'Payment already received'}}</strong><p>{{paymentChoice==='arrival'?'No payment received. Collect when the customer arrives.':'Records money already received. No online charge is made.'}}</p></div></div>
               <small v-if="fieldErrors.payment" class="nbm-field-error">{{fieldErrors.payment}}</small>
             </div>
                       <!-- ── Add-ons ── -->
@@ -767,13 +774,14 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             <details class="nbm-price-summary nbm-total-breakdown"><summary><span><strong>Total · {{picks.length}} booking{{picks.length===1?'':'s'}}</strong><small>View breakdown</small></span><b>{{currency}} {{fmt(batchTotal)}}</b><ChevronDown :size="18"/></summary><div class="nbm-total-items" tabindex="0" role="region" aria-label="Booking price breakdown"><article v-for="p in picks" :key="slotKey(p)"><div><strong>{{p.booking_date}}</strong><b>{{currency}} {{fmt(Math.max(0,slotTotal(p)-slotDiscount(p)))}}</b></div><p>{{fmtTime(p.start_time)}} – {{fmtTime(p.end_time)}}</p><dl><div><dt>Slot{{isPerPerson?' × '+players:''}}</dt><dd>{{currency}} {{fmt(Number(p.price)*(isPerPerson?players:1))}}</dd></div><div v-if="addonTotal>0"><dt>Add-ons</dt><dd>{{currency}} {{fmt(addonTotal)}}</dd></div><div v-if="slotDiscount(p)>0"><dt>Discount</dt><dd>−{{currency}} {{fmt(slotDiscount(p))}}</dd></div></dl></article></div></details>
           </section>
         </div>
-        <footer class="nbm-footer"><button class="nbm-btn-cancel" :disabled="saving || recurringLoading" @click="step>0 ? (step--,saveError='',fieldErrors={}) : requestClose()">{{step>0?'Back':'Cancel'}}</button><button v-if="step<3" class="nbm-btn-save" :disabled="loadingMaster || recurringLoading || (step===1 && slotsLoading)" @click="nextStep">{{step===2 && customerMode==='skip'?'Skip & continue':'Continue'}}<ChevronRight :size="16"/></button><button v-else class="nbm-btn-save" :disabled="saving" @click="save"><Loader v-if="saving" :size="16" class="nbm-spin"/>{{saving?'Creating…':'Create '+picks.length+' booking'+(picks.length===1?'':'s')}}</button></footer>
+        <footer class="nbm-footer"><button class="nbm-btn-cancel" :disabled="saving || recurringLoading" @click="step>0 ? (step--,saveError='',fieldErrors={}) : requestClose()">{{step>0?'Back':'Cancel'}}</button><button v-if="step<3" class="nbm-btn-save" :disabled="loadingMaster || recurringLoading || (step===1 && slotsLoading)" @click="nextStep">{{step===2 && customerMode==='skip'?'Skip & continue':'Continue'}}<ChevronRight :size="16"/></button><button v-else class="nbm-btn-save" :disabled="saving" @click="save"><Loader v-if="saving" :size="16" class="nbm-spin"/>{{saving?'Creating…':(paymentChoice==='link'?'Create bookings & links':'Create '+picks.length+' booking'+(picks.length===1?'':'s'))}}</button></footer>
       </div>
     </div>
   </Teleport>
-  <BookingPaymentSuggestion v-if="open && savedBookings.length" :booking-ids="savedBookings.map(b=>b.id)" @done="finishSaved"/>
+  <BookingPaymentSuggestion v-if="open && savedBookings.length" :booking-ids="savedBookings.map(b=>b.id)" :initial-links="savedLinks" @done="finishSaved"/>
 </template>
 <style>
+.nbm-payment-choice{flex-wrap:wrap}.nbm-payment-choice button:last-child:nth-child(3){flex-basis:100%}
 .nbm-payment-choice{display:flex;gap:10px;margin:8px 0 14px}.nbm-payment-choice button{flex:1;border:1px solid #d6e1e9;border-radius:10px;padding:13px;background:#f7f9fc;color:#294052;font-weight:600;cursor:pointer}.nbm-payment-choice button.active{color:#1455d9;border-color:#2463eb;background:#edf4ff}
 
 .nbm-walkin{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}.nbm-walkin-head{display:flex;gap:8px;align-items:center;margin-bottom:14px}.nbm-walkin-head .nbm-add-link{margin-inline-start:auto}.nbm-contact-method{display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:8px;margin-bottom:14px}.nbm-contact-method button{flex:1;border:0;padding:8px;border-radius:6px;background:transparent;color:var(--text);font:inherit;cursor:pointer}.nbm-contact-method button[aria-pressed=true]{background:var(--primary);color:white}.nbm-walkin p{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0 0}.nbm-walkin .nbm-walkin-error{color:#dc2626}.nbm-panel .nbm-walkin input[aria-invalid=true]{border-color:#dc2626}.nbm-walkin-choice{display:flex;width:100%;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;background:var(--surface);font:inherit;color:var(--text);cursor:pointer}.nbm-walkin-choice span{margin-inline-start:auto;color:var(--text-muted);font-size:12px}
