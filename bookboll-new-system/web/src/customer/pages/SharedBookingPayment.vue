@@ -40,7 +40,7 @@ async function pay() {
 </script>
 <template>
   <main class="booking-pay"><section class="booking-pay-sheet" aria-labelledby="booking-pay-title">
-    <header><span class="booking-pay-icon"><CheckCircle2 v-if="details?.status==='paid'" :size="28"/><CreditCard v-else :size="28"/></span><div><h1 id="booking-pay-title">{{details?.status==='paid'?'Payment received':details?'Your booking is confirmed':'Booking payment'}}</h1><p>{{details?.status==='paid'?'You’re all set.':details?'Pay online before you arrive.':'Secure online payment'}}</p></div></header>
+    <header><span class="booking-pay-icon"><CheckCircle2 v-if="details?.status==='paid'" :size="28"/><CreditCard v-else :size="28"/></span><div><h1 id="booking-pay-title">{{details?.status==='paid'?'Payment received':details?'Payment pending':'Booking payment'}}</h1><p>{{details?.status==='paid'?'You’re all set.':details?'Pay online before you arrive.':'Secure online payment'}}</p></div></header>
     <p v-if="loading" class="booking-pay-loading" role="status"><LoaderCircle :size="22"/>Loading your booking…</p>
     <template v-if="details">
       <div class="booking-pay-bookings"><article v-for="b in details.bookings" :key="b.reference"><strong>{{b.listing}}</strong><span><MapPin :size="16"/>{{b.venue}}</span><span><CalendarDays :size="16"/>{{b.date}} · {{fmt12(b.start_time)}}–{{fmt12(b.end_time)}}</span><small>{{b.reference}}</small></article></div>

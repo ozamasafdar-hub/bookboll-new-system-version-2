@@ -2,7 +2,8 @@
 import RefundAttribution from './RefundAttribution.vue'
 import { supportSession } from '../lib/businessSupport.js'
 const inBusinessSupport = Boolean(supportSession())
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import BusinessPhoneInput from './BusinessPhoneInput.vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
@@ -82,6 +83,7 @@ onBeforeUnmount(() => { bookingRequest++; clearInterval(payQrTimer) })
 
 // ── Promocode ─────────────────────────────────────────────────────────────────
 const promoCode      = ref('')
+const promoOpen      = ref(false)
 const promoApplied   = ref(null)
 // Promo already redeemed on this booking (discount baked into the total) —
 // shown read-only instead of the apply input. { code, discount_amount }
@@ -93,6 +95,8 @@ const promoLoading   = ref(false)
 
 // ── Edit booking ──────────────────────────────────────────────────────────────
 const editing      = ref(false)
+const editScope=ref('all'), editPrefilling=ref(false)
+const editPhoneIso=computed(()=>new Intl.Locale(navigator.language || 'en').region || '')
 const editSaving   = ref(false)
 const editError    = ref('')
 
@@ -140,8 +144,8 @@ const editFilteredCustomers = computed(() => {
   ) : editCustomers.value
 })
 
-watch(editVenueId, () => { editListingId.value = ''; editSelectedSlot.value = null })
-watch(editListingId, () => { editSelectedSlot.value = null })
+watch(editVenueId, () => { if(!editPrefilling.value){editListingId.value = ''; editSelectedSlot.value = null} })
+watch(editListingId, () => { if(!editPrefilling.value)editSelectedSlot.value = null })
 watch([editListingId, editDate], async ([lid, date]) => {
   editExistingBookings.value = []
   editPricingCells.value = []
@@ -198,14 +202,15 @@ function editIsBooked(slot) {
   return slotConflicts(slot, editExistingBookings.value, buffer)
 }
 
-const editTotal = computed(() => inBusinessSupport ? Number(booking.value?.total || 0) : (editSelectedSlot.value ? editResolvePrice(editSelectedSlot.value.start_time) : 0))
+const editTotal = computed(() => inBusinessSupport || editScope.value==='reservation' || (editListingId.value===booking.value?.listing_id && editDate.value===booking.value?.booking_date && editSelectedSlot.value?.start_time===booking.value?.start_time && editSelectedSlot.value?.end_time===booking.value?.end_time) ? Number(booking.value?.total || 0) : (editSelectedSlot.value ? editResolvePrice(editSelectedSlot.value.start_time) : 0))
 
 // No invented currency anywhere on this screen: an amount whose currency cannot
 // be resolved prints bare rather than claiming to be dirhams.
 const editCurrency = computed(() => editLocations.value.find(l => l.id === editVenueId.value)?.currency_override || '')
 
-async function openEdit() {
+async function openEdit(scope='all') {
   if (booking.value?.history_readonly || booking.value?.fulfillment_only) return
+  editScope.value=scope;editPrefilling.value=true
   editError.value = ''
   editVenueId.value       = booking.value.location_id || ''
   editListingId.value     = booking.value.listing_id  || ''
@@ -224,6 +229,7 @@ async function openEdit() {
   }
 
   editing.value = true
+  await nextTick();editPrefilling.value=false
 
   // Load master data
   const dash = await fetchBookingLookups({ withCustomers: true })
@@ -249,7 +255,7 @@ async function createEditCustomer() {
     editCustomerId.value = row.id
     editShowAddCustomer.value = false
     editNewCustomerName.value = editNewCustomerPhone.value = editNewCustomerEmail.value = ''
-  }
+  } else { editError.value=firstError(res,'Could not add this customer. Check their details and try again.') }
 }
 
 function selectEditCustomer(c) {
@@ -260,6 +266,15 @@ function selectEditCustomer(c) {
 
 async function saveEdit() {
   editError.value = ''
+  if(editScope.value==='customer') {
+    if(!editCustomerId.value || editSelectedCustomer.value?.email==='walkin@bookboll.local'){editError.value='Choose or add a customer.';return}
+    editSaving.value=true
+    const result=await updateDashboardBooking(booking.value.id,{customer_id:editCustomerId.value})
+    if(!result.success){editError.value=firstError(result,'Could not update the customer.');editSaving.value=false;return}
+    const crm=await fetchBookingCrm(booking.value.id)
+    if(crm.success){booking.value=crm.data.booking;customer.value=crm.data.customer;contact.value=crm.data.customer_contact;payments.value=crm.data.payments;auditLogs.value=crm.data.audit_logs;onlineCollection.value=crm.data.online_collection || null}
+    emit('updated',booking.value);editSaving.value=false;editing.value=false;return
+  }
   if (!editVenueId.value)        { editError.value = 'Please select a venue.'; return }
   if (!editListingId.value)      { editError.value = 'Please select a listing.'; return }
   if (!editSelectedSlot.value)   { editError.value = 'Please select a time slot.'; return }
@@ -290,7 +305,8 @@ async function saveEdit() {
   if (before.payment_method !== editPaymentMethod.value) changes.push(`payment method → ${editPaymentMethod.value}`)
   if (Number(before.total) !== Number(editTotal.value)) changes.push(`total ${Number(before.total).toLocaleString()} → ${Number(editTotal.value).toLocaleString()}`)
   if ((before.notes || '') !== editNotes.value.trim()) changes.push('notes updated')
-  const upd = await updateDashboardBooking(booking.value.id, {
+  const reservationFields={location_id:editVenueId.value,listing_id:editListingId.value,booking_date:editDate.value,start_time:editSelectedSlot.value.start_time,end_time:editSelectedSlot.value.end_time}
+  const upd = await updateDashboardBooking(booking.value.id, editScope.value==='reservation'?reservationFields:{
     location_id:    editVenueId.value,
     listing_id:     editListingId.value,
     customer_id:    editCustomerId.value || null,
@@ -630,7 +646,7 @@ const payLink = computed(() => payLinkOverride.value)
 const collectRowPaid = computed(() => !!collectFor.value && (onlineCollection.value?.status === 'paid' && payLink.value || payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid'))
 async function openCollect(pmt) {
   if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
-  promoApplied.value=null;promoCode.value='';promoError.value=''
+  promoApplied.value=null;promoCode.value='';promoError.value='';promoOpen.value=false
   collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
   payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
   if (['offered','open','creating'].includes(onlineCollection.value?.status)) {
@@ -950,7 +966,7 @@ function paymentStatusLabel(status) {
           <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
           <div class="bdm-header-actions">
             <button v-if="activeBooking && !booking?.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
-            <button v-if="booking && !booking.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit"><Pencil :size="14" />Edit</button>
+            <button v-if="booking && !booking.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit()"><Pencil :size="14" />Edit</button>
           </div>
         </div>
 
@@ -968,44 +984,19 @@ function paymentStatusLabel(status) {
           <p v-if="booking.fulfillment_only" class="bdm-section">Service details for your business. Historical payments remain with the original seller.</p>
           <p v-else-if="booking.history_readonly" class="bdm-section">Historical booking record. This venue is now operated by another business.</p>
           <section class="bdm-section">
-            <div class="bdm-info-grid">
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><MapPin :size="13" />Venue</div>
-                <div class="bdm-info-value">{{ location?.name || '—' }}</div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><FileText :size="13" />Listing</div>
-                <div class="bdm-info-value">{{ listing?.name || '—' }}</div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><Calendar :size="13" />Date &amp; Time</div>
-                <div class="bdm-info-value">
-                  {{ fmtDate(booking.booking_date) }}
-                  <span class="bdm-time-range">from {{ fmtTime(booking.start_time) }} to {{ fmtTime(booking.end_time) }}</span>
-                </div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><Clock :size="13" />Duration</div>
-                <div class="bdm-info-value">{{ duration }}</div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label">Status</div>
-                <div class="bdm-info-value">
-                  <span class="bdm-status-chip" :class="statusClass(booking.booking_status)">{{ bookingState.label }}</span>
-                  <small v-if="bookingState.note" class="bdm-status-note">{{bookingState.note}}</small>
-                </div>
-              </div>
-              <div class="bdm-info-item">
-                <div class="bdm-info-label"><CreditCard :size="13" />Payment Method</div>
-                <div class="bdm-info-value">{{ methodLabel(booking.payment_method) }}</div>
-              </div>
+            <div class="bdm-reservation">
+              <div class="bdm-reservation-head"><span><Calendar :size="17"/>Reservation</span><button v-if="!booking.history_readonly && !booking.fulfillment_only && can(CAP.MANAGE_BOOKINGS)" @click="openEdit('reservation')"><Pencil :size="14"/>Edit</button></div>
+              <h3>{{listing?.name || '—'}}</h3>
+              <p><MapPin :size="15"/>{{location?.name || '—'}}</p>
+              <div class="bdm-reservation-time"><Calendar :size="17"/><div><strong>{{fmtDate(booking.booking_date)}}</strong><span>{{fmtTime(booking.start_time)}} – {{fmtTime(booking.end_time)}}</span></div></div>
+              <div class="bdm-reservation-method"><CreditCard :size="15"/>{{methodLabel(booking.payment_method)}}</div>
             </div>
           </section>
 
           <!-- ── Customer ───────────────────────────────────────── -->
           <section v-if="customer" class="bdm-section bdm-customer">
             <div v-if="customer.email==='walkin@bookboll.local'" class="bdm-walkin-card">
-              <div class="bdm-walkin-title"><User :size="22"/><div><strong>Walk-in customer</strong><span>{{booking.claim_invitation?.contact || 'No contact details added'}}</span></div></div>
+              <div class="bdm-walkin-title"><User :size="22"/><div><strong>Walk-in customer</strong><span>{{booking.claim_invitation?.contact || 'No contact details added'}}</span></div><button v-if="!booking.history_readonly && !booking.fulfillment_only && can(CAP.MANAGE_BOOKINGS)" class="bdm-customer-edit" @click="openEdit('customer')"><Pencil :size="14"/>Edit</button></div>
               <template v-if="booking.claim_invitation && !booking.claim_invitation.claimed_at">
                 <span class="bdm-invite-tag" :class="{failed:booking.claim_invitation.delivery_status==='failed'}">{{booking.claim_invitation.delivery_status==='failed'?'Invitation failed':booking.claim_invitation.delivery_status==='preview'?'Preview · messages disabled':'Invitation sent · awaiting claim'}}</span>
                 <div class="bdm-invite-actions"><button v-if="can(CAP.MANAGE_BOOKINGS) && activeBooking" :disabled="claimBusy" @click="resendClaim">{{claimBusy?'Sending…':booking.claim_invitation.delivery_status==='preview'?'Get preview claim link':'Resend invitation'}}</button><a v-if="claimPreview" :href="claimPreview" target="_blank" rel="noopener noreferrer">Open preview claim</a></div>
@@ -1063,7 +1054,7 @@ function paymentStatusLabel(status) {
 
           <!-- ── Booking Payments ───────────────────────────────── -->
           <section v-if="!booking.fulfillment_only" class="bdm-section">
-            <div class="bdm-section-header"><CreditCard :size="15" />Customer payments</div>
+            <div class="bdm-section-header"><CreditCard :size="15" />Booking payments</div>
 
             <div v-if="!visiblePayments.length" class="bdm-empty-state">No payment records found</div>
 
@@ -1137,15 +1128,15 @@ function paymentStatusLabel(status) {
         <div v-if="editing" class="bdm-edit-overlay">
           <div class="bdm-edit-header">
             <div>
-              <div class="bdm-edit-title">Edit Booking</div>
-              <div class="bdm-edit-subtitle">Update booking details</div>
+              <div class="bdm-edit-title">{{editScope==='customer'?'Edit customer':editScope==='reservation'?'Edit reservation':'Edit booking'}}</div>
+              <div class="bdm-edit-subtitle">{{editScope==='customer'?'Choose a customer or add their details.':editScope==='reservation'?'Change the venue or time. The agreed booking price stays the same.':'Update booking details'}}</div>
             </div>
             <button class="bdm-close" @click="editing = false" aria-label="Close"><X :size="18" /></button>
           </div>
 
           <div class="bdm-edit-body">
 
-            <div class="bdm-edit-section-label">Basic Information</div>
+            <template v-if="editScope!=='customer'">
 
             <!-- Venue -->
             <div class="bdm-edit-field">
@@ -1170,8 +1161,9 @@ function paymentStatusLabel(status) {
               </div>
             </div>
 
+            </template>
             <!-- Customer -->
-            <div class="bdm-edit-field">
+            <div v-if="editScope!=='reservation'" class="bdm-edit-field">
               <div class="bdm-edit-label-row">
                 <label class="bdm-edit-label">Customer</label>
                 <button class="bdm-edit-add-link" @click="editShowAddCustomer = !editShowAddCustomer">
@@ -1181,7 +1173,7 @@ function paymentStatusLabel(status) {
               <div v-if="editShowAddCustomer" class="bdm-edit-add-customer">
                 <input v-model="editNewCustomerName" placeholder="Full name *" class="bdm-edit-input" />
                 <div class="bdm-edit-row">
-                  <input v-model="editNewCustomerPhone" placeholder="Phone" class="bdm-edit-input" />
+                  <BusinessPhoneInput v-model="editNewCustomerPhone" input-id="edit-customer-phone" :default-iso="editPhoneIso" />
                   <input v-model="editNewCustomerEmail" placeholder="Email" class="bdm-edit-input" type="email" />
                 </div>
                 <button class="bdm-edit-save-customer-btn" :disabled="!editNewCustomerName.trim() || editSavingCustomer" @click="createEditCustomer">
@@ -1223,6 +1215,7 @@ function paymentStatusLabel(status) {
               </div>
             </div>
 
+            <template v-if="editScope!=='customer'">
             <!-- Date -->
             <div class="bdm-edit-field">
               <label class="bdm-edit-label">Date <span class="bdm-req">*</span></label>
@@ -1275,6 +1268,8 @@ function paymentStatusLabel(status) {
               </div>
             </div>
 
+            </template>
+            <template v-if="editScope==='all'">
             <!-- Booking Status -->
             <div class="bdm-edit-field">
               <label class="bdm-edit-label">Booking Status</label>
@@ -1311,6 +1306,7 @@ function paymentStatusLabel(status) {
               <textarea v-model="editNotes" placeholder="Add any notes..." class="bdm-edit-textarea" rows="3"></textarea>
             </div>
 
+            </template>
             <!-- Error -->
             <div v-if="editError" class="bdm-edit-error">
               <AlertCircle :size="13" />{{ editError }}
@@ -1349,8 +1345,8 @@ function paymentStatusLabel(status) {
             </div>
 
             <div class="collection-choices">
-              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="(!!payLink && onlineCollection?.status!=='offered') || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small class="collection-fee-tag free">No collection fee</small></button>
-              <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''; collectionAmount=onlineCollection?.total_amount ?? Number(collectFor.amount)"><strong>Online payment</strong><small class="collection-fee-tag online">{{ collectionRate }}% Bookboll fee + gateway fees</small></button>
+              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="(!!payLink && onlineCollection?.status!=='offered') || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong></button>
+              <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''; collectionAmount=onlineCollection?.total_amount ?? Number(collectFor.amount)"><strong><CreditCard :size="18"/>Online payment</strong><small class="collection-fee-tag online">{{ collectionRate }}% Bookboll fee</small><span class="collection-gateway">+ payment gateway fees</span></button>
             </div>
             <template v-if="collectMode==='offline'">
               <label class="collection-label">How was it paid?</label>
@@ -1360,7 +1356,8 @@ function paymentStatusLabel(status) {
                  double-discounting and read as a bug. Applying a code changes the
                  money collected, so the input is part of ACCEPT_PAYMENTS — read-only
                  roles (Viewer) see an already-applied code but never the apply box. -->
-            <div v-if="!existingPromo && !booking.history_readonly" class="bdm-promo-block">
+            <button v-if="!existingPromo && !booking.history_readonly" class="bdm-promo-toggle" :aria-expanded="promoOpen" @click="promoOpen=!promoOpen; promoApplied=null; promoCode=''; promoError=''"><Tag :size="16"/>Add a promo code<ChevronDown :size="16" :class="{expanded:promoOpen}"/></button>
+            <div v-if="promoOpen && !existingPromo && !booking.history_readonly" class="bdm-promo-block">
               <div class="bdm-promo-header"><Tag :size="14" />{{ existingPromo ? 'Promocode' : 'Apply Promocode' }}</div>
               <div v-if="existingPromo" class="bdm-promo-applied">
                 <Check :size="14" />
@@ -1401,7 +1398,7 @@ function paymentStatusLabel(status) {
             </template>
             <template v-if="collectMode">
               <label class="collection-amount" for="collection-amount">{{collectMode==='offline'?'Amount received':'Amount to collect'}} ({{collectFor.currency}})<input id="collection-amount" v-model="collectionAmount" type="number" inputmode="decimal" min="0" step="any" :disabled="(!!payLink && collectMode==='online') || collectionBusy || markSaving" :aria-invalid="!!collectionError" /></label>
-              <div class="collection-preview"><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
+              <div v-if="Number(collectionAmount)>0 && collectionRemaining>0" class="collection-preview"><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
               <p v-if="collectionIncrease>0" class="collection-total" role="status">{{collectMode==='offline'?'Recording this payment':'After payment'}} increases the booking total by {{collectFor.currency}} {{collectionIncrease.toFixed(2)}}.</p>
               <p v-if="collectionError" role="alert" class="collection-error">{{collectionError}}</p>
               <button v-if="collectMode==='offline'" type="button" class="bdm-collect-confirm" :disabled="!markMethod || markSaving || !(Number(collectionAmount)>0 || collectAmountFor(collectFor)===0)" @click="markPaid(collectFor.id)">{{markSaving?'Saving…':'Mark '+collectFor.currency+' '+Number(collectionAmount || 0).toFixed(2)+' as paid'}}</button>
@@ -1897,4 +1894,5 @@ function paymentStatusLabel(status) {
 .bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-link{margin-top:20px;padding:14px;background:#f3f7fc;border:1px solid #dbe5ef;border-radius:12px;min-width:0}.bdm-collect-link label{display:block;font-size:12px;font-weight:700;color:#40546b;margin-bottom:8px}.bdm-collect-link input{display:block;width:100%;font-size:14px;white-space:nowrap;text-overflow:ellipsis;padding:12px;border:1px solid #c7d8eb;border-radius:8px}.bdm-collect-link-btns>*{min-height:44px;min-width:0;flex:1;display:flex;align-items:center;justify-content:center}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
 @media(max-width:600px){.bdm-collect-backdrop{padding:10px;align-items:center}.bdm-collect{max-height:calc(100dvh - 20px);border-radius:16px;width:100%}.bdm-collect-body{padding:16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}.bdm-collect-head{padding:10px 16px}.bdm-collect input,.bdm-collect select{font-size:16px}.bdm-collect-amt-v{font-size:26px}.bdm-collect-qr{width:180px;height:auto;max-width:100%;aspect-ratio:1}.bdm-promo-input-row{min-width:0}.bdm-promo-input{min-width:0}.bdm-header{flex-wrap:wrap}.bdm-header-actions{flex-wrap:wrap;gap:8px}.bdm-panel{height:100dvh}.bdm-body{min-height:0;overscroll-behavior:contain}}
 @media(max-width:360px){.collection-choices{grid-template-columns:1fr}.collection-choices button{display:flex;align-items:center;justify-content:space-between;gap:8px}.collection-choices small{max-width:135px;margin:0}.bdm-collect-body{padding:12px}}
+.bdm-reservation{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px}.bdm-reservation-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.bdm-reservation-head>span{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)}.bdm-reservation-head button,.bdm-customer-edit{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;border:1px solid var(--border,#dbe4ec);background:var(--surface,#fff);color:#1554be;border-radius:8px;padding:8px 12px;cursor:pointer}.bdm-customer-edit{margin-left:auto;flex:none}.bdm-reservation h3{font-size:17px;line-height:1.45;margin:14px 0 8px}.bdm-reservation p{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;color:var(--text-secondary);margin:0}.bdm-reservation svg{flex:none}.bdm-reservation-time{display:flex;gap:10px;align-items:center;background:var(--bg,#f6f8fa);padding:14px;border-radius:8px;margin-top:18px}.bdm-reservation-time strong,.bdm-reservation-time span{display:block;font-size:14px}.bdm-reservation-time span{margin-top:5px;color:var(--text-secondary)}.bdm-reservation-method{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--text-secondary);font-size:12px}.bdm-promo-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:12px;margin:18px 0 0;border:1px solid var(--border,#dbe4ec);border-radius:9px;background:var(--surface,#fff);color:inherit;cursor:pointer;font-size:13px}.bdm-promo-toggle svg:last-child{margin-left:auto}.bdm-promo-toggle .expanded{transform:rotate(180deg)}.collection-choices strong{display:flex;align-items:center;gap:7px;font-size:14px}.collection-choices strong svg{flex:none}.collection-choices .collection-fee-tag.online{margin-top:10px;white-space:nowrap;padding:5px 8px}.collection-gateway{display:block;margin-top:6px;color:#6b5a39;font-size:11px;line-height:1.4}@media(max-width:360px){.collection-choices button{display:block}.collection-choices .collection-fee-tag.online{max-width:none}.bdm-walkin-title{flex-wrap:wrap}}
 </style>

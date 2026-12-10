@@ -5270,6 +5270,27 @@ class BookingService
     {
         $booking = $this->bookingModel::findOrFail($id);
         if (!$this->mayAccessDashboardBooking($booking)) return sendError('This booking is outside your venue access.', [], 403);
+        if (array_keys($request->all()) === ['customer_id']) {
+            $data=$request->validate(['customer_id'=>'required|integer|exists:users,id']);
+            abort_unless(auth()->user()->hasCapability(Capabilities::MANAGE_BOOKINGS),403);
+            DB::transaction(function()use($booking,$data){
+                $b=$this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+                abort_unless($b->user?->email==='walkin@bookboll.local',409,'This booking already has a customer. Refresh its details.');
+                abort_if(app(BookingOnlineCollections::class)->active($b->id),409,'Close the active checkout before adding customer details.');
+                $customer=User::findOrFail($data['customer_id']);
+                abort_unless($customer->status===User::ACTIVE && $customer->email!=='walkin@bookboll.local',422,'Choose an active customer.');
+                $old=$b->user_id;$b->update(['user_id'=>$customer->id]);
+                $b->payments()->where('user_id',$old)->update(['user_id'=>$customer->id]);
+                $b->invoices()->where('user_id',$old)->update(['user_id'=>$customer->id]);
+                \App\Models\BookingClaim::where('booking_id',$b->id)->whereNull('claimed_at')->update(['expires_at'=>now()]);
+                $links=\App\Models\BookingOnlineCollection::where('booking_id',$b->id)->where('status','offered')->pluck('booking_payment_link_id')->filter();
+                \App\Models\BookingPaymentLink::whereIn('id',$links)->where('status','offered')->update(['status'=>'closed']);
+                \App\Models\BookingOnlineCollection::whereIn('booking_payment_link_id',$links)->where('status','offered')->update(['status'=>'closed']);
+                $b->history()->create(['user_id'=>auth()->id(),'action'=>'customer_updated','description'=>'Walk-in booking assigned to customer #'.$customer->id.'. Previous invitation links closed.']);
+            });
+            $booking->refresh();regenerateBookingInvoice($booking);
+            return sendSuccess('Customer updated',['booking'=>$this->mapDashboardBooking($booking->load(['user','listing','venue','payments','promocode']))]);
+        }
         if ($request->input('booking_status') === 'cancelled') {
             return $this->cancel(new Request(['booking_id'=>$id,'cancel_reason'=>$request->input('notes') ?: 'Cancelled in booking details']));
         }
@@ -5332,6 +5353,10 @@ class BookingService
             return sendError('This booking has a saved promo or rewards allocation. Cancel and rebook to change its price or session; collected payments must use payment review or refund.', [], 422);
         }
         $blocked = DB::transaction(function () use ($booking,$payload) {
+            if(array_intersect(array_keys($payload),['venue_id','listing_id','date','start_time','end_time'])) {
+                $conflict=$this->capacityGuard($payload['listing_id']??$booking->listing_id,$payload['date']??$booking->date,$payload['start_time']??$booking->start_time,$payload['end_time']??$booking->end_time,1,$booking->id);
+                if($conflict)throw \Illuminate\Validation\ValidationException::withMessages(['start_time'=>$conflict]);
+            }
             $booking->refresh();
             $locked=$this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
             abort_if(array_diff(array_keys($payload),['notes']) && app(BookingOnlineCollections::class)->active($locked->id),409,'Close the active online payment link before changing the booking.');
@@ -5341,6 +5366,7 @@ class BookingService
             return false;
         });
         if ($blocked) return sendError('The deposit is being refunded or has been refunded. Cancel this reservation and create a new booking to take a new payment.', [], 409);
+        if(array_intersect(array_keys($payload),['venue_id','listing_id','date','start_time','end_time']))regenerateBookingInvoice($booking->fresh());
         $booking->load(['user', 'listing', 'venue', 'payments', 'promocode']);
 
         return sendSuccess('Booking updated', [

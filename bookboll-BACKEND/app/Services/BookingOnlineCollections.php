@@ -22,9 +22,9 @@ class BookingOnlineCollections
         return $this->createCheckout($collection);
     }
 
-    public function prepare($actor, int $bookingId, ?int $receiptId, $amount = null, ?float $expectedRate = null, bool $offered = false): BookingOnlineCollection
+    public function prepare($actor, int $bookingId, ?int $receiptId, $amount = null, ?float $expectedRate = null, bool $offered = false, bool $pooled = false): BookingOnlineCollection
     {
-        return DB::transaction(function () use ($actor,$bookingId,$receiptId,$amount,$expectedRate,$offered) {
+        return DB::transaction(function () use ($actor,$bookingId,$receiptId,$amount,$expectedRate,$offered,$pooled) {
             $b = Booking::with('listing.venue')->whereKey($bookingId)->lockForUpdate()->firstOrFail();
             abort_unless($actor && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403,'You cannot collect this booking.');
             abort_if($b->status === 'cancelled',409,'This booking is cancelled.');
@@ -41,7 +41,7 @@ class BookingOnlineCollections
             $currency = strtoupper($p->currency ?: $b->currency);
             $minor = Money::toMinor($amount ?? $p->amount,$currency);
             abort_unless($minor > 0 && $minor <= 999999999 && ($amount === null || (float)$amount === Money::toMajor($minor,$currency)),422,'Enter a positive amount using the currency’s precision.');
-            abort_if(StripeMinimumCharge::isBelowFloor(Money::toMajor($minor,$currency),$currency),422,StripeMinimumCharge::adminMessage(Money::toMajor($minor,$currency),$currency));
+            abort_if(!$pooled && StripeMinimumCharge::isBelowFloor(Money::toMajor($minor,$currency),$currency),422,StripeMinimumCharge::adminMessage(Money::toMajor($minor,$currency),$currency));
             if ($active = $this->active($b->id)) {
                 abort_unless((int)$active->source_payment_id === (int)$p->id && $active->amount_minor === $minor,409,'Close the current payment link before changing the amount.');
                 return $active;

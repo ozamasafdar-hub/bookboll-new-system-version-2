@@ -159,6 +159,64 @@ it('offers one combined walk-in link without sending messages and requires accou
     $this->get('/payment/success/'.$session)->assertOk()->assertSee($a->booking_id)->assertSee($b->booking_id);
 });
 
+it('allocates a custom combined amount exactly and updates each invoice only after payment',function($amount,$expected){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $b->update(['total_price'=>200,'subtotal'=>200]);$b->payments()->where('type','full')->update(['amount'=>200]);
+    $body=['booking_ids'=>[$b->id,$a->id],'amount'=>$amount,'expected_amounts'=>[$a->id=>100,$b->id=>200]];
+    $response=$this->actingAs($this->owner)->postJson('/api/admin/bookings/shared-payment-link',$body)->assertOk()->assertJsonPath('success',true);
+    $link=\App\Models\BookingPaymentLink::findOrFail($response->json('data.id'));
+    $again=$this->postJson('/api/admin/bookings/shared-payment-link',$body)->assertOk();expect($again->json('data.id'))->toBe($link->id);
+    expect((float)$a->fresh()->total_price)->toBe(100.0)->and((float)$b->fresh()->total_price)->toBe(200.0);
+    $rows=\App\Models\BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->get();
+    expect($rows->pluck('amount_minor')->all())->toBe($expected)->and($rows->sum('amount_minor'))->toBe(\App\Support\Money::toMinor($amount,'QAR'));
+    $token=\Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue($result['error']??'');
+    foreach([$a,$b] as $i=>$booking){
+        $initial=$i===0?100:200;$part=$expected[$i]/100;$fresh=$booking->fresh();
+        expect((float)$fresh->total_price)->toBe(max((float)$initial,$part))
+            ->and((float)$fresh->payments()->where('method','online')->where('status','paid')->sum('amount'))->toBe($part)
+            ->and((float)$fresh->payments()->where('status','pending')->sum('amount'))->toBe(max(0.0,$initial-$part))
+            ->and(app(\App\Support\BookingPaymentSync::class)->invoiceIsCurrent($fresh))->toBeTrue();
+    }
+    $count=Payment::count();app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));expect(Payment::count())->toBe($count);
+})->with([[80.01,[2667,5334]],[350.01,[11667,23334]]]);
+
+it('rejects stale and imprecise custom totals without creating collections',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');$this->actingAs($this->owner);
+    $body=['booking_ids'=>[$a->id,$b->id],'amount'=>80,'expected_amounts'=>[$a->id=>100,$b->id=>99]];
+    $this->postJson('/api/admin/bookings/shared-payment-link',$body)->assertStatus(409);
+    unset($body['expected_amounts']);$body['amount']=80.001;
+    $this->postJson('/api/admin/bookings/shared-payment-link',$body)->assertStatus(422);
+    expect(\App\Models\BookingOnlineCollection::count())->toBe(0);
+    expect(\App\Services\BookingPaymentLinks::allocateTotal(100,[1=>100,2=>100,3=>100]))->toBe([1=>34,2=>33,3=>33]);
+});
+
+it('assigns only the selected walk-in booking and its receipts and closes stale invitations',function(){
+    $walkin=User::factory()->create(['email'=>'walkin@bookboll.local']);$walkin->assignRole('customer');
+    $a=shareableArrival($this,$walkin);$b=shareableArrival($this,$walkin,'21:00');
+    $token=sharedLinkToken($this,[$a->id,$b->id]);
+    $this->actingAs($this->owner)->putJson('/api/admin/bookings/'.$a->id.'/dashboard',['customer_id'=>$this->customer->id])->assertOk()->assertJsonPath('success',true);
+    expect($a->fresh()->user_id)->toBe($this->customer->id)->and($b->fresh()->user_id)->toBe($walkin->id)
+        ->and($a->payments()->where('user_id','!=',$this->customer->id)->count())->toBe(0)
+        ->and($a->invoices()->where('user_id','!=',$this->customer->id)->count())->toBe(0)
+        ->and((float)$a->fresh()->total_price)->toBe(100.0)->and($walkin->fresh()->email)->toBe('walkin@bookboll.local');
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertStatus(410);
+});
+
+it('prevents a walk-in customer edit during checkout and rejects occupied reservation edits',function(){
+    $walkin=User::factory()->create(['email'=>'walkin@bookboll.local']);$walkin->assignRole('customer');
+    $a=shareableArrival($this,$walkin);$token=sharedLinkToken($this,[$a->id]);
+    $row=\App\Models\BookingOnlineCollection::sole();$row->update(['status'=>'open']);
+    $this->actingAs($this->owner)->putJson('/api/admin/bookings/'.$a->id.'/dashboard',['customer_id'=>$this->customer->id])->assertStatus(409);
+    expect($a->fresh()->user_id)->toBe($walkin->id);$row->update(['status'=>'closed']);
+    $this->listing->update(['max_bookings_per_slot'=>1]);$b=shareableArrival($this,$walkin,'21:00');
+    $this->putJson('/api/admin/bookings/'.$a->id.'/dashboard',['booking_date'=>$this->date,'start_time'=>'21:00','end_time'=>'22:00'])->assertStatus(422);
+    expect($a->fresh()->start_time)->toBe($a->start_time);
+});
+
 it('allows offline collection while a shared link is only offered and rejects its stale balance',function(){
     $booking=shareableArrival($this);$due=$booking->payments()->whereIn('type',['full','remaining'])->sole();
     $token=sharedLinkToken($this,[$booking->id]);

@@ -16,21 +16,46 @@ class BookingPaymentLinks
         return rtrim($base,'/').'/pay-booking#token='.Crypt::decryptString($link->token_encrypted);
     }
 
-    public function issue($actor, array $ids, $amount=null, ?int $receiptId=null, ?float $rate=null): BookingPaymentLink {
+    /** Largest-remainder allocation; ties follow ascending booking ID. */
+    public static function allocateTotal(int $total, array $weights): array {
+        $sum=array_sum($weights); abort_unless($total>0 && $sum>0,422,'Enter a positive amount.');
+        $parts=[];$fractions=[];
+        foreach($weights as $id=>$weight){$exact=$total*($weight/$sum);$parts[$id]=(int)floor($exact);$fractions[$id]=$exact-$parts[$id];}
+        arsort($fractions,SORT_REGULAR);$left=$total-array_sum($parts);
+        foreach(array_keys($fractions) as $id){if($left--<=0)break;$parts[$id]++;}
+        abort_unless(min($parts)>0,422,'Increase the amount or select fewer bookings so each receives a payment.');
+        return $parts;
+    }
+
+    public function issue($actor, array $ids, $amount=null, ?int $receiptId=null, ?float $rate=null, array $expected=[]): BookingPaymentLink {
         $ids=array_values(array_unique(array_map('intval',$ids)));sort($ids);
         abort_unless(count($ids)>0 && count($ids)<=100,422,'Choose between 1 and 100 bookings.');
-        abort_if(count($ids)>1 && ($amount!==null || $receiptId!==null),422,'Combined links collect the outstanding balance of each selected booking.');
-        return DB::transaction(function () use ($actor,$ids,$amount,$receiptId,$rate) {
+        abort_if(count($ids)>1 && $receiptId!==null,422,'Choose a receipt only for a single booking.');
+        return DB::transaction(function () use ($actor,$ids,$amount,$receiptId,$rate,$expected) {
             $bookings=Booking::with('user')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($bookings->count()===count($ids),404);
             foreach($bookings as $b) abort_unless($actor && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403);
             abort_unless($bookings->pluck('user_id')->unique()->count()===1,422,'Combine bookings for the same customer only.');
+            $sources=[];$weights=[];$currencies=[];
+            foreach($bookings as $b){
+                $q=$b->payments()->whereIn('type',['full','remaining'])->whereIn('status',['pending','unpaid'])->where('method','!=','online');
+                if($receiptId)$q->whereKey($receiptId);
+                $p=$q->lockForUpdate()->first();abort_unless($p,422,'Select an unpaid on-arrival balance.');
+                $currency=strtoupper($p->currency ?: $b->currency);$currencies[]=$currency;$sources[$b->id]=$p;
+                $weights[$b->id]=Money::toMinor($p->amount,$currency);
+                abort_if(array_key_exists($b->id,$expected) && Money::toMinor($expected[$b->id],$currency)!==$weights[$b->id],409,'An outstanding balance changed. Refresh the bookings before creating a link.');
+            }
+            abort_unless(count(array_unique($currencies))===1,422,'Choose bookings in the same currency.');
+            $currency=$currencies[0];$total=$amount===null?array_sum($weights):Money::toMinor($amount,$currency);
+            abort_unless($total>0 && $total<=999999999 && ($amount===null || (float)$amount===Money::toMajor($total,$currency)),422,'Enter a positive amount using the currency’s precision.');
+            abort_if(\App\Support\StripeMinimumCharge::isBelowFloor(Money::toMajor($total,$currency),$currency),422,\App\Support\StripeMinimumCharge::adminMessage(Money::toMajor($total,$currency),$currency));
+            $parts=self::allocateTotal($total,$weights);
             $existing=BookingOnlineCollection::where('booking_id',$ids[0])->whereIn('status',['offered','creating','open'])->latest('id')->first();
             if($existing?->booking_payment_link_id) {
                 $old=BookingPaymentLink::find($existing->booking_payment_link_id);
                 $oldRows=BookingOnlineCollection::whereIn('id',$old?->collection_ids ?? [])->orderBy('booking_id')->get();
                 if($old && $old->status!=='closed' && $old->expires_at->isFuture() && $bookings->every(fn($b)=>!in_array($b->status,['cancelled','refunded'])) && $oldRows->pluck('booking_id')->map(fn($id)=>(int)$id)->all()===$ids
-                    && ($amount===null ? $oldRows->every(fn($c)=>$c->amount_minor===$c->outstanding_minor) : $existing->amount_minor===Money::toMinor($amount,$existing->currency))
+                    && $oldRows->every(fn($c)=>$c->amount_minor===$parts[$c->booking_id])
                     && ($receiptId===null || (int)$existing->source_payment_id===$receiptId)
                     && ($rate===null || (float)$existing->fee_rate===$rate)
                     && $oldRows->every(fn($c)=>in_array($c->status,['offered','creating','open'],true)
@@ -40,7 +65,7 @@ class BookingPaymentLinks
             $collections=[];
             foreach($bookings as $b) {
                 abort_if(app(BookingOnlineCollections::class)->active($b->id),409,'Close the current checkout before creating a different link.');
-                $collections[]=app(BookingOnlineCollections::class)->prepare($actor,$b->id,$receiptId,$amount,$rate,true);
+                $collections[]=app(BookingOnlineCollections::class)->prepare($actor,$b->id,$sources[$b->id]->id,Money::toMajor($parts[$b->id],$currency),$rate,true,count($ids)>1);
             }
             abort_unless(collect($collections)->pluck('currency')->unique()->count()===1,422,'Choose bookings in the same currency.');
             $token=bin2hex(random_bytes(32));
@@ -53,8 +78,8 @@ class BookingPaymentLinks
     }
 
     public function create(Request $r) {
-        $data=$r->validate(['booking_ids'=>'required|array|min:1|max:100','booking_ids.*'=>'required|integer|distinct']);
-        $link=$this->issue($r->user(),$data['booking_ids']);
+        $data=$r->validate(['booking_ids'=>'required|array|min:1|max:100','booking_ids.*'=>'required|integer|distinct','amount'=>'nullable|numeric|gt:0','expected_amounts'=>'sometimes|array','expected_amounts.*'=>'numeric|min:0']);
+        $link=$this->issue($r->user(),$data['booking_ids'],$data['amount']??null,null,null,$data['expected_amounts']??[]);
         return sendSuccess('Payment link ready',$this->staffSummary($link));
     }
 
@@ -68,7 +93,7 @@ class BookingPaymentLinks
             $p=$b->payments->first(fn($p)=>in_array($p->type,['full','remaining']) && in_array($p->status,['pending','unpaid']) && $p->method!=='online');
             $ready=$p && $b->status!=='cancelled' && app(ProviderStripeService::class)->available($b->listing->venue);
             $rows[]=['id'=>$b->id,'reference'=>$b->booking_id,'listing'=>$b->listing->name,'date'=>substr((string)$b->date,0,10),
-                'start_time'=>$b->start_time,'end_time'=>$b->end_time,'currency'=>$p?->currency ?: $b->currency,'amount'=>(float)($p?->amount ?? 0),
+                'start_time'=>$b->start_time,'end_time'=>$b->end_time,'currency'=>$p?->currency ?: $b->currency,'amount'=>(float)($p?->amount ?? 0),'booking_total'=>(float)$b->total_price,
                 'fee_rate'=>\App\Support\CommissionPolicy::resolve($b->listing,'collection')['rate'],'available'=>(bool)$ready];
         }
         return sendSuccess('Payment link options',['bookings'=>$rows]);
