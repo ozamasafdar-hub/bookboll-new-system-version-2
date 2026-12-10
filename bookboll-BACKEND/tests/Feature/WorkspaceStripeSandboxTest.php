@@ -94,6 +94,22 @@ it('guards dashboard collection links with sandbox keys and dashboard account ac
     expect($middleware->handle($request,$next)->getStatusCode())->toBe(409);
 });
 
+it('allows shared membership checkout only through the configured sandbox', function () {
+    $middleware=new PaymentsPreviewAccess(); $next=fn()=>response()->json(['reached'=>true]);
+    $path='/api/membership-payment/11111111-1111-4111-8111-111111111111/checkout';
+    // The controller checks credit ownership; guests can continue to sandbox card checkout.
+    expect($middleware->handle(Request::create($path,'POST'),$next)->getStatusCode())->toBe(200);
+    Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'customer@example.com','workspace_access'=>false]));
+    expect($middleware->handle(Request::create($path,'POST'),$next)->getStatusCode())->toBe(200);
+    foreach ([$path.'/extra','/api/membership-payment/not-a-reference/checkout'] as $invalid) {
+        expect($middleware->handle(Request::create($invalid,'POST'),$next)->getStatusCode())->toBe(409);
+    }
+    config(['preview.stripe_sandbox'=>false]);
+    expect($middleware->handle(Request::create($path,'POST'),$next)->getStatusCode())->toBe(409);
+    config(['preview.stripe_sandbox'=>true,'services.stripe.secret'=>'sk_live_Copied']);
+    expect($middleware->handle(Request::create($path,'POST'),$next)->getStatusCode())->toBe(409);
+});
+
 it('allows authenticated customer accounts while leaving unrelated integrations blocked', function () {
     $middleware=new PaymentsPreviewAccess();
     $request=Request::create('/api/customer/payments/create-checkout-session','POST');

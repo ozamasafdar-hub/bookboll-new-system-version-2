@@ -20,6 +20,7 @@ final class WorkspaceStripeSandbox
         if (!self::enabled()) return false;
         $path = $request->path();
         return ($request->isMethod('POST') && in_array($path, ['api/customer/payments/create-checkout-session', 'api/customer/loyalty/checkout-quote', 'api/admin/bookings/dashboard-payment-link', 'api/admin/bookings/shared-payment-link', 'api/customer/booking-payment-links/checkout'], true))
+            || ($request->isMethod('POST') && preg_match('#^api/membership-payment/[0-9a-fA-F-]{36}/checkout$#D', $path))
             || ($request->isMethod('GET') && preg_match('#^api/customer/payments/checkout-session/cs_test_[A-Za-z0-9]+$#D', $path))
             || ($request->isMethod('POST') && preg_match('#^api/customer/payments/checkout-session/cs_test_[A-Za-z0-9]+/abandon$#D', $path));
     }

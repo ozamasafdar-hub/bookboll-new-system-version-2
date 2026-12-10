@@ -61,6 +61,7 @@ class PaymentsPreviewAccess
         }
         // Claim links authenticate their own random capability. Customer account
         // ownership checks still apply and deliveries remain disabled in preview.
+        if ($request->isMethod('POST') && preg_match('#^api/membership-payment/[0-9a-fA-F-]{36}/checkout$#D', $request->path())) return $next($request);
         if ($request->is('api/customer/booking-claims/inspect', 'api/customer/booking-claims/claim', 'api/customer/booking-payment-links/inspect', 'api/customer/booking-payment-links/checkout')) return $next($request);
         $user = Auth::guard('sanctum')->user();
         if (!$user && !in_array($request->method(), ['GET','HEAD','OPTIONS'], true)) {
