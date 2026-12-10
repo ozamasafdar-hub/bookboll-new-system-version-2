@@ -44,7 +44,7 @@ const refundTotal = booking => {
         <div><b>{{ row.gateway_fee.converted ? '≈ ' : '' }}{{ money(row.gateway_fee.net_share, row.currency) }}</b></div>
       </div>
       </template>
-      <div class="pay-booking-actions"><button v-if="booking.id && visibleBookingRow(booking)" class="btn primary" @click="$emit('booking',visibleBookingRow(booking))">View booking</button><RecordLinks :booking-id="booking.id" :member-id="booking.allocations.find(row=>row.member_id)?.member_id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
+      <div class="pay-booking-actions"><button v-if="booking.id && visibleBookingRow(booking)" class="btn primary" @click="$emit('booking',visibleBookingRow(booking))">View booking</button><RecordLinks :booking-id="booking.id" :member-id="booking.allocations.find(row=>row.member_id)?.member_id" :booking-ref="booking.reference" :payment-id="booking.allocations[0]?.source_payment_id" :treasury-label="booking.allocations.some(row=>row.category==='owned_online')?'Bookboll wallet record':'Bookboll earnings'" current="payment" hide-booking @navigate="$emit('navigate')"/></div>
       <details class="pay-allocation-records"><summary>Original records</summary><p v-for="row in booking.allocations" :key="row.id"><span>{{row.payment_id||'#'+row.id}}</span><b>{{money(row.amount,row.currency)}}</b></p></details>
     </section>
   </div>

@@ -603,3 +603,22 @@ it('shows one refund per refund action across a checkout while preserving exact 
     $filtered=$this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1&booking_id='.$q->booking_id)->assertOk()->json('data.entries.data');
     expect(collect($filtered)->firstWhere('kind','refund')['amount_minor'])->toBe(-7200);
 });
+
+it('sorts the entire provider statement before pagination using record dates and keeps historical balances',function(){
+    $w=$this->ledger->wallet($this->business->id,'AUD');$ids=[];
+    foreach(range(1,27) as $n){
+        $e=$w->entries()->create(['event_key'=>'sort-'.$n,'description'=>'Sorting fixture','type'=>'adjustment','amount_minor'=>$n*100,'available_at'=>now()->subDay(),'stripe_settlement_required'=>false]);
+        $e->forceFill(['created_at'=>now()->subDays($n)])->save();$ids[]=$e->id;
+    }
+    $this->actingAs($this->owner);$path='/api/admin/business-wallets/'.$w->id.'/entries?statement=1';
+    $rows=$this->getJson($path)->assertOk()->json('data.entries.data');
+    expect(array_column($rows,'id'))->toBe(array_slice($ids,0,25));
+    $firstBalance=$rows[0]['balance_after_minor'];
+    $asc=$this->getJson($path.'&sort=date&direction=asc')->assertOk()->json('data.entries.data');
+    expect($asc[0]['id'])->toBe($ids[26]);
+    $byAmount=$this->getJson($path.'&sort=amount&direction=desc')->assertOk()->json('data.entries.data');
+    expect($byAmount[0]['amount_minor'])->toBe(2700);
+    $page2=$this->getJson($path.'&sort=amount&direction=desc&page=2')->assertOk()->json('data.entries.data');
+    expect(array_column($page2,'id'))->toBe([$ids[1],$ids[0]])->and($page2[1]['balance_after_minor'])->toBe($firstBalance);
+    $this->getJson($path.'&sort=invalid')->assertStatus(422);
+});

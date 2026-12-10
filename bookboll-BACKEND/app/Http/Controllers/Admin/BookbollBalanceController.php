@@ -23,7 +23,7 @@ class BookbollBalanceController extends Controller
     {
         return $r->validate(['mode'=>'nullable|in:recorded,simulation,wise_sandbox','search'=>'nullable|string|max:100',
             'from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d'.($r->filled('from')?'|after_or_equal:from':''),
-            'page'=>'nullable|integer|min:1','channel'=>'nullable|in:marketplace,site,admin','status'=>'nullable|string|max:40']);
+            'sort'=>'nullable|in:date,amount,transaction,balance,status','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1','channel'=>'nullable|in:marketplace,site,admin','status'=>'nullable|string|max:40']);
     }
 
     public function index(Request $r, BookbollTreasury $service, BookbollEarnings $earnings)
@@ -143,6 +143,9 @@ class BookbollBalanceController extends Controller
                 && (empty($d['channel']) || $x['channel'] === $d['channel'])
                 && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : $x['state']===$d['status']));
         })->values();
+        $sort=['date'=>'created_at','amount'=>'amount_minor','transaction'=>'description','balance'=>'balance_after_minor','status'=>'state'][$d['sort']??'date'];
+        $direction=$d['direction']??'desc';
+        $rows=$rows->sortBy([[$sort,$direction],['key',$direction]])->values();
         $page=(int)($d['page']??1);
         return sendSuccess('Bookboll wallet transactions',['entries'=>new LengthAwarePaginator($rows->forPage($page,25)->values(),$rows->count(),25,$page)]);
     }
@@ -179,7 +182,7 @@ class BookbollBalanceController extends Controller
         if (!empty($d['search'])) $q->where('description','like','%'.addcslashes($d['search'],'%_\\').'%');
         if (!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
         if (!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);
-        return sendSuccess('Company cash activity',['entries'=>$q->latest('id')->paginate(25)]);
+        return sendSuccess('Company cash activity',['entries'=>$q->orderBy(['date'=>'created_at','amount'=>'amount_minor','transaction'=>'description','balance'=>'balance_after_minor','status'=>'type'][$d['sort']??'date'],$d['direction']??'desc')->orderBy('id',$d['direction']??'desc')->paginate(25)]);
     }
 
     public function earning(Request $r, int $id, BookbollEarnings $service)
@@ -204,7 +207,7 @@ class BookbollBalanceController extends Controller
         if(!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
         if(!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);
         if(!empty($d['search'])) $q->where(fn($q)=>$q->where('id',$d['search'])->orWhere('external_id',$d['search'])->orWhere('notes','like','%'.addcslashes($d['search'],'%_\\').'%'));
-        return sendSuccess('Company bank transfers',['entries'=>$q->latest('id')->paginate(25)]);
+        return sendSuccess('Company bank transfers',['entries'=>$q->orderBy(['date'=>'created_at','amount'=>'debit_minor','transaction'=>'id','balance'=>'debit_minor','status'=>'status'][$d['sort']??'date'],$d['direction']??'desc')->orderBy('id',$d['direction']??'desc')->paginate(25)]);
     }
 
     public function simulate(Request $r, BookbollTreasury $service)

@@ -5,7 +5,7 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import { apiFetch } from '../lib/api.js'
 import { shortPaymentRef } from '../lib/paymentReport.js'
-const props=defineProps({bookingId:[String,Number],memberId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,providerShare:Boolean,hideBooking:Boolean,hideWallet:Boolean})
+const props=defineProps({bookingId:[String,Number],memberId:[String,Number],bookingRef:String,paymentId:[String,Number],current:String,providerShare:Boolean,hideBooking:Boolean,hideWallet:Boolean,treasuryLabel:{type:String,default:'Bookboll earnings'}})
 const emit=defineEmits(['navigate'])
 const {can,isSuperAdmin,isProviderScoped}=useCurrentUser(), wallet=ref(null), earnings=ref(false), adjustments=ref([])
 const mayBook=computed(()=>[CAP.VIEW_BOOKINGS,CAP.MANAGE_BOOKINGS,CAP.VIEW_CALENDAR].some(can))
@@ -35,7 +35,7 @@ watch(()=>[props.paymentId,isSuperAdmin.value,isProviderScoped.value,props.curre
  <router-link @click="emit('navigate')" v-if="!hideBooking&&current!=='booking'&&bookingId&&mayBook" :to="{path:'/bookings',query:{booking:String(bookingId)}}">View booking <ArrowUpRight :size="13"/></router-link>
  <router-link @click="emit('navigate')" v-if="current!=='payment'&&mayPay&&(paymentId||bookingRef)" :to="paymentTo">{{paymentId?shortPaymentRef({id:paymentId}):'View payments'}} <ArrowUpRight :size="13"/></router-link>
  <router-link @click="emit('navigate')" v-if="!hideWallet&&current!=='wallet'&&wallet" :to="{path:'/payment-setup',query:{business:String(wallet.business_id),wallet:String(wallet.id),entry:wallet.entry||undefined,booking:wallet.entry?undefined:String(bookingId)}}">{{wallet.entry?'Wallet entry #'+wallet.entry:'View wallet activity'}} <ArrowUpRight :size="13"/></router-link>
- <router-link @click="emit('navigate')" v-if="earnings" :to="{path:'/bookboll-balance',query:{payment:String(paymentId)}}">Bookboll earnings <ArrowUpRight :size="13"/></router-link>
+ <router-link @click="emit('navigate')" v-if="earnings" :to="{path:'/bookboll-balance',query:{payment:String(paymentId)}}">{{treasuryLabel}} <ArrowUpRight :size="13"/></router-link>
  <router-link v-for="adjustment in adjustments" :key="adjustment.entry" @click="emit('navigate')" :to="{path:'/payment-setup',query:{business:String(adjustment.business_id),wallet:String(adjustment.id),entry:String(adjustment.entry)}}">{{adjustment.label}} #{{adjustment.entry}} <ArrowUpRight :size="13"/></router-link>
 </nav></template>
 <style scoped>.record-links{display:flex;gap:10px 18px;flex-wrap:wrap;margin:14px 0 0}.record-links:empty{display:none}.record-links a{display:inline-flex;gap:5px;align-items:center;color:var(--primary);text-decoration:none;font-size:12px;font-weight:600;min-height:30px}.record-links a:hover{text-decoration:underline}.record-links a:focus-visible{outline:2px solid var(--primary);outline-offset:3px}</style>

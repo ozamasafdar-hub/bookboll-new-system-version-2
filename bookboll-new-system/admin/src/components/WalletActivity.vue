@@ -1,4 +1,5 @@
 <script setup>
+import StatementSortButton from './StatementSortButton.vue'
 import WalletDrawer from "./WalletDrawer.vue"
 import EstimatedAmount from './EstimatedAmount.vue'
 import RefundAttribution from './RefundAttribution.vue'
@@ -107,6 +108,7 @@ const pagination=computed(()=>props.detail?.entries||{})
 const filterCount=computed(()=>['from','to','channel','type','state'].filter(k=>props.filters[k]).length)
 const filtered=computed(()=>filterCount.value||props.filters.search||props.filters.booking_id||props.filters.entry_id)
 const invalidDates=computed(()=>props.filters.from&&props.filters.to&&props.filters.from>props.filters.to)
+function sortBy(field){emit('update:filters',{...props.filters,sort:field,direction:(props.filters.sort||'date')===field&&(props.filters.direction||'desc')==='desc'?'asc':'desc',page:1})}
 function setFilter(k,v){emit('update:filters',{...props.filters,[k]:v,page:1})}
 function clearFilters(){clearTimeout(searchTimer);search.value='';emit('update:filters',{from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:'',page:1})}
 function searchChanged(){clearTimeout(searchTimer);searchTimer=setTimeout(()=>setFilter('search',search.value.trim()),300)}
@@ -145,7 +147,7 @@ function period(value){
  </div>
  <div class="wa-result-bar"><span role="status">{{loading?'Updating…':(pagination.total||0)+' '+(pagination.total===1?'transaction':'transactions')}} · {{wallet.currency||'Settlement currency not assigned yet'}}</span><span v-if="filters.state==='next_month'" class="wa-filter-chip">Under process <button class="wa-icon" aria-label="Clear processing filter" @click="setFilter('state','')"><X :size="13"/></button></span><span v-if="filters.booking_id" class="wa-filter-chip">One booking <button class="wa-icon" aria-label="Show all bookings" @click="setFilter('booking_id','')"><X :size="13"/></button></span><span v-if="filters.entry_id" class="wa-filter-chip">Linked adjustment / entry</span><button v-if="filtered" class="wa-text-button" @click="clearFilters">Clear filters</button></div>
  <div ref="tableElement" class="wa-table-wrap" :aria-busy="loading"><table class="wa-table wa-statement">
-  <thead><tr><th>Date</th><th>Transaction</th><th>Status</th><th class="wa-number">Amount</th><th class="wa-number">Balance after</th><th><span class="wa-sr">Details</span></th></tr></thead>
+  <thead><tr><th><StatementSortButton field="date" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Record date" @sort="sortBy"/></th><th><StatementSortButton field="transaction" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Transaction" @sort="sortBy"/></th><th>Status</th><th class="wa-number"><StatementSortButton field="amount" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Amount" @sort="sortBy"/></th><th class="wa-number"><StatementSortButton field="balance" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Balance after" @sort="sortBy"/></th><th><span class="wa-sr">Details</span></th></tr></thead>
   <tbody><tr v-for="e in entries" :key="e.statement_id" :class="{'wa-focused':e.statement_id===focusedStatement}" :aria-current="e.statement_id===focusedStatement ? 'true' : undefined">
    <td class="ws-date">{{date(e.created_at)}}<small>{{time(e.created_at)}}</small></td>
    <td class="ws-description">

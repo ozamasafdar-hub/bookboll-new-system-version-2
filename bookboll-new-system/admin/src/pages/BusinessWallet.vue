@@ -29,7 +29,7 @@ async function reviewQueued(p){businessId.value=String(p.business_id);await next
 let entryRequest=0, loadRequest=0, selectionInitialized=false, selecting=false, entriesTimer, indexAbort, entryAbort, activeEntryKey='', activeEntries
 const shortDate=v=>v?new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',timeZone:wallet.value?.timezone||undefined}):'—'
 function closeManagement(){if(!busy.value){bankOpen.value=false;review.value=null}}
-const filters=ref({from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:String(route.query.booking||''),entry_id:String(route.query.entry||''),page:1})
+const filters=ref({sort:'date',direction:'desc',from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:String(route.query.booking||''),entry_id:String(route.query.entry||''),page:1})
 const bankOpen=ref(false),bank=ref({}),confirmed=ref(false),autoPayout=ref(true),review=ref(null),notes=ref(''),receipt=ref(null)
 const business=computed(()=>data.value?.businesses.find(b=>String(b.id)===businessId.value))
 const wallets=computed(()=>businessAudWallets(data.value,businessId.value))

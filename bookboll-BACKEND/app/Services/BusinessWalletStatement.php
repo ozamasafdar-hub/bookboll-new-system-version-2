@@ -74,7 +74,9 @@ class BusinessWalletStatement
             COALESCE(SUM(CASE WHEN net_minor < 0 THEN -net_minor ELSE 0 END),0) AS money_out_minor,
             COALESCE(SUM(net_minor),0) AS net_minor')->first();
         $summary = array_map('intval', (array)$totals);
-        $page = $query->orderByDesc('first_id')->paginate(25);
+        $sort = ['date'=>'recorded_at','amount'=>'net_minor','transaction'=>'kind','balance'=>'balance_after_minor'][$filters['sort'] ?? 'date'] ?? 'recorded_at';
+        $direction = ($filters['direction'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+        $page = $query->orderBy($sort,$direction)->orderBy('first_id',$direction)->paginate(25);
         $rows = BusinessWalletEntry::where('wallet_id',$wallet->id)->whereIn('id',$page->getCollection()->pluck('entry_id'))->with([
             'booking:id,booking_id,listing_id,venue_id,date,start_time,end_time,status,financial_context',
             'booking.listing:id,name','booking.venue:id,name',

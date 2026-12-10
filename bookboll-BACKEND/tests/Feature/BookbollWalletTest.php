@@ -183,3 +183,20 @@ it('keeps a shared charge clearing status separate from a refunded booking',func
     expect($cleared['stripe_availability']['balance_status'])->toBe('available')
         ->and($cleared['state'])->toBe('Cleared for payout')->and($cleared['adjustment_status'])->toBe('Partially refunded / reversed');
 });
+
+it('sorts company wallet by record date rather than future paid dates and preserves ledger balances across sorting',function(){
+    $old=bwPayment($this);$new=bwPayment($this,'bookboll','bookboll');
+    $old->forceFill(['created_at'=>now()->subDays(2),'paid_at'=>now()->addMonth()])->saveQuietly();
+    $new->forceFill(['created_at'=>now()->subDay(),'paid_at'=>now()->subWeek()])->saveQuietly();
+    $path='/api/admin/bookboll-balance/statement';
+    $rows=$this->getJson($path)->assertOk()->json('data.entries.data');
+    expect(array_column($rows,'payment_id'))->toBe([$new->id,$old->id]);
+    $balances=array_column($rows,'balance_after_minor','payment_id');
+    $asc=$this->getJson($path.'?sort=date&direction=asc')->assertOk()->json('data.entries.data');
+    expect(array_column($asc,'payment_id'))->toBe([$old->id,$new->id]);
+    foreach($asc as $row)expect($row['balance_after_minor'])->toBe($balances[$row['payment_id']]);
+    $amount=$this->getJson($path.'?sort=amount&direction=desc')->assertOk()->json('data.entries.data');
+    expect(array_column($amount,'payment_id'))->toBe([$new->id,$old->id]);
+    $this->getJson($path.'?sort=invalid')->assertStatus(422);
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$new->id.'/link')->assertOk()->assertJsonPath('data.available',true);
+});

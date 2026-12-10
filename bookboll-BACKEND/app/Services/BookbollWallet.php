@@ -27,6 +27,8 @@ class BookbollWallet
         $movements ??= DB::table('stripe_reversal_movements')->where('charge_id',$p->charge_id)->whereNotNull('allocations')->get();
         $fx = ($p->processing_cost['payer']??'')==='bookboll' ? (int)$movements->sum(fn($m)=>json_decode($m->allocations,true)[$p->id]['fx_minor']??0) : 0;
         $row = $this->earnings->row($p,$fx);
+        // Wallet chronology follows when the receipt was recorded, not its paid/service date.
+        $row['created_at'] = $p->created_at;
         $state ??= $this->availability->paymentStates([$p->id])[$p->id] ?? [];
         $operator = $p->financial_context['operator'] ?? '';
         $owned = $operator === 'bookboll' || ($p->source_type==='event_join' && !empty($p->financial_context['event_join_forfeited_at']));
