@@ -418,7 +418,7 @@ class GeographyService
         if ($request->isMethod('put')) {
             $rules = ['values' => 'required|array:'.implode(',', array_keys(MarketSettings::DEFAULTS))];
             foreach (MarketSettings::DEFAULTS as $key => $default) {
-                $rules['values.'.$key] = (in_array($key, [...MarketSettings::SITE_KEYS, 'program', 'booking_offline', 'booking_collection', 'comeback_enabled', 'comeback_discount_pct'], true) ? 'sometimes|nullable|' : ($scope === 'global' ? 'required|' : 'present|nullable|'))
+                $rules['values.'.$key] = (in_array($key, [...MarketSettings::SITE_KEYS, 'program', 'booking_offline', 'booking_collection', 'membership_collection', 'comeback_enabled', 'comeback_discount_pct'], true) ? 'sometimes|nullable|' : ($scope === 'global' ? 'required|' : 'present|nullable|'))
                     .(is_bool($default) ? 'boolean' : 'numeric|min:0|max:100');
             }
             $values = $request->validate($rules)['values'];

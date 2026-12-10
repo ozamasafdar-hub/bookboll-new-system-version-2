@@ -50,13 +50,14 @@ class MembershipCollectionController extends Controller
 
     public function link(Request $request, int $id)
     {
-        $data = $request->validate(['charge_id' => 'required|integer']);
+        $data = $request->validate(['charge_id' => 'required|integer', 'amount' => 'sometimes|numeric|decimal:0,2|gt:0|max:1000000', 'expected_fee_rate'=>'sometimes|numeric|between:0,100']);
         $member = $this->member($request, $id);
-        $order = DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id), 3);
+        $order = DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id, 'dashboard', null, isset($data['amount']) ? (float)$data['amount'] : null, isset($data['expected_fee_rate']) ? (float)$data['expected_fee_rate'] : null), 3);
 
         return sendSuccess('Payment link ready', [
             'url' => $this->collections->link($order),
             'fee_rate' => $order->terms['platform_fee']['rate'] ?? 10.0,
+            'amount' => \App\Support\Money::toMajor($order->amount_minor, $order->currency),
             'qr_url' => rtrim(config('app.url'), '/').'/api/membership-pay/'.$order->reference,
         ]);
     }

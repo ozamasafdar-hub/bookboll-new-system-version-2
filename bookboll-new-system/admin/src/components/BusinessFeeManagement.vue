@@ -13,7 +13,8 @@ const targetName = computed(() => props.venue?.name || props.business?.business_
 const endpoint = computed(() => isVenue.value ? `/admin/venues/${props.venue.id}/booking-fees` : `/admin/businesses/${props.business.business_id}/booking-fees`)
 const channels = [
   { key: 'marketplace', label: 'Bookboll marketplace', detail: 'Bookings and memberships sold on Bookboll.' },
-  { key: 'website', label: 'Provider website & online membership links', detail: 'Includes membership payments made through a dashboard QR code or Stripe link.' },
+  { key: 'website', label: 'Provider website', detail: 'Bookings and memberships purchased through the provider website.' },
+  { key: 'membership_collection', label: 'Membership online collections', detail: 'Dashboard membership payments. Applied only to the amount paid online, plus gateway processing fees.' },
   { key: 'collection', label: 'Online arrival collections', detail: 'Booking balance collected by payment link or QR. Gateway processing fees are additional; memberships are excluded.' },
   { key: 'offline', label: 'Offline system fee', detail: 'Applies when provider staff create a booking or collect a membership payment. Set 0 for an exemption.' },
 ]
@@ -23,7 +24,7 @@ const visibleVenues = computed(() => {
   const matches = item => item.name.toLowerCase().includes(query)
   return (state.value?.venues || []).map(venue => {
     const children = [
-      ...venue.listings.map(row => ({ ...row, kind: 'listing' })),
+      ...(enabled.value.length === 1 && enabled.value[0] === 'membership_collection' ? [] : venue.listings).map(row => ({ ...row, kind: 'listing' })),
       ...(enabled.value.length === 1 && enabled.value[0] === 'collection' ? [] : venue.memberships || []).map(row => ({ ...row, kind: 'membership' })),
     ]
     return { ...venue, total: children.length, children: matches(venue) ? children : children.filter(matches) }
@@ -47,7 +48,7 @@ onMounted(load)
 function close() { if (!busy.value) emit('close') }
 function setMode(key, custom) {
   const venue = isVenue.value ? state.value.venues[0] : null
-  rates.value[key] = custom ? (state.value.overrides[key] ?? venue?.business_rates?.[key] ?? venue?.geography?.[key]?.rate ?? (key === 'offline' ? 4 : key === 'collection' ? 5 : 10)) : null
+  rates.value[key] = custom ? (state.value.overrides[key] ?? venue?.business_rates?.[key] ?? venue?.geography?.[key]?.rate ?? (key === 'offline' ? 4 : ['collection', 'membership_collection'].includes(key) ? 5 : 10)) : null
 }
 function venueSelected(id) { return venueIds.value.includes(id) }
 function listingCounts(bookings = 0, memberships = 0) {

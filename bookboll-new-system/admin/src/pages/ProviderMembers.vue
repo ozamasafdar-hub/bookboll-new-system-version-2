@@ -2,7 +2,7 @@
 import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal } from 'lucide-vue-next'
+import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal, Link, Clock3, ShieldCheck, ArrowLeft, Banknote, Landmark } from 'lucide-vue-next'
 import TransactionCustomer from '../components/TransactionCustomer.vue'
 import MemberReceiptLinks from '../components/MemberReceiptLinks.vue'
 import MemberAcceptPayment from '../components/MemberAcceptPayment.vue'
@@ -30,13 +30,30 @@ const state = ref(null), reason = ref(''), attendance = ref({}), receipt = ref({
 const onlineLink = ref(''), qr = ref(''), linkCharge = ref(null), collectingId = ref(null)
 const filtersOpen = ref(false)
 const filterCount = computed(() => [programme.value, status.value, paymentStatus.value].filter(Boolean).length)
-const paymentStep = ref('later')
+const paymentStep = ref('later'), editorStep = ref(1), accessPolicy = ref('collect_later'), initialAmount = ref(''), initialMethod = ref(''), collectionMode = ref('offline')
+const editorSteps = [{title:'Plan',icon:ReceiptText},{title:'Member',icon:UserRound},{title:'Access',icon:CalendarDays},{title:'Payment',icon:CreditCard}]
+watch(error, async value => {
+  if(value && editing.value){await nextTick();const alert=document.getElementById('member-form-error');alert?.scrollIntoView({block:'nearest'});alert?.focus()}
+})
+watch(paymentStep, value => {accessPolicy.value=value==='later'?'collect_later':'after_payment'})
+function nextEditorStep(){
+  error.value=''
+  if(editorStep.value===1&&!terms.value){error.value='Choose a membership listing to continue.';return}
+  if(editorStep.value===2){
+    if(!form.value.name?.trim()){error.value='Enter the member’s full name.';return}
+    const invalid=businessPhoneError(form.value.phone,false)||businessPhoneError(form.value.emergency_phone,false)
+    if(invalid){error.value=invalid;return}
+  }
+  editorStep.value++
+}
+
 const member = computed(() => detail.value?.member)
 const selectedProgram = computed(() => programmes.value.find(p => String(p.id) === String(form.value.program_id)))
 const listingChoices = computed(() => programmes.value.map(p => ({value:p.id,label:p.name,sub:p.venue_name,right:p.enrolment_options?.length ? '' : 'Unavailable'})))
 const options = computed(() => selectedProgram.value?.enrolment_options || [])
 const terms = computed(() => options.value.find(p => (p.payment_option || '') === (form.value.payment_option || '')))
-const canCollectAtEnrolment = computed(() => terms.value && (terms.value.interval==='once' || fixed.value && terms.value.payment_option==='monthly' || start.value <= zoneDay(terms.value.timezone)))
+watch(()=>terms.value?.first_amount, value=>{initialAmount.value=value??''})
+const canCollectAtEnrolment = computed(() => !!terms.value)
 const phoneIso = computed(() => memberCountry(selectedProgram.value?.country_iso))
 const fixed = computed(() => terms.value?.access_window === 'fixed')
 const start = computed(() => fixed.value ? terms.value.term_starts_on : form.value.starts_on)
@@ -51,7 +68,7 @@ const allowedChanges = computed(() => {
   const m = member.value
   if (!m || m.automatic_contract_id || !manage.value) return {}
   if (profilePass.value) return passActions(m, memberDay.value)
-  const open = ['active','paused','upcoming'].includes(m.effective_status)
+  const open = ['active','paused','upcoming','awaiting_payment'].includes(m.effective_status)
   const flexible = !showingOptInTrial.value && !m.package_terms
   const canPause = !m.offline_listing_terms || m.offline_listing_terms.pause_mode === 'allowed'
   return {
@@ -72,11 +89,11 @@ const receiptsByCharge = computed(()=>{
 const showCollections = computed(() => collect.value && member.value?.can_collect!==false && !member.value?.automatic_contract_id && !showingOptInTrial.value)
 const tabs = [{id:'profile', label:'Membership', icon:UserRound}, {id:'payments',label:'Payments',icon:Wallet},
   {id:'attendance',label:'Attendance',icon:ClipboardCheck}, {id:'activity',label:'Activity',icon:History}]
-const paymentMethods = {cash:'Cash', bank_transfer:'Bank transfer', card_terminal:'Card terminal', other:'Other offline method', stripe:'Online card'}
+const paymentMethods = {cheque:'Cheque',cash:'Cash', bank_transfer:'Bank transfer', card_terminal:'Card terminal', other:'Other offline method', stripe:'Online card'}
 
 const date = value => value ? new Date(value.slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : 'Open-ended'
 const money = (n,c) => `${c} ${Number(n || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`
-const label = s => ({active:'Active',paused:'Paused',cancelled:'Cancelled',upcoming:'Upcoming',expired:'Ended',exhausted:'All visits used',paid:'Paid',overdue:'Overdue',due:'Due',present:'Present',absent:'Absent',excused:'Excused'}[s] || s)
+const label = s => ({awaiting_payment:'Awaiting payment',active:'Active',paused:'Paused',cancelled:'Cancelled',upcoming:'Upcoming',expired:'Ended',exhausted:'All visits used',paid:'Paid',overdue:'Overdue',due:'Due',present:'Present',absent:'Absent',excused:'Excused'}[s] || s)
 const billing = m => m.automatic_contract_id ? 'Automatic card payments' : m.trial_policy === 'expires' ? 'Free trial' : m.billing_interval === 'once' ? 'One-time payment' : 'Pay each period'
 const contractLabel = t => passLabels[t?.access_type] || (t?.package_months ? 'Fixed-term package' : 'Membership')
 const lockedDates = m => !!(m.package_terms || m.access_terms || m.offline_listing_terms || m.automatic_contract_id || m.trial_policy)
@@ -162,12 +179,23 @@ function chooseProgramme(id) {
 function edit(m) {
   form.value=m ? {...m} : {enrolment_reference:crypto.randomUUID(),program_id:programme.value||'',name:'',phone:'',email:'',guardian_name:'',emergency_phone:'',starts_on:today(),notes:''}
   if (!m) chooseProgramme()
-  paymentStep.value='later'; initial.value=JSON.stringify(form.value); discard.value=false; editing.value=true; error.value='';message.value=''
+  editorStep.value=1; paymentStep.value='later'; accessPolicy.value='collect_later'; initialMethod.value=''; initialAmount.value=terms.value?.first_amount??''; initial.value=JSON.stringify(form.value); discard.value=false; editing.value=true; error.value='';message.value=''
 }
 function closeEditor(){if(busy.value)return;if(initial.value!==JSON.stringify(form.value))discard.value=true;else editing.value=false}
-function beginCollection(c){
-  clearLink();resetReceipt();error.value='';message.value=''
-  receipt.value.charge_id=c.id;receipt.value.amount=c.balance;collectingId.value=c.id
+async function beginCollection(c, mode='offline'){
+  if(busy.value)return false
+  const id=member.value.id
+  clearLink();error.value='';message.value='';busy.value=true
+  try{
+    const r=await apiFetch('/admin/provider-members/'+id,{query:{refresh_payments:1}})
+    if(!r.success)throw Error(firstError(r))
+    if(member.value?.id!==id)return false
+    detail.value=r.data
+    const current=member.value.charges.find(row=>row.id===c.id)
+    if(!current||Number(current.balance)<=0){collectingId.value=null;message.value='Payment already received. Membership payments have been updated.';await load();return false}
+    resetReceipt();receipt.value.charge_id=current.id;receipt.value.amount=current.balance;collectionMode.value=mode;collectingId.value=current.id
+    return true
+  }catch(e){error.value=e.message;return false}finally{busy.value=false}
 }
 function closeCollection(){if(!busy.value){collectingId.value=null;error.value="";clearLink()}}
 async function mutate(url,body,success,method='POST') {
@@ -179,10 +207,12 @@ async function save() {
   if (busy.value || (!form.value.id && !terms.value)) return
   const invalid=businessPhoneError(form.value.phone,false)||businessPhoneError(form.value.emergency_phone,false)
   if (invalid) {error.value=invalid;return}
+  if(!form.value.id && paymentStep.value!=='later' && (!(Number(initialAmount.value)>0)||Number(initialAmount.value)>Number(terms.value.first_amount))){error.value='Enter an amount between 0.01 and the first period total.';return}
+  if(!form.value.id && paymentStep.value==='offline'&&!initialMethod.value){error.value='Choose how the payment was received.';return}
   const f=form.value, id=f.id
   const body={program_id:f.program_id,name:f.name,phone:f.phone,email:f.email,guardian_name:f.guardian_name,emergency_phone:f.emergency_phone,notes:f.notes}
   if(id) Object.assign(body,{starts_on:f.starts_on,ends_on:f.ends_on||null,agreed_fee:f.agreed_fee,currency:f.currency})
-  else Object.assign(body,{starts_on:start.value,enrolment_reference:f.enrolment_reference,terms_source:'listing',terms_fingerprint:terms.value.fingerprint,payment_option:f.payment_option||null})
+  else Object.assign(body,{starts_on:start.value,enrolment_reference:f.enrolment_reference,terms_source:'listing',terms_fingerprint:terms.value.fingerprint,payment_option:f.payment_option||null,access_policy:accessPolicy.value})
   const result=await mutate(`/admin/provider-members${id?'/'+id:''}`,body,id?'Member details saved.':'Member enrolled.',id?'PUT':'POST')
   if (!result) {if(!id && error.value.includes('listing has changed')) {const note=error.value;await load();chooseProgramme();error.value=note}return}
   editing.value=false
@@ -191,8 +221,10 @@ async function save() {
   if(!opened || id || tab.value!=='payments') return
   const due=member.value.charges.find(c=>c.balance>0)
   if (!due) return
-  beginCollection(due)
-  if(paymentStep.value==='online') await paymentLink(due)
+  if(!await beginCollection(due,paymentStep.value==='online'?'online':'offline'))return
+  receipt.value.amount=initialAmount.value
+  if(paymentStep.value==='online')await paymentLink(selectedCharge.value)
+  else if(paymentStep.value==='offline'){receipt.value.method=initialMethod.value;await recordPayment()}
 }
 async function saveState(){const id=detail.value.member.id;if(await mutate(`/admin/provider-members/${id}/state`,{status:state.value,reason:reason.value},'Membership status updated.')){await open(id);await load()}}
 async function recordAttendance() {
@@ -205,9 +237,10 @@ async function recordAttendance() {
 async function paymentLink(charge) {
   clearLink()
   const member=detail.value.member.id
-  const r=await mutate(`/admin/provider-members/${member}/online-link`,{charge_id:charge.id},'Payment link ready.')
+  const r=await mutate(`/admin/provider-members/${member}/online-link`,{charge_id:charge.id,...(!charge.online_link_open?{amount:Number(receipt.value.amount),expected_fee_rate:detail.value.member.fee_rates?.collection}: {})},'Payment link ready.')
   if(!r || detail.value?.member.id!==member)return
   charge.online_link_open=true
+  charge.online_link_amount=r.data.amount
   charge.online_link_fee_rate=r.data.fee_rate ?? charge.online_link_fee_rate
   onlineLink.value=r.data.url; linkCharge.value=charge.id
   try {
@@ -225,7 +258,7 @@ watch([() => member.value?.id, collectingId, () => selectedCharge.value?.online_
     if (fetching || busy.value || document.hidden) return
     fetching = true
     try {
-      const result = await apiFetch('/admin/provider-members/'+id)
+      const result = await apiFetch('/admin/provider-members/'+id,{query:{refresh_payments:1}})
       if (!active || busy.value || !result.success) return
       const period = result.data.member.charges.find(c => c.id === chargeId)
       if (period && !period.online_link_open) {
@@ -279,7 +312,7 @@ function activityNote(a) {
         <p>Manage member access, attendance and payments across your listings.</p>
       </div>
       <button v-if="manage" class="btn btn-primary" @click="edit()">
-        <Plus :size="16"/> Add offline member</button>
+        <Plus :size="16"/> Add member</button>
     </header>
     <MembershipWorkspaceNav/>
     <p v-if="message && !detail && !editing" role="status" class="pm-success">{{ message }}</p>
@@ -302,7 +335,7 @@ function activityNote(a) {
         </label>
           <label class="pm-extra-filter">Status<select v-model="status" @change="load(true)">
             <option value="">All statuses</option>
-            <option v-for="s in ['active','upcoming','expired','exhausted','paused','cancelled']" :key="s" :value="s">{{ label(s) }}</option>
+            <option v-for="s in ['awaiting_payment','active','upcoming','expired','exhausted','paused','cancelled']" :key="s" :value="s">{{ label(s) }}</option>
           </select>
         </label>
           <label class="pm-extra-filter">Balance<select v-model="paymentStatus" @change="load(true)">
@@ -369,7 +402,7 @@ function activityNote(a) {
                 <td colspan="6" class="pm-empty">
                   <h2>{{ search||programme||status||paymentStatus?'No matching members':'Start your member register' }}</h2>
                   <p>{{ search||programme||status||paymentStatus ? 'Try another search or adjust the filters.' : 'Online signups appear here. Add an offline member for a customer who enrols directly with your team.' }}</p>
-                  <button v-if="manage" class="btn btn-primary" @click="edit()">Add offline member</button>
+                  <button v-if="manage" class="btn btn-primary" @click="edit()">Add member</button>
                 </td>
               </tr>
             </template>
@@ -506,7 +539,7 @@ function activityNote(a) {
                   <button v-if="showCollections && c.balance>0" class="btn btn-primary btn-sm" :disabled="busy" @click="beginCollection(c)"><CreditCard :size="15"/>Accept payment</button>
                 </article>
               </section>
-              <MemberAcceptPayment v-if="showCollections && selectedCharge" :member="member" :charge="selectedCharge" :max-date="memberDay" :receipt="receipt" :busy="busy" :url="onlineLink" :qr="qr" :error="error" @close="closeCollection" @record="recordPayment" @online="paymentLink(selectedCharge)" @disable-link="closeLink(selectedCharge)" @copy="copyLink"/>
+              <MemberAcceptPayment v-if="showCollections && selectedCharge" :member="member" :charge="selectedCharge" :max-date="memberDay" :initial-mode="collectionMode" :receipt="receipt" :busy="busy" :url="onlineLink" :qr="qr" :error="error" @close="closeCollection" @record="recordPayment" @online="paymentLink(selectedCharge)" @disable-link="closeLink(selectedCharge)" @copy="copyLink"/>
               <section class="pm-section">
                 <h3>Receipts</h3>
                 <p v-if="!detail.payments.length">Receipts appear here when a payment is recorded.</p>
@@ -596,17 +629,18 @@ function activityNote(a) {
         <section class="pm-drawer" role="dialog" aria-modal="true" aria-labelledby="member-editor" v-dialog="closeEditor">
           <header>
             <div>
-              <h2 id="member-editor">{{form.id?'Edit member':'Add offline member'}}</h2>
-              <p>{{form.id?form.program_name:'Enrol a member who joined directly with your team.'}}</p>
+              <h2 id="member-editor">{{form.id?'Edit member':'Add member'}}</h2>
+              <p>{{form.id?form.program_name:editorSteps[editorStep-1].title+' · Step '+editorStep+' of 4'}}</p>
             </div>
             <button class="btn btn-secondary btn-icon" aria-label="Close member editor" @click="closeEditor">
               <X :size="18"/>
             </button>
           </header>
-          <form @submit.prevent="save">
+          <nav v-if="!form.id" class="pm-wizard-nav" aria-label="Enrolment steps"><button v-for="(step,index) in editorSteps" :key="step.title" type="button" :disabled="index+1>editorStep" :aria-current="editorStep===index+1?'step':undefined" @click="editorStep=index+1;error=''" :class="{current:editorStep===index+1,complete:editorStep>index+1}"><span><Check v-if="editorStep>index+1" :size="13"/><template v-else>{{index+1}}</template></span>{{step.title}}</button></nav>
+          <form @submit.prevent="!form.id&&editorStep<4?nextEditorStep():save()">
             <div class="pm-body">
-              <p v-if="error" role="alert" class="pm-error">{{error}}</p>
-              <section v-if="!form.id" class="pm-section">
+              <p v-if="error" id="member-form-error" tabindex="-1" role="alert" class="pm-error">{{error}}</p>
+              <section v-if="!form.id && editorStep===1" class="pm-section">
                 <h3>Membership and price</h3>
                   <div class="pm-listing-field">
                 <span>Membership listing</span>
@@ -637,21 +671,10 @@ function activityNote(a) {
                   <p v-if="terms.session_count">{{terms.session_count}} {{terms.session_count===1?'visit':'visits'}} included.</p>
                   <p v-if="terms.online_trial">This enrols the member at the paid price. To start a free trial, the customer joins from the online listing.</p>
                 </div>
-                <div v-if="terms" class="pm-fields pm-dates">
-                    <label v-if="!fixed">Access starts<input type="date" v-model="form.starts_on" required/>
-                  </label>
-                  <div v-else>
-                    <small>Term starts</small>
-                    <strong>{{date(start)}}</strong>
-                  </div>
-                  <div>
-                    <small>Access through</small>
-                    <strong>{{date(end)}}</strong>
-                  </div>
-                </div>
+
               </section>
-              <section class="pm-section">
-                <h3>Member details</h3>
+              <section v-if="form.id || editorStep===2" class="pm-section">
+                <h3><UserRound :size="19"/> Member details</h3>
                 <div class="pm-fields">
                     <label class="pm-wide">Full name<input v-model.trim="form.name" required maxlength="150" autocomplete="name"/>
                   </label>
@@ -674,17 +697,40 @@ function activityNote(a) {
                   </div>
                 </details>
               </section>
-              <fieldset v-if="!form.id && canCollectAtEnrolment && collect" class="pm-pay-choice pm-section">
-                <legend>First payment</legend>
-                <label v-for="c in [{id:'later',title:'Collect later',info:'Add the member and leave the balance open.'},{id:'offline',title:'Record money already received',info:(selectedProgram.fee_rates?.offline ?? '—')+'% system fee. Confirm the amount and method in the next step.'},{id:'online',title:'Get a QR code or payment link',info:(selectedProgram.fee_rates?.website ?? '—')+'% platform fee plus gateway costs. The member pays this period online.'}]" :key="c.id" :class="{chosen:paymentStep===c.id}">
-                  <input type="radio" v-model="paymentStep" :value="c.id"/>
-                  <span>
-                    <strong>{{c.title}}</strong>
-                    <small>{{c.info}}</small>
-                  </span>
-                </label>
-                <p v-if="terms.interval!=='once'">Your team collects each instalment. For automatic card billing, the member must authorise their card at online signup.</p>
-              </fieldset>
+              <section v-if="!form.id && editorStep===3" class="pm-section">
+                <h3><CalendarDays :size="19"/> Access dates</h3><p class="pm-step-help">Set when this member can use their membership.</p>
+                <div v-if="terms" class="pm-fields pm-dates">
+                    <label v-if="!fixed">Access starts<input type="date" v-model="form.starts_on" required/>
+                  </label>
+                  <div v-else>
+                    <small>Term starts</small>
+                    <strong>{{date(start)}}</strong>
+                  </div>
+                  <div>
+                    <small>Access through</small>
+                    <strong>{{date(end)}}</strong>
+                  </div>
+                </div>
+                <div class="pm-access-summary"><CalendarDays :size="20"/><div><strong>{{date(start)}} — {{date(end)}}</strong><small>{{terms?.session_count?terms.session_count+' visits included':'Access follows the selected membership plan'}}</small></div></div>
+                <p class="pm-step-help" v-if="fixed">This membership uses the listing’s fixed dates.</p>
+              </section>
+              <section v-if="!form.id && editorStep===4" class="pm-section pm-payment-step">
+                <h3><CreditCard :size="19"/> Payment & access</h3>
+                <div class="pm-enrol-summary"><ReceiptText :size="21"/><div><strong>{{selectedProgram.name}}</strong><small>{{form.name}} · {{date(start)}}</small></div><b>{{money(terms.first_amount,terms.currency)}}</b></div>
+                <fieldset v-if="canCollectAtEnrolment && collect" class="pm-pay-choice"><legend>First payment</legend>
+                  <label v-for="c in [{id:'later',title:'Collect later',icon:Clock3,info:'Keep the payment outstanding.'},{id:'offline',title:'Already paid',icon:Banknote,info:'Cash, card at venue, cheque or bank transfer.'},{id:'online',title:'Create payment link',icon:Link,info:'Share a link or QR code with the customer.'}]" :key="c.id" :class="{chosen:paymentStep===c.id}"><input type="radio" v-model="paymentStep" :value="c.id"/><component :is="c.icon" :size="21"/><span><strong>{{c.title}}</strong><small>{{c.info}}</small><span v-if="c.id==='online'" class="pm-collection-tag">{{selectedProgram.fee_rates?.collection ?? 5}}% Bookboll fee + payment gateway fees</span></span><Check v-if="paymentStep===c.id" :size="17"/></label>
+                </fieldset>
+                <p v-else class="pm-notice">Payment can be collected when the first period becomes due.</p>
+                <div v-if="paymentStep!=='later'" class="pm-initial-payment">
+                  <label>Amount {{paymentStep==='online'?'to collect':'received'}} ({{terms.currency}})<input v-model="initialAmount" aria-label="First payment amount" type="number" inputmode="decimal" min="0.01" :max="terms.first_amount" step="0.01" required/></label>
+                  <div class="pm-remaining" v-if="Number(initialAmount)>0 && Number(initialAmount)<Number(terms.first_amount)"><Clock3 :size="16"/><span>Remaining outstanding</span><b>{{money(Number(terms.first_amount)-Number(initialAmount),terms.currency)}}</b></div>
+                  <fieldset v-if="paymentStep==='offline'" class="pm-offline-methods"><legend>How was it paid?</legend><label v-for="[value,title,icon] in [['cash','Cash',Banknote],['card_terminal','Card at venue',CreditCard],['cheque','Cheque',ReceiptText],['bank_transfer','Bank transfer',Landmark]]" :key="value" :class="{chosen:initialMethod===value}"><input type="radio" v-model="initialMethod" name="initial-method" :value="value" required/><component :is="icon" :size="17"/>{{title}}</label></fieldset>
+                  <p class="pm-step-help" v-if="paymentStep==='offline'">{{selectedProgram.fee_rates?.offline ?? 0}}% offline system fee applies to the amount received.</p>
+                  <p class="pm-step-help" v-else>Fees apply only to the amount successfully paid online.</p>
+                </div>
+                <fieldset class="pm-access-choice"><legend><ShieldCheck :size="17"/> When can the member use it?</legend><label :class="{chosen:accessPolicy==='after_payment'}"><input type="radio" v-model="accessPolicy" value="after_payment"/><span><strong>After the first period is paid</strong><small>Partial payments keep access pending. The selected dates stay the same.</small></span></label><label :class="{chosen:accessPolicy==='collect_later'}"><input type="radio" v-model="accessPolicy" value="collect_later"/><span><strong>Allow access and collect later</strong><small>Access follows the selected dates, even with a balance due.</small></span></label></fieldset>
+                <p v-if="terms.interval!=='once'" class="pm-step-help">Your team collects each period. Automatic card billing requires the customer’s online authorisation.</p>
+              </section>
               <div v-if="discard" class="pm-notice">
                 <strong>Discard unsaved changes?</strong>
                 <div class="pm-controls">
@@ -694,8 +740,8 @@ function activityNote(a) {
               </div>
             </div>
             <footer class="pm-footer">
-              <button type="button" class="btn btn-secondary" :disabled="busy" @click="closeEditor">Cancel</button>
-                <button class="btn btn-primary" :disabled="busy || (!form.id && !terms)">{{busy?'Saving…':form.id?'Save changes':paymentStep==='later'?'Enrol member':'Enrol and continue'}}<ChevronRight v-if="paymentStep!=='later' && !form.id" :size="15"/>
+              <button type="button" class="btn btn-secondary" :disabled="busy" @click="!form.id&&editorStep>1?(editorStep--,error=''):closeEditor()"><ArrowLeft v-if="!form.id&&editorStep>1" :size="16"/>{{!form.id&&editorStep>1?'Back':'Cancel'}}</button>
+                <button class="btn btn-primary" :disabled="busy || (!form.id && !terms)">{{busy?'Saving…':form.id?'Save changes':editorStep<4?'Continue':paymentStep==='online'?'Create membership & link':paymentStep==='offline'?'Create membership & record payment':'Create membership'}}<ChevronRight v-if="paymentStep!=='later' && !form.id" :size="15"/>
               </button>
             </footer>
           </form>

@@ -80,6 +80,7 @@ class CommissionPolicy
             'marketplace' => 'marketplace',
             'provider_site', 'dashboard', 'website' => 'website',
             'offline' => 'offline',
+            'collection' => 'membership_collection',
         };
         return self::resolvedRate($program, $slot, $business);
     }
@@ -88,7 +89,7 @@ class CommissionPolicy
     {
         $business ??= MembershipListingPolicy::business($program);
         $rates = $sources = [];
-        foreach (['marketplace', 'website', 'offline'] as $slot) {
+        foreach (['marketplace', 'website', 'offline', 'collection'] as $slot) {
             $result = self::membershipRate($program, $slot, $business);
             $rates[$slot] = $result['rate'];
             $sources[$slot] = $result['source'];
@@ -109,7 +110,7 @@ class CommissionPolicy
             app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id,
             $venue?->city_id ? $venue->city : null
         );
-        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', 'collection' => 'booking_collection', default => $item instanceof ClassProgram ? 'program' : 'facility' };
+        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', 'collection' => 'booking_collection', 'membership_collection' => 'membership_collection', default => $item instanceof ClassProgram ? 'program' : 'facility' };
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 

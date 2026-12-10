@@ -35,12 +35,13 @@ class ProviderMemberController extends Controller {
             'venue_timezone'=>$m->program?->venue?->timezone_override ?: config('app.timezone'), 'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name], $rates);
     }
     public function index(Request $r) {
-        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
+        $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted,awaiting_payment','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
         $q=(!empty($d['payment_status'])?Finance::financeQuery($r->user()):Finance::readQuery($r->user()))->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
         if (!empty($d['search'])) $q->where(fn($w)=>$w->where('name','like','%'.$d['search'].'%')->orWhere('phone','like','%'.$d['search'].'%')->orWhere('email','like','%'.$d['search'].'%'));
         if ($s=$d['status']??null) {
-            if ($s === 'cancelled') $q->where('status','cancelled');
+            if ($s === 'awaiting_payment') $q->where('status','active')->where('access_payment_pending',true);
+            elseif ($s === 'cancelled') $q->where('status','cancelled');
             else {
                 $zone = 'access_terms->timezone';
                 $dates = (clone $q)->toBase()->whereNotNull($zone)->select($zone.' as pass_zone')->distinct()->get()
@@ -71,6 +72,7 @@ class ProviderMemberController extends Controller {
             'plans'=>ProviderMemberPlan::whereIn('program_id',$this->programs($r)->select('id'))->orderBy('name')->get()]);
     }
     private function filterStatus($rows, string $status, string $today, bool $prepaid): void {
+        $rows->where('access_payment_pending',false);
         if ($status === 'paused') {
             $rows->where('status','paused');
             if ($prepaid) $rows->where(fn ($w) => $w->whereNull('ends_on')->orWhere('ends_on','>=',$today));
@@ -102,6 +104,7 @@ class ProviderMemberController extends Controller {
     public function show(Request $r, int $id) {
         $m=$this->member($r,$id); $m->load('program.venue');
         if (!Finance::canReadMoney($r->user(),$m)) return sendSuccess('Membership fulfillment',['member'=>$this->map($m),'contact'=>$m->only(['name','phone','email']),'attendance'=>$m->attendance()->orderByDesc('attended_on')->get(),'payments'=>[],'activity'=>[]]);
+        if ($r->boolean('refresh_payments') && Finance::canCollect($r->user(),$m)) app(\App\Services\MembershipCollections::class)->refreshMember($m);
         $staff = $m->offline_listing_terms || DB::table('provider_member_activity')->where('member_id',$id)->where('action','Member added')->exists();
         $channel = $staff ? 'dashboard' : \App\Models\MembershipCollection::where('member_id',$id)
             ->whereIn('channel',['marketplace','provider_site'])->where(function($q) use ($m) {
@@ -257,6 +260,9 @@ class ProviderMemberController extends Controller {
                 }
             }
             $d = $this->validated($r);
+            $access = $r->validate(['access_policy'=>'sometimes|in:collect_later,after_payment']);
+            $d['access_payment_pending'] = ($access['access_policy'] ?? 'collect_later') === 'after_payment';
+            if (isset($access['access_policy'], $d['offline_listing_terms'])) $d['offline_listing_terms']['collection_version'] = 1;
             if (isset($input)) $d['enrolment_reference'] = $input['enrolment_reference'];
             $m=ProviderMember::create($d+['status'=>'active','created_by'=>$r->user()->id]);
             MemberActivity::dashboard($r,$m,'Member added');
@@ -311,7 +317,7 @@ class ProviderMemberController extends Controller {
             if ($m->access_terms && ($m->access_terms['access_type'] ?? null) !== 'membership' && !$m->package_terms) {
                 $status = $m->effectiveStatus();
                 $allowed = match ($d['status']) {
-                    'cancelled' => in_array($status, ['active','paused','upcoming'], true) && $m->access_terms['cancel_mode'] === 'immediate',
+                    'cancelled' => in_array($status, ['active','paused','upcoming','awaiting_payment'], true) && $m->access_terms['cancel_mode'] === 'immediate',
                     'paused' => $status === 'active' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
                     'active' => $status === 'paused' && ($m->access_terms['pause_mode'] ?? null) === 'allowed',
                 };
@@ -354,7 +360,7 @@ class ProviderMemberController extends Controller {
     }
     public function payment(Request $r, int $id) {
         $expected = $r->validate(['expected_offline_fee_rate'=>'sometimes|numeric|between:0,100|decimal:0,2'])['expected_offline_fee_rate'] ?? null;
-        $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
+        $d=$r->validate(['request_id'=>'required|uuid','charge_id'=>'nullable|integer','amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','method'=>'required|in:cash,bank_transfer,card_terminal,cheque,other','paid_on'=>'required|date_format:Y-m-d|before_or_equal:today','reference'=>'nullable|string|max:150','note'=>'nullable|string|max:500']);
         return DB::transaction(function() use($r,$id,$d,$expected){
             $m=$this->financialMember($r,$id);
             abort_if($m->automatic_contract_id, 409, 'This membership bills the saved card through Stripe.');
@@ -371,6 +377,7 @@ class ProviderMemberController extends Controller {
                 $d['charge_id']=$charge->id;
                 $receipt=$m->payments()->create($d+['recorded_by'=>$r->user()->id]);
                 app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt,$expected);
+                $m->activateAfterInitialPayment();
                 MemberActivity::dashboard($r,$m,'Offline payment recorded',$d);
             }
             return sendSuccess('Offline payment recorded.');

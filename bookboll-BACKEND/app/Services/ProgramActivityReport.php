@@ -42,7 +42,7 @@ final class ProgramActivityReport
     {
         $groups = [];
         ProviderMember::whereIn('program_id', $programIds)
-            ->select(['id','program_id','starts_on','ends_on','status','access_terms','automatic_contract_id'])
+            ->select(['id','program_id','starts_on','ends_on','status','access_terms','automatic_contract_id','access_payment_pending'])
             ->with(['program:id,venue_id','program.venue:id,timezone_override','trialEnrollment:id,member_id,terms'])
             ->withCount(['attendance as present_visits' => fn ($q) => $q->where('status', 'present')])
             ->chunkById(500, function ($members) use (&$groups) {

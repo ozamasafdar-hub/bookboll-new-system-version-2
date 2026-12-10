@@ -357,7 +357,7 @@ it('records four percent only once per actual offline collection and reverses a 
 it('preserves the resolved membership fee at checkout through later rate changes and repeated settlement', function ($channel, $rate, $source) {
     $this->business->forceFill(['website_commission_rate'=>7.5, 'marketplace_commission_rate'=>12])->save();
     $this->program->venue->forceFill(['marketplace_commission_rate'=>8])->save();
-    if ($channel === 'dashboard') $this->program->forceFill(['website_commission_rate'=>0])->save();
+    if ($channel === 'dashboard') $this->program->forceFill(['membership_collection_commission_rate'=>0])->save();
     membershipOpen($this);
     if ($channel === 'dashboard') {
         $member = membershipMember($this);
@@ -1509,4 +1509,100 @@ it('keeps a membership share under process until its Stripe transaction has a su
         ->and($ledger->balances($wallet)['month_end_minor'])->toBe(0);
     walletStripePayoutEvidence($wallet);
     expect($ledger->balances($wallet)['month_end_minor'])->toBe(3567);
+});
+
+it('charges the dashboard collection rate only on the amount actually paid and posts it once', function (int $amount) {
+    $member=membershipMember($this);$member->update(['access_payment_pending'=>true]);
+    $charge=$member->charges()->sole();
+    $path='/api/admin/provider-members/'.$member->id;
+    membershipOpen($this);
+    $this->actingAs($this->owner)->postJson($path.'/online-link',['charge_id'=>$charge->id,'amount'=>$amount,'expected_fee_rate'=>5])
+        ->assertOk()->assertJsonPath('data.fee_rate',5)->assertJsonPath('data.amount',$amount);
+    $order=MembershipCollection::sole();
+    expect($order->amount_minor)->toBe($amount*100)->and(ProviderMemberPayment::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
+    expect($member->fresh()->effectiveStatus())->toBe('awaiting_payment');
+    $this->program->forceFill(['membership_collection_commission_rate'=>22])->save();
+    $pi=membershipSession($order)['payment_intent'];
+    $pi['latest_charge']['balance_transaction']=['id'=>'txn_partial','currency'=>'qar','amount'=>$amount*100,'fee'=>130,'net'=>$amount*100-130];
+    app(MembershipCollections::class)->settle($order,$pi);
+    app(MembershipCollections::class)->settle($order,$pi);
+    $p=Payment::sole();
+    expect(ProviderMemberPayment::sole()->platform_fee_minor)->toBe($amount*5)
+        ->and($p->financial_context['collection_fee'])->toBeTrue()
+        ->and($p->financial_context['fee_minor'])->toBe($amount*5)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe($amount*95-130)
+        ->and(app(ProviderMemberLedger::class)->summary($member)['balance'])->toBe((float)(100-$amount))
+        ->and($member->fresh()->effectiveStatus())->toBe($amount===100?'active':'awaiting_payment');
+})->with([25,40,100]);
+
+it('keeps a partial first payment pending until the remaining amount is recorded offline', function () {
+    $member=membershipMember($this);$member->update(['access_payment_pending'=>true]);$charge=$member->charges()->sole();
+    $this->actingAs($this->owner);
+    $path='/api/admin/provider-members/'.$member->id;
+    $body=['charge_id'=>$charge->id,'amount'=>40,'method'=>'cheque','paid_on'=>now()->toDateString(),'request_id'=>(string)Str::uuid()];
+    $this->postJson($path.'/payments',$body)->assertOk();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.member.effective_status','awaiting_payment');
+    $this->postJson($path.'/attendance',['attended_on'=>now()->toDateString(),'session'=>'Drop-in visit','status'=>'present'])->assertUnprocessable();
+    $this->postJson($path.'/payments',array_replace($body,['request_id'=>(string)Str::uuid(),'amount'=>60]))->assertOk();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.member.effective_status','active')->assertJsonPath('data.member.balance',0);
+    expect(MembershipCollection::count())->toBe(0)->and(Payment::count())->toBe(0);
+});
+
+it('rejects invalid partial amounts and changed fees without creating a payable link', function () {
+    $member=membershipMember($this);$path='/api/admin/provider-members/'.$member->id.'/online-link';$charge=$member->charges()->sole();
+    $this->actingAs($this->owner);
+    foreach([0,-1,101,0.001] as $amount) $this->postJson($path,['charge_id'=>$charge->id,'amount'=>$amount])->assertUnprocessable();
+    $this->postJson($path,['charge_id'=>$charge->id,'amount'=>40,'expected_fee_rate'=>10])->assertConflict();
+    expect(MembershipCollection::count())->toBe(0);
+});
+
+it('refreshes a completed online payment before a stale collection screen can offer collection', function () {
+    $member=membershipMember($this);$path='/api/admin/provider-members/'.$member->id;$charge=$member->charges()->sole();
+    membershipOpen($this);
+    $this->actingAs($this->owner)->postJson($path.'/online-link',['charge_id'=>$charge->id,'amount'=>100])->assertOk();
+    $order=MembershipCollection::sole();$this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    $this->getJson($path.'?refresh_payments=1')->assertOk()->assertJsonPath('data.member.balance',0)->assertJsonPath('data.member.charges.0.online_link_open',false);
+    $this->postJson($path.'/online-link',['charge_id'=>$charge->id,'amount'=>100])->assertConflict();
+    expect(MembershipCollection::count())->toBe(1)->and(ProviderMemberPayment::count())->toBe(1);
+});
+
+it('keeps an owned membership collection split in Bookboll without crediting an external provider', function () {
+    $this->program->forceFill(['operator_type'=>'bookboll','operating_business_id'=>null])->save();
+    $member=membershipMember($this);$charge=$member->charges()->sole();
+    $order=\Illuminate\Support\Facades\DB::transaction(fn()=>app(MembershipCollections::class)->periodOrder($member,$charge->id,$this->owner->id,'dashboard',null,40));
+    app(MembershipCollections::class)->settle($order,membershipSession($order)['payment_intent']);
+    $p=Payment::sole();
+    expect($order->business_id)->toBeNull()->and($p->financial_context['fee_minor'])->toBe(200)
+        ->and((int)$p->ownedAllocations()->where('bucket','platform')->sole()->amount_minor)->toBe(200)
+        ->and((int)$p->ownedAllocations()->where('bucket','venue')->sole()->amount_minor)->toBe(3800)
+        ->and(BusinessWalletEntry::count())->toBe(0);
+});
+
+it('uses separate membership collection overrides without changing website rates', function () {
+    $policy=\App\Support\CommissionPolicy::class;
+    expect($policy::membershipRate($this->program,'collection')['rate'])->toBe(5.0);
+    $this->business->forceFill(['membership_collection_commission_rate'=>6])->save();
+    expect($policy::membershipRate($this->program->fresh(),'collection'))->toBe(['rate'=>6.0,'source'=>'business']);
+    $this->program->venue->forceFill(['membership_collection_commission_rate'=>7])->save();
+    expect($policy::membershipRate($this->program->fresh(),'collection'))->toBe(['rate'=>7.0,'source'=>'venue']);
+    $this->program->forceFill(['membership_collection_commission_rate'=>0])->save();
+    expect($policy::membershipRate($this->program->fresh(),'collection'))->toBe(['rate'=>0.0,'source'=>'listing'])
+        ->and($policy::membershipRate($this->program->fresh(),'provider_site')['rate'])->toBe(10.0);
+});
+
+it('creates one pending first period for a future dashboard enrolment and blocks attendance', function () {
+    $quote=\App\Support\StaffMembershipTerms::quote($this->program, null);
+    $start=now()->addMonth()->toDateString();
+    $body=['program_id'=>$this->program->id,'name'=>'New pending member','starts_on'=>$start,'terms_source'=>'listing',
+        'terms_fingerprint'=>$quote['fingerprint'],'enrolment_reference'=>(string)Str::uuid(),'access_policy'=>'after_payment'];
+    $this->actingAs($this->owner)->postJson('/api/admin/provider-members',$body)->assertOk()
+        ->assertJsonPath('data.member.effective_status','awaiting_payment')->assertJsonCount(1,'data.member.charges');
+    $member=ProviderMember::sole();
+    $this->postJson('/api/admin/provider-members',$body)->assertOk();
+    expect(ProviderMember::count())->toBe(1);
+    $this->travel(95)->days();
+    app(ProviderMemberLedger::class)->sync($member);
+    expect($member->charges()->count())->toBe(1);
+    $this->getJson('/api/admin/provider-members?status=awaiting_payment')->assertOk()->assertJsonPath('data.total',1);
+    $this->getJson('/api/admin/provider-members?status=active')->assertOk()->assertJsonPath('data.total',0);
 });

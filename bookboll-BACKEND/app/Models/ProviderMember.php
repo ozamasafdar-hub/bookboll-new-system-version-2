@@ -3,13 +3,21 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 class ProviderMember extends Model {
     protected $guarded = ['id'];
-    protected $casts = ['agreed_fee'=>'decimal:2', 'package_terms'=>'array', 'access_terms'=>'array', 'offline_listing_terms'=>'array'];
+    protected $casts = ['access_payment_pending'=>'boolean', 'agreed_fee'=>'decimal:2', 'package_terms'=>'array', 'access_terms'=>'array', 'offline_listing_terms'=>'array'];
     public function program() { return $this->belongsTo(ClassProgram::class, 'program_id'); }
     public function attendance() { return $this->hasMany(ProviderMemberAttendance::class, 'member_id'); }
     public function payments() { return $this->hasMany(ProviderMemberPayment::class, 'member_id'); }
     public function charges() { return $this->hasMany(ProviderMemberCharge::class, 'member_id'); }
     public function trialEnrollment() { return $this->hasOne(MembershipCollection::class, 'member_id')->where('status','trial'); }
+    public function activateAfterInitialPayment(): void {
+        if (!$this->access_payment_pending) return;
+        $first = $this->charges()->orderBy('period_start')->orderBy('id')->first();
+        if ($first && \App\Support\Money::toMinor($first->payments()->whereNull('voided_at')->sum(\Illuminate\Support\Facades\DB::raw('amount - reversed_amount')), $first->currency) >= \App\Support\Money::toMinor($first->amount, $first->currency)) {
+            $this->forceFill(['access_payment_pending'=>false])->save();
+        }
+    }
     public function requireActiveAttendance(): void {
+        abort_if($this->access_payment_pending, 422, 'The first membership period must be paid before access begins.');
         abort_if(app(\App\Services\MembershipReceiptReconciliation::class)->accessHeld($this), 422,
             'Membership payment was refunded or disputed. Resolve the payment before recording attendance.');
         abort_if($this->status !== 'active', 422, $this->automatic_contract_id && $this->status === 'paused'
@@ -34,6 +42,7 @@ class ProviderMember extends Model {
     }
     public function effectiveStatus(?string $timezone = null): string {
         if ($this->status !== 'active' && !($this->access_terms && $this->status === 'paused')) return $this->status;
+        if ($this->access_payment_pending) return 'awaiting_payment';
         $today = now($timezone ?: ($this->access_terms['timezone'] ?? ($this->program?->venue?->timezone_override ?: config('app.timezone'))))->toDateString();
         if ($this->starts_on > $today) return $this->automatic_contract_id && $this->status === 'paused' ? 'paused' : 'upcoming';
         if ($this->ends_on && $this->ends_on < $today) return 'expired';

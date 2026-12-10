@@ -3,6 +3,7 @@ export const MARKET_GROUPS = [
     { key: 'facility', label: 'Marketplace bookings' },
     { key: 'program', label: 'Marketplace memberships' },
     { key: 'site', label: 'Provider website & online membership links' },
+    { key: 'membership_collection', label: 'Membership online collections', detail: 'Dashboard payment links for membership periods. Charged only on the amount paid online, plus gateway fees.' },
     { key: 'booking_collection', label: 'Online arrival collections', detail: 'Payment links and QR codes for unpaid booking balances. Gateway fees are additional.' },
     { key: 'booking_offline', label: 'Provider dashboard · offline', detail: 'Charged when staff create a booking or collect a membership payment, including dues.' },
   ] },

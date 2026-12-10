@@ -24,6 +24,14 @@ class MembershipCollections
 {
     public function __construct(private MembershipCheckoutGateway $gateway, private ProviderMemberLedger $dues, private BusinessWalletLedger $wallets) {}
 
+    /** Refresh gateway evidence before offering another collection on a stale dashboard. */
+    public function refreshMember(ProviderMember $member): void
+    {
+        foreach (MembershipCollection::where('member_id',$member->id)->whereIn('status',['open','settling'])->whereNotNull('session_id')->get() as $order) {
+            $this->refresh($order);
+        }
+    }
+
     public function purchase(ClassProgram $program, User $customer, ?string $brand, string $reference, ?int $planId = null, array $consent = []): string
     {
         abort_unless(Policy::visible($program, $brand), 404);
@@ -165,7 +173,7 @@ class MembershipCollections
         return $this->link($order);
     }
 
-    public function periodOrder(ProviderMember $member, int $chargeId, int $actor, string $channel = 'dashboard', ?string $reference = null): MembershipCollection
+    public function periodOrder(ProviderMember $member, int $chargeId, int $actor, string $channel = 'dashboard', ?string $reference = null, ?float $amount = null, ?float $expectedRate = null): MembershipCollection
     {
         $member = ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
         abort_if($member->automatic_contract_id, 409, 'Stripe collects this automatic membership. Use the subscription invoice for any outstanding payment.');
@@ -174,14 +182,22 @@ class MembershipCollections
         abort_unless($balance > 0, 409, 'This period is already paid.');
         $existing = MembershipCollection::where('charge_id', $charge->id)->where('status', 'open')->first();
         if ($existing) {
+            abort_if($amount !== null && Money::toMinor($amount, $charge->currency) !== $existing->amount_minor,
+                409, 'A link for a different amount is already open. Close that link before changing the amount.');
             return $existing;
         }
-
-        return $this->order($member->program, $balance, $charge->currency, $member->billing_interval, [
+        $minor = Money::toMinor($amount ?? $balance, $charge->currency);
+        abort_unless($minor > 0 && $minor <= Money::toMinor($balance, $charge->currency), 422, 'Enter an amount greater than zero and no more than this period’s outstanding balance.');
+        $owner = \App\Support\MembershipContractOwner::effective(\App\Support\MembershipContractOwner::capture($member));
+        if ($channel === 'dashboard') {
+            $owner['platform_fee'] = \App\Support\CommissionPolicy::membershipRate($member->program, 'collection', !empty($owner['business_id']) ? Business::findOrFail($owner['business_id']) : null);
+            abort_if($expectedRate !== null && abs($expectedRate - $owner['platform_fee']['rate']) > 0.001, 409, 'The online collection fee changed. Refresh the membership and review the current fee.');
+        }
+        return $this->order($member->program, Money::toMajor($minor, $charge->currency), $charge->currency, $member->billing_interval, [
             'reference' => $reference ?: (string) Str::uuid(), 'member_id' => $member->id, 'charge_id' => $charge->id,
-            'terms' => $channel === 'dashboard' ? ['dashboard_origin' => \App\Support\AccessScope::isPlatform(User::findOrFail($actor)) ? 'platform_dashboard' : 'provider_dashboard'] : [],
+            'terms' => $channel === 'dashboard' ? ['collection_fee' => true, 'dashboard_origin' => \App\Support\AccessScope::isPlatform(User::findOrFail($actor)) ? 'platform_dashboard' : 'provider_dashboard'] : [],
             'plan_id' => $member->plan_id, 'actor_id' => $channel === 'dashboard' ? $actor : null, 'customer_id' => $channel === 'dashboard' ? null : $actor, 'channel' => $channel,
-        ], \App\Support\MembershipContractOwner::effective(\App\Support\MembershipContractOwner::capture($member)));
+        ], $owner);
     }
 
     private function order(ClassProgram $program, $amount, string $currency, string $interval, array $attributes, ?array $contractOwner = null): MembershipCollection
@@ -280,7 +296,8 @@ class MembershipCollections
             $feeTerms = $order->terms['platform_fee'] ?? ['rate' => 10.0, 'source' => 'historical'];
             $promotion = $order->terms['promotion_snapshot'] ?? null;
             if ($promotion) abort_unless((int)$promotion['customer_minor'] === $order->amount_minor && $promotion['currency'] === $order->currency,409,'The membership discount does not match its payment.');
-            $fee = !$order->business_id ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->amount_minor, $feeTerms['rate']));
+            $collectionFee = !empty($order->terms['collection_fee']);
+            $fee = !$order->business_id && !$collectionFee ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->amount_minor, $feeTerms['rate']));
             if (! $order->payment_id) {
                 $customer = $order->customer_id ? User::findOrFail($order->customer_id) : null;
                 $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
@@ -312,12 +329,14 @@ class MembershipCollections
                 $member->payments()->create(['request_id' => $order->reference, 'charge_id' => $order->charge_id, 'amount' => $amount,
                     'method' => 'stripe', 'paid_on' => $paidAt->toDateString(), 'reference' => $charge['id'], 'recorded_by' => $order->actor_id ?: $customer->id,
                     'platform_fee_minor' => $fee, 'platform_fee_rate' => $feeTerms['rate'], 'platform_fee_source' => $feeTerms['source']]);
+                $member->activateAfterInitialPayment();
                 $venue = $member->program->venue;
                 $payment = Payment::withoutEvents(fn () => Payment::create(['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',
                     'method' => 'online', 'status' => 'paid', 'amount' => $amount, 'currency' => $order->currency, 'date' => $paidAt, 'paid_at' => $paidAt,
                     'user_id' => $order->customer_id ?: $order->actor_id, 'charge_id' => $charge['id'], 'payment_intent_id' => $pi['id'],
                     'stripe_receipt_url' => $charge['receipt_url'] ?? null, 'financial_context' => ['business_id' => $order->business_id,
                         'operator' => $order->business_id ? 'provider' : 'bookboll', 'business_name' => $business?->name, 'member_name' => $member->name,
+                        'collection_fee' => $collectionFee,
                         'dashboard_origin' => $order->channel === 'dashboard' ? ($order->terms['dashboard_origin'] ?? null) : null,
                         'member_email' => $member->email, 'customer_id' => $order->customer_id,
                         'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
@@ -325,7 +344,7 @@ class MembershipCollections
                         'fee_rate' => $feeTerms['rate'], 'fee_source' => $feeTerms['source'], 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $order->amount_minor, 'currency' => $order->currency,
                         ...($promotion ? ['promotion_snapshot'=>$promotion] : [])]]));
                 \App\Support\MembershipPromotion::redeem($order,$payment->id);
-                if ($order->business_id) {
+                if ($order->business_id || $collectionFee) {
                     foreach (['platform' => $fee, 'venue' => $order->amount_minor - $fee] as $bucket => $value) {
                         $payment->ownedAllocations()->create(['bucket' => $bucket, 'amount_minor' => $value, 'currency' => $order->currency, 'fee_rate' => $feeTerms['rate'], 'basis' => 'membership_sale']);
                     }

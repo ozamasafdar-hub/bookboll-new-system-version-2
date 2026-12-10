@@ -42,9 +42,10 @@ class ProviderMemberLedger {
                 $m->billing_initialized=true;
             }
             $today=$this->today($m);
-            if ($m->status==='active') {
+            $firstStaffPeriod = !$m->charges()->exists() && ($m->offline_listing_terms['collection_version'] ?? 0) >= 1;
+            if ($m->status==='active' && (!$m->access_payment_pending || !$m->charges()->exists())) {
                 $issued = !empty($m->offline_listing_terms['offer_cycles']) ? $m->charges()->count() : 0;
-                while ($m->next_due_on && $m->next_due_on<=$today && (!$m->ends_on || $m->next_due_on<=$m->ends_on)) {
+                while ($m->next_due_on && ($m->next_due_on<=$today || $m->access_payment_pending || $firstStaffPeriod) && (!$m->ends_on || $m->next_due_on<=$m->ends_on)) {
                     if ($dates) {
                         $index = array_search($m->next_due_on, $dates, true);
                         $next = $index === false ? null : ($dates[$index+1] ?? null);
@@ -55,18 +56,23 @@ class ProviderMemberLedger {
                     if ($m->ends_on && $end) $end=min($end,$m->ends_on);
                     $m->charges()->firstOrCreate(['period_start'=>$m->next_due_on],['period_end'=>$end,'due_on'=>$m->next_due_on,'amount'=>$this->periodAmount($m, $issued++),'currency'=>$m->currency]);
                     $m->next_due_on=$next;
+                    $firstStaffPeriod = false;
+                    if ($m->access_payment_pending) break;
                 }
             }
-            $m->save(); return $m;
+            $m->save(); $m->activateAfterInitialPayment(); return $m;
         });
     }
     public function summary(ProviderMember $m): array {
         $today=$this->today($m);
         $openLinks=\App\Models\MembershipCollection::where('member_id',$m->id)->where('status','open')
-            ->whereNotNull('charge_id')->get(['charge_id', 'terms'])->mapWithKeys(fn ($order) => [$order->charge_id => $order->terms['platform_fee']['rate'] ?? 10.0]);
+            ->whereNotNull('charge_id')->get(['charge_id', 'terms', 'amount_minor', 'currency'])->keyBy('charge_id');
         $charges=$m->charges()->withSum(['payments as received'=>fn($q)=>$q->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->orderBy('period_start')->get()->map(function($c) use($today,$openLinks) {
             $balance=round((float)$c->amount-(float)$c->received,2);
-            return array_merge($c->toArray(),['online_link_open'=>$openLinks->has($c->id),'online_link_fee_rate'=>$openLinks->get($c->id),'received'=>(float)$c->received,'balance'=>$balance,'status'=>$balance<=0?'paid':($c->due_on<$today?'overdue':($c->due_on===$today?'due':'upcoming'))]);
+            $link=$openLinks->get($c->id);
+            return array_merge($c->toArray(),['online_link_open'=>(bool)$link,'online_link_fee_rate'=>$link ? ($link->terms['platform_fee']['rate'] ?? 10.0) : null,
+                'online_link_amount'=>$link ? \App\Support\Money::toMajor($link->amount_minor,$link->currency) : null,
+                'received'=>(float)$c->received,'balance'=>$balance,'status'=>$balance<=0?'paid':($c->due_on<$today?'overdue':($c->due_on===$today?'due':'upcoming'))]);
         });
         $next=$m->status==='active' && $m->next_due_on && (!$m->ends_on || $m->next_due_on<=$m->ends_on) ? $m->next_due_on : null;
         return ['charges'=>$charges,'total_due'=>round($charges->sum('amount'),2),'received'=>round($charges->sum('received'),2),'balance'=>round($charges->sum('balance'),2),

@@ -338,3 +338,15 @@ it('reviews collection overrides at business venue and listing levels without ch
     }
     $this->actingAs($this->owner)->putJson('/api/admin/listings/dashboard/'.$this->listing->id,['collection_commission_rate'=>1])->assertForbidden();
 });
+
+it('reviews and applies membership collection overrides without changing booking collection rates', function () {
+    $program=\App\Models\ClassProgram::create(['venue_id'=>$this->venue->id,'name'=>'Membership collection QA','mapped_owner_user_id'=>$this->owner->id,'currency'=>'QAR']);
+    $this->actingAs($this->superadmin);
+    $url='/api/admin/businesses/'.$this->business->id.'/booking-fees';
+    $payload=feeScopePayload($this,$url,['channels'=>['membership_collection'],'membership_collection'=>6.5,'scope'=>'selected','membership_ids'=>[$program->id]]);
+    $preview=feeScopeCommit($this,$url,$payload);
+    expect($preview['membership_count'])->toBe(1)->and($preview['listing_count'])->toBe(0)
+        ->and(CommissionPolicy::membershipRate($program->fresh(),'collection'))->toBe(['rate'=>6.5,'source'=>'listing'])
+        ->and(CommissionPolicy::resolve($this->listing->fresh(),'collection')['rate'])->toBe(5.0)
+        ->and($this->business->fresh()->membership_collection_commission_rate)->toBeNull();
+});
