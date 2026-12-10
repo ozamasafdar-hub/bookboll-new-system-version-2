@@ -6,7 +6,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
-import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus } from 'lucide-vue-next'
+import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
@@ -362,8 +362,8 @@ const ownerWallets = ref([])
 const onlinePaymentReady = ref(false)
 const collectMode = ref(''), collectionAmount = ref(''), collectionFee = ref(null), onlineCollection = ref(null), collectionBusy = ref(false), collectionError = ref('')
 const collectionRate = computed(() => Number(onlineCollection.value?.status === 'open' ? onlineCollection.value.fee_rate : collectionFee.value?.rate ?? 5))
-const collectionRemaining = computed(() => Math.max(0, Number(collectFor.value?.amount || 0) - Number(collectionAmount.value || 0)))
-const collectionIncrease = computed(() => Math.max(0, Number(collectionAmount.value || 0) - Number(collectFor.value?.amount || 0)))
+const collectionRemaining = computed(() => Math.max(0, Number(collectFor.value ? collectAmountFor(collectFor.value) : 0) - Number(collectionAmount.value || 0)))
+const collectionIncrease = computed(() => Math.max(0, Number(collectionAmount.value || 0) - Number(collectFor.value ? collectAmountFor(collectFor.value) : 0)))
 const payQrImg = ref('')
 const linkCopied = ref(false)
 let payQrTimer = null
@@ -575,6 +575,7 @@ async function applyPromo() {
   promoLoading.value = false
   if (!result.ok) { promoError.value = result.reason || 'Invalid or expired promocode.'; return }
   promoApplied.value = result.code
+  if(collectFor.value) collectionAmount.value=collectAmountFor(collectFor.value)
 }
 
 // Which pool of money this promo draws from
@@ -629,6 +630,7 @@ const payLink = computed(() => payLinkOverride.value)
 const collectRowPaid = computed(() => !!collectFor.value && (onlineCollection.value?.status === 'paid' && payLink.value || payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid'))
 async function openCollect(pmt) {
   if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
+  promoApplied.value=null;promoCode.value='';promoError.value=''
   collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
   payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
   if (['open','creating'].includes(onlineCollection.value?.status)) {
@@ -694,6 +696,9 @@ function collectAmountFor(pmt) {
 // ── Mark as paid ──────────────────────────────────────────────────────────────
 async function markPaid(pmtId) {
   if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS)) return
+  if(markSaving.value) return
+  collectionError.value=''
+  if(!markMethod.value || !(Number(collectionAmount.value)>0 || collectAmountFor(collectFor.value)===0)) {collectionError.value='Choose a payment method and enter the collected amount.';return}
   markSaving.value = true
 
   const pmtRow = payments.value.find(p => String(p.id) === String(pmtId))
@@ -705,14 +710,15 @@ async function markPaid(pmtId) {
 
   const res = await collectDashboardPayment(booking.value.id, pmtId, {
     method: markMethod.value,
-    amount: pmtRow ? collectAmountFor(pmtRow) : undefined,
+    amount: Number(collectionAmount.value),
+    expected_amount: Number(pmtRow.amount),
     discount: deskDiscount || undefined,
     promocode_id: deskDiscount > 0 ? (codeUsed?.id || null) : null,
   })
 
   if (!res.success) {
     markSaving.value = false
-    pushToast(firstError(res, 'Could not accept payment.'), 'error')
+    collectionError.value=firstError(res, 'Could not accept payment.')
     return
   }
 
@@ -738,7 +744,7 @@ async function markPaid(pmtId) {
   const allPaid = payments.value.every(p => p.status === 'paid')
 
   {
-    const pmt = payments.value.find(p => String(p.id) === String(pmtId))
+    const pmt = payments.value.find(p => String(p.id) === String(res.data?.collected_payment_id || pmtId))
     if (pmt) {
       await logAudit({
         action: 'collected', entity_type: 'booking', entity_id: booking.value.id,
@@ -755,7 +761,7 @@ async function markPaid(pmtId) {
   pushToast('Payment accepted.', 'success')
   try {
     if (customer.value) {
-      const pmt = payments.value.find(p => String(p.id) === String(pmtId))
+      const pmt = payments.value.find(p => String(p.id) === String(res.data?.collected_payment_id || pmtId))
       notifyPaymentReceipt({
         ownerId: location.value?.owner_user_id || null,
         customer: { id: customer.value.id, name: customer.value.full_name, email: customer.value.email, phone: customer.value.phone },
@@ -842,6 +848,11 @@ function generateInvoice() {
 .bdm-info-label{text-transform:none!important;letter-spacing:0!important}.bdm-ref{font-family:inherit}.bdm-info-value{overflow-wrap:anywhere}.bdm-view-history{text-decoration:none;font-size:12px}.bdm-pmt-date{font-size:11px}.bdm-section{padding:20px 24px}.bdm-summary-row{font-variant-numeric:tabular-nums}@media(prefers-reduced-motion:reduce){.bdm-panel{animation:none}}
 .bdm-info-label{text-transform:none;letter-spacing:0}.bdm-info-value{overflow-wrap:anywhere}.bdm-ref{font-family:inherit}.bdm-summary-row{padding-block:11px}.bdm-pmt-amount{font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){.bdm-panel{animation:none}.bdm-panel *{scroll-behavior:auto}}
+
+/* Phone-first collection: fixed header, one scroll region and no horizontal overflow. */
+.bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-link{margin-top:20px;padding:14px;background:#f3f7fc;border:1px solid #dbe5ef;border-radius:12px;min-width:0}.bdm-collect-link label{display:block;font-size:12px;font-weight:700;color:#40546b;margin-bottom:8px}.bdm-collect-link input{display:block;width:100%;font-size:14px;white-space:nowrap;text-overflow:ellipsis;padding:12px;border:1px solid #c7d8eb;border-radius:8px}.bdm-collect-link-btns>*{min-height:44px;min-width:0;flex:1;display:flex;align-items:center;justify-content:center}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
+@media(max-width:600px){.bdm-collect-backdrop{padding:10px;align-items:center}.bdm-collect{max-height:calc(100dvh - 20px);border-radius:16px;width:100%}.bdm-collect-body{padding:16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}.bdm-collect-head{padding:10px 16px}.bdm-collect input,.bdm-collect select{font-size:16px}.bdm-collect-amt-v{font-size:26px}.bdm-collect-qr{width:180px;height:auto;max-width:100%;aspect-ratio:1}.bdm-promo-input-row{min-width:0}.bdm-promo-input{min-width:0}.bdm-header{flex-wrap:wrap}.bdm-header-actions{flex-wrap:wrap;gap:8px}.bdm-panel{height:100dvh}.bdm-body{min-height:0;overscroll-behavior:contain}}
+@media(max-width:360px){.collection-choices{grid-template-columns:1fr}.collection-choices button{display:flex;align-items:center;justify-content:space-between;gap:8px}.collection-choices small{max-width:135px;margin:0}.bdm-collect-body{padding:12px}}
 </style></head><body>
 <div class="wrap">
   <div class="noprint"><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
@@ -983,15 +994,15 @@ function sendConfirmationEmail() {
           </section>
 
           <!-- ── Customer ───────────────────────────────────────── -->
-          <section v-if="booking.claim_invitation && !booking.claim_invitation.claimed_at && customer?.email==='walkin@bookboll.local'" class="bdm-section bdm-claim">
-            <h3>Walk-in invitation</h3><p>{{booking.claim_invitation.contact}}</p>
-            <p>{{booking.claim_invitation.delivery_status==='failed' ? 'Invitation not sent. Please retry.' : booking.claim_invitation.delivery_status==='preview' ? 'Preview only · Messages are disabled' : 'Waiting for the customer to claim this booking.'}}</p>
-            <button v-if="can(CAP.MANAGE_BOOKINGS) && activeBooking" class="btn btn-secondary" :disabled="claimBusy" @click="resendClaim">{{claimBusy ? 'Sending…' : booking.claim_invitation.delivery_status==='preview' ? 'Get preview claim link' : 'Resend claim link'}}</button>
-            <a v-if="claimPreview" :href="claimPreview" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open preview claim</a>
-          </section>
           <section v-if="customer" class="bdm-section bdm-customer">
-            <TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/>
-            <small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points}} points</small>
+            <div v-if="customer.email==='walkin@bookboll.local'" class="bdm-walkin-card">
+              <div class="bdm-walkin-title"><User :size="22"/><div><strong>Walk-in customer</strong><span>{{booking.claim_invitation?.contact || 'No contact details added'}}</span></div></div>
+              <template v-if="booking.claim_invitation && !booking.claim_invitation.claimed_at">
+                <span class="bdm-invite-tag" :class="{failed:booking.claim_invitation.delivery_status==='failed'}">{{booking.claim_invitation.delivery_status==='failed'?'Invitation failed':booking.claim_invitation.delivery_status==='preview'?'Preview · messages disabled':'Invitation sent · awaiting claim'}}</span>
+                <div class="bdm-invite-actions"><button v-if="can(CAP.MANAGE_BOOKINGS) && activeBooking" :disabled="claimBusy" @click="resendClaim">{{claimBusy?'Sending…':booking.claim_invitation.delivery_status==='preview'?'Get preview claim link':'Resend invitation'}}</button><a v-if="claimPreview" :href="claimPreview" target="_blank" rel="noopener noreferrer">Open preview claim</a></div>
+              </template>
+            </div>
+            <template v-else><TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/><small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points}} points</small></template>
           </section>
 
           <!-- ── Payment Summary ────────────────────────────────── -->
@@ -1031,48 +1042,7 @@ function sendConfirmationEmail() {
               </div>
             </div>
 
-            <!-- Promocode. A booking whose total already carries a discount shows
-                 WHICH code was used (read-only) — offering the input again invited
-                 double-discounting and read as a bug. Applying a code changes the
-                 money collected, so the input is part of ACCEPT_PAYMENTS — read-only
-                 roles (Viewer) see an already-applied code but never the apply box. -->
-            <div v-if="existingPromo || (activeBooking && totalPending > 0 && can(CAP.ACCEPT_PAYMENTS))" class="bdm-promo-block">
-              <div class="bdm-promo-header"><Tag :size="14" />{{ existingPromo ? 'Promocode' : 'Apply Promocode' }}</div>
-              <div v-if="existingPromo" class="bdm-promo-applied">
-                <Check :size="14" />
-                <div style="flex:1;min-width:0">
-                  <div>
-                    <strong>{{ existingPromo.code || 'Promocode' }}</strong> applied
-                    <span style="font-weight:600"> — saved {{ currency }} {{ Number(existingPromo.discount_amount || booking?.discount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-                  </div>
-                  <div class="bdm-promo-absorbed">Already included in this booking's total.</div>
-                </div>
-              </div>
-              <div v-else-if="promoApplied" class="bdm-promo-applied">
-                <Check :size="14" />
-                <div style="flex:1;min-width:0">
-                  <div>
-                    <strong>{{ promoApplied.code }}</strong>
-                    — {{ promoApplied.discount_type === 'percentage' ? `${promoApplied.discount_value}% off` : `${currency} ${promoApplied.discount_value} off` }}
-                    <span style="font-weight:600"> (saving {{ currency }} {{ discountAmount.toFixed(2) }})</span>
-                  </div>
-                  <div class="bdm-promo-absorbed" :class="promoRecipientClass">
-                    {{ promoRecipientLabel }}
-                  </div>
-                </div>
-                <button class="bdm-promo-remove" @click="promoApplied = null; promoCode = ''" aria-label="Close"><X :size="13" /></button>
-              </div>
-              <template v-else-if="can(CAP.ACCEPT_PAYMENTS)">
-                <div class="bdm-promo-input-row">
-                  <input v-model="promoCode" placeholder="Enter promocode" class="bdm-promo-input" @keyup.enter="applyPromo" />
-                  <button class="bdm-btn-promo" :disabled="promoLoading" @click="applyPromo">
-                    {{ promoLoading ? '…' : 'Apply' }}
-                  </button>
-                </div>
-                <div v-if="promoError" class="bdm-promo-error"><AlertCircle :size="13" />{{ promoError }}</div>
-                <div class="bdm-promo-hint">Enter a valid code to apply a discount to this booking</div>
-              </template>
-            </div>
+            <p v-if="existingPromo" class="bdm-promo-applied"><Tag :size="14"/>{{existingPromo.code}} · discount included</p>
           </section>
 
           <!-- ── Notes ─────────────────────────────────────────── -->
@@ -1353,9 +1323,9 @@ function sendConfirmationEmail() {
 
     <!-- ── Accept Payment sheet — one place to collect: method chips + pay-online link/QR ── -->
     <div v-if="collectFor" class="bdm-collect-backdrop" @click.self="closeCollect">
-      <div class="bdm-collect">
+      <div class="bdm-collect" role="dialog" aria-modal="true" aria-labelledby="collection-title" v-dialog="closeCollect">
         <div class="bdm-collect-head">
-          <span><CreditCard :size="16" /> Accept Payment</span>
+          <span id="collection-title"><CreditCard :size="18" /> Collect payment</span>
           <button type="button" class="bdm-collect-x" @click="closeCollect" aria-label="Close"><X :size="17" /></button>
         </div>
 
@@ -1370,26 +1340,72 @@ function sendConfirmationEmail() {
             </div>
 
             <div class="collection-choices">
-              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="!!payLink || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small>No collection fee</small></button>
-              <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''"><strong>Online payment</strong><small>{{ collectionRate }}% Bookboll fee + gateway fees</small></button>
+              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="!!payLink || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small class="collection-fee-tag free">No collection fee</small></button>
+              <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''; collectionAmount=onlineCollection?.total_amount ?? Number(collectFor.amount)"><strong>Online payment</strong><small class="collection-fee-tag online">{{ collectionRate }}% Bookboll fee + gateway fees</small></button>
             </div>
             <template v-if="collectMode==='offline'">
-              <div class="bdm-collect-methods"><button v-for="m in COLLECT_METHODS" :key="m.value" type="button" class="bdm-collect-method" :class="{on:markMethod===m.value}" @click="markMethod=m.value">{{m.label}}</button></div>
-              <button type="button" class="bdm-collect-confirm" :disabled="!markMethod || markSaving" @click="markPaid(collectFor.id)">{{markSaving ? 'Saving…' : 'Mark as paid'}}</button>
+              <label class="collection-label">How was it paid?</label>
+              <div class="bdm-collect-methods"><button v-for="m in COLLECT_METHODS" :key="m.value" type="button" class="bdm-collect-method" :class="{on:markMethod===m.value}" :aria-pressed="markMethod===m.value" @click="markMethod=m.value"><CreditCard v-if="m.value==='card'" :size="18"/><Banknote v-else :size="18"/>{{m.label}}</button></div>
+                          <!-- Promocode. A booking whose total already carries a discount shows
+                 WHICH code was used (read-only) — offering the input again invited
+                 double-discounting and read as a bug. Applying a code changes the
+                 money collected, so the input is part of ACCEPT_PAYMENTS — read-only
+                 roles (Viewer) see an already-applied code but never the apply box. -->
+            <div v-if="!existingPromo && !booking.history_readonly" class="bdm-promo-block">
+              <div class="bdm-promo-header"><Tag :size="14" />{{ existingPromo ? 'Promocode' : 'Apply Promocode' }}</div>
+              <div v-if="existingPromo" class="bdm-promo-applied">
+                <Check :size="14" />
+                <div style="flex:1;min-width:0">
+                  <div>
+                    <strong>{{ existingPromo.code || 'Promocode' }}</strong> applied
+                    <span style="font-weight:600"> — saved {{ currency }} {{ Number(existingPromo.discount_amount || booking?.discount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
+                  </div>
+                  <div class="bdm-promo-absorbed">Already included in this booking's total.</div>
+                </div>
+              </div>
+              <div v-else-if="promoApplied" class="bdm-promo-applied">
+                <Check :size="14" />
+                <div style="flex:1;min-width:0">
+                  <div>
+                    <strong>{{ promoApplied.code }}</strong>
+                    — {{ promoApplied.discount_type === 'percentage' ? `${promoApplied.discount_value}% off` : `${currency} ${promoApplied.discount_value} off` }}
+                    <span style="font-weight:600"> (saving {{ currency }} {{ discountAmount.toFixed(2) }})</span>
+                  </div>
+                  <div class="bdm-promo-absorbed" :class="promoRecipientClass">
+                    {{ promoRecipientLabel }}
+                  </div>
+                </div>
+                <button class="bdm-promo-remove" @click="promoApplied = null; promoCode = ''" aria-label="Close"><X :size="13" /></button>
+              </div>
+              <template v-else-if="can(CAP.ACCEPT_PAYMENTS)">
+                <div class="bdm-promo-input-row">
+                  <input v-model="promoCode" placeholder="Enter promocode" class="bdm-promo-input" @keyup.enter="applyPromo" />
+                  <button class="bdm-btn-promo" :disabled="promoLoading" @click="applyPromo">
+                    {{ promoLoading ? '…' : 'Apply' }}
+                  </button>
+                </div>
+                <div v-if="promoError" class="bdm-promo-error"><AlertCircle :size="13" />{{ promoError }}</div>
+                <div class="bdm-promo-hint">Enter a valid code to apply a discount to this booking</div>
+              </template>
+            </div>
+
+            </template>
+            <template v-if="collectMode">
+              <label class="collection-amount" for="collection-amount">{{collectMode==='offline'?'Amount received':'Amount to collect'}} ({{collectFor.currency}})<input id="collection-amount" v-model="collectionAmount" type="number" inputmode="decimal" min="0" step="any" :disabled="!!payLink || collectionBusy || markSaving" :aria-invalid="!!collectionError" /></label>
+              <div class="collection-preview"><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
+              <p v-if="collectionIncrease>0" class="collection-total" role="status">{{collectMode==='offline'?'Recording this payment':'After payment'}} increases the booking total by {{collectFor.currency}} {{collectionIncrease.toFixed(2)}}.</p>
+              <p v-if="collectionError" role="alert" class="collection-error">{{collectionError}}</p>
+              <button v-if="collectMode==='offline'" type="button" class="bdm-collect-confirm" :disabled="!markMethod || markSaving || !(Number(collectionAmount)>0 || collectAmountFor(collectFor)===0)" @click="markPaid(collectFor.id)">{{markSaving?'Saving…':'Mark '+collectFor.currency+' '+Number(collectionAmount || 0).toFixed(2)+' as paid'}}</button>
             </template>
             <template v-if="collectMode==='online'">
-              <label class="collection-amount">Amount to collect ({{ collectFor.currency }})<input v-model="collectionAmount" type="number" inputmode="decimal" min="0.01" step="any" :disabled="!!payLink || collectionBusy" /></label>
-              <div class="collection-preview"><span>Bookboll fee ({{collectionRate}}%)<b>{{collectFor.currency}} {{(Number(collectionAmount || 0)*collectionRate/100).toFixed(2)}}</b></span><small>Payment gateway processing fees are also deducted from your wallet proceeds.</small><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
-              <p v-if="collectionIncrease>0" class="collection-total" role="status">After payment, the booking total increases by {{collectFor.currency}} {{collectionIncrease.toFixed(2)}}.</p>
               <button v-if="!payLink" type="button" class="bdm-collect-confirm" :disabled="collectionBusy || !(Number(collectionAmount)>0)" @click="createCollection">{{collectionBusy ? 'Creating…' : 'Create payment link & QR'}}</button>
               <template v-else>
-                <div class="bdm-collect-link"><input readonly :value="payLink" aria-label="Payment link" @focus="$event.target.select()" /></div>
+                <div class="bdm-collect-link"><label for="collection-link">Customer payment link</label><input id="collection-link" readonly :value="payLink" aria-label="Payment link" @focus="$event.target.select()" /></div>
                 <div class="bdm-collect-link-btns"><a class="bdm-collect-open" :href="payLink" target="_blank" rel="noopener">Open payment</a><button type="button" class="bdm-collect-copy" @click="copyPayLink">{{linkCopied ? 'Copied!' : 'Copy link'}}</button></div>
                 <div v-if="payQrImg" class="bdm-collect-qrwrap"><img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online"/><p class="bdm-collect-qr-hint">Waiting for payment. This screen updates automatically.</p></div>
                 <button type="button" class="collection-close" :disabled="collectionBusy" @click="discardCollection">Close link to change amount or payment method</button>
               </template>
             </template>
-            <p v-if="collectionError" role="alert" class="collection-error">{{collectionError}}</p>
           </template>
 
           <div v-else class="bdm-collect-done">

@@ -109,6 +109,48 @@ afterEach(function () {
     \Stripe\ApiRequestor::setHttpClient(new \Stripe\HttpClient\CurlClient());
 });
 
+it('records partial and increased offline arrivals without collection fees or duplicate receipts', function ($amount) {
+    config(['business_wallet.enabled'=>true]);
+    $this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',[
+        'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,
+        'booking_date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','payment_method'=>'cash','total'=>100,
+    ])->assertCreated();
+    $booking=Booking::sole(); $due=$booking->payments()->where('type','full')->sole();
+    $before=\App\Models\BusinessWalletEntry::count();
+    $this->actingAs($this->owner);
+    $url='/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect';
+    $payload=['method'=>'cash','amount'=>$amount,'expected_amount'=>100];
+    $id=$this->putJson($url,$payload)->assertOk()->assertJsonPath('success',true)->json('data.collected_payment_id');
+    expect((float)Payment::find($id)->amount)->toBe((float)$amount)
+        ->and((float)$booking->fresh()->total_price)->toBe((float)max(100,$amount))
+        ->and(\App\Models\BusinessWalletEntry::count())->toBe($before);
+    $this->putJson($url,$payload)->assertStatus(422)->assertJsonPath('success',false);
+    expect($booking->payments()->whereIn('type',['full','remaining'])->where('status','paid')->sum('amount'))->toEqual($amount);
+    if($amount<100) {
+        expect((float)$due->fresh()->amount)->toBe(60.0)->and($due->status)->toBe('pending')->and($booking->fresh()->full_payment_received)->toBeFalsy();
+        $this->putJson($url,['method'=>'card','amount'=>60,'expected_amount'=>60])->assertOk()->assertJsonPath('success',true);
+    }
+    expect($booking->fresh()->full_payment_received)->toBeTruthy()
+        ->and(\App\Models\BusinessWalletEntry::count())->toBe($before);
+})->with([40,200]);
+
+it('creates a multi-date batch once and rolls the entire batch back on a capacity conflict', function () {
+    $this->listing->update(['max_bookings_per_slot'=>1]);
+    $slot=['booking_date'=>$this->date,'start_time'=>'18:00','end_time'=>'19:00','total'=>100];
+    $payload=['batch_id'=>(string)\Illuminate\Support\Str::uuid(),'listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'payment_method'=>'cash',
+        'slots'=>[$slot,array_merge($slot,['start_time'=>'19:00','end_time'=>'20:00']),array_merge($slot,['booking_date'=>\Carbon\Carbon::parse($this->date)->addDay()->toDateString(),'total'=>150])]];
+    $this->actingAs($this->platform)->postJson('/api/admin/bookings/dashboard',$payload)->assertCreated()->assertJsonCount(3,'data.bookings');
+    expect(Booking::count())->toBe(3)->and(Booking::sum('total_price'))->toEqual(350);
+    $this->postJson('/api/admin/bookings/dashboard',$payload)->assertOk()->assertJsonCount(3,'data.bookings');
+    expect(Booking::count())->toBe(3);
+    $payload['slots'][0]['total']=110;
+    $this->postJson('/api/admin/bookings/dashboard',$payload)->assertStatus(409);
+    $payload['batch_id']=(string)\Illuminate\Support\Str::uuid();
+    $payload['slots']=[array_merge($slot,['start_time'=>'21:00','end_time'=>'22:00']),$slot];
+    $this->postJson('/api/admin/bookings/dashboard',$payload)->assertStatus(422);
+    expect(Booking::count())->toBe(3)->and(Booking::where('start_time','21:00')->count())->toBe(0);
+});
+
 function feeFlowReport(User $actor, array $expected, int $entries): array
 {
     $test = test()->actingAs($actor);

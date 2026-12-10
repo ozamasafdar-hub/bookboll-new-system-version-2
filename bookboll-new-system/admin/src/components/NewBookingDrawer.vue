@@ -12,7 +12,7 @@ import {
   X, MapPin, ChevronDown, Clock, User, Plus, Check, Loader,
   CircleAlert as AlertCircle, Calendar, ChevronLeft, ChevronRight,
   RefreshCw, Tag, Package, Users, ToggleLeft, ToggleRight, Minus,
-  CalendarX as CalendarX2, Info,
+  CalendarX as CalendarX2, Info, Banknote, CreditCard, Landmark, FileCheck,
 } from 'lucide-vue-next'
 import { slotConflicts, toMinutes, fmt12, fmtRange12 } from '../lib/slots.js'
 import { dayWindows, slotsForWindows, slotInWindows, applySpecialDayPrice } from '../lib/specialDays.js'
@@ -22,6 +22,8 @@ import { useCurrentUser } from '../lib/currentUser.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
 import { localCalendarDate } from '../lib/calendarDate.js'
 import { CAP } from '../lib/permissions.js'
+import BusinessPhoneInput from './BusinessPhoneInput.vue'
+import { scheduledSlots, slotKey, weeklyDates } from '../lib/bookingSelection.js'
 import { pushToast } from '../lib/toast.js'
 
 const { isProviderScoped, role, isSuperAdmin, isCountryAdmin, currentOwnerUserId, can } = useCurrentUser()
@@ -41,6 +43,7 @@ const emit  = defineEmits(['close', 'saved'])
 const locations     = ref([])
 const listings      = ref([])
 const customers     = ref([])
+const countries = ref([])
 const loadingMaster = ref(false)
 const masterError = ref('')
 
@@ -52,7 +55,7 @@ const { inJurisdictionLoc } = useJurisdiction({ locations })
 const venueOptions = computed(() =>
   isBookbollSide.value
     ? locations.value.filter(l => inJurisdictionLoc(l.id))
-    : locations.value.filter(l => currentOwnerUserId.value && l.owner_user_id === currentOwnerUserId.value)
+    : locations.value.filter(l => currentOwnerUserId.value && String(l.owner_user_id) === String(currentOwnerUserId.value))
 )
 
 async function loadMaster() {
@@ -66,8 +69,9 @@ async function loadMaster() {
   const res = await fetchBookingLookups()
   if (!res.success) masterError.value = firstError(res, 'Booking options could not load. Please try again.')
   const d = res.success ? (res.data || {}) : {}
-  locations.value = (d.locations || []).filter(l => l.status === 'active')
-  listings.value  = (d.listings || []).filter(l => l.status === 'active')
+  countries.value = d.countries || []
+  locations.value = (d.locations || []).filter(l => l.status === 'active').map(l=>({...l,id:String(l.id)}))
+  listings.value = (d.listings || []).filter(l => l.status === 'active').map(l=>({...l,id:String(l.id),location_id:String(l.location_id)}))
   loadingMaster.value = false
 }
 
@@ -153,17 +157,9 @@ const isPerPerson = computed(() => {
 
 const maxPlayers = computed(() => selectedListing.value?.capacity || 99)
 
-watch(venueId,     () => { listingId.value = ''; selectedSlot.value = null; addonQty.value = {}; recurringDates.value = []; recurringAvail.value = {} })
-watch(listingId,   () => { offlineAccepted.value = false; selectedSlot.value = null; addonQty.value = {}; recurringDates.value = []; recurringAvail.value = {}; loadListingAddons() })
-watch(bookingDate, () => { selectedSlot.value = null; recurringDates.value = []; recurringAvail.value = {} })
-// The recurring-date verdicts (booked? inside that date's special/weekly
-// window?) are computed against the CURRENT slot — a different slot needs a
-// fresh check, so both the picks and the per-date cache reset with it.
-watch(selectedSlot, (s, old) => {
-  if (s?.start_time === old?.start_time) return
-  recurringDates.value = []
-  recurringAvail.value = {}
-})
+watch(venueId, () => { listingId.value = ''; picks.value = []; selectedSlot.value = null })
+watch(listingId, () => { offlineAccepted.value = false; selectedSlot.value = null; picks.value = []; addonQty.value = {}; loadListingAddons() })
+watch(bookingDate, () => { selectedSlot.value = null; slotError.value = '' })
 
 // ── Available time slots ──────────────────────────────────────────────────────
 const slotsLoading     = ref(false)
@@ -173,23 +169,24 @@ const pricingGroups    = ref([])
 const listingHours     = ref([])   // weekly listing_hours rows for the selected listing
 const specialRows      = ref([])   // special_days rows for the venue on the picked date
 
-watch([listingId, bookingDate], async ([lid, date]) => {
-  existingBookings.value = []
-  pricingCells.value = []
-  pricingGroups.value = []
-  listingHours.value = []
-  specialRows.value = []
+const slotError = ref('')
+let slotRequest = 0
+async function loadSlots() {
+  const seq = ++slotRequest, lid = listingId.value, date = bookingDate.value
+  existingBookings.value = []; pricingCells.value = []; pricingGroups.value = []; listingHours.value = []; specialRows.value = []
+  slotError.value = ''; slotsLoading.value = !!(lid && date)
   if (!lid || !date) return
-  slotsLoading.value = true
-  const occ = await fetchBookingOccupancy(lid, date)
-  const d = occ.success ? (occ.data || {}) : {}
-  existingBookings.value = d.existing_bookings || []
-  pricingCells.value     = d.pricing_cells || []
-  pricingGroups.value    = d.pricing_groups || []
-  listingHours.value     = d.listing_hours || []
-  specialRows.value      = d.special_days || []
-  slotsLoading.value = false
-}, { immediate: false })
+  try {
+    const occ = await fetchBookingOccupancy(lid, date)
+    if (seq !== slotRequest) return
+    if (!occ.success) throw new Error(firstError(occ, 'Could not load available times. Try again.'))
+    const d = occ.data || {}
+    existingBookings.value = d.existing_bookings || []; pricingCells.value = d.pricing_cells || []
+    pricingGroups.value = d.pricing_groups || []; listingHours.value = d.listing_hours || []; specialRows.value = d.special_days || []
+  } catch (e) { if (seq === slotRequest) slotError.value = e.message }
+  finally { if (seq === slotRequest) slotsLoading.value = false }
+}
+watch([listingId, bookingDate], loadSlots)
 
 // The day's schedule (special-day override → weekly hours → default window).
 // Slot prices are untouched — special days only change availability.
@@ -208,11 +205,11 @@ function resolveSlotPrice(startTime) {
   const listPrice = (() => {
     if (!bookingDate.value || !selectedListing.value) return Number(selectedListing.value?.base_price) || 0
     const dow  = new Date(bookingDate.value + 'T00:00:00').getDay()
-    const cell = pricingCells.value.find(c => c.day_of_week === dow && c.slot_time === startTime)
+    const cell = pricingCells.value.find(c => Number(c.day_of_week) === dow && c.slot_time?.slice(0,5) === startTime.slice(0,5))
     if (cell) {
       if (cell.direct_price != null) return Number(cell.direct_price)
       if (cell.pricing_group_id) {
-        const group = pricingGroups.value.find(g => g.id === cell.pricing_group_id)
+        const group = pricingGroups.value.find(g => String(g.id) === String(cell.pricing_group_id))
         if (group) return Number(group.price)
       }
     }
@@ -251,7 +248,7 @@ watch([slots, slotsLoading], ([list, loading]) => {
       Math.abs(toMinutes(s.start_time) - target) < Math.abs(toMinutes(a.start_time) - target) ? s : a
     )
   }
-  if (best) { selectedSlot.value = best; pendingPresetSlot.value = '' }
+  if (best && !isBooked(best)) { toggleSlot(best); pendingPresetSlot.value = '' }
 })
 
 // A slot picked before the schedule fetch resolved (or kept across a data
@@ -360,197 +357,133 @@ const grandTotal = computed(() =>
   Math.max(0, basePrice.value + addonTotal.value - discountAmount.value)
 )
 
-// ── Recurring booking ─────────────────────────────────────────────────────────
-const recurringEnabled = ref(false)
-const recurringDates   = ref([])
-const recurringAvail   = ref({})
-const recurringLoading = ref(false)
-const calendarMonth    = ref(null)
-
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
-const DAYS   = ['Su','Mo','Tu','We','Th','Fr','Sa']
-
-function initCalendar() {
-  const d = bookingDate.value ? new Date(bookingDate.value + 'T00:00:00') : new Date()
-  calendarMonth.value = { year: d.getFullYear(), month: d.getMonth() }
-}
-
-watch(recurringEnabled, (v) => { if (v) initCalendar() })
-
-function prevMonth() {
-  let { year, month } = calendarMonth.value
-  if (--month < 0) { month = 11; year-- }
-  calendarMonth.value = { year, month }
-}
-function nextMonth() {
-  let { year, month } = calendarMonth.value
-  if (++month > 11) { month = 0; year++ }
-  calendarMonth.value = { year, month }
-}
-
-const calendarDays = computed(() => {
-  if (!calendarMonth.value) return []
-  const { year, month } = calendarMonth.value
-  const firstDay    = new Date(year, month, 1).getDay()
-  const daysInMonth = new Date(year, month + 1, 0).getDate()
-  const days = []
-  for (let i = 0; i < firstDay; i++) days.push(null)
-  for (let d = 1; d <= daysInMonth; d++) {
-    days.push(`${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`)
-  }
-  return days
-})
-
+// ── Multi-date selection and focused steps ──────────────────────────────────
+const steps = ['Venue', 'Times', 'Customer', 'Payment']
+const step = ref(0), fieldErrors = ref({}), panel = ref(null)
+const picks = ref([]), batchId = ref(crypto.randomUUID()), recurringEnabled = ref(false)
+const repeatDays = ref([]), repeatWeeks = ref(4), recurringLoading = ref(false), repeatNotice = ref('')
 const todayIso = computed(() => { props.open; return localCalendarDate() })
-
-async function toggleRecurringDate(iso) {
-  if (!iso || iso < todayIso.value || iso === bookingDate.value) return
-  if (!selectedSlot.value || !listingId.value) return
-
-  if (recurringDates.value.includes(iso)) {
-    recurringDates.value = recurringDates.value.filter(d => d !== iso)
-    return
+const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+const customerMode = ref('skip')
+const defaultPhoneIso = computed(() => {
+  const venue = locations.value.find(l=>l.id===venueId.value)
+  const region = countries.value.find(c=>String(c.id)===String(venue?.country_id))?.iso_code
+  return region || new Intl.Locale(navigator.language || 'en').region || ''
+})
+const paymentOptions = [{value:'paid_cash',label:'Cash',icon:Banknote},{value:'paid_card',label:'Card at venue',icon:CreditCard},{value:'paid_cheque',label:'Cheque',icon:FileCheck},{value:'paid_wire',label:'Bank transfer',icon:Landmark}]
+const datePicks = computed(()=>picks.value.filter(p=>p.booking_date===bookingDate.value))
+function picked(slot) { return picks.value.some(p=>slotKey(p)===slotKey({...slot,booking_date:bookingDate.value})) }
+function toggleSlot(slot) {
+  const pick = {...slot, booking_date:bookingDate.value, price:resolveSlotPrice(slot.start_time)}
+  if (picked(slot)) picks.value = picks.value.filter(p=>slotKey(p)!==slotKey(pick))
+  else if (picks.value.length < 100) picks.value = [...picks.value,pick].sort((a,b)=>slotKey(a).localeCompare(slotKey(b)))
+  else { fail('times','Choose up to 100 slots per booking request.',1); return }
+  selectedSlot.value=slot; fieldErrors.value.times=''; markDirty()
+}
+function slotTotal(p) { return Number(p.price)*(isPerPerson.value ? players.value : 1)+addonTotal.value }
+function slotDiscount(p) { const total=slotTotal(p); return !promoApplied.value ? 0 : Math.min(total,promoApplied.value.discount_type==='percentage' ? Math.round(total*Number(promoApplied.value.discount_value))/100 : Number(promoApplied.value.discount_value)) }
+const batchTotal = computed(()=>picks.value.reduce((sum,p)=>sum+Math.max(0,slotTotal(p)-slotDiscount(p)),0))
+function chooseCustomerMode(mode) {
+  customerMode.value=mode; customerId.value=''; walkIn.value=mode==='invite'; showAddCustomer.value=false
+  fieldErrors.value.customer=''; walkInError.value=''
+}
+async function fail(field,message,target=step.value) {
+  step.value=target; fieldErrors.value={ [field]:message }; saveError.value=message
+  await nextTick()
+  const el=panel.value?.querySelector('[data-field="'+field+'"]')
+  el?.scrollIntoView({block:'center',behavior:'smooth'})
+  el?.querySelector('input,select,button')?.focus({preventScroll:true})
+  return false
+}
+function validateStep() {
+  saveError.value='';fieldErrors.value={}
+  if(step.value===0) {
+    if(!venueId.value) return fail('venue','Choose a venue.',0),false
+    if(!listingId.value) return fail('listing','Choose a listing.',0),false
   }
-
-  if (recurringAvail.value[iso] === undefined) {
-    recurringLoading.value = true
-    const occ = await fetchBookingOccupancy(listingId.value, iso)
-    recurringLoading.value = false
-    const occData = occ.success ? (occ.data || {}) : {}
-    const data = occData.existing_bookings || []
-    const sdRows = occData.special_days || []
-    // A repeat date is unavailable when it's booked, the venue/listing is closed
-    // that day, or the picked time falls outside that date's (special) schedule.
-    const sched = dayWindows({ date: iso, listing: selectedListing.value, hoursRows: listingHours.value, specialRows: sdRows })
-    const blocked = sched.closed
-      || !slotInWindows(selectedSlot.value, sched.windows)
-      || isBooked(selectedSlot.value, data || [])
-    recurringAvail.value = { ...recurringAvail.value, [iso]: !blocked }
-    if (blocked) return
-  } else if (!recurringAvail.value[iso]) {
-    return
+  if(step.value===1 && !picks.value.length) return fail('times','Select at least one available time.',1),false
+  if(step.value===2) {
+    if(customerMode.value==='existing' && !customerId.value) return fail('customer','Select a customer, or choose Skip for now.',2),false
+    if(customerMode.value==='invite') {
+      const value=walkInContact.value.trim().replace(/[\s().-]/g,'')
+      if(walkInChannel.value==='phone' ? !/^\+[1-9]\d{7,14}$/.test(value) : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(walkInContact.value.trim())) {
+        walkInError.value=walkInChannel.value==='phone'?'Enter a valid phone number.':'Enter a valid email address.'
+        return fail('customer',walkInError.value,2),false
+      }
+    }
   }
-
-  recurringDates.value = [...recurringDates.value, iso].sort()
+  if(step.value===3) {
+    if(!paymentMethod.value) return fail('payment','Choose how this booking will be paid.',3),false
+    if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value) return fail('fee','Accept the system fee before creating the bookings.',3),false
+  }
+  return true
+}
+function nextStep() { if(validateStep()) {step.value++; panel.value?.querySelector('.nbm-body')?.scrollTo(0,0)} }
+async function addRecurring() {
+  repeatNotice.value=''
+  if(!datePicks.value.length || !repeatDays.value.length || !weeklyDates(bookingDate.value,repeatDays.value,Number(repeatWeeks.value)).length) {
+    repeatNotice.value='Select times on the starting date, weekdays and 1–12 weeks.'; return
+  }
+  const lid=listingId.value, listing=selectedListing.value, templates=[...datePicks.value]
+  const added=[], unavailable=[]
+  recurringLoading.value=true
+  try {
+    for(const date of weeklyDates(bookingDate.value,repeatDays.value,Number(repeatWeeks.value))) {
+      const r=await fetchBookingOccupancy(lid,date)
+      if(!r.success) throw new Error(firstError(r,'Could not check '+date+'. Try again.'))
+      const available=scheduledSlots(listing,date,r.data || {})
+      for(const t of templates) {
+        const slot=available.find(s=>s.start_time===t.start_time && s.end_time===t.end_time && !s.blocked)
+        if(slot) added.push(slot)
+        else unavailable.push(date+' '+fmtTime(t.start_time))
+      }
+    }
+    if(listingId.value!==lid) return
+    const all=[...new Map([...picks.value,...added].map(s=>[slotKey(s),s])).values()]
+    if(all.length>100) throw new Error('Choose fewer weeks or times. Maximum 100 slots.')
+    picks.value=all.sort((a,b)=>slotKey(a).localeCompare(slotKey(b)))
+    repeatNotice.value=unavailable.length ? 'Unavailable — not added: '+unavailable.join(', ') : 'Recurring slots added. Review your selected times below.'
+    recurringEnabled.value=false;markDirty()
+  } catch(e) { repeatNotice.value=e.message } finally { recurringLoading.value=false }
 }
 
-const allBookingDates = computed(() =>
-  [...new Set([bookingDate.value, ...recurringDates.value])].sort()
-)
-
-const recurringTotal = computed(() => grandTotal.value * allBookingDates.value.length)
-
-// ── Save ──────────────────────────────────────────────────────────────────────
 async function save() {
-  saveError.value = ''; walkInError.value = ''
-  if (walkIn.value) {
-    const value = walkInContact.value.trim()
-    if (walkInChannel.value==='phone' ? !/^\+[1-9]\d{7,14}$/.test(value.replace(/[\s().-]/g,'')) : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-      walkInError.value=walkInChannel.value==='phone' ? 'Enter a phone number with its country code.' : 'Enter a valid email address.'
-      return
-    }
-  } else if (!customerId.value) { saveError.value='Choose a customer or Walk-in customer.'; return }
-  if (!venueId.value)       { saveError.value = 'Please select a venue.'; return }
-  if (!isBookbollSide.value && !venueOptions.value.some(l => l.id === venueId.value)) {
-    saveError.value = 'You can only create bookings for your own venues.'; return
-  }
-  if (!listingId.value)     { saveError.value = 'Please select a listing.'; return }
-  if (!selectedSlot.value)  { saveError.value = 'Please select a time slot.'; return }
-  // Final schedule gate: the picked time must exist inside the booking date's
-  // resolved windows (special day → weekly hours → default). Catches a slot
-  // pinned from a preset before the schedule fetch landed, or a date closed
-  // by a special day after the grid was rendered.
-  {
-    const sched = daySched.value
-    if (!sched || sched.closed) {
-      saveError.value = 'This date is closed (special day). Please pick another date.'; return
-    }
-    if (!slotInWindows(selectedSlot.value, sched.windows)) {
-      saveError.value = 'The selected time is outside this date’s schedule. Please pick a slot from the list.'; return
-    }
-  }
-  if (!paymentMethod.value) { saveError.value = 'Please select a payment method.'; return }
-  if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value){saveError.value='Accept the offline booking fee before continuing.';return}
-
-  saving.value = true
-  const location  = locations.value.find(l => l.id === venueId.value)
-  const isPrepaid = ['paid_cash', 'paid_cheque', 'paid_card', 'paid_wire'].includes(paymentMethod.value)
-  const curr      = location?.currency_override || ''
-
-  const dates      = allBookingDates.value
-  const deliveries = []
-  const createdIds = []
-  const createdRefs = []   // the bookings' own references, for the confirmation email
-
-  for (const date of dates) {
-    const res = await createDashboardBooking({
-      listing_id:     listingId.value,
-      location_id:    venueId.value,
-      customer_id:    customerId.value || null,
-      ...(walkIn.value ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
-      booking_date:   date,
-      start_time:     selectedSlot.value.start_time,
-      end_time:       selectedSlot.value.end_time,
-      players:        players.value,
-      total:          grandTotal.value,
-      discount:       discountAmount.value,
-      payment_method: paymentMethod.value,
-      offline_fee_accepted: offlineAccepted.value,
-      ...(isProviderScoped.value && !inBusinessSupport ? { expected_offline_fee_rate: offlineRate.value } : {}),
-      notes:          notes.value.trim() || '',
-      promocode_id:   promoApplied.value?.id || null,
-      addons:         selectedAddons.value.map(a => ({
-        id: a.id,
-        quantity: addonQty.value[a.id] || 1,
-        unit_price: Number(a.price),
-      })),
-    })
-
-    if (!res.success) {
-      saveError.value = firstError(res, `Failed to create booking for ${date}.`)
-      saving.value = false
-      return
-    }
-
-    if (res.data?.claim_delivery) deliveries.push(res.data.claim_delivery)
-    createdIds.push(res.data?.booking?.id)
-    createdRefs.push(res.data?.booking?.booking_id || '')
-  }
-
-  // Fire-and-forget: send the configured booking confirmation to the customer (WhatsApp).
+  if(saving.value || !validateStep()) return
+  if(!picks.value.length) { fail('times','Select at least one available time.',1); return }
+  saving.value=true;saveError.value=''
   try {
-    if (customerId.value && createdIds.length) {
-      const c = selectedCustomer.value
-      notifyBookingConfirmation({
-        ownerId: location?.owner_user_id || null,
-        customer: { id: customerId.value, name: c?.full_name, email: c?.email, phone: c?.phone },
-        booking: {
-          listing: selectedListing.value?.name, venue: location?.name, business_name: location?.name,
-          date: new Date(dates[0] + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
-          start_time: selectedSlot.value?.start_time ? fmt12(selectedSlot.value.start_time) : '',
-          end_time: selectedSlot.value?.end_time ? fmt12(selectedSlot.value.end_time) : '',
-          code: createdRefs[0] || String(createdIds[0] || ''), amount: grandTotal.value,
-          balance_due: isPrepaid ? 0 : grandTotal.value, currency: curr,
-        },
-      })
+    const res=await createDashboardBooking({batch_id:batchId.value,
+      listing_id:listingId.value,location_id:venueId.value,customer_id:customerMode.value==='existing' ? customerId.value : null,
+      ...(customerMode.value==='invite' ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
+      players:players.value,payment_method:paymentMethod.value,offline_fee_accepted:offlineAccepted.value,
+      ...(isProviderScoped.value && !inBusinessSupport ? {expected_offline_fee_rate:offlineRate.value} : {}),
+      notes:notes.value.trim(),promocode_id:promoApplied.value?.id || null,
+      addons:selectedAddons.value.map(a=>({id:a.id,quantity:addonQty.value[a.id] || 1,unit_price:Number(a.price)})),
+      slots:picks.value.map(p=>({booking_date:p.booking_date,start_time:p.start_time.slice(0,5),end_time:p.end_time.slice(0,5),total:Math.max(0,slotTotal(p)-slotDiscount(p)),discount:slotDiscount(p)}))
+    })
+    if(!res.success) throw new Error(firstError(res,'Could not create these bookings.'))
+    const created=res.data?.bookings || []
+    if(customerMode.value==='existing' && selectedCustomer.value && created.length) {
+      const c=selectedCustomer.value,location=locations.value.find(l=>l.id===venueId.value),first=picks.value[0]
+      try { notifyBookingConfirmation({ownerId:location?.owner_user_id || null,
+        customer:{id:c.id,name:c.full_name,email:c.email,phone:c.phone},
+        booking:{listing:selectedListing.value?.name,venue:location?.name,business_name:location?.name,
+          date:first.booking_date,start_time:fmt12(first.start_time),end_time:fmt12(first.end_time),
+          code:created[0].booking_id,amount:batchTotal.value,balance_due:paymentChoice.value==='paid'?0:batchTotal.value,currency:currency.value}
+      }) } catch { /* Booking is saved even if notification delivery fails. */ }
     }
-  } catch { /* non-blocking */ }
-
-  saving.value = false
-  clearDirty()
-  if (deliveries.length) {
-    const failed=deliveries.some(d=>d.status==='failed'), preview=deliveries.some(d=>d.status==='preview')
-    pushToast(failed ? 'Booking saved. Claim invitation failed; retry from the booking.' : preview ? 'Booking saved. Claim messages are disabled in preview.' : 'Booking saved. Claim invitation sent.',failed ? 'error' : 'success',8000)
-  }
-  emit('saved', createdIds)
+    clearDirty();pushToast('Bookings created.','success');emit('saved',created.map(b=>b.id))
+  } catch(e) { saveError.value=e.message } finally { saving.value=false }
 }
 
 // Guarded close — prompt if the user has unsaved edits.
 async function requestClose() {
+  if (saving.value || recurringLoading.value) return
   if (await confirmDiscardIfDirty()) emit('close')
 }
 
 function resetForm() {
+  step.value=0; fieldErrors.value={}; picks.value=[]; batchId.value=crypto.randomUUID(); customerMode.value='skip'; repeatDays.value=[]; repeatWeeks.value=4; repeatNotice.value=''
   walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
   offlineAccepted.value=false; scheduleChoice.value=false
   clearDirty()
@@ -561,7 +494,7 @@ function resetForm() {
   players.value = 1; saveError.value = ''; showAddCustomer.value = false
   existingBookings.value = []; listingAddons.value = []; addonQty.value = {}
   showPromo.value = false; promoInput.value = ''; promoApplied.value = null; promoError.value = ''
-  recurringEnabled.value = false; recurringDates.value = []; recurringAvail.value = {}; calendarMonth.value = null
+  recurringEnabled.value = false
   newCustomerName.value = ''; newCustomerPhone.value = ''; newCustomerEmail.value = ''
 }
 
@@ -629,83 +562,53 @@ const currency = computed(() => locations.value.find(l => l.id === venueId.value
 function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
 </script>
 
+
 <template>
   <Teleport to="body">
     <div v-if="open" class="nbm-backdrop" @click.self="requestClose">
-      <div class="nbm-panel" v-dialog="requestClose" @input="markDirty" @change="markDirty">
-
-        <!-- Header -->
-        <div class="nbm-header">
-          <div>
-            <div class="nbm-title">New booking</div>
-            <div class="nbm-subtitle">Choose a listing and time, then record the customer and payment.</div>
-          </div>
-          <button class="nbm-close" aria-label="Close booking form" @click="requestClose"><X :size="18" /></button>
-        </div>
-
+      <div ref="panel" class="nbm-panel" v-dialog="requestClose" @input="markDirty" @change="markDirty">
+        <header class="nbm-header"><div><div class="nbm-title">New booking</div><div class="nbm-subtitle">{{ steps[step] }} · Step {{step+1}} of 4</div></div><button class="nbm-close" aria-label="Close booking form" :disabled="saving" @click="requestClose"><X :size="18" /></button></header>
+        <nav class="nbm-steps" aria-label="Booking steps"><button v-for="(label,i) in steps" :key="label" :aria-current="i===step?'step':undefined" :disabled="i>step || saving" @click="step=i; saveError=''; fieldErrors={}"><b>{{i+1}}</b><span>{{label}}</span></button></nav>
+        <div v-if="saveError" class="nbm-error nbm-error-top" role="alert"><AlertCircle :size="16"/><span>{{saveError}}</span></div>
         <div class="nbm-body">
-
-          <!-- ── Basic Information ── -->
-          <div class="nbm-section-label">Booking details</div>
-          <div v-if="masterError" class="nbm-error" role="alert">
-            <AlertCircle :size="16" /><span>{{ masterError }}</span>
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingMaster" @click="loadMaster">Try again</button>
-          </div>
-
-          <!-- Venue -->
-          <div class="nbm-field">
-            <label class="nbm-label">Venue <span class="nbm-req">*</span></label>
-            <div class="nbm-select-wrap">
-              <MapPin :size="15" class="nbm-field-icon" />
-              <select v-model="venueId" aria-label="Venue" :disabled="loadingMaster" class="nbm-select nbm-select-with-icon">
-                <option value="">{{ loadingMaster ? 'Loading venues…' : 'Select venue' }}</option>
-                <option v-for="loc in venueOptions" :key="loc.id" :value="loc.id">{{ loc.name }}</option>
-              </select>
-              <ChevronDown :size="15" class="nbm-select-arrow" />
-            </div>
-            <p v-if="!loadingMaster && !masterError && !venueOptions.length" class="nbm-subtitle" role="status">No active venues are available to this account. Check your venue status and team access in Listings.</p>
-          </div>
-
-          <!-- Listing -->
-          <div class="nbm-field">
-            <label class="nbm-label">Listing <span class="nbm-req">*</span></label>
-            <div class="nbm-select-wrap">
-              <select v-model="listingId" aria-label="Listing" class="nbm-select" :disabled="!venueId">
-                <option value="">{{ venueId ? 'Select Listing' : 'Select a venue first' }}</option>
-                <option v-for="l in venueListings" :key="l.id" :value="l.id">{{ l.name }}</option>
-              </select>
-              <ChevronDown :size="15" class="nbm-select-arrow" />
-            </div>
-          </div>
-
-          <!-- Players (only for per-person listings) -->
-          <div v-if="isPerPerson" class="nbm-field">
-            <label class="nbm-label">Players</label>
-            <div class="nbm-stepper">
-              <button class="nbm-step-btn" :disabled="players <= 1" @click="players = Math.max(1, players - 1)">
-                <Minus :size="14" />
-              </button>
-              <span class="nbm-step-val">{{ players }}</span>
-              <button class="nbm-step-btn" :disabled="players >= maxPlayers" @click="players = Math.min(maxPlayers, players + 1)">
-                <Plus :size="14" />
-              </button>
-              <span class="nbm-step-hint">max {{ maxPlayers }}</span>
-            </div>
-          </div>
-
-          <!-- Customer -->
-          <div class="nbm-field">
-            <div class="nbm-label-row">
-              <label class="nbm-label">Customer <span class="nbm-req">*</span></label>
-              <button class="nbm-add-link" @click="showAddCustomer = !showAddCustomer; walkIn = false">
-                <Plus :size="13" />{{ showAddCustomer ? 'Cancel' : 'Add New' }}
-              </button>
-            </div>
-
-            <div v-if="showAddCustomer" class="nbm-add-customer">
+          <section v-if="step===0">
+            <h2 class="nbm-step-title">Where are you booking?</h2>
+            <div v-if="masterError" class="nbm-error" role="alert">{{masterError}}<button @click="loadMaster">Try again</button></div>
+            <div class="nbm-field" data-field="venue" :class="{invalid:fieldErrors.venue}"><label class="nbm-label" for="nbm-venue">Venue</label><select id="nbm-venue" v-model="venueId" class="nbm-select" :disabled="loadingMaster" :aria-invalid="!!fieldErrors.venue"><option value="">{{loadingMaster?'Loading…':'Select venue'}}</option><option v-for="v in venueOptions" :key="v.id" :value="v.id">{{v.name}}</option></select><small v-if="fieldErrors.venue" class="nbm-field-error">{{fieldErrors.venue}}</small></div>
+            <div class="nbm-field" data-field="listing" :class="{invalid:fieldErrors.listing}"><label class="nbm-label" for="nbm-listing">Listing</label><select id="nbm-listing" v-model="listingId" class="nbm-select" :disabled="!venueId" :aria-invalid="!!fieldErrors.listing"><option value="">Select listing</option><option v-for="l in venueListings" :key="l.id" :value="l.id">{{l.name}}</option></select><small v-if="fieldErrors.listing" class="nbm-field-error">{{fieldErrors.listing}}</small></div>
+            <div v-if="selectedListing" class="nbm-info-card"><MapPin :size="20"/><div><strong>{{selectedListing.name}}</strong><p>Choose one or more times in the next step.</p></div></div>
+          </section>
+          <section v-if="step===1" data-field="times" :class="{invalid:fieldErrors.times}">
+            <template v-if="!recurringEnabled">
+              <h2 class="nbm-step-title">Choose dates &amp; times</h2>
+              <label class="nbm-label" for="nbm-date">Date</label><input id="nbm-date" type="date" v-model.lazy="bookingDate" :min="todayIso" class="nbm-input" :disabled="recurringLoading"/>
+              <p class="nbm-subtitle">Your selections stay saved when you change the date.</p>
+              <div v-if="slotsLoading" class="nbm-slots-placeholder"><Loader :size="16" class="nbm-spin"/>Loading times…</div>
+              <div v-else-if="slotError" class="nbm-error" role="alert">{{slotError}}<button @click="loadSlots">Retry</button></div>
+              <div v-else-if="!slots.length || daySched?.closed" class="nbm-slots-placeholder">No available times for this date. Choose another date.</div>
+              <div v-else class="nbm-slots-grid"><button v-for="slot in slots" :key="slot.start_time" class="nbm-slot" :class="{'nbm-slot-selected':picked(slot),'nbm-slot-taken':isBooked(slot)}" :aria-pressed="picked(slot)" :disabled="isBooked(slot)" @click="toggleSlot(slot)"><span class="nbm-slot-time">{{fmtTime(slot.start_time)}}</span><span class="nbm-slot-end">– {{fmtTime(slot.end_time)}}</span><span class="nbm-slot-price">{{currency}} {{fmt(resolveSlotPrice(slot.start_time))}}</span></button></div>
+              <button class="nbm-repeat-launch" :disabled="!datePicks.length" @click="recurringEnabled=true;repeatDays=[new Date(bookingDate+'T12:00:00').getDay()];repeatNotice=''"><RefreshCw :size="16"/><span>Repeat selected times weekly</span><ChevronRight :size="16"/></button>
+            </template>
+            <template v-else>
+              <button class="nbm-add-link" @click="recurringEnabled=false" :disabled="recurringLoading"><ChevronLeft :size="15"/>Back to dates</button><h2 class="nbm-step-title">Repeat every week</h2>
+              <p class="nbm-subtitle">Starting {{bookingDate}} · {{datePicks.map(p=>fmtTime(p.start_time)+'–'+fmtTime(p.end_time)).join(', ')}}</p>
+              <div class="nbm-weekdays" role="group" aria-label="Repeat on weekdays"><button v-for="(day,i) in DAYS" :key="day" :aria-pressed="repeatDays.includes(i)" :disabled="recurringLoading" @click="repeatDays=repeatDays.includes(i)?repeatDays.filter(d=>d!==i):[...repeatDays,i]">{{day}}</button></div>
+              <label class="nbm-label" for="repeat-weeks">Number of weeks</label><input id="repeat-weeks" v-model.number="repeatWeeks" class="nbm-input" type="number" min="1" max="12" :disabled="recurringLoading"/>
+              <button class="nbm-btn-save nbm-repeat-add" :disabled="recurringLoading" @click="addRecurring">{{recurringLoading?'Checking availability…':'Add recurring slots'}}</button>
+            </template>
+            <p v-if="repeatNotice" class="nbm-hint" role="status">{{repeatNotice}}</p>
+            <small v-if="fieldErrors.times" class="nbm-field-error">{{fieldErrors.times}}</small>
+            <div v-if="picks.length" class="nbm-picks"><h3>{{picks.length}} selected time{{picks.length===1?'':'s'}}</h3><div v-for="p in picks" :key="slotKey(p)"><span><strong>{{p.booking_date}}</strong><small>{{fmtTime(p.start_time)}} – {{fmtTime(p.end_time)}}</small></span><b>{{currency}} {{fmt(p.price)}}</b><button :aria-label="'Remove '+p.booking_date+' '+p.start_time" :disabled="recurringLoading" @click="picks=picks.filter(s=>slotKey(s)!==slotKey(p))"><X :size="16"/></button></div></div>
+          </section>
+          <section v-if="step===2" data-field="customer" :class="{invalid:fieldErrors.customer}">
+            <h2 class="nbm-step-title">Who is it for? <small>Optional</small></h2>
+            <div class="nbm-customer-modes"><button v-for="m in [{id:'skip',title:'Skip for now',hint:'Save as a walk-in booking'},{id:'existing',title:'Choose a customer',hint:'Find or add a customer'},{id:'invite',title:'Send a claim link',hint:'By WhatsApp or email'}]" :key="m.id" :aria-pressed="customerMode===m.id" @click="chooseCustomerMode(m.id)"><Check v-if="customerMode===m.id" :size="18"/><User v-else :size="18"/><span><strong>{{m.title}}</strong><small>{{m.hint}}</small></span></button></div>
+            <div v-if="customerMode!=='skip'" class="nbm-field">
+              <button v-if="customerMode==='existing'" class="nbm-add-link nbm-new-customer" @click="showAddCustomer=!showAddCustomer"><Plus :size="14"/>{{showAddCustomer?'Back to search':'Add new customer'}}</button>
+                          <div v-if="showAddCustomer" class="nbm-add-customer">
               <input v-model="newCustomerName" placeholder="Full name *" class="nbm-input" />
               <div class="nbm-grid-2">
-                <input v-model="newCustomerPhone" placeholder="Phone" class="nbm-input" />
+                <BusinessPhoneInput v-model="newCustomerPhone" input-id="new-customer-phone" :default-iso="defaultPhoneIso" />
                 <input v-model="newCustomerEmail" placeholder="Email" class="nbm-input" type="email" />
               </div>
               <button class="nbm-btn-save-customer" :disabled="!newCustomerName.trim() || savingCustomer" @click="createCustomer">
@@ -714,15 +617,15 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             </div>
 
             <div v-else-if="walkIn" class="nbm-walkin">
-              <div class="nbm-walkin-head"><User :size="18"/><strong>Walk-in customer</strong><button type="button" class="nbm-add-link" @click="walkIn=false; showCustomerDropdown=true">Change</button></div>
+              <div class="nbm-walkin-head"><User :size="18"/><strong>Walk-in customer</strong><button type="button" class="nbm-add-link" @click="chooseCustomerMode('existing'); showCustomerDropdown=true">Change</button></div>
               <div class="nbm-contact-method" role="group" aria-label="Send claim link by"><button v-for="method in ['phone','email']" :key="method" type="button" :aria-pressed="walkInChannel===method" @click="walkInChannel=method; walkInContact=''; walkInError=''">{{ method==='phone' ? 'WhatsApp' : 'Email' }}</button></div>
               <label class="nbm-label" for="walk-in-contact">{{walkInChannel==='phone' ? 'Customer phone number' : 'Customer email'}}</label>
-              <input id="walk-in-contact" v-model="walkInContact" class="nbm-input" :type="walkInChannel==='phone' ? 'tel' : 'email'" :placeholder="walkInChannel==='phone' ? '+974 1234 5678' : 'customer@example.com'" :aria-invalid="!!walkInError" aria-describedby="walk-in-help" @input="walkInError=''"/>
+              <BusinessPhoneInput v-if="walkInChannel==='phone'" v-model="walkInContact" input-id="walk-in-contact" :default-iso="defaultPhoneIso" :invalid="!!walkInError" /><input v-else id="walk-in-contact" v-model="walkInContact" class="nbm-input" type="email" placeholder="customer@example.com" :aria-invalid="!!walkInError" />
               <p v-if="walkInError" class="nbm-walkin-error" role="alert">{{walkInError}}</p>
               <p id="walk-in-help">We’ll send a private claim link. Until claimed, this stays under Walk-in customer.</p>
             </div>
             <div v-else class="nbm-customer-picker">
-              <button v-if="!selectedCustomer" class="nbm-walkin-choice" type="button" @click="chooseWalkIn"><User :size="16"/>Walk-in customer<span>Send a claim link</span></button>
+
               <div v-if="selectedCustomer" class="nbm-customer-selected" @click="customerId = ''; showCustomerDropdown = true">
                 <div class="nbm-customer-avatar">{{ selectedCustomer.full_name.split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
                 <div class="nbm-customer-info">
@@ -758,128 +661,20 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- Date -->
-          <div class="nbm-field">
-            <label class="nbm-label">Date <span class="nbm-req">*</span></label>
-            <div class="nbm-input-wrap">
-              <!-- No decorative left icon here: the native date input renders its
-                   own picker icon, and the overlay icon sat on top of the day digits.
-                   .lazy: native date inputs fire `input` per SEGMENT while typing,
-                   so an eager v-model wrote partial values into state mid-edit.
-                   min blocks booking days that are already gone. -->
-              <input type="date" v-model.lazy="bookingDate" aria-label="Booking date" :min="todayIso" class="nbm-input" />
             </div>
-          </div>
-
-          <!-- Time Slots -->
-          <div class="nbm-field">
-            <label class="nbm-label">Available Time Slots</label>
-            <div v-if="!listingId || !bookingDate" class="nbm-slots-placeholder">
-              <Clock :size="16" />
-              Please select a listing and date to view available time slots.
+            <small v-if="fieldErrors.customer" class="nbm-field-error">{{fieldErrors.customer}}</small>
+          </section>
+          <section v-if="step===3">
+            <h2 class="nbm-step-title">Payment &amp; confirmation</h2>
+            <div class="nbm-info-card"><Calendar :size="20"/><div><strong>{{selectedListing?.name}}</strong><p>{{picks.length}} slot{{picks.length===1?'':'s'}} · {{customerMode==='existing'?selectedCustomer?.full_name:'Walk-in customer'}}</p></div></div>
+            <div v-if="isPerPerson" class="nbm-field"><label class="nbm-label" for="nbm-players">Players per booking</label><input id="nbm-players" class="nbm-input" type="number" v-model.number="players" min="1" :max="maxPlayers"/></div>
+            <div class="nbm-field" data-field="payment" :class="{invalid:fieldErrors.payment}"><label class="nbm-label">Payment status</label><div class="nbm-payment-choice"><button :aria-pressed="paymentChoice==='arrival'" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'"><Clock :size="18"/>Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='paid'" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''"><Check :size="18"/>Already paid</button></div>
+              <div v-if="paymentChoice==='paid'" class="nbm-payment-methods" role="group" aria-label="How was it paid?"><button v-for="m in paymentOptions" :key="m.value" :aria-pressed="paymentMethod===m.value" @click="paymentMethod=m.value"><component :is="m.icon" :size="19"/>{{m.label}}</button></div>
+              <div v-if="paymentMethod" class="nbm-info-card" role="status"><Check :size="18"/><div><strong>{{paymentChoice==='arrival'?'Confirmed · payment on arrival':'Confirmed · paid'}}</strong><p>{{paymentChoice==='arrival'?'Collect payment from the booking when the customer arrives.':'Records money already received. No online charge is made.'}}</p></div></div>
+              <small v-if="fieldErrors.payment" class="nbm-field-error">{{fieldErrors.payment}}</small>
             </div>
-            <div v-else-if="slotsLoading" class="nbm-slots-placeholder">
-              <Loader :size="16" class="nbm-spin" />Loading slots...
-            </div>
-            <div v-else-if="daySched?.closed" class="nbm-closed-note">
-              <CalendarX2 :size="15" />
-              <span>Closed on this date<template v-if="daySched.name && daySched.name !== 'Closed'"> — {{ daySched.name }}</template> (special day). Pick another date.</span>
-            </div>
-            <div v-else-if="!slots.length" class="nbm-slots-placeholder">
-              <Clock :size="16" />No bookable times on this date.
-            </div>
-            <template v-else>
-              <div v-if="daySched?.special" class="nbm-special-note">
-                <Info :size="13" /> Special schedule on this date<template v-if="daySched.name && daySched.name !== 'Special schedule'"> — {{ daySched.name }}</template>
-              </div>
-            <div class="nbm-slots-grid">
-              <button
-                v-for="slot in slots"
-                :key="slot.start_time"
-                class="nbm-slot"
-                :class="{
-                  'nbm-slot-taken': isBooked(slot),
-                  'nbm-slot-selected': selectedSlot?.start_time === slot.start_time
-                }"
-                :disabled="isBooked(slot)"
-                @click="selectedSlot = slot"
-              >
-                <span class="nbm-slot-time">{{ fmtTime(slot.start_time) }}</span>
-                <span class="nbm-slot-end">– {{ fmtTime(slot.end_time) }}</span>
-                <span class="nbm-slot-price">{{ currency }} {{ resolveSlotPrice(slot.start_time).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}</span>
-              </button>
-            </div>
-            </template>
-            <div v-if="selectedSlot" class="nbm-slot-summary">
-              <Clock :size="13" />
-              <strong>{{ fmtTime(selectedSlot.start_time) }} – {{ fmtTime(selectedSlot.end_time) }}</strong>
-              <span v-if="basePrice > 0">&nbsp;·&nbsp; {{ currency }} {{ fmt(basePrice) }}</span>
-            </div>
-          </div>
-
-          <!-- ── Recurring ── -->
-          <template v-if="selectedSlot">
-            <div class="nbm-section-label">Recurring Booking</div>
-            <div class="nbm-field">
-              <div class="nbm-toggle-row" @click="recurringEnabled = !recurringEnabled">
-                <div class="nbm-toggle-label">
-                  <RefreshCw :size="14" />
-                  Repeat this booking on other dates?
-                </div>
-                <component :is="recurringEnabled ? ToggleRight : ToggleLeft" :size="28"
-                  :class="['nbm-toggle-icon', recurringEnabled ? 'nbm-toggle-on' : '']" />
-              </div>
-
-              <div v-if="recurringEnabled && calendarMonth" class="nbm-calendar-wrap">
-                <div class="nbm-cal-header">
-                  <button class="nbm-cal-nav" aria-label="Previous month" @click="prevMonth"><ChevronLeft :size="16" /></button>
-                  <span class="nbm-cal-month">{{ MONTHS[calendarMonth.month] }} {{ calendarMonth.year }}</span>
-                  <button class="nbm-cal-nav" aria-label="Next month" @click="nextMonth"><ChevronRight :size="16" /></button>
-                </div>
-                <div class="nbm-cal-days-header">
-                  <span v-for="d in DAYS" :key="d" class="nbm-cal-day-name">{{ d }}</span>
-                </div>
-                <div class="nbm-cal-grid">
-                  <div v-for="(iso, i) in calendarDays" :key="i" class="nbm-cal-cell">
-                    <button
-                      v-if="iso"
-                      class="nbm-cal-btn"
-                      :aria-label="iso"
-                      :aria-pressed="iso===bookingDate || recurringDates.includes(iso)"
-                      :class="{
-                        'nbm-cal-today':       iso === todayIso,
-                        'nbm-cal-primary':     iso === bookingDate,
-                        'nbm-cal-selected':    recurringDates.includes(iso),
-                        'nbm-cal-available':   recurringAvail[iso] === true && !recurringDates.includes(iso) && iso !== bookingDate,
-                        'nbm-cal-unavailable': recurringAvail[iso] === false,
-                        'nbm-cal-past':        iso < todayIso,
-                      }"
-                      :disabled="iso < todayIso || iso === bookingDate || recurringAvail[iso] === false"
-                      @click="toggleRecurringDate(iso)"
-                    >
-                      {{ parseInt(iso.slice(8)) }}
-                      <span v-if="recurringAvail[iso] === false" class="nbm-cal-x">✕</span>
-                    </button>
-                    <div v-else class="nbm-cal-empty"></div>
-                  </div>
-                </div>
-                <div class="nbm-cal-legend">
-                  <span class="nbm-leg nbm-leg-primary"></span><span>Primary date</span>
-                  <span class="nbm-leg nbm-leg-selected"></span><span>Selected</span>
-                  <span class="nbm-leg nbm-leg-unavail"></span><span>Slot taken</span>
-                </div>
-                <div v-if="recurringDates.length" class="nbm-recurring-summary">
-                  <RefreshCw :size="12" />
-                  Will create <strong>{{ allBookingDates.length }} bookings</strong>:
-                  {{ allBookingDates.map(d => new Date(d+'T00:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})).join(', ') }}
-                </div>
-              </div>
-            </div>
-          </template>
-
-          <!-- ── Add-ons ── -->
+                      <!-- ── Add-ons ── -->
           <template v-if="selectedListing && (listingAddons.length > 0 || addonsLoading)">
             <div class="nbm-section-label">Add-ons</div>
             <div v-if="addonsLoading" class="nbm-slots-placeholder">
@@ -914,33 +709,10 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             </div>
           </template>
 
-          <!-- ── Payment ── -->
-          <div class="nbm-section-label">Payment &amp; notes</div>
 
-          <div class="nbm-field">
-            <label class="nbm-label">Payment status <span class="nbm-req">*</span></label>
-            <div class="nbm-payment-choice"><button type="button" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'">Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" type="button" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''">Already paid</button></div>
-            <label v-if="paymentChoice==='paid'" class="nbm-label">How was it paid?</label>
-            <div v-if="paymentChoice==='paid'" class="nbm-select-wrap">
-              <select v-model="paymentMethod" aria-label="Payment method" class="nbm-select">
-                <option value="" disabled>Select payment method</option>
-                <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_cash">Paid cash</option>
-                <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_cheque">Paid cheque</option>
-                <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_card">Paid by card at venue</option>
-                <option v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" value="paid_wire">Paid bank transfer</option>
-              </select>
-              <ChevronDown :size="15" class="nbm-select-arrow" />
-            </div>
-            <p v-if="paymentMethod" class="nbm-hint" role="status">
-              <template v-if="paymentMethod === 'payment_skipped'">No customer payment is recorded. The offline booking fee still applies to this staff booking.</template>
-              <template v-else-if="paymentMethod === 'cash'">Confirmed booking. Collect the outstanding amount when the customer arrives.</template>
-              <template v-else>Records money already collected. It does not charge a card or send a payment request.</template>
-              <template v-if="isBookbollSide"> Bookboll-entered bookings keep their recorded allocation.</template>
-            </p>
-          </div>
+                      <section v-if="selectedListing && isProviderScoped && !inBusinessSupport" class="nbm-field" data-field="fee" :class="{invalid:fieldErrors.fee}"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my online wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Schedule exceptions</button></div></section>
 
-          <section v-if="selectedListing && isProviderScoped && !inBusinessSupport" class="nbm-field"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my online wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Schedule exceptions</button></div></section>
-          <!-- Promo code -->
+                      <!-- Promo code -->
           <div class="nbm-field">
             <div class="nbm-toggle-row nbm-toggle-row-sm" @click="showPromo = !showPromo">
               <div class="nbm-toggle-label">
@@ -983,51 +755,15 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             <textarea v-model="notes" placeholder="Add any notes for this booking..." class="nbm-textarea" rows="3"></textarea>
           </div>
 
-          <!-- ── Price Summary ── -->
-          <div v-if="selectedSlot" class="nbm-price-summary">
-            <div class="nbm-price-row">
-              <span>Base price{{ isPerPerson && players > 1 ? ` × ${players} players` : '' }}</span>
-              <span>{{ currency }} {{ fmt(basePrice) }}</span>
-            </div>
-            <div v-if="addonTotal > 0" class="nbm-price-row">
-              <span>Add-ons ({{ selectedAddons.length }} item{{ selectedAddons.length !== 1 ? 's' : '' }})</span>
-              <span>{{ currency }} {{ fmt(addonTotal) }}</span>
-            </div>
-            <div v-if="discountAmount > 0" class="nbm-price-row nbm-price-discount">
-              <span>Promo ({{ promoApplied?.code }})</span>
-              <span>− {{ currency }} {{ fmt(discountAmount) }}</span>
-            </div>
-            <div class="nbm-price-row nbm-price-total">
-              <span>Total per booking</span>
-              <span>{{ currency }} {{ fmt(grandTotal) }}</span>
-            </div>
-            <div v-if="recurringEnabled && allBookingDates.length > 1" class="nbm-price-row nbm-price-recurring">
-              <span>× {{ allBookingDates.length }} bookings</span>
-              <span>{{ currency }} {{ fmt(recurringTotal) }}</span>
-            </div>
-          </div>
 
-          <!-- Error -->
-          <div v-if="saveError" class="nbm-error">
-            <AlertCircle :size="14" />{{ saveError }}
-          </div>
-
+            <div class="nbm-price-summary"><div class="nbm-price-row nbm-price-total"><span>Total · {{picks.length}} booking{{picks.length===1?'':'s'}}</span><strong>{{currency}} {{fmt(batchTotal)}}</strong></div><small v-if="addonTotal>0">Add-ons apply to each booking.</small></div>
+          </section>
         </div>
-
-        <!-- Footer -->
-        <div class="nbm-footer">
-          <button class="nbm-btn-cancel" @click="requestClose">Cancel</button>
-          <button class="nbm-btn-save" :disabled="saving" @click="save">
-            <Loader v-if="saving" :size="15" class="nbm-spin" />
-            {{ saving ? 'Creating...' : (recurringEnabled && allBookingDates.length > 1 ? `Create ${allBookingDates.length} Bookings` : 'Create Booking') }}
-          </button>
-        </div>
-
+        <footer class="nbm-footer"><button class="nbm-btn-cancel" :disabled="saving || recurringLoading" @click="step>0 ? (step--,saveError='',fieldErrors={}) : requestClose()">{{step>0?'Back':'Cancel'}}</button><button v-if="step<3" class="nbm-btn-save" :disabled="loadingMaster || recurringLoading || (step===1 && slotsLoading)" @click="nextStep">{{step===2 && customerMode==='skip'?'Skip & continue':'Continue'}}<ChevronRight :size="16"/></button><button v-else class="nbm-btn-save" :disabled="saving" @click="save"><Loader v-if="saving" :size="16" class="nbm-spin"/>{{saving?'Creating…':'Create '+picks.length+' booking'+(picks.length===1?'':'s')}}</button></footer>
       </div>
     </div>
   </Teleport>
 </template>
-
 <style>
 .nbm-payment-choice{display:flex;gap:10px;margin:8px 0 14px}.nbm-payment-choice button{flex:1;border:1px solid #d6e1e9;border-radius:10px;padding:13px;background:#f7f9fc;color:#294052;font-weight:600;cursor:pointer}.nbm-payment-choice button.active{color:#1455d9;border-color:#2463eb;background:#edf4ff}
 
@@ -1356,4 +1092,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
   .nbm-cal-cell { min-height:40px; aspect-ratio:auto; }
   .nbm-recurring-summary { display:block; line-height:1.6; overflow-wrap:anywhere; }
 }
+
+.nbm-panel{max-width:640px;overflow:hidden}.nbm-panel *{box-sizing:border-box}.nbm-steps{display:flex;flex:none;padding:12px 20px;gap:4px;border-bottom:1px solid var(--border,#dbe4ec)}.nbm-steps button{flex:1;display:flex;align-items:center;gap:7px;padding:9px 4px;border:0;background:none;color:var(--text-secondary,#53677b);font-size:12px}.nbm-steps b{border-radius:50%;background:var(--bg,#f0f4f8);width:25px;height:25px;display:grid;place-items:center}.nbm-steps [aria-current=step]{color:#1659d6;font-weight:700}.nbm-steps [aria-current=step] b{background:#2463eb;color:#fff}.nbm-step-title{font-size:21px;font-weight:700;margin:0 0 24px}.nbm-step-title small{font-size:12px;font-weight:400;color:var(--text-muted);margin-left:8px}.nbm-field{margin-bottom:22px}.nbm-error-top{flex:none;margin:12px 16px 0!important;max-height:100px;overflow:auto}.nbm-field-error{display:block;color:#b42318;margin-top:8px;font-size:12px}.nbm-panel .invalid input,.nbm-panel .invalid select,.nbm-panel .invalid .nbm-slots-grid{border:1px solid #d92d20}.nbm-info-card{display:flex;align-items:flex-start;gap:12px;border:1px solid #cfe5e1;background:#f0f9f7;padding:16px;border-radius:12px;margin:16px 0 24px;color:#183549}.nbm-info-card svg{flex:none;color:#087f76}.nbm-info-card p{font-size:13px;line-height:1.5;margin:5px 0 0;color:#53677b}.nbm-customer-modes{display:grid;gap:10px;margin-bottom:24px}.nbm-customer-modes button{display:flex;align-items:center;gap:12px;text-align:left;padding:16px;border:1px solid var(--border,#dbe4ec);border-radius:12px;background:var(--surface,#fff);color:var(--text);cursor:pointer;min-height:72px}.nbm-customer-modes [aria-pressed=true],.nbm-payment-methods [aria-pressed=true]{border-color:#2463eb;background:#edf4ff;color:#174daf}.nbm-customer-modes strong,.nbm-customer-modes small{display:block}.nbm-customer-modes small{font-size:12px;color:#53677b;margin-top:4px}.nbm-new-customer{margin:0 0 16px}.nbm-payment-methods{display:grid;grid-template-columns:1fr 1fr;gap:10px}.nbm-payment-methods button{display:flex;align-items:center;gap:10px;min-height:56px;border:1px solid var(--border,#dbe4ec);background:var(--surface,#fff);color:var(--text);border-radius:10px;padding:12px;font:inherit;font-size:13px;cursor:pointer}.nbm-payment-choice button{display:flex;justify-content:center;align-items:center;gap:8px}.nbm-repeat-launch{display:flex;width:100%;align-items:center;gap:10px;padding:16px;margin:20px 0;border:1px solid #c4d7ef;border-radius:10px;background:#edf4ff;color:#174daf;font:inherit;font-size:13px;cursor:pointer}.nbm-repeat-launch span{flex:1;text-align:left}.nbm-repeat-launch:disabled{opacity:.5;cursor:default}.nbm-weekdays{display:flex;flex-wrap:wrap;gap:6px;margin:24px 0}.nbm-weekdays button{flex:1;min-width:52px;min-height:44px;border:1px solid #c4d7ef;border-radius:8px;background:var(--surface,#fff);color:var(--text)}.nbm-weekdays [aria-pressed=true]{background:#2463eb;color:#fff}.nbm-repeat-add{width:100%;margin-top:18px}.nbm-picks{margin-top:24px;border:1px solid var(--border,#dbe4ec);border-radius:12px;overflow:hidden}.nbm-picks h3{font-size:13px;background:var(--bg,#f5f8fb);padding:12px 14px;margin:0}.nbm-picks>div{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--border,#dbe4ec);font-size:12px}.nbm-picks span{flex:1}.nbm-picks small{display:block;margin-top:4px;color:var(--text-secondary)}.nbm-picks button{border:0;background:none;min-width:44px;min-height:44px;color:#53677b;cursor:pointer}.nbm-slots-grid{margin-top:20px}.nbm-footer button,.nbm-close{min-height:44px}.nbm-footer{padding-bottom:max(16px,env(safe-area-inset-bottom))}.nbm-body{min-height:0;overscroll-behavior:contain}.nbm-panel :focus-visible{outline:2px solid #2463eb;outline-offset:2px}
+@media(max-width:600px){.nbm-panel{height:100dvh}.nbm-header{padding:16px}.nbm-body{padding:20px 16px}.nbm-steps{padding:8px 12px}.nbm-steps button{flex-direction:column;font-size:11px}.nbm-panel input,.nbm-panel select,.nbm-panel textarea{font-size:16px}.nbm-slots-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.nbm-footer{padding-inline:16px}.nbm-step-title{font-size:20px}.nbm-price-row{gap:10px}.nbm-price-row strong{white-space:nowrap}}
 </style>

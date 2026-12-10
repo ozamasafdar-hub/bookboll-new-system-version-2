@@ -109,8 +109,13 @@ class BookingOnlineCollections
         abort_unless(in_array($p->status,['pending','unpaid'],true) && Money::toMinor($p->amount,$c->currency) === $c->outstanding_minor,409,'The arrival balance changed. This received payment needs review.');
         $remaining = max(0,$c->outstanding_minor-$c->amount_minor);
         $increase = max(0,$c->amount_minor-$c->outstanding_minor);
-        if ($increase) $b->forceFill(['total_price'=>(float)$b->total_price+Money::toMajor($increase,$c->currency),
-            'subtotal'=>(float)$b->subtotal+Money::toMajor($increase,$c->currency)])->save();
+        if ($increase) {
+            $subtotal=(float)$b->subtotal+Money::toMajor($increase,$c->currency);
+            $breakdown=$b->payment_breakdown ?? [];
+            $breakdown['base_price']=max(0,$subtotal-(float)($breakdown['addon_total'] ?? 0));
+            $b->forceFill(['total_price'=>(float)$b->total_price+Money::toMajor($increase,$c->currency),
+                'subtotal'=>$subtotal,'payment_breakdown'=>$breakdown])->save();
+        }
         // A zero balance is voided, never marked as a second paid receipt.
         $p->forceFill(['amount'=>Money::toMajor($remaining,$c->currency),'status'=>$remaining ? 'pending' : 'cancelled'])->saveQuietly();
         $p->ownedAllocations()->delete();

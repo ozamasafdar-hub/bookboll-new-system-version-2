@@ -5065,6 +5065,7 @@ class BookingService
 
     public function dashboardStore(Request $request)
     {
+        if ($request->has('slots')) return $this->dashboardStoreBatch($request);
         $data = $request->validate([
             'listing_id'     => 'required|exists:listings,id',
             'location_id'    => 'required|exists:venues,id',
@@ -5201,7 +5202,12 @@ class BookingService
 
             $invitation = $claimContact ? app(BookingClaimService::class)->create($booking,$claimContact) : null;
             DB::commit();
-            $delivery = $invitation ? app(BookingClaimService::class)->deliver(...$invitation) : null;
+            $delivery = null;
+            if ($invitation) {
+                if (DB::transactionLevel() > 0) {
+                    DB::afterCommit(fn () => app(BookingClaimService::class)->deliver(...$invitation));
+                } else $delivery = app(BookingClaimService::class)->deliver(...$invitation);
+            }
 
             $booking->load(['user', 'listing', 'venue', 'payments']);
 
@@ -5216,6 +5222,48 @@ class BookingService
 
             return sendError('Failed to create booking: ' . $e->getMessage());
         }
+    }
+
+    /** A multi-date reservation is all-or-nothing, including fees and invitations. */
+    private function dashboardStoreBatch(Request $request)
+    {
+        $data = $request->validate([
+            'batch_id' => 'required|uuid',
+            'slots' => 'required|array|min:1|max:100',
+            'slots.*.booking_date' => 'required|date_format:Y-m-d',
+            'slots.*.start_time' => 'required|date_format:H:i',
+            'slots.*.end_time' => 'required|date_format:H:i',
+            'slots.*.total' => 'required|numeric|min:0',
+            'slots.*.discount' => 'nullable|numeric|min:0',
+        ]);
+        $common = $request->except(['slots','batch_id']);
+        $hash = hash('sha256', json_encode([$common, $data['slots']]));
+        return DB::transaction(function () use ($request, $data, $common, $hash) {
+            // Serializes retries from this actor, including a lost HTTP response.
+            User::whereKey(auth()->id())->lockForUpdate()->firstOrFail();
+            $prior = $this->bookingModel::where('created_by', \App\Support\BusinessSupport::actorId())
+                ->where('payment_breakdown->dashboard_batch_id', $data['batch_id'])->get();
+            if ($prior->isNotEmpty()) {
+                abort_unless(($prior->first()->payment_breakdown['dashboard_batch_hash'] ?? null) === $hash, 409, 'This booking request was already saved. Refresh before changing it.');
+                return sendSuccess('Bookings already created', ['bookings' => $prior->map(fn ($b) => $this->mapDashboardBooking($b))->values()]);
+            }
+            $bookings = [];
+            foreach ($data['slots'] as $slot) {
+                $slot = \Illuminate\Support\Arr::only($slot, ['booking_date','start_time','end_time','total','discount']);
+                $response = $this->dashboardStore(new Request(array_merge($common, $slot)));
+                $body = $response->getData(true);
+                if (!($body['success'] ?? false)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['slots' => $slot['booking_date'].' '.$slot['start_time'].': '.($body['message'] ?? 'This slot could not be booked. No bookings were created.')]);
+                }
+                $booking = $this->bookingModel::findOrFail($body['data']['booking']['id']);
+                $booking->payment_breakdown = array_merge($booking->payment_breakdown ?? [], [
+                    'dashboard_batch_id' => $data['batch_id'], 'dashboard_batch_hash' => $hash,
+                ]);
+                $booking->saveQuietly();
+                $bookings[] = $body['data']['booking'];
+            }
+            return sendSuccess('Bookings created', ['bookings' => $bookings], 201);
+        });
     }
 
     public function dashboardUpdate(Request $request, $id)
@@ -5342,6 +5390,7 @@ class BookingService
         $data = $request->validate([
             'method'       => 'required|in:cash,card,credit_card,cheque,wire,wire_transfer,paid_cash,paid_card,paid_cheque,paid_wire',
             'amount'       => 'nullable|numeric|min:0',
+            'expected_amount' => 'nullable|numeric|min:0',
             'discount'     => 'nullable|numeric|min:0',
             'promocode_id' => 'nullable|exists:promocodes,id',
         ]);
@@ -5399,7 +5448,11 @@ class BookingService
             }
             $currency = $payment->currency ?: $this->venueCurrency($booking->venue);
             $remainingMinor = Money::toMinor($payment->amount,$currency) - Money::toMinor($discount,$currency);
-            if ($remainingMinor < 0 || (isset($data['amount']) && Money::toMinor($data['amount'],$currency) !== $remainingMinor)) {
+            $collectMinor = isset($data['amount']) ? Money::toMinor($data['amount'],$currency) : $remainingMinor;
+            $originalMinor = Money::toMinor($payment->amount,$currency);
+            if ($remainingMinor < 0 || $collectMinor < 0 || ($collectMinor === 0 && $remainingMinor > 0)
+                || (isset($data['expected_amount']) && Money::toMinor($data['expected_amount'],$currency) !== $originalMinor)
+                || ($collectMinor !== $remainingMinor && !isset($data['expected_amount']))) {
                 DB::rollBack();
                 return sendError('Review the outstanding amount and discount before collecting payment.', [], 422);
             }
@@ -5412,6 +5465,37 @@ class BookingService
                     Promocode::where('id', $data['promocode_id'])->increment('used_count');
                 }
             }
+
+            if ($collectMinor !== $remainingMinor && !AccessScope::canAccessBooking($actor, $booking)) {
+                DB::rollBack();
+                return sendError('A historical arrival collection must keep its agreed amount.', [], 422);
+            }
+            if ($collectMinor < $remainingMinor) {
+                // Preserve the arrival receipt and create a separate receipt for
+                // exactly what was collected. No online commission or wallet credit.
+                $payment->amount = Money::toMajor($remainingMinor - $collectMinor, $currency);
+                $payment->save();
+                $payment = $this->paymentModel::create([
+                    'booking_id' => $booking->id, 'user_id' => $booking->user_id,
+                    'type' => 'remaining', 'amount' => Money::toMajor($collectMinor, $currency),
+                    'currency' => $currency, 'status' => PaymentStatus::PENDING,
+                    'method' => $payment->method, 'recipient' => $payment->recipient,
+                    'financial_context' => array_merge($payment->financial_context ?? [], ['arrival_receipt_id' => $paymentId]),
+                    'payment_id' => generatePaymentId($booking->id, 'remaining').'-'.Str::lower(Str::random(8)),
+                    'notes' => 'Partial arrival payment collected in dashboard',
+                ]);
+            } else {
+                $increase = Money::toMajor(max(0, $collectMinor - $remainingMinor), $currency);
+                $booking->total_price = (float)$booking->total_price + $increase;
+                $booking->subtotal = (float)$booking->subtotal + $increase;
+                if ($increase > 0) {
+                    $breakdown = $booking->payment_breakdown ?? [];
+                    $breakdown['base_price'] = max(0, (float)$booking->subtotal - (float)($breakdown['addon_total'] ?? 0));
+                    $booking->payment_breakdown = $breakdown;
+                }
+                $payment->amount = Money::toMajor($collectMinor, $currency);
+            }
+            $booking->save();
 
             $payMethod = match ($data['method']) {
                 'card', 'credit_card', 'paid_card' => PaymentMethod::CREDIT_CARD,
@@ -5465,6 +5549,7 @@ class BookingService
                 ])->values();
 
             return sendSuccess('Payment collected', [
+                'collected_payment_id' => (string)$payment->id,
                 'booking'    => $this->mapDashboardBooking($booking),
                 'payments'   => $booking->payments->map(fn(Payment $p) => $this->mapDashboardPayment($p, $booking->venue ? $this->venueCurrency($booking->venue) : null))->values(),
                 'audit_logs' => $auditLogs,
@@ -5591,6 +5676,7 @@ class BookingService
                 'id'            => (string) $c->id,
                 'name'          => $c->name,
                 'currency_code' => $c->currency?->code ?: '',
+                'iso_code' => $c->iso2 ?: '',
                 'status'        => 'active',
             ])->values()
             : collect();
