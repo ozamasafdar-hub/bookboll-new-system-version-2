@@ -927,9 +927,9 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
   border: 1.5px solid var(--border, #e2e8f0); border-radius: 9px; background: var(--surface, #ffffff); cursor: pointer; transition: all .15s;
 }
 .nbm-slot:hover:not(:disabled) { border-color: #3b82f6; background: var(--info-bg, #eff6ff); }
-.nbm-slot-selected { border-color: #3b82f6 !important; background: var(--info-bg, #eff6ff) !important; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+.nbm-slot-selected { border-color: #2463eb; background: #2463eb; }
 .nbm-slot-taken { background: var(--surface-hover, #f8fafc); border-color: var(--border, #f1f5f9); cursor: not-allowed; opacity: .45; }
-.nbm-slot-time  { font-size: 12.5px; font-weight: 700; color: var(--text, #0f172a); }
+.nbm-slot-time  { font-size: 12.5px; font-weight: 700; color: inherit; }
 .nbm-slot-end   { font-size: 11px; color: var(--text-light, #94a3b8); margin-top: 1px; }
 .nbm-slot-price { font-size: 11px; font-weight: 600; color: var(--positive-ink, #16a34a); margin-top: 3px; }
 .nbm-slot-summary {
