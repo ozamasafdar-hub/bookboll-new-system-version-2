@@ -16,9 +16,9 @@ it('enforces role ceilings and revoked prerequisites even with stored forbidden 
     $room=platformAccount('data_room',['custom_permissions'=>['grant'=>C::all()]]);expect($room->capabilities())->toBe([C::VIEW_ANALYTICS]);
     $admin=platformAccount('admin',['platform_scope_all'=>true,'custom_permissions'=>['revoke'=>[C::ACCEPT_PAYMENTS]]]);expect($admin->hasCapability(C::ACCEPT_PAYMENTS))->toBeFalse();
 });
-it('requires explicit scope and keeps venue assignments bounded',function(){
+it('defaults to all locations and keeps selected venue assignments bounded',function(){
     $a=Venue::create(['name'=>'Assigned']);$b=Venue::create(['name'=>'Other']);
-    $admin=platformAccount('admin');expect(AccessScope::allowedVenueIds($admin))->toBe([]);
+    $admin=platformAccount('admin');expect(AccessScope::allowedVenueIds($admin))->toBeNull();
     $admin->update(['assigned_location_ids'=>[$a->id]]);expect(AccessScope::allowedVenueIds($admin->fresh()))->toBe([$a->id]);
     expect(AccessScope::canTouchVenue($admin,$b->id))->toBeFalse();
     $u=platformAccount('platform_staff',['assigned_location_ids'=>[$a->id]]);expect(PlatformScope::contains($admin,$u))->toBeTrue();
@@ -29,6 +29,29 @@ it('does not allow admins to create or modify peers',function(){
     expect(RoleGrantGuard::mayGrant($a,'admin'))->toBeFalse()->and(RoleGrantGuard::mayGrant($a,'super_admin'))->toBeFalse()->and(RoleGrantGuard::mayTouch($a,$peer))->toBeFalse();
     expect(RoleGrantGuard::mayGrant($a,'platform_viewer'))->toBeTrue()->and(RoleGrantGuard::mayGrant($super,'admin'))->toBeTrue();
     $this->actingAs($a)->putJson('/api/admin/users/'.$peer->id,['name'=>'changed'])->assertForbidden();
+});
+it('gives empty platform assignments all locations without changing role permissions',function(){
+    $venue=Venue::create(['name'=>'Default scope venue']);
+    foreach (C::platformRoles() as $role) {
+        $u=platformAccount($role);
+        expect(AccessScope::isGlobal($u))->toBeTrue()->and(AccessScope::allowedVenueIds($u))->toBeNull();
+        expect(PlatformScope::venues($u)->whereKey($venue->id)->exists())->toBeTrue();
+        if (in_array($role,['platform_staff','platform_viewer','data_room'])) expect($u->hasCapability(C::REFUND_STRIPE))->toBeFalse();
+        if (in_array($role,['platform_viewer','data_room'])) expect($u->hasCapability(C::ACCEPT_PAYMENTS))->toBeFalse()->and($u->hasCapability(C::EXPORT_PAYMENTS))->toBeFalse();
+    }
+    $staff=platformAccount('platform_staff');
+    DB::table('user_venue')->insert(['user_id'=>$staff->id,'venue_id'=>$venue->id]);
+    expect(AccessScope::isGlobal($staff))->toBeFalse()->and(AccessScope::allowedVenueIds($staff))->toBe([$venue->id]);
+});
+it('allows a superadmin to clear scope but blocks a scoped admin from granting or editing default global scope',function(){
+    $venue=Venue::create(['name'=>'Scoped venue']);
+    $super=platformAccount('super_admin');$admin=platformAccount('admin',['assigned_location_ids'=>[$venue->id]]);
+    $staff=platformAccount('platform_staff',['assigned_location_ids'=>[$venue->id]]);
+    $empty=['assigned_location_ids'=>[],'assigned_country_ids'=>[],'assigned_city_ids'=>[],'assigned_business_ids'=>[],'platform_scope_all'=>false];
+    $this->actingAs($admin)->putJson('/api/admin/users/'.$staff->id,$empty)->assertUnprocessable();
+    $this->actingAs($super)->putJson('/api/admin/users/'.$staff->id,$empty)->assertOk();
+    expect(AccessScope::isGlobal($staff->fresh()))->toBeTrue()->and(PlatformScope::contains($admin,$staff->fresh()))->toBeFalse();
+    $this->actingAs($admin)->putJson('/api/admin/users/'.$staff->id,['status'=>'inactive'])->assertForbidden();
 });
 it('denies viewer writes and exports before a controller can mutate anything',function(){
     $u=platformAccount('platform_viewer',['platform_scope_all'=>true,'custom_permissions'=>['grant'=>C::all()]]);$this->actingAs($u);
@@ -124,6 +147,7 @@ it('validates delegated scope and prevents grants above the actor',function(){
     $admin=platformAccount('admin',['assigned_location_ids'=>[$v->id]]);$this->actingAs($admin);
     $payload=['name'=>'New staff','email'=>'new-scope@test.local','role'=>'platform_staff','status'=>'active','assigned_location_ids'=>[$out->id]];
     $this->postJson('/api/admin/users',$payload)->assertUnprocessable();
+    $payload['assigned_location_ids']=[];$this->postJson('/api/admin/users',$payload)->assertUnprocessable();
     $payload['assigned_location_ids']=[$v->id];$this->postJson('/api/admin/users',$payload)->assertOk();
     $admin->update(['custom_permissions'=>['revoke'=>[C::EXPORT_PAYMENTS]]]);$this->actingAs($admin->fresh());$payload['email']='second-scope@test.local';$payload['custom_permissions']=['grant'=>[C::EXPORT_PAYMENTS]];
     $this->postJson('/api/admin/users',$payload)->assertUnprocessable();

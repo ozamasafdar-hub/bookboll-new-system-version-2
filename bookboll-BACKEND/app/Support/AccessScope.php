@@ -121,7 +121,7 @@ class AccessScope
     /** Sees everything, unscoped. */
     public static function isGlobal(?User $user): bool
     {
-        return (bool) ($user?->hasRole('super_admin') || ($user?->hasAnyRole(['admin','country_admin','platform_staff','platform_viewer','data_room']) && $user->platform_scope_all));
+        return (bool) ($user?->hasRole('super_admin') || ($user?->hasAnyRole(['admin','country_admin','platform_staff','platform_viewer','data_room']) && ($user->platform_scope_all || PlatformScope::hasNoAssignment($user))));
     }
 
     public static function isPlatform(?User $user): bool

@@ -5,10 +5,17 @@ use App\Models\{Business,User,Venue};
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
-/** Each selected dimension narrows access; no selection never means global. */
+/** Each selected dimension narrows access; no selection means all locations. */
 final class PlatformScope
 {
     public static function ids($value): array {return array_values(array_unique(array_filter(array_map('intval',(array)$value),fn($id)=>$id>0)));}
+
+    public static function hasNoAssignment(User $user): bool {
+        foreach (['assigned_country_ids','assigned_city_ids','assigned_business_ids'] as $field) {
+            if (self::ids($user->$field)) return false;
+        }
+        return !AccessScope::pinnedVenueIds($user);
+    }
 
     public static function venues(User $u) {
         $q=Venue::query();
@@ -25,7 +32,7 @@ final class PlatformScope
     /** Structural containment also covers venues created after the assignment. */
     public static function contains(User $actor, User $target): bool {
         if (AccessScope::isGlobal($actor)) return true;
-        if ($target->platform_scope_all) return false;
+        if ($target->platform_scope_all || self::hasNoAssignment($target)) return false;
         $own=AccessScope::allowedVenueIds($actor)??[];
         $pins=AccessScope::pinnedVenueIds($target);
         if ($pins) return !array_diff($pins,$own);

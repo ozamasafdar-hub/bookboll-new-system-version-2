@@ -12,10 +12,10 @@ const steps=['Account & role','Access scope','Permissions','Review']
 const icons={super_admin:Crown,admin:ShieldCheck,platform_staff:Users,platform_viewer:Eye,data_room:BarChart3}
 const roleNotes={super_admin:'Full platform control',admin:'Manage operations and lower roles',platform_staff:'Bookings, collections and moderation',platform_viewer:'Read-only operational records',data_room:'Aggregate analytics only'}
 const locked=computed(()=>!!props.warning)
-const allAccess=computed(()=>form.value.role==='super_admin'||form.value.platform_scope_all)
+const hasAssignment=computed(()=>['assigned_country_ids','assigned_city_ids','assigned_business_ids','assigned_location_ids'].some(k=>form.value[k]?.length))
+const allAccess=computed(()=>form.value.role==='super_admin'||form.value.platform_scope_all||!hasAssignment.value)
 const caps=computed(()=>effectiveCaps(form.value.role,form.value.custom_permissions))
 const customCount=computed(()=>(form.value.custom_permissions?.grant?.length||0)+(form.value.custom_permissions?.revoke?.length||0))
-const hasScope=computed(()=>allAccess.value||['assigned_country_ids','assigned_city_ids','assigned_business_ids','assigned_location_ids'].some(k=>form.value[k]?.length))
 const invalidName=computed(()=>!form.value.full_name?.trim())
 const invalidEmail=computed(()=>! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.value.email?.trim()||''))
 const selected=(key,id)=>form.value[key]?.some(v=>String(v)===String(id))
@@ -67,7 +67,7 @@ watch(()=>props.error,async value=>{if(value){await nextTick();body.value?.query
      <fieldset class="pae-status" :disabled="locked"><legend>Account status</legend><label><input type="radio" name="account-status" :checked="form.status==='active'" @change="update('status','active')"/>Active</label><label><input type="radio" name="account-status" :checked="form.status==='inactive'" @change="update('status','inactive')"/>Inactive</label><small>Inactive accounts cannot sign in. Their history stays available.</small></fieldset>
     </template>
     <template v-else-if="step===1">
-     <p class="pae-hint">Choose an area, a business, or specific venues. Each selection narrows their access.</p>
+     <p class="pae-hint">All locations are included by default. Choose countries, cities, businesses or venues to limit access.</p>
      <div v-if="form.role==='super_admin'" class="pae-notice"><Crown :size="20"/><div><strong>Entire platform</strong><p>Superadmins can access every country, business and venue.</p></div></div>
      <template v-else>
       <label v-if="superadmin&&!locked" class="pae-global"><Globe2 :size="21"/><span><strong>Entire platform</strong><small>All current and future locations</small></span><input type="checkbox" :checked="form.platform_scope_all" @change="update('platform_scope_all',$event.target.checked)"/></label>
@@ -78,8 +78,8 @@ watch(()=>props.error,async value=>{if(value){await nextTick();body.value?.query
        <div><label><Building2 :size="16"/>Businesses</label><MultiSelect :disabled="locked" :model-value="form.assigned_business_ids" :options="options(businesses)" placeholder="Choose businesses" @update:model-value="update('assigned_business_ids',$event)"/></div>
        <div><label><MapPin :size="16"/>Venues</label><MultiSelect :disabled="locked" :model-value="form.assigned_location_ids" :options="options(locations)" placeholder="Choose venues" @update:model-value="update('assigned_location_ids',$event)"/></div>
       </div>
-      <div class="pae-scope-result" :class="{empty:!hasScope||!matchedLocations.length}"><MapPin :size="20"/><div><strong>{{allAccess?'Entire platform':!hasScope?'No record access assigned':`${matchedLocations.length} matching ${matchedLocations.length===1?'venue':'venues'}`}}</strong><p>{{!hasScope?'This account can sign in but cannot access operational records.':!allAccess&&!matchedLocations.length?'No venues match all selected filters. Review your selections.':'Country, city, business and venue selections work together.'}}</p></div></div>
-      <details v-if="hasScope&&!allAccess&&matchedLocations.length" class="pae-venue-preview"><summary>Preview matching venues <ChevronRight :size="16"/></summary><ul><li v-for="v in matchedLocations" :key="v.id"><MapPin :size="14"/>{{v.name}}</li></ul></details>
+      <div class="pae-scope-result" :class="{empty:!allAccess&&!matchedLocations.length}"><MapPin :size="20"/><div><strong>{{allAccess?'All locations':`${matchedLocations.length} matching ${matchedLocations.length===1?'venue':'venues'}`}}</strong><p>{{allAccess?'Access to all current and future locations. Role permissions still apply.':!matchedLocations.length?'No venues match all selected filters. Review your selections.':'Country, city, business and venue selections work together.'}}</p></div></div>
+      <details v-if="!allAccess&&matchedLocations.length" class="pae-venue-preview"><summary>Preview matching venues <ChevronRight :size="16"/></summary><ul><li v-for="v in matchedLocations" :key="v.id"><MapPin :size="14"/>{{v.name}}</li></ul></details>
      </template>
     </template>
     <template v-else-if="step===2">
@@ -92,7 +92,7 @@ watch(()=>props.error,async value=>{if(value){await nextTick();body.value?.query
     </template>
     <template v-else>
      <section class="pae-review-person"><span class="pae-role-icon"><component :is="icons[form.role]||Users" :size="24"/></span><div><h4>{{form.full_name}}</h4><p>{{form.email}}</p><span class="pae-review-role">{{ROLE_INFO[form.role]?.label}} · {{form.status==='active'?'Active':'Inactive'}}</span></div><button class="pae-text-btn" @click="go(0)">Edit</button></section>
-     <section class="pae-review-section"><div class="pae-section-head"><h4><MapPin :size="18"/>Access scope</h4><button class="pae-text-btn" @click="go(1)">Edit</button></div><strong v-if="allAccess">Entire platform</strong><p v-else-if="!hasScope" class="pae-notice">No record access assigned.</p><dl v-else><template v-for="row in scopeRows" :key="row.label"><dt>{{row.label}}</dt><dd>{{row.names.join(', ')}}</dd></template></dl></section>
+     <section class="pae-review-section"><div class="pae-section-head"><h4><MapPin :size="18"/>Access scope</h4><button class="pae-text-btn" @click="go(1)">Edit</button></div><div v-if="allAccess"><strong>All locations</strong><p class="pae-hint">Role permissions still apply.</p></div><dl v-else><template v-for="row in scopeRows" :key="row.label"><dt>{{row.label}}</dt><dd>{{row.names.join(', ')}}</dd></template></dl></section>
      <section class="pae-review-section"><div class="pae-section-head"><h4><ShieldCheck :size="18"/>Permissions</h4><button class="pae-text-btn" @click="go(2)">Edit</button></div><p class="pae-hint">{{customCount?`${customCount} ${customCount===1?'change':'changes'} from role defaults`:'Using role defaults'}}</p><div class="pae-access-list"><div v-for="item in keyAccess" :key="item.label"><component :is="item.icon" :size="16"/><span>{{item.label}}</span><b :class="{allowed:item.allowed}"><Check v-if="item.allowed" :size="13"/><LockKeyhole v-else :size="13"/>{{item.allowed?'Allowed':'Blocked'}}</b></div></div><details class="pae-effective"><summary>View all {{caps.length}} effective permissions <ChevronRight :size="16"/></summary><div v-for="[group,labels] in allowedGroups" :key="group"><h5>{{group}}</h5><ul><li v-for="label in labels" :key="label"><Check :size="13"/>{{label}}</li></ul></div></details></section>
      <p v-if="editing&&!locked" class="pae-hint"><LockKeyhole :size="14"/> Saving access changes signs this person out so their new permissions apply.</p>
     </template>

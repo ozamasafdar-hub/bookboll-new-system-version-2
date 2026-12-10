@@ -951,10 +951,7 @@ function scopeText(u) {
   if (u.assigned_business_ids?.length) return `${u.assigned_business_ids.length} businesses`
   if (!PLATFORM_ROLES.includes(u.role) && u.country_id) return countryName(u.country_id)
 
-  // No pins, no business, no country and not a global role — the server gives
-  // this person nothing. Saying "Global" hid exactly the accounts that need
-  // fixing, so say what is true.
-  return 'No access'
+  return PLATFORM_ROLES.includes(u.role) ? 'All locations' : 'No access'
 }
 
 const statusBadge = (s) => ({ approved: 'badge-success', active: 'badge-success', pending: 'badge-warning', rejected: 'badge-error', suspended: 'badge-error' }[s] || 'badge-neutral')
@@ -1207,7 +1204,7 @@ function avatarColor(id) {
                 <div class="form-group"><label class="form-label">Countries</label><MultiSelect v-model="adminForm.assigned_country_ids" :options="countries.map(c=>({value:c.id,label:c.name}))" placeholder="Choose countries" /></div>
                 <div class="form-group"><label class="form-label">Cities</label><MultiSelect v-model="adminForm.assigned_city_ids" :options="cities.filter(c=>!adminForm.assigned_country_ids.length || adminForm.assigned_country_ids.includes(Number(c.country_id))).map(c=>({value:c.id,label:c.name}))" placeholder="Narrow to cities" /></div>
                 <div class="form-group"><label class="form-label">Businesses</label><MultiSelect v-model="adminForm.assigned_business_ids" :options="businesses.map(b=>({value:Number(b.id),label:b.name || b.business_name}))" placeholder="Narrow to businesses" /></div>
-                <p class="field-hint">Selected countries, cities, businesses and venues narrow access together. With no assignment, no records are accessible.</p>
+                <p class="field-hint">Selected countries, cities, businesses and venues narrow access together. With no assignment, all locations are accessible within the role’s permissions.</p>
               </template>
             </section>
             <div class="grid grid-2" v-if="['super_admin'].includes(adminForm.role)">

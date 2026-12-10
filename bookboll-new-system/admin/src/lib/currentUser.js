@@ -93,7 +93,7 @@ export function mapLaravelUserToAdmin(user, roles = [], scope = null, overrides 
     // so a country_admin / platform_staff saw nothing at all.
     country_id: user.country_id ?? null,
     owner_user_id: ownerUserId != null ? String(ownerUserId) : null,
-    platform_scope_all: !!(scope?.platform_scope_all ?? user.platform_scope_all),
+    platform_scope_all: !!(scope?.platform_scope_all ?? user.platform_scope_all) || ((PLATFORM_ROLES.includes(role) || role === 'country_admin') && scope?.allowed_venue_ids === null),
     assigned_city_ids: ids(scope?.assigned_city_ids ?? user.assigned_city_ids),
     assigned_business_ids: ids(scope?.assigned_business_ids ?? user.assigned_business_ids),
     allowed_venue_ids: scope?.allowed_venue_ids ?? undefined,
