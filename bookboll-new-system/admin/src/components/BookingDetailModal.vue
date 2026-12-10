@@ -660,9 +660,18 @@ async function discardCollection() {
 }
 function startPayPoll() {
   clearInterval(payQrTimer)
+  const request = bookingRequest
+  const bookingId = booking.value?.id
+  const paymentId = collectFor.value?.id
+  let polling = false
   payQrTimer = setInterval(async () => {
+    if (polling) return
     if (!collectFor.value || !booking.value) { clearInterval(payQrTimer); return }
-    const crm = await fetchBookingCrm(booking.value.id)
+    polling = true
+    const crm = await fetchBookingCrm(bookingId)
+    polling = false
+    // A completed request from a closed sheet must never overwrite another booking.
+    if (request !== bookingRequest || booking.value?.id !== bookingId || collectFor.value?.id !== paymentId) return
     if (crm.success) {
       payments.value = crm.data?.payments || payments.value
       collectionFee.value = crm.data?.collection_fee
