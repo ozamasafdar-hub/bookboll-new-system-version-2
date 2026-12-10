@@ -184,11 +184,15 @@ class StripeService
         $object=$event->data->object;
         if (!($event->account ?? null) && ($object->metadata['source'] ?? null)==='member_dues') {
             if (str_starts_with($event->type,'checkout.session.') || in_array($event->type,['charge.updated','charge.refunded'],true)) {
-                $order=\App\Models\MembershipCollection::where('reference',$object->metadata['reference'])->firstOrFail();
-                if (!$order->session_id && str_starts_with($event->type,'checkout.session.')) {
-                    $order->update(['session_id'=>$object->id,'url'=>$object->url]);
-                }
-                app(MembershipCollections::class)->refresh($order);
+                DB::transaction(function()use($object,$event){
+                    $order=\App\Models\MembershipCollection::where('reference',$object->metadata['reference'])->lockForUpdate()->firstOrFail();
+                    if (str_starts_with($event->type,'checkout.session.')) {
+                        if (in_array($object->id,$order->terms['retired_session_ids']??[],true)) return;
+                        if ($order->session_id && $order->session_id!==$object->id) return;
+                        if (!$order->session_id) $order->update(['session_id'=>$object->id,'url'=>$object->url]);
+                    }
+                    app(MembershipCollections::class)->refresh($order);
+                },3);
             }
             return;
         }

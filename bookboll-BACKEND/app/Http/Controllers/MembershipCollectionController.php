@@ -151,6 +151,7 @@ class MembershipCollectionController extends Controller
                     $session=$gateway->retrieve($order->session_id);
                     abort_unless(($session['status']??'')==='expired',409,'Your card payment is processing or complete. Refresh before trying another payment method.');
                     $terms=$order->terms;
+                    $terms['retired_session_ids']=array_values(array_unique(array_merge($terms['retired_session_ids']??[],[$order->session_id])));
                     unset($terms['session_expired']);
                     $terms['checkout_attempt']=($terms['checkout_attempt']??0)+1;
                     $order->update(['session_id'=>null,'url'=>null,'terms'=>$terms]);

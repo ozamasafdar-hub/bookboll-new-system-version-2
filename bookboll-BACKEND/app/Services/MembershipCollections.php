@@ -320,6 +320,7 @@ class MembershipCollections
             return app(AutomaticMembershipBilling::class)->refreshPackage($order);
         }
         if (! $order->session_id) {
+            if ($order->status==='expired') app(MembershipCreditPayments::class)->release($order);
             return $order->status;
         }
         $session = $this->gateway->retrieve($order->session_id);
@@ -331,13 +332,18 @@ class MembershipCollections
         if (($session['payment_status'] ?? '') !== 'paid') {
             $failedComplete=($session['status']??'')==='complete' && in_array($session['payment_intent']['status']??'', ['canceled','requires_payment_method'],true);
             if (($session['status'] ?? '') === 'expired' || $failedComplete) {
-                if(($order->terms['durable_link'] ?? false) && !$order->expires_at && !MembershipCreditPayments::amount($order) && $order->status==='open') {
-                    $order->update(['terms'=>array_merge($order->terms,['session_expired'=>true])]);
-                } else {
-                    MembershipCollection::whereKey($order->id)->where('status', 'open')->update(['status' => 'expired']);
-                    \App\Support\MembershipPromotion::releaseExpired($order);
-                    app(MembershipCreditPayments::class)->release($order);
-                }
+                DB::transaction(function()use($order,$session){
+                    $current=MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                    // A card-to-credit switch may retire this session while Stripe is queried.
+                    if ($current->session_id!==$session['id'] || !in_array($current->status,['open','expired'],true)) return;
+                    if($current->status==='open' && ($current->terms['durable_link'] ?? false) && !$current->expires_at && !MembershipCreditPayments::amount($current)) {
+                        $current->update(['terms'=>array_merge($current->terms,['session_expired'=>true])]);
+                    } else {
+                        $current->update(['status'=>'expired']);
+                        \App\Support\MembershipPromotion::releaseExpired($current);
+                        app(MembershipCreditPayments::class)->release($current);
+                    }
+                },3);
             }
 
             return $order->refresh()->status;

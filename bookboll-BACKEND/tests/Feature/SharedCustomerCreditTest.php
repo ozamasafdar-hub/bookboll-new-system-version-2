@@ -247,6 +247,25 @@ it('lets the matching customer pay combined staff membership periods with credit
         ->and((int)ProviderMemberPayment::sum('platform_fee_minor'))->toBe(0);
     $this->postJson('/api/membership-payment/'.$order->reference.'/checkout',['credit_quote_id'=>$quote['id']])->assertStatus(409);
     expect(ProviderMemberPayment::count())->toBe(2);
+    // Stripe delivers expiry asynchronously, after the replacement credit has settled.
+    app(\App\Services\StripeService::class)->handleWebhookEvent(\Stripe\Event::constructFrom([
+        'id'=>'evt_retired','type'=>'checkout.session.expired','data'=>['object'=>array_merge($expired,['url'=>null])],
+    ]));
+    expect($order->fresh()->status)->toBe('paid')->and($order->fresh()->session_id)->toBeNull()
+        ->and(CreditUse::where('state','spent')->count())->toBe(1);
+});
+
+it('ignores expired session evidence fetched before a card to credit switch',function(){
+    $order=sharedMembershipOrder($this,true);
+    $order->update(['session_id'=>'cs_old']);
+    $gateway=Mockery::mock(\App\Services\MembershipCheckoutGateway::class);
+    $gateway->shouldReceive('retrieve')->once()->andReturnUsing(function()use($order){
+        MembershipCollection::whereKey($order->id)->update(['session_id'=>null]);
+        return ['id'=>'cs_old','status'=>'expired','payment_status'=>'unpaid','metadata'=>['source'=>'member_dues','reference'=>$order->reference]];
+    });
+    app()->instance(\App\Services\MembershipCheckoutGateway::class,$gateway);
+    $service=app(MembershipCollections::class);
+    expect($service->refresh($order))->toBe('open')->and($order->fresh()->session_id)->toBeNull();
 });
 
 it('holds renewal credit while an invoice remains payable and releases it only on void or consumes it on payment',function(bool $paid){
