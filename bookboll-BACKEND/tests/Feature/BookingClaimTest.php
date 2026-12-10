@@ -111,13 +111,13 @@ it('limits resend to staff with booking access and invalidates the previous link
 it('creates a dashboard walk-in booking and exposes pending contact without renaming the shared customer',function(){
     Mail::fake();
     $admin=User::factory()->create();$admin->assignRole('super_admin');
-    $body=['listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'booking_date'=>'2027-02-02','start_time'=>'14:00','end_time'=>'15:00','total'=>100,'payment_method'=>'pay_on_arrival','walk_in_channel'=>'email','walk_in_contact'=>'guest@example.org'];
+    $body=['listing_id'=>$this->listing->id,'location_id'=>$this->venue->id,'booking_date'=>'2027-02-02','start_time'=>'14:00','end_time'=>'15:00','total'=>100,'payment_method'=>'cash','walk_in_channel'=>'email','walk_in_contact'=>'guest@example.org'];
     $response=$this->actingAs($admin)->postJson('/api/admin/bookings/dashboard',$body)->assertCreated();
     $id=$response->json('data.booking.id');
     expect($response->json('data.booking.customer_name'))->toBe('Walk-in customer')
-        ->and($response->json('data.claim_delivery.status'))->toBe('sent');
+        ->and($response->json('data.claim_delivery'))->toBeNull(); // Delivery is deferred until the surrounding transaction commits.
     $claim=BookingClaim::where('booking_id',$id)->firstOrFail();
-    expect($claim->contact)->toBe('guest@example.org')->and($claim->expires_at->isFuture())->toBeTrue();
+    expect($claim->contact)->toBe('guest@example.org')->and($claim->expires_at->isFuture())->toBeTrue()->and($claim->delivery_status)->toBe('sent');
     Mail::assertSent(BookingClaimEmail::class);
     $this->getJson('/api/admin/bookings/'.$id.'/crm')->assertOk()->assertJsonPath('data.booking.claim_invitation.contact','guest@example.org');
 });
