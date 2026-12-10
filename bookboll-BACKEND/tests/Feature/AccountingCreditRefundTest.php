@@ -143,3 +143,15 @@ it('backs a processing advance with company cash and records a recoverable debt 
         ->and($this->journal->balance($this->scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-1000)
         ->and(DB::table('accounting_debts')->where('debt_key','credit-advance:refund:advance')->count())->toBe(1);
 });
+
+it('keeps the original platform fee when a provider issues guaranteed credit',function(){
+    $scope=$this->journal->scope('testing','bookboll','acct_retained');
+    $movement=array_replace($this->movement,['id'=>'txn_retained','location'=>'stripe:acct_retained','charge_id'=>'ch_retained','gross_minor'=>1000,'fee_minor'=>50,'net_minor'=>950]);
+    $receipt=['id'=>'payment:retained','operator'=>'provider','business_id'=>9,'fee_payer'=>'provider','gross_minor'=>1000,'company_minor'=>100,'processing_minor'=>50,'original_currency'=>'CAD','original_gross_minor'=>1000];
+    $capture=(new CapturePosting($this->journal))->post($scope,$movement,[$receipt]);
+    $request=array_replace($this->request,['id'=>'retained-refund','capture_event_id'=>$capture,'receipt_id'=>$receipt['id'],'original_minor'=>1000,'company_minor'=>0,'retain_platform_fee'=>true,'reserve_policy'=>'bookboll_guarantee_v2','provider_advance_minor'=>150]);
+    $service=new CreditRefundPosting($this->journal);$event=$service->post($scope,$request);
+    expect($service->post($scope,$request))->toBe($event)
+        ->and($this->journal->balance($scope,'D_PROVIDER','provider:9','AUD'))->toBe(150)
+        ->and($this->journal->balance($scope,'L_CUSTOMER_CREDIT','customer:52','AUD'))->toBe(-1000);
+});

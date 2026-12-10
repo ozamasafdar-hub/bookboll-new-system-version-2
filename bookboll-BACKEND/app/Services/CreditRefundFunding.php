@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 /** Reserve verified receipt ownership for customer credit. Clearing still gates payouts. */
 final class CreditRefundFunding
 {
-    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true): array
+    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true, bool $retainPlatformFee = false): array
     {
         $result = ['available'=>false, 'currency'=>'AUD', 'amount_minor'=>0, 'provider_minor'=>0,
             'bookboll_minor'=>0, 'host_minor'=>0, 'original_processing_minor'=>0, 'rows'=>[],
@@ -42,7 +42,7 @@ final class CreditRefundFunding
                         && $lot->currency==='AUD' && $lot->amount_minor===$host
                         && ($allowProcessingAdvance || !$lot->uses()->whereIn('state',['reserved','spent','refund_pending'])->exists()),409,'The original host credit is not available to fund this refund.');
                 }
-                $provider=$business ? $gross-$fee : 0; $bookboll=$gross-$provider-$host;
+                $provider=$business ? ($retainPlatformFee ? $gross : $gross-$fee) : 0; $bookboll=$gross-$provider-$host;
                 abort_unless($ctx['operator']!=='provider' || $business>0,409,'The original financial owner needs review.');
                 if ($provider) {
                     $w=BusinessWallet::where('business_id',$business)->where('currency','AUD')->first();
@@ -90,7 +90,7 @@ final class CreditRefundFunding
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
             $result['reason']=$e->getMessage();
             $result['review_required']=true;
-            $result['customer_reason']='Bookboll needs to review the funds for this credit refund. You can request a review or choose the original payment method.';
+            $result['customer_reason']='Bookboll needs to review the funds for this credit refund. Please contact Bookboll for review.';
         }
         return $result;
     }

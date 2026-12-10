@@ -44,6 +44,7 @@ class BookbollWallet
         $loss = min($original,max(0,(int)($p->processor_adjustment['loss_minor'] ?? 0)));
         if ($activeRefund || $p->status === 'refunded') $loss = $original;
         $reversed = (int)round($basis * $loss / $original);
+        if ($activeRefund && (int)$refund->policy_version>=4 && $refund->retainsBookbollFee() && !$owned) $reversed=0;
         $heldFx = $fx > 0 && !StripeWalletAvailability::movementsReleased($movements) ? $fx : 0;
         $net = $confirmed ? $basis - $row['bookboll_processing_minor'] - $reversed + $fx : null;
         $released = !empty($state['released_at']) && ($state['balance_transaction_id']??null)===$row['stripe_transaction'] && ($state['currency']??null)==='AUD';
@@ -74,7 +75,7 @@ class BookbollWallet
     {
         // Imported Wise shares and FX postings are already represented in receipt rows.
         return $a->entries()->where(fn ($q) => $q
-            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return','credit_refund_advance'])->whereNotNull('payment_id'))
+            ->where(fn ($q) => $q->whereIn('type',['system_fee_collection','system_fee_reversal','stripe_dispute_fee','contract_transfer','contract_backing','booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return','credit_refund_advance','customer_credit_bank_refund'])->whereNotNull('payment_id'))
             ->orWhere(fn ($q) => $q->whereIn('type',['bank_transfer','transfer_fee','transfer_return'])->whereNotNull('transfer_id')))
             ->orderBy('id')->get();
     }
@@ -187,6 +188,7 @@ class BookbollWallet
         $handovers=app(FinancialHandoverDetails::class)->forLots($local->pluck('metadata.handover_lot_id')->filter()->unique()->values()->all());
         $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing','booking_credit_income','booking_credit_return'])->pluck('payment_id')->unique()->all());
         $creditPayments=Payment::whereIn('id',$local->whereIn('type',['booking_credit_income','booking_credit_return'])->pluck('payment_id'))->get()->keyBy('id');
+        $bankRefunds=\App\Models\CustomerCreditBankRefund::whereIn('id',$local->pluck('metadata.credit_bank_refund_id')->filter())->pluck('status','id');
         foreach ($local as $e) {
             $held=in_array($e->type,['contract_transfer','contract_backing'],true)
                 && in_array($e->metadata['component']??'', ['held','backing_held'],true) && empty($states[$e->payment_id]['released_at']);
@@ -197,7 +199,7 @@ class BookbollWallet
             $rows->push([
             'id'=>$e->id, 'key'=>'entry:'.$e->id,'payment_id'=>$e->payment_id,'payment_ref'=>null,
             'description'=>$e->description,'created_at'=>$e->created_at,'amount_minor'=>$e->amount_minor,
-            'available_minor'=>$held?0:$e->amount_minor,'under_process_minor'=>$held?$e->amount_minor:0,'state'=>$held?'Under process':'Completed',
+            'available_minor'=>$held?0:$e->amount_minor,'under_process_minor'=>$held?$e->amount_minor:0,'state'=>$e->type==='customer_credit_bank_refund' ? match($bankRefunds[$e->metadata['credit_bank_refund_id']??0]??'unknown') { 'succeeded'=>'Completed', 'failed','canceled'=>'Failed · credit restored', default=>'Under process' } : ($held?'Under process':'Completed'),
             'type'=>$e->type,'transfer_id'=>$e->transfer_id,'channel'=>null,'currency'=>'AUD',
             'metadata'=>$e->metadata,'stripe_availability'=>null,'handover'=>$handovers[$e->metadata['handover_lot_id']??0]??null,
             ]);

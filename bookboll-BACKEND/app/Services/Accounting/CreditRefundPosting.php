@@ -29,7 +29,7 @@ final class CreditRefundPosting
             $reserve=$guaranteed || ($request['reserve_policy']??'')==='receipt_reserve_v1';
             if (!$banked && !$reserve) throw new DomainException('Credit refund backing must be confirmed in Wise.');
             // This adapter accepts the complete saved receipt; partial items need their own reviewed allocation.
-            $company=$r['operator']==='bookboll'?$r['gross_minor']:$r['company_minor'];
+            $company=$r['operator']==='bookboll'?$r['gross_minor']:(!empty($request['retain_platform_fee']) && $r['operator']==='provider'?0:$r['company_minor']);
             $provider=$r['gross_minor']-$company;
             $host=$r['operator']==='event_host'?$provider:0;
             if ($host && $host>max(0,-$this->journal->balance($scope,'L_CUSTOMER_CREDIT','customer:'.$r['host_customer_id'],$m['currency'],$r['id']))) throw new DomainException('Host credit is already spent or reserved.');

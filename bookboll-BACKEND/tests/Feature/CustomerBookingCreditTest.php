@@ -10,6 +10,7 @@ beforeEach(function () {
     config(['database.default'=>'sqlite','database.connections.sqlite.database'=>':memory:','cache.default'=>'array','app.timezone'=>'UTC']);
     DB::purge('sqlite');
     $this->dispatcher=Model::getEventDispatcher(); Model::unsetEventDispatcher();
+    (require database_path('migrations/2026_12_09_150000_create_customer_credit_bank_refunds.php'))->up();
     Schema::create('users',function(Blueprint $t){$t->id();$t->string('uuid')->nullable();$t->timestamps();});
     Schema::create('hosted_games',function(Blueprint $t){$t->id();$t->string('status');});
     Schema::create('game_join_requests',function(Blueprint $t){$t->id();$t->string('refund_state')->nullable();});
@@ -115,14 +116,14 @@ it('consumes once and refunds exact AUD despite a later exchange rate change',fu
         ->and(Payment::where('method','account_credit')->first()->status)->toBe('refunded');
 });
 
-it('keeps a refund unspendable until the recipient has recovered its backing',function(){
+it('returns credit immediately when Bookboll owes its backing',function(){
     $b=creditBooking($this,5000);creditReserve($this,$b,5000);DB::transaction(fn()=>$this->service->consumeBookings([$b->id]));
     $negative=-2000;creditCompanyFunds($this,$negative);DB::transaction(fn()=>$this->service->cancelBooking($b,true));
-    expect(CreditUse::first()->state)->toBe('refund_pending')->and($this->service->statement($this->user)['backing'])->toMatchArray(['available_minor'=>1200,'refund_pending_minor'=>2000]);
+    expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->user)['backing'])->toMatchArray(['available_minor'=>3200,'refund_pending_minor'=>0]);
     $display = new ReflectionMethod(\App\Services\CustomerBookingCancellation::class, 'display');
     $cancellation = app(\App\Services\CustomerBookingCancellation::class);
     $decision = ['booking_credit_refund_minor' => 2000];
-    expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'pending','booking_credit_returned_minor'=>0]);
+    expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'returned','booking_credit_returned_minor'=>2000]);
     $negative=0;creditCompanyFunds($this,$negative);$this->service->reconcileReturns();
     expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->user)['backing']['available_minor'])->toBe(3200);
     expect($display->invoke($cancellation, $decision, 'none', $b->id))->toMatchArray(['booking_credit_refund_state'=>'returned','booking_credit_returned_minor'=>2000]);

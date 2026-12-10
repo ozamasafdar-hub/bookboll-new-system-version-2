@@ -17,6 +17,7 @@ class StripeReversalMovements
 
     public function reconcile(array $charge, ?array $dispute = null): void
     {
+        $charge=app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
         abort_if(config('preview.workspace') && ($charge['livemode'] ?? false),409,'Live reversal evidence is not accepted.');
         $payments=Payment::where('charge_id',$charge['id'])->where('method','online')
             ->whereIn('type',['full','remaining','deposit','commission'])->orderBy('id')->get();

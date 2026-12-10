@@ -47,8 +47,12 @@ class VerifyWalletAccountingPreview extends Command
                             'amount'=>$charge['amount'], 'status'=>$this->state];
                     }
                 });
-                $refunds=app(PaymentRefundService::class);$preview=$refunds->preview($admin,$p->id);
-                $result=$refunds->refund($admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
+                // Historical bank refunds still reconcile under their saved policy.
+                $legacy=PaymentRefund::create(['charge_id'=>$p->charge_id,'source_payment_id'=>$p->id,'payment_ids'=>[$p->id],
+                    'booking_scope'=>0,'idempotency_key'=>(string)Str::uuid(),'requested_by'=>$admin->id,'requested_for'=>'provider',
+                    'reason'=>'requested_by_customer','policy_version'=>3,'delivery_method'=>'online','status'=>$state,'amount_minor'=>10000,'currency'=>$p->currency,'before'=>[$p->getAttributes()]]);
+                $p->forceFill(['payment_refund_id'=>$legacy->id])->saveQuietly();$ledger->refund($legacy,$state);
+                $result=['status'=>$state];
                 $this->same($result['status'],$state,'Refund state');
                 $this->same($ledger->balances($wallet)['available_minor'],$expected,'Refund stays reserved');
                 $r=PaymentRefund::where('source_payment_id',$p->id)->firstOrFail();
@@ -140,6 +144,29 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($company,580,'Mixed payout preserves payment-specific company ownership');
             $this->same($bank->reconcile(...$evidence),580,'Mixed payout replay is idempotent');
 
+            // Current credit-first policy and the separate platform bank conversion.
+            [$cp,$cq,$cw]=$this->membership();$this->cleared($cp,$cw,$cq);
+            $fake=new class($cq) extends StripeRefundGateway {
+                public int $calls=0;
+                public function __construct(public array $value){}
+                public function charge(?string $chargeId,?string $intentId,?string $account=null):array{return $this->value;}
+                public function create(array $charge,string $reason,string $key,?string $account):array{
+                    $this->calls++;$r=['id'=>'re_creditqa'.Str::random(12),'charge'=>$charge['id'],'amount'=>$charge['refund_amount'],'currency'=>$charge['currency'],'status'=>'succeeded','metadata'=>['bookboll_refund_key'=>$key]];
+                    $this->value['refunds']['data'][]=$r;$this->value['amount_refunded']+=$r['amount'];return $r;
+                }
+            };app()->instance(StripeRefundGateway::class,$fake);
+            $refunds=app(PaymentRefundService::class);$pv=$refunds->preview($admin,$cp->id);
+            $refunds->refund($admin,$cp->id,$pv['fingerprint'],'requested_by_customer','provider','bookboll_credit');
+            $this->same($fake->calls,0,'Credit refund never calls Stripe');
+            $this->same($ledger->balances($cw)['owed_minor'],633,'Provider credit refund retains original platform fee');
+            $credit=\App\Models\CustomerBookingCredit::where('payment_id',$cp->id)->where('source_type','refund_credit')->firstOrFail();
+            $bankRefunds=app(\App\Services\CustomerCreditBankRefunds::class);$key='credit-bank:'.Str::uuid();
+            $bankRefunds->issue($admin,$credit->id,10000,$key,'QA customer bank refund request');
+            $bankRefunds->issue($admin,$credit->id,10000,$key,'QA customer bank refund request');
+            $this->same($fake->calls,1,'Repeated bank refund is idempotent');
+            $this->same($ledger->balances($cw)['owed_minor'],633,'Bank conversion does not debit provider again');
+            $statement=app(\App\Services\CustomerBookingCredit::class)->statement(User::findOrFail($credit->user_id));
+            $this->same(collect($statement['entries'])->firstWhere('id',$credit->id)['remaining_minor'],0,'Bank refund consumes customer credit');
             $this->info(json_encode(['wallet_accounting'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;

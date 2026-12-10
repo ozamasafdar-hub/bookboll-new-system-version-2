@@ -38,6 +38,7 @@ class BusinessWalletProcessor
 
     public function reconcile(array $charge, ?array $dispute = null): void
     {
+        $charge=app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
         $before=Payment::where('charge_id',$charge['id'])->get()->mapWithKeys(fn($p)=>[$p->id=>json_encode([$p->status,$p->processor_adjustment])]);
         // Reserve principal first, even if cost evidence still needs reconciliation.
         $this->reconcilePrincipal($charge, $dispute);

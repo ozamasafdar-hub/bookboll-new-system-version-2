@@ -17,6 +17,8 @@ class BusinessWalletStatement
         // transfers net to zero and must never look like extra payments/refunds.
         $key = "CASE
             WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',COALESCE((SELECT CONCAT(currency,':',COALESCE(NULLIF(charge_id,''),NULLIF(payment_intent_id,''),CONCAT('id:',id))) FROM payments WHERE payments.id=business_wallet_entries.payment_id),payment_id))
+            WHEN JSON_EXTRACT(metadata,'$.membership_reversal')=true AND JSON_EXTRACT(metadata,'$.refund_id') IS NOT NULL AND type IN ('refund','retained_fee') THEN CONCAT('membership-refund:',JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.refund_id')),IF(amount_minor>0,':reversed',':original'))
+            WHEN event_key LIKE 'booking-credit:%:return%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',2),':return')
             WHEN event_key LIKE 'settlement-refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',2),
                 IF((type='refund' AND amount_minor>0) OR (type='fee_reversal' AND amount_minor<0)
                     OR (type='retained_fee' AND amount_minor>0),':reversed',':original'))
@@ -29,13 +31,13 @@ class BusinessWalletStatement
             SUM(CASE WHEN type='online_payment' THEN amount_minor ELSE 0 END) AS gross_minor,
             SUM(CASE WHEN type='platform_fee' THEN amount_minor ELSE 0 END) AS platform_minor,
             SUM(CASE WHEN type='processing_fee' THEN amount_minor ELSE 0 END) AS processing_minor,
-            SUM(CASE WHEN type='refund' THEN amount_minor ELSE 0 END) AS refunded_minor,
+            SUM(CASE WHEN type IN ('refund','booking_credit_return') THEN amount_minor ELSE 0 END) AS refunded_minor,
             SUM(CASE WHEN type='fee_reversal' THEN amount_minor ELSE 0 END) AS returned_fee_minor,
             SUM(CASE WHEN type='retained_fee' THEN amount_minor ELSE 0 END) AS retained_fee_minor,
             CASE WHEN MAX(type='online_payment')=1 THEN 'payment'
                 WHEN MAX(type='booking_credit_payment')=1 THEN 'credit_payment'
                 WHEN MAX(type='refund_failed')=1 OR (MAX(type='refund')=1 AND SUM(amount_minor)>0) THEN 'refund_reversed'
-                WHEN MAX(type='refund')=1 THEN 'refund'
+                WHEN MAX(type IN ('refund','booking_credit_return'))=1 THEN 'refund'
                 WHEN MAX(type='retained_fee')=1 THEN 'cancellation_fee'
                 WHEN MAX(type='offline_fee')=1 THEN 'offline_fee'
                 WHEN MAX(type='dispute_fee')=1 THEN 'dispute_fee'

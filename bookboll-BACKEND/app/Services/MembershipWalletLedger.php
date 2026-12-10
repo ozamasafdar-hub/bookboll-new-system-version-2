@@ -21,6 +21,7 @@ class MembershipWalletLedger
     /** Always called with current Stripe evidence, never an event's old snapshot. */
     public function reconcile(Payment $payment, array $charge, ?array $dispute = null): void
     {
+        $charge=app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
         if (!self::uses($payment)) return;
         abort_unless(($charge['id'] ?? '') === $payment->charge_id
             && strtoupper($charge['currency'] ?? '') === $payment->currency
@@ -97,13 +98,17 @@ class MembershipWalletLedger
         $active = $refund && !in_array($refund->status, ['failed','canceled'], true);
         $loss = min($total, max($active ? $total : 0, (int) ($p->processor_adjustment['loss_minor'] ?? 0)));
         $amount = (int) round(((int) $c['settlement_payment_minor'] - (int) $c['settlement_bookboll_fee_minor']) * $loss / max(1, $total));
+        $retained = $active && $refund->retainsBookbollFee() ? (int)$c['settlement_bookboll_fee_minor'] : 0;
+
         $extra = ['payment_id'=>$p->id, 'channel'=>$credit->channel, 'metadata'=>[
-            'membership_reversal'=>true, 'charge_id'=>$p->charge_id, 'balance_transaction_id'=>$c['balance_transaction_id'],
+            'membership_reversal'=>true, 'retained_platform_fee_minor'=>$retained, 'charge_id'=>$p->charge_id, 'balance_transaction_id'=>$c['balance_transaction_id'],
             'refund_id'=>$refund?->id, 'dispute_id'=>$p->processor_adjustment['dispute_id'] ?? null,
         ]];
         // Include the previous membership refund implementation's entries when calculating the delta.
         $reversals = $wallet->entries()->where('payment_id', $p->id)->whereIn('type', ['refund','processor_reversal','processor_recovery','refund_failed']);
         $this->delta($wallet, $p, $reversals, 'principal', -$amount, $active ? 'refund' : 'processor_reversal', true, $extra);
+        $retainedRows=$wallet->entries()->where('payment_id',$p->id)->where('type','retained_fee');
+        $this->delta($wallet,$p,$retainedRows,'retained-fee',-$retained,'retained_fee',false,$extra);
         foreach ([true, false] as $held) {
             $costs = $wallet->entries()->where('payment_id', $p->id)->where('type', 'processing_fee')->where('stripe_settlement_required', $held);
             $target = ($held === ($loss === 0)) ? -(int) $c['settlement_fee_minor'] : 0;

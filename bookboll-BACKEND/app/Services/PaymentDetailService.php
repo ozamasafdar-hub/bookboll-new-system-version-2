@@ -272,7 +272,7 @@ final class PaymentDetailService
                 ? (int)\App\Models\BusinessWalletEntry::where('wallet_id',$entry->wallet_id)
                     ->where('metadata->settlement_key',$entry->metadata['settlement_key'])->sum('amount_minor')
                 : (int)$entry->amount_minor+$returned;
-            return ['type'=>'cancellation_fee','label'=>'Cancellation fee · earlier refund policy',
+            return ['type'=>'cancellation_fee','label'=>'Platform fee retained on provider refund',
                 'currency'=>$entry->wallet->currency,'amount'=>Money::toMajor(max(0,-$net),$entry->wallet->currency),
                 'payer'=>'provider','payer_label'=>'Provider','wallet_id'=>$entry->wallet_id,'business_id'=>$entry->wallet->business_id,'entry_id'=>$entry->id,
                 'status'=>$net<0?'Deducted':'Reversed','recorded_at'=>$entry->created_at?->toIso8601String()];

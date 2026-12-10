@@ -62,7 +62,7 @@ final class RefundPosting
                 throw new DomainException('Disputed principal requires overlap review.');
             }
             $carrying = ExactAmount::portion($previous, $original, $r['gross_minor'], $r['original_gross_minor']);
-            $companyBasis = $r['operator'] === 'bookboll' ? $r['gross_minor'] : $r['company_minor'];
+            $companyBasis = $r['operator'] === 'bookboll' ? $r['gross_minor'] : (!empty($request['retain_platform_fee']) && $r['operator']==='provider'?0:$r['company_minor']);
             $company = $request['company_minor'];
             $provider = $carrying - $company;
             if ($company > $carrying || $company > $companyBasis - $companyBefore

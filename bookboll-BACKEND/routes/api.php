@@ -584,6 +584,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
             Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
             Route::post('refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'refresh']);
+            Route::post('credits/{id}/bank-refund',[\App\Http\Controllers\Admin\CustomerWalletController::class,'bankRefund'])->middleware('throttle:10,1');
+            Route::post('bank-refunds/{id}/refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'bankRefundRefresh'])->middleware('throttle:20,1');
             Route::post('credits/{id}/hold',[\App\Http\Controllers\Admin\CustomerWalletController::class,'hold']);
             Route::get('{id}',[\App\Http\Controllers\Admin\CustomerWalletController::class,'show']);
         });

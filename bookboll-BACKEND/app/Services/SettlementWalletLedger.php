@@ -202,7 +202,7 @@ class SettlementWalletLedger
         $this->delta($w, $key.':fee', 'fee_reversal', $active && $full ? $fee : 0, $at, array_replace($extra, ['description' => 'Original Bookboll fee reversed']));
         $retained = $this->delta($w, $key.':retained', 'retained_fee', $active && $refund->retainsBookbollFee() ? -$fee : 0, now(),
             array_replace($extra, ['description' => 'Provider-requested refund · Bookboll fee retained']));
-        if ($state === 'succeeded' && $refund->retainsBookbollFee() && $retained && empty($retained->metadata['charge_record_id'])) {
+        if ((int)$refund->policy_version<4 && $state === 'succeeded' && $refund->retainsBookbollFee() && $retained && empty($retained->metadata['charge_record_id'])) {
             $record = $this->chargeRecord($p->booking, 'REFUND-'.$refund->id.'-'.$p->id, 'retained_refund_fee', self::bookingFee($p), ['wallet_entry_id' => $retained->id]);
             $retained->update(['metadata' => array_merge($retained->metadata, ['charge_record_id' => $record->id])]);
         }

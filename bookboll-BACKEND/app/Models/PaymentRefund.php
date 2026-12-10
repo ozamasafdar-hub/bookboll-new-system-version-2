@@ -7,7 +7,7 @@ class PaymentRefund extends Model
 {
     public function retainsBookbollFee(): bool
     {
-        return $this->requested_for === 'provider' && (int)($this->policy_version ?? 1) < 2;
+        return $this->requested_for === 'provider' && ((int)($this->policy_version ?? 1) < 2 || (int)$this->policy_version >= 4);
     }
 
     public function requester() { return $this->belongsTo(User::class, 'requested_by'); }

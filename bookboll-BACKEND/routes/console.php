@@ -125,7 +125,11 @@ Artisan::command('payments:sync-customer-refunds', function () {
     foreach ($ids as $id) {
         try { $service->process($id); } catch (\Throwable $e) { report($e); }
     }
-})->purpose('Reconcile outstanding customer booking refunds');
+    $bankRefunds=\App\Models\CustomerCreditBankRefund::whereNotIn('status',['succeeded','failed','canceled'])->orderBy('updated_at')->limit(50)->get();
+    foreach($bankRefunds as $refund) {
+        try { app(\App\Services\CustomerCreditBankRefunds::class)->sync($refund); } catch(\Throwable $e) { report($e); }
+    }
+})->purpose('Reconcile outstanding customer booking and credit bank refunds');
 Schedule::command('payments:sync-customer-refunds')->everyMinute()->withoutOverlapping();
 
 // Polling covers missed webhooks and Stripe clearing changes. This only reads Stripe.

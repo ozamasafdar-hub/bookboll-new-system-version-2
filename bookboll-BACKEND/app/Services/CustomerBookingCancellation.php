@@ -103,12 +103,13 @@ final class CustomerBookingCancellation
 
     public function cancel(Request $request)
     {
-        if ($request->input('delivery_method')==='bookboll_credit') {
-            abort_unless($request->boolean('customer_agreed'),422,'Confirm that you agree to nonwithdrawable Bookboll credit.');
+        {
+            abort_if($request->input('delivery_method')==='online',403,'Refunds are issued as Bookboll credit. Contact Bookboll from your wallet for a bank refund.');
             $booking=$this->ownerBooking($request,false);
             if (!DB::table(self::TABLE)->where('booking_id',$booking->id)->exists()) {
                 $decision=$this->decision($booking);
-                abort_unless($decision['early'] && !$decision['review'] && !empty($decision['credit_refund']['available']),409,'Instant credit is unavailable. Please review the original-payment refund option.');
+                if (!$decision['groups']) return $this->cancelWithPlans($request);
+                abort_unless($decision['early'] && !$decision['review'] && !empty($decision['credit_refund']['available']),409,'This credit refund needs Bookboll review.');
                 return app(PaymentRefundService::class)->withCustomerCreditPlans($booking,$decision['groups'],fn($plans)=>$this->cancelWithPlans($request,$plans));
             }
         }

@@ -37,7 +37,7 @@ const estimate = ref(null)
 const reason = ref('')
 const cancelError = ref('')
 const notice = ref('')
-const refundMethod=ref('online'), refundAgreed=ref(false)
+const refundMethod=ref('bookboll_credit'), refundAgreed=ref(true)
 const creditReviewSent=ref(false), creditReviewBusy=ref(false)
 async function requestCreditReview() {
   creditReviewBusy.value=true
@@ -48,7 +48,7 @@ async function requestCreditReview() {
 async function reviewCancellation(b) {
   selected.value = b
   reason.value = ''
-  refundMethod.value='online'; refundAgreed.value=false
+  refundMethod.value='bookboll_credit'; refundAgreed.value=true
   creditReviewSent.value=false
   estimate.value = null
   cancelError.value = ''
@@ -147,7 +147,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>
       </template>
       <p v-if="cancelError" role="alert">{{ cancelError }}</p>
-      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :class="{'credit-confirm':refundMethod==='bookboll_credit'}" :disabled="!!cancelling||(refundMethod==='bookboll_credit'&&!refundAgreed)" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : refundMethod==='bookboll_credit'?'Cancel & receive credit':Number(estimate.refund_amount)>0?'Cancel & refund online':'Confirm cancellation' }}</button></footer>
+      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :class="{'credit-confirm':refundMethod==='bookboll_credit'}" :disabled="!!cancelling||(refundMethod==='bookboll_credit'&&!refundAgreed)" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : Number(estimate.refund_amount)>0?'Cancel & receive credit':'Confirm cancellation' }}</button></footer>
     </dialog>
     <div v-if="!signedIn" class="personal-empty"><CalendarCheck :size="32" /><h2>Your bookings belong here</h2><p>Sign in to view and manage your reservations.</p><router-link to="/account" class="personal-button primary">Sign in</router-link></div>
     <div v-else-if="loading" class="personal-empty" role="status">Loading your bookings…</div>

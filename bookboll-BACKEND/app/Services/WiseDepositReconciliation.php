@@ -146,6 +146,8 @@ class WiseDepositReconciliation
 
     private function reversal(BookbollTreasuryAccount $account, int $deposit, array $item): int
     {
+        $cashout=app(CustomerCreditBankRefunds::class)->bankMovement($account,$deposit,$item);
+        if($cashout!==null)return $cashout;
         $movement = DB::table('stripe_reversal_movements')->where('id',$item['id'] ?? '')->lockForUpdate()->first();
         abort_unless($movement && ($item['currency']??'')==='aud'
             && $movement->source_id===($item['source']??null)

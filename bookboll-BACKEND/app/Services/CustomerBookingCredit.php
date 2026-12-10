@@ -113,11 +113,11 @@ class CustomerBookingCredit
         $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
         foreach ($credits as $c) {
             $used=(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum('amount_minor');
-            $audRemaining=$c->amount_minor-$this->loss($c)-$used;
+            $audRemaining=$c->amount_minor-$this->loss($c)-$used-CustomerCreditBankRefunds::reserved($c);
             $nativeCurrency=$c->native_currency ?: $c->currency;
             $nativeAmount=$c->native_amount_minor ?? $c->amount_minor;
             $nativeLoss=$this->nativeLoss($c);
-            $remaining=$nativeAmount-$nativeLoss-(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $remaining=$nativeAmount-$nativeLoss-CustomerCreditBankRefunds::reserved($c,true)-(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
             $key=($this->ready($c) && $this->banked($c)) || $audRemaining<0 ? 'available_minor':'pending_minor';
             $backing[$key]+=$audRemaining;
             foreach(['reserved','spent','refund_pending'] as $state) $backing[$state.'_minor']+=(int)$c->uses->where('state',$state)->sum('amount_minor');
@@ -131,7 +131,8 @@ class CustomerBookingCredit
                 'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
                 'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),
                 'available_at'=>$c->available_at->toIso8601String(),'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($this->ready($c)?'available':'pending')),
-                'created_at'=>$c->created_at->toIso8601String()];
+                'created_at'=>$c->created_at->toIso8601String(),
+                'bank_refunds'=>\App\Models\CustomerCreditBankRefund::where('credit_id',$c->id)->get(['id','amount_minor','currency','status','created_at'])->toArray()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
                 'original_minor'=>$c->metadata['original_minor']??null,'settlement_pending'=>$c->amount_minor===0,'blocked_reason'=>$c->blocked_reason,
                 'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
@@ -192,8 +193,8 @@ class CustomerBookingCredit
             $left=$take; $allocated=0; $audFee=(int)round($aud*$creditFee/max(1,$take));
             foreach ($credits as $c) {
                 $uses=CreditUse::where('credit_id',$c->id)->whereIn('state',['reserved','spent','refund_pending'])->lockForUpdate()->get();
-                $nativeRemaining=($c->native_amount_minor ?? $c->amount_minor)-$this->nativeLoss($c)-(int)$uses->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
-                $backingRemaining=$c->amount_minor-$this->loss($c)-(int)$uses->sum('amount_minor');
+                $nativeRemaining=($c->native_amount_minor ?? $c->amount_minor)-$this->nativeLoss($c)-CustomerCreditBankRefunds::reserved($c,true)-(int)$uses->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+                $backingRemaining=$c->amount_minor-$this->loss($c)-CustomerCreditBankRefunds::reserved($c)-(int)$uses->sum('amount_minor');
                 $part=min($left,max(0,$nativeRemaining));
                 if (!$part) continue;
                 $backing=intdiv($part*max(0,$backingRemaining),$nativeRemaining);
@@ -283,7 +284,7 @@ class CustomerBookingCredit
                 $cost=$c->payment?->processing_cost??[];
                 $backing=$c->source_type==='refund_credit' ? $c->amount_minor : max(0,(int)($cost['settlement_payment_minor']??0)-(int)($cost['settlement_bookboll_fee_minor']??0));
                 $spent=(int)$c->uses->where('state','spent')->sum('amount_minor');
-                $remaining=$c->amount_minor-$this->loss($c)-$spent-($pendingRecovery[$c->id]??0);
+                $remaining=$c->amount_minor-$this->loss($c)-CustomerCreditBankRefunds::reserved($c)-$spent-($pendingRecovery[$c->id]??0);
                 if ($remaining<0) {
                     $loss=(int)ceil(-$remaining*$backing/max(1,$c->amount_minor));
                     $debt+=$loss; $evidence[]=['payment_id'=>$c->payment_id,'credit_id'=>$c->id,'debt_minor'=>$loss,
@@ -326,7 +327,9 @@ class CustomerBookingCredit
             $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
             $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used);
             $reserved=min($remaining,(int)$credit->uses->where('state','reserved')->sum('amount_minor'));
-            $result['outstanding_minor']+=$remaining;
+            $result['outstanding_minor']+=max(0,$remaining-CustomerCreditBankRefunds::reserved($credit));
+            // Bank conversions have their own Bookboll cash debit. Keep original backing
+            // in this cash bridge until that debit offsets it; never debit it twice.
             $result['reserved_minor']+=$reserved;
             if ($remaining && $this->ready($credit) && $this->banked($credit)) $result['cleared_minor']+=$remaining-$reserved;
             else $result['pending_minor']+=$remaining-$reserved;
@@ -344,6 +347,8 @@ class CustomerBookingCredit
     {
         $p=$use->payment; $context=$p->financial_context; $source=$use->credit->payment;
         $company=($context['operator']??'')==='bookboll' ? $use->settlement_minor : $use->settlement_fee_minor;
+        $retained=$reverse && ($context['operator']??'')==='provider' && !empty($use->metadata['return_retains_platform_fee']);
+        if($retained)$company=0;
         $provider=$use->settlement_minor-$company; $sign=$reverse?-1:1; $suffix=$reverse?':return':'';
         if ($provider) {
             $ledger=app(BusinessWalletLedger::class); $w=$ledger->wallet((int)$context['business_id'],'AUD');
@@ -351,12 +356,19 @@ class CustomerBookingCredit
             // provider debt while the original seven-day credit is processing.
             $original=$reverse?$w->entries()->where('event_key','booking-credit:'.$use->id)->first():null;
             $available=$reverse?($original?->available_at ?? now()):now()->addDays(7);
-            $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*$provider,$available,[
+            $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*($provider-($retained?$use->settlement_fee_minor:0)),$available,[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
                 'stripe_settlement_required'=>self::reservesReceipt($use->credit),
                 'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
                 'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,
+                    'retained_platform_fee_minor'=>$retained?$use->settlement_fee_minor:0,
                     'release_policy'=>self::reservesReceipt($use->credit)?'customer_credit_reserve':'cleared_customer_credit']]);
+        }
+        if($retained && $use->settlement_fee_minor) {
+            $ledger->entry($w,'booking-credit:'.$use->id.':return:fee','retained_fee',-$use->settlement_fee_minor,now(),[
+                'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'stripe_settlement_required'=>false,
+                'description'=>'Original platform fee retained on provider credit refund',
+                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'retained_platform_fee_minor'=>$use->settlement_fee_minor]]);
         }
         $fx=$use->settlement_minor-$use->amount_minor;
         if ($fx) {
@@ -376,7 +388,7 @@ class CustomerBookingCredit
         }
     }
 
-    public function cancelBooking(Booking $booking, bool $refundPaid, bool $refundDeposit = false): void
+    public function cancelBooking(Booking $booking, bool $refundPaid, bool $refundDeposit = false, bool $retainPlatformFee = false): void
     {
         app(FinancialHandoverAccounting::class)->lockPayoutOwner();
         foreach (CreditUse::where('booking_id',$booking->id)->whereIn('state',['reserved','spent'])->with('credit')->orderBy('id')->get() as $use) {
@@ -388,6 +400,7 @@ class CustomerBookingCredit
                 $ctx=$use->payment->financial_context;
                 $wallet=($ctx['operator']??'')==='provider'?app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD'):null;
                 $before=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
+                $use->update(['metadata'=>array_merge($use->metadata??[],['return_retains_platform_fee'=>$retainPlatformFee])]);
                 $this->postUse($use,true);
                 $after=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
                 // Only this return's new shortfall is guaranteed, not a debt
@@ -415,6 +428,7 @@ class CustomerBookingCredit
             foreach($uses as $use){
                 User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
                 $ctx=$use->payment->financial_context; $company=($ctx['operator']??'')==='bookboll'?$use->settlement_minor:$use->settlement_fee_minor;
+                if(($ctx['operator']??'')==='provider' && !empty($use->metadata['return_retains_platform_fee']))$company=0;
                 $guaranteed=($use->metadata['return_reserve_policy']??$use->credit->metadata['reserve_policy']??'')==='bookboll_guarantee_v2';
                 $provider=$use->settlement_minor-$company;
                 if($provider){

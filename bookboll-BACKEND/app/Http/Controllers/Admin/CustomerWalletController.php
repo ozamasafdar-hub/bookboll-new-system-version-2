@@ -37,6 +37,15 @@ class CustomerWalletController extends Controller
         $service->reconcileReturns();
         return sendSuccess('Recorded funding evidence checked. No money was moved.');
     }
+    public function bankRefund(Request $r,int $id,\App\Services\CustomerCreditBankRefunds $service)
+    {
+        $d=$r->validate(['amount_minor'=>'required|integer|min:1','request_key'=>'required|uuid','reason'=>'required|string|min:5|max:255']);
+        return sendSuccess('Bank refund recorded',$service->issue($r->user(),$id,(int)$d['amount_minor'],'credit-bank:'.$d['request_key'],$d['reason'])->toArray());
+    }
+    public function bankRefundRefresh(Request $r,int $id,\App\Services\CustomerCreditBankRefunds $service)
+    {
+        return sendSuccess('Bank refund checked',$service->refresh($r->user(),$id)->toArray());
+    }
     public function hold(Request $r,int $id)
     {
         $d=$r->validate(['hold'=>'required|boolean','reason'=>'required|string|min:5|max:255']);

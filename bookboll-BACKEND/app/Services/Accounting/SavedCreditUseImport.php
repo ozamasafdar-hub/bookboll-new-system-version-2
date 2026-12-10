@@ -34,7 +34,7 @@ final class SavedCreditUseImport
             $extra['credit_refund_event_id']=(new CreditRefundPosting(app(Journal::class)))->post($scope,[
                 'id'=>'credit-refund:'.$refund->id.':'.$source->id,'capture_event_id'=>(int)$capture,'receipt_id'=>$receipt,
                 'original_minor'=>$row['native_minor'],'company_minor'=>$row['bookboll_minor'],'customer_id'=>(int)$use->credit->user_id,
-                'customer_agreed'=>!empty($refund->credit_context['consented_at']),'actor'=>'user:'.$refund->requested_by,
+                'retain_platform_fee'=>(int)$refund->policy_version>=4 && $refund->retainsBookbollFee(),'customer_agreed'=>!empty($refund->credit_context['consented_at']),'actor'=>'user:'.$refund->requested_by,
                 'reason'=>'Saved funded credit refund','occurred_at'=>$refund->credit_context['consented_at'],
                 ...(!empty($row['reserve_policy'])?['reserve_policy'=>$row['reserve_policy']]:[]),
                 ...(!empty($row['processing_advance_minor'])?['processing_advance_minor'=>(int)$row['processing_advance_minor']]:[]),

@@ -226,7 +226,7 @@ class BusinessWalletLedger
                     }
                     if ($refund->retainsBookbollFee()) {
                         $retained = $this->entry($w, $key.':retained', 'retained_fee', -$fee, now(), $base + ['description' => 'Provider-requested refund · Bookboll fee retained']);
-                        if ($state === 'succeeded' && $fee > 0 && empty($retained->metadata['charge_record_id'])) {
+                        if ((int)$refund->policy_version<4 && $state === 'succeeded' && $fee > 0 && empty($retained->metadata['charge_record_id'])) {
                             $this->chargeRecord($p->booking, $retained, 'retained_refund_fee', $fee);
                         }
                     }
