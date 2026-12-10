@@ -378,7 +378,7 @@ function toggleSlot(slot) {
   if (picked(slot)) picks.value = picks.value.filter(p=>slotKey(p)!==slotKey(pick))
   else if (picks.value.length < 100) picks.value = [...picks.value,pick].sort((a,b)=>slotKey(a).localeCompare(slotKey(b)))
   else { fail('times','Choose up to 100 slots per booking request.',1); return }
-  selectedSlot.value=slot; fieldErrors.value.times=''; markDirty()
+  selectedSlot.value=slot; if (fieldErrors.value.times) saveError.value=''; fieldErrors.value.times=''; markDirty()
 }
 function slotTotal(p) { return Number(p.price)*(isPerPerson.value ? players.value : 1)+addonTotal.value }
 function slotDiscount(p) { const total=slotTotal(p); return !promoApplied.value ? 0 : Math.min(total,promoApplied.value.discount_type==='percentage' ? Math.round(total*Number(promoApplied.value.discount_value))/100 : Number(promoApplied.value.discount_value)) }
