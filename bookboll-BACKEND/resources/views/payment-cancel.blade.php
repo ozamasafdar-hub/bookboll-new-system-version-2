@@ -151,7 +151,7 @@
 
         <h1>Payment Cancelled</h1>
         @if(isset($isAdminPayment) && $isAdminPayment)
-            <p class="subtitle">The payment process was cancelled. Your booking is still active. You can try the payment again using the button below.</p>
+            <p class="subtitle">Payment was not completed. Your booking stays confirmed for payment on arrival. Contact the venue if you need a new payment link.</p>
         @else
             <p class="subtitle">Your payment was cancelled. Your booking has been cancelled as well. If you would like to complete your booking, please try again.</p>
         @endif

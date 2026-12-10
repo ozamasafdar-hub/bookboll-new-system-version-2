@@ -777,6 +777,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
                 return sendSuccess('Online link closed');
             })->middleware('capability:accept_payments');
             Route::post('bookings/dashboard-payment-link', [BookingController::class, 'dashboardPaymentLink'])->name('bookings.dashboard.payment-link');
+            Route::post('bookings/shared-payment-link', [\App\Services\BookingPaymentLinks::class, 'create'])->middleware('capability:accept_payments');
+            Route::post('bookings/shared-payment-link/options', [\App\Services\BookingPaymentLinks::class, 'options'])->middleware('capability:accept_payments');
             Route::get('bookings/{id}/crm', [BookingController::class, 'crm'])->name('bookings.crm');
             Route::put('bookings/{id}/dashboard', [BookingController::class, 'dashboardUpdate'])->name('bookings.dashboard.update');
             Route::put('bookings/{id}/payments/{paymentId}/collect', [BookingController::class, 'dashboardCollect'])->middleware('capability:accept_payments')->name('bookings.dashboard.collect');
@@ -909,6 +911,8 @@ Route::prefix('auth')->group(function () {
 });
 
 Route::prefix('customer')->group(function () {
+    Route::post('booking-payment-links/inspect', [\App\Services\BookingPaymentLinks::class, 'inspect'])->middleware('throttle:30,1');
+    Route::post('booking-payment-links/checkout', [\App\Services\BookingPaymentLinks::class, 'checkout'])->middleware('throttle:10,1');
     Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
 

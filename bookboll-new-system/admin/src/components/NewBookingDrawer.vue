@@ -23,6 +23,7 @@ import { useJurisdiction } from '../lib/jurisdiction.js'
 import { localCalendarDate } from '../lib/calendarDate.js'
 import { CAP } from '../lib/permissions.js'
 import BusinessPhoneInput from './BusinessPhoneInput.vue'
+import BookingPaymentSuggestion from './BookingPaymentSuggestion.vue'
 import { scheduledSlots, slotKey, weeklyDates } from '../lib/bookingSelection.js'
 import { pushToast } from '../lib/toast.js'
 
@@ -38,6 +39,8 @@ const props = defineProps({
   presetStartTime: { type: String, default: '' },
 })
 const emit  = defineEmits(['close', 'saved'])
+const savedBookings = ref([])
+function finishSaved(){const ids=savedBookings.value.map(b=>b.id);savedBookings.value=[];emit('saved',ids)}
 
 // ── Master data ───────────────────────────────────────────────────────────────
 const locations     = ref([])
@@ -472,7 +475,9 @@ async function save() {
           code:created[0].booking_id,amount:batchTotal.value,balance_due:paymentChoice.value==='paid'?0:batchTotal.value,currency:currency.value}
       }) } catch { /* Booking is saved even if notification delivery fails. */ }
     }
-    clearDirty();pushToast('Bookings created.','success');emit('saved',created.map(b=>b.id))
+    clearDirty();pushToast('Bookings created.','success');
+    if(paymentChoice.value==='arrival' && can(CAP.ACCEPT_PAYMENTS) && !inBusinessSupport && created.length) savedBookings.value=created
+    else emit('saved',created.map(b=>b.id))
   } catch(e) { saveError.value=e.message } finally { saving.value=false }
 }
 
@@ -483,6 +488,7 @@ async function requestClose() {
 }
 
 function resetForm() {
+  savedBookings.value=[]
   step.value=0; fieldErrors.value={}; picks.value=[]; batchId.value=crypto.randomUUID(); customerMode.value='skip'; repeatDays.value=[]; repeatWeeks.value=4; repeatNotice.value=''
   walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
   offlineAccepted.value=false; scheduleChoice.value=false
@@ -565,7 +571,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="nbm-backdrop" @click.self="requestClose">
+    <div v-if="open && !savedBookings.length" class="nbm-backdrop" @click.self="requestClose">
       <div ref="panel" class="nbm-panel" v-dialog="requestClose" @input="markDirty" @change="markDirty">
         <header class="nbm-header"><div><div class="nbm-title">New booking</div><div class="nbm-subtitle">{{ steps[step] }} · Step {{step+1}} of 4</div></div><button class="nbm-close" aria-label="Close booking form" :disabled="saving" @click="requestClose"><X :size="18" /></button></header>
         <nav class="nbm-steps" aria-label="Booking steps"><button v-for="(label,i) in steps" :key="label" :aria-current="i===step?'step':undefined" :disabled="i>step || saving" @click="step=i; saveError=''; fieldErrors={}"><b>{{i+1}}</b><span>{{label}}</span></button></nav>
@@ -763,6 +769,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
       </div>
     </div>
   </Teleport>
+  <BookingPaymentSuggestion v-if="open && savedBookings.length" :booking-ids="savedBookings.map(b=>b.id)" @done="finishSaved"/>
 </template>
 <style>
 .nbm-payment-choice{display:flex;gap:10px;margin:8px 0 14px}.nbm-payment-choice button{flex:1;border:1px solid #d6e1e9;border-radius:10px;padding:13px;background:#f7f9fc;color:#294052;font-weight:600;cursor:pointer}.nbm-payment-choice button.active{color:#1455d9;border-color:#2463eb;background:#edf4ff}

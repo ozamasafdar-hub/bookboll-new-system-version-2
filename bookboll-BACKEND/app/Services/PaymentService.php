@@ -934,8 +934,9 @@ class PaymentService
     {
         $data = $request->validate(['booking_id'=>'required|integer|exists:bookings,id','payment_id'=>'nullable|integer',
             'amount'=>'nullable|numeric|min:0.01','expected_fee_rate'=>'nullable|numeric|between:0,100','selected_due_bookings'=>'nullable|array|max:0']);
-        return sendSuccess('Online collection created',app(BookingOnlineCollections::class)->start($request->user(),(int)$data['booking_id'],
-            isset($data['payment_id'])?(int)$data['payment_id']:null,$data['amount']??null,isset($data['expected_fee_rate'])?(float)$data['expected_fee_rate']:null));
+        $link=app(BookingPaymentLinks::class)->issue($request->user(),[(int)$data['booking_id']],$data['amount']??null,
+            isset($data['payment_id'])?(int)$data['payment_id']:null,isset($data['expected_fee_rate'])?(float)$data['expected_fee_rate']:null);
+        return sendSuccess('Payment link ready',app(BookingOnlineCollections::class)->present(\App\Models\BookingOnlineCollection::findOrFail($link->collection_ids[0])));
     }
 
     private function calculateTotalAmount($booking, $selectedDueBookings)

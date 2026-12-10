@@ -237,6 +237,7 @@
                 <div class="booking-info">
                     <h2>Booking Details</h2>
                     @foreach($bookings as $booking)
+                        @php($collection = isset($collections) ? $collections->get($booking->id) : null)
                         <div class="info-row">
                             <span class="info-label">Booking ID:</span>
                             <span class="info-value">{{ $booking->booking_id ?? 'N/A' }}</span>

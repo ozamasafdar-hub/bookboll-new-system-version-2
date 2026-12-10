@@ -335,8 +335,8 @@ class PaymentController extends Controller
 
                 $source = $state['source'] ?? 'customer';
 
-                if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE], true) && isset($state['session'])) {
-                    $paymentLinkUrl = $state['session']->url ?? null;
+                if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE, \App\Services\BookingPaymentLinks::SOURCE], true) && isset($state['session'])) {
+                    $paymentLinkUrl = $source===\App\Services\BookingPaymentLinks::SOURCE ? null : ($state['session']->url ?? null);
                 }
             } catch (Exception $e) {
                 Log::error('Payment cancel return error: ' . $e->getMessage(), [
@@ -345,7 +345,7 @@ class PaymentController extends Controller
             }
         }
 
-        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE], true)) {
+        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE, \App\Services\BookingPaymentLinks::SOURCE], true)) {
             return view('payment-cancel', [
                 'isAdminPayment'  => true,
                 'paymentLinkUrl' => $paymentLinkUrl,
@@ -406,14 +406,13 @@ class PaymentController extends Controller
 
         if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'success'));
 
-        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE], true)) {
+        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE, \App\Services\BookingPaymentLinks::SOURCE], true)) {
             $bookings = Booking::with(['venue:id,name', 'listing:id,name'])
                 ->whereIn('id', $bookingIds)
                 ->get();
 
-            $collection = $source === \App\Services\BookingOnlineCollections::SOURCE
-                ? \App\Models\BookingOnlineCollection::where('session_id', $state['session']->id)->first() : null;
-            return view('payment-success', compact('bookings','collection'));
+            $collections = \App\Models\BookingOnlineCollection::where('session_id', $state['session']->id)->get()->keyBy('booking_id');
+            return view('payment-success', compact('bookings','collections'));
         }
 
         return redirect($this->bookingThankYouUrl($state));
@@ -447,8 +446,8 @@ class PaymentController extends Controller
 
         if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'cancelled'));
 
-        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE], true)) {
-            return view('payment-cancel', ['error' => $message]);
+        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE, \App\Services\BookingPaymentLinks::SOURCE], true)) {
+            return view('payment-cancel', ['error' => $message, 'isAdminPayment'=>true]);
         }
 
         return redirect($this->storefrontUrl($state, '/payment/cancel'));
@@ -469,7 +468,7 @@ class PaymentController extends Controller
 
     protected function renderPaymentReturnFailure(string $source = 'customer')
     {
-        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE], true)) {
+        if (in_array($source, ['admin', \App\Services\BookingOnlineCollections::SOURCE, \App\Services\BookingPaymentLinks::SOURCE], true)) {
             return view('payment-cancel', [
                 'error' => 'Payment verification failed. Please contact support if this issue persists.',
             ]);

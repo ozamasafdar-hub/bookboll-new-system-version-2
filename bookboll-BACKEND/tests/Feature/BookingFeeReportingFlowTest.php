@@ -46,7 +46,7 @@ class FeeFlowStripeTransport implements \Stripe\HttpClient\ClientInterface
         $checkout = $this->sessions[str_replace('pi_', 'cs_test_', $id)];
         return array_merge([
             'id'=>$id,'object'=>'payment_intent','status'=>'succeeded',
-            'amount_received'=>$checkout['line_items'][0]['price_data']['unit_amount'],
+            'amount_received'=>array_sum(array_map(fn($line)=>$line['price_data']['unit_amount']*($line['quantity']??1),$checkout['line_items'])),
             'currency'=>$checkout['line_items'][0]['price_data']['currency'],
             'transfer_data'=>null,
             'latest_charge'=>['id'=>str_replace('pi_', 'ch_', $id),'object'=>'charge','receipt_url'=>'https://pay.stripe.com/receipts/test_fee_flow'],
@@ -61,7 +61,7 @@ class FeeFlowStripeTransport implements \Stripe\HttpClient\ClientInterface
             'id'=>$id,'object'=>'checkout.session','payment_status'=>$paid?'paid':'unpaid',
             'payment_intent'=>$paid?str_replace('cs_test_', 'pi_', $id):null,'metadata'=>$checkout['metadata'],
             'status'=>$paid?'complete':'expired',
-            'amount_total'=>$checkout['line_items'][0]['price_data']['unit_amount'],
+            'amount_total'=>array_sum(array_map(fn($line)=>$line['price_data']['unit_amount']*($line['quantity']??1),$checkout['line_items'])),
             'currency'=>$checkout['line_items'][0]['price_data']['currency'],
         ]);
     }
@@ -107,6 +107,111 @@ beforeEach(function () {
 
 afterEach(function () {
     \Stripe\ApiRequestor::setHttpClient(new \Stripe\HttpClient\CurlClient());
+});
+
+function shareableArrival($test, ?User $customer = null, string $start = '20:00'): Booking {
+    config(['business_wallet.enabled'=>true,'business_wallet.settlement_currency'=>true,'business_wallet.processing_fees'=>true]);
+    $test->actingAs($test->platform)->postJson('/api/admin/bookings/dashboard',[
+        'listing_id'=>$test->listing->id,'location_id'=>$test->venue->id,'customer_id'=>($customer??$test->customer)->id,
+        'booking_date'=>$test->date,'start_time'=>$start,'end_time'=>$start==='20:00'?'21:00':'22:00','payment_method'=>'cash','total'=>100,
+    ])->assertCreated()->assertJsonPath('success',true);
+    return Booking::latest('id')->firstOrFail();
+}
+function sharedLinkToken($test, array $ids): string {
+    $url=$test->actingAs($test->owner)->postJson('/api/admin/bookings/shared-payment-link',['booking_ids'=>$ids])
+        ->assertOk()->assertJsonPath('success',true)->json('data.link');
+    return substr($url,strpos($url,'#token=')+7);
+}
+
+it('offers one combined walk-in link without sending messages and requires account ownership before one pooled checkout',function(){
+    $walkin=User::factory()->create(['email'=>'walkin@bookboll.local']);$walkin->assignRole('customer');
+    $a=shareableArrival($this,$walkin);$b=shareableArrival($this,$walkin,'21:00');
+    $token=sharedLinkToken($this,[$a->id,$b->id]);
+    expect(count($this->stripeTransport->sessions))->toBe(0)
+        ->and(\App\Models\BookingOnlineCollection::where('status','offered')->count())->toBe(2);
+    \Illuminate\Support\Facades\Auth::forgetGuards();
+    $this->postJson('/api/customer/booking-payment-links/inspect',['token'=>$token])->assertOk()
+        ->assertJsonPath('data.requires_account',true)->assertJsonPath('data.amount',200);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertUnauthorized();
+    expect($a->fresh()->user_id)->toBe($walkin->id)->and($a->fresh()->status)->toBe('confirmed');
+    $this->actingAs($this->customer,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    foreach([$a,$b] as $booking){
+        expect($booking->fresh()->user_id)->toBe($this->customer->id)
+            ->and($booking->payments()->where('user_id','!=',$this->customer->id)->count())->toBe(0)
+            ->and($booking->payments()->where('status','paid')->count())->toBe(0);
+    }
+    $other=User::factory()->create(['status'=>'active']);$other->assignRole('customer');
+    $this->actingAs($other,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertForbidden();
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue($result['error']??'')->and($result['booking_ids'])->toEqual([$a->id,$b->id]);
+    $again=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($again['already_processed'])->toBeTrue();
+    $receipts=Payment::where('method','online')->where('status','paid')->get();
+    expect($receipts)->toHaveCount(2)->and($receipts->sum('amount'))->toEqual(200)
+        ->and($receipts->pluck('charge_id')->unique())->toHaveCount(1);
+    $charge=['id'=>$receipts->first()->charge_id,'currency'=>'qar','amount'=>20000,'paid'=>true,'captured'=>true,
+        'balance_transaction'=>['id'=>'txn_shared','currency'=>'aud','amount'=>8000,'fee'=>200,'net'=>7800,'exchange_rate'=>0.4,'fee_details'=>[]]];
+    app(\App\Services\StripeProcessingFees::class)->record($charge);
+    app(\App\Services\StripeProcessingFees::class)->record($charge);
+    expect((int)\App\Models\BusinessWallet::where('currency','AUD')->sole()->entries()->sum('amount_minor'))->toBe(7400);
+    foreach([$a,$b] as $booking) expect($booking->fresh()->full_payment_received)->toBeTruthy();
+    $this->get('/payment/success/'.$session)->assertOk()->assertSee($a->booking_id)->assertSee($b->booking_id);
+});
+
+it('allows offline collection while a shared link is only offered and rejects its stale balance',function(){
+    $booking=shareableArrival($this);$due=$booking->payments()->whereIn('type',['full','remaining'])->sole();
+    $token=sharedLinkToken($this,[$booking->id]);
+    $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash','amount'=>40,'expected_amount'=>100])
+        ->assertOk()->assertJsonPath('success',true);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertStatus(409);
+    expect(count($this->stripeTransport->sessions))->toBe(0)->and((float)$due->fresh()->amount)->toBe(60.0);
+    $newToken=sharedLinkToken($this,[$booking->id]);expect($newToken)->not->toBe($token);
+    $this->postJson('/api/customer/booking-payment-links/inspect',['token'=>$newToken])->assertOk()->assertJsonPath('data.amount',60);
+});
+
+it('closes an abandoned combined checkout without cancelling bookings and permits offline payment',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $token=sharedLinkToken($this,[$a->id,$b->id]);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);$this->stripeTransport->unpaid[]=$session;
+    $this->get('/payment/cancel?session_id='.$session)->assertOk()->assertSee('Your booking stays confirmed');
+    expect(\App\Models\BookingOnlineCollection::where('status','closed')->count())->toBe(2);
+    foreach([$a,$b] as $booking){
+        expect($booking->fresh()->status)->toBe('confirmed');
+        $p=$booking->payments()->whereIn('type',['full','remaining'])->sole();
+        $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$p->id.'/collect',['method'=>'cash','amount'=>100])
+            ->assertOk()->assertJsonPath('success',true);
+    }
+});
+
+it('keeps separate links independent and refuses mixed customer or unauthorized groups',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $tokenA=sharedLinkToken($this,[$a->id]);$tokenB=sharedLinkToken($this,[$b->id]);
+    expect($tokenA)->not->toBe($tokenB);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$tokenA])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue($result['error']??'')->and($b->fresh()->full_payment_received)->toBeFalsy();
+    $this->postJson('/api/customer/booking-payment-links/inspect',['token'=>$tokenB])->assertOk()->assertJsonPath('data.amount',100);
+    $b->update(['user_id'=>User::factory()->create()->id]);
+    $this->postJson('/api/admin/bookings/shared-payment-link',['booking_ids'=>[$a->id,$b->id]])->assertStatus(422);
+    $this->actingAs($this->customer)->postJson('/api/admin/bookings/shared-payment-link',['booking_ids'=>[$b->id]])->assertForbidden();
+});
+
+it('rolls back every booking in a combined payment if one balance or the pooled amount mismatches',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $token=sharedLinkToken($this,[$a->id,$b->id]);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $id=array_key_last($this->stripeTransport->sessions);$session=$this->stripeTransport->paidSession($id);
+    $session->amount_total=19999;
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($id,$session);
+    expect($result['processed'])->toBeFalse()->and(Payment::where('method','online')->count())->toBe(0);
+    $session->amount_total=20000;
+    $b->payments()->whereIn('type',['full','remaining'])->update(['amount'=>80]);
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($id,$session);
+    expect($result['processed'])->toBeFalse()->and(Payment::where('method','online')->count())->toBe(0)
+        ->and((float)$a->payments()->whereIn('type',['full','remaining'])->sole()->amount)->toBe(100.0);
 });
 
 it('records partial and increased offline arrivals without collection fees or duplicate receipts', function ($amount) {
@@ -253,7 +358,7 @@ it('keeps real checkout, Stripe allocation, receipts and analytics consistent', 
         $response->assertJsonPath('data.remaining_on_arrival', true);
     } else {
         $checkout = $this->stripeTransport->checkout;
-        expect($checkout['line_items'][0]['price_data']['unit_amount'])->toBe((int)round(($deposit?$onlineDeposit:200)*100));
+        expect(array_sum(array_map(fn($line)=>$line['price_data']['unit_amount']*($line['quantity']??1),$checkout['line_items'])))->toBe((int)round(($deposit?$onlineDeposit:200)*100));
         $conversion = $response->json('data.checkout_conversion');
         expect($conversion['value'])->toEqual($deposit?$onlineDeposit:200)
             ->and($conversion['currency'])->toBe('QAR')
@@ -506,7 +611,10 @@ it('conserves a shared booking deposit in AUD and collects its arrival balance e
     $this->actingAs($this->owner);
     if ($online) {
         $link = $this->postJson('/api/admin/bookings/dashboard-payment-link', ['booking_id'=>$booking->id,'payment_id'=>$arrival->id,'amount'=>80])
-            ->assertOk()->assertJsonPath('success',true)->json('data.payment_link_id');
+            ->assertOk()->assertJsonPath('success',true)->json('data.link');
+        $token=substr($link,strpos($link,'#token=')+7);
+        $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+        $link=array_key_last($this->stripeTransport->sessions);
         $fulfil($link);
         $fulfil($link);
         $arrival = Payment::findOrFail(\App\Models\BookingOnlineCollection::where('booking_id',$booking->id)->value('payment_id'));
@@ -548,8 +656,12 @@ it('settles flexible arrival collections without duplicate money or premature bo
     $actor = $owned ? $this->platform : $this->owner;
     $this->actingAs($actor);
     $payload = ['booking_id'=>$booking->id,'payment_id'=>$due->id,'amount'=>$amount,'expected_fee_rate'=>5];
-    $link = $this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('success',true)->json('data.payment_link_id');
-    $this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('data.payment_link_id',$link);
+    $offered=$this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('success',true)->json('data');
+    $this->postJson('/api/admin/bookings/dashboard-payment-link',$payload)->assertOk()->assertJsonPath('data.link',$offered['link']);
+    expect(count($this->stripeTransport->sessions))->toBe(0);
+    $token=substr($offered['link'],strpos($offered['link'],'#token=')+7);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $link=array_key_last($this->stripeTransport->sessions);
     expect(count($this->stripeTransport->sessions))->toBe(1)->and((float)$due->fresh()->amount)->toBe(100.0)->and((float)$booking->fresh()->total_price)->toBe(100.0);
     $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash'])->assertJsonPath('success',false);
     $this->postJson('/api/admin/bookings/dashboard-cancel',['booking_id'=>$booking->id])->assertJsonPath('success',false);
@@ -606,7 +718,10 @@ it('closes an expired collection before allowing offline collection', function (
     ])->assertCreated();
     $booking=Booking::sole(); $due=$booking->payments()->whereIn('type',['full','remaining'])->sole();
     $this->actingAs($this->owner);
-    $link=$this->postJson('/api/admin/bookings/dashboard-payment-link',['booking_id'=>$booking->id,'payment_id'=>$due->id,'amount'=>40])->assertOk()->json('data.payment_link_id');
+    $url=$this->postJson('/api/admin/bookings/dashboard-payment-link',['booking_id'=>$booking->id,'payment_id'=>$due->id,'amount'=>40])->assertOk()->json('data.link');
+    $token=substr($url,strpos($url,'#token=')+7);
+    $this->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $link=array_key_last($this->stripeTransport->sessions);
     $this->deleteJson('/api/admin/bookings/'.$booking->id.'/online-collection')->assertStatus(409);
     $this->stripeTransport->unpaid[]=$link;
     $this->deleteJson('/api/admin/bookings/'.$booking->id.'/online-collection')->assertOk();

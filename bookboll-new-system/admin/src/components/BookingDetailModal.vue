@@ -633,7 +633,7 @@ async function openCollect(pmt) {
   promoApplied.value=null;promoCode.value='';promoError.value=''
   collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
   payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
-  if (['open','creating'].includes(onlineCollection.value?.status)) {
+  if (['offered','open','creating'].includes(onlineCollection.value?.status)) {
     collectMode.value = 'online'; collectionAmount.value = onlineCollection.value.total_amount
     payLinkOverride.value = onlineCollection.value.link || ''
     if (payLink.value) payQrImg.value = await QRCode.toDataURL(payLink.value, { width: 300, margin: 1 })
@@ -1349,7 +1349,7 @@ function paymentStatusLabel(status) {
             </div>
 
             <div class="collection-choices">
-              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="!!payLink || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small class="collection-fee-tag free">No collection fee</small></button>
+              <button type="button" :class="{selected:collectMode==='offline'}" :disabled="(!!payLink && onlineCollection?.status!=='offered') || collectionBusy" @click="collectMode='offline'"><strong>Mark as paid</strong><small class="collection-fee-tag free">No collection fee</small></button>
               <button v-if="qrPayAvailable" type="button" :class="{selected:collectMode==='online'}" @click="collectMode='online'; promoApplied=null; promoCode=''; collectionAmount=onlineCollection?.total_amount ?? Number(collectFor.amount)"><strong>Online payment</strong><small class="collection-fee-tag online">{{ collectionRate }}% Bookboll fee + gateway fees</small></button>
             </div>
             <template v-if="collectMode==='offline'">
@@ -1400,7 +1400,7 @@ function paymentStatusLabel(status) {
 
             </template>
             <template v-if="collectMode">
-              <label class="collection-amount" for="collection-amount">{{collectMode==='offline'?'Amount received':'Amount to collect'}} ({{collectFor.currency}})<input id="collection-amount" v-model="collectionAmount" type="number" inputmode="decimal" min="0" step="any" :disabled="!!payLink || collectionBusy || markSaving" :aria-invalid="!!collectionError" /></label>
+              <label class="collection-amount" for="collection-amount">{{collectMode==='offline'?'Amount received':'Amount to collect'}} ({{collectFor.currency}})<input id="collection-amount" v-model="collectionAmount" type="number" inputmode="decimal" min="0" step="any" :disabled="(!!payLink && collectMode==='online') || collectionBusy || markSaving" :aria-invalid="!!collectionError" /></label>
               <div class="collection-preview"><span>Left to collect on arrival<b>{{collectFor.currency}} {{collectionRemaining.toFixed(2)}}</b></span></div>
               <p v-if="collectionIncrease>0" class="collection-total" role="status">{{collectMode==='offline'?'Recording this payment':'After payment'}} increases the booking total by {{collectFor.currency}} {{collectionIncrease.toFixed(2)}}.</p>
               <p v-if="collectionError" role="alert" class="collection-error">{{collectionError}}</p>
@@ -1410,9 +1410,10 @@ function paymentStatusLabel(status) {
               <button v-if="!payLink" type="button" class="bdm-collect-confirm" :disabled="collectionBusy || !(Number(collectionAmount)>0)" @click="createCollection">{{collectionBusy ? 'Creating…' : 'Create payment link & QR'}}</button>
               <template v-else>
                 <div class="bdm-collect-link"><label for="collection-link">Customer payment link</label><input id="collection-link" readonly :value="payLink" aria-label="Payment link" @focus="$event.target.select()" /></div>
+                <p v-if="onlineCollection?.booking_count>1" class="collection-total">Combined link · {{onlineCollection.booking_count}} bookings · {{collectFor.currency}} {{Number(onlineCollection.checkout_total_amount).toFixed(2)}} total</p>
                 <div class="bdm-collect-link-btns"><a class="bdm-collect-open" :href="payLink" target="_blank" rel="noopener">Open payment</a><button type="button" class="bdm-collect-copy" @click="copyPayLink">{{linkCopied ? 'Copied!' : 'Copy link'}}</button></div>
                 <div v-if="payQrImg" class="bdm-collect-qrwrap"><img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online"/><p class="bdm-collect-qr-hint">Waiting for payment. This screen updates automatically.</p></div>
-                <button type="button" class="collection-close" :disabled="collectionBusy" @click="discardCollection">Close link to change amount or payment method</button>
+                <button type="button" class="collection-close" :disabled="collectionBusy" @click="discardCollection">{{onlineCollection?.booking_count>1 ? `Close combined link (${onlineCollection.booking_count} bookings)` : 'Close link to change amount'}}</button>
               </template>
             </template>
           </template>

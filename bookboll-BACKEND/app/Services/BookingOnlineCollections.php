@@ -18,7 +18,13 @@ class BookingOnlineCollections
 
     public function start($actor, int $bookingId, ?int $receiptId, $amount = null, ?float $expectedRate = null): array
     {
-        $collection = DB::transaction(function () use ($actor,$bookingId,$receiptId,$amount,$expectedRate) {
+        $collection = $this->prepare($actor,$bookingId,$receiptId,$amount,$expectedRate);
+        return $this->createCheckout($collection);
+    }
+
+    public function prepare($actor, int $bookingId, ?int $receiptId, $amount = null, ?float $expectedRate = null, bool $offered = false): BookingOnlineCollection
+    {
+        return DB::transaction(function () use ($actor,$bookingId,$receiptId,$amount,$expectedRate,$offered) {
             $b = Booking::with('listing.venue')->whereKey($bookingId)->lockForUpdate()->firstOrFail();
             abort_unless($actor && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403,'You cannot collect this booking.');
             abort_if($b->status === 'cancelled',409,'This booking is cancelled.');
@@ -46,8 +52,12 @@ class BookingOnlineCollections
             return BookingOnlineCollection::create(['uuid'=>(string)Str::uuid(),'booking_id'=>$b->id,'source_payment_id'=>$p->id,
                 'actor_id'=>$actor->id,'currency'=>$currency,'amount_minor'=>$minor,'outstanding_minor'=>Money::toMinor($p->amount,$currency),
                 'fee_rate'=>$rate['rate'],'fee_source'=>$rate['source'],'fee_minor'=>Money::percentOf($minor,$rate['rate']),
-                'expires_at'=>now()->addHour(),'context'=>['user_id'=>$b->user_id,'reference'=>$b->booking_id,'financial_context'=>$financial]]);
+                'status'=>$offered ? 'offered' : 'creating','expires_at'=>$offered ? now()->addDays(7) : now()->addHour(),'context'=>['user_id'=>$b->user_id,'reference'=>$b->booking_id,'financial_context'=>$financial]]);
         },3);
+    }
+
+    public function createCheckout(BookingOnlineCollection $collection): array
+    {
         if (!$collection->session_id) {
             $client = new \Stripe\StripeClient(config('services.stripe.secret'));
             $urls = app(StripeService::class)->checkoutReturnUrls();
@@ -71,8 +81,14 @@ class BookingOnlineCollections
 
     public function present(BookingOnlineCollection $c): array
     {
-        return ['id'=>$c->id,'link'=>$c->checkout_url,'payment_link_id'=>$c->session_id,'status'=>$c->status,
-            'payment_id'=>$c->payment_id,'currency'=>$c->currency,'total_amount'=>Money::toMajor($c->amount_minor,$c->currency),
+        $status=$c->status;
+        if($status==='offered') {
+            $p=Payment::find($c->source_payment_id);
+            if(!$p || !in_array($p->status,['pending','unpaid']) || Money::toMinor($p->amount,$c->currency)!==$c->outstanding_minor || $c->expires_at->isPast()) $status='outdated';
+        }
+        return ['id'=>$c->id,'booking_count'=>$c->booking_payment_link_id ? BookingOnlineCollection::where('booking_payment_link_id',$c->booking_payment_link_id)->count() : 1,'link'=>$c->booking_payment_link_id ? app(BookingPaymentLinks::class)->url(\App\Models\BookingPaymentLink::findOrFail($c->booking_payment_link_id)) : $c->checkout_url,'payment_link_id'=>$c->session_id,'status'=>$c->status,
+            'status'=>$status,'payment_id'=>$c->payment_id,'currency'=>$c->currency,'total_amount'=>Money::toMajor($c->amount_minor,$c->currency),
+            'checkout_total_amount'=>Money::toMajor($c->booking_payment_link_id ? BookingOnlineCollection::where('booking_payment_link_id',$c->booking_payment_link_id)->sum('amount_minor') : $c->amount_minor,$c->currency),
             'fee_rate'=>$c->fee_rate,'fee_amount'=>Money::toMajor($c->fee_minor,$c->currency),'online_payment_available'=>true,
             'remaining_amount'=>Money::toMajor(max(0,$c->outstanding_minor-$c->amount_minor),$c->currency)];
     }
@@ -81,6 +97,8 @@ class BookingOnlineCollections
     {
         $b = Booking::findOrFail($bookingId);
         abort_unless($actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403);
+        $latest = BookingOnlineCollection::where('booking_id',$bookingId)->whereIn('status',['offered','creating','open'])->orderByRaw("CASE WHEN status IN ('creating','open') THEN 0 ELSE 1 END")->latest('id')->first();
+        if ($latest?->booking_payment_link_id) { app(BookingPaymentLinks::class)->close($actor,$latest->booking_payment_link_id); return; }
         $c = $this->active($bookingId);
         if (!$c) return;
         abort_unless($c->session_id,409,'The link is still being created. Retry creating it, then close it.');
@@ -95,14 +113,14 @@ class BookingOnlineCollections
     }
 
     /** Called inside the Stripe fulfilment transaction; the outer session lock prevents replay. */
-    public function settle($session, string $charge, string $intent, $paidAt): array
+    public function settle($session, string $charge, string $intent, $paidAt, ?int $groupCollectionId = null): array
     {
-        $c = BookingOnlineCollection::findOrFail((int)$session->metadata['collection_id']);
+        $c = BookingOnlineCollection::findOrFail($groupCollectionId ?? (int)$session->metadata['collection_id']);
         $b = Booking::whereKey($c->booking_id)->lockForUpdate()->firstOrFail();
         $c = BookingOnlineCollection::whereKey($c->id)->lockForUpdate()->firstOrFail();
         if ($c->status === 'paid') return [$b->id];
         abort_unless(in_array($c->status,['open','creating'],true) && (!$c->session_id || $c->session_id === $session->id)
-            && $c->amount_minor === (int)$session->amount_total && $c->currency === strtoupper($session->currency)
+            && ($groupCollectionId !== null || $c->amount_minor === (int)$session->amount_total) && $c->currency === strtoupper($session->currency)
             && (int)$session->metadata['user_id'] === (int)$c->context['user_id'] && (int)$b->user_id === (int)$c->context['user_id']
             && $b->status !== 'cancelled',409,'This online collection needs review; the booking or payment changed.');
         $p = Payment::whereKey($c->source_payment_id)->lockForUpdate()->firstOrFail();

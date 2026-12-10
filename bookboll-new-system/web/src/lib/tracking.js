@@ -166,7 +166,7 @@ export function useStorefrontTracking() {
   // Never inject in the dashboard "live preview" (?preview=1): preview is for checking layout,
   // not measuring traffic — so it must not pollute the provider's analytics, and (belt-and-braces
   // with detectBrandSlug) it keeps a provider's custom scripts off the apex origin during preview.
-  const apply = () => { if (isBrandPreview() || route.path.replace(/^\/ar/,'')==='/claim-booking') { clearTracking(); return } injectTracking(activeTrackingConfig()) }
+  const apply = () => { if (isBrandPreview() || ['/claim-booking','/pay-booking'].includes(route.path.replace(/^\/ar/,''))) { clearTracking(); return } injectTracking(activeTrackingConfig()) }
 
   onMounted(() => { storefrontMounted = true; apply() })
   // Watch BOTH refs so tags re-apply on either transition (apex platform config vs a resolved
@@ -175,7 +175,7 @@ export function useStorefrontTracking() {
 
   // Vue watchers are lazy: the first callback is a real navigation, not the initial load.
   // The snippets send the initial page-view; every subsequent route must also be counted.
-  watch(() => route.path, (p) => { if (p.replace(/^\/ar/,'')==='/claim-booking') { clearTracking(); return } apply(); if (!isBrandPreview()) trackPageView(p) })
+  watch(() => route.path, (p) => { if (['/claim-booking','/pay-booking'].includes(p.replace(/^\/ar/,''))) { clearTracking(); return } apply(); if (!isBrandPreview()) trackPageView(p) })
 
   onBeforeUnmount(() => { storefrontMounted = false; clearTracking() })
 }

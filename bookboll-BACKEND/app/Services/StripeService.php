@@ -293,6 +293,11 @@ class StripeService
             $session = $event->data->object;
             $source  = $session->metadata['source'] ?? null;
 
+            if ($source === BookingPaymentLinks::SOURCE && $type === 'checkout.session.async_payment_failed') {
+                DB::transaction(fn()=>app(BookingPaymentLinks::class)->expireSession($session->id));
+                return;
+            }
+
             if ($source === PremiumPlan::SOURCE_DOMAIN) {
                 $providerPlan->abandonDomainSession($session);
 
@@ -373,6 +378,9 @@ class StripeService
                     ]);
                 }
 
+                if ($source === BookingPaymentLinks::SOURCE && ($session->status ?? '') === 'expired') {
+                    app(BookingPaymentLinks::class)->expireSession($sessionId);
+                }
                 \App\Support\BookingPromotionUsage::recordStripeOutcome($sessionId, $session);
 
                 if ($cancelPendingBookings && $source === EventJoinPaymentService::CHECKOUT_SOURCE) {
@@ -568,7 +576,9 @@ class StripeService
                     }
                 }
 
-                if ($source === BookingOnlineCollections::SOURCE) {
+                if ($source === BookingPaymentLinks::SOURCE) {
+                    $settled = app(BookingPaymentLinks::class)->settle($session,$chargeId,$paymentIntentId,$paidAt);
+                } elseif ($source === BookingOnlineCollections::SOURCE) {
                     $settled = app(BookingOnlineCollections::class)->settle($session,$chargeId,$paymentIntentId,$paidAt);
                 } elseif ($source === 'admin') {
                     $settled = $this->settleAdminCollection($session, $bookingIds, (int)$userId, $chargeId, $paymentIntentId, $paidAt);

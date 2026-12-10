@@ -1,0 +1,228 @@
+<?php
+namespace App\Services;
+
+use App\Models\{Booking, BookingClaim, BookingOnlineCollection, BookingPaymentLink, Invoice, Payment, StripeSession, User};
+use App\Support\{AccessScope, Capabilities, Money, WhatsappRecipientNumber};
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\{Auth, Crypt, DB};
+
+/** A manually shared invitation. Creating it never changes a receipt or reserves money. */
+class BookingPaymentLinks
+{
+    public const SOURCE='booking_collection_group';
+
+    public function url(BookingPaymentLink $link): string {
+        $base=config('preview.enabled') ? 'https://bookboll-marketplace-preview.up.railway.app' : config('booking_claims.url');
+        return rtrim($base,'/').'/pay-booking#token='.Crypt::decryptString($link->token_encrypted);
+    }
+
+    public function issue($actor, array $ids, $amount=null, ?int $receiptId=null, ?float $rate=null): BookingPaymentLink {
+        $ids=array_values(array_unique(array_map('intval',$ids)));sort($ids);
+        abort_unless(count($ids)>0 && count($ids)<=100,422,'Choose between 1 and 100 bookings.');
+        abort_if(count($ids)>1 && ($amount!==null || $receiptId!==null),422,'Combined links collect the outstanding balance of each selected booking.');
+        return DB::transaction(function () use ($actor,$ids,$amount,$receiptId,$rate) {
+            $bookings=Booking::with('user')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
+            abort_unless($bookings->count()===count($ids),404);
+            foreach($bookings as $b) abort_unless($actor && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,$b),403);
+            abort_unless($bookings->pluck('user_id')->unique()->count()===1,422,'Combine bookings for the same customer only.');
+            $existing=BookingOnlineCollection::where('booking_id',$ids[0])->whereIn('status',['offered','creating','open'])->latest('id')->first();
+            if($existing?->booking_payment_link_id) {
+                $old=BookingPaymentLink::find($existing->booking_payment_link_id);
+                $oldRows=BookingOnlineCollection::whereIn('id',$old?->collection_ids ?? [])->orderBy('booking_id')->get();
+                if($old && $old->status!=='closed' && $old->expires_at->isFuture() && $bookings->every(fn($b)=>!in_array($b->status,['cancelled','refunded'])) && $oldRows->pluck('booking_id')->map(fn($id)=>(int)$id)->all()===$ids
+                    && ($amount===null ? $oldRows->every(fn($c)=>$c->amount_minor===$c->outstanding_minor) : $existing->amount_minor===Money::toMinor($amount,$existing->currency))
+                    && ($receiptId===null || (int)$existing->source_payment_id===$receiptId)
+                    && ($rate===null || (float)$existing->fee_rate===$rate)
+                    && $oldRows->every(fn($c)=>in_array($c->status,['offered','creating','open'],true)
+                        && $c->expires_at->isFuture() && in_array(Payment::find($c->source_payment_id)?->status,['pending','unpaid'])
+                        && Money::toMinor(Payment::find($c->source_payment_id)?->amount ?? 0,$c->currency)===$c->outstanding_minor)) return $old;
+            }
+            $collections=[];
+            foreach($bookings as $b) {
+                abort_if(app(BookingOnlineCollections::class)->active($b->id),409,'Close the current checkout before creating a different link.');
+                $collections[]=app(BookingOnlineCollections::class)->prepare($actor,$b->id,$receiptId,$amount,$rate,true);
+            }
+            abort_unless(collect($collections)->pluck('currency')->unique()->count()===1,422,'Choose bookings in the same currency.');
+            $token=bin2hex(random_bytes(32));
+            $link=BookingPaymentLink::create(['actor_id'=>$actor->id,'token_hash'=>hash('sha256',$token),'token_encrypted'=>Crypt::encryptString($token),
+                'collection_ids'=>collect($collections)->pluck('id')->all(),'requires_account'=>$bookings->first()->user?->email==='walkin@bookboll.local',
+                'expires_at'=>now()->addDays(7)]);
+            foreach($collections as $c) $c->update(['booking_payment_link_id'=>$link->id]);
+            return $link;
+        },3);
+    }
+
+    public function create(Request $r) {
+        $data=$r->validate(['booking_ids'=>'required|array|min:1|max:100','booking_ids.*'=>'required|integer|distinct']);
+        $link=$this->issue($r->user(),$data['booking_ids']);
+        return sendSuccess('Payment link ready',$this->staffSummary($link));
+    }
+
+    public function options(Request $r) {
+        $data=$r->validate(['booking_ids'=>'required|array|min:1|max:100','booking_ids.*'=>'required|integer|distinct']);
+        $bookings=Booking::with('listing.venue','payments')->whereIn('id',$data['booking_ids'])->orderBy('id')->get();
+        abort_unless($bookings->count()===count($data['booking_ids']),404);
+        $rows=[];
+        foreach($bookings as $b) {
+            abort_unless($r->user()->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($r->user(),$b),403);
+            $p=$b->payments->first(fn($p)=>in_array($p->type,['full','remaining']) && in_array($p->status,['pending','unpaid']) && $p->method!=='online');
+            $ready=$p && $b->status!=='cancelled' && app(ProviderStripeService::class)->available($b->listing->venue);
+            $rows[]=['id'=>$b->id,'reference'=>$b->booking_id,'listing'=>$b->listing->name,'date'=>substr((string)$b->date,0,10),
+                'start_time'=>$b->start_time,'end_time'=>$b->end_time,'currency'=>$p?->currency ?: $b->currency,'amount'=>(float)($p?->amount ?? 0),
+                'fee_rate'=>\App\Support\CommissionPolicy::resolve($b->listing,'collection')['rate'],'available'=>(bool)$ready];
+        }
+        return sendSuccess('Payment link options',['bookings'=>$rows]);
+    }
+
+    public function staffSummary(BookingPaymentLink $link): array {
+        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->get();
+        $currency=$rows->first()->currency;
+        return ['id'=>$link->id,'link'=>$this->url($link),'currency'=>$currency,'total_amount'=>Money::toMajor($rows->sum('amount_minor'),$currency),
+            'booking_ids'=>$rows->pluck('booking_id')->all(),'fee_rates'=>$rows->pluck('fee_rate')->unique()->values()->all(),
+            'requires_account'=>$link->requires_account,'expires_at'=>$link->expires_at->toIso8601String()];
+    }
+
+    private function find(string $token): BookingPaymentLink {
+        abort_unless(preg_match('/^[a-f0-9]{64}$/D',$token),404,'This payment link is invalid.');
+        $link=BookingPaymentLink::where('token_hash',hash('sha256',$token))->first();
+        abort_unless($link && $link->expires_at->isFuture() && $link->status!=='closed',410,'This link is no longer available. Please contact the venue.');
+        return $link;
+    }
+
+    public function inspect(Request $r) {
+        $link=$this->find((string)$r->input('token'));
+        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->get();
+        $bookings=Booking::with('listing','venue')->whereIn('id',$rows->pluck('booking_id'))->get()->keyBy('id');
+        $available=$rows->every(function($c)use($bookings){$b=$bookings->get($c->booking_id);$p=Payment::find($c->source_payment_id);
+            return $b && !in_array($b->status,['cancelled','refunded']) && in_array($c->status,['offered','creating','open','paid'])
+                && ($c->status==='paid' || ($p && in_array($p->status,['pending','unpaid']) && Money::toMinor($p->amount,$c->currency)===$c->outstanding_minor));});
+        abort_unless($available,409,'This booking or balance has changed. Please ask the venue for an updated link.');
+        return sendSuccess('Booking payment',['status'=>$link->status,'requires_account'=>$link->requires_account,
+            'currency'=>$rows->first()->currency,'amount'=>Money::toMajor($rows->sum('amount_minor'),$rows->first()->currency),
+            'bookings'=>$rows->map(function($c)use($bookings){$b=$bookings[$c->booking_id];return [
+                'reference'=>$b->booking_id,'listing'=>$b->listing?->name,'venue'=>$b->venue?->name,
+                'date'=>substr((string)$b->date,0,10),'start_time'=>$b->start_time,'end_time'=>$b->end_time,
+                'amount'=>Money::toMajor($c->amount_minor,$c->currency)];})->values()])->header('Cache-Control','no-store');
+    }
+
+    public function checkout(Request $r) {
+        $link=$this->find((string)$r->input('token'));
+        $actor=Auth::guard('sanctum')->user();
+        $collections=$this->prepareCheckout($link,$actor);
+        $link->refresh();
+        if($link->status==='paid') return sendSuccess('Already paid',['paid'=>true]);
+        if(!$link->session_id) {
+            $urls=app(StripeService::class)->checkoutReturnUrls();
+            $first=$collections->first();
+            $session=(new \Stripe\StripeClient(config('services.stripe.secret')))->checkout->sessions->create([
+                'mode'=>'payment','success_url'=>$urls['success_url'],'cancel_url'=>$urls['cancel_url'],
+                'expires_at'=>$first->expires_at->timestamp,
+                'metadata'=>['source'=>self::SOURCE,'booking_payment_link_id'=>$link->id,'booking_id'=>$first->booking_id,
+                    'user_id'=>$first->context['user_id'],'payment_type'=>'remaining'],
+                'line_items'=>$collections->map(fn($c)=>['quantity'=>1,'price_data'=>['currency'=>strtolower($c->currency),'unit_amount'=>$c->amount_minor,
+                    'product_data'=>['name'=>'Booking '.$c->context['reference'].' · online collection']]])->all(),
+            ],['idempotency_key'=>'booking-payment-link-'.$link->id]);
+            DB::transaction(function()use($link,$session,$collections){
+                $row=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+                $row->update(['session_id'=>$session->id,'checkout_url'=>$session->url,'status'=>$row->status==='paid'?'paid':'open']);
+                BookingOnlineCollection::whereIn('id',$row->collection_ids)->where('status','creating')->update(['session_id'=>$session->id,'status'=>'open']);
+                StripeSession::firstOrCreate(['session_id'=>$session->id],['booking_id'=>$collections->first()->booking_id,
+                    'booking_ids'=>$collections->pluck('booking_id')->all(),'source'=>self::SOURCE,'processed'=>false]);
+            });
+            $link->refresh();
+        }
+        return sendSuccess('Continue to payment',['checkout_url'=>$link->checkout_url])->header('Cache-Control','no-store');
+    }
+
+    public function prepareCheckout(BookingPaymentLink $link, ?User $customer) {
+        return DB::transaction(function()use($link,$customer){
+            // Always lock bookings before links/collections; matches collection/refund paths.
+            $ids=BookingOnlineCollection::whereIn('id',$link->collection_ids)->pluck('booking_id');
+            $bookings=Booking::whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $link=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+            abort_unless($link->expires_at->isFuture() && $link->status!=='closed',410,'This payment link has expired.');
+            if($link->requires_account) {
+                abort_unless($customer,401,'Sign in or create your Bookboll account to continue.');
+                abort_unless($customer->status===User::ACTIVE && $customer->email!=='walkin@bookboll.local',403,'Use an active personal account.');
+                abort_if($link->claimed_by && (int)$link->claimed_by!==$customer->id,403,'This link is already connected to another customer.');
+            }
+            $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->lockForUpdate()->get();
+            if($link->status==='paid') return $rows;
+            foreach($rows as $c) {
+                $b=$bookings[$c->booking_id];$p=Payment::whereKey($c->source_payment_id)->lockForUpdate()->firstOrFail();
+                abort_unless(!in_array($b->status,['cancelled','refunded']) && in_array($c->status,['offered','creating','open'])
+                    && in_array($p->status,['pending','unpaid']) && Money::toMinor($p->amount,$c->currency)===$c->outstanding_minor,409,'The booking or arrival balance changed. Ask the venue for an updated link.');
+                $other=BookingOnlineCollection::where('booking_id',$b->id)->where('id','!=',$c->id)->whereIn('status',['creating','open'])->exists();
+                abort_if($other,409,'Another checkout is open for this booking. Please contact the venue.');
+                if($link->requires_account && !$link->claimed_by) {
+                    abort_unless($b->user?->email==='walkin@bookboll.local' || (int)$b->user_id===$customer->id,409,'This booking is already linked to another customer.');
+                    $claim=BookingClaim::where('booking_id',$b->id)->lockForUpdate()->first();
+                    if($claim && !$claim->claimed_at) {
+                        $matches=$claim->channel==='email' ? strtolower($customer->email)===strtolower($claim->contact)
+                            : WhatsappRecipientNumber::normalize($customer->phone,$customer->country?->iso2)===ltrim($claim->contact,'+');
+                        abort_unless($matches,403,'Sign in with the contact details the venue added to this booking.');
+                        $claim->update(['claimed_at'=>now(),'claimed_by'=>$customer->id]);
+                    }
+                    $old=$b->user_id;
+                    $b->update(['user_id'=>$customer->id]);
+                    Payment::where('booking_id',$b->id)->where('user_id',$old)->update(['user_id'=>$customer->id]);
+                    Invoice::where('booking_id',$b->id)->where('user_id',$old)->update(['user_id'=>$customer->id]);
+                    $b->history()->create(['action'=>'booking_claimed','user_id'=>$customer->id,'description'=>'Customer signed in through the shared payment link.']);
+                }
+                abort_unless((int)$b->user_id===(int)($link->requires_account ? $customer->id : $c->context['user_id']),409,'The customer on this booking changed.');
+                if($c->status==='offered') $c->update(['status'=>'creating','expires_at'=>now()->addHour(),
+                    'context'=>array_merge($c->context,['user_id'=>$b->user_id])]);
+                abort_unless($c->expires_at->isFuture(),410,'This checkout has expired. Ask the venue for a new link.');
+            }
+            if($link->requires_account && !$link->claimed_by) $link->update(['claimed_by'=>$customer->id]);
+            if($link->status==='offered') $link->update(['status'=>'creating']);
+            return $rows;
+        },3);
+    }
+
+    public function close($actor,int $id): void {
+        $link=BookingPaymentLink::findOrFail($id);
+        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->get();
+        foreach($rows as $c) abort_unless($actor->hasCapability(Capabilities::ACCEPT_PAYMENTS) && AccessScope::canCollectBooking($actor,Booking::findOrFail($c->booking_id)),403);
+        abort_if($link->status==='creating' && !$link->session_id,409,'Checkout is being prepared. Please retry shortly.');
+        if($link->session_id) {
+            $client=new \Stripe\StripeClient(config('services.stripe.secret'));
+            $session=$client->checkout->sessions->retrieve($link->session_id);
+            if($session->status==='open') $session=$client->checkout->sessions->expire($session->id);
+            abort_unless($session->status==='expired',409,'Payment is completed or processing. Wait for confirmation.');
+        }
+        DB::transaction(function()use($link,$rows){
+            Booking::whereIn('id',$rows->pluck('booking_id'))->orderBy('id')->lockForUpdate()->get();
+            $locked=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+            abort_if($locked->session_id!==$link->session_id || $locked->status==='paid' || ($locked->status==='creating' && !$locked->session_id),409,'Checkout is processing. Please retry shortly.');
+            $locked->update(['status'=>'closed']);
+            BookingOnlineCollection::whereIn('id',$link->collection_ids)->whereIn('status',['offered','creating','open'])->update(['status'=>'closed']);
+        });
+    }
+
+    /** A cancelled/expired checkout releases collection locks, never the booked slots. */
+    public function expireSession(string $sessionId): void {
+        $link=BookingPaymentLink::where('session_id',$sessionId)->first();
+        if(!$link) return;
+        $ids=BookingOnlineCollection::whereIn('id',$link->collection_ids)->pluck('booking_id');
+        Booking::whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
+        $link=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+        if($link->status==='paid') return;
+        $link->update(['status'=>'closed']);
+        BookingOnlineCollection::whereIn('id',$link->collection_ids)->whereIn('status',['creating','open'])->update(['status'=>'closed']);
+    }
+
+    public function settle($session,string $charge,string $intent,$paidAt): array {
+        $link=BookingPaymentLink::findOrFail((int)$session->metadata['booking_payment_link_id']);
+        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->get();
+        Booking::whereIn('id',$rows->pluck('booking_id'))->orderBy('id')->lockForUpdate()->get();
+        $link=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+        if($link->status==='paid') return $rows->pluck('booking_id')->all();
+        abort_unless(in_array($link->status,['creating','open']) && (!$link->session_id || $link->session_id===$session->id)
+            && $rows->sum('amount_minor')===(int)$session->amount_total && $rows->every(fn($c)=>$c->currency===strtoupper($session->currency)),409,'Combined checkout does not match its recorded amounts.');
+        $ids=[];
+        foreach($rows as $c) $ids=array_merge($ids,app(BookingOnlineCollections::class)->settle($session,$charge,$intent,$paidAt,$c->id));
+        $link->update(['status'=>'paid','session_id'=>$session->id]);
+        return $ids;
+    }
+}

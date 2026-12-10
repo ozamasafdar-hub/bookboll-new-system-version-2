@@ -4991,7 +4991,7 @@ class BookingService
             'wallets'        => $this->mapDashboardWallets($booking->listing),
             'online_payment_ready' => app(ProviderStripeService::class)->available($booking->venue),
             'collection_fee' => \App\Support\CommissionPolicy::resolve($booking->listing,'collection'),
-            'online_collection' => ($collection = \App\Models\BookingOnlineCollection::where('booking_id',$booking->id)->latest('id')->first()) ? app(BookingOnlineCollections::class)->present($collection) : null,
+            'online_collection' => ($collection = \App\Models\BookingOnlineCollection::where('booking_id',$booking->id)->orderByRaw("CASE WHEN status IN ('creating','open') THEN 0 ELSE 1 END")->latest('id')->first()) ? app(BookingOnlineCollections::class)->present($collection) : null,
         ]));
     }
 
