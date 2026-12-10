@@ -69,13 +69,29 @@ it('rejects an unexpected live Stripe response', function () {
     expect(fn()=>(new WorkspaceStripeClient($inner))->request('get','https://api.stripe.com/v1/charges',['Authorization: Bearer sk_test_QaOnly'],[],false))->toThrow(\Stripe\Exception\ApiConnectionException::class);
 });
 
-it('allows only customer checkout creation, test session status and abandonment', function () {
+it('allows customer checkout and the exact dashboard collection link in sandbox', function () {
     foreach ([['POST','api/customer/payments/create-checkout-session'],['POST','api/customer/loyalty/checkout-quote'],['GET','api/customer/payments/checkout-session/cs_test_Qa'],['POST','api/customer/payments/checkout-session/cs_test_Qa/abandon']] as [$method,$path]) {
         expect(WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/'.$path,$method)))->toBeTrue();
     }
+    expect(WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/api/admin/bookings/dashboard-payment-link','POST')))->toBeTrue();
+    expect((bool)WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/api/admin/bookings/dashboard-payment-link','GET')))->toBeFalse();
     foreach ([['GET','api/customer/payments/create-checkout-session'],['GET','api/customer/payments/checkout-session/cs_live_Qa'],['POST','api/admin/plan/checkout'],['POST','api/customer/stripe/payouts/connect'],['POST','api/admin/notifications/email'],['POST','api/admin/payments/1/collect-checkout']] as [$method,$path]) {
         expect((bool)WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/'.$path,$method)))->toBeFalse();
     }
+});
+
+it('guards dashboard collection links with sandbox keys and dashboard account access', function () {
+    $middleware=new PaymentsPreviewAccess();$next=fn()=>response()->json(['reached'=>true]);
+    $request=Request::create('/api/admin/bookings/dashboard-payment-link','POST');
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(401);
+    Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'copied@example.com','workspace_access'=>false]));
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(403);
+    Auth::guard('sanctum')->setUser((new User())->forceFill(['email'=>'qa@example.com','workspace_access'=>true]));
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(200);
+    config(['preview.stripe_sandbox'=>false]);
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(409);
+    config(['preview.stripe_sandbox'=>true,'services.stripe.secret'=>'sk_live_Copied']);
+    expect($middleware->handle($request,$next)->getStatusCode())->toBe(409);
 });
 
 it('allows authenticated customer accounts while leaving unrelated integrations blocked', function () {

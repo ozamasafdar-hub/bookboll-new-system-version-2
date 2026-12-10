@@ -23,4 +23,17 @@ Scope: dashboard collection of an unpaid arrival receipt on a manually created b
 - Admin fee-setting and status unit tests, payment policy checks and production build passed.
 - Preview command: php artisan preview:arrival-collections prepares isolated, hidden QA bookings and real Stripe test Checkout sessions. --verify checks actual paid receipts, gateway evidence, wallet totals and replay protection. It refuses production, non-preview databases and live Stripe keys.
 
-Railway sandbox results will be added after deployment and actual payments.
+## Railway sandbox evidence
+
+Deployment c839cb34 succeeded. Two actual Stripe test-card checkouts completed in the browser; the deployed verifier reconciled receipts, settlement evidence and provider wallet 1231:
+
+| Booking | Payment | Collected QAR | Remaining QAR | Booking total QAR | Collection fee QAR | Gross AUD | Gateway AUD | Bookboll AUD | Provider AUD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BKN_2026_12_00058 | PAY-027008 | 40 | 60 | 100 | 2 | 16.66 | 1.21 | 0.83 | 14.62 |
+| BKN_2026_12_00059 | PAY-027009 | 200 | 0 | 200 | 10 | 83.31 | 4.88 | 4.17 | 74.26 |
+
+- Both customer return pages displayed the exact amount collected and remaining arrival balance.
+- Repeated fulfillment did not duplicate either receipt. Settlement deductions use actual Stripe balance transactions, including conversion costs and tax.
+- Dashboard shows the first booking as confirmed / partly paid, with separate QAR 40 paid-online and QAR 60 due-on-arrival receipts.
+- Browser testing exposed the preview middleware blocking dashboard collection links. Added the exact POST route to the existing sandbox-only allowlist; live keys, non-preview databases and copied dashboard accounts remain blocked. Ten middleware tests passed (54 assertions).
+- No real payout or artificial clearing was performed.
