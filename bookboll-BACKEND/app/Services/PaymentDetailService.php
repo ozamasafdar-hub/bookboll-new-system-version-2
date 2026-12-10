@@ -213,8 +213,8 @@ final class PaymentDetailService
             'processing_cost'=>$showProcessingCost ? $source->processing_cost : null,
             'cost_components'=>$showProcessingCost ? ($costCache[$source->id] ??= $costDetails->forPayment($source)) : [],
             'processing_cost_payment_id'=>$showProcessingCost && $source->processing_cost ? $source->id : null,
-            'can_request_refund'=>$refundSource->source_type !== 'event_join' && PaymentRefundAccess::canRefund($actor) && $refundSource->method === 'online'
-                && $refundSource->status === 'paid' && empty($refundSource->processor_adjustment['loss_minor']) && !$refundSource->paymentRefund && ($refundSource->charge_id || $refundSource->payment_intent_id),
+            'can_request_refund'=>$refundSource->source_type !== 'event_join' && PaymentRefundAccess::canRefund($actor) && ($refundSource->method === 'online' || ($refundSource->method==='account_credit' && $refundSource->source_type==='membership'))
+                && $refundSource->status === 'paid' && empty($refundSource->processor_adjustment['loss_minor']) && !$refundSource->paymentRefund && ($refundSource->charge_id || $refundSource->payment_intent_id || $refundSource->method==='account_credit'),
             'can_refresh_refund'=>PaymentRefundAccess::canRefund($actor) && (bool)$refund,
             'refund_disabled_reason'=>config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled() ? 'Online refunds are currently unavailable. No refund has been submitted.' : null,
             'collection_restriction'=>\App\Support\BusinessSupport::session() ? 'Payments cannot be collected in a support session. Return to superadmin or sign in as an authorised business team member to record a payment.' : null,

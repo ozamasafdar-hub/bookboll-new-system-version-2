@@ -137,6 +137,7 @@ class CustomerGameController extends Controller
             'form_answers'    => 'nullable|array',
             'non_refundable_accepted' => 'nullable|boolean',
             'credit_refund_preferred' => 'nullable|boolean',
+            'credit_quote_id' => 'nullable|uuid',
         ]);
 
         return $this->games->join(auth()->user(), $uuid, $data);
@@ -144,8 +145,8 @@ class CustomerGameController extends Controller
 
     public function checkout(Request $request, string $uuid)
     {
-        $request->validate(['non_refundable_accepted' => 'required|accepted','credit_refund_preferred'=>'nullable|boolean']);
-        return app(\App\Services\EventJoinPaymentService::class)->checkout(auth()->user(), $uuid, true, $request->boolean('credit_refund_preferred'));
+        $request->validate(['non_refundable_accepted' => 'required|accepted','credit_refund_preferred'=>'nullable|boolean','credit_quote_id'=>'nullable|uuid']);
+        return app(\App\Services\EventJoinPaymentService::class)->checkout(auth()->user(), $uuid, true, $request->boolean('credit_refund_preferred'),$request->input('credit_quote_id'));
     }
 
     /** The signed-in viewer's own request for this event. */

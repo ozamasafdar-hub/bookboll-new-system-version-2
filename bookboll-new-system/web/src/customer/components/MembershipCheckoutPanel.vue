@@ -6,6 +6,8 @@ import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
+import BookingCredit from './BookingCredit.vue'
+import { CreditCard, Wallet } from 'lucide-vue-next'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
 const { policies, failed: policyFailed, reload: reloadPolicies } = useBookingPolicies()
@@ -20,6 +22,7 @@ const router = useRouter()
 const mode = ref('paid'), quote = ref(null), checked = ref(false), quoting = ref(false)
 const busy = ref(false), error = ref(''), quoteError = ref('')
 const paymentOption = ref(null)
+const useCredit=ref(false),creditQuote=ref(null),creditAmount=ref(0),futureCredit=ref(false)
 const updatedOptions = ref(null)
 const promoInput = ref(''), appliedPromo = ref('')
 async function applyPromo() {
@@ -101,7 +104,7 @@ async function submit() {
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     const result = expires.value
       ? await startMembershipTrial(props.programId, fingerprint, checked.value)
-      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value, appliedPromo.value)
+      : await purchaseMembership(props.programId, attempt, props.planId, startTrial.value, fingerprint, paymentOption.value, checked.value, appliedPromo.value, useCredit.value?creditQuote.value:null, futureCredit.value)
     if (!checked.value || quote.value?.fingerprint !== fingerprint) return
     if (!result.success) {
       const message = result.message || 'Could not start the membership. Please try again.'
@@ -112,6 +115,7 @@ async function submit() {
       await router.push('/my-memberships')
       return
     }
+    if (result.data?.url === '/my-memberships') { await router.push('/my-memberships'); return }
     const url = new URL(result.data?.url)
     if (packageMonthly.value && safeInvoiceUrl(url.href)) {
       await router.push('/my-memberships')
@@ -195,6 +199,12 @@ async function submit() {
         <p v-if="quote.pause_mode === 'allowed' && !automatic">You can pause and resume in My memberships.<template v-if="prepaid"> The original expiry date still applies while access is paused.</template></p>
         <p v-else>This plan does not allow pauses.</p>
       </details>
+      <BookingCredit v-if="!startTrial && Number(quote.amount_due_today)>0" checkout purpose="membership" :currency="quote.currency" :due-now="Number(quote.amount_due_today)" v-model="useCredit" @quote="creditQuote=$event" @amount="creditAmount=$event" />
+      <section v-if="automatic || packageMonthly" class="membership-credit-card">
+        <div><CreditCard :size="20"/><strong>A card for future payments</strong></div>
+        <p>Securely save a card with Stripe, even if credit covers today. Your card pays any amount left after credit. A later payment may need your approval.</p>
+        <label class="accept-terms"><input type="checkbox" v-model="futureCredit" :disabled="busy"/><span>Use my available credit for future membership payments</span></label>
+      </section>
       <label v-if="isCustomer" class="accept-terms">
         <input v-model="checked" type="checkbox" :disabled="busy">
         <span v-if="trialTerms">{{ trialTerms.consent }}</span>
@@ -209,7 +219,7 @@ async function submit() {
       </label>
       <button v-if="!isCustomer" type="button" class="pay-action" @click="ensureSignedIn">Sign in to continue</button>
       <button v-else type="button" class="pay-action" :disabled="!checked || busy || checkingMemberships" @click="submit">
-        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : dated ? 'Pay '+due+' upfront' : packageQuote ? 'Pay for package' : prepaid ? 'Pay '+due+' once' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
+        {{ busy ? 'Please wait…' : expires ? 'Start free trial' : useCredit && !automatic && !packageMonthly && creditAmount >= Number(quote.amount_due_today) ? 'Pay with Bookboll credit' : cardTrial ? 'Save card and start free trial' : packageMonthly ? 'Start monthly instalments' : dated ? 'Pay '+due+' upfront' : packageQuote ? 'Pay for package' : prepaid ? 'Pay '+due+' once' : automatic ? 'Subscribe with Stripe' : 'Pay online' }}
       </button>
       <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     </template>
@@ -217,6 +227,7 @@ async function submit() {
 </template>
 
 <style scoped>
+.membership-credit-card{margin:18px 0;padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--panel,#fff)}.membership-credit-card>div{display:flex;align-items:center;gap:10px;color:var(--brand-ink)}.membership-credit-card p{font-size:13px;line-height:1.5}.membership-credit-card .accept-terms{margin-bottom:0}
 .trial-notice { white-space:pre-line; overflow-wrap:anywhere; }
 .membership-checkout { min-width: 0; }
 .membership-checkout p { margin: 10px 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }

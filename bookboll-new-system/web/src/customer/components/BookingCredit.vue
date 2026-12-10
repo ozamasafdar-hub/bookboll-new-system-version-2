@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Wallet, RefreshCw, ShieldCheck, Clock3 } from 'lucide-vue-next'
 import { apiFetch } from '../../lib/api.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
-const props=defineProps({currency:String,dueNow:{type:Number,default:0},checkout:Boolean,modelValue:Boolean})
+const props=defineProps({currency:String,dueNow:{type:Number,default:0},checkout:Boolean,modelValue:Boolean,purpose:{type:String,default:'booking'}})
 const emit=defineEmits(['update:modelValue','amount','quote'])
 const balances=ref([]),entries=ref([]),quote=ref(null),loading=ref(false),quoting=ref(false),error=ref('')
 let version=0,timer,expiry
@@ -19,23 +19,23 @@ watch(()=>[props.currency,props.dueNow],()=>{version++;reset();clearTimeout(time
 onBeforeUnmount(()=>{version++;clearTimeout(timer);clearTimeout(expiry)})
 </script>
 <template>
-  <section v-if="isCustomer && (!checkout || balances.length > 0 || error)" class="booking-credit" aria-label="Bookboll booking credit">
-    <div class="bc-heading"><span class="bc-icon"><Wallet :size="20" /></span><div><h3>Booking credit</h3><span>For your next game</span></div><strong v-if="checkout">{{ money(available,currency) }}</strong></div>
+  <section v-if="isCustomer && (!checkout || balances.length > 0 || error)" class="booking-credit" aria-label="Bookboll credit">
+    <div class="bc-heading"><span class="bc-icon"><Wallet :size="20" /></span><div><h3>Bookboll credit</h3><span>Your available balance</span></div><strong v-if="checkout">{{ money(available,currency) }}</strong></div>
     <p v-if="loading || quoting" role="status">{{ quoting ? 'Checking available credit…' : 'Loading credit…' }}</p>
     <p v-if="error" role="status">{{ error }} <button type="button" class="bc-retry" @click="checkout ? getQuote() : load()"><RefreshCw :size="14" /> Refresh</button></p>
     <p v-if="checkout && !available && balances.length">No available {{currency}} credit. Your other currency balances stay in your wallet.</p>
     <template v-if="checkout && quote?.aud_minor > 0">
-      <label class="bc-use"><input type="checkbox" :checked="modelValue" @change="select($event.target.checked)" /><span>Use {{ money(quote.native_minor,currency) }} credit<strong>Pay {{ currency }} {{ Number(quote.native_amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:3}) }} of this booking</strong></span></label>
-      <p>Credit pays bookings in the same currency. This offer is valid for 15 minutes.</p>
-      <p><ShieldCheck :size="13" /> Refundable cancellations return the exact amount and currency of credit used. No cash withdrawal.</p>
+      <label class="bc-use"><input type="checkbox" :checked="modelValue" @change="select($event.target.checked)" /><span>Use {{ money(quote.native_minor,currency) }} credit<strong>Pay {{ currency }} {{ Number(quote.native_amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:3}) }} of this {{ purpose }}</strong></span></label>
+      <p>Credit and payment must use the same currency. Your quote is valid for 15 minutes.</p>
+      <p><ShieldCheck :size="13" /> Eligible refunds return the credit used to your wallet.</p>
     </template>
     <template v-if="!checkout">
       <div v-if="!balances.length" class="bc-balance"><strong>No credit yet</strong><span>Your refunds and event earnings will appear here.</span></div>
       <div v-for="item in balances" :key="item.currency" class="bc-currency">
-        <div class="bc-balance"><strong>{{ money(item.available_minor,item.currency) }}</strong><span>Available for {{item.currency}} bookings</span></div>
+        <div class="bc-balance"><strong>{{ money(item.available_minor,item.currency) }}</strong><span>Available for {{item.currency}} payments</span></div>
         <div class="bc-pending"><span v-if="item.pending_minor">Under process <b>{{money(item.pending_minor,item.currency)}}</b></span><span v-if="item.reserved_minor">In checkout <b>{{money(item.reserved_minor,item.currency)}}</b></span><span v-if="item.refund_pending_minor">Refund awaiting funding <b>{{money(item.refund_pending_minor,item.currency)}}</b></span><span v-if="item.debt_minor">Balance to recover <b>{{money(item.debt_minor,item.currency)}}</b></span></div>
       </div>
-      <p>Your share of online event payments becomes booking credit after the event ends and the funds clear. Money collected on arrival stays with you. Refunds and earnings keep their original currency. Use each balance on bookings in that currency. Event earnings cannot be withdrawn. Loyalty points stay separate.</p>
+      <p>Your share of online event payments becomes Bookboll credit after the event ends and the funds clear. Money collected on arrival stays with you. Refunds and earnings keep their original currency. Use each balance on bookings, events and memberships in that currency. Event earnings cannot be withdrawn. Loyalty points stay separate.</p>
       <div class="bc-bank-help"><div><strong>Prefer a bank refund?</strong><p>For unused refund credit, message our team with your payment reference.</p></div><a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact us ↗</a></div>
       <details v-if="entries.length"><summary>Credit activity</summary><article v-for="entry in entries" :key="entry.id"><div><strong>{{ entry.title }}</strong><small>{{ entry.settlement_pending ? 'Awaiting backing funds' : (entry.state === 'pending' ? 'Under process' : entry.state.replaceAll('_',' ')) }}</small><small v-if="entry.state === 'pending'"><Clock3 :size="12" /> {{ entry.banked ? 'Available after the event ends' : 'Waiting for cleared funds' }}</small></div><b>{{ money(entry.remaining_minor,entry.currency) }}</b><small v-for="r in entry.bank_refunds" :key="r.id">Bank refund · {{money(r.amount_minor,r.currency)}} · {{r.status==='failed'||r.status==='canceled'?'Credit restored':r.status}}</small></article></details>
     </template>

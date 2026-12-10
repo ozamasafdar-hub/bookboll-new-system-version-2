@@ -143,6 +143,7 @@ class OnlineMembershipController extends Controller
                 ] + $automatic;
             }
             $rows[] = $automatic + [
+                'use_credit_for_renewals'=>(bool)($order->terms['use_credit_for_renewals']??false),
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
                 'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
                 'status' => $status, 'starts_on' => $member->starts_on, 'ends_on' => $member->ends_on, 'trial' => $trial, 'listing_visible' => $visible,
@@ -171,10 +172,23 @@ class OnlineMembershipController extends Controller
     public function pay(Request $request, int $id, MembershipCollections $collections)
     {
         $data = $request->validate([
-            'charge_id' => 'required|integer|min:1', 'request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100',
+            'charge_id' => 'required|integer|min:1', 'request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'credit_quote_id'=>'nullable|uuid',
         ]);
-        $url = $collections->renew($request->user(), $id, (int) $data['charge_id'], $data['brand_owner'] ?? null, $data['request_id']);
+        $url = $collections->renew($request->user(), $id, (int) $data['charge_id'], $data['brand_owner'] ?? null, $data['request_id'], $data['credit_quote_id']??null);
         return sendSuccess('Renewal checkout ready', ['url' => $url]);
+    }
+
+    public function creditPreference(Request $request, int $id)
+    {
+        $data=$request->validate(['enabled'=>'required|boolean','brand_owner'=>'nullable|string|max:100']);
+        DB::transaction(function()use($request,$id,$data){
+            $order=MembershipCollection::where('customer_id',$request->user()->id)->where('member_id',$id)
+                ->whereNotNull('stripe_subscription_id')->lockForUpdate()->firstOrFail();
+            abort_unless(MembershipListingPolicy::matchesBrand(ClassProgram::findOrFail($order->program_id),$data['brand_owner']??null),404);
+            $order->update(['terms'=>array_merge($order->terms,['use_credit_for_renewals'=>$data['enabled'],
+                'credit_renewal_consent_at'=>now()->toIso8601String()])]);
+        });
+        return sendSuccess('Credit preference updated. This applies to future invoices.');
     }
 
     public function state(Request $request, int $id, ProviderMemberLedger $ledger)

@@ -26,7 +26,7 @@ final class CustomerCreditQuote
         $rate=$this->rate($currency); $a=$rate['numerator'];$b=$rate['denominator'];
         $balance=collect(app(CustomerBookingCredit::class)->statement($user)['balances'])->firstWhere('currency',$currency);
         $available=(int)($balance['available_minor']??0);
-        abort_unless($available>0,422,'No available credit in this booking currency. Credit can only pay bookings in the same currency.');
+        abort_unless($available>0,422,'No available credit in this currency. Credit and payment must use the same currency.');
         $native=min($due,$available);
         if ($native<$due) {
             $floor=Money::toMinor(StripeMinimumCharge::floorFor($currency)??0.01,$currency);

@@ -96,7 +96,7 @@ class BookbollWallet
         $creditHold=0;
         foreach ($local->whereIn('type',['booking_credit_income','booking_credit_return'])->groupBy('payment_id') as $id=>$entries) {
             $proof=new \App\Models\CustomerBookingCredit; $proof->setRelation('payment',Payment::find($id));
-            if (empty($creditStates[$id]['released_at']) || !app(CustomerBookingCredit::class)->banked($proof)) $creditHold+=max(0,(int)$entries->sum('amount_minor'));
+            if ((empty($creditStates[$id]['released_at']) && $proof->payment?->method!=='account_credit') || !app(CustomerBookingCredit::class)->banked($proof)) $creditHold+=max(0,(int)$entries->sum('amount_minor'));
         }
         $hold+=$creditHold;
         // A returned FX subsidy is not cash while the provider still owes the
@@ -196,7 +196,7 @@ class BookbollWallet
                 && in_array($e->metadata['component']??'', ['held','backing_held'],true) && empty($states[$e->payment_id]['released_at']);
             if (in_array($e->type,['booking_credit_income','booking_credit_return'],true)) {
                 $proof=new \App\Models\CustomerBookingCredit; $proof->setRelation('payment',$creditPayments->get($e->payment_id));
-                $held=empty($states[$e->payment_id]['released_at']) || !app(CustomerBookingCredit::class)->banked($proof);
+                $held=(empty($states[$e->payment_id]['released_at']) && $proof->payment?->method!=='account_credit') || !app(CustomerBookingCredit::class)->banked($proof);
             }
             $rows->push([
             'id'=>$e->id, 'key'=>'entry:'.$e->id,'payment_id'=>$e->payment_id,'payment_ref'=>null,

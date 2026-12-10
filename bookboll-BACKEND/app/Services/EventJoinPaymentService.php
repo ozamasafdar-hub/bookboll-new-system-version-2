@@ -64,15 +64,15 @@ class EventJoinPaymentService
             ]);
         });
         if (in_array($request->status, ['accepted','payment_pending'], true) && in_array($request->payment_status, ['awaiting_payment','pending'], true)) {
-            return $this->checkout($user, $game->uuid, !empty($data['non_refundable_accepted']), !empty($data['credit_refund_preferred']));
+            return $this->checkout($user, $game->uuid, !empty($data['non_refundable_accepted']), !empty($data['credit_refund_preferred']), $data['credit_quote_id'] ?? null);
         }
         return sendSuccess('Request sent', ['request' => app(CustomerGameService::class)->mapRequest($request)]);
     }
 
-    public function checkout(User $user, string $uuid, bool $acknowledged, bool $preferCredit = false)
+    public function checkout(User $user, string $uuid, bool $acknowledged, bool $preferCredit = false, ?string $creditQuoteId = null)
     {
         abort_unless($acknowledged, 422, 'Confirm the non-refundable cancellation policy before paying.');
-        [$game, $request, $payment] = DB::transaction(function () use ($user, $uuid, $preferCredit) {
+        [$game, $request, $payment] = DB::transaction(function () use ($user, $uuid, $preferCredit, $creditQuoteId) {
             $game = HostedGame::where('uuid', $uuid)->lockForUpdate()->firstOrFail();
             abort_unless(self::uses($game), 422, 'This event uses its original payment arrangement.');
             $this->assertJoinable($game, $user);
@@ -84,7 +84,7 @@ class EventJoinPaymentService
             abort_if($this->occupied($game, $request->id) >= (int) $game->max_players, 409, 'This event is full. No payment was taken.');
             $policy = $request->payment_snapshot;
             abort_unless((int) ($policy['online_minor'] ?? 0) > 0, 422, 'This event has no online payment.');
-            abort_if(StripeMinimumCharge::isBelowFloor($policy['onlineDue'], $policy['currency']), 422, 'This spot price is too low for online payment. Contact the host.');
+            abort_if(!$creditQuoteId && StripeMinimumCharge::isBelowFloor($policy['onlineDue'], $policy['currency']), 422, 'This spot price is too low for online payment. Contact the host.');
             $payment = $request->payment_id ? Payment::find($request->payment_id) : null;
             if (!$payment || $payment->status === 'cancelled') {
                 $hostId = User::where('uuid', $game->host_customer_id)->value('id');
@@ -117,9 +117,28 @@ class EventJoinPaymentService
                 'host_removal_refund_method'=>'bookboll_credit',
                 'event_cancellation_policy_version'=>3,
             ])])->saveQuietly();
+            if ($creditQuoteId && empty($payment->financial_context['booking_credit_tender_id'])) {
+                abort_if(StripeSession::where('source',self::CHECKOUT_SOURCE)->where('settlement->payment_id',$payment->id)->exists(),409,'Finish or close your existing checkout before changing the payment method.');
+                app(CustomerBookingCredit::class)->reserveSale($user,$payment,$creditQuoteId);
+                $payment->refresh();
+            }
             $request->update(['status' => 'payment_pending', 'payment_id' => $payment->id, 'payment_status' => 'pending', 'accepted_policy_at' => now(), 'seat_reserved_until' => $payment->created_at->copy()->addMinutes(36)]);
+            if ((float)$payment->amount===0.0 && ($id=$payment->financial_context['booking_credit_tender_id']??null)) {
+                app(CustomerBookingCredit::class)->consumePayments([$id]);
+                $tender=Payment::findOrFail($id);
+                $request->update(['payment_id'=>$id,'status'=>'accepted','payment_status'=>'paid','seat_reserved_until'=>null]);
+                app(CustomerBookingCredit::class)->grantEventCredit($tender,$game,$request,(int)$tender->financial_context['host_credit_minor'],$tender->currency);
+                DB::afterCommit(function () use ($game,$request,$user) {
+                    try {
+                        $user->notify(new \App\Notifications\HostedEvents\EventJoinConfirmedNotification($game,'instant'));
+                        User::where('uuid',$game->host_customer_id)->first()?->notify(new \App\Notifications\HostedEvents\EventRequestReceivedNotification($game,$request->joiner_name,true,(string)$request->joiner_message));
+                    } catch (\Throwable $e) { report($e); }
+                });
+                return [$game,$request,$tender];
+            }
             return [$game, $request, $payment];
         });
+        if ($payment->method==='account_credit') return sendSuccess('Your spot is confirmed', ['request'=>app(CustomerGameService::class)->mapRequest($request),'requires_payment'=>false]);
         $session = $this->startCheckout($user, $game, $request, $payment);
         return sendSuccess('Pay to confirm your spot', ['request' => app(CustomerGameService::class)->mapRequest($request->fresh()), 'requires_payment' => true, 'checkout_url' => $session->url, 'session_id' => $session->id]);
     }
@@ -164,13 +183,13 @@ class EventJoinPaymentService
                 'return_origin' => (string) TenantOrigins::storefrontOriginFromRequest(request()),
                 MobileAppReturn::METADATA_KEY => MobileAppReturn::targetFromRequest(request()),
             ],
-            'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => $policy['online_minor'],
+            'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => Money::toMinor($payment->amount,$payment->currency),
                 'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $game->payment_mode === 'deposit'
                     ? 'Non-refundable if you cancel or do not attend. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
                     : 'Full spot payment. Non-refundable if you cancel or do not attend.']]]],
         ], ['idempotency_key' => 'event-spot-'.$payment->id]);
         StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'booking_ids' => [], 'processed' => false,
-            'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => $policy['online_minor'], 'currency' => $policy['currency']]]);
+            'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => Money::toMinor($payment->amount,$payment->currency), 'currency' => $policy['currency']]]);
         return $session;
     }
 
@@ -215,6 +234,7 @@ class EventJoinPaymentService
                 || (int) $request->payment_id !== (int) $payment->id
                 || $this->occupied($game, $request->id) >= (int) $game->max_players;
             if ($invalid) {
+                if ($id=$payment->financial_context['booking_credit_tender_id']??null) app(CustomerBookingCredit::class)->returnPayments([$id]);
                 $payment->update(['financial_context' => array_merge($payment->financial_context, ['event_refund_required' => 'event_unavailable'])]);
                 if ((int) $request->payment_id === (int) $payment->id) $request->update(['status' => 'cancelled', 'payment_status' => 'refund_pending', 'seat_reserved_until' => null, 'refund_state' => 'event_cancelled']);
                 DB::afterCommit(function () use ($payment, $request) {
@@ -223,7 +243,12 @@ class EventJoinPaymentService
                 });
             } else {
                 $request->update(['status' => 'accepted', 'payment_status' => 'paid', 'seat_reserved_until' => null]);
-                app(CustomerBookingCredit::class)->grantEventCredit($payment, $game, $request, (int) $request->payment_snapshot['host_credit_minor'], $payment->currency);
+                if ($id=$payment->financial_context['booking_credit_tender_id']??null) {
+                    app(CustomerBookingCredit::class)->consumePayments([$id]);
+                    $tender=Payment::findOrFail($id);
+                    app(CustomerBookingCredit::class)->grantEventCredit($tender,$game,$request,(int)$tender->financial_context['host_credit_minor'],$tender->currency);
+                }
+                app(CustomerBookingCredit::class)->grantEventCredit($payment, $game, $request, (int) $payment->financial_context['host_credit_minor'], $payment->currency);
                 DB::afterCommit(function () use ($game, $request, $payment) {
                     try {
                         User::find($payment->user_id)?->notify(new \App\Notifications\HostedEvents\EventJoinConfirmedNotification($game, 'instant'));
@@ -242,6 +267,7 @@ class EventJoinPaymentService
             $payment = Payment::whereKey($stored->settlement['payment_id'])->lockForUpdate()->first();
             if (!$payment || $payment->status !== 'pending') return;
             $payment->update(['status' => 'cancelled']);
+            if ($id=$payment->financial_context['booking_credit_tender_id']??null) app(CustomerBookingCredit::class)->returnPayments([$id],false);
             GameJoinRequest::whereKey($stored->settlement['event_join_request_id'])->where('payment_id', $payment->id)
                 ->update(['payment_status' => 'awaiting_payment', 'seat_reserved_until' => null]);
             return GameJoinRequest::find($stored->settlement['event_join_request_id'])?->game_id;
@@ -255,7 +281,14 @@ class EventJoinPaymentService
         $payment = $request->payment_id ? Payment::find($request->payment_id) : null;
         if (!$payment || !in_array($payment->status, ['paid','refunded'], true)) return 'not_required';
         $actorId = (int) User::where('uuid', HostedGame::withUnpublished()->find($request->game_id)?->host_customer_id)->value('id');
-        $result = app(PaymentRefundService::class)->refundCancelledEvent($payment, $actorId, $reason);
+        DB::transaction(function()use($payment,$reason){
+            $id=$payment->method==='account_credit'?$payment->id:($payment->financial_context['booking_credit_tender_id']??null);
+            if ($id) {
+                app(CustomerBookingCredit::class)->revokeEventCredit(Payment::findOrFail($id),$reason);
+                app(CustomerBookingCredit::class)->returnPayments([$id]);
+            }
+        });
+        $result = $payment->method==='account_credit'?'succeeded':app(PaymentRefundService::class)->refundCancelledEvent($payment, $actorId, $reason);
         $request->update(['payment_status' => $result === 'succeeded' ? 'refunded' : 'refund_pending', 'refund_state' => $result]);
         return $result;
     }
@@ -300,6 +333,7 @@ class EventJoinPaymentService
                         'event_join_forfeited_at'=>now()->toIso8601String(),'event_join_forfeited_by'=>$user->id,
                     ])]);
                     app(CustomerBookingCredit::class)->revokeEventCredit($payment,'joiner_cancelled_non_refundable');
+                    if ($id=$payment->financial_context['booking_credit_tender_id']??null) app(CustomerBookingCredit::class)->revokeEventCredit(Payment::findOrFail($id),'joiner_cancelled_non_refundable');
                 }
             }
             $request->update(['status' => 'cancelled', 'seat_reserved_until' => null, 'refund_state' => $isHost ? 'host_removed' : 'non_refundable']);

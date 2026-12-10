@@ -60,6 +60,8 @@ class MembershipCollections
                 $terms['sale_quote'] = $quote;
                 $terms['accepted_at'] = now()->toIso8601String();
                 $terms['stripe_terms_version'] = 1;
+                $terms['use_credit_for_renewals'] = !empty($consent['use_credit_for_renewals']) && (!empty($quote['automatic']) || ($quote['payment_option']??'')==='monthly');
+                if ($terms['use_credit_for_renewals']) $terms['credit_renewal_consent_at']=now()->toIso8601String();
                 if (isset($quote['promotion_snapshot'])) $terms['promotion_snapshot'] = $quote['promotion_snapshot'];
             }
             $previous = MembershipCollection::where('customer_id', $customer->id)->where('program_id', $program->id)->where('plan_id', $planId);
@@ -107,7 +109,10 @@ class MembershipCollections
         for ($attempt = 0; $attempt < 3; ++$attempt) {
             $stale = false;
             $order = DB::transaction($reserve, 3);
-            if (!$stale) return $this->link($order);
+            if (!$stale) {
+                if (!empty($consent['credit_quote_id'])) app(MembershipCreditPayments::class)->reserve($order,$customer,$consent['credit_quote_id']);
+                return $this->link($order);
+            }
             // Finish any interrupted session creation with its original idempotency key before expiring it.
             if (!$order->session_id && !$order->stripe_subscription_id) {
                 try {
@@ -149,7 +154,7 @@ class MembershipCollections
             && $order->interval === $quote['interval'] && $order->amount_minor === Money::toMinor($quote['first_amount'], $quote['currency']);
     }
 
-    public function renew(User $customer, int $memberId, int $chargeId, ?string $brand, string $reference): string
+    public function renew(User $customer, int $memberId, int $chargeId, ?string $brand, string $reference, ?string $creditQuoteId = null): string
     {
         $order = DB::transaction(function () use ($customer, $memberId, $chargeId, $brand, $reference) {
             $member = ProviderMember::with('program.venue')->whereKey($memberId)->lockForUpdate()->firstOrFail();
@@ -171,6 +176,7 @@ class MembershipCollections
             return $this->periodOrder($member, $chargeId, $customer->id, $brand === null ? 'marketplace' : 'provider_site', $reference);
         }, 3);
 
+        if ($creditQuoteId) app(MembershipCreditPayments::class)->reserve($order,$customer,$creditQuoteId);
         return $this->link($order);
     }
 
@@ -276,7 +282,11 @@ class MembershipCollections
     private function checkoutLink(MembershipCollection $order): string
     {
         abort_unless($order->status === 'open', 409, 'This checkout is closed. Refresh the membership to continue.');
-        if (($order->terms['sale_quote']['payment_option'] ?? '') === 'monthly') {
+        if (MembershipCreditPayments::amount($order)>0 && MembershipCreditPayments::cash($order)===0 && empty($order->terms['sale_quote']['automatic']) && ($order->terms['sale_quote']['payment_option']??'')!=='monthly') {
+            $this->settle($order,null);
+            return '/my-memberships';
+        }
+        if (($order->terms['sale_quote']['payment_option'] ?? '') === 'monthly' && !MembershipCreditPayments::amount($order)) {
             return app(AutomaticMembershipBilling::class)->packageInvoice($order);
         }
         if ($order->session_id) {
@@ -295,6 +305,7 @@ class MembershipCollections
             // A rejected request has no payable session. Transport failures retain the reservation for an idempotent retry.
             MembershipCollection::whereKey($order->id)->whereNull('session_id')->where('status', 'open')->update(['status' => 'expired']);
             \App\Support\MembershipPromotion::releaseExpired($order);
+            app(MembershipCreditPayments::class)->release($order);
             throw $e;
         }
         $order->update(['session_id' => $session['id'], 'url' => $session['url']]);
@@ -312,7 +323,7 @@ class MembershipCollections
             return $order->status;
         }
         $session = $this->gateway->retrieve($order->session_id);
-        if (!empty($order->terms['sale_quote']['automatic'])) {
+        if (!empty($order->terms['sale_quote']['automatic']) || ($order->terms['sale_quote']['payment_option']??'')==='monthly') {
             return app(AutomaticMembershipBilling::class)->checkout($order, $session);
         }
         abort_unless($session['id'] === $order->session_id && ($session['metadata']['reference'] ?? null) === $order->reference
@@ -320,11 +331,12 @@ class MembershipCollections
         if (($session['payment_status'] ?? '') !== 'paid') {
             $failedComplete=($session['status']??'')==='complete' && in_array($session['payment_intent']['status']??'', ['canceled','requires_payment_method'],true);
             if (($session['status'] ?? '') === 'expired' || $failedComplete) {
-                if(($order->terms['durable_link'] ?? false) && !$order->expires_at && $order->status==='open') {
+                if(($order->terms['durable_link'] ?? false) && !$order->expires_at && !MembershipCreditPayments::amount($order) && $order->status==='open') {
                     $order->update(['terms'=>array_merge($order->terms,['session_expired'=>true])]);
                 } else {
                     MembershipCollection::whereKey($order->id)->where('status', 'open')->update(['status' => 'expired']);
                     \App\Support\MembershipPromotion::releaseExpired($order);
+                    app(MembershipCreditPayments::class)->release($order);
                 }
             }
 
@@ -335,17 +347,19 @@ class MembershipCollections
             $fingerprint = $order->terms['sale_quote']['fingerprint'];
             abort_unless(($session['metadata']['terms_fingerprint'] ?? null) === $fingerprint, 409, 'Stripe payment terms do not match this membership.');
         }
-        abort_unless((int) $session['amount_total'] === $order->amount_minor && strtoupper($session['currency']) === $order->currency,
+        abort_unless((int) $session['amount_total'] === MembershipCreditPayments::cash($order) && strtoupper($session['currency']) === $order->currency,
             409, 'Stripe checkout does not match this membership fee.');
         return $this->settle($order, $pi);
     }
 
     /** Single receipt and wallet ledger for upfront payments and each paid subscription invoice. */
-    public function settle(MembershipCollection $order, array $pi): string
+    public function settle(MembershipCollection $order, ?array $pi): string
     {
-        $charge = $pi['latest_charge'];
-        abort_unless(($pi['status'] ?? '') === 'succeeded' && ($charge['paid'] ?? false) && ($charge['captured'] ?? false)
-            && (int) $charge['amount_captured'] === $order->amount_minor && strtoupper($charge['currency']) === $order->currency,
+        $cash=MembershipCreditPayments::cash($order);
+        $charge = $pi['latest_charge'] ?? null;
+        abort_if(!$cash && (MembershipCreditPayments::amount($order)!==$order->amount_minor || $order->amount_minor<=0),409,'A complete credit reservation is required.');
+        abort_unless(!$cash || (($pi['status'] ?? '') === 'succeeded' && ($charge['paid'] ?? false) && ($charge['captured'] ?? false)
+            && (int) $charge['amount_captured'] === $cash && strtoupper($charge['currency']) === $order->currency),
             409, 'Stripe payment does not match this membership fee.');
 
         // Stripe can dispute a test or real charge before its payment webhook creates our receipt.
@@ -353,20 +367,25 @@ class MembershipCollections
         $dispute = !empty($charge['disputed']) ? app(StripeWalletGateway::class)->dispute($charge['id']) : null;
         abort_if(!empty($charge['disputed']) && !$dispute, 409, 'Stripe dispute evidence is incomplete.');
 
-        return DB::transaction(function () use ($order, $charge, $pi, $dispute) {
+        return DB::transaction(function () use ($order, $charge, $pi, $dispute, $cash) {
             if ($dispute || !empty($charge['refunds']['data'])) {
                 $account=app(BookbollTreasury::class)->account('recorded');
                 \App\Models\BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
             }
             $business = $order->business_id ? Business::whereKey($order->business_id)->lockForUpdate()->firstOrFail() : null;
             $order = MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
-            $paidAt = Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone'));
+            $paidAt = $charge ? Carbon::createFromTimestamp((int) $charge['created'])->timezone(config('app.timezone')) : now();
+            $creditId=$order->terms['credit']['payment_id']??null;
+            $credit=$creditId?Payment::findOrFail($creditId):null;
+            $creditMinor=MembershipCreditPayments::amount($order);
             // Checkouts created before configurable fees were sold at a flat 10%.
             $feeTerms = $order->terms['platform_fee'] ?? ['rate' => 10.0, 'source' => 'historical'];
             $promotion = $order->terms['promotion_snapshot'] ?? null;
             if ($promotion) abort_unless((int)$promotion['customer_minor'] === $order->amount_minor && $promotion['currency'] === $order->currency,409,'The membership discount does not match its payment.');
             $collectionFee = !empty($order->terms['collection_fee']);
-            $fee = !$order->business_id && !$collectionFee ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->amount_minor, $feeTerms['rate']));
+            $totalFee = !$order->business_id && !$collectionFee ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->amount_minor, $feeTerms['rate']));
+            $creditFee=(int)($credit?->financial_context['net_fee_minor']??0);
+            $fee=$collectionFee?Money::percentOf($cash,$feeTerms['rate']):$totalFee-$creditFee;
             if (! $order->payment_id) {
                 $customer = $order->customer_id ? User::findOrFail($order->customer_id) : null;
                 $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
@@ -396,21 +415,31 @@ class MembershipCollections
                     if ($promotion) $member->charges()->whereKey($order->charge_id)->update(['amount'=>$amount]);
                 }
                 $allocations=$order->terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$order->amount_minor]];
-                $allocated=0; $allocatedFee=0;
+                $allocated=0; $allocatedFee=0; $allocatedCredit=0; $allocatedCreditFee=0;
                 foreach($allocations as $index=>$allocation) {
                     $allocated+=$allocation['amount_minor'];
-                    $cumulativeFee=(int)round($fee*$allocated/$order->amount_minor);
-                    $member->payments()->create(['request_id'=>$index===0?$order->reference:(string)Str::uuid(), 'collection_reference'=>$order->reference,
-                        'charge_id'=>$allocation['charge_id'],'amount'=>Money::toMajor($allocation['amount_minor'],$order->currency),
-                        'method'=>'stripe','paid_on'=>$paidAt->toDateString(),'reference'=>$charge['id'],'recorded_by'=>$order->actor_id ?: $customer->id,
-                        'platform_fee_minor'=>$cumulativeFee-$allocatedFee,'platform_fee_rate'=>$feeTerms['rate'],'platform_fee_source'=>$feeTerms['source']]);
-                    $allocatedFee=$cumulativeFee;
+                    $creditThrough=intdiv($creditMinor*$allocated,$order->amount_minor);
+                    $creditPart=$creditThrough-$allocatedCredit;
+                    $cashPart=$allocation['amount_minor']-$creditPart;
+                    $cashThrough=$allocated-$creditThrough;
+                    $cashFee=$cash?(int)round($fee*$cashThrough/$cash):0;
+                    $creditFeeThrough=$creditMinor?(int)round($creditFee*$creditThrough/$creditMinor):0;
+                    foreach (['stripe'=>$cashPart,'account_credit'=>$creditPart] as $method=>$part) {
+                        if (!$part) continue;
+                        $member->payments()->create(['request_id'=>$index===0 && ($method==='stripe' || !$cash)?$order->reference:(string)Str::uuid(),
+                            'collection_reference'=>$order->reference,'charge_id'=>$allocation['charge_id'],
+                            'amount'=>Money::toMajor($part,$order->currency),'method'=>$method,'paid_on'=>$paidAt->toDateString(),
+                            'reference'=>$method==='stripe'?$charge['id']:$credit->payment_id,'recorded_by'=>$order->actor_id ?: $customer->id,
+                            'platform_fee_minor'=>$method==='stripe'?$cashFee-$allocatedFee:$creditFeeThrough-$allocatedCreditFee,
+                            'platform_fee_rate'=>$collectionFee && $method==='account_credit'?0:$feeTerms['rate'],'platform_fee_source'=>$feeTerms['source']]);
+                    }
+                    $allocatedCredit=$creditThrough; $allocatedFee=$cashFee; $allocatedCreditFee=$creditFeeThrough;
                 }
                 $member->activateAfterInitialPayment();
                 $venue = $member->program->venue;
-                $payment = Payment::withoutEvents(fn () => Payment::create(['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',
-                    'method' => 'online', 'status' => 'paid', 'amount' => $amount, 'currency' => $order->currency, 'date' => $paidAt, 'paid_at' => $paidAt,
-                    'user_id' => $order->customer_id ?: $order->actor_id, 'charge_id' => $charge['id'], 'payment_intent_id' => $pi['id'],
+                $payment = Payment::withoutEvents(fn () => Payment::updateOrCreate(['id'=>$order->terms['credit']['cash_payment_id']??null],['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',
+                    'method' => 'online', 'status' => $cash?'paid':'cancelled', 'amount' => Money::toMajor($cash,$order->currency), 'currency' => $order->currency, 'date' => $paidAt, 'paid_at' => $paidAt,
+                    'user_id' => $order->customer_id ?: $order->actor_id, 'charge_id' => $charge['id']??null, 'payment_intent_id' => $pi['id']??null,
                     'stripe_receipt_url' => $charge['receipt_url'] ?? null, 'financial_context' => ['business_id' => $order->business_id,
                         'operator' => $order->business_id ? 'provider' : 'bookboll', 'business_name' => $business?->name, 'member_name' => $member->name,
                         'collection_fee' => $collectionFee,
@@ -418,19 +447,26 @@ class MembershipCollections
                         'member_email' => $member->email, 'customer_id' => $order->customer_id,
                         'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
                         'member_id' => $member->id, 'program_id' => $order->program_id, 'wallet_version' => 2, 'channel' => $order->channel === 'provider_site' ? 'site' : $order->channel,
-                        'fee_rate' => $feeTerms['rate'], 'fee_source' => $feeTerms['source'], 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $order->amount_minor, 'currency' => $order->currency,
+                        'fee_rate' => $feeTerms['rate'], 'fee_source' => $feeTerms['source'], 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $cash, 'currency' => $order->currency,
+                        ...($creditId?['booking_credit_tender_id'=>$creditId]:[]),
                         ...($promotion ? ['promotion_snapshot'=>$promotion] : [])]]));
-                \App\Support\MembershipPromotion::redeem($order,$payment->id);
+                \App\Support\MembershipPromotion::redeem($order,$cash?$payment->id:$creditId);
+                $payment->ownedAllocations()->delete();
                 if ($order->business_id || $collectionFee) {
-                    foreach (['platform' => $fee, 'venue' => $order->amount_minor - $fee] as $bucket => $value) {
+                    foreach (['platform' => $fee, 'venue' => $cash - $fee] as $bucket => $value) {
                         $payment->ownedAllocations()->create(['bucket' => $bucket, 'amount_minor' => $value, 'currency' => $order->currency, 'fee_rate' => $feeTerms['rate'], 'basis' => 'membership_sale']);
                     }
                 }
-                $order->payment_id = $payment->id;
-                $order->stripe_charge = $charge['id'];
+                $order->payment_id = $cash?$payment->id:$creditId;
+                $order->stripe_charge = $charge['id']??null;
+                if ($credit) {
+                    $credit->update(['financial_context'=>array_merge($credit->financial_context,['member_id'=>$member->id,'membership_reference'=>$order->reference])]);
+                    app(CustomerBookingCredit::class)->consumePayments([$creditId]);
+                }
                 $order->status = 'settling';
                 $order->save();
             }
+            if (!$cash) { $order->update(['status'=>'paid']); return 'paid'; }
             $bt = $charge['balance_transaction'] ?? null;
             if (! is_array($bt)) {
                 return $order->status;
@@ -440,9 +476,9 @@ class MembershipCollections
             $gatewayFee = (int) $bt['fee'];
             $currency = strtoupper($bt['currency']);
             abort_unless($gross > 0 && $gatewayFee >= 0 && $gross - $gatewayFee === (int) $bt['net'], 409, 'Stripe settlement totals do not match.');
-            $platformFee = (int) round($gross * $fee / $order->amount_minor);
+            $platformFee = (int) round($gross * $fee / $cash);
             $metadata = ['balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'settlement_version' => 2, 'original_currency' => $order->currency,
-                'original_amount_minor' => $order->amount_minor, 'fee_minor' => $platformFee, 'processing_minor' => $gatewayFee, 'membership_reference' => $order->reference,
+                'original_amount_minor' => $cash, 'fee_minor' => $platformFee, 'processing_minor' => $gatewayFee, 'membership_reference' => $order->reference,
                 ...($promotion ? ['promotion_snapshot'=>$promotion] : [])];
             if ($order->business_id) {
                 $wallet = $this->wallets->wallet($order->business_id, $currency);
@@ -454,13 +490,13 @@ class MembershipCollections
                 }
                 app(SettlementWalletLedger::class)->convertDebts($wallet, Payment::findOrFail($order->payment_id), [
                     'payment_recorded_at' => $paidAt->format('Y-m-d H:i:s'), 'balance_transaction_id' => $bt['id'],
-                    'charge_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'exchange_rate' => $bt['exchange_rate'] ?? null]);
+                    'charge_amount_minor' => $cash, 'settlement_amount_minor' => $gross, 'exchange_rate' => $bt['exchange_rate'] ?? null]);
             }
             $payment = Payment::findOrFail($order->payment_id);
-            $payment->forceFill(['processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $order->amount_minor / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
+            $payment->forceFill(['processing_cost' => ['status' => 'confirmed', 'payer' => $order->business_id ? 'provider' : 'bookboll', 'amount_minor' => (int) round($gatewayFee * $cash / $gross), 'currency' => $order->currency, 'exchange_rate' => $bt['exchange_rate'] ?? null, 'settlement_currency' => $currency,
                 'settlement_payment_minor' => $gross, 'settlement_fee_minor' => $gatewayFee, 'settlement_bookboll_fee_minor' => $platformFee,
-                'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String(), 'charge_amount_minor' => $order->amount_minor,
-                'payment_amount_minor' => $order->amount_minor, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
+                'source' => 'Stripe Balance Transaction API', 'verified_at' => now()->toIso8601String(), 'charge_amount_minor' => $cash,
+                'payment_amount_minor' => $cash, 'settlement_amount_minor' => $gross, 'stripe_fee_minor' => $gatewayFee, 'stripe_net_minor' => (int) $bt['net'],
                 'balance_transaction_id' => $bt['id'], 'charge_id' => $charge['id'], 'fee_details' => $bt['fee_details'] ?? []]])->saveQuietly();
             app(MembershipWalletLedger::class)->reconcile($payment->fresh(), $charge + ['amount'=>$charge['amount_captured']], $dispute);
             app(StripeDisputeFees::class)->reconcile($charge + ['amount'=>$charge['amount_captured']], $dispute);

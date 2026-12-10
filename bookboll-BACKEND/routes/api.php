@@ -1097,6 +1097,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
             Route::post('my-online-memberships/{id}/card-setup/{reference}/confirm', [\App\Http\Controllers\OnlineMembershipController::class, 'confirmCardSetup'])
                 ->whereNumber('id')->whereUuid('reference');
             Route::post('programs/{uuid}/trial', [\App\Http\Controllers\OnlineMembershipController::class, 'trial']);
+            Route::post('my-online-memberships/{id}/credit-preference', [\App\Http\Controllers\OnlineMembershipController::class, 'creditPreference'])->whereNumber('id');
             Route::post('my-online-memberships/{id}/state', [\App\Http\Controllers\OnlineMembershipController::class, 'state']);
         });
         Route::middleware('throttle:12,1,membership-checkout:')->group(function () {
@@ -1109,6 +1110,8 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('programs/{uuid}/hours', [CustomerProgramController::class, 'hours'])->name('programs.hours');
 });
 Route::middleware('throttle:30,1,membership-public:')->group(function () {
+    Route::get('membership-payment/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'paymentDetails'])->whereUuid('reference');
+    Route::post('membership-payment/{reference}/checkout', [\App\Http\Controllers\MembershipCollectionController::class, 'paymentCheckout'])->whereUuid('reference');
     Route::get('membership-receipts/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'receipt'])->whereUuid('reference');
     Route::get('membership-pay/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'scan'])->whereUuid('reference');
 });

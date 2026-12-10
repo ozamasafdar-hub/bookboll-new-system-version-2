@@ -22,7 +22,7 @@ class MembershipCollectionController extends Controller
     public function purchase(Request $request, string $uuid)
     {
         $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1',
-            'payment_option' => 'nullable|in:monthly,upfront', 'promocode'=>'nullable|string|max:100', 'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
+            'credit_quote_id'=>'nullable|uuid', 'use_credit_for_renewals'=>'sometimes|boolean', 'payment_option' => 'nullable|in:monthly,upfront', 'promocode'=>'nullable|string|max:100', 'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
 
         return sendSuccess('Membership checkout ready', ['url' => $this->collections->purchase($program, $request->user(), $data['brand_owner'] ?? null, $data['request_id'], $data['plan_id'] ?? null, $data)]);
@@ -84,7 +84,7 @@ class MembershipCollectionController extends Controller
         abort_unless($order->fresh()->status==='open',409,'This payment link has closed. Refresh the membership.');
 
         return sendSuccess('Payment link ready', [
-            'url' => ($order->terms['durable_link']??false) ? $this->collections->shareUrl($order) : $url,
+            'url' => $order->channel==='dashboard' || ($order->terms['durable_link']??false) ? $this->collections->shareUrl($order) : $url,
             'fee_rate' => $order->terms['platform_fee']['rate'] ?? 10.0,
             'expires_at'=>$order->expires_at?->toIso8601String(),
             'period_count'=>count($order->terms['period_ids']??[$order->charge_id]),
@@ -102,6 +102,10 @@ class MembershipCollectionController extends Controller
         if ($order->status !== 'open') {
             return redirect('/api/membership-receipts/'.$reference)->header('Cache-Control', 'no-store');
         }
+        if ($order->channel==='dashboard') {
+            return redirect()->away(StorefrontUrl::path('/pay-membership').'#reference='.$order->reference)
+                ->header('Cache-Control','no-store')->header('Referrer-Policy','no-referrer');
+        }
         if($order->terms['durable_link']??false) {
             if($this->collections->refresh($order)!=='open') return redirect('/api/membership-receipts/'.$reference)->header('Cache-Control','no-store');
             $this->collections->link($order); $order->refresh();
@@ -110,6 +114,53 @@ class MembershipCollectionController extends Controller
             && parse_url($order->url ?? '', PHP_URL_HOST) === 'checkout.stripe.com', 404);
 
         return redirect()->away($order->url)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function paymentDetails(string $reference)
+    {
+        $order=MembershipCollection::where('reference',$reference)->where('channel','dashboard')->firstOrFail();
+        $this->collections->expireDue($order);
+        $status=$this->collections->refresh($order);
+        return sendSuccess('Membership payment',['title'=>$order->title,'status'=>$status,'currency'=>$order->currency,
+            'amount'=>\App\Support\Money::toMajor($order->amount_minor,$order->currency),
+            'expires_at'=>$order->expires_at?->toIso8601String(),
+            'periods'=>collect($order->terms['allocations']??[])->map(fn($a)=>['start'=>$a['period_start'],'end'=>$a['period_end'],
+                'amount'=>\App\Support\Money::toMajor($a['amount_minor'],$order->currency)])->values(),
+        ])->header('Cache-Control','no-store');
+    }
+
+    public function paymentCheckout(Request $request,string $reference)
+    {
+        $data=$request->validate(['credit_quote_id'=>'nullable|uuid']);
+        $order=MembershipCollection::where('reference',$reference)->where('channel','dashboard')->firstOrFail();
+        $this->collections->expireDue($order);
+        $this->collections->refresh($order);
+        abort_unless($order->fresh()->status==='open',409,'This payment link is already paid or closed. Refresh to see its status.');
+        if (!empty($data['credit_quote_id'])) {
+            $customer=$request->user('sanctum') ?: $request->user();
+            abort_unless($customer,401,'Sign in to use your Bookboll credit.');
+            DB::transaction(function()use($order,$customer,$data){
+                $order=MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $member=ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail();
+                abort_if($order->customer_id && (int)$order->customer_id!==(int)$customer->id,403,'Sign in with the account linked to this membership.');
+                abort_if($member->email && strcasecmp(trim($member->email),trim($customer->email))!==0,403,'Use the account matching this membership, or ask your provider to update its contact details.');
+                if (empty($order->terms['credit']) && $order->session_id) {
+                    $gateway=app(MembershipCheckoutGateway::class);
+                    $session=$gateway->retrieve($order->session_id);
+                    if (($session['status']??'')==='open' && ($session['payment_status']??'')==='unpaid') $gateway->expire($order->session_id);
+                    $session=$gateway->retrieve($order->session_id);
+                    abort_unless(($session['status']??'')==='expired',409,'Your card payment is processing or complete. Refresh before trying another payment method.');
+                    $terms=$order->terms;
+                    unset($terms['session_expired']);
+                    $terms['checkout_attempt']=($terms['checkout_attempt']??0)+1;
+                    $order->update(['session_id'=>null,'url'=>null,'terms'=>$terms]);
+                }
+                $order->update(['customer_id'=>$customer->id]);
+                app(\App\Services\MembershipCreditPayments::class)->reserve($order,$customer,$data['credit_quote_id']);
+            },3);
+        }
+        $url=$this->collections->link($order->fresh());
+        return sendSuccess('Membership payment ready',['url'=>$url,'status'=>$order->fresh()->status]);
     }
 
     public function close(Request $request, int $id)

@@ -27,7 +27,7 @@ function status(entry) {
   if (entry.state === 'adjusted') return { key: 'adjusted', label: 'Adjusted', tone: 'neutral' }
   return { key: 'available', label: 'Available', tone: 'available' }
 }
-const useLabel = state => ({ reserved: 'Reserved in checkout', spent: 'Booking paid with credit', refund_pending: 'Credit return processing', returned: 'Credit returned', released: 'Checkout reservation released' }[state] || 'Credit activity')
+const useLabel = state => ({ reserved: 'Reserved in checkout', spent: 'Paid with credit', refund_pending: 'Credit return processing', returned: 'Credit returned', released: 'Checkout reservation released' }[state] || 'Credit activity')
 const refundLabel = state => ({ succeeded: 'Refunded to original payment method', failed: 'Refund failed · credit restored', canceled: 'Refund cancelled · credit restored', pending: 'Bank refund pending', processing: 'Bank refund processing' }[state] || 'Bank refund processing')
 async function load() {
   const current = ++request
@@ -70,7 +70,7 @@ onBeforeUnmount(() => { request++ })
             <router-link to="/facilities" class="cw-spend"><CalendarCheck :size="18" />Find a venue<ArrowUpRight :size="18" /></router-link>
           </section>
           <aside class="cw-guidance">
-            <section class="cw-use"><h2><Wallet :size="19" />Using your credit</h2><p>Choose credit at an eligible Bookboll checkout. Your payment and credit must use the same currency.</p><div class="cw-note"><Info :size="16" /><span>Credit cannot pay for memberships. Rewards points are separate.</span></div></section>
+            <section class="cw-use"><h2><Wallet :size="19" />Using your credit</h2><p>Choose credit at an eligible Bookboll checkout. Your payment and credit must use the same currency.</p><div class="cw-note"><Info :size="16" /><span>Use credit for bookings, events and memberships. Automatic memberships also need a saved card for future payments. Rewards points are separate.</span></div></section>
             <section class="cw-contact"><span class="cw-instagram"><Instagram :size="23" /></span><div><h2>Prefer a bank refund?</h2><p>For unused refund credit, send our team your payment reference on Instagram.</p><a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact us <ArrowUpRight :size="16" /><span class="cw-sr">on Instagram, opens a new tab</span></a><small>@bookboll.qa · Event earnings cannot be withdrawn.</small></div></section>
           </aside>
         </div>
@@ -86,7 +86,7 @@ onBeforeUnmount(() => { request++ })
                 <dl><div><dt>Credit received</dt><dd>{{ money(entry.amount_minor,entry.currency) }}</dd></div><div v-if="entry.reversed_minor"><dt>Adjustment</dt><dd>−{{ money(entry.reversed_minor,entry.currency) }}</dd></div><div><dt>Credit reference</dt><dd>#{{ entry.id }}</dd></div><div v-if="entry.payment_id"><dt>Original payment</dt><dd>{{ paymentRef(entry.payment_id) }}</dd></div></dl>
                 <p v-if="entry.state === 'on_hold'" class="cw-detail-note"><LockKeyhole :size="16" />This credit is on hold. Contact Bookboll for help.</p>
                 <p v-else-if="entry.state === 'pending'" class="cw-detail-note"><Clock3 :size="16" />{{ entry.banked ? `Available after ${date(entry.available_at)} when eligibility checks are complete.` : 'Waiting for the event to finish and payment funds to clear.' }}</p>
-                <div v-if="entry.uses?.length || entry.bank_refunds?.length" class="cw-movements"><h3>Activity for this credit</h3><article v-for="use in entry.uses" :key="`use-${use.id}`"><span><strong>{{ useLabel(use.state) }}</strong><small>{{ date(use.created_at) }}<template v-if="use.booking_id"> · Booking #{{ use.booking_id }}</template></small></span><b>{{ money(use.amount_minor,entry.currency) }}</b></article><article v-for="refund in entry.bank_refunds" :key="`refund-${refund.id}`"><span><strong>{{ refundLabel(refund.status) }}</strong><small>{{ date(refund.created_at) }}</small></span><b>{{ money(refund.amount_minor,refund.currency) }}</b></article></div>
+                <div v-if="entry.uses?.length || entry.bank_refunds?.length" class="cw-movements"><h3>Activity for this credit</h3><article v-for="use in entry.uses" :key="`use-${use.id}`"><span><strong>{{ useLabel(use.state) }}</strong><small>{{ date(use.created_at) }}<template v-if="use.booking_id"> · Booking #{{ use.booking_id }}</template><template v-else-if="use.title"> · {{use.title}}</template></small></span><b>{{ money(use.amount_minor,entry.currency) }}</b></article><article v-for="refund in entry.bank_refunds" :key="`refund-${refund.id}`"><span><strong>{{ refundLabel(refund.status) }}</strong><small>{{ date(refund.created_at) }}</small></span><b>{{ money(refund.amount_minor,refund.currency) }}</b></article></div>
                 <router-link v-if="entry.event_id" :to="`/games/${entry.event_id}`" class="cw-record-link">View event<ArrowUpRight :size="15" /></router-link>
               </div>
             </details>

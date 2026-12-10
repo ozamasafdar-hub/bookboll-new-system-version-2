@@ -134,6 +134,10 @@ final class PaymentRefundService
     {
         $this->authorize($actor);
         $source = $this->details->find($actor, $id);
+        if ($source->source_type==='membership' && $source->method==='account_credit') {
+            $this->providerScope($actor,collect([$source]));
+            return app(MembershipCreditPayments::class)->refundPreview($source,!PaymentRefundAccess::platform($actor));
+        }
         abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or participant removal.');
         $whole = $this->plan($actor, $source);
         $plan = $bookingScope ? $this->plan($actor,$source,$bookingScope) : $whole;
@@ -187,6 +191,10 @@ final class PaymentRefundService
         // The refund action explicitly issues credit; cash conversion is a separate platform operation.
         abort_if(!PaymentRefundAccess::platform($actor) && $requestedFor==='bookboll',403,'A provider cannot initiate a refund on behalf of Bookboll.');
         $source = $this->details->find($actor, $id);
+        if ($source->source_type==='membership' && $source->method==='account_credit') {
+            $this->providerScope($actor,collect([$source]));
+            return app(MembershipCreditPayments::class)->refund($source,$actor,$fingerprint,$reason,$requestedFor==='provider');
+        }
         abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or participant removal.');
         $plan = $this->plan($actor, $source, $bookingScope);
         $charge = $plan['charge'];

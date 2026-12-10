@@ -4,7 +4,7 @@ import { billingDate as date, billingMoney as money, billingTime, datedTermPrici
 import TermPaymentDates from './TermPaymentDates.vue'
 
 const props = defineProps({ membership: { type: Object, required: true }, busy: Boolean, opening: Boolean })
-defineEmits(['pay', 'manage', 'change-card'])
+defineEmits(['pay', 'manage', 'change-card','credit-preference'])
 
 const member = computed(() => props.membership)
 const action = computed(() => member.value.payment_action)
@@ -119,6 +119,7 @@ const status = computed(() => {
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
       <button v-if="canManage && member.can_cancel !== false && (!dated || member.payment_option==='monthly' && member.package_cancel==='period_end' && !paidTerm)" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : dated ? 'Stop future instalments' : prepaid ? 'End pass early' : 'Cancel membership' }}</button>
     </footer>
+    <label v-if="member.can_change_payment_card" class="credit-preference"><input type="checkbox" :checked="member.use_credit_for_renewals" :disabled="busy" @change="$emit('credit-preference',member,$event.target.checked)"/><span>Use my available credit for future payments<small>Your saved card pays the remainder. Changes apply to future invoices.</small></span></label>
     <form v-if="member.can_change_payment_card && changingCard" :id="'card-setup-'+member.id" class="card-setup" @submit.prevent="cardConsent && !busy && $emit('change-card', member, cardConsent)">
       <strong>Card for {{member.title}}</strong>
       <p>Stripe will save the card for this membership’s future payments. There is no charge today.<template v-if="failed"> Pay your overdue invoice separately to restore access.</template></p>
@@ -129,6 +130,7 @@ const status = computed(() => {
 </template>
 
 <style scoped>
+.credit-preference{display:flex;gap:12px;padding:16px;border-top:1px solid var(--border);font-size:14px;line-height:1.5;cursor:pointer}.credit-preference input{width:20px;height:20px;flex-shrink:0;accent-color:var(--brand)}.credit-preference small{display:block;font-size:12px;color:var(--text-muted);margin-top:4px}
 .online-plan { padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); scroll-margin-top: 100px; }
 .online-plan.needs-payment { border-inline-start: 3px solid var(--brand); }
 .online-plan header, .online-plan footer { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

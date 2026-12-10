@@ -30,7 +30,7 @@ class MembershipCheckoutGateway
     public function create(MembershipCollection $order): array
     {
         $return = rtrim(config('app.url'), '/').'/api/membership-receipts/'.$order->reference;
-        if (!empty($order->terms['sale_quote']['automatic'])) {
+        if (!empty($order->terms['sale_quote']['automatic']) || ($order->terms['sale_quote']['payment_option']??'')==='monthly') {
             $quote = $order->terms['sale_quote'];
             $client = $this->client();
             $metadata = ['source' => 'member_subscription', 'reference' => $order->reference, 'terms_fingerprint' => $quote['fingerprint']];
@@ -68,6 +68,14 @@ class MembershipCheckoutGateway
                 $discount = $client->coupons->create($coupon, ['idempotency_key' => 'member-offer:'.$order->reference]);
                 $params['discounts'] = [['coupon' => $discount->id]];
             }
+            if ($credit=MembershipCreditPayments::amount($order)) {
+                $offset=$regular-MembershipCreditPayments::cash($order);
+                abort_unless($offset>0 && $offset<=$regular,409,'Review the membership credit amount.');
+                $coupon=$client->coupons->create(['currency'=>strtolower($order->currency),'amount_off'=>$offset,'duration'=>'once',
+                    'name'=>'Bookboll credit'.($offset>$credit?' and introductory price':'')],['idempotency_key'=>'member-credit:'.$order->reference]);
+                $params['discounts']=[['coupon'=>$coupon->id]];
+                $params['subscription_data']['metadata']['bookboll_credit_payment']=(string)$order->terms['credit']['payment_id'];
+            }
             return $client->checkout->sessions->create($params, ['idempotency_key' => 'membership:'.$order->reference])->toArray();
         }
 
@@ -85,7 +93,7 @@ class MembershipCheckoutGateway
             ...$expiry,
             'mode' => 'payment',
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($order->currency),
-                'unit_amount' => $order->amount_minor, 'product_data' => ['name' => $order->title]]]],
+                'unit_amount' => MembershipCreditPayments::cash($order), 'product_data' => ['name' => $order->title]]]],
             'metadata' => $metadata,
             'payment_intent_data' => ['metadata' => $metadata],
             'success_url' => $return, 'cancel_url' => $return.'?cancelled=1',
@@ -208,6 +216,41 @@ class MembershipCheckoutGateway
     public function voidInvoice(string $id): void
     {
         $this->client()->invoices->voidInvoice($id, []);
+    }
+
+    /** Invoice-specific tender offset; never put wallet funds in a shared Stripe customer balance. */
+    public function applyInvoiceCredit(array $invoice, MembershipCollection $order): void
+    {
+        $amount=MembershipCreditPayments::amount($order);
+        abort_unless($amount>0 && $invoice['status']==='draft' && $order->stripe_invoice_id===$invoice['id'],409,'Credit requires this membership draft invoice.');
+        foreach ($this->client()->invoiceItems->all(['customer'=>$invoice['customer'],'limit'=>100])->autoPagingIterator() as $item) {
+            if (($item->invoice??null)===$invoice['id'] && ($item->metadata['credit_payment_id']??'')===(string)$order->terms['credit']['payment_id']) {
+                abort_unless((int)$item->amount===-$amount && strtoupper($item->currency)===$order->currency,409,'The saved invoice credit amount changed.');
+                return;
+            }
+        }
+        $this->client()->invoiceItems->create(['customer'=>$invoice['customer'],'invoice'=>$invoice['id'],
+            'currency'=>strtolower($order->currency),'amount'=>-$amount,'discountable'=>false,
+            'description'=>'Paid with Bookboll credit','metadata'=>['source'=>'bookboll_credit','reference'=>$order->reference,
+                'credit_payment_id'=>(string)$order->terms['credit']['payment_id']]], ['idempotency_key'=>'member-invoice-credit:'.$invoice['id']]);
+    }
+
+    public function restoreIntroductoryOffer(MembershipCollection $contract): void
+    {
+        $quote=$contract->terms['sale_quote'];
+        $remaining=(int)($quote['offer_cycles']??0)-1;
+        if ($remaining<=0 || !MembershipCreditPayments::amount($contract)) return;
+        $subscription=$this->subscription($contract->stripe_subscription_id);
+        if (($subscription['metadata']['credit_offer_restored']??'')===$contract->reference) return;
+        $regular=Money::toMinor($quote['regular_amount'],$contract->currency);
+        $discount=$regular-$contract->amount_minor;
+        if ($discount<=0) return;
+        $coupon=['currency'=>strtolower($contract->currency),'amount_off'=>$discount,'duration'=>$remaining===1?'once':'repeating','name'=>'Remaining introductory membership price'];
+        if ($remaining>1) $coupon['duration_in_months']=$remaining*($contract->interval==='yearly'?12:1);
+        $created=$this->client()->coupons->create($coupon,['idempotency_key'=>'member-remaining-offer:'.$contract->reference]);
+        $this->client()->subscriptions->update($contract->stripe_subscription_id,['discounts'=>[['coupon'=>$created->id]],'proration_behavior'=>'none',
+            'metadata'=>['credit_offer_restored'=>$contract->reference]],
+            ['idempotency_key'=>'member-remaining-offer-apply:'.$contract->reference]);
     }
 
     public function invoice(string $id): array

@@ -407,7 +407,7 @@ it('shares one online checkout per period and prevents duplicate cash collection
     $order = MembershipCollection::sole();
     $scan = '/api/membership-pay/'.$order->reference;
     $response->assertJsonPath('data.qr_url', rtrim(config('app.url'), '/').$scan);
-    $this->get($scan)->assertRedirect($order->url);
+    $this->get($scan)->assertRedirect(\App\Support\StorefrontUrl::path('/pay-membership').'#reference='.$order->reference);
     $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order, false, false), membershipSession($order));
     $this->postJson($path.'/online-link', ['charge_id' => $charge->id])->assertOk();
     $this->postJson($path.'/payments', ['charge_id' => $charge->id, 'request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertConflict();
@@ -1688,8 +1688,7 @@ it('batch two serves a shared checkout and closes it from any included period', 
     $response->assertOk()->assertJsonPath('data.amount',80)->assertJsonPath('data.period_count',2)->assertJsonPath('data.fee_rate',5);
     $order=MembershipCollection::sole();expect($response->json('data.url'))->toEndWith('/api/membership-pay/'.$order->reference);
     $open=membershipSession($order,true,false);$expired=$open;$expired['status']='expired';
-    $this->gateway->shouldReceive('retrieve')->times(2)->andReturn($open);
-    $this->get('/api/membership-pay/'.$order->reference)->assertRedirect($order->url);
+    $this->get('/api/membership-pay/'.$order->reference)->assertRedirect(\App\Support\StorefrontUrl::path('/pay-membership').'#reference='.$order->reference);
     $this->gateway->shouldReceive('retrieve')->once()->andReturn($open);
     $this->gateway->shouldReceive('expire')->once();
     $this->gateway->shouldReceive('retrieve')->once()->andReturn($expired);

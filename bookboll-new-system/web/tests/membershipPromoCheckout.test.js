@@ -19,7 +19,7 @@ function checkout(t) {
   const modules={vue:{...vue,onBeforeUnmount:()=>{}},'vue-router':{useRouter:()=>({push:()=>{}})},
     '../../lib/bookingPolicies.js':{useBookingPolicies:()=>({policies:vue.ref({}),failed:vue.ref(false),reload:()=>{}})},
     '../../lib/customerSession.js':{isCustomer:vue.ref(true)},'../../lib/authGate.js':{ensureSignedIn:async()=>true},
-    '../../lib/membershipBilling.js':billing,'./TermPaymentDates.vue':{default:{}},
+    '../../lib/membershipBilling.js':billing,'./TermPaymentDates.vue':{default:{}},'./BookingCredit.vue':{default:{}},'lucide-vue-next':{CreditCard:{},Wallet:{}},
     '../data.js':{loadMembershipBillingQuote:async(...args)=>{calls.push(args);return {success:true,data:{...base,fingerprint:args[4]?'discount':'regular',first_amount:args[4]?80:100}}},
       purchaseMembership:async(...args)=>{purchases.push(args);return {success:true,data:{url:'https://checkout.stripe.com/test'}}},startMembershipTrial:async()=>({success:true})}}
   const state=scope.run(()=>factory(modules,{location:{assign:()=>{}}}).setup(props,{expose:()=>{}}))
@@ -34,4 +34,11 @@ test('applying a membership promo requires new consent and submits the confirmed
   s.checked.value=true;await s.submit();assert.equal(purchases.length,1)
   assert.equal(purchases[0][4],'discount');assert.equal(purchases[0][7],'FIRST20')
   s.appliedPromo.value='';await tick();assert.equal(s.checked.value,false);assert.equal(s.quote.value.fingerprint,'regular')
+})
+
+test('submits the selected credit quote and future-credit preference alongside explicit membership consent',async t=>{
+  const {state:s,purchases}=checkout(t);await tick()
+  s.checked.value=true;s.useCredit.value=true;s.creditQuote.value='credit-quote';s.creditAmount.value=100;s.futureCredit.value=true
+  await s.submit();assert.equal(purchases.length,1)
+  assert.equal(purchases[0][8],'credit-quote');assert.equal(purchases[0][9],true)
 })

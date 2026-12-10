@@ -11,6 +11,7 @@
  */
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import PhoneInput from './PhoneInput.vue'
+import BookingCredit from './BookingCredit.vue'
 import EventPaymentNotice from './EventPaymentNotice.vue'
 import CustomFormFields from './CustomFormFields.vue'
 import { asFields, blankAnswers, validateAnswers } from '../../lib/customForms.js'
@@ -39,6 +40,7 @@ const ansErrors = ref({})
 const localErr = ref('')
 const refundAccepted = ref(false)
 const creditRefundPreferred = ref(false)
+const useCredit = ref(false), creditQuote = ref(null), creditAmount = ref(0)
 const dialog = ref(null)
 let returnFocus = null, previousOverflow = ''
 watch(() => props.open, async open => {
@@ -70,7 +72,7 @@ watch(() => props.open, (o) => {
 function submit() {
   localErr.value = ''
   if (!props.waitlist && props.paymentSummary?.nonRefundable && !refundAccepted.value) { localErr.value = 'Please accept the cancellation policy before continuing.'; return }
-  if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value}); return }
+  if (props.paymentOnly) { emit('submit',{non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value,credit_quote_id:useCredit.value?creditQuote.value:null}); return }
   if (!form.value.name.trim()) { localErr.value = isTourn.value ? 'Enter your team name.' : 'Enter your name.'; return }
   if (!form.value.whatsapp.trim() && !form.value.phone.trim()) { localErr.value = 'Add a WhatsApp or phone number so the host can reach you.'; return }
   if (fields.value.length) {
@@ -78,7 +80,7 @@ function submit() {
     ansErrors.value = v.errors
     if (!v.ok) { localErr.value = 'Please answer the required questions.'; return }
   }
-  emit('submit', { ...form.value, form_answers: answers.value, non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value })
+  emit('submit', { ...form.value, form_answers: answers.value, non_refundable_accepted:refundAccepted.value,credit_refund_preferred:creditRefundPreferred.value,credit_quote_id:useCredit.value?creditQuote.value:null })
 }
 </script>
 
@@ -110,6 +112,7 @@ function submit() {
 
       </template>
       <EventPaymentNotice v-if="!waitlist" :summary="paymentSummary" />
+      <BookingCredit v-if="!waitlist && kind === 'game' && paymentSummary?.onlineDue > 0" checkout purpose="event" :currency="paymentSummary.currency" :due-now="Number(paymentSummary.onlineDue)" v-model="useCredit" @quote="creditQuote = $event" @amount="creditAmount = $event" />
       <label v-if="!waitlist && paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand: no refund if I cancel or do not attend. If the host removes me, my online payment returns as Bookboll credit in the same currency. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
       <p v-if="!waitlist && paymentSummary?.onlineDue>0" class="jm-credit-preference">If the host or Bookboll cancels, your online payment is returned as Bookboll credit. For a bank refund, contact Bookboll from your wallet.</p>
       <!-- condensed marketplace waiver -->
@@ -123,7 +126,7 @@ function submit() {
 
       <div class="jm-actions">
         <button type="button" class="jm-cancel" @click="emit('close')">Cancel</button>
-        <button type="button" class="jm-send" :disabled="busy || (!waitlist && paymentSummary?.nonRefundable && !refundAccepted)" @click="submit">{{ busy ? 'Please wait…' : waitlist ? 'Join the waitlist' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? 'Continue to payment' : instant ? 'Agree & join' : 'Send request' }}</button>
+        <button type="button" class="jm-send" :disabled="busy || (!waitlist && paymentSummary?.nonRefundable && !refundAccepted)" @click="submit">{{ busy ? 'Please wait…' : waitlist ? 'Join the waitlist' : paymentOnly || (instant && paymentSummary?.onlineDue > 0) ? (useCredit && creditAmount >= Number(paymentSummary?.onlineDue) ? 'Pay with credit & join' : 'Continue to payment') : instant ? 'Agree & join' : 'Send request' }}</button>
       </div>
     </div>
   </div>

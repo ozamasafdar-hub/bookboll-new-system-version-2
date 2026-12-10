@@ -1,4 +1,5 @@
 <script setup>
+import { setMembershipCreditPreference } from '../data.js'
 /**
  * MyMemberships.vue — ONE page for everything membership (/my-memberships).
  * Top: the membership PASS (one QR member card, or legacy per-membership cards)
@@ -9,6 +10,7 @@ import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { billingDate, datedTermPricing, prepaidAccess } from '../../lib/membershipBilling.js'
 import { cardSetupReturn, cardSetupResult } from '../../lib/membershipCardSetup.js'
+import { apiFetch } from '../../lib/api.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { loadMySubscriptions, cancelMySubscription, loadOnlineMemberships, changeOnlineMembership, payMembershipRenewal, startMembershipCardSetup, confirmMembershipCardSetup } from '../../customer/data.js'
@@ -17,8 +19,13 @@ import { Dumbbell, CreditCard, CalendarClock, Gift, QrCode, ShieldCheck, AlertTr
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
 import OnlineMembershipCard from '../components/OnlineMembershipCard.vue'
+import CreditPaymentDialog from '../components/CreditPaymentDialog.vue'
 useSeo({ title: 'My memberships', noindex: true, path: '/my-memberships' })
 
+async function setCreditPreference(member,enabled){
+  pendingAction.value=true;onlineError.value=''
+  try{const result=await setMembershipCreditPreference(member.id,enabled);if(!result.success)throw Error(result.message);member.use_credit_for_renewals=enabled}catch(e){onlineError.value=e.message}finally{pendingAction.value=false}
+}
 const online = ref([]), onlineError = ref(''), pendingAction = ref(false)
 const paying = ref(null)
 const attempts = new Map()
@@ -79,7 +86,8 @@ const displayOnline = computed(() => {
   const priority = member => ['renew', 'resolve_invoice'].includes(member.payment_action?.kind) ? 0 : ['converted','cancelled','exhausted','expired'].includes(member.status) ? 2 : 1
   return [...online.value].sort((a, b) => priority(a) - priority(b))
 })
-async function payOnline(member) {
+const renewalMember=ref(null)
+async function payOnline(member,creditQuoteId=null) {
   if (pendingAction.value || member.payment_action?.kind !== 'renew') return
   const charge = member.payment_action.charge_id
   if (!attempts.has(charge)) attempts.set(charge, crypto.randomUUID())
@@ -87,7 +95,7 @@ async function payOnline(member) {
   paying.value = member.id
   onlineError.value = ''
   try {
-    const response = await payMembershipRenewal(member.id, charge, attempts.get(charge))
+    const response = await payMembershipRenewal(member.id, charge, attempts.get(charge),creditQuoteId)
     if (!response.success) {
       if ([409, 422].includes(response.status)) {
         attempts.delete(charge)
@@ -95,6 +103,7 @@ async function payOnline(member) {
       }
       throw Error(response.message || 'Could not open checkout. Please try again.')
     }
+    if (response.data.url==='/my-memberships') { renewalMember.value=null;await load();return }
     const url = new URL(response.data.url)
     if (url.origin !== 'https://checkout.stripe.com') throw Error('Could not open Stripe checkout. Please try again.')
     window.location.assign(url.href)
@@ -225,6 +234,7 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
 </script>
 
 <template>
+  <CreditPaymentDialog :open="Boolean(renewalMember)" :title="renewalMember?.program_name || renewalMember?.name || 'Renew your membership'" :currency="renewalMember?.payment_action?.currency" :amount="Number(renewalMember?.payment_action?.amount || 0)" :busy="pendingAction" :error="onlineError" @close="renewalMember=null" @pay="payOnline(renewalMember,$event)"/>
   <PersonalPage title="My memberships" description="Manage your plans, check renewal dates and find your entry pass.">
     <template #actions><router-link to="/programs" class="personal-button primary">Browse memberships</router-link></template>
     <div v-if="!isCustomer" class="mm-signin">
@@ -244,7 +254,7 @@ async function signIn() { if (await ensureSignedIn('see your memberships')) load
       <section v-if="online.length" class="online-plans">
         <h2>Your online memberships</h2>
         <OnlineMembershipCard v-for="member in displayOnline" :key="member.id" :membership="member"
-          :busy="pendingAction || checkingCard" :opening="paying === member.id" @pay="payOnline" @manage="manageOnline" @change-card="changeCard"/>
+          :busy="pendingAction || checkingCard" :opening="paying === member.id" @pay="renewalMember=$event;onlineError=''" @manage="manageOnline" @change-card="changeCard" @credit-preference="setCreditPreference"/>
       </section>
       <div v-if="!onlineError && !online.length && !subs.length && !hasPass" class="personal-empty">
         <Dumbbell :size="40" />

@@ -26,10 +26,15 @@ class CustomerBookingCredit
         $start = CarbonImmutable::parse($day.' '.substr((string)$game->start_time, -8), $zone);
         $end = CarbonImmutable::parse($day.' '.substr((string)$game->end_time, -8), $zone);
         if ($end->lte($start)) $end = $end->addDay();
+        $internal=$payment->method==='account_credit';
+        $uses=$internal?CreditUse::where('payment_id',$payment->id)->where('state','spent')->get():collect();
+        $backing=$internal?(int)$uses->sum(fn($u)=>$u->settlement_minor-$u->settlement_fee_minor):0;
+        abort_if($internal && ($uses->isEmpty() || $backing<=0),409,'Host earnings require completed credit payments.');
         Credit::firstOrCreate(['payment_id'=>$payment->id,'source_type'=>'event_earnings'], [
             'user_id'=>$host->id, 'game_id'=>$game->id, 'request_id'=>$request->id,
-            'currency'=>'AUD', 'amount_minor'=>0, 'native_currency'=>strtoupper($currency), 'native_amount_minor'=>$creditMinor, 'available_at'=>$end->setTimezone(config('app.timezone')),
-            'metadata'=>['event_title'=>$game->title, 'policy'=>'event-host-credit-native-v3','original_currency'=>$currency,'original_minor'=>$creditMinor],
+            'currency'=>'AUD', 'amount_minor'=>$backing, 'native_currency'=>strtoupper($currency), 'native_amount_minor'=>$creditMinor, 'available_at'=>$end->setTimezone(config('app.timezone')),
+            'metadata'=>['event_title'=>$game->title, 'policy'=>'event-host-credit-native-v3','original_currency'=>$currency,'original_minor'=>$creditMinor,
+                ...($internal?['funding'=>'credit_transfer','reserve_policy'=>'bookboll_guarantee_v2','funded_at'=>now()->toIso8601String(),'source_use_ids'=>$uses->pluck('id')->all()]:[])],
         ]);
         $this->syncPayment($payment);
     }
@@ -53,6 +58,8 @@ class CustomerBookingCredit
     public function banked(Credit $credit): bool
     {
         $p=$credit->payment;if(!$p)return false;
+        if (($credit->metadata['funding']??null)==='credit_transfer' || ($p->method==='account_credit' && Credit::where('payment_id',$p->id)->where('metadata->funding','credit_transfer')->exists())) return $p->method==='account_credit' && $p->status==='paid'
+            && CreditUse::where('payment_id',$p->id)->where('state','spent')->exists();
         return DB::table('stripe_wallet_payout_items as i')->join('bookboll_wise_deposits as d','d.stripe_payout','=','i.payout_id')
             ->join('stripe_wallet_payouts as po','po.payout_id','=','i.payout_id')
             ->where('i.charge_id',$p->charge_id)->where('i.balance_transaction_id',$p->processing_cost['balance_transaction_id']??'')
@@ -68,6 +75,13 @@ class CustomerBookingCredit
             User::whereKey($credit->user_id)->lockForUpdate()->firstOrFail();
             $credit=Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
             $credit->update(['revoked_at'=>$credit->revoked_at ?: now(), 'metadata'=>array_merge($credit->metadata??[], ['revocation_reason'=>$reason])]);
+            if ($reason==='joiner_cancelled_non_refundable' && ($credit->metadata['funding']??'')==='credit_transfer') {
+                $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
+                $account->entries()->firstOrCreate(['event_key'=>'event-credit-forfeit:'.$credit->id],[
+                    'payment_id'=>$credit->payment_id,'type'=>'event_credit_forfeited','amount_minor'=>$credit->amount_minor,
+                    'description'=>'Event payment retained after participant cancellation',
+                    'metadata'=>['credit_id'=>$credit->id,'hosted_game_id'=>$credit->game_id]]);
+            }
         });
     }
 
@@ -96,6 +110,8 @@ class CustomerBookingCredit
     private function ready(Credit $credit): bool
     {
         $p=$credit->payment;
+        if (($credit->metadata['funding']??null)==='credit_transfer') return !$credit->blocked_at && !$credit->revoked_at
+            && $credit->available_at->lte(now()) && $credit->amount_minor>0 && $this->banked($credit) && !$this->loss($credit);
         if ($credit->source_type==='refund_credit') return !$credit->blocked_at && !$credit->revoked_at
             && $credit->available_at->lte(now()) && $credit->currency==='AUD' && $credit->amount_minor>0
             && !empty($credit->metadata['funded_at']) && $p?->paymentRefund?->delivery_method==='bookboll_credit'
@@ -109,7 +125,7 @@ class CustomerBookingCredit
     {
         $credits=Credit::where('user_id',$user->id)->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
             ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund',
-                'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'game','request'])->orderByDesc('id')->get();
+                'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'uses.payment','game','request'])->orderByDesc('id')->get();
         $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
         foreach ($credits as $c) {
             $used=(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum('amount_minor');
@@ -135,7 +151,7 @@ class CustomerBookingCredit
                 'bank_refunds'=>\App\Models\CustomerCreditBankRefund::where('credit_id',$c->id)->get(['id','amount_minor','currency','status','created_at'])->toArray()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
                 'original_minor'=>$c->metadata['original_minor']??null,'settlement_pending'=>$c->amount_minor===0,'blocked_reason'=>$c->blocked_reason,
-                'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
+                'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'source_type'=>$u->payment?->source_type,'title'=>$u->payment?->financial_context['membership_title']??$u->payment?->financial_context['event_title']??null,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
             unset($balance);
         }
         foreach ($balances as &$b) { $b['debt_minor']=max(0,-$b['available_minor']); $b['available_minor']=max(0,$b['available_minor']); }
@@ -164,6 +180,31 @@ class CustomerBookingCredit
         abort_unless($payments->every(fn($p)=>($p->financial_context['operator']??'')==='bookboll'
             || (($p->financial_context['operator']??'')==='provider' && ($p->financial_context['wallet_version']??0)===2
                 && (int)($p->financial_context['business_id']??0)>0)),422,'Booking credit requires a current pooled-wallet booking.');
+        return $this->reservePayments($user, $payments, $quoteId);
+    }
+
+    /** Reserve from the same locked lots used by bookings and bank refunds. */
+    public function reserveSale(User $user, Payment $payment, string $quoteId): ?Payment
+    {
+        return DB::transaction(function () use ($user, $payment, $quoteId) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $payment = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            abort_unless((int)$payment->user_id === (int)$user->id
+                && in_array($payment->source_type, ['event_join', 'membership'], true), 403);
+            if ($id = $payment->financial_context['booking_credit_tender_id'] ?? null) {
+                $tender = Payment::findOrFail($id);
+                abort_unless(($tender->financial_context['credit_quote_id'] ?? null) === $quoteId, 409, 'This payment already has a credit reservation.');
+                return $tender;
+            }
+            abort_unless($payment->status === 'pending' && $payment->method === 'online', 409, 'This payment cannot reserve credit.');
+            $this->reservePayments($user, collect([$payment]), $quoteId);
+            return Payment::findOrFail($payment->fresh()->financial_context['booking_credit_tender_id']);
+        });
+    }
+
+    private function reservePayments(User $user, $payments, ?string $quoteId): int
+    {
         abort_unless($payments->pluck('currency')->unique()->count()===1,422,'Choose one booking currency per checkout.');
         $currency=$payments->first()->currency;
         $quote=DB::table('customer_credit_quotes')->where('id',$quoteId)->where('user_id',$user->id)->lockForUpdate()->first();
@@ -180,15 +221,17 @@ class CustomerBookingCredit
             if ($take<=0) break;
             $aud=intdiv(($total+$take)*(int)$quote->aud_minor,(int)$quote->native_minor)-$audAllocated;
             abort_unless($aud>0,422,'This booking is too small for a credit allocation.');
-            $fee=SettlementWalletLedger::bookingFee($p);
+            $fee=$p->booking_id ? SettlementWalletLedger::bookingFee($p) : (int)($p->financial_context['net_fee_minor'] ?? 0);
             $creditFee=(int)round($fee*$take/max(1,$gross));
             $context=$p->financial_context??[];
+            // Dashboard collection commission applies only to newly collected cash.
+            if (!empty($context['online_collection_fee'])) $creditFee=0;
             $creditContext=array_merge($context,['total_minor'=>$take,'net_fee_minor'=>$creditFee,'booking_credit'=>true,'processing_fee_policy'=>null,
                 'credit_aud_minor'=>$aud,'credit_quote_id'=>$quote->id,'credit_rate'=>json_decode($quote->rate,true)]);
             if ($p->type==='deposit') $creditContext['deposit_minor']=$take;
             $tender=Payment::create(['booking_id'=>$p->booking_id,'user_id'=>$user->id,'type'=>$p->type,'method'=>'account_credit','status'=>'pending',
                 'payment_id'=>'CREDIT-'.\Illuminate\Support\Str::uuid(),
-                'source_type'=>'booking_credit','amount'=>Money::toMajor($take,$currency),'currency'=>$currency,'date'=>now()->toDateString(),
+                'source_type'=>$p->booking_id?'booking_credit':$p->source_type,'amount'=>Money::toMajor($take,$currency),'currency'=>$currency,'date'=>now()->toDateString(),
                 'recipient'=>$p->recipient,'notes'=>'Booking credit reserved','financial_context'=>$creditContext]);
             $left=$take; $allocated=0; $audFee=(int)round($aud*$creditFee/max(1,$take));
             foreach ($credits as $c) {
@@ -218,6 +261,13 @@ class CustomerBookingCredit
             abort_unless($left===0,409,'Booking credit changed. Please try again.');
             $context['total_minor']=$gross-$take; $context['net_fee_minor']=$fee-$creditFee;
             $context['booking_credit_tender_id']=$tender->id;
+            if ($p->source_type==='event_join') {
+                $creditContext['host_credit_minor']=$take-$creditFee;
+                $creditContext['platform_fee_minor']=$creditFee;
+                $tender->update(['financial_context'=>$creditContext]);
+                $context['host_credit_minor']=$gross-$take-($fee-$creditFee);
+                $context['platform_fee_minor']=$fee-$creditFee;
+            }
             if ($p->type==='deposit') $context['deposit_minor']=$gross-$take;
             $p->update(['amount'=>Money::toMajor($gross-$take,$currency),'financial_context'=>$context,'status'=>$gross===$take?'cancelled':'pending']);
             $p->ownedAllocations()->delete();
@@ -232,22 +282,27 @@ class CustomerBookingCredit
 
     public function consumeBookings(array $bookingIds): void
     {
+        $this->consumePayments(Payment::whereIn('booking_id',$bookingIds)->where('method','account_credit')->pluck('id')->all());
+    }
+
+    public function consumePayments(array $paymentIds): void
+    {
         app(FinancialHandoverAccounting::class)->lockPayoutOwner();
-        foreach (CreditUse::whereIn('booking_id',$bookingIds)->where('state','reserved')->with('credit.payment')->orderBy('id')->get() as $use) {
+        foreach (CreditUse::whereIn('payment_id',$paymentIds)->where('state','reserved')->with('credit.payment')->orderBy('id')->get() as $use) {
             User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
             $use=CreditUse::whereKey($use->id)->lockForUpdate()->firstOrFail();
             if ($use->state!=='reserved') continue;
             $credit=$use->credit;
             $source=Payment::whereKey($credit->payment_id)->lockForUpdate()->firstOrFail();
             $credit->setRelation('payment',$source); $cost=$source->processing_cost;
-            abort_unless($this->ready($credit) && $this->loss($credit)===0,409,'Reserved booking credit needs review before this booking can be confirmed.');
+            abort_unless($this->ready($credit) && $this->loss($credit)===0,409,'Reserved credit needs review before this payment can be confirmed.');
             $settlement=$use->tender_aud_minor ?? $use->amount_minor; $fee=$use->fee_minor;
             $use->update(['state'=>'spent','settlement_minor'=>$settlement,'settlement_fee_minor'=>$fee]);
             $this->postUse($use,false);
         }
-        foreach (Payment::whereIn('booking_id',$bookingIds)->where('method','account_credit')->where('status','pending')->get() as $payment) {
-            $payment->update(['status'=>'paid','paid_at'=>now(),'notes'=>'Paid with non-withdrawable booking credit']);
-            if ($quote=\App\Models\LoyaltyCheckoutQuote::where('quote_id',$payment->booking?->loyalty_quote_id)->first()) app(LoyaltyRedemptionService::class)->consume($quote,$payment->booking_id);
+        foreach (Payment::whereIn('id',$paymentIds)->where('method','account_credit')->where('status','pending')->get() as $payment) {
+            $payment->update(['status'=>'paid','paid_at'=>now(),'notes'=>'Paid with Bookboll credit']);
+            if ($payment->booking?->loyalty_quote_id && ($quote=\App\Models\LoyaltyCheckoutQuote::where('quote_id',$payment->booking->loyalty_quote_id)->first())) app(LoyaltyRedemptionService::class)->consume($quote,$payment->booking_id);
         }
     }
 
@@ -282,7 +337,7 @@ class CustomerBookingCredit
             $debt=0; $cover=0; $evidence=[];
             foreach ($credits as $c) {
                 $cost=$c->payment?->processing_cost??[];
-                $backing=$c->source_type==='refund_credit' ? $c->amount_minor : max(0,(int)($cost['settlement_payment_minor']??0)-(int)($cost['settlement_bookboll_fee_minor']??0));
+                $backing=($c->source_type==='refund_credit' || ($c->metadata['funding']??'')==='credit_transfer') ? $c->amount_minor : max(0,(int)($cost['settlement_payment_minor']??0)-(int)($cost['settlement_bookboll_fee_minor']??0));
                 $spent=(int)$c->uses->where('state','spent')->sum('amount_minor');
                 $remaining=$c->amount_minor-$this->loss($c)-CustomerCreditBankRefunds::reserved($c)-$spent-($pendingRecovery[$c->id]??0);
                 if ($remaining<0) {
@@ -346,6 +401,19 @@ class CustomerBookingCredit
     private function postUse(CreditUse $use, bool $reverse): void
     {
         $p=$use->payment; $context=$p->financial_context; $source=$use->credit->payment;
+        if ($p->source_type==='event_join') {
+            // Event credit remains a customer liability. Transfer the host's
+            // portion into an event earnings lot; only the fee is income.
+            $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
+            $sign=$reverse?-1:1;
+            $income=$use->settlement_fee_minor-($use->settlement_minor-$use->amount_minor);
+            $account->entries()->firstOrCreate(['event_key'=>'event-credit:'.$use->id.($reverse?':return':'')],[
+                'payment_id'=>$source->id,'type'=>$reverse?'event_credit_return':'event_credit_income',
+                'amount_minor'=>$sign*$income,'description'=>$reverse?'Event credit returned':'Event fee · paid with credit',
+                'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'hosted_game_id'=>$context['hosted_game_id']]]);
+            return;
+        }
+        $label=$p->booking?->booking_id ?: ($context['membership_title']??$p->payment_id);
         $company=($context['operator']??'')==='bookboll' ? $use->settlement_minor : $use->settlement_fee_minor;
         $retained=$reverse && ($context['operator']??'')==='provider' && !empty($use->metadata['return_retains_platform_fee']);
         if($retained)$company=0;
@@ -358,8 +426,8 @@ class CustomerBookingCredit
             $available=$reverse?($original?->available_at ?? now()):now()->addDays(7);
             $ledger->entry($w,'booking-credit:'.$use->id.$suffix,$reverse?'booking_credit_return':'booking_credit_payment',$sign*($provider-($retained?$use->settlement_fee_minor:0)),$available,[
                 'booking_id'=>$use->booking_id,'payment_id'=>$source->id,'channel'=>$context['channel']??'marketplace',
-                'stripe_settlement_required'=>self::reservesReceipt($use->credit),
-                'description'=>($reverse?'Booking credit returned':'Paid with booking credit').' · '.$p->booking?->booking_id,
+                'stripe_settlement_required'=>self::reservesReceipt($use->credit) && ($use->credit->metadata['funding']??'')!=='credit_transfer',
+                'description'=>($reverse?'Credit returned':'Paid with credit').' · '.$label,
                 'metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id,'source_payment_id'=>$source->id,
                     'retained_platform_fee_minor'=>$retained?$use->settlement_fee_minor:0,
                     'release_policy'=>self::reservesReceipt($use->credit)?'customer_credit_reserve':'cleared_customer_credit']]);
@@ -375,7 +443,7 @@ class CustomerBookingCredit
             $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
             BookbollTreasuryEntry::firstOrCreate(['event_key'=>'booking-credit-fx:'.$use->id.$suffix],[
                 'account_id'=>$account->id,'type'=>$reverse?'booking_credit_fx_return':'booking_credit_fx','amount_minor'=>-$sign*$fx,
-                'payment_id'=>$source->id,'description'=>($reverse?'Reversed credit exchange difference':'Credit exchange difference').' · '.$p->booking?->booking_id,
+                'payment_id'=>$source->id,'description'=>($reverse?'Reversed credit exchange difference':'Credit exchange difference').' · '.$label,
                 'metadata'=>['credit_use_id'=>$use->id,'booking_id'=>$use->booking_id,'credit_payment_id'=>$p->id,'payer'=>'bookboll',
                     'backing_aud_minor'=>$use->amount_minor,'tender_aud_minor'=>$use->settlement_minor]]);
         }
@@ -383,15 +451,20 @@ class CustomerBookingCredit
             $account=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
             BookbollTreasuryEntry::firstOrCreate(['event_key'=>'booking-credit:'.$use->id.$suffix],[
                 'account_id'=>$account->id,'type'=>$reverse?'booking_credit_return':'booking_credit_income','amount_minor'=>$sign*$company,
-                'payment_id'=>$source->id,'description'=>($reverse?'Booking credit returned':'Booking paid with credit').' · '.$p->booking?->booking_id,
+                'payment_id'=>$source->id,'description'=>($reverse?'Credit returned':'Paid with credit').' · '.$label,
                 'metadata'=>['credit_use_id'=>$use->id,'booking_id'=>$use->booking_id,'credit_payment_id'=>$p->id]]);
         }
     }
 
     public function cancelBooking(Booking $booking, bool $refundPaid, bool $refundDeposit = false, bool $retainPlatformFee = false): void
     {
+        $this->returnPayments(Payment::where('booking_id',$booking->id)->where('method','account_credit')->pluck('id')->all(), $refundPaid, $refundDeposit, $retainPlatformFee);
+    }
+
+    public function returnPayments(array $paymentIds, bool $refundPaid = true, bool $refundDeposit = true, bool $retainPlatformFee = false): void
+    {
         app(FinancialHandoverAccounting::class)->lockPayoutOwner();
-        foreach (CreditUse::where('booking_id',$booking->id)->whereIn('state',['reserved','spent'])->with('credit')->orderBy('id')->get() as $use) {
+        foreach (CreditUse::whereIn('payment_id',$paymentIds)->whereIn('state',['reserved','spent'])->with('credit')->orderBy('id')->get() as $use) {
             User::whereKey($use->credit->user_id)->lockForUpdate()->firstOrFail();
             $use=CreditUse::whereKey($use->id)->lockForUpdate()->firstOrFail();
             if ($use->state==='spent' && (!$refundPaid || ($use->payment->type==='deposit' && !$refundDeposit))) continue;
@@ -408,13 +481,13 @@ class CustomerBookingCredit
                 $returnShortfall=max(0,max(0,-$after)-max(0,-$before));
             }
             $paid=$use->state==='spent';
-            $use->update(['state'=>$paid?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],[
+            $use->update(['state'=>$paid && $use->payment->source_type!=='event_join'?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],[
                 'return_provider_shortfall_minor'=>$returnShortfall,
                 'return_reserve_policy'=>'bookboll_guarantee_v2',
             ])]);
             $use->payment->update(['status'=>$paid?'refunded':'cancelled']);
         }
-        $this->reconcileReturns($booking->id);
+        $this->reconcileReturns();
     }
 
     /** Refund reversals debit recipients first. Bookboll guarantees new returns

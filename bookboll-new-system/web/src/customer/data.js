@@ -155,10 +155,10 @@ export function loadOnlineMemberships(program = null) {
   if (program) query.program = program
   return apiFetch('/marketplace/my-online-memberships', { query })
 }
-export function payMembershipRenewal(memberId, chargeId, requestId) {
+export function payMembershipRenewal(memberId, chargeId, requestId, creditQuoteId=null) {
   return apiFetch(`/marketplace/my-online-memberships/${encodeURIComponent(memberId)}/pay`, {
     method: 'POST',
-    body: { charge_id: chargeId, request_id: requestId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+    body: { charge_id: chargeId, request_id: requestId, credit_quote_id:creditQuoteId, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
   })
 }
 export function changeOnlineMembership(id, action) {
@@ -179,9 +179,9 @@ export function confirmMembershipCardSetup(memberId, requestId, cancelled) {
   })
 }
 
-export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted, promocode = null) {
+export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted, promocode = null, creditQuoteId = null, useCreditForRenewals = false) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
-    method: 'POST', body: { request_id: requestId, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), ...(promocode ? { promocode } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+    method: 'POST', body: { request_id: requestId, credit_quote_id:creditQuoteId, use_credit_for_renewals:useCreditForRenewals, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), ...(promocode ? { promocode } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
   })
 }
 
@@ -204,3 +204,7 @@ export async function cancelMySubscription(subId) {
 }
 
 // ── Hosted games in a city (resilient if the table isn't migrated yet) ─────────
+
+export function setMembershipCreditPreference(memberId,enabled) {
+  return apiFetch(`/marketplace/my-online-memberships/${memberId}/credit-preference`, {method:'POST',body:{enabled,brand_owner:brandOwnerId?String(brandOwnerId):null}})
+}
