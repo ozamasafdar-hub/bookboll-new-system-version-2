@@ -13,7 +13,7 @@ import {
   fetchBookingsDashboard, fetchBookingsForExport, cancelDashboardBooking, firstError,
 } from '../lib/bookings.js'
 import { pushToast } from '../lib/toast.js'
-import { Search, Plus, Download, Eye, Pencil, X, TriangleAlert as AlertTriangle, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, FileDown, ListFilter as Filter, RotateCcw, BookOpen, Loader } from 'lucide-vue-next'
+import { Search, Plus, Download, Eye, Pencil, X, TriangleAlert as AlertTriangle, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, FileDown, ListFilter as Filter, RotateCcw, BookOpen, Loader, History, CalendarDays } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import { openCustomer } from '../lib/customerModal.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -180,6 +180,12 @@ const METHOD_OPTIONS = [
 // ── Sorting ───────────────────────────────────────────────────────────────────
 const sortCol = ref('created_at')
 const sortDir = ref('desc')
+const recordView = ref('latest')
+function selectRecordView(view) {
+  recordView.value = view
+  sortCol.value = view === 'upcoming' ? 'booking_date' : 'created_at'
+  sortDir.value = view === 'upcoming' ? 'asc' : 'desc'
+}
 
 function toggleSort(col) {
   if (sortCol.value === col) {
@@ -224,6 +230,7 @@ function queryParams() {
     purpose:filterPurpose.value,
     business_id:filterBusiness.value,
     date_basis:dateBasis.value,
+    record_view:recordView.value,
     page: page.value,
     per_page: perPage.value,
     search: search.value.trim(),
@@ -309,6 +316,7 @@ function countryOfBooking(bk) { return bk?.country_id || null }
 function cityOfBooking(bk)    { return bk?.city_id || null }
 
 onMounted(()=>{
+  if(route.query.record_view==='upcoming') selectRecordView('upcoming')
   const arrays={status:filterStatus,payment_status:filterPayment,payment_method:filterMethod,currency:filterCurrency,kind:filterKind,channel:filterChannel,listing_id:filterListing,venue_id:filterVenue,country_id:filterCountry,city_id:filterCity,purpose:filterPurpose,business_id:filterBusiness}
   for(const [key,target] of Object.entries(arrays)) if(route.query[key]) target.value=String(route.query[key]).split(',').filter(Boolean)
   for(const [key,target] of Object.entries({search,date_from:filterDateFrom,date_to:filterDateTo,created_from:filterCreatedFrom,created_to:filterCreatedTo,date_basis:dateBasis})) if(route.query[key]) target.value=String(route.query[key])
@@ -359,6 +367,7 @@ function resetFilters(options={}) {
   filterDateFrom.value = filterDateTo.value = ''
   filterCreatedFrom.value = filterCreatedTo.value = ''
   search.value = ''
+  selectRecordView('latest')
   filterPurpose.value=[]; filterBusiness.value=[]; period.value='all'; dateBasis.value='booking'
 }
 
@@ -397,7 +406,7 @@ watch([
   filterStatus, filterPayment, filterKind, filterChannel, filterMethod, filterCurrency,
   filterListing, filterVenue, filterCountry, filterCity,
   filterDateFrom, filterDateTo, filterCreatedFrom, filterCreatedTo,
-  sortCol, sortDir, perPage,
+  sortCol, sortDir, perPage, recordView,
 ], () => { ++loadSeq; loading.value=true; page.value=1; clearTimeout(searchTimer); searchTimer=setTimeout(load,250) },{deep:true,flush:'sync'})
 watch(currentOwnerUserId,()=>{ resetFilters(); load() })
 
@@ -645,7 +654,12 @@ async function exportCSV(useFilters) {
     <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><template v-else-if="activity && !invalidDates && !loadError"><BookingComparison :data="activity" :customers="customerAnalytics" :listings="comparisonListings" :venues="comparisonVenues" :search="search" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" /><BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template></template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
-      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p></div><router-link to="/dashboard">Activity analytics</router-link></div>
+      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p>
+        <div class="bk-record-view" role="group" aria-label="Booking view">
+          <button :aria-pressed="recordView==='latest'" @click="selectRecordView('latest')"><History :size="15"/>Latest added</button>
+          <button :aria-pressed="recordView==='upcoming'" @click="selectRecordView('upcoming')"><CalendarDays :size="15"/>Upcoming</button>
+        </div>
+      </div><router-link to="/dashboard">Activity analytics</router-link></div>
 
       <!-- ── Table ──────────────────────────────────────────────────────────── -->
       <div class="table-wrap">
@@ -756,6 +770,10 @@ async function exportCSV(useFilters) {
 
 <style scoped>
 .bk-payment-deadline{display:block;color:#94600c;font-size:11px;line-height:1.5;margin-top:6px;max-width:160px}
+.bk-record-view{display:inline-flex;gap:4px;padding:4px;margin-top:14px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+.bk-record-view button{display:flex;align-items:center;gap:7px;min-height:38px;padding:8px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-muted);font:inherit;font-size:12px;cursor:pointer}
+.bk-record-view button[aria-pressed=true]{color:var(--primary);background:var(--surface);border-color:color-mix(in srgb,var(--primary) 25%,var(--border));font-weight:600}
+@media(max-width:550px){.bk-records-head{flex-wrap:wrap}.bk-record-view{display:flex}.bk-record-view button{flex:1;justify-content:center}}
 
 .bk-quick{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 18px}.bk-quick button{border:1px solid var(--border);background:var(--surface);color:var(--muted);padding:8px 12px;border-radius:7px;font-size:12px;cursor:pointer}.bk-quick button.on{border-color:var(--primary);color:var(--primary);background:color-mix(in srgb,var(--primary) 8%,var(--surface))}
 .bk-period{display:flex;align-items:end;flex-wrap:wrap;gap:14px;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}

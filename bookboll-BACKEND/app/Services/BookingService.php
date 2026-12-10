@@ -4397,6 +4397,7 @@ class BookingService
             'date_from'=>'nullable|date_format:Y-m-d', 'date_to'=>'nullable|date_format:Y-m-d'.($request->filled('date_from') ? '|after_or_equal:date_from' : ''),
             'created_from'=>'nullable|date_format:Y-m-d', 'created_to'=>'nullable|date_format:Y-m-d'.($request->filled('created_from') ? '|after_or_equal:created_from' : ''),
             'date_basis'=>'nullable|in:booking,created', 'search'=>'nullable|string|max:200', 'customer_id'=>'nullable|integer|min:1',
+            'record_view'=>'nullable|in:latest,upcoming',
         ]);
         $filters = $this->dashboardFilters($request);
         \Illuminate\Support\Facades\Validator::make($filters,[
@@ -4504,6 +4505,7 @@ class BookingService
             'purpose'        => $arr($request->input('purpose')),
             'business_id'    => $arr($request->input('business_id')),
             'date_basis'     => (string)$request->input('date_basis','booking'),
+            'record_view'    => (string)$request->input('record_view','latest'),
             'listing_id'     => $arr($request->input('listing_id')),
             'venue_id'       => $arr($request->input('venue_id')),
             'country_id'     => $arr($request->input('country_id')),
@@ -4512,8 +4514,8 @@ class BookingService
             'date_to'        => (string) $request->input('date_to', ''),
             'created_from'   => (string) $request->input('created_from', ''),
             'created_to'     => (string) $request->input('created_to', ''),
-            'sort'           => (string) $request->input('sort', 'created_at'),
-            'sort_dir'       => strtolower((string) $request->input('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc',
+            'sort'           => (string) $request->input('sort', $request->input('record_view') === 'upcoming' ? 'booking_date' : 'created_at'),
+            'sort_dir'       => strtolower((string) $request->input('sort_dir', $request->input('record_view') === 'upcoming' ? 'asc' : 'desc')) === 'asc' ? 'asc' : 'desc',
         ];
     }
 
@@ -4657,6 +4659,21 @@ class BookingService
         if ($f['date_to'] !== '')      { $query->whereDate($dateColumn, '<=', $f['date_to']); }
         if ($f['created_from'] !== '') { $query->whereDate('bookings.created_at', '>=', $f['created_from']); }
         if ($f['created_to'] !== '')   { $query->whereDate('bookings.created_at', '<=', $f['created_to']); }
+        if (($f['record_view'] ?? 'latest') === 'upcoming') {
+            $query->whereIn(DB::raw(BookingActivity::statusSql()), ['pending','confirmed']);
+            $venues = Venue::whereIn('id', (clone $query)->reorder()->select('bookings.venue_id'))
+                ->get(['id','timezone_override'])->groupBy(fn($venue) => $venue->timezone_override ?: config('app.timezone'));
+            $query->where(function ($groups) use ($venues) {
+                $groups->whereRaw('1 = 0');
+                foreach ($venues as $zone => $rows) {
+                    $local = now($zone);
+                    $groups->orWhere(fn($q) => $q->whereIn('bookings.venue_id',$rows->pluck('id'))
+                        ->where(fn($time) => $time->whereDate('bookings.date','>',$local->toDateString())
+                            ->orWhere(fn($today) => $today->whereDate('bookings.date',$local->toDateString())
+                                ->where('bookings.start_time','>=',$local->format('H:i:s')))));
+                }
+            });
+        }
     }
 
     /** venue/event/membership and marketplace/provider_site/manual/auto → raw origins. */

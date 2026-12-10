@@ -31,6 +31,23 @@ function activityReport($test,array $filters=[]) {
     return $test->getJson('/api/admin/bookings/dashboard?'.http_build_query(array_merge(['with_activity'=>1],$filters)));
 }
 
+it('defaults to latest added and selects upcoming reservations in venue local time',function(){
+    $this->travelTo(\Carbon\Carbon::parse('2026-12-10 12:00:00','Asia/Qatar'));
+    $this->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $past=activityBooking($this,['date'=>'2026-12-10','start_time'=>'11:00']);
+    $near=activityBooking($this,['date'=>'2026-12-10','start_time'=>'13:00']);
+    $far=activityBooking($this,['date'=>'2026-12-11']);
+    activityBooking($this,['date'=>'2026-12-11','status'=>'cancelled']);
+    $remote=Venue::create(['name'=>'Pacific test','status'=>'active','currency_override'=>'CAD','timezone_override'=>'America/Vancouver']);
+    $localPast=activityBooking($this,['venue_id'=>$remote->id,'date'=>'2026-12-10','start_time'=>'00:30']);
+    $localFuture=activityBooking($this,['venue_id'=>$remote->id,'date'=>'2026-12-10','start_time'=>'02:00']);
+    expect(activityReport($this)->assertOk()->json('data.bookings.0.id'))->toBe((string)$localFuture->id);
+    $result=activityReport($this,['record_view'=>'upcoming'])->assertOk()->json('data');
+    expect(collect($result['bookings'])->pluck('id')->all())->toBe(array_map('strval',[$localFuture->id,$near->id,$far->id]))
+        ->and($result['pagination']['total'])->toBe(3)->and($result['activity']['matched'])->toBe(3);
+    $this->travelBack();
+});
+
 it('returns identical compact table totals without calculating unused analytics', function () {
     activityBooking($this);
     activityBooking($this);
