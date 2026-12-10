@@ -760,7 +760,7 @@ watch(() => currentUser.value?.id, () => load())
 
 const platformTeam = computed(() =>
   allUsers.value.filter(u => {
-    const isPlatformMember = ['super_admin', 'country_admin', 'platform_staff', 'admin'].includes(u.role) ||
+    const isPlatformMember = PLATFORM_ROLES.includes(u.role) || u.role === 'country_admin' ||
       (isProviderScopedRole(u.role) && !u.owner_user_id)
     return isPlatformMember && !u.business_id && !u.owner_user_id
   })
