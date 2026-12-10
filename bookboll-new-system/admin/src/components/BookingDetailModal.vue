@@ -364,6 +364,7 @@ async function saveEdit() {
 
 // ── Mark as paid ──────────────────────────────────────────────────────────────
 const collectFor  = ref(null)   // pending payment row open in the Accept Payment sheet
+const collectChecking = ref(false), collectNotice = ref(''), collectNoticeError = ref(false)
 const markMethod  = ref('')     // collection method — staff must pick one, nothing preselected
 const markSaving  = ref(false)
 const COLLECT_METHODS = [
@@ -390,6 +391,7 @@ const makeRef = (b) => (b ? bookingRefLabel(b) : '')
 
 watch(() => props.bookingId, async (id) => {
   const request = ++bookingRequest
+  collectChecking.value=false;collectNotice.value='';collectNoticeError.value=false
   cancelOpen.value=false;cancelReason.value='';cancelError.value=''
   loadError.value = ''
   if (!id) { booking.value = null; loading.value = false; clearInterval(payQrTimer); return }
@@ -441,8 +443,8 @@ watch(() => props.bookingId, async (id) => {
     // Accept Payment sheet for that pending installment.
     if (props.collectPaymentId && booking.value) {
       const want = String(props.collectPaymentId)
-      const row = payments.value.find(p => String(p.id) === want && (p.status === 'pending' || p.status === 'unpaid'))
-      if (row) openCollect(row)
+      const row = payments.value.find(p => String(p.id) === want) || { id: want }
+      openCollect(row)
     }
   } catch (e) {
     if (request === bookingRequest) loadError.value = e.message
@@ -645,7 +647,41 @@ const qrPayAvailable = computed(() => {
 const payLink = computed(() => payLinkOverride.value)
 const collectRowPaid = computed(() => !!collectFor.value && (onlineCollection.value?.status === 'paid' && payLink.value || payments.value.find(p => p.id === collectFor.value.id)?.status === 'paid'))
 async function openCollect(pmt) {
-  if ((booking.value?.history_readonly && !booking.value?.can_collect_remaining) || booking.value?.fulfillment_only || !activeBooking.value || !can(CAP.ACCEPT_PAYMENTS) || !['pending','unpaid'].includes(pmt.status) || pmt.method === 'online') return
+  if (collectChecking.value || inBusinessSupport || !booking.value || !can(CAP.ACCEPT_PAYMENTS)) return
+  const request = bookingRequest, bookingId = booking.value.id
+  collectChecking.value=true;collectNotice.value='';collectNoticeError.value=false
+  try {
+    // The detail drawer may predate a successful checkout in another tab.
+    // Never show collection choices until the server confirms this receipt is still due.
+    const crm = await fetchBookingCrm(bookingId)
+    if (request !== bookingRequest || booking.value?.id !== bookingId) return
+    if (!crm.success || !crm.data?.booking) throw new Error(firstError(crm, 'Could not check payment status. Please try again.'))
+    const d = crm.data
+    booking.value=d.booking;payments.value=d.payments || [];auditLogs.value=d.audit_logs || []
+    customer.value=d.customer || null;contact.value=d.customer_contact || null
+    listing.value=d.listing || null;location.value=d.location || null
+    ownerWallets.value=d.wallets || [];onlinePaymentReady.value=d.online_payment_ready===true
+    collectionFee.value=d.collection_fee;onlineCollection.value=d.online_collection || null
+    existingPromo.value=d.existing_promo || (Number(d.booking.discount)>0 ? {code:'',discount_amount:Number(d.booking.discount)} : null)
+    emit('updated',booking.value)
+    if (!activeBooking.value || booking.value.fulfillment_only || (booking.value.history_readonly && !booking.value.can_collect_remaining)) {
+      collectNotice.value='This booking is no longer available for payment collection. Details updated.'
+      return
+    }
+    const fresh = payments.value.find(p=>String(p.id)===String(pmt.id))
+    if (!fresh || !['pending','unpaid'].includes(fresh.status) || fresh.method==='online' || (Number(fresh.amount)<=0 && Number(pmt.amount)>0)) {
+      const onlinePaid = fresh?.status==='paid' && fresh.method==='online' || (totalPending.value===0 && payments.value.some(p=>p.status==='paid' && p.method==='online'))
+      collectNotice.value=onlinePaid ? 'Already paid online. Booking details updated.' : fresh?.status==='paid' ? 'Payment already received. Booking details updated.' : 'Payment status changed. Booking details updated; no payment was collected.'
+      pushToast(collectNotice.value, 'success', 6000)
+      return
+    }
+    pmt = fresh
+  } catch (e) {
+    if (request === bookingRequest && booking.value?.id === bookingId) {collectNotice.value=e.message || 'Could not check payment status. Please try again.';collectNoticeError.value=true}
+    return
+  } finally {
+    if (request === bookingRequest) collectChecking.value=false
+  }
   promoApplied.value=null;promoCode.value='';promoError.value='';promoOpen.value=false
   collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
   payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
@@ -1055,6 +1091,7 @@ function paymentStatusLabel(status) {
           <!-- ── Booking Payments ───────────────────────────────── -->
           <section v-if="!booking.fulfillment_only" class="bdm-section">
             <div class="bdm-section-header"><CreditCard :size="15" />Booking payments</div>
+            <p v-if="collectNotice" :role="collectNoticeError?'alert':'status'" class="bdm-collection-notice" :class="{error:collectNoticeError}"><AlertCircle v-if="collectNoticeError" :size="18"/><Check v-else :size="18"/>{{collectNotice}}</p>
 
             <div v-if="!visiblePayments.length" class="bdm-empty-state">No payment records found</div>
 
@@ -1083,8 +1120,9 @@ function paymentStatusLabel(status) {
               <p v-if="inBusinessSupport&&activeBooking&&pmt.status==='pending'&&pmt.method!=='online'" class="bdm-activity-sub">Payment collection is restricted in support sessions. Use your authorised business or superadmin account.</p>
               <!-- ONE collect button → the Accept Payment sheet (methods + link + QR) -->
               <div v-if="(!booking.history_readonly || booking.can_collect_remaining) && !booking.fulfillment_only && !inBusinessSupport && activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
-                <button class="bdm-btn-mark" @click="openCollect(pmt)">
-                  Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+                <button class="bdm-btn-mark" :disabled="collectChecking" :aria-busy="collectChecking" @click="openCollect(pmt)">
+                  <template v-if="collectChecking"><Loader :size="15"/>Checking payment…</template>
+                  <template v-else>Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</template>
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>
                 </button>
               </div>
@@ -1896,3 +1934,5 @@ function paymentStatusLabel(status) {
 @media(max-width:360px){.collection-choices{grid-template-columns:1fr}.collection-choices button{display:flex;align-items:center;justify-content:space-between;gap:8px}.collection-choices small{max-width:135px;margin:0}.bdm-collect-body{padding:12px}}
 .bdm-reservation{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px}.bdm-reservation-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.bdm-reservation-head>span{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)}.bdm-reservation-head button,.bdm-customer-edit{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;border:1px solid var(--border,#dbe4ec);background:var(--surface,#fff);color:#1554be;border-radius:8px;padding:8px 12px;cursor:pointer}.bdm-customer-edit{margin-left:auto;flex:none}.bdm-reservation h3{font-size:17px;line-height:1.45;margin:14px 0 8px}.bdm-reservation p{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;color:var(--text-secondary);margin:0}.bdm-reservation svg{flex:none}.bdm-reservation-time{display:flex;gap:10px;align-items:center;background:var(--bg,#f6f8fa);padding:14px;border-radius:8px;margin-top:18px}.bdm-reservation-time strong,.bdm-reservation-time span{display:block;font-size:14px}.bdm-reservation-time span{margin-top:5px;color:var(--text-secondary)}.bdm-reservation-method{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--text-secondary);font-size:12px}.bdm-promo-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:12px;margin:18px 0 0;border:1px solid var(--border,#dbe4ec);border-radius:9px;background:var(--surface,#fff);color:inherit;cursor:pointer;font-size:13px}.bdm-promo-toggle svg:last-child{margin-left:auto}.bdm-promo-toggle .expanded{transform:rotate(180deg)}.collection-choices strong{display:flex;align-items:center;gap:7px;font-size:14px}.collection-choices strong svg{flex:none}.collection-choices .collection-fee-tag.online{margin-top:10px;white-space:nowrap;padding:5px 8px}.collection-gateway{display:block;margin-top:6px;color:#6b5a39;font-size:11px;line-height:1.4}@media(max-width:360px){.collection-choices button{display:block}.collection-choices .collection-fee-tag.online{max-width:none}.bdm-walkin-title{flex-wrap:wrap}}
 </style>
+
+<style scoped>.bdm-collection-notice{display:flex;align-items:flex-start;gap:8px;padding:12px 14px;border:1px solid #b9e2d2;border-radius:10px;background:#edf9f3;color:#176044;font-size:13px;line-height:1.5}.bdm-collection-notice svg{flex:none;margin-top:1px}.bdm-collection-notice.error{background:#fff3ef;color:#a33220;border-color:#f1cabf}.bdm-btn-mark:disabled{opacity:.65;cursor:wait}</style>
