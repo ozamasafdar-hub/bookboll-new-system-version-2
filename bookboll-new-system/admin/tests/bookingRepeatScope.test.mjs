@@ -24,3 +24,17 @@ test('weekly repeat has one unambiguous source date and rejects mixed dates befo
   s.picks.value=s.picks.value.filter(p=>p.booking_date==='2027-04-12')
   assert.equal(s.singleSelectedDate.value,true)
 })
+
+
+test('new bookings use resolved venue currency and inherited country currency',t=>{
+  const {state:s,stop}=setupComponent('NewBookingDrawer',{open:false},{
+    '../lib/currentUser.js':{useCurrentUser:()=>({isProviderScoped:ref(false),role:ref('super_admin'),isSuperAdmin:ref(true),isCountryAdmin:ref(false),currentOwnerUserId:ref(null),can:()=>true})},
+    '../lib/jurisdiction.js':{useJurisdiction:()=>({inJurisdictionLoc:()=>true})},
+    '../lib/calendarDate.js':{localCalendarDate:()=> '2027-04-12'},
+  })
+  t.after(stop)
+  s.venueId.value='9';s.locations.value=[{id:'9',country_id:1,currency_override:null}];s.countries.value=[{id:'1',currency_code:'QAR'}]
+  assert.equal(s.currency.value,'QAR')
+  s.locations.value[0].currency_override='AED';assert.equal(s.currency.value,'AED')
+  s.locations.value[0].currency='CAD';assert.equal(s.currency.value,'CAD')
+})

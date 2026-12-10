@@ -19,3 +19,32 @@ test('link setup keeps exact totals, scopes selection and emits the chosen deadl
   s.selected.value=[];await nextTick()
   assert.equal(events.at(-1)[1].valid,false)
 })
+
+
+test('missing currency cannot crash link settings or silently create a payment',async t=>{
+  const {state:s,events,props,stop}=setupComponent('BookingLinkSetup',{rows:[{index:0,date:'2027-04-20',start_time:'18:00',end_time:'19:00',amount:100}],currency:'',rate:5})
+  t.after(stop)
+  assert.equal(s.money(100),'100')
+  assert.equal(events.at(-1)[1].valid,false)
+  assert.match(s.validationMessage.value,/currency/)
+  props.currency='QAR';await nextTick()
+  assert.equal(events.at(-1)[1].valid,true)
+  assert.match(s.money(100),/QAR/)
+})
+
+test('validation identifies empty selection and the exact invalid amount',async t=>{
+  const {state:s,stop}=setupComponent('BookingLinkSetup',{rows:[{index:0,amount:100},{index:1,amount:100}],currency:'QAR',rate:5})
+  t.after(stop)
+  s.total.value='';await nextTick()
+  assert.equal(s.validate(),false)
+  assert.equal(s.showErrors.value,true)
+  assert.equal(s.validationMessage.value,'Enter an amount greater than zero.')
+  s.mode.value='separate';s.amounts.value={0:40,1:0};await nextTick()
+  assert.equal(s.amountInvalid(s.amounts.value[0]),false)
+  assert.equal(s.amountInvalid(s.amounts.value[1]),true)
+  assert.match(s.validationMessage.value,/each selected booking/)
+  s.amounts.value[1]=60;await nextTick()
+  assert.equal(s.validate(),true)
+  s.selected.value=[];await nextTick()
+  assert.equal(s.validationMessage.value,'Select at least one booking below.')
+})

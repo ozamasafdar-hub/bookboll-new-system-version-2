@@ -5879,6 +5879,7 @@ class BookingService
             'business_id'      => $v->business_id ? (string)$v->business_id : null,
             'operator_type'    => $v->operator_type ?: (($v->business_id || $v->owner_user_id) ? 'provider' : 'bookboll'),
             'currency_override' => $v->currency_override ?: null,
+            'currency'          => $this->venueCurrency($v),
         ];
     }
 

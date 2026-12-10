@@ -42,7 +42,7 @@ const props = defineProps({
 })
 const emit  = defineEmits(['close', 'saved'])
 const savedBookings = ref([])
-const savedLinks=ref([]),linkPlan=ref(null)
+const savedLinks=ref([]),linkPlan=ref(null),linkSetup=ref(null)
 const linkRows=computed(()=>picks.value.map((p,index)=>({index,date:p.booking_date,start_time:p.start_time,end_time:p.end_time,amount:Math.max(0,slotTotal(p)-slotDiscount(p))})))
 function finishSaved(){const ids=savedBookings.value.map(b=>b.id);savedBookings.value=[];emit('saved',ids)}
 
@@ -421,7 +421,7 @@ function validateStep() {
     }
   }
   if(step.value===3) {
-    if(paymentChoice.value==='link' && !linkPlan.value?.valid) return fail('payment','Select bookings and enter a positive amount for each link.',3),false
+    if(paymentChoice.value==='link' && !linkPlan.value?.valid) { linkSetup.value?.validate(); return false }
     if(!paymentMethod.value) return fail('payment','Choose how this booking will be paid.',3),false
     if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value) return fail('fee','Accept the system fee before creating the bookings.',3),false
   }
@@ -572,7 +572,10 @@ function selectCustomer(c) {
   showCustomerDropdown.value = false
 }
 
-const currency = computed(() => locations.value.find(l => l.id === venueId.value)?.currency_override || '')
+const currency = computed(() => {
+  const venue=locations.value.find(l => l.id === venueId.value)
+  return venue?.currency || venue?.currency_override || countries.value.find(c=>String(c.id)===String(venue?.country_id))?.currency_code || ''
+})
 function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
 </script>
 
@@ -685,7 +688,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
             <div v-if="isPerPerson" class="nbm-field"><label class="nbm-label" for="nbm-players">Players per booking</label><input id="nbm-players" class="nbm-input" type="number" v-model.number="players" min="1" :max="maxPlayers"/></div>
             <div class="nbm-field" data-field="payment" :class="{invalid:fieldErrors.payment}"><label class="nbm-label">Payment status</label><div class="nbm-payment-choice"><button :aria-pressed="paymentChoice==='arrival'" :class="{active:paymentChoice==='arrival'}" @click="paymentChoice='arrival';paymentMethod='cash'"><Clock :size="18"/>Pay on arrival</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='paid'" :class="{active:paymentChoice==='paid'}" @click="paymentChoice='paid';paymentMethod=''"><Check :size="18"/>Already paid</button><button v-if="!inBusinessSupport && can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="paymentChoice==='link'" :class="{active:paymentChoice==='link'}" @click="paymentChoice='link';paymentMethod='cash'"><Link2 :size="18"/>Create payment link</button></div>
               <div v-if="paymentChoice==='paid'" class="nbm-payment-methods" role="group" aria-label="How was it paid?"><button v-for="m in paymentOptions" :key="m.value" :aria-pressed="paymentMethod===m.value" @click="paymentMethod=m.value"><component :is="m.icon" :size="19"/>{{m.label}}</button></div>
-              <BookingLinkSetup v-if="paymentChoice==='link'" :rows="linkRows" :currency="currency" :rate="Number(selectedListing?.collection_fee_rate??5)" @change="linkPlan=$event"/>
+              <BookingLinkSetup ref="linkSetup" v-if="paymentChoice==='link'" :rows="linkRows" :currency="currency" :rate="Number(selectedListing?.collection_fee_rate??5)" @change="linkPlan=$event"/>
               <div v-if="paymentMethod && paymentChoice!=='link'" class="nbm-info-card" :class="{'nbm-payment-pending':paymentChoice==='arrival'}" role="status"><Clock v-if="paymentChoice==='arrival'" :size="20"/><Check v-else :size="18"/><div><strong>{{paymentChoice==='arrival'?'Payment pending':'Payment already received'}}</strong><p>{{paymentChoice==='arrival'?'No payment received. Collect when the customer arrives.':'Records money already received. No online charge is made.'}}</p></div></div>
               <small v-if="fieldErrors.payment" class="nbm-field-error">{{fieldErrors.payment}}</small>
             </div>
