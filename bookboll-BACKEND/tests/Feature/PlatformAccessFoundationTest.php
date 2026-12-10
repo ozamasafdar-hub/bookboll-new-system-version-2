@@ -51,6 +51,44 @@ it('keeps customer wallet access opt-in and Stripe refunds unavailable to staff'
     $this->postJson('/api/admin/customer-wallets/credits/1/bank-refund',[])->assertForbidden();
     $this->getJson('/api/admin/bookings/export')->assertForbidden();
 });
+it('requires export permission for query-string processing-cost downloads',function(){
+    foreach (['platform_staff','platform_viewer'] as $role) {
+        $actor=platformAccount($role,['platform_scope_all'=>true]);
+        $this->actingAs($actor)->getJson('/api/admin/payments/999999/processing-cost?download=1')->assertForbidden();
+        $this->getJson('/api/admin/payments/999999/processing-cost?download=true&format=pdf')->assertForbidden();
+        // Ordinary evidence remains readable; a missing payment reaches its ownership lookup.
+        $this->getJson('/api/admin/payments/999999/processing-cost')->assertNotFound();
+    }
+    $staff=platformAccount('platform_staff',['platform_scope_all'=>true,'custom_permissions'=>['grant'=>[C::EXPORT_PAYMENTS]]]);
+    $this->actingAs($staff)->getJson('/api/admin/payments/999999/processing-cost?download=1')->assertNotFound();
+});
+it('guards legacy invoices by export permission and record scope before creating a file',function(){
+    $inside=Venue::create(['name'=>'Assigned invoice venue']);$outside=Venue::create(['name'=>'Other invoice venue']);
+    $booking=Booking::create(['user_id'=>User::factory()->create()->id,'venue_id'=>$outside->id,'subtotal'=>100,'total_price'=>100]);
+    $staff=platformAccount('platform_staff',['assigned_location_ids'=>[$inside->id]]);
+    $this->actingAs($staff)->postJson('/api/admin/bookings/generate-invoice',['booking_id'=>$booking->id])->assertForbidden();
+    $admin=platformAccount('admin',['assigned_location_ids'=>[$inside->id]]);
+    $this->actingAs($admin)->postJson('/api/admin/bookings/generate-invoice',['booking_id'=>$booking->id])->assertForbidden();
+    $admin->update(['platform_scope_all'=>true,'custom_permissions'=>['revoke'=>[C::EXPORT_PAYMENTS]]]);
+    $this->actingAs($admin->fresh())->getJson('/api/admin/bookboll-balance/transfers/999999/receipt')->assertForbidden();
+    expect(\App\Models\User::find($booking->user_id)->invoices()->count())->toBe(0);
+});
+it('guards legacy booking and payment URLs before reads or mutations',function(){
+    $inside=Venue::create(['name'=>'Assigned']);$outside=Venue::create(['name'=>'Other']);
+    $customer=User::factory()->create();
+    $local=Booking::create(['user_id'=>$customer->id,'venue_id'=>$inside->id,'status'=>'pending','subtotal'=>10,'total_price'=>10]);
+    $hidden=Booking::create(['user_id'=>$customer->id,'venue_id'=>$outside->id,'status'=>'pending','subtotal'=>20,'total_price'=>20]);
+    $payment=\App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::create(['booking_id'=>$hidden->id,'user_id'=>$customer->id,'payment_id'=>'scope-legacy','type'=>'full','method'=>'cash','status'=>'pending','amount'=>20,'currency'=>'QAR']));
+    foreach (['admin','platform_staff','platform_viewer'] as $role) {
+        $u=platformAccount($role,['assigned_location_ids'=>[$inside->id]]);$this->actingAs($u);
+        $this->getJson('/api/admin/bookings/'.$hidden->id)->assertForbidden();
+        $this->getJson('/api/admin/payments/'.$payment->id)->assertNotFound();
+        foreach (['confirm','completed','cancel'] as $action) $this->postJson('/api/admin/bookings/'.$action,['booking_id'=>$hidden->id,'send_confirmation_email'=>false])->assertForbidden();
+        $this->putJson('/api/admin/bookings/'.$hidden->id,['notes'=>'Forbidden change'])->assertForbidden();
+        $this->postJson('/api/admin/payments/confirm',['booking_id'=>$local->id,'selected_due_bookings'=>[['id'=>$hidden->id,'amount'=>20]],'total_amount'=>30,'payment_method'=>'cash'])->assertForbidden();
+    }
+    expect($hidden->fresh()->status)->toBe('pending')->and($hidden->fresh()->notes)->toBeNull()->and($payment->fresh()->status)->toBe('pending');
+});
 it('scopes the team directory without exposing a broader overlapping assignment',function(){
     $v=Venue::create(['name'=>'Local']);$outside=Venue::create(['name'=>'Outside']);
     $admin=platformAccount('admin',['assigned_location_ids'=>[$v->id]]);

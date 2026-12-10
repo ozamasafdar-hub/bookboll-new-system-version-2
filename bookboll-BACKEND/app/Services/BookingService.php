@@ -3408,6 +3408,7 @@ class BookingService
     public function generateInvoice($request)
     {
         $booking = $this->bookingModel::with('user')->findOrFail($request->booking_id);
+        abort_unless(AccessScope::canReadBooking($request->user(), $booking), 403, 'This booking is outside your venue access.');
 
         $validated = $request->validate(['regenerate' => 'sometimes|boolean']);
 

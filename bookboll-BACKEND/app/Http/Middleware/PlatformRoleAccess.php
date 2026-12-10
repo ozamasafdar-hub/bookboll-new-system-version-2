@@ -25,6 +25,13 @@ class PlatformRoleAccess
             return $next($r);
         }
         if($role==='platform_viewer')abort_unless($read,403,'Viewer accounts are read-only.');
+        $group=explode('/',$path)[0];
+        // Download flags and legacy invoice actions must pass the same gate as exports,
+        // including treasury routes that return before the general module checks.
+        if(preg_match('#(^|/)(export|download|receipt|invoice|generate-invoice|fee-report)(/|$)#',$path) || $r->boolean('export') || $r->boolean('download')) {
+            $export=match($group){'bookings'=>C::EXPORT_BOOKINGS,'customers'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,default=>C::EXPORT_PAYMENTS};
+            abort_unless($u->hasCapability($export),403,'Export permission is required.');
+        }
         if($read && in_array($path,['reference-data','settings','mobile-app-status'],true))return $next($r);
         if(preg_match('#^(roles|business-support|payment-connections|platform-fees|security|tracking|email-sender|whatsapp)(/|$)#',$path))abort(403,'This action requires Superadmin.');
         if(str_starts_with($path,'bookboll-balance')) {
@@ -40,7 +47,6 @@ class PlatformRoleAccess
         if($path==='notifications/sweep' || $path==='notifications/sweep/sent')abort_unless($u->hasCapability(C::MANAGE_BOOKINGS),403);
         if($path==='overview' && !AccessScope::isGlobal($u))abort(403,'Use scoped analytics.');
         if($read && $path==='promocodes/options')abort_unless($u->hasAnyCapability([C::MANAGE_PROMOCODES,C::MANAGE_BOOKINGS,C::MANAGE_SUBSCRIPTIONS]),403);
-        $group=explode('/',$path)[0];
         $caps=match($group){
             'overview','dashboard','data-room'=>[C::VIEW_ANALYTICS,C::VIEW_ANALYTICS],
             'bookings','calendar','booking-activity'=>[C::VIEW_BOOKINGS,C::MANAGE_BOOKINGS],
@@ -65,12 +71,29 @@ class PlatformRoleAccess
         };
         if(preg_match('#/(refund|refund-preview|refund-review|refund-refresh)$#',$path))$caps=[C::REFUND_CREDIT,C::REFUND_CREDIT];
         if(preg_match('#/(combined-link|online-link|close-link|shared-payment-link|payment-link|collect|collect-checkout|payments|advance-periods)(/|$)#',$path) && !$read)$caps=[C::ACCEPT_PAYMENTS,C::ACCEPT_PAYMENTS];
-        if(preg_match('#(^|/)(export|download|receipt|invoice|fee-report)(/|$)#',$path) || $r->boolean('export')) {
-            $export=match($group){'bookings'=>C::EXPORT_BOOKINGS,'customers'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,default=>C::EXPORT_PAYMENTS};
-            abort_unless($u->hasCapability($export),403,'Export permission is required.');
-        }
         if($caps)abort_unless($u->hasCapability($caps[$read?0:1]),403,'This action is not included in your permissions.');
         else abort_unless(in_array($role,['admin','country_admin'],true) && AccessScope::isGlobal($u),403,'This action requires wider administration access.');
+        // Legacy detail/confirm/complete/collection endpoints predate controller scope
+        // checks. Resolve every explicit record before handing them to a controller.
+        if (in_array($group,['bookings','payments'],true)) {
+            $bookingIds=[];
+            if (preg_match('#^bookings/(\d+)(?:/|$)#',$path,$match)) $bookingIds[]=(int)$match[1];
+            if (!$read) {
+                if ($r->filled('booking_id')) $bookingIds[]=(int)$r->input('booking_id');
+                foreach (['booking_ids','cancel_booking_ids'] as $key) {
+                    foreach ((array)$r->input($key,[]) as $id) if (is_scalar($id)) $bookingIds[]=(int)$id;
+                }
+                foreach ((array)$r->input('selected_due_bookings',[]) as $row) if (is_array($row) && isset($row['id'])) $bookingIds[]=(int)$row['id'];
+                if ($r->filled('venue_id') && is_scalar($r->input('venue_id'))) abort_unless(AccessScope::canTouchVenue($u,(int)$r->input('venue_id')),403,'This venue is outside your assigned scope.');
+            }
+            foreach (array_unique(array_filter($bookingIds)) as $id) {
+                $booking=\App\Models\Booking::findOrFail($id);
+                abort_unless(AccessScope::canReadBooking($u,$booking),403,'This booking is outside your assigned scope.');
+            }
+            if (preg_match('#^payments/(\d+)(?:/|$)#',$path,$match)) {
+                app(\App\Services\PaymentReportService::class)->authorizedQuery($u)->findOrFail((int)$match[1]);
+            }
+        }
         return $next($r);
     }
 }
