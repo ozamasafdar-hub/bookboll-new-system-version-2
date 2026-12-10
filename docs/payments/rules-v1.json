@@ -270,7 +270,7 @@
     },
     {
       "id": "P18_CHECKOUT_BALANCES",
-      "rule": "Each multi-slot checkout has one online payment and one remaining payment per collector/customer/currency. Stamp new customer checkout slots with a server-created checkout reference; for historical rows use verified shared deposit charge identity, never customer or date guesses. Parent payment references are distinct from legacy per-slot allocation IDs. Preserve all source receipts and financial totals. Show collected and pending parts separately. Collect only the outstanding offline balance, once, with server-authorized recipient scope, reviewed fingerprint, atomic booking receipt updates and replay-safe audit. No online charges or refunds occur during collection.",
+      "rule": "Each multi-slot checkout has one online payment and one remaining payment per collector/customer/currency. Stamp new customer checkout slots with a server-created checkout reference; for historical rows use verified shared deposit charge identity, never customer or date guesses. Parent payment references are distinct from legacy per-slot allocation IDs. Preserve all source receipts and financial totals. Show collected and pending parts separately. Collect only the outstanding offline balance, once, with server-authorized recipient scope, reviewed fingerprint, atomic booking receipt updates and replay-safe audit. No online charges or refunds occur during this offline pooled collection action. Separate online arrival links follow the P28 collection policy.",
       "implementation": [
         "bookboll-BACKEND/app/Support/CheckoutReference.php",
         "bookboll-BACKEND/app/Support/PaymentReportGroups.php",
@@ -419,8 +419,8 @@
     },
     {
       "id": "P28_INDEPENDENT_MARKET_FEES",
-      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, current default 4%.",
-      "production_acceptance": "Run the MySQL unified website fee migration after previous migrations. Conflicting legacy local rates must be reviewed into an explicit site value before migration; never guess. Run migration, geography, checkout, promotion and snapshot suites. Verify plan independence, country/city inheritance, provider isolation, deposit/full-online parity and idempotent rollout. Verify the published marketplace booking, marketplace membership, website and offline rates with their geographic sources. Retired plan-specific fields stay hidden. Replaying the current defaults migration must preserve subsequent edits.",
+      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, current default 4%. Dashboard online arrival collections from deposit or manual bookings default to a separate 5% commission plus actual gateway costs, with the same listing-to-country override precedence. Snapshots are fixed at link creation; only successful payment reduces the arrival receipt or increases a booking total for an above-balance collection. Offline mark-as-paid adds no collection fee.",
+      "production_acceptance": "Run the MySQL unified website fee migration after previous migrations. Conflicting legacy local rates must be reviewed into an explicit site value before migration; never guess. Run migration, geography, checkout, promotion and snapshot suites. Verify plan independence, country/city inheritance, provider isolation, deposit/full-online parity and idempotent rollout. Verify the published marketplace booking, marketplace membership, website and offline rates with their geographic sources. Retired plan-specific fields stay hidden. Replaying the current defaults migration must preserve subsequent edits. Verify QAR 100 due collected as QAR 40 (60 remains) and QAR 200 (total becomes 200), duplicate callbacks, active-link cancellation guards, actual gateway evidence and wallet conservation.",
       "implementation": [
         "bookboll-BACKEND/app/Support/MarketSettings.php",
         "bookboll-BACKEND/app/Support/CommissionPolicy.php",
@@ -435,7 +435,9 @@
         "bookboll-BACKEND/app/Support/ProviderOnlineAllocation.php",
         "bookboll-BACKEND/database/migrations/2026_11_26_000001_record_provider_online_allocations.php",
         "bookboll-BACKEND/database/migrations/2026_12_10_000001_align_booking_and_membership_fees.php",
-        "bookboll-BACKEND/database/migrations/2026_12_10_000002_set_global_transaction_fee_defaults.php"
+        "bookboll-BACKEND/database/migrations/2026_12_10_000002_set_global_transaction_fee_defaults.php",
+        "bookboll-BACKEND/app/Services/BookingOnlineCollections.php",
+        "bookboll-BACKEND/database/migrations/2026_12_10_000001_booking_online_collections.php"
       ],
       "tests": [
         "bookboll-BACKEND/tests/Feature/GeographySettingsTest.php",

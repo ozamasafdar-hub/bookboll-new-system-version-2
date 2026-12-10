@@ -166,7 +166,7 @@ class VerifyMembershipPromotionsPreview extends Command
         foreach(['marketplace','site'] as $surface) {
             $parts=\App\Support\BookingPromotion::breakdown($promo,$listing,[100],$surface,'online_payment');
             $this->same((float)$parts['discount'],50.0,'Owned venue discount uses company income, not external fee cap');
-            $this->same((float)$parts['fee'],0.0,'Owned venue has no artificial provider fee split');
+            $this->same((float)$parts['fee'],10.0,'Owned venue records its 20% internal commission on the discounted QAR 50; company entitlement remains QAR 50');
         }
     }
     private function offlineOwnership():void
