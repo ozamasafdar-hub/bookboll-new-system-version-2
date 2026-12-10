@@ -32,3 +32,11 @@ All browser payment checks used Stripe Sandbox and the isolated `QA Arrival Coll
 ## Scope
 
 Combined checkout accepts bookings for the same customer and currency. Each booking retains its own payment allocation, so later per-booking reconciliation/refunds do not rely on treating the whole charge as one booking. Existing direct `/pay/:id` behavior is preserved; the new shared route is `/pay-booking`.
+
+## Confirmation design follow-up
+
+- Arrival payment now uses an amber clock notice: **Payment pending — No payment received. Collect when the customer arrives.** It no longer uses a paid-looking green check or claims the unsaved booking is confirmed.
+- The post-creation dialog first shows reserved slots, references and total due. **Create payment link** opens booking selection and combined/separate choices. **Done** skips link setup.
+- Preview checks on `BKN_2026_12_00077`–`00078` (7 April 2027, isolated QA listing) verified both stages at 390px and 320px. Back navigation preserves selection and sharing mode. No links or payments were generated in this design check.
+- Fixed an empty-selection navigation edge case: opening setup depends on eligible bookings, while generating a link depends on selected bookings. Deselecting all and returning to confirmation no longer disables reopening setup.
+- Admin production build passed after the follow-up changes.

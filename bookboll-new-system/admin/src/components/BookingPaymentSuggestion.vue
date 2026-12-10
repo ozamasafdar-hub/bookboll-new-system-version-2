@@ -57,7 +57,7 @@ async function copy(link){try{await navigator.clipboard.writeText(link.link);cop
       <p v-if="error" class="bps-error" role="alert"><CircleAlert :size="18"/><span>{{error}}</span><button v-if="!rows.length" @click="load">Retry</button><button v-else-if="stage==='setup'" :disabled="busy" @click="generate">Retry links</button></p>
     </div>
     <footer>
-      <template v-if="stage==='confirmed'"><button class="bps-secondary" @click="done">Done</button><button class="bps-primary" :disabled="loading||!chosen.length" @click="stage='setup'"><Link2 :size="18"/>Create payment link</button></template>
+      <template v-if="stage==='confirmed'"><button class="bps-secondary" @click="done">Done</button><button class="bps-primary" :disabled="loading||!rows.some(b=>b.available&&b.amount>0)" @click="stage='setup'"><Link2 :size="18"/>Create payment link</button></template>
       <template v-else><button class="bps-secondary" :disabled="busy" @click="links.length?done():stage='confirmed'"><ArrowLeft v-if="!links.length" :size="16"/>{{links.length?'Done':'Back'}}</button><button v-if="!links.length" class="bps-primary" :disabled="busy||loading||!chosen.length" @click="generate"><LoaderCircle v-if="busy" :size="18"/><Link2 v-else :size="18"/>{{busy?'Preparing…':mode==='separate'&&chosen.length>1?'Create '+chosen.length+' links':'Create payment link'}}</button></template>
     </footer>
   </section></div></Teleport>
