@@ -4875,6 +4875,7 @@ class BookingService
      */
     protected function mapDashboardBookings($rows): array
     {
+        BookingPaymentDeadlines::attachStatus($rows);
         $venues = $this->scopedVenues()->keyBy('id');
 
         return collect($rows)->map(function (Booking $b) use ($venues) {
@@ -5747,6 +5748,8 @@ class BookingService
     protected function mapDashboardBooking(Booking $b, ?string $currency = null): array
     {
         if(auth()->user()&&!AccessScope::isPlatform(auth()->user())&&!AccessScope::canReadBooking(auth()->user(),$b))return \App\Support\BookingFulfillment::summary($b);
+        if (!$b->relationLoaded('timedPaymentState')) BookingPaymentDeadlines::attachStatus([$b]);
+        $timedPayment=$b->getRelation('timedPaymentState');
         $b->setAppends([]);
         $date = $b->date;
         if ($date instanceof \Carbon\CarbonInterface) {
@@ -5806,6 +5809,8 @@ class BookingService
             'currency'       => $currency ?? $this->bookingCurrency($b),
             'booking_status' => $b->customer_status,
             'recorded_booking_status' => $b->status,
+            'payment_deadline' => $timedPayment['deadline'] ?? null,
+            'payment_due_online' => $timedPayment['amount'] ?? null,
             'payment_status' => $paymentStatus,
             'payment_method' => $this->toDashboardPaymentMethod($b->payment_method),
             'origin'             => $b->origin,

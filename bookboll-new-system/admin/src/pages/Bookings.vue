@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import BookingComparison from '../components/BookingComparison.vue'
 import BookingActivitySummary from '../components/BookingActivitySummary.vue'
 import BookingActivityCharts from '../components/BookingActivityCharts.vue'
-import { periods, periodDates, purposes, dateError, statusLabel, activityChannelLabel, bookingPaymentLabel } from '../lib/bookingActivity.js'
+import { periods, periodDates, purposes, dateError, statusLabel, activityChannelLabel, bookingPaymentLabel, bookingReservationLabel, bookingDeadlineLabel } from '../lib/bookingActivity.js'
 import { money } from '../lib/paymentReport.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import {
@@ -666,7 +666,7 @@ async function exportCSV(useFilters) {
               <td class="bs-date"><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
               <td class="bs-listing"><div class="bk-listing">{{listingName(b)}}</div><small class="cell-sub">{{locationName(b)}}</small></td>
               <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'||b.fulfillment_only?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{b.fulfillment_only?'Previous operator’s contract':bookingPaymentLabel(b)}}</small></td>
-              <td class="bs-status"><span class="badge" :class="statusBadge(b.booking_status)">{{b.booking_status==='confirmed'?'Confirmed':statusLabel(b.booking_status)}}</span></td>
+              <td class="bs-status"><span class="badge" :class="statusBadge(b.payment_deadline?'pending':b.booking_status)">{{bookingReservationLabel(b)}}</span><small v-if="b.payment_deadline" class="bk-payment-deadline">{{bookingDeadlineLabel(b.payment_deadline)}}</small></td>
               <td class="bs-details"><button class="bk-view-details" :aria-label="'View details for '+bookingRefLabel(b)" @click="viewingId=b.id">View details</button><details v-if="can(CAP.MANAGE_BOOKINGS)&&b.booking_status!=='cancelled'" class="bs-more"><summary>More <ChevronDown :size="12"/></summary><div><button @click="openEdit($event,b)">Edit booking</button><button @click="promptCancel($event,b)">Cancel booking</button></div></details></td>
             </tr>
           </tbody>
@@ -755,6 +755,8 @@ async function exportCSV(useFilters) {
 </template>
 
 <style scoped>
+.bk-payment-deadline{display:block;color:#94600c;font-size:11px;line-height:1.5;margin-top:6px;max-width:160px}
+
 .bk-quick{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 18px}.bk-quick button{border:1px solid var(--border);background:var(--surface);color:var(--muted);padding:8px 12px;border-radius:7px;font-size:12px;cursor:pointer}.bk-quick button.on{border-color:var(--primary);color:var(--primary);background:color-mix(in srgb,var(--primary) 8%,var(--surface))}
 .bk-period{display:flex;align-items:end;flex-wrap:wrap;gap:14px;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .bk-period label{display:grid;gap:7px;font-size:12px;font-weight:600}.bk-period select,.bk-period input{min-height:38px;padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font:inherit}.bk-period p{margin:0 0 2px auto;text-align:right;font-size:11px;line-height:1.6;color:var(--muted)}.bk-period-actions{display:flex;gap:10px}.bk-error{padding:16px;background:var(--surface);border:1px solid #d65b62;border-radius:8px}.bk-report-state{padding:35px;text-align:center;color:var(--muted)}.bk-records-head{display:flex;align-items:center;justify-content:space-between;padding:20px;border-bottom:1px solid var(--border)}.bk-records-head h2{margin:0 0 5px;font-size:16px}.bk-records-head p{margin:0;font-size:12px;color:var(--muted)}.bk-records-head a,.bk-ref{font-size:12px;color:var(--primary);background:none;border:0;cursor:pointer;text-align:left;padding:0}.bk-ref{font-weight:650;text-decoration:underline;text-underline-offset:3px}.bk-records small.cell-sub{display:block;max-width:190px;line-height:1.5;margin-top:5px}.bk-channel{font-size:12px;font-weight:600}.bk-amount{white-space:nowrap;font-weight:650;font-variant-numeric:tabular-nums}.bk-block{color:var(--muted)}.booking-workspace :focus-visible{outline:2px solid var(--primary);outline-offset:3px}.bk-records .row-clickable:hover{background:color-mix(in srgb,var(--primary) 5%,var(--surface))}.bk-records .badge{font-size:11px;white-space:nowrap}.bk-records .table-wrap table{min-width:940px}

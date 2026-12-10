@@ -1,3 +1,4 @@
+import { bookingDeadlineLabel } from './bookingActivity.js'
 export function bookingStatusDescription(booking, payments = []) {
   if (!booking) return { label: '', note: '' }
   const state = String(booking.recorded_booking_status || booking.booking_status || 'pending').toLowerCase()
@@ -7,6 +8,7 @@ export function bookingStatusDescription(booking, payments = []) {
     const by = booking.cancellation?.by
     return { label: by ? `Cancelled by ${by}` : 'Cancelled', note: booking.cancellation?.reason || '' }
   }
+  if (booking.payment_deadline && ['pending','confirmed'].includes(state)) return {label:'Awaiting payment',note:bookingDeadlineLabel(booking.payment_deadline)+' · Unpaid booking cancels automatically.'}
   const title = ({pending:'Pending checkout',confirmed:'Confirmed',completed:'Completed',no_show:'No-show'})[state] || state
   if (paymentStatus.includes('refund') || paymentStatus.includes('adjust')) {
     return { label: `${title} · refunded / adjusted`, note: ['confirmed','pending'].includes(state) ? 'Payment was refunded or adjusted. This booking has not been cancelled.' : 'The refund is recorded separately from the service history.' }

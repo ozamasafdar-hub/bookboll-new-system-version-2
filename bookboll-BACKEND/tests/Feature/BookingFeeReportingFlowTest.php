@@ -898,3 +898,28 @@ it('closes an expired collection before allowing offline collection', function (
     $this->putJson('/api/admin/bookings/'.$booking->id.'/payments/'.$due->id.'/collect',['method'=>'cash','amount'=>100])->assertOk()->assertJsonPath('success',true);
     expect($booking->fresh()->full_payment_received)->toBeTruthy();
 });
+
+
+it('exposes timed payment status only for selected unpaid bookings and clears it when paid or closed',function(){
+    $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
+    $service=app(\App\Services\BookingPaymentLinks::class);
+    $link=$service->issue($this->owner,[$a->id],40,null,null,[],30);
+    $service->issue($this->owner,[$b->id]);
+    $this->actingAs($this->owner);
+    $mapper=new \ReflectionMethod(\App\Services\BookingService::class,'mapDashboardBookings');
+    $mapped=collect($mapper->invoke(app(\App\Services\BookingService::class),collect([$a->fresh(),$b->fresh()])))->keyBy('id');
+    expect($mapped[$a->id]['payment_deadline'])->toBe($link->cancel_unpaid_at->toIso8601String())
+        ->and($mapped[$a->id]['payment_due_online'])->toEqual(40)->and($mapped[$b->id]['payment_deadline'])->toBeNull();
+    // A received partial payment satisfies the timed requirement; arrival balance can remain.
+    Payment::create(['payment_id'=>'TIMED-STATUS-PAID','booking_id'=>$a->id,'user_id'=>$a->user_id,'type'=>'remaining','method'=>'cash','status'=>'paid','amount'=>40,'currency'=>'QAR','date'=>$this->date]);
+    \App\Services\BookingPaymentDeadlines::attachStatus([$a=$a->fresh()]);
+    expect($a->getRelation('timedPaymentState'))->toBe([]);
+    $c=shareableArrival($this,null,'22:00');
+    $closed=$service->issue($this->owner,[$c->id],100,null,null,[],10);
+    $service->close($this->owner,$closed->id);
+    \App\Services\BookingPaymentDeadlines::attachStatus([$c=$c->fresh()]);
+    expect($c->getRelation('timedPaymentState'))->toBe([]);
+    $a->update(['status'=>'cancelled']);
+    \App\Services\BookingPaymentDeadlines::attachStatus([$a=$a->fresh()]);
+    expect($a->getRelation('timedPaymentState'))->toBe([]);
+});

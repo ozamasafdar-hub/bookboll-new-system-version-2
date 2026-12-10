@@ -7,6 +7,23 @@ use Illuminate\Support\Facades\DB;
 
 class BookingPaymentDeadlines
 {
+    /** Read-only presentation of the payment deadline, scoped to each booking's collection. */
+    public static function attachStatus($bookings): void
+    {
+        $bookings=collect($bookings);
+        $eligible=$bookings->filter(fn($b)=>in_array($b->status,['pending','confirmed']) && !in_array($b->payment_status,['fully_paid','deposit_paid','cancelled','payment_skipped']));
+        $states=[];
+        if ($eligible->isNotEmpty()) {
+            $rows=DB::table('booking_online_collections as c')->join('booking_payment_links as l','l.id','=','c.booking_payment_link_id')
+                ->whereIn('c.booking_id',$eligible->pluck('id'))->whereNotNull('l.cancel_unpaid_at')->whereNull('l.deadline_processed_at')
+                ->where('l.status','!=','paid')->where('c.status','!=','paid')
+                ->whereNotExists(function($q){$q->selectRaw('1')->from('payments as p')->whereColumn('p.booking_id','c.booking_id')->whereIn('p.type',['full','deposit','remaining','booking'])->where('p.status','paid');})
+                ->orderBy('l.cancel_unpaid_at')->get(['c.booking_id','c.amount_minor','c.currency','l.cancel_unpaid_at']);
+            foreach($rows as $row) $states[$row->booking_id] ??= ['deadline'=>\Carbon\Carbon::parse($row->cancel_unpaid_at)->toIso8601String(),'amount'=>Money::toMajor($row->amount_minor,$row->currency)];
+        }
+        foreach($bookings as $b) $b->setRelation('timedPaymentState',$states[$b->id]??[]);
+    }
+
     public function sweep(): int
     {
         $count=0;

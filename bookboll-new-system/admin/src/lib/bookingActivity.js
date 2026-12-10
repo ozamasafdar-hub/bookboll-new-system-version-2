@@ -24,3 +24,12 @@ export function bookingInstallmentLabel(booking, payment) {
   if (['pending','unpaid'].includes(status)) return payment.method === 'online' ? 'Awaiting online payment' : 'Due on arrival'
   return ({cancelled:'Cancelled · no payment due',refunded:'Refunded'})[status] || status
 }
+
+export function bookingReservationLabel(booking) {
+  if (booking.payment_deadline && ['pending','confirmed'].includes(booking.booking_status)) return 'Awaiting payment'
+  return booking.booking_status==='confirmed'?'Confirmed':statusLabel(booking.booking_status)
+}
+export function bookingDeadlineLabel(value) {
+  if (!value || Number.isNaN(new Date(value).getTime())) return ''
+  return 'Pay by '+new Date(value).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
+}
