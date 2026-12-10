@@ -1590,6 +1590,124 @@ it('uses separate membership collection overrides without changing website rates
         ->and($policy::membershipRate($this->program->fresh(),'provider_site')['rate'])->toBe(10.0);
 });
 
+it('batch two allocates combined partial collections once and reconciles refunds across every receipt', function () {
+    $m=membershipMember($this);$ledger=app(ProviderMemberLedger::class);
+    $m=$ledger->advance($m,2,$m->next_due_on);
+    $charges=$m->charges()->orderBy('id')->get();
+    $items=$charges->map(fn($c)=>['charge_id'=>$c->id,'amount'=>33.33])->all();
+    $service=app(MembershipCollections::class);
+    $ref=(string)Str::uuid();
+    $order=$service->combinedOrder($m,$items,$this->owner->id,$ref,5,30);
+    expect($order->amount_minor)->toBe(9999)->and($order->expires_at->timestamp)->toBe(now()->addMinutes(30)->timestamp);
+    expect($ledger->summary($m)['charges']->where('online_link_open',true)->count())->toBe(3);
+    expect($service->combinedOrder($m,$items,$this->owner->id,$ref,5,30)->id)->toBe($order->id);
+    $pi=membershipSession($order)['payment_intent'];
+    $pi['latest_charge']['balance_transaction']=['id'=>'txn_combined','currency'=>'qar','amount'=>9999,'fee'=>130,'net'=>9869];
+    $service->settle($order,$pi);$service->settle($order,$pi);
+    expect(Payment::count())->toBe(1)->and(ProviderMemberPayment::count())->toBe(3)
+        ->and((int)ProviderMemberPayment::sum('platform_fee_minor'))->toBe(500)
+        ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(9369)
+        ->and($ledger->summary($m)['balance'])->toBe(200.01);
+    $receipts=app(\App\Services\TransactionRecords::class)->receipts($this->owner,$m);
+    expect($receipts->pluck('payment_id')->unique()->all())->toBe([Payment::sole()->id]);
+    $payment=Payment::sole();$payment->forceFill(['processor_adjustment'=>['loss_minor'=>1000]])->saveQuietly();
+    app(\App\Services\MembershipReceiptReconciliation::class)->sync($payment->fresh());
+    expect((float)ProviderMemberPayment::sum('reversed_amount'))->toBe(10.0);
+    $payment->forceFill(['status'=>'refunded'])->saveQuietly();
+    app(\App\Services\MembershipReceiptReconciliation::class)->sync($payment->fresh());
+    expect((float)ProviderMemberPayment::sum('reversed_amount'))->toBe(99.99)->and($ledger->summary($m)['balance'])->toBe(300.0);
+});
+
+it('batch two protects every selected period from duplicate links and offline collection', function () {
+    $m=membershipMember($this);$m=app(ProviderMemberLedger::class)->advance($m,1,$m->next_due_on);
+    $charges=$m->charges()->get();$items=$charges->map(fn($c)=>['charge_id'=>$c->id,'amount'=>40])->all();
+    $order=app(MembershipCollections::class)->combinedOrder($m,$items,$this->owner->id,(string)Str::uuid(),5,0);
+    $this->actingAs($this->owner);
+    $second=$charges->last();
+    $this->postJson('/api/admin/provider-members/'.$m->id.'/payments',['request_id'=>(string)Str::uuid(),'charge_id'=>$second->id,'amount'=>10,'method'=>'cash','paid_on'=>now()->toDateString()])->assertConflict();
+    $this->postJson('/api/admin/provider-members/'.$m->id.'/combined-link',['request_id'=>(string)Str::uuid(),'items'=>[$items[1]],'expected_fee_rate'=>5,'timeout_minutes'=>0])->assertConflict();
+    expect(MembershipCollection::count())->toBe(1)->and(ProviderMemberPayment::count())->toBe(0);
+});
+
+it('batch two preserves month-end anchors promotional cycles and fixed end dates when preparing advances', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00'));
+    $m=membershipMember($this);$m->update(['agreed_fee'=>50,'ends_on'=>'2027-03-30','offline_listing_terms'=>['offer_cycles'=>1,'regular_amount'=>100]]);
+    $this->actingAs($this->owner);$path='/api/admin/provider-members/'.$m->id.'/advance-periods';
+    $this->postJson($path,['periods'=>1,'expected_next_due_on'=>'2027-02-28'])->assertOk();
+    expect($m->fresh()->next_due_on)->toBe('2027-03-31')->and((float)$m->charges()->latest('id')->first()->amount)->toBe(100.0);
+    $this->postJson($path,['periods'=>1,'expected_next_due_on'=>'2027-02-28'])->assertConflict();
+    $this->postJson($path,['periods'=>1,'expected_next_due_on'=>'2027-03-31'])->assertUnprocessable();
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2027-03-15'));
+    app(ProviderMemberLedger::class)->sync($m);
+    expect($m->charges()->count())->toBe(2)->and(ProviderMemberPayment::count())->toBe(0);
+});
+
+it('batch two closes timed links while retaining existing and awaiting-payment membership access', function (bool $pending) {
+    $m=membershipMember($this);$m->update(['access_payment_pending'=>$pending]);
+    $order=app(MembershipCollections::class)->combinedOrder($m,[['charge_id'=>$m->charges()->sole()->id,'amount'=>100]],$this->owner->id,(string)Str::uuid(),5,10);
+    $order->update(['session_id'=>'cs_deadline','url'=>'https://checkout.stripe.com/deadline']);
+    $open=membershipSession($order,true,false);$expired=$open;$expired['status']='expired';
+    $this->gateway->shouldReceive('retrieve')->with('cs_deadline')->once()->andReturn($open);
+    $this->gateway->shouldReceive('expire')->with('cs_deadline')->once();
+    $this->gateway->shouldReceive('retrieve')->with('cs_deadline')->once()->andReturn($expired);
+    $this->travel(11)->minutes();$this->artisan('memberships:expire-payment-links')->assertSuccessful();
+    expect($order->fresh()->status)->toBe('expired')->and($m->fresh()->effectiveStatus())->toBe($pending?'awaiting_payment':'active')
+        ->and(app(ProviderMemberLedger::class)->summary($m)['charges']->first()['online_link_open'])->toBeFalse();
+})->with([true,false]);
+
+it('batch two honours payment evidence that wins the timeout race', function (bool $processing) {
+    $m=membershipMember($this);
+    $order=app(MembershipCollections::class)->combinedOrder($m,[['charge_id'=>$m->charges()->sole()->id,'amount'=>100]],$this->owner->id,(string)Str::uuid(),5,10);
+    $order->update(['session_id'=>'cs_race']);$session=membershipSession($order);
+    if($processing){$session['payment_status']='unpaid';$session['payment_intent']['status']='processing';}
+    $this->gateway->shouldReceive('retrieve')->andReturn($session);
+    $this->gateway->shouldNotReceive('expire');
+    $this->travel(11)->minutes();app(MembershipCollections::class)->expireDue($order);
+    expect($order->fresh()->status)->toBe($processing?'open':'paid')->and($m->fresh()->status)->toBe('active');
+    expect(ProviderMemberPayment::count())->toBe($processing?0:1);
+})->with([false,true]);
+
+it('batch two renews a never-timeout link only after the old Stripe session is definitively expired', function () {
+    $m=membershipMember($this);$service=app(MembershipCollections::class);
+    $order=$service->combinedOrder($m,[['charge_id'=>$m->charges()->sole()->id,'amount'=>100]],$this->owner->id,(string)Str::uuid(),5,0);
+    $order->update(['session_id'=>'cs_old','url'=>'https://checkout.stripe.com/old']);
+    $expired=membershipSession($order,true,false);$expired['status']='expired';
+    $this->gateway->shouldReceive('retrieve')->with('cs_old')->andReturn($expired);
+    $this->gateway->shouldReceive('create')->once()->withArgs(fn($o)=>$o->terms['checkout_attempt']===1)->andReturn(['id'=>'cs_new','url'=>'https://checkout.stripe.com/new']);
+    $this->travel(2)->days();
+    expect($service->link($order))->toBe('https://checkout.stripe.com/new')->and($order->fresh()->status)->toBe('open')
+        ->and($order->fresh()->session_id)->toBe('cs_new')->and(MembershipCollection::count())->toBe(1)->and(ProviderMemberPayment::count())->toBe(0);
+});
+
+it('batch two serves a shared checkout and closes it from any included period', function () {
+    $m=membershipMember($this);$m=app(ProviderMemberLedger::class)->advance($m,1,$m->next_due_on);
+    $items=$m->charges()->get()->map(fn($c)=>['charge_id'=>$c->id,'amount'=>40])->all();
+    membershipOpen($this);$this->actingAs($this->owner);
+    $path='/api/admin/provider-members/'.$m->id;
+    $response=$this->postJson($path.'/combined-link',['request_id'=>(string)Str::uuid(),'items'=>$items,'expected_fee_rate'=>5,'timeout_minutes'=>60]);
+    $response->assertOk()->assertJsonPath('data.amount',80)->assertJsonPath('data.period_count',2)->assertJsonPath('data.fee_rate',5);
+    $order=MembershipCollection::sole();expect($response->json('data.url'))->toEndWith('/api/membership-pay/'.$order->reference);
+    $open=membershipSession($order,true,false);$expired=$open;$expired['status']='expired';
+    $this->gateway->shouldReceive('retrieve')->times(2)->andReturn($open);
+    $this->get('/api/membership-pay/'.$order->reference)->assertRedirect($order->url);
+    $this->gateway->shouldReceive('retrieve')->once()->andReturn($open);
+    $this->gateway->shouldReceive('expire')->once();
+    $this->gateway->shouldReceive('retrieve')->once()->andReturn($expired);
+    $this->postJson($path.'/close-link',['charge_id'=>$items[1]['charge_id']])->assertOk();
+    expect($order->fresh()->status)->toBe('expired')->and(app(ProviderMemberLedger::class)->summary($m)['charges']->where('online_link_open',true)->count())->toBe(0);
+});
+
+it('batch two validates combined amounts period ownership duplicates and timeout choices', function () {
+    $m=membershipMember($this);$other=membershipMember($this);$this->actingAs($this->owner);
+    $path='/api/admin/provider-members/'.$m->id.'/combined-link';
+    $body=['request_id'=>(string)Str::uuid(),'items'=>[['charge_id'=>$m->charges()->sole()->id,'amount'=>40]],'expected_fee_rate'=>5,'timeout_minutes'=>0];
+    $this->postJson($path,array_replace($body,['items'=>[['charge_id'=>$other->charges()->sole()->id,'amount'=>40]]]))->assertNotFound();
+    $this->postJson($path,array_replace($body,['items'=>[$body['items'][0],$body['items'][0]]]))->assertUnprocessable();
+    $this->postJson($path,array_replace($body,['items'=>[['charge_id'=>$body['items'][0]['charge_id'],'amount'=>101]]]))->assertUnprocessable();
+    $this->postJson($path,array_replace($body,['timeout_minutes'=>5]))->assertUnprocessable();
+    expect(MembershipCollection::count())->toBe(0);
+});
+
 it('creates one pending first period for a future dashboard enrolment and blocks attendance', function () {
     $quote=\App\Support\StaffMembershipTerms::quote($this->program, null);
     $start=now()->addMonth()->toDateString();

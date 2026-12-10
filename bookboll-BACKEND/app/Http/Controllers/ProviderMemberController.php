@@ -373,7 +373,7 @@ class ProviderMemberController extends Controller {
                 abort_unless($charge,422,'Select the fee period this payment covers.');
                 $remaining=round((float)$charge->amount-(float)$charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount')),2);
                 abort_if(round((float)$d['amount'],2)>$remaining,422,'The amount exceeds this period’s outstanding fee.');
-                abort_if(\App\Models\MembershipCollection::where('charge_id',$charge->id)->where('status','open')->exists(),409,'An online link is open for this period. Close the link before collecting offline.');
+                abort_if(\App\Models\MembershipCollection::forPeriod($charge->id)->where('status','open')->exists(),409,'An online link is open for this period. Close the link before collecting offline.');
                 $d['charge_id']=$charge->id;
                 $receipt=$m->payments()->create($d+['recorded_by'=>$r->user()->id]);
                 app(\App\Services\MembershipOfflineFees::class)->record($m,$receipt,$expected);

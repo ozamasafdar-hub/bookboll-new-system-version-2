@@ -492,6 +492,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
             Route::post('provider-members/{id}/state', [\App\Http\Controllers\ProviderMemberController::class, 'state']);
             Route::post('provider-members/{id}/attendance', [\App\Http\Controllers\ProviderMemberController::class, 'attendance']);
             Route::post('provider-members/{id}/online-link',[\App\Http\Controllers\MembershipCollectionController::class,'link'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
+            Route::post('provider-members/{id}/combined-link',[\App\Http\Controllers\MembershipCollectionController::class,'combined'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
+            Route::post('provider-members/{id}/advance-periods',[\App\Http\Controllers\MembershipCollectionController::class,'advance'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
             Route::post('provider-members/{id}/close-link',[\App\Http\Controllers\MembershipCollectionController::class,'close'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments','throttle:20,1']);
             Route::post('provider-members/{id}/payments', [\App\Http\Controllers\ProviderMemberController::class, 'payment'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments']);
             Route::post('provider-members/{id}/payments/{payment}/void', [\App\Http\Controllers\ProviderMemberController::class, 'voidPayment'])->middleware([\App\Http\Middleware\WalletAccess::class,'capability:accept_payments']);

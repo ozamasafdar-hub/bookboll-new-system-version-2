@@ -178,9 +178,9 @@ final class TransactionRecords
         if(!MembershipFinancialAccess::canReadMoney($actor,$member)) return collect();
         $receipts = $member->payments()->latest('id')->get();
         $orders = MembershipCollection::where('member_id', $member->id)->where('program_id', $member->program_id)
-            ->whereIn('reference', $receipts->pluck('request_id'))->whereNotNull('payment_id')->get()->keyBy('reference');
+            ->whereIn('reference', $receipts->map(fn($r)=>$r->collection_reference ?: $r->request_id))->whereNotNull('payment_id')->get()->keyBy('reference');
         $visible=app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($orders->pluck('payment_id')->all())->pluck('id')->flip();
-        $receipts=$receipts->filter(fn($receipt)=>($order=$orders->get($receipt->request_id))
+        $receipts=$receipts->filter(fn($receipt)=>($order=$orders->get($receipt->collection_reference ?: $receipt->request_id))
             ? $visible->has($order->payment_id) : $this->canReadReceipt($actor,$receipt,$member));
         $entries = collect();
         $businessId=AccessScope::businessId($actor);
@@ -197,7 +197,7 @@ final class TransactionRecords
 
         $recorders = User::whereIn('id', $receipts->pluck('recorded_by')->filter()->unique())->pluck('name','id');
         return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member, $recorders) {
-            $order = $orders->get($receipt->request_id);
+            $order = $orders->get($receipt->collection_reference ?: $receipt->request_id);
             $payment = $order?->payment_id;
             $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
 
@@ -219,7 +219,7 @@ final class TransactionRecords
         if(AccessScope::isPlatform($actor)) return true;
         $business=AccessScope::businessId($actor);if(!$business)return false;
         if($receipt->method==='stripe' && ($payment=MembershipCollection::where('member_id',$receipt->member_id)
-            ->where('reference',$receipt->request_id)->whereNotNull('payment_id')->value('payment_id')))
+            ->where('reference',$receipt->collection_reference ?: $receipt->request_id)->whereNotNull('payment_id')->value('payment_id')))
             return app(PaymentReportService::class)->authorizedQuery($actor)->whereKey($payment)->exists();
         $context=$receipt->financial_context;
         if(is_string($context))$context=json_decode($context,true);

@@ -74,6 +74,15 @@ Artisan::command('memberships:sync-payments', function () {
         });
 });
 Schedule::command('memberships:sync-payments')->everyFiveMinutes()->withoutOverlapping();
+Artisan::command('memberships:expire-payment-links', function () {
+    \App\Models\MembershipCollection::where('status','open')->where('expires_at','<=',now())->chunkById(100,function($orders) {
+        foreach($orders as $order) {
+            try { app(\App\Services\MembershipCollections::class)->expireDue($order); }
+            catch(\Throwable $e) { report($e); }
+        }
+    });
+})->purpose('Close timed membership checkouts without cancelling existing access');
+Schedule::command('memberships:expire-payment-links')->everyMinute()->withoutOverlapping();
 Schedule::command('business-wallets:sync-wise')->everyFiveMinutes()->withoutOverlapping();
 
 Schedule::command('backup:run --only-db')->daily()->at('01:30');

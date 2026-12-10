@@ -28,6 +28,7 @@ class MembershipCollections
     public function refreshMember(ProviderMember $member): void
     {
         foreach (MembershipCollection::where('member_id',$member->id)->whereIn('status',['open','settling'])->whereNotNull('session_id')->get() as $order) {
+            $this->expireDue($order);
             $this->refresh($order);
         }
     }
@@ -180,7 +181,7 @@ class MembershipCollections
         $charge = $member->charges()->findOrFail($chargeId);
         $balance = (float) $charge->amount - (float) $charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount'));
         abort_unless($balance > 0, 409, 'This period is already paid.');
-        $existing = MembershipCollection::where('charge_id', $charge->id)->where('status', 'open')->first();
+        $existing = MembershipCollection::forPeriod($charge->id)->where('status', 'open')->first();
         if ($existing) {
             abort_if($amount !== null && Money::toMinor($amount, $charge->currency) !== $existing->amount_minor,
                 409, 'A link for a different amount is already open. Close that link before changing the amount.');
@@ -213,7 +214,66 @@ class MembershipCollections
             'title' => $program->name, 'currency' => strtoupper($currency), 'amount_minor' => $minor, 'interval' => $interval, 'status' => 'open']);
     }
 
+    public function combinedOrder(ProviderMember $member, array $items, int $actor, string $reference, ?float $expectedRate, int $timeout): MembershipCollection
+    {
+        return DB::transaction(function() use($member,$items,$actor,$reference,$expectedRate,$timeout) {
+            $member=ProviderMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+            abort_unless($member->status==='active' && !$member->automatic_contract_id,409,'This membership cannot accept manual online collections.');
+            usort($items,fn($a,$b)=>(int)$a['charge_id']<=>(int)$b['charge_id']);
+            $allocations=[];
+            foreach($items as $item) {
+                $charge=$member->charges()->findOrFail($item['charge_id']);
+                $minor=Money::toMinor($item['amount'],$member->currency);
+                $balance=Money::toMinor($charge->amount,$member->currency)-Money::toMinor($charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount')),$member->currency);
+                $allocations[]=['charge_id'=>$charge->id,'amount_minor'=>$minor,'period_start'=>$charge->period_start,'period_end'=>$charge->period_end];
+            }
+            $retry=MembershipCollection::where('reference',$reference)->first();
+            if($retry) {
+                abort_unless((int)$retry->member_id===$member->id && $retry->channel==='dashboard' && ($retry->terms['allocations'] ?? [])===$allocations && ($retry->terms['timeout_minutes'] ?? 0)===$timeout,409,'This link request was already used with different details.');
+                return $retry;
+            }
+            foreach($allocations as $item) {
+                $charge=$member->charges()->findOrFail($item['charge_id']);
+                $balance=Money::toMinor($charge->amount,$member->currency)-Money::toMinor($charge->payments()->whereNull('voided_at')->sum(DB::raw('amount - reversed_amount')),$member->currency);
+                abort_unless($item['amount_minor']>0 && $item['amount_minor']<=$balance,422,'One of the amounts exceeds its period’s outstanding balance. Refresh and review the selected periods.');
+                abort_if(MembershipCollection::forPeriod($charge->id)->where('status','open')->exists(),409,'A selected period already has an open payment link. Close it before combining periods.');
+            }
+            $first=$allocations[0];
+            $order=$this->periodOrder($member,$first['charge_id'],$actor,'dashboard',$reference,Money::toMajor($first['amount_minor'],$member->currency),$expectedRate);
+            $order->update(['amount_minor'=>array_sum(array_column($allocations,'amount_minor')),
+                'expires_at'=>$timeout?now()->addMinutes($timeout):null,
+                'terms'=>array_merge($order->terms,['allocations'=>$allocations,'period_ids'=>array_column($allocations,'charge_id'),'timeout_minutes'=>$timeout,'durable_link'=>true])]);
+            return $order;
+        },3);
+    }
+
+    public function expireDue(MembershipCollection $order): void
+    {
+        if($order->status!=='open' || !$order->expires_at || $order->expires_at->isFuture()) return;
+        // A complete or processing checkout must settle; a deadline never cancels paid access.
+        if(!$order->session_id) { $this->link($order); $order->refresh(); }
+        $session=$this->gateway->retrieve($order->session_id);
+        if(($session['status']??'')==='open' && ($session['payment_status']??'')==='unpaid') {
+            try { $this->gateway->expire($order->session_id); }
+            catch(InvalidRequestException $e) { /* Completion can win the race. Refresh evidence below. */ }
+        }
+        $this->refresh($order);
+    }
+
+    public function shareUrl(MembershipCollection $order): string
+    {
+        return rtrim(config('app.url'),'/').'/api/membership-pay/'.$order->reference;
+    }
+
     public function link(MembershipCollection $order): string
+    {
+        if($order->terms['durable_link'] ?? false) {
+            return DB::transaction(fn()=>$this->checkoutLink(MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail()),3);
+        }
+        return $this->checkoutLink($order);
+    }
+
+    private function checkoutLink(MembershipCollection $order): string
     {
         abort_unless($order->status === 'open', 409, 'This checkout is closed. Refresh the membership to continue.');
         if (($order->terms['sale_quote']['payment_option'] ?? '') === 'monthly') {
@@ -223,7 +283,11 @@ class MembershipCollections
             $session = $this->refresh($order);
             abort_unless($session === 'open', 409, $session === 'expired' ? 'The link expired. Request a new link.' : 'This payment was already received.');
 
-            return $order->url;
+            if(!($order->terms['session_expired'] ?? false)) return $order->url;
+            $terms=$order->terms;
+            unset($terms['session_expired']);
+            $terms['checkout_attempt']=($terms['checkout_attempt']??0)+1;
+            $order->update(['session_id'=>null,'url'=>null,'terms'=>$terms]);
         }
         try {
             $session = $this->gateway->create($order);
@@ -254,9 +318,14 @@ class MembershipCollections
         abort_unless($session['id'] === $order->session_id && ($session['metadata']['reference'] ?? null) === $order->reference
             && ($session['metadata']['source'] ?? null) === 'member_dues', 409, 'Membership payment reference mismatch.');
         if (($session['payment_status'] ?? '') !== 'paid') {
-            if (($session['status'] ?? '') === 'expired') {
-                MembershipCollection::whereKey($order->id)->where('status', 'open')->update(['status' => 'expired']);
-                \App\Support\MembershipPromotion::releaseExpired($order);
+            $failedComplete=($session['status']??'')==='complete' && in_array($session['payment_intent']['status']??'', ['canceled','requires_payment_method'],true);
+            if (($session['status'] ?? '') === 'expired' || $failedComplete) {
+                if(($order->terms['durable_link'] ?? false) && !$order->expires_at && $order->status==='open') {
+                    $order->update(['terms'=>array_merge($order->terms,['session_expired'=>true])]);
+                } else {
+                    MembershipCollection::whereKey($order->id)->where('status', 'open')->update(['status' => 'expired']);
+                    \App\Support\MembershipPromotion::releaseExpired($order);
+                }
             }
 
             return $order->refresh()->status;
@@ -326,9 +395,17 @@ class MembershipCollections
                     $order->charge_id = $member->charges()->where('period_start', $start)->firstOrFail()->id;
                     if ($promotion) $member->charges()->whereKey($order->charge_id)->update(['amount'=>$amount]);
                 }
-                $member->payments()->create(['request_id' => $order->reference, 'charge_id' => $order->charge_id, 'amount' => $amount,
-                    'method' => 'stripe', 'paid_on' => $paidAt->toDateString(), 'reference' => $charge['id'], 'recorded_by' => $order->actor_id ?: $customer->id,
-                    'platform_fee_minor' => $fee, 'platform_fee_rate' => $feeTerms['rate'], 'platform_fee_source' => $feeTerms['source']]);
+                $allocations=$order->terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$order->amount_minor]];
+                $allocated=0; $allocatedFee=0;
+                foreach($allocations as $index=>$allocation) {
+                    $allocated+=$allocation['amount_minor'];
+                    $cumulativeFee=(int)round($fee*$allocated/$order->amount_minor);
+                    $member->payments()->create(['request_id'=>$index===0?$order->reference:(string)Str::uuid(), 'collection_reference'=>$order->reference,
+                        'charge_id'=>$allocation['charge_id'],'amount'=>Money::toMajor($allocation['amount_minor'],$order->currency),
+                        'method'=>'stripe','paid_on'=>$paidAt->toDateString(),'reference'=>$charge['id'],'recorded_by'=>$order->actor_id ?: $customer->id,
+                        'platform_fee_minor'=>$cumulativeFee-$allocatedFee,'platform_fee_rate'=>$feeTerms['rate'],'platform_fee_source'=>$feeTerms['source']]);
+                    $allocatedFee=$cumulativeFee;
+                }
                 $member->activateAfterInitialPayment();
                 $venue = $member->program->venue;
                 $payment = Payment::withoutEvents(fn () => Payment::create(['payment_id' => 'MEM-'.$order->id, 'source_type' => 'membership', 'type' => 'full',

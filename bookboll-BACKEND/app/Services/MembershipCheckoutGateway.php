@@ -83,13 +83,13 @@ class MembershipCheckoutGateway
         }
         return $this->client()->checkout->sessions->create([
             ...$expiry,
-            'mode' => 'payment', 'payment_method_types' => ['card'],
+            'mode' => 'payment',
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($order->currency),
                 'unit_amount' => $order->amount_minor, 'product_data' => ['name' => $order->title]]]],
             'metadata' => $metadata,
             'payment_intent_data' => ['metadata' => $metadata],
             'success_url' => $return, 'cancel_url' => $return.'?cancelled=1',
-        ], ['idempotency_key' => 'membership:'.$order->reference])->toArray();
+        ], ['idempotency_key' => 'membership:'.$order->reference.(isset($order->terms['checkout_attempt']) ? ':'.$order->terms['checkout_attempt'] : '')])->toArray();
     }
 
     public function expire(string $session): void

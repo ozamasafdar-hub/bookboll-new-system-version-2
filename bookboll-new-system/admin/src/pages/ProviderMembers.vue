@@ -6,6 +6,8 @@ import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, Clipboa
 import TransactionCustomer from '../components/TransactionCustomer.vue'
 import MemberReceiptLinks from '../components/MemberReceiptLinks.vue'
 import MemberAcceptPayment from '../components/MemberAcceptPayment.vue'
+import MemberCombinedPayment from '../components/MemberCombinedPayment.vue'
+import MemberPaymentTimeout from '../components/MemberPaymentTimeout.vue'
 import QRCode from 'qrcode'
 import {staffActivity,receiptActivity} from '../lib/memberActivity.js'
 import { apiFetch } from '../lib/api.js'
@@ -28,6 +30,7 @@ const search = ref(''), programme = ref(route.query.program || ''), status = ref
 const detail = ref(null), tab = ref('profile'), editing = ref(false), form = ref({}), initial = ref(''), discard = ref(false)
 const state = ref(null), reason = ref(''), attendance = ref({}), receipt = ref({}), voiding = ref(null)
 const onlineLink = ref(''), qr = ref(''), linkCharge = ref(null), collectingId = ref(null)
+const combining=ref(false),initialTimeout=ref(0)
 const filtersOpen = ref(false)
 const filterCount = computed(() => [programme.value, status.value, paymentStatus.value].filter(Boolean).length)
 const paymentStep = ref('later'), editorStep = ref(1), accessPolicy = ref('collect_later'), initialAmount = ref(''), initialMethod = ref(''), collectionMode = ref('offline')
@@ -153,12 +156,12 @@ watch(()=>route.query.program,v=>{programme.value=v||'';load(true)})
 
 function clearLink() { onlineLink.value=''; qr.value=''; linkCharge.value=null }
 function resetReceipt() {
-  receipt.value={request_id:crypto.randomUUID(),charge_id:'',amount:'',method:'',paid_on:memberDay.value||today(),reference:'',note:''}
+  receipt.value={request_id:crypto.randomUUID(),timeout_minutes:0,charge_id:'',amount:'',method:'',paid_on:memberDay.value||today(),reference:'',note:''}
 }
 function closeMember() { if (!busy.value) { ++detailSequence; detail.value=null; message.value=''; clearLink() } }
 async function open(id) {
   const sequence=++detailSequence
-  clearLink(); collectingId.value=null; error.value=''
+  clearLink(); collectingId.value=null; combining.value=false; error.value=''
   try {
     const r=await apiFetch(`/admin/provider-members/${id}`)
     if (sequence !== detailSequence) return false
@@ -179,7 +182,7 @@ function chooseProgramme(id) {
 function edit(m) {
   form.value=m ? {...m} : {enrolment_reference:crypto.randomUUID(),program_id:programme.value||'',name:'',phone:'',email:'',guardian_name:'',emergency_phone:'',starts_on:today(),notes:''}
   if (!m) chooseProgramme()
-  editorStep.value=1; paymentStep.value='later'; accessPolicy.value='collect_later'; initialMethod.value=''; initialAmount.value=terms.value?.first_amount??''; initial.value=JSON.stringify(form.value); discard.value=false; editing.value=true; error.value='';message.value=''
+  editorStep.value=1; paymentStep.value='later'; accessPolicy.value='collect_later'; initialMethod.value=''; initialTimeout.value=0; initialAmount.value=terms.value?.first_amount??''; initial.value=JSON.stringify(form.value); discard.value=false; editing.value=true; error.value='';message.value=''
 }
 function closeEditor(){if(busy.value)return;if(initial.value!==JSON.stringify(form.value))discard.value=true;else editing.value=false}
 async function beginCollection(c, mode='offline'){
@@ -198,6 +201,11 @@ async function beginCollection(c, mode='offline'){
   }catch(e){error.value=e.message;return false}finally{busy.value=false}
 }
 function closeCollection(){if(!busy.value){collectingId.value=null;error.value="";clearLink()}}
+async function beginCombined(){
+  if(busy.value)return
+  busy.value=true;error.value=''
+  try{const id=member.value.id;const r=await apiFetch('/admin/provider-members/'+id,{query:{refresh_payments:1}});if(!r.success)throw Error(firstError(r));if(member.value?.id!==id)return;detail.value=r.data;combining.value=true}catch(e){error.value=e.message}finally{busy.value=false}
+}
 async function mutate(url,body,success,method='POST') {
   if(busy.value)return false;busy.value=true;error.value=''
   try{const r=await apiFetch(url,{method,body});if(!r.success)throw Error(firstError(r));message.value=success;return r}catch(e){error.value=e.message;return false}finally{busy.value=false}
@@ -223,6 +231,7 @@ async function save() {
   if (!due) return
   if(!await beginCollection(due,paymentStep.value==='online'?'online':'offline'))return
   receipt.value.amount=initialAmount.value
+  receipt.value.timeout_minutes=initialTimeout.value
   if(paymentStep.value==='online')await paymentLink(selectedCharge.value)
   else if(paymentStep.value==='offline'){receipt.value.method=initialMethod.value;await recordPayment()}
 }
@@ -237,10 +246,12 @@ async function recordAttendance() {
 async function paymentLink(charge) {
   clearLink()
   const member=detail.value.member.id
-  const r=await mutate(`/admin/provider-members/${member}/online-link`,{charge_id:charge.id,...(!charge.online_link_open?{amount:Number(receipt.value.amount),expected_fee_rate:detail.value.member.fee_rates?.collection}: {})},'Payment link ready.')
+  const r=await mutate(`/admin/provider-members/${member}/online-link`,{charge_id:charge.id,...(!charge.online_link_open?{amount:Number(receipt.value.amount),expected_fee_rate:detail.value.member.fee_rates?.collection,request_id:receipt.value.request_id,timeout_minutes:Number(receipt.value.timeout_minutes||0)}: {})},'Payment link ready.')
   if(!r || detail.value?.member.id!==member)return
   charge.online_link_open=true
   charge.online_link_amount=r.data.amount
+  charge.online_link_periods=r.data.period_count
+  charge.online_link_expires_at=r.data.expires_at
   charge.online_link_fee_rate=r.data.fee_rate ?? charge.online_link_fee_rate
   onlineLink.value=r.data.url; linkCharge.value=charge.id
   try {
@@ -523,7 +534,8 @@ function activityNote(a) {
               <p v-if="member.automatic_contract_id">Stripe collects scheduled payments from the member’s saved card. The member can update their card in My memberships.</p>
                 <p v-else-if="member.next_due_on">Next fee of <strong>{{money(member.next_amount ?? member.agreed_fee,member.currency)}}</strong> is due {{date(member.next_due_on)}}.</p>
               <section class="pm-section">
-                <h3>Payment periods</h3>
+                <div class="pm-section-title"><h3>Payment periods</h3><button v-if="showCollections" class="btn btn-primary btn-sm" :disabled="busy" @click="beginCombined"><Link :size="16"/>Create payment link</button></div>
+                <p v-if="showCollections" class="pm-muted">Combine periods or collect upcoming payments in advance.</p>
                 <p v-if="!member.charges.length">{{member.automatic_contract_id?'Periods appear when Stripe issues an invoice.':showingOptInTrial?'No payment is due during the trial.':'No fees have been issued yet.'}}</p>
                 <article v-for="c in member.charges" :key="c.id" class="pm-period">
                   <div class="pm-section-title">
@@ -540,6 +552,7 @@ function activityNote(a) {
                 </article>
               </section>
               <MemberAcceptPayment v-if="showCollections && selectedCharge" :member="member" :charge="selectedCharge" :max-date="memberDay" :initial-mode="collectionMode" :receipt="receipt" :busy="busy" :url="onlineLink" :qr="qr" :error="error" @close="closeCollection" @record="recordPayment" @online="paymentLink(selectedCharge)" @disable-link="closeLink(selectedCharge)" @copy="copyLink"/>
+              <MemberCombinedPayment v-if="showCollections && combining" :member="member" @close="combining=false;load()" @updated="detail=$event"/>
               <section class="pm-section">
                 <h3>Receipts</h3>
                 <p v-if="!detail.payments.length">Receipts appear here when a payment is recorded.</p>
@@ -724,6 +737,7 @@ function activityNote(a) {
                 <div v-if="paymentStep!=='later'" class="pm-initial-payment">
                   <label>Amount {{paymentStep==='online'?'to collect':'received'}} ({{terms.currency}})<input v-model="initialAmount" aria-label="First payment amount" type="number" inputmode="decimal" min="0.01" :max="terms.first_amount" step="0.01" required/></label>
                   <div class="pm-remaining" v-if="Number(initialAmount)>0 && Number(initialAmount)<Number(terms.first_amount)"><Clock3 :size="16"/><span>Remaining outstanding</span><b>{{money(Number(terms.first_amount)-Number(initialAmount),terms.currency)}}</b></div>
+                  <MemberPaymentTimeout v-if="paymentStep==='online'" v-model="initialTimeout" :disabled="busy"/>
                   <fieldset v-if="paymentStep==='offline'" class="pm-offline-methods"><legend>How was it paid?</legend><label v-for="[value,title,icon] in [['cash','Cash',Banknote],['card_terminal','Card at venue',CreditCard],['cheque','Cheque',ReceiptText],['bank_transfer','Bank transfer',Landmark]]" :key="value" :class="{chosen:initialMethod===value}"><input type="radio" v-model="initialMethod" name="initial-method" :value="value" required/><component :is="icon" :size="17"/>{{title}}</label></fieldset>
                   <p class="pm-step-help" v-if="paymentStep==='offline'">{{selectedProgram.fee_rates?.offline ?? 0}}% offline system fee applies to the amount received.</p>
                   <p class="pm-step-help" v-else>Fees apply only to the amount successfully paid online.</p>

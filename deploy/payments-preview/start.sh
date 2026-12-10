@@ -47,6 +47,7 @@ chown -R www-data:www-data storage bootstrap/cache
 su -s /bin/sh www-data -c '
     while :; do
         php artisan bookings:expire-payment-links || echo "Booking payment deadline check failed; inspect application logs"
+        php artisan memberships:expire-payment-links || echo "Membership link timeout reconciliation pending; inspect application logs"
         sleep 60
     done
 ' &

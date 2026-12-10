@@ -50,13 +50,45 @@ class MembershipCollectionController extends Controller
 
     public function link(Request $request, int $id)
     {
-        $data = $request->validate(['charge_id' => 'required|integer', 'amount' => 'sometimes|numeric|decimal:0,2|gt:0|max:1000000', 'expected_fee_rate'=>'sometimes|numeric|between:0,100']);
+        $data = $request->validate(['charge_id' => 'required|integer', 'amount' => 'sometimes|numeric|decimal:0,2|gt:0|max:1000000', 'expected_fee_rate'=>'sometimes|numeric|between:0,100', 'request_id'=>'sometimes|uuid','timeout_minutes'=>'sometimes|integer|in:0,10,30,60']);
         $member = $this->member($request, $id);
-        $order = DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id, 'dashboard', null, isset($data['amount']) ? (float)$data['amount'] : null, isset($data['expected_fee_rate']) ? (float)$data['expected_fee_rate'] : null), 3);
+        if(isset($data['amount'])) $this->collections->refreshMember($member);
+        $order = isset($data['timeout_minutes'],$data['amount'],$data['request_id'])
+            ? $this->collections->combinedOrder($member,[['charge_id'=>$data['charge_id'],'amount'=>$data['amount']]],$request->user()->id,$data['request_id'],$data['expected_fee_rate']??null,$data['timeout_minutes'])
+            : DB::transaction(fn () => $this->collections->periodOrder($member, $data['charge_id'], $request->user()->id, 'dashboard', null, isset($data['amount']) ? (float)$data['amount'] : null, isset($data['expected_fee_rate']) ? (float)$data['expected_fee_rate'] : null), 3);
+        return $this->linkResponse($order);
+    }
+
+    public function combined(Request $request,int $id)
+    {
+        $data=$request->validate(['request_id'=>'required|uuid','items'=>'required|array|min:1|max:60','items.*.charge_id'=>'required|integer|distinct','items.*.amount'=>'required|numeric|decimal:0,2|gt:0|max:1000000','expected_fee_rate'=>'required|numeric|between:0,100','timeout_minutes'=>'required|integer|in:0,10,30,60']);
+        $member=$this->member($request,$id);
+        $this->collections->refreshMember($member);
+        return $this->linkResponse($this->collections->combinedOrder($member,$data['items'],$request->user()->id,$data['request_id'],$data['expected_fee_rate'],$data['timeout_minutes']));
+    }
+
+    public function advance(Request $request,int $id)
+    {
+        $data=$request->validate(['periods'=>'required|integer|between:1,12','expected_next_due_on'=>'required|date_format:Y-m-d']);
+        $member=$this->member($request,$id);
+        app(\App\Services\ProviderMemberLedger::class)->advance($member,$data['periods'],$data['expected_next_due_on']);
+        \App\Support\MemberActivity::dashboard($request,$member,'Advance payment periods prepared',$data);
+        return sendSuccess('Upcoming periods prepared. No payment has been recorded.');
+    }
+
+    private function linkResponse(MembershipCollection $order)
+    {
+        $url=$this->collections->link($order);
+        $order->refresh();
+        $this->collections->expireDue($order);
+        abort_unless($order->fresh()->status==='open',409,'This payment link has closed. Refresh the membership.');
 
         return sendSuccess('Payment link ready', [
-            'url' => $this->collections->link($order),
+            'url' => ($order->terms['durable_link']??false) ? $this->collections->shareUrl($order) : $url,
             'fee_rate' => $order->terms['platform_fee']['rate'] ?? 10.0,
+            'expires_at'=>$order->expires_at?->toIso8601String(),
+            'period_count'=>count($order->terms['period_ids']??[$order->charge_id]),
+            'reference'=>$order->reference,
             'amount' => \App\Support\Money::toMajor($order->amount_minor, $order->currency),
             'qr_url' => rtrim(config('app.url'), '/').'/api/membership-pay/'.$order->reference,
         ]);
@@ -65,8 +97,14 @@ class MembershipCollectionController extends Controller
     public function scan(string $reference)
     {
         $order = MembershipCollection::where('reference', $reference)->firstOrFail();
+        $this->collections->expireDue($order);
+        $order->refresh();
         if ($order->status !== 'open') {
             return redirect('/api/membership-receipts/'.$reference)->header('Cache-Control', 'no-store');
+        }
+        if($order->terms['durable_link']??false) {
+            if($this->collections->refresh($order)!=='open') return redirect('/api/membership-receipts/'.$reference)->header('Cache-Control','no-store');
+            $this->collections->link($order); $order->refresh();
         }
         abort_unless(parse_url($order->url ?? '', PHP_URL_SCHEME) === 'https'
             && parse_url($order->url ?? '', PHP_URL_HOST) === 'checkout.stripe.com', 404);
@@ -78,15 +116,22 @@ class MembershipCollectionController extends Controller
     {
         $data = $request->validate(['charge_id' => 'required|integer']);
         $member = $this->member($request, $id);
-        $order = MembershipCollection::where('member_id', $member->id)->where('charge_id', $data['charge_id'])->where('status', 'open')->first();
+        $order = MembershipCollection::where('member_id', $member->id)->forPeriod($data['charge_id'])->where('status', 'open')->first();
         if ($order) {
+            DB::transaction(function() use($order) {
+                $locked=MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $locked->update(['terms'=>array_merge($locked->terms,['durable_link'=>false])]);
+            });
+            $order->refresh();
             if (! $order->session_id) {
                 $this->collections->link($order);
             }
             if ($this->collections->refresh($order) === 'open') {
-                app(MembershipCheckoutGateway::class)->expire($order->session_id);
+                try { app(MembershipCheckoutGateway::class)->expire($order->session_id); }
+                catch(\Stripe\Exception\InvalidRequestException $e) { /* Refresh a completion that won the race. */ }
                 $this->collections->refresh($order);
             }
+            abort_if($order->fresh()->status==='open',409,'Payment is processing. Wait for confirmation before collecting again.');
         }
 
         return sendSuccess('Payment link closed.');
@@ -95,6 +140,7 @@ class MembershipCollectionController extends Controller
     public function receipt(Request $request, string $reference)
     {
         $order = MembershipCollection::where('reference', $reference)->firstOrFail();
+        $this->collections->expireDue($order);
         $status = $this->collections->refresh($order);
         $resumeUrl = $status === 'open'
             && parse_url($order->url ?? '', PHP_URL_SCHEME) === 'https'

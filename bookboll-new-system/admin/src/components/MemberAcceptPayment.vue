@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { X, Check, CreditCard, Banknote, Landmark, ReceiptText, QrCode, Copy, Link, Clock3, ChevronDown, ArrowUpRight } from 'lucide-vue-next'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
+import MemberPaymentTimeout from './MemberPaymentTimeout.vue'
 const p = defineProps({ member:Object, charge:Object, maxDate:String, receipt:Object, busy:Boolean, url:String, qr:String, error:String, initialMode:{type:String,default:'offline'} })
 const emit = defineEmits(['close','record','online','disable-link','copy'])
 const mode = ref(p.charge.online_link_open ? 'online' : p.initialMode)
@@ -92,13 +93,15 @@ function close(){if(!p.busy)emit('close')}
 </div>
 <p class="mac-help" v-if="member.fee_rates?.offline!=null">{{member.fee_rates.offline}}% offline system fee · {{currency((Number(receipt.amount)||0)*member.fee_rates.offline/100)}} charged to your wallet.</p>
 </template>
-<p v-else class="mac-help">Fees apply only when this amount is paid online.</p>
+<template v-else><MemberPaymentTimeout v-model="receipt.timeout_minutes" :disabled="busy"/><p class="mac-help">Fees apply only when this amount is paid online.</p></template>
 </template>
 <section v-if="charge.online_link_open" class="mac-online">
 <div class="mac-link-state">
 <QrCode :size="19"/>
 <div>
 <strong>Payment link · {{currency(charge.online_link_amount ?? receipt.amount)}}</strong>
+<small v-if="charge.online_link_periods>1">Combined link · {{charge.online_link_periods}} periods</small>
+<small v-if="charge.online_link_expires_at">Expires {{new Date(charge.online_link_expires_at).toLocaleString()}}</small>
 <small>The membership updates automatically after payment.</small>
 </div>
 </div>
