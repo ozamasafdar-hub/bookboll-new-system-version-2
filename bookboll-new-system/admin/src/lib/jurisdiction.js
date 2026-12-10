@@ -14,7 +14,7 @@
  */
 import { ref, computed } from 'vue'
 import { loadReferenceData } from './referenceData.js'
-import { role, isSuperAdmin, isCountryAdmin, assignedCountryIds, assignedLocationIds, currentCountryId } from './currentUser.js'
+import { role, isSuperAdmin, isCountryAdmin, assignedCountryIds, assignedLocationIds, currentCountryId, currentUser } from './currentUser.js'
 
 /**
  * @param {object}  refs
@@ -36,8 +36,8 @@ export function useJurisdiction({ locations, cities, providers } = {}) {
   }
 
   const isPlatformRole = computed(() =>
-    isSuperAdmin.value || isCountryAdmin.value || role.value === 'platform_staff')
-  const isGlobalAdmin = computed(() => isSuperAdmin.value)
+    ['super_admin','admin','country_admin','platform_staff','platform_viewer','data_room'].includes(role.value))
+  const isGlobalAdmin = computed(() => isSuperAdmin.value || !!currentUser.value?.platform_scope_all)
 
   function locCountry(locId) {
     const l = locList.value.find(x => x.id === locId)
@@ -48,23 +48,18 @@ export function useJurisdiction({ locations, cities, providers } = {}) {
   // Countries the user administers. null = all (super admin); Set otherwise
   // (assigned_country_ids, falling back to the user's own country).
   const jurisdictionCountryIds = computed(() => {
-    if (isSuperAdmin.value) return null
+    if (isGlobalAdmin.value) return null
     const assigned = (assignedCountryIds.value || []).filter(Boolean)
     if (assigned.length) return new Set(assigned)
-    return currentCountryId.value ? new Set([currentCountryId.value]) : new Set()
+    return new Set(locList.value.filter(l=>(currentUser.value?.allowed_venue_ids || []).includes(Number(l.id))).map(l=>locCountry(l.id)).filter(Boolean))
   })
 
   // Locations a platform user may see (null = all/super or a provider-side role).
   // Platform staff with assigned venues are pinned to those; otherwise the country
   // scope applies.
   const allowedLocationIds = computed(() => {
-    if (isSuperAdmin.value || !isPlatformRole.value) return null
-    if (role.value === 'platform_staff' && (assignedLocationIds.value || []).length) {
-      return new Set(locList.value.filter(l => assignedLocationIds.value.includes(Number(l.id))).map(l => l.id))
-    }
-    const set = jurisdictionCountryIds.value
-    if (!set) return null
-    return new Set(locList.value.filter(l => set.has(locCountry(l.id))).map(l => l.id))
+    if (isGlobalAdmin.value || !isPlatformRole.value) return null
+    return new Set(currentUser.value?.allowed_venue_ids || [])
   })
 
   /** Is this venue inside the user's jurisdiction? (true when unrestricted) */

@@ -78,7 +78,7 @@ class GeographyService
         }
 
         $actor = $request->user();
-        if ($actor && $actor->hasRole('country_admin') && ! $actor->hasRole('super_admin')) {
+        if ($actor && AccessScope::isPlatform($actor) && !AccessScope::isGlobal($actor)) {
             $allowed = \App\Support\AccessScope::jurisdictionCountryIds($actor) ?? [];
             if ($allowed) {
                 $query->whereIn('id', $allowed);
@@ -117,6 +117,11 @@ class GeographyService
         $this->authorizeCountry($request, $data['country_id'], false);
         $query = City::where('country_id', $data['country_id'])
             ->orderBy('name');
+        $actor=$request->user();
+        if (\App\Support\AccessScope::isPlatform($actor) && !\App\Support\AccessScope::isGlobal($actor)) {
+            if ($actor->assigned_city_ids) $query->whereIn('id',$actor->assigned_city_ids);
+            elseif ($actor->assigned_business_ids || \App\Support\AccessScope::pinnedVenueIds($actor)) $query->whereIn('id',\App\Support\PlatformScope::venues($actor)->select('city_id'));
+        }
 
         if (! empty($data['search'])) {
             $query->where('name', 'LIKE', '%' . $data['search'] . '%');
@@ -148,7 +153,7 @@ class GeographyService
     public function updateCityStatus(Request $request, int $id)
     {
         $city = City::findOrFail($id);
-        $this->authorizeCountry($request, $city->country_id);
+        $this->authorizeCity($request,$city);
 
         $data = $request->validate([
             'status' => 'required|in:active,inactive,0,1',
@@ -398,9 +403,17 @@ class GeographyService
 
         return sendSuccess('City module updated', ['city' => $this->mapCity($city->fresh())]);
     }
+    protected function authorizeCity(Request $request, City $city): void {
+        $actor=$request->user();$this->authorizeCountry($request,(int)$city->country_id,false);
+        if(!AccessScope::isGlobal($actor)) {
+            abort_unless(!$actor->assigned_business_ids && !AccessScope::pinnedVenueIds($actor),403,'City-wide changes require city-wide access.');
+            if($actor->assigned_city_ids)abort_unless(in_array((int)$city->id,array_map('intval',$actor->assigned_city_ids),true),403);
+        }
+    }
     protected function authorizeCountry(Request $request, int $countryId, bool $write = true): void
     {
         $user = $request->user();
+        if($write && !AccessScope::isGlobal($user)) abort_unless(!$user->assigned_city_ids && !$user->assigned_business_ids && !AccessScope::pinnedVenueIds($user),403,'Country-wide changes require country-wide access.');
         if ($write) abort_unless($user?->hasAnyRole(['super_admin', 'admin', 'country_admin']), 403);
         $allowed = AccessScope::jurisdictionCountryIds($user);
         if (is_array($allowed)) abort_unless(in_array($countryId, $allowed, true), 403, 'This country is outside your jurisdiction.');
@@ -413,7 +426,7 @@ class GeographyService
         if ($scope === 'global') abort_unless($id === 0 && $request->user()?->hasRole('super_admin'), 403);
         else {
             $countryId = $city ? (int) $city->country_id : (int) Country::findOrFail($id)->id;
-            $this->authorizeCountry($request, $countryId);
+            if($city)$this->authorizeCity($request,$city);else $this->authorizeCountry($request, $countryId);
         }
         if ($request->isMethod('put')) {
             $rules = ['values' => 'required|array:'.implode(',', array_keys(MarketSettings::DEFAULTS))];

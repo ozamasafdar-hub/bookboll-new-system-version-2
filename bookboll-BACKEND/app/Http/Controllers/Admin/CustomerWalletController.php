@@ -12,9 +12,9 @@ class CustomerWalletController extends Controller
     public function index(Request $r,CustomerBookingCredit $service)
     {
         $d=$r->validate(['search'=>'nullable|string|max:100','sort'=>'nullable|in:name,available,pending,refunds','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1']);
-        $q=User::whereIn('id',Credit::select('user_id'))->select(['id','name','email']);
+        $q=User::whereIn('id',\App\Support\CustomerWalletScope::apply(Credit::query(),request()->user())->select('user_id'))->select(['id','name','email']);
         if($search=trim($d['search']??''))$q->where(fn($q)=>$q->where('name','like','%'.$search.'%')->orWhere('email','like','%'.$search.'%'));
-        $rows=$q->get()->map(function($u)use($service){$s=$service->statement($u);return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->email]+$s['backing']+['balances'=>$s['balances'],'receipt_count'=>count($s['entries'])];});
+        $rows=$q->get()->map(function($u)use($service){$s=$service->statement($u,request()->user());return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->email]+$s['backing']+['balances'=>$s['balances'],'receipt_count'=>count($s['entries'])];});
         $sort=['name'=>'name','available'=>'available_minor','pending'=>'pending_minor','refunds'=>'refund_pending_minor'][$d['sort']??'name'];
         $rows=($d['direction']??'asc')==='desc'?$rows->sortByDesc($sort):$rows->sortBy($sort);
         $totals=[];foreach(['available_minor','pending_minor','reserved_minor','refund_pending_minor','debt_minor']as$key)$totals[$key]=(int)$rows->sum($key);
@@ -22,9 +22,9 @@ class CustomerWalletController extends Controller
     }
     public function show(int $id,CustomerBookingCredit $service)
     {
-        $u=User::whereIn('id',Credit::select('user_id'))->findOrFail($id,['id','name','email']);
-        $statement=$service->statement($u);
-        $sources=Credit::where('user_id',$u->id)->get()->keyBy('id');
+        $u=User::whereIn('id',\App\Support\CustomerWalletScope::apply(Credit::query(),request()->user())->select('user_id'))->findOrFail($id,['id','name','email']);
+        $statement=$service->statement($u,request()->user());
+        $sources=\App\Support\CustomerWalletScope::apply(Credit::where('user_id',$u->id),request()->user())->get()->keyBy('id');
         foreach($statement['entries'] as &$entry) {
             $meta=$sources[$entry['id']]->metadata??[];
             if($entry['source_type']==='refund_credit')$entry['refund_consent']=['recorded_by'=>$meta['consented_by']??null,'recorded_at'=>$meta['consented_at']??null];
@@ -33,7 +33,8 @@ class CustomerWalletController extends Controller
     }
     public function refresh(CustomerBookingCredit $service)
     {
-        Credit::with('payment')->where('amount_minor',0)->eachById(fn($c)=>$c->payment?$service->syncPayment($c->payment):null);
+        abort_unless(\App\Support\AccessScope::isGlobal(request()->user()),403,'Funding reconciliation requires global access.');
+        \App\Support\CustomerWalletScope::apply(Credit::with('payment'),request()->user())->where('amount_minor',0)->eachById(fn($c)=>$c->payment?$service->syncPayment($c->payment):null);
         $service->reconcileReturns();
         return sendSuccess('Recorded funding evidence checked. No money was moved.');
     }
@@ -48,6 +49,8 @@ class CustomerWalletController extends Controller
     }
     public function hold(Request $r,int $id)
     {
+        abort_unless($r->user()->hasCapability(\App\Support\Capabilities::MANAGE_CREDIT_HOLDS),403);
+        \App\Support\CustomerWalletScope::assertCredit($r->user(),Credit::findOrFail($id));
         $d=$r->validate(['hold'=>'required|boolean','reason'=>'required|string|min:5|max:255']);
         DB::transaction(function()use($r,$d,$id){
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();

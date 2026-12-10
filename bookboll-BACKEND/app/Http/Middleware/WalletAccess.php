@@ -23,8 +23,11 @@ class WalletAccess
 
         // These older endpoints have no tenant scoping and include balance/KYC
         // writes. A view-wallet or provider-granted permission is not sufficient.
+        if ($scope === 'customer') {
+            abort_unless(\App\Support\AccessScope::isPlatform($actor) && $actor->hasCapability(\App\Support\Capabilities::VIEW_CUSTOMER_WALLETS) && !BusinessSupport::session(),403,'Customer wallet access is not enabled for your account.');
+        }
         if ($scope === 'platform') {
-            abort_unless(PaymentRefundAccess::allows($actor) && !BusinessSupport::session(),
+            abort_unless(PaymentRefundAccess::allows($actor) && \App\Support\AccessScope::isGlobal($actor) && !BusinessSupport::session(),
                 403, 'Only Bookboll administrators can access wallet administration.');
         }
 

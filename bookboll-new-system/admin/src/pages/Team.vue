@@ -30,7 +30,7 @@ import { idIn } from '../lib/geoFilter.js'
 import PermissionScopeEditor from '../components/PermissionScopeEditor.vue'
 import RoleSelect from '../components/RoleSelect.vue'
 import { usePagination } from '../lib/usePagination.js'
-import { ROLE_INFO, roleLabel as roleLabelFn, PLATFORM_ROLES, PROVIDER_ROLES } from '../lib/permissions.js'
+import { ROLE_INFO, roleLabel as roleLabelFn, PLATFORM_ROLES, PROVIDER_ROLES, CAP, effectiveCaps } from '../lib/permissions.js'
 import { logAudit, AUDIT } from '../lib/audit.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import { BUSINESS_TYPES, normalizeBusinessTypes, businessTypeLabel } from '../lib/businessTypes.js'
@@ -61,7 +61,7 @@ const ASSIGNABLE_TEAM_ROLES = PROVIDER_ROLES.filter(r => r !== 'provider_admin')
 const { loadUserContext, isCountryAdmin, role: actorRole, currentUser, currentOwnerUserId, currentUsername, assignedCountryIds, assignedLocationIds } = useCurrentUser()
 
 const isSuperAdmin = computed(() => actorRole.value === 'super_admin')
-const globalTeamAdmin = computed(() => isSuperAdmin.value || actorRole.value === 'admin')
+const globalTeamAdmin = computed(() => isSuperAdmin.value || ['admin','country_admin'].includes(actorRole.value))
 
 // Platform-side roles (Bookboll) all get the management view; provider roles get
 // the "My Team" view. Country Admin / Platform Staff are platform-side.
@@ -78,7 +78,7 @@ const providerVenueLimited = computed(() => !isPlatformSide.value && actorRole.v
 // Staff & providers → provider roles only.
 const assignableRoles = computed(() => {
   if (isSuperAdmin.value) return [...PLATFORM_ROLES, ...PROVIDER_ROLES]
-  if (actorRole.value === 'admin') return [...PLATFORM_ROLES.filter(r => r !== 'super_admin'), ...ASSIGNABLE_TEAM_ROLES]
+  if (actorRole.value === 'admin') return ['platform_staff','platform_viewer','data_room', ...ASSIGNABLE_TEAM_ROLES]
   if (actorRole.value === 'provider_admin') return [...PROVIDER_ROLES]
   if (isPlatformSide.value) return [...ASSIGNABLE_TEAM_ROLES]
   const tier = {senior_employee:'staff', junior_employee:'provider_viewer', guard:'provider_viewer'}[actorRole.value] || actorRole.value
@@ -135,7 +135,7 @@ const programs        = ref([])
 const countries       = ref([])
 const cities          = ref([])
 const businesses      = ref([])   // Laravel /admin/businesses
-const SCOPED_ROLES = ['facility_admin', 'provider_supervisor', 'staff', 'provider_viewer', 'platform_staff']
+const SCOPED_ROLES = ['facility_admin', 'provider_supervisor', 'staff', 'provider_viewer', 'admin', 'country_admin', 'platform_staff','platform_viewer','data_room']
 const isScopedRole = (r) => SCOPED_ROLES.includes(r)
 const commissionRates = ref({})
 const route = useRoute()
@@ -307,7 +307,7 @@ function defaultAdminForm() {
     assign_owner_user_id: '', assign_owner_role: 'provider_admin',
     commission_rate_facility: null, commission_rate_program: null,
     business_status: 'approved', description: '', license_number: '',
-    assigned_country_ids: [], custom_permissions: {}, assigned_location_ids: [], assigned_listing_ids: [], assigned_program_ids: [],
+    platform_scope_all:false, assigned_city_ids:[], assigned_business_ids:[], assigned_country_ids: [], custom_permissions: {}, assigned_location_ids: [], assigned_listing_ids: [], assigned_program_ids: [],
   }
 }
 
@@ -339,7 +339,7 @@ function openAdminNew() {
 }
 function mayEditAccount(u) {
   if (u.business_id || u.owner_user_id) return u.role !== 'provider_admin' || isSuperAdmin.value
-  return globalTeamAdmin.value && (u.role !== 'super_admin' || isSuperAdmin.value)
+  return globalTeamAdmin.value && (!['super_admin','admin','country_admin'].includes(u.role) || isSuperAdmin.value)
 }
 function openAdminEdit(u) {
   if (!mayEditAccount(u)) return
@@ -356,6 +356,7 @@ function openAdminEdit(u) {
     commission_rate_program:  u.commission_rate_program  ?? null,
     business_status: u.business_status || 'pending',
     description: u.description || '', license_number: u.license_number || '',
+    platform_scope_all:!!u.platform_scope_all, assigned_city_ids:[...(u.assigned_city_ids||[])], assigned_business_ids:[...(u.assigned_business_ids||[])],
     custom_permissions: u.custom_permissions || {},
     assigned_location_ids: [...(u.assigned_location_ids || [])],
     assigned_listing_ids:  [...(u.assigned_listing_ids  || [])],
@@ -376,6 +377,7 @@ async function persistAdminUser(payload) {
     country_id: payload.country_id || null,
     ...(payload.assigned_country_ids !== undefined ? { assigned_country_ids: payload.assigned_country_ids } : {}),
     ...(!editing.value?.business_id ? {owner_user_id: payload.owner_user_id || null} : {}),
+    ...(PLATFORM_ROLES.includes(payload.role) ? {platform_scope_all:!!payload.platform_scope_all,assigned_city_ids:payload.assigned_city_ids||[],assigned_business_ids:payload.assigned_business_ids||[]} : {}),
     custom_permissions: payload.custom_permissions || { grant:[], revoke:[] },
     // Which venues this person may manage. Scoped roles only: for an owner or a
     // platform role the picker is hidden, and sending [] would strip their access.
@@ -453,7 +455,7 @@ async function saveAdmin() {
     return
   }
   const isOwner    = adminForm.value.role === 'provider_admin'
-  const isInternal = ['super_admin', 'country_admin', 'platform_staff', 'admin'].includes(adminForm.value.role)
+  const isInternal = PLATFORM_ROLES.includes(adminForm.value.role)
   if (isOwner && !editing.value && !adminForm.value.username.trim()) {
     formError.value = 'Company Login Username is required.'
     return
@@ -492,7 +494,10 @@ async function saveAdmin() {
     custom_permissions: adminForm.value.custom_permissions || { grant:[], revoke:[] },
   }
   if (resolvedUsername !== undefined) payload.username = resolvedUsername
-  if (['platform_staff', 'country_admin'].includes(adminForm.value.role)) {
+  if (PLATFORM_ROLES.includes(adminForm.value.role)) {
+    payload.platform_scope_all=adminForm.value.platform_scope_all
+    payload.assigned_city_ids=[...(adminForm.value.assigned_city_ids||[])]
+    payload.assigned_business_ids=[...(adminForm.value.assigned_business_ids||[])]
     payload.assigned_country_ids = [...(adminForm.value.assigned_country_ids || [])]
     payload.country_id = payload.assigned_country_ids.length ? Number(payload.assigned_country_ids[0]) : null
     if (adminForm.value.role === 'country_admin' && !payload.assigned_country_ids.length) { formError.value = 'Choose at least one country for a country admin.'; return }
@@ -687,11 +692,12 @@ async function load() {
   if (isPlatformSide.value) {
     const platformPage = teamView.value === 'platform'
     const empty = { data: {} }
-    const [platformRes, staffRes, bizRes, countriesRes] = await Promise.all([
+    const [platformRes, staffRes, bizRes, countriesRes, referenceRes] = await Promise.all([
       platformPage ? allPages('/admin/users', 'users', { scope: 'platform' }) : empty,
       platformPage ? empty : allPages('/admin/users', 'users', { scope: 'provider_staff' }),
-      platformPage ? empty : allPages('/admin/businesses', 'businesses'),
+      allPages('/admin/businesses', 'businesses'),
       apiFetch('/admin/locations/countries'),
+      apiFetch('/admin/reference-data'),
     ])
     const platformUsers = unwrapPage(platformRes.data?.users)
     const staffUsers = unwrapPage(staffRes.data?.users)
@@ -722,7 +728,7 @@ async function load() {
     allUsers.value = [...byId.values()]
     businesses.value = unwrapPage(bizRes.data?.businesses)
     countries.value = countriesRes.data?.countries || []
-    cities.value = []
+    cities.value = referenceRes.data?.cities || []
     // The venue catalogue rides along with /admin/users. Without it the scope
     // picker rendered an empty list, so every assignment looked like "no venues"
     // and none could be made.
@@ -923,13 +929,13 @@ const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); re
 // restricted to a single venue.
 const GLOBAL_ROLES = ['super_admin', 'admin']
 function refundAccessText(role, business) {
-  if (business) return 'Bookboll processes online refunds requested by this business. Business accounts cannot issue refunds directly.'
+  if (business) return 'Eligible refunds go to Bookboll credit. Only the platform can return credit to the original payment method.'
   return GLOBAL_ROLES.includes(role)
-    ? 'Can issue online refunds for Bookboll and process provider-requested refunds.'
-    : 'Only Platform Admins and Super Admins can issue online refunds. This permission is set by role.'
+    ? 'Stripe refunds require permission and are available only from Customer Wallets, within the assigned scope.'
+    : role === 'platform_staff' ? 'Can issue Bookboll credit refunds. Stripe refunds are never available to Platform Staff.' : 'Read-only access. Refunds are not available.'
 }
 function scopeText(u) {
-  if (GLOBAL_ROLES.includes(u.role)) return 'Global'
+  if (u.role === 'super_admin' || u.platform_scope_all) return 'Entire platform'
   if (u.role === 'provider_admin') return u.username ? `@${u.username}` : '—'
 
   const pins = u.assigned_location_ids || []
@@ -939,8 +945,9 @@ function scopeText(u) {
   if (u.location_id) return locName(u.location_id)
   if (u.owner_user_id) return ownerTag(u.owner_user_id)
   if (u.assigned_country_ids?.length) return u.assigned_country_ids.map(countryName).filter(Boolean).join(', ') || `${u.assigned_country_ids.length} countries`
-  if (u.country_id) return countryName(u.country_id)
-  if (GLOBAL_ROLES.includes(u.role)) return 'Global'
+  if (u.assigned_city_ids?.length) return `${u.assigned_city_ids.length} cities`
+  if (u.assigned_business_ids?.length) return `${u.assigned_business_ids.length} businesses`
+  if (!PLATFORM_ROLES.includes(u.role) && u.country_id) return countryName(u.country_id)
 
   // No pins, no business, no country and not a global role — the server gives
   // this person nothing. Saying "Global" hid exactly the accounts that need
@@ -992,7 +999,7 @@ function avatarColor(id) {
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
       <details class="team-role-guide"><summary>Understand roles &amp; access</summary>
         <p>{{ teamView === 'platform' ? 'Platform accounts work for Bookboll. Country and venue assignments limit where they work.' : 'Business roles only work within their assigned business and venues. They never gain platform access.' }}</p>
-        <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages Bookboll staff across countries and issues online refunds, including refunds requested by providers.</dd><dt>Country admin</dt><dd>Administration within assigned countries.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
+        <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages operations and lower roles within assigned scope. Cannot manage Admins or Superadmins. Stripe refunds are restricted to Customer wallets.</dd><dt>Viewer</dt><dd>Read-only operational records within assigned scope. No exports.</dd><dt>Data Room</dt><dd>Aggregate analytics only. No customer records or exports.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
         <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
         <p>Use Edit access for venue assignments and advanced permissions. Deactivate an account to stop sign-in without deleting its history.</p>
         <p v-if="teamView === 'businesses'">Bookboll processes provider-requested online refunds. Business roles cannot issue a Stripe refund directly.</p>
@@ -1189,7 +1196,16 @@ function avatarColor(id) {
               inherit country_id from their assigned provider at save time — no manual selection needed.
               Provider admins set their country in the Company details section above.
             -->
-            <div v-if="['country_admin','platform_staff'].includes(adminForm.role)" class="form-group"><label class="form-label">Country access</label><MultiSelect v-model="adminForm.assigned_country_ids" :options="countries.filter(c => !jurisdictionCountryIds || jurisdictionCountryIds.has(c.id)).map(c => ({ value:c.id, label:c.name }))" placeholder="Choose countries" /><div class="field-hint">Choose countries or assign specific venues below. Without either, platform staff have no venue access.</div></div>
+            <section v-if="PLATFORM_ROLES.includes(adminForm.role) && adminForm.role!=='super_admin' && !adminAccessWarning">
+              <label v-if="isSuperAdmin" class="form-label"><input type="checkbox" v-model="adminForm.platform_scope_all" /> Entire platform</label>
+              <p v-else-if="adminForm.platform_scope_all" class="field-hint">Entire-platform access can only be changed by Superadmin.</p>
+              <template v-if="!adminForm.platform_scope_all">
+                <div class="form-group"><label class="form-label">Countries</label><MultiSelect v-model="adminForm.assigned_country_ids" :options="countries.map(c=>({value:c.id,label:c.name}))" placeholder="Choose countries" /></div>
+                <div class="form-group"><label class="form-label">Cities</label><MultiSelect v-model="adminForm.assigned_city_ids" :options="cities.filter(c=>!adminForm.assigned_country_ids.length || adminForm.assigned_country_ids.includes(Number(c.country_id))).map(c=>({value:c.id,label:c.name}))" placeholder="Narrow to cities" /></div>
+                <div class="form-group"><label class="form-label">Businesses</label><MultiSelect v-model="adminForm.assigned_business_ids" :options="businesses.map(b=>({value:Number(b.id),label:b.name || b.business_name}))" placeholder="Narrow to businesses" /></div>
+                <p class="field-hint">Selected countries, cities, businesses and venues narrow access together. With no assignment, no records are accessible.</p>
+              </template>
+            </section>
             <div class="grid grid-2" v-if="['super_admin'].includes(adminForm.role)">
               <div class="form-group"><label class="form-label">Country</label>
                 <select v-model="adminForm.country_id"><option value="">—</option><option v-for="c in countries" :key="c.id" :value="c.id">{{ c.name }}</option></select>
@@ -1208,6 +1224,7 @@ function avatarColor(id) {
             <div v-if="isScopedRole(adminForm.role) && !adminAccessWarning" class="perm-editor-wrap">
               <PermissionScopeEditor
                 :role="adminForm.role"
+                :editable-capabilities="effectiveCaps(actorRole, currentUser?.custom_permissions)"
                 :platform-scope="!adminForm.owner_user_id && !editing?.business_id"
                 v-model:permissions="adminForm.custom_permissions"
                 v-model:locationIds="adminForm.assigned_location_ids"

@@ -15,7 +15,7 @@ final class EventAccessScope
         }
         $venueIds = AccessScope::allowedVenueIds($actor);
         if ($venueIds !== null && (! AccessScope::isPlatform($actor)
-            || (AccessScope::pinsApply($actor) && AccessScope::pinnedVenueIds($actor)))) {
+            || $actor->assigned_city_ids || $actor->assigned_business_ids || AccessScope::pinnedVenueIds($actor))) {
             $query->whereIn('location_id', $venueIds);
         }
         $countries = AccessScope::jurisdictionCountryIds($actor);

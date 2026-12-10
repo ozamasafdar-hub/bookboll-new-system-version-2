@@ -21,6 +21,16 @@
 
 // ── Capability keys (verbs; one per section, view/manage split where useful) ───
 export const CAP = {
+  VIEW_ANALYTICS: 'view_analytics',
+  VIEW_PAYMENTS: 'view_payments',
+  VIEW_CUSTOMERS: 'view_customers',
+  VIEW_EVENTS: 'view_events',
+  REFUND_CREDIT: 'refund_credit',
+  REFUND_STRIPE: 'refund_stripe',
+  VIEW_CUSTOMER_WALLETS: 'view_customer_wallets',
+  MANAGE_CREDIT_HOLDS: 'manage_credit_holds',
+  EXPORT_ANALYTICS: 'export_analytics',
+  EXPORT_EVENTS: 'export_events',
   VIEW_CALENDAR:        'view_calendar',
   VIEW_BOOKINGS:        'view_bookings',
   MANAGE_BOOKINGS:      'manage_bookings',
@@ -102,12 +112,14 @@ const ROLE_CAPS = {
   // ── Platform (Bookboll) ──
   super_admin:    ALL,
   // Spatie seed role used by admin@bookboll.com — same as super_admin in the shell.
-  admin:          ALL,
-  country_admin:  COUNTRY_ADMIN_CAPS,
+  admin:          ALL.filter(c => ![CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  country_admin:  ALL.filter(c => ![CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
   // Full platform powers (per the matrix), scoped to assigned venues/countries.
   // Owner-business website/blog/team/payouts and audit logs are NOT included;
   // event moderation + exports are granted per-person.
-  platform_staff: [...PLATFORM_ADMIN_CAPS, ...OPS_CAPS],
+  platform_staff: [...OPS_CAPS,CAP.VIEW_PAYMENTS,CAP.VIEW_CUSTOMERS,CAP.VIEW_EVENTS,CAP.MODERATE_EVENTS,CAP.REFUND_CREDIT],
+  platform_viewer: [CAP.VIEW_CALENDAR,CAP.VIEW_BOOKINGS,CAP.VIEW_SUBSCRIPTIONS,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_EVENTS],
+  data_room: [CAP.VIEW_ANALYTICS],
 
   // ── Provider (business) ──
   provider_admin:      OWNER_CAPS,
@@ -123,52 +135,58 @@ const ROLE_CAPS = {
 }
 
 // Ordered role lists for the role dropdown.
-export const PLATFORM_ROLES = ['super_admin', 'admin', 'country_admin', 'platform_staff']
+export const PLATFORM_ROLES = ['super_admin', 'admin', 'platform_staff', 'platform_viewer', 'data_room']
 export const PROVIDER_ROLES = ['provider_admin', 'facility_admin', 'provider_supervisor', 'staff', 'provider_viewer']
 
 /**
  * Does `role` (with optional per-user `overrides`) have capability `cap`?
  * super_admin always passes (overrides can't lock the owner out).
  */
-export function can(cap, role, overrides = null) {
-  if (role === 'super_admin' || role === 'admin') return true
-  const base = ROLE_CAPS[role]
-  if (!Array.isArray(base)) return false
-  const revoke = overrides?.revoke || []
-  if (revoke.includes(cap)) return false
-  if (base.includes(cap)) return true
-  const grant = overrides?.grant || []
-  return grant.includes(cap)
-}
+export function can(cap, role, overrides = null) { return effectiveCaps(role, overrides).includes(cap) }
 
 /** The role's BASE capability list (no per-user overrides). */
 export function roleBaseCaps(role) {
-  if (role === 'super_admin' || role === 'admin') return [...ALL]
+  if (role === 'super_admin') return [...ALL]
   const base = ROLE_CAPS[role]
   return Array.isArray(base) ? [...base] : []
 }
 
 /** The effective capability list for a role + overrides (handy for the UI). */
 export function effectiveCaps(role, overrides = null) {
-  if (role === 'super_admin' || role === 'admin') return [...ALL]
+  if (role === 'super_admin') return [...ALL]
   const base = ROLE_CAPS[role]
   if (!Array.isArray(base)) return []
   const revoke = new Set(overrides?.revoke || [])
   const set = new Set(base.filter(c => !revoke.has(c)))
   for (const g of (overrides?.grant || [])) if (!revoke.has(g)) set.add(g)
-  return ALL.filter(c => set.has(c))   // stable order
+  if (PLATFORM_ROLES.includes(role) || role === 'country_admin') {
+    const ceiling=roleCeiling(role)
+    for (const c of set) if (!ceiling.includes(c)) set.delete(c)
+    let changed=true
+    while(changed) { changed=false; for(const [c,deps] of Object.entries(PLATFORM_DEPS)) if(set.has(c) && deps.some(d=>!set.has(d))) {set.delete(c);changed=true} }
+  }
+  return ALL.filter(c => set.has(c))
 }
 
+export function roleCeiling(role) {
+  if(role==='data_room') return [CAP.VIEW_ANALYTICS]
+  if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
+  if(role==='platform_staff') return ALL.filter(c=>![CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
+  return ['admin','country_admin'].includes(role) ? ROLE_CAPS.admin : ALL
+}
+export const PLATFORM_DEPS = {
+  manage_bookings:['view_bookings'],manage_subscriptions:['view_subscriptions'],manage_customers:['view_customers'],accept_payments:['view_payments'],refund_credit:['view_payments'],refund_stripe:['view_customer_wallets'],manage_credit_holds:['view_customer_wallets'],moderate_events:['view_events'],export_bookings:['view_bookings'],export_payments:['view_payments'],export_customers:['view_customers'],export_subscriptions:['view_subscriptions'],export_analytics:['view_analytics'],export_events:['view_events'],
+}
 // ── Page access ───────────────────────────────────────────────────────────────
 // Each gated route maps to the capability(ies) of its section. An array = "any of".
 // `null` = any signed-in role. Unlisted pages are allowed.
 export const PAGE_CAP = {
   '/':              null,
-  '/dashboard':     null,
+  '/dashboard':     CAP.VIEW_ANALYTICS,
   '/calendar':      CAP.VIEW_CALENDAR,
   '/bookings':      [CAP.VIEW_BOOKINGS, CAP.MANAGE_BOOKINGS],
   '/checkin':       [CAP.VIEW_SUBSCRIPTIONS, CAP.MANAGE_SUBSCRIPTIONS],
-  '/customers':     CAP.MANAGE_CUSTOMERS,
+  '/customers':     [CAP.VIEW_CUSTOMERS,CAP.MANAGE_CUSTOMERS],
   '/subscribers':   [CAP.VIEW_SUBSCRIPTIONS, CAP.MANAGE_SUBSCRIPTIONS],
   '/subscriptions': [CAP.VIEW_SUBSCRIPTIONS, CAP.MANAGE_SUBSCRIPTIONS],
   '/membership-calendar': [CAP.VIEW_SUBSCRIPTIONS, CAP.MANAGE_SUBSCRIPTIONS],
@@ -176,7 +194,7 @@ export const PAGE_CAP = {
   '/memberships':   [CAP.MANAGE_LISTINGS, CAP.MANAGE_PLATFORM_CATALOG],
   '/classes':       [CAP.MANAGE_LISTINGS, CAP.MANAGE_PLATFORM_CATALOG],
   '/special-days':  CAP.MANAGE_LISTINGS,
-  '/payments':      CAP.ACCEPT_PAYMENTS,
+  '/payments':      [CAP.VIEW_PAYMENTS,CAP.ACCEPT_PAYMENTS],
   '/promocodes':    [CAP.MANAGE_PROMOCODES, CAP.MANAGE_PROMOCODES_PLATFORM],
   '/brand':         [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/banners':       CAP.MANAGE_WEBSITE,
@@ -190,7 +208,7 @@ export const PAGE_CAP = {
   '/payment-setup': [CAP.VIEW_WALLET, CAP.MANAGE_PAYOUTS],
   '/wallet':        [CAP.VIEW_WALLET, CAP.MANAGE_PAYOUTS, CAP.WITHDRAW_FUNDS],
   '/team':          CAP.MANAGE_TEAM,
-  '/moderation':    CAP.MODERATE_EVENTS,
+  '/moderation':    [CAP.VIEW_EVENTS,CAP.MODERATE_EVENTS],
   '/approvals':     [CAP.APPROVE_LISTINGS, CAP.APPROVE_WITHDRAWALS],
   '/countries':     CAP.MANAGE_GEOGRAPHY,
   '/loyalty':       CAP.MANAGE_LOYALTY,
@@ -202,15 +220,20 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
-  if (path === '/customer-wallets') return PLATFORM_ROLES.includes(role) && can(CAP.ACCEPT_PAYMENTS, role, overrides)
+  if (role==='data_room') return path==='/dashboard'
+  if (path==='/admin') return !['platform_staff','platform_viewer'].includes(role)
+  if (['/tracking','/email-sender','/whatsapp','/roles'].includes(path) && PLATFORM_ROLES.includes(role)) return role==='super_admin'
+  if (path==='/dashboard' && !PLATFORM_ROLES.includes(role)) return true
+  if (path === '/customer-wallets') return PLATFORM_ROLES.includes(role) && can(CAP.VIEW_CUSTOMER_WALLETS, role, overrides)
   if (path === '/bookboll-fees') return PLATFORM_ROLES.includes(role) && can(CAP.ACCEPT_PAYMENTS, role, overrides)
   if (path === '/team/platform' || path === '/team/businesses') return PLATFORM_ROLES.includes(role) && can(CAP.MANAGE_TEAM, role, overrides)
-  if (path === '/payout-requests' || path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return role === 'super_admin'
+  if (path === '/payout-requests' || path === '/bookboll-balance' || path?.startsWith('/bookboll-balance/')) return ['super_admin','admin'].includes(role) && can(CAP.VIEW_WALLET,role,overrides)
   let cap = PAGE_CAP[path]
   // Sub-routes (e.g. /wallet/subscription) inherit their base section's cap so they can't
   // slip past the gate just because the exact path isn't mapped.
   if (cap === undefined && path && path.indexOf('/', 1) > 0) cap = PAGE_CAP['/' + path.split('/')[1]]
-  if (cap === undefined || cap === null) return true
+  if (cap === undefined) return !['platform_staff','platform_viewer'].includes(role) || path.startsWith('/nav/')
+  if (cap === null) return true
   if (Array.isArray(cap)) return cap.some(c => can(c, role, overrides))
   return can(cap, role, overrides)
 }
@@ -218,6 +241,16 @@ export function canAccessPage(path, role, overrides = null) {
 // ── Human-facing capability metadata (My Team "Advanced" permission editor) ───
 // label = verb phrase; group = editor section; side = which role sides see it.
 export const CAP_INFO = {
+  [CAP.VIEW_ANALYTICS]: {label:'View analytics',group:'Reports',side:'platform'},
+  [CAP.VIEW_PAYMENTS]: {label:'View payments',group:'Operations',side:'platform'},
+  [CAP.VIEW_CUSTOMERS]: {label:'View customers',group:'Operations',side:'platform'},
+  [CAP.VIEW_EVENTS]: {label:'View events',group:'Operations',side:'platform'},
+  [CAP.REFUND_CREDIT]: {label:'Refund to Bookboll credit',group:'Refunds & wallets',side:'platform'},
+  [CAP.REFUND_STRIPE]: {label:'Refund credit through Stripe (Customer wallets only)',group:'Refunds & wallets',side:'platform'},
+  [CAP.VIEW_CUSTOMER_WALLETS]: {label:'View customer wallets',group:'Refunds & wallets',side:'platform'},
+  [CAP.MANAGE_CREDIT_HOLDS]: {label:'Place or release credit holds',group:'Refunds & wallets',side:'platform'},
+  [CAP.EXPORT_ANALYTICS]: {label:'Export analytics',group:'Export data',side:'platform'},
+  [CAP.EXPORT_EVENTS]: {label:'Export events',group:'Export data',side:'platform'},
   [CAP.VIEW_CALENDAR]:        { label: 'View calendar',        group: 'Operations', side: 'both' },
   [CAP.VIEW_BOOKINGS]:        { label: 'View bookings',        group: 'Operations', side: 'both' },
   [CAP.MANAGE_BOOKINGS]:      { label: 'Manage bookings',      group: 'Operations', side: 'both' },
@@ -225,15 +258,15 @@ export const CAP_INFO = {
   [CAP.MANAGE_SUBSCRIPTIONS]: { label: 'Manage members & attendance', group: 'Operations', side: 'both' },
   [CAP.MANAGE_CUSTOMERS]:     { label: 'Manage customers',     group: 'Operations', side: 'both' },
   [CAP.ACCEPT_PAYMENTS]:      { label: 'Accept payments',      group: 'Operations', side: 'both' },
-  [CAP.MANAGE_LISTINGS]:      { label: 'Manage venues & programs', group: 'Catalog',   side: 'provider' },
+  [CAP.MANAGE_LISTINGS]:      { label: 'Manage venues & programs', group: 'Catalog',   side: 'both' },
   [CAP.MANAGE_PROMOCODES]:    { label: 'Manage provider promocodes', group: 'Marketing', side: 'both' },
   [CAP.MANAGE_WEBSITE]:       { label: 'Manage website',       group: 'My Website', side: 'provider' },
   [CAP.MANAGE_WEBSITE_BLOG]:  { label: 'Manage blog posts',    group: 'My Website', side: 'provider' },
-  [CAP.VIEW_WALLET]:          { label: 'View payment setup', group: 'Payment setup', side: 'provider' },
-  [CAP.MANAGE_PAYOUTS]:       { label: 'Manage Stripe connection', group: 'Payment setup', side: 'provider' },
+  [CAP.VIEW_WALLET]:          { label: 'View wallets & payment setup', group: 'Payment setup', side: 'both' },
+  [CAP.MANAGE_PAYOUTS]:       { label: 'Manage payouts & payment setup', group: 'Payment setup', side: 'both' },
   // Keep existing overrides intact; the retired wallet has no control to offer.
   [CAP.WITHDRAW_FUNDS]:       { label: 'Legacy wallet withdrawals', group: 'Payment setup', side: 'provider', retired: true },
-  [CAP.MANAGE_TEAM]:          { label: 'Invite & manage team', group: 'Administration', side: 'provider' },
+  [CAP.MANAGE_TEAM]:          { label: 'Invite & manage team', group: 'Administration', side: 'both' },
   [CAP.MODERATE_EVENTS]:      { label: 'Moderate events',      group: 'Administration', side: 'both' },
   // Platform administration (Bookboll) — only offered for platform-side roles.
   [CAP.MANAGE_GEOGRAPHY]:           { label: 'Manage countries & cities',  group: 'Platform admin', side: 'platform' },
@@ -250,7 +283,7 @@ export const CAP_INFO = {
   [CAP.EXPORT_PAYMENTS]:      { label: 'Export payments',          group: 'Export data', side: 'both' },
   [CAP.EXPORT_CUSTOMERS]:     { label: 'Export customers',         group: 'Export data', side: 'both' },
   [CAP.EXPORT_SUBSCRIPTIONS]: { label: 'Export members',     group: 'Export data', side: 'both' },
-  [CAP.EXPORT_CATALOG]:       { label: 'Export venues & programs', group: 'Export data', side: 'provider' },
+  [CAP.EXPORT_CATALOG]:       { label: 'Export venues & programs', group: 'Export data', side: 'both' },
 }
 
 /** Capabilities offered when editing `role` — filtered by the role's side. */
@@ -258,7 +291,7 @@ export function editableCapsForRole(role) {
   const side = ROLE_INFO[role]?.side || 'provider'
   return ALL.filter(c => {
     const s = CAP_INFO[c]?.side || 'both'
-    return s === 'both' || s === side
+    return (s === 'both' || s === side) && roleCeiling(role).includes(c)
   })
 }
 
@@ -295,12 +328,14 @@ export function dependentsOf(cap, acc = new Set()) {
 
 // ── Human-facing role metadata (role dropdown + throughout the UI) ────────────
 export const ROLE_INFO = {
+  platform_viewer: {label:'Viewer',side:'platform',tagline:'Read-only records in assigned scope',color:'#64748b',bg:'#f8fafc',can:['View assigned bookings, members, customers, payments and events'],cannot:['Make changes, collect payments, refund or export']},
+  data_room: {label:'Data Room',side:'platform',tagline:'Analytics only',color:'#7c3aed',bg:'#f5f3ff',can:['View aggregate analytics in assigned scope'],cannot:['View customer records, export or make changes']},
   admin: {
     label: 'Platform Admin', side: 'platform',
-    tagline: 'Platform operations across all countries',
+    tagline: 'Administration within assigned scope',
     color: '#3949ab', bg: '#eef2ff',
     can: ['Manage platform staff and issue online refunds'],
-    cannot: ['Assign the Super Admin role or manage business owners'],
+    cannot: ['Create or manage Admins or Superadmins; change global security settings'],
   },
   super_admin: {
     label: 'Super Admin', side: 'platform',
@@ -320,8 +355,8 @@ export const ROLE_INFO = {
     label: 'Platform Staff', side: 'platform',
     tagline: 'Bookboll operations in assigned locations',
     color: '#0d9488', bg: '#f0fdfa',
-    can:    ['Countries, loyalty, platform site & blog, promocodes, listings & approvals (in scope)', 'Bookings, customers, members & payments'],
-    cannot: ['Manage provider Stripe connections, teams or audit logs'],
+    can:    ['Manage bookings, members, customers, collections and event moderation', 'Refund eligible payments to Bookboll credit'],
+    cannot: ['Stripe refunds, payouts or team administration', 'Customer wallets and exports require special permission'],
   },
   provider_admin: {
     label: 'Owner', side: 'provider',

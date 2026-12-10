@@ -174,11 +174,12 @@ class BookingService
     {
         $currentUser = auth()->user();
 
-        if (! $currentUser->hasAnyRole(['super_admin', 'admin'])) {
+        if (! \App\Support\AccessScope::isGlobal($currentUser)) {
             return sendError('Only administrators can permanently delete bookings.');
         }
 
         $booking = $this->bookingModel->with('payments')->findOrFail($id);
+        $this->assertCancellationRefundPermission($currentUser,$booking);
 
         try {
             DB::beginTransaction();
@@ -237,6 +238,7 @@ class BookingService
         }
 
         $currentUser    = auth()->user();
+        $this->assertCancellationRefundPermission($currentUser,$booking);
         $isBookingOwner = (int) $currentUser->id === (int) $booking->user_id;
 
         // ── Is this booking even theirs to touch? ──
@@ -444,7 +446,7 @@ class BookingService
             });
 
         $user = auth()->user();
-        if ($user && ! $user->hasAnyRole(['super_admin', 'admin'])) {
+        if ($user && ! \App\Support\AccessScope::isGlobal($user)) {
             // AccessScope is the one authority: ownership (venues.owner_user_id),
             // explicit assignment (user_venue) and platform jurisdiction. Reading
             // the pivot alone missed venues a provider OWNS.
@@ -1408,7 +1410,7 @@ class BookingService
 
         if ($request->venue_id) {
             $user = auth()->user();
-            if ($user && ! $user->hasAnyRole(['super_admin', 'admin'])) {
+            if ($user && ! \App\Support\AccessScope::isGlobal($user)) {
                 // AccessScope: ownership + assignment + jurisdiction, one authority.
                 $venueIds = AccessScope::allowedVenueIds($user) ?? [];
                 if (! in_array($request->venue_id, $venueIds)) {
@@ -3751,7 +3753,7 @@ class BookingService
 
         if (! empty($data['venue_ids'])) {
             $user = auth()->user();
-            if ($user && ! $user->hasAnyRole(['super_admin', 'admin'])) {
+            if ($user && ! \App\Support\AccessScope::isGlobal($user)) {
                 // AccessScope: ownership + assignment + jurisdiction, one authority.
                 $venueIds = AccessScope::allowedVenueIds($user) ?? [];
                 $intersected = array_intersect($data['venue_ids'], $venueIds);
@@ -5418,6 +5420,15 @@ class BookingService
         return sendSuccess('Booking updated', [
             'booking' => $this->mapDashboardBooking($booking),
         ]);
+    }
+
+    private function assertCancellationRefundPermission($actor, $booking): void
+    {
+        if (AccessScope::isPlatform($actor) && (int)$booking->user_id !== (int)$actor->id
+            && !$actor->hasCapability(Capabilities::REFUND_CREDIT)) {
+            abort_if($booking->payments()->where('method','account_credit')->where('status','paid')->exists()
+                || (float)$booking->gift_card_amount>0,403,'Credit refund permission is required to cancel this paid booking.');
+        }
     }
 
     public function dashboardCancel(Request $request)

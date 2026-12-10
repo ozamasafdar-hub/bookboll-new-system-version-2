@@ -110,6 +110,7 @@ const roleLabel = {
   super_admin: 'Super Admin',
   admin: 'Platform Admin',
   platform_staff: 'Platform Staff',
+  platform_viewer: 'Viewer', data_room:'Data Room',
   country_admin: 'Country Admin',
   provider_admin: 'Provider Admin',
   facility_admin: 'Facility Admin',
@@ -145,9 +146,11 @@ provide('adminAppDownload', {
 // isn't accessible; grouped ones keep only accessible pages and drop if empty.
 const groups = computed(() =>
   NAV_GROUPS
+    .filter(g=>g.to!=='/admin' || !['admin','country_admin'].includes(role.value) || !!currentUser.value?.platform_scope_all)
+    .map(g=>g.items ? {...g,items:g.items.filter(i=>!['/bookboll-balance','/payout-requests'].includes(i.path) || isSuperAdmin.value || !!currentUser.value?.platform_scope_all)} : g)
     .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
     .map(g => g.to ? g : { ...g, items: g.items.filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)) })
-    .filter(g => g.to ? (g.key === 'home' || canAccessPage(g.to, role.value, currentOverrides.value)) : (g.items && g.items.length))
+    .filter(g => g.to ? canAccessPage(g.to, role.value, currentOverrides.value) : (g.items && g.items.length))
 )
 // Flat list (for the breadcrumb title) + the group the current route belongs to.
 const allItems = computed(() => groups.value.flatMap(g => g.items || (g.to ? [{ path: g.to, label: g.label }] : [])))
@@ -189,9 +192,11 @@ watch([role, () => route.path, currentUser], () => {
   // them a revoked page stays reachable by direct URL and a granted page
   // redirects away the moment it's opened.
   if (area.value !== 'admin' || !currentUser.value) return
+  if (route.path==='/admin' && ['admin','country_admin'].includes(role.value) && !currentUser.value?.platform_scope_all) {router.replace('/dashboard');return}
+  if (['/bookboll-balance','/payout-requests'].includes(route.path) && !isSuperAdmin.value && !currentUser.value?.platform_scope_all) {router.replace('/bookings');return}
   if (route.path === '/team' && canAccessPage('/team/businesses', role.value, currentOverrides.value)) {
     router.replace({path:'/team/businesses', query:route.query, hash:route.hash})
-  } else if (!canAccessPage(route.path, role.value, currentOverrides.value)) router.replace('/admin')
+  } else if (!canAccessPage(route.path, role.value, currentOverrides.value)) router.replace(role.value==='data_room' ? '/dashboard' : ['platform_staff','platform_viewer'].includes(role.value) ? '/bookings' : '/admin')
 }, { immediate: true })
 
 const currentTitle = computed(() => allItems.value.find(navItemActive)?.label || 'Bookboll')

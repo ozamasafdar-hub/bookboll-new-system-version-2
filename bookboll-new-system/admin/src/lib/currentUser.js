@@ -1,5 +1,5 @@
 import { ref, computed } from 'vue'
-import { can as roleCan } from './permissions.js'
+import { can as roleCan, PLATFORM_ROLES } from './permissions.js'
 
 const STORAGE_KEY = 'bb_active_user'
 
@@ -8,6 +8,8 @@ const STAFF_ROLE_PRIORITY = [
   'admin',
   'country_admin',
   'platform_staff',
+  'platform_viewer',
+  'data_room',
   'senior_employee',
   'junior_employee',
   'guard',
@@ -91,6 +93,10 @@ export function mapLaravelUserToAdmin(user, roles = [], scope = null, overrides 
     // so a country_admin / platform_staff saw nothing at all.
     country_id: user.country_id ?? null,
     owner_user_id: ownerUserId != null ? String(ownerUserId) : null,
+    platform_scope_all: !!(scope?.platform_scope_all ?? user.platform_scope_all),
+    assigned_city_ids: ids(scope?.assigned_city_ids ?? user.assigned_city_ids),
+    assigned_business_ids: ids(scope?.assigned_business_ids ?? user.assigned_business_ids),
+    allowed_venue_ids: scope?.allowed_venue_ids ?? undefined,
     custom_permissions: overrides === undefined ? user.custom_permissions || null : overrides,
     assigned_country_ids: ids(scope?.assigned_country_ids ?? user.assigned_country_ids),
     assigned_location_ids: ids(venuePins),
@@ -152,11 +158,11 @@ export function setActiveUser(id) {
   localStorage.setItem(STORAGE_KEY, id || '')
 }
 
-export const role = computed(() => currentUser.value?.role || 'super_admin')
+export const role = computed(() => currentUser.value?.role || '')
 // Existing operational pages use this flag for global country and venue access.
 // Superadmin-only account actions check the exact role.
-export const isSuperAdmin = computed(() => ['super_admin', 'admin'].includes(role.value))
-export const isCountryAdmin = computed(() => role.value === 'country_admin')
+export const isSuperAdmin = computed(() => role.value === 'super_admin')
+export const isCountryAdmin = computed(() => ['admin','country_admin'].includes(role.value))
 export const isProviderScoped = computed(() =>
   ['provider_admin', 'facility_admin', 'provider_supervisor', 'provider_viewer', 'senior_employee', 'junior_employee', 'guard', 'staff'].includes(role.value)
 )
@@ -181,6 +187,11 @@ function scopeNarrows() {
   return !isSuperAdmin.value && !isCountryAdmin.value && role.value !== 'provider_admin'
 }
 export function scopeLocations(locs) {
+  if (PLATFORM_ROLES.includes(role.value) || role.value==='country_admin') {
+    if(isSuperAdmin.value || currentUser.value?.platform_scope_all) return locs
+    const allowed=new Set((currentUser.value?.allowed_venue_ids || []).map(String))
+    return locs.filter(l=>allowed.has(String(l.id)))
+  }
   if (!scopeNarrows()) return locs
   const ids = assignedLocationIds.value
   if (!ids.length) return locs

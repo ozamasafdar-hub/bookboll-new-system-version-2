@@ -373,12 +373,7 @@ class BusinessService
         } elseif (\App\Support\AccessScope::isProviderScoped($actor)) {
             $query->whereRaw('1 = 0');
         } elseif ($actor && !\App\Support\AccessScope::isGlobal($actor)) {
-            $allowed = collect($actor->assigned_country_ids ?? [])->filter()->map(fn($id) => (int) $id)->all();
-            if ($actor->country_id) {
-                $allowed[] = (int) $actor->country_id;
-            }
-            $allowed = array_values(array_unique($allowed));
-            $query->whereIn('country_id', $allowed);
+            $query->whereIn('businesses.id',\App\Support\PlatformScope::businesses($actor)->select('businesses.id'));
         }
 
         $paginated = $query->paginate($recordsPerPage);

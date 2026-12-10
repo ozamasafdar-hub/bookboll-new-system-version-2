@@ -121,7 +121,7 @@ class AccessScope
     /** Sees everything, unscoped. */
     public static function isGlobal(?User $user): bool
     {
-        return (bool) $user?->hasAnyRole(Capabilities::globalRoles());
+        return (bool) ($user?->hasRole('super_admin') || ($user?->hasAnyRole(['admin','country_admin','platform_staff','platform_viewer','data_room']) && $user->platform_scope_all));
     }
 
     public static function isPlatform(?User $user): bool
@@ -164,7 +164,10 @@ class AccessScope
             return array_map('intval', $assigned);
         }
 
-        return $user->country_id ? [(int) $user->country_id] : [];
+        return collect(PlatformScope::venues($user)->pluck('country_id')->all())
+            ->merge(City::whereIn('id',array_merge((array)$user->assigned_city_ids,PlatformScope::venues($user)->pluck('city_id')->all()))->pluck('country_id'))
+            ->merge(Business::whereIn('id',(array)$user->assigned_business_ids)->pluck('country_id'))
+            ->filter()->map(fn($id)=>(int)$id)->unique()->values()->all();
     }
 
     /**
@@ -430,6 +433,7 @@ class AccessScope
      */
     protected static function scopeOwnerIds(?User $user): array
     {
+        if ($user && self::isPlatform($user) && !self::isGlobal($user)) return PlatformScope::businesses($user)->get()->flatMap(fn($b)=>[$b->owner_id,$b->legacy_owner_id])->filter()->map(fn($id)=>(int)$id)->unique()->values()->all();
         $ownerId = self::ownerUserId($user);
 
         return $ownerId !== null
@@ -456,15 +460,18 @@ class AccessScope
         return ClassProgram::query()
             ->when($user && !self::isPlatform($user),fn($q)=>$q->where(fn($w)=>$w->whereNull('operator_type')
                 ->orWhere(fn($owned)=>$owned->where('operator_type','provider')->where('operating_business_id',self::businessId($user)?:-1))))
-            ->where(function ($q) use ($venueIds, $ownerIds) {
+            ->where(function ($q) use ($venueIds, $ownerIds, $user) {
                 if ($venueIds) {
                     $q->whereIn('venue_id', $venueIds);
                 }
                 foreach ($ownerIds as $oid) {
-                    $q->orWhere('mapped_owner_user_id', (int) $oid)
-                        ->orWhere('owner_user_id', (string) $oid);
+                    $q->orWhere(function($p)use($user,$oid){
+                        if(self::isPlatform($user))$p->whereNull('venue_id');
+                        $p->where(fn($owner)=>$owner->where('mapped_owner_user_id',(int)$oid)->orWhere('owner_user_id',(string)$oid));
+                    });
                 }
             })
+            ->when($user && self::pinnedProgramIds($user),fn($q)=>$q->whereIn('id',self::pinnedProgramIds($user)))
             ->pluck('id')->map(fn ($i) => (int) $i)->all();
     }
 
@@ -538,27 +545,7 @@ class AccessScope
             return $owned;
         }
 
-        // ── Platform side: jurisdiction, or explicit pins for platform_staff ──
-        if (self::isPlatform($user)) {
-            if ($user->hasRole('platform_staff') && $pins) {
-                return $pins;
-            }
-
-            $countryIds = self::jurisdictionCountryIds($user);
-            if ($countryIds === null) {
-                return null;
-            }
-            if (! $countryIds) {
-                return [];
-            }
-
-            return Venue::query()
-                ->where(function ($q) use ($countryIds) {
-                    $q->whereIn('country_id', $countryIds)
-                        ->orWhereIn('city_id', City::whereIn('country_id', $countryIds)->select('id'));
-                })
-                ->pluck('id')->map(fn ($i) => (int) $i)->all();
-        }
+        if (self::isPlatform($user)) return PlatformScope::venues($user)->pluck('id')->map(fn($i)=>(int)$i)->all();
 
         // A user with no business and no platform role sees only their pins.
         return $pins;

@@ -90,6 +90,7 @@ class VenueService
         ]);
 
         $this->locationService->validateVenueLocation($formData);
+        \App\Support\PlatformScope::assertVenueDestination($request->user(),$formData);
 
         $schedules = $formData['schedule'];
         unset($formData['schedule']);
@@ -140,6 +141,7 @@ class VenueService
 
     public function update($request, $id)
     {
+        $this->assertDashboardVenueAccess((int)$id);
         $venue    = $this->venueModel->findOrFail($id);
         $formData = $request->validate([
             'name'                  => ['required', 'string', 'max:255'],
@@ -159,6 +161,7 @@ class VenueService
         ]);
 
         $this->locationService->validateVenueLocation($formData);
+        \App\Support\PlatformScope::assertVenueDestination($request->user(),$formData,$venue);
 
         $schedules = $formData['schedule'];
         unset($formData['schedule']);
@@ -210,7 +213,7 @@ class VenueService
         ])->findOrFail($id);
 
         $user = auth()->user();
-        if ($user && ! $user->hasAnyRole(['super_admin', 'admin'])) {
+        if ($user && ! \App\Support\AccessScope::isGlobal($user)) {
             // AccessScope: ownership + assignment + jurisdiction, one authority.
             $venueIds = AccessScope::allowedVenueIds($user) ?? [];
             if (! in_array($venue->id, $venueIds)) {
@@ -567,6 +570,7 @@ class VenueService
     public function dashboardStore($request)
     {
         $validated = $this->validateDashboardVenue($request);
+        \App\Support\PlatformScope::assertVenueDestination($request->user(),$validated);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }
@@ -605,7 +609,7 @@ class VenueService
 
             // Both notions of "my venue" are written: AccessScope reads
             // venues.owner_user_id, assertDashboardVenueAccess reads the pivot.
-            if ($actor) {
+            if ($actor && !AccessScope::isPlatform($actor)) {
                 DB::table('user_venue')->updateOrInsert(
                     ['user_id' => $actor->id, 'venue_id' => $venue->id],
                     []
@@ -641,6 +645,7 @@ class VenueService
         }
 
         $validated = $this->validateDashboardVenue($request, false);
+        \App\Support\PlatformScope::assertVenueDestination($request->user(),$validated,$venue);
         if ($validated instanceof \Illuminate\Http\JsonResponse) {
             return $validated;
         }

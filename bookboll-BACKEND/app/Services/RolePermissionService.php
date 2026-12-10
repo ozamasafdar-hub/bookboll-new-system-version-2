@@ -87,6 +87,7 @@ class RolePermissionService
 
     public function updatePermissions(Request $request, string $roleName)
     {
+        abort_if(in_array($roleName,\App\Support\Capabilities::platformRoles(),true),422,'Platform roles use fixed safety limits. Use the account advanced permissions to customise access.');
         $role = $this->findRole($roleName);
 
         $data = $request->validate($this->permissionRules());

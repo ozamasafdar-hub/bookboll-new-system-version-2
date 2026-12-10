@@ -29,6 +29,10 @@ class CheckCapability
             abort(500, 'No capability specified for this route.');
         }
 
+        if (\App\Support\AccessScope::isPlatform($user) && in_array($request->method(),['GET','HEAD','OPTIONS'],true)) {
+            $aliases=['manage_customers'=>'view_customers','accept_payments'=>'view_payments','moderate_events'=>'view_events','manage_listings'=>'view_bookings'];
+            foreach($capabilities as $cap) if(isset($aliases[$cap]))$capabilities[]=$aliases[$cap];
+        }
         if (! $user->hasAnyCapability($capabilities)) {
             return response()->json([
                 'success' => false,

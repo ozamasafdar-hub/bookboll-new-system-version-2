@@ -22,6 +22,17 @@ namespace App\Support;
  */
 class Capabilities
 {
+    public const VIEW_ANALYTICS = 'view_analytics';
+    public const VIEW_PAYMENTS = 'view_payments';
+    public const VIEW_CUSTOMERS = 'view_customers';
+    public const VIEW_EVENTS = 'view_events';
+    public const REFUND_CREDIT = 'refund_credit';
+    public const REFUND_STRIPE = 'refund_stripe';
+    public const VIEW_CUSTOMER_WALLETS = 'view_customer_wallets';
+    public const MANAGE_CREDIT_HOLDS = 'manage_credit_holds';
+    public const EXPORT_ANALYTICS = 'export_analytics';
+    public const EXPORT_EVENTS = 'export_events';
+
     // ── Operations ───────────────────────────────────────────────────────────
     public const VIEW_CALENDAR        = 'view_calendar';
     public const VIEW_BOOKINGS        = 'view_bookings';
@@ -65,6 +76,7 @@ class Capabilities
     public static function all(): array
     {
         return [
+            self::VIEW_ANALYTICS,self::VIEW_PAYMENTS,self::VIEW_CUSTOMERS,self::VIEW_EVENTS,self::REFUND_CREDIT,self::REFUND_STRIPE,self::VIEW_CUSTOMER_WALLETS,self::MANAGE_CREDIT_HOLDS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS,
             self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::MANAGE_BOOKINGS,
             self::VIEW_SUBSCRIPTIONS, self::MANAGE_SUBSCRIPTIONS, self::MANAGE_CUSTOMERS,
             self::ACCEPT_PAYMENTS, self::MANAGE_LISTINGS, self::MANAGE_PROMOCODES,
@@ -186,11 +198,11 @@ class Capabilities
             'super_admin'    => self::all(),
             // Legacy Laravel role that predates the split; the dashboard treats it
             // as a full platform owner (currentUser.js pickPrimaryRole).
-            'admin'          => self::all(),
-            'country_admin'  => self::countryAdminCaps(),
-            'platform_staff' => array_values(array_unique(
-                array_merge(self::platformAdminCaps(), self::opsCaps())
-            )),
+            'admin'          => self::adminCaps(),
+            'country_admin'  => self::adminCaps(),
+            'platform_staff' => array_merge(self::opsCaps(), [self::VIEW_PAYMENTS,self::VIEW_CUSTOMERS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::REFUND_CREDIT]),
+            'platform_viewer' => [self::VIEW_CALENDAR,self::VIEW_BOOKINGS,self::VIEW_SUBSCRIPTIONS,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_EVENTS],
+            'data_room' => [self::VIEW_ANALYTICS],
 
             // Provider
             'provider_admin'      => self::ownerCaps(),
@@ -209,16 +221,35 @@ class Capabilities
         ];
     }
 
+    public static function adminCaps(): array
+    {
+        return array_values(array_diff(self::all(), [self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG]));
+    }
+
+    /** Hard role ceilings also apply to legacy stored grants. */
+    public static function ceiling(string $role): array
+    {
+        if ($role==='data_room') return [self::VIEW_ANALYTICS];
+        if ($role==='platform_viewer') return array_merge(self::roleMap()[$role],[self::VIEW_ANALYTICS,self::VIEW_WALLET,self::VIEW_CUSTOMER_WALLETS]);
+        if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
+        return in_array($role,['admin','country_admin'],true) ? self::adminCaps() : self::all();
+    }
+
+    public static function prerequisites(): array
+    {
+        return [self::MANAGE_BOOKINGS=>[self::VIEW_BOOKINGS],self::MANAGE_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::MANAGE_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::ACCEPT_PAYMENTS=>[self::VIEW_PAYMENTS],self::REFUND_CREDIT=>[self::VIEW_PAYMENTS],self::REFUND_STRIPE=>[self::VIEW_CUSTOMER_WALLETS],self::MANAGE_CREDIT_HOLDS=>[self::VIEW_CUSTOMER_WALLETS],self::MODERATE_EVENTS=>[self::VIEW_EVENTS],self::EXPORT_BOOKINGS=>[self::VIEW_BOOKINGS],self::EXPORT_PAYMENTS=>[self::VIEW_PAYMENTS],self::EXPORT_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::EXPORT_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::EXPORT_ANALYTICS=>[self::VIEW_ANALYTICS],self::EXPORT_EVENTS=>[self::VIEW_EVENTS]];
+    }
+
     /** Roles that see the whole platform, unscoped. @return string[] */
     public static function globalRoles(): array
     {
-        return ['super_admin', 'admin'];
+        return ['super_admin'];
     }
 
     /** Platform-side roles (scoped by jurisdiction, not ownership). @return string[] */
     public static function platformRoles(): array
     {
-        return ['super_admin', 'admin', 'country_admin', 'platform_staff'];
+        return ['super_admin', 'admin', 'country_admin', 'platform_staff', 'platform_viewer', 'data_room'];
     }
 
     /** Provider-side roles (scoped by business ownership). @return string[] */

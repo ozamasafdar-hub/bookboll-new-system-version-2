@@ -47,8 +47,10 @@ final class CustomerCreditBankRefunds
     public function issue(User $actor,int $creditId,int $amount,string $key,string $reason): BankRefund
     {
         $this->authorize($actor);
+        abort_unless($actor->hasCapability(\App\Support\Capabilities::REFUND_STRIPE),403);
         $credit=Credit::with('payment.paymentRefund')->findOrFail($creditId);
         $payment=$credit->payment;
+        \App\Support\CustomerWalletScope::assertCredit($actor,$credit);
         abort_unless($credit->source_type==='refund_credit' && $payment?->method==='online'
             && $payment->charge_id && empty($payment->financial_context['stripe_account_id']),422,'Only unused credit from an original pooled online payment can be refunded to its card.');
         return Cache::lock('stripe-refund:'.$payment->charge_id,120)->block(5,function()use($actor,$credit,$payment,$amount,$key,$reason){
@@ -95,7 +97,9 @@ final class CustomerCreditBankRefunds
     public function refresh(User $actor,int $id): BankRefund
     {
         $this->authorize($actor);
-        return $this->sync(BankRefund::findOrFail($id));
+        $refund=BankRefund::findOrFail($id);
+        \App\Support\CustomerWalletScope::assertCredit($actor,Credit::findOrFail($refund->credit_id));
+        return $this->sync($refund);
     }
 
     /** Read-only processor polling also recovers missed webhooks and timeouts. */

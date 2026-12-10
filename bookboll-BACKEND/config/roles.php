@@ -8,6 +8,8 @@ return [
         'super_admin',
         'country_admin',
         'platform_staff',
+        'platform_viewer',
+        'data_room',
         'admin',
         'senior_employee',
         'junior_employee',
@@ -28,6 +30,8 @@ return [
         'super_admin',
         'country_admin',
         'platform_staff',
+        'platform_viewer',
+        'data_room',
         'admin',
     ],
 
@@ -43,6 +47,7 @@ return [
     ],
 
     'protected_roles' => [
+        'admin','country_admin','platform_staff','platform_viewer','data_room',
         'super_admin',
         'customer',
         'provider_admin',

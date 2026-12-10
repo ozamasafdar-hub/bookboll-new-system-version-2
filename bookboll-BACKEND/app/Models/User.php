@@ -102,6 +102,7 @@ class User extends Authenticatable
         'marketing_updated_at',
         // Permission scoping (see the 2026_09_07 migration)
         'custom_permissions',
+        'platform_scope_all', 'assigned_city_ids', 'assigned_business_ids',
         'assigned_location_ids',
         'assigned_listing_ids',
         'assigned_program_ids',
@@ -129,6 +130,7 @@ class User extends Authenticatable
             'last_login_at'         => 'datetime',
             'assigned_country_ids'  => 'array',
             'custom_permissions'    => 'array',
+            'platform_scope_all'=>'boolean', 'assigned_city_ids'=>'array', 'assigned_business_ids'=>'array',
             'assigned_location_ids' => 'array',
             'assigned_listing_ids'  => 'array',
             'assigned_program_ids'  => 'array',

@@ -109,8 +109,8 @@ class BusinessAssignmentService
         }
 
         return $query->orderBy('name')->limit(200)
-            ->get(['id', 'name', 'email', 'country_id', 'last_login_at'])
-            ->filter(fn (User $u) => RoleGrantGuard::mayTouch($actor, $u))
+            ->get(['id', 'name', 'email', 'country_id', 'last_login_at','platform_scope_all','assigned_country_ids','assigned_city_ids','assigned_business_ids','assigned_location_ids'])
+            ->filter(fn (User $u) => RoleGrantGuard::mayTouch($actor, $u) && (AccessScope::isGlobal($actor) || \App\Support\PlatformScope::contains($actor,$u)))
             ->map(function (User $u) {
                 $roles = $u->roles->pluck('name')->all();
 
@@ -238,7 +238,7 @@ class BusinessAssignmentService
         if ($target->owner_user_id || $target->ownedBusiness()->exists()) {
             $blockers[] = 'This account already belongs to a business. Its existing ownership or team assignment must be resolved first.';
         }
-        if (!AccessScope::isGlobal($actor) && !in_array((int) $target->country_id, AccessScope::jurisdictionCountryIds($actor) ?? [], true)) {
+        if (!AccessScope::isGlobal($actor) && !\App\Support\PlatformScope::contains($actor,$target)) {
             $blockers[] = 'That account is outside your country access.';
         }
 
@@ -433,6 +433,7 @@ class BusinessAssignmentService
             $target->forceFill([
                 'owner_user_id'         => $preview->role === 'provider_admin' ? null : \App\Support\BusinessMembershipSync::ownerUserIdForBusiness($business->id),
                 'assigned_country_ids'  => null,
+                'assigned_city_ids'=>null,'assigned_business_ids'=>null,'platform_scope_all'=>false,
                 'assigned_location_ids' => null,
                 'assigned_listing_ids'  => null,
                 'assigned_program_ids'  => null,
@@ -495,6 +496,7 @@ class BusinessAssignmentService
             'roles'                 => $user->getRoleNames()->values()->all(),
             'owner_user_id'         => $user->owner_user_id,
             'assigned_country_ids'  => $user->assigned_country_ids,
+            'assigned_city_ids'=>$user->assigned_city_ids,'assigned_business_ids'=>$user->assigned_business_ids,'platform_scope_all'=>(bool)$user->platform_scope_all,
             'assigned_location_ids' => $user->assigned_location_ids,
             'custom_permissions'    => $user->custom_permissions,
         ];
@@ -579,7 +581,7 @@ class BusinessAssignmentService
         // A country admin may only touch businesses in their jurisdiction.
         if (! AccessScope::isGlobal($actor)) {
             $countries = AccessScope::jurisdictionCountryIds($actor);
-            if (! in_array((int) $business->country_id, $countries ?? [], true)) {
+            if (! \App\Support\PlatformScope::businesses($actor)->whereKey($business->id)->exists()) {
                 return [null, null, sendError('That business is outside your jurisdiction.', [], 403)];
             }
         }

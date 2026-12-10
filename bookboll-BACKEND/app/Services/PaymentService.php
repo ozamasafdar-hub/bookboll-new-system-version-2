@@ -391,7 +391,7 @@ class PaymentService
 
         $filterListings = Listing::query()
             ->when(
-                $actor && ! $actor->hasAnyRole(['super_admin', 'admin']),
+                $actor && ! \App\Support\AccessScope::isGlobal($actor),
                 function ($q) use ($actor) {
                     // AccessScope: ownership + assignment + jurisdiction, one authority.
                     $allowedVenueIds = AccessScope::allowedVenueIds($actor) ?? [];

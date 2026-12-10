@@ -128,7 +128,7 @@ Route::prefix('business')->name('business.')->group(function () {
     Route::get('countries', [BusinessController::class, 'countries'])->name('countries');
 });
 
-Route::middleware(['auth:sanctum'])->group(function () {
+Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::class])->group(function () {
 
     Route::post('admin/businesses/{business}/support-session', [\App\Http\Controllers\Admin\BusinessSupportController::class, 'store'])->middleware('throttle:20,1');
     Route::post('business-support/exit', [\App\Http\Controllers\Admin\BusinessSupportController::class, 'destroy']);
@@ -191,7 +191,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
     | WHICH ROWS they see is decided by App\Support\AccessScope (ownership for
     | providers, jurisdiction for platform roles).
     */
-    Route::prefix('admin')->middleware(['checkRoles:super_admin,admin,country_admin,platform_staff,provider_admin,facility_admin,provider_supervisor,staff,provider_viewer,senior_employee,junior_employee,guard'])->group(function () {
+    Route::prefix('admin')->middleware(['checkRoles:super_admin,admin,country_admin,platform_staff,platform_viewer,data_room,provider_admin,facility_admin,provider_supervisor,staff,provider_viewer,senior_employee,junior_employee,guard'])->group(function () {
 
         // Marketplace blog (Bookboll HQ)
         Route::middleware('capability:manage_platform_blog')->group(function () {
@@ -208,6 +208,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
         // Analytics dashboard dataset (/dashboard) — raw collections, scoped.
+        Route::get('data-room/analytics', \App\Http\Controllers\Admin\DataRoomAnalyticsController::class)->middleware('capability:view_analytics');
         Route::get('dashboard/analytics', [AnalyticsController::class, 'index'])->name('dashboard.analytics');
         Route::get('dashboard/analytics/programs', [AnalyticsController::class, 'programs'])->name('dashboard.analytics.programs');
         // Totals the DATABASE computed, across every authorised record, with an
@@ -583,7 +584,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // Reading settings stays open — the brand/theme loader needs it on every
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
-        Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':platform')->group(function () {
+        Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':customer')->group(function () {
             Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
             Route::post('refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'refresh']);
             Route::post('credits/{id}/bank-refund',[\App\Http\Controllers\Admin\CustomerWalletController::class,'bankRefund'])->middleware('throttle:10,1');

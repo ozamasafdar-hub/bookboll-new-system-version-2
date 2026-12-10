@@ -1084,7 +1084,7 @@ class ListingService
 
         if ($venueId) {
             $user = auth()->user();
-            if ($user && ! $user->hasAnyRole(['super_admin', 'admin'])) {
+            if ($user && ! \App\Support\AccessScope::isGlobal($user)) {
                 // AccessScope: ownership + assignment + jurisdiction, one authority.
                 $venueIds = AccessScope::allowedVenueIds($user) ?? [];
                 if (! in_array($venueId, $venueIds)) {

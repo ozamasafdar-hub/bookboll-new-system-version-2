@@ -171,9 +171,11 @@ it('refuses to move the acting account', function () {
 it('refuses to move the last active super admin', function () {
     $actor = admin();                                   // the only super_admin
     $other = admin('admin');
-    $data = previewMove($other, ownedBusiness(), $actor);
-
-    expect(implode(' ', $data['blockers']))->toContain('last active super admin');
+    $business = ownedBusiness();
+    $other->update(['platform_scope_all'=>true]);
+    $data=previewMove($other->fresh(),$business,$actor);
+    expect(implode(' ', $data['blockers']))->toContain('last active super admin')->toContain('do not have permission');
+    expect($actor->fresh()->hasRole('super_admin'))->toBeTrue();
 });
 
 it('refuses an account that already belongs to another business', function () {

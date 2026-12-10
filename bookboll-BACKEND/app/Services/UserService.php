@@ -206,7 +206,7 @@ class UserService
             return sendError("User not found");
         }
 
-        if (Auth::id() !== $user->id && ! Auth::user()->hasRole(['super_admin', 'admin'])) {
+        if (Auth::id() !== $user->id && ! \App\Support\RoleGrantGuard::mayAdministerAccount(Auth::user(),$user)) {
             return sendError("Unauthorized to update this profile");
         }
 
@@ -345,6 +345,7 @@ class UserService
                     'is_platform'           => \App\Support\AccessScope::isPlatform($user),
                     'is_provider_scoped'    => \App\Support\AccessScope::isProviderScoped($user),
                     'assigned_country_ids'  => array_values((array) ($user->assigned_country_ids ?? [])),
+                    'allowed_venue_ids'=>\App\Support\AccessScope::allowedVenueIds($user),'platform_scope_all'=>(bool)$user->platform_scope_all,'assigned_city_ids'=>$user->assigned_city_ids??[],'assigned_business_ids'=>$user->assigned_business_ids??[],
                     'assigned_location_ids' => AccessScope::pinnedVenueIds($user),
                     'assigned_listing_ids'  => array_values((array) ($user->assigned_listing_ids ?? [])),
                     'assigned_program_ids'  => array_values((array) ($user->assigned_program_ids ?? [])),
@@ -720,6 +721,7 @@ class UserService
                 'is_platform'           => \App\Support\AccessScope::isPlatform($user),
                 'is_provider_scoped'    => \App\Support\AccessScope::isProviderScoped($user),
                 'assigned_country_ids'  => array_values((array) ($user->assigned_country_ids ?? [])),
+                    'allowed_venue_ids'=>\App\Support\AccessScope::allowedVenueIds($user),'platform_scope_all'=>(bool)$user->platform_scope_all,'assigned_city_ids'=>$user->assigned_city_ids??[],'assigned_business_ids'=>$user->assigned_business_ids??[],
                 'assigned_location_ids' => AccessScope::pinnedVenueIds($user),
                 'assigned_listing_ids'  => array_values((array) ($user->assigned_listing_ids ?? [])),
                 'assigned_program_ids'  => array_values((array) ($user->assigned_program_ids ?? [])),
@@ -887,24 +889,7 @@ class UserService
                 });
             });
 
-        // Country admin jurisdiction
         $actor = auth()->user();
-        if ($actor && $actor->hasRole('country_admin') && ! $actor->hasRole('super_admin')) {
-            $allowed = collect($actor->assigned_country_ids ?? [])->filter()->map(fn ($id) => (int) $id)->all();
-            if ($actor->country_id) {
-                $allowed[] = (int) $actor->country_id;
-            }
-            $allowed = array_values(array_unique($allowed));
-            if ($allowed) {
-                $users->where(function ($q) use ($allowed) {
-                    $q->whereIn('country_id', $allowed);
-                    foreach ($allowed as $cid) {
-                        $q->orWhereJsonContains('assigned_country_ids', $cid)
-                            ->orWhereJsonContains('assigned_country_ids', (string) $cid);
-                    }
-                });
-            }
-        }
 
         \App\Support\TeamDirectory::scope($users, $actor);
         $paginated = $users->paginate(min(200, max(1, (int) $records_per_page)));
@@ -956,6 +941,7 @@ class UserService
             'roles'                 => $roles,
             'country_id'            => $user->country_id,
             'assigned_country_ids'  => $user->assigned_country_ids ?? [],
+            'allowed_venue_ids'=>\App\Support\AccessScope::allowedVenueIds($user),'platform_scope_all'=>(bool)$user->platform_scope_all,'assigned_city_ids'=>$user->assigned_city_ids??[],'assigned_business_ids'=>$user->assigned_business_ids??[],
             'owner_user_id'         => $user->owner_user_id,
             'last_login'            => $user->last_login_at?->toIso8601String(),
             'last_login_at'         => $user->last_login_at?->toIso8601String(),
@@ -1019,6 +1005,7 @@ class UserService
         ]);
 
         $formData += $this->validatedPermissionOverrides($request, $formData['role']);
+        $formData += \App\Support\PlatformScope::validate($request);
         \App\Support\TeamDirectory::validateVenueGrant($request);
 
         if (in_array($formData['role'], $providerTeamRoles, true) && empty($formData['owner_user_id'])) {
@@ -1051,7 +1038,7 @@ class UserService
 
             $role = Role::where('name', $formData['role'])->firstOrFail();
 
-            $isGlobalPlatform = in_array($formData['role'], ['super_admin', 'admin', 'country_admin'], true);
+            $isGlobalPlatform = $formData['role'] === 'super_admin';
 
             if ($isGlobalPlatform) {
                 $formData['venues'] = Venue::pluck('id')->toArray();
@@ -1071,6 +1058,7 @@ class UserService
                 'phone'                 => $formData['phone'] ?? null,
                 'country_id'            => $formData['country_id'] ?? null,
                 'assigned_country_ids'  => $formData['assigned_country_ids'] ?? null,
+                'platform_scope_all'=>$formData['platform_scope_all']??false, 'assigned_city_ids'=>$formData['assigned_city_ids']??[], 'assigned_business_ids'=>$formData['assigned_business_ids']??[],
                 'custom_permissions' => $formData['custom_permissions'] ?? null,
                 'owner_user_id'         => in_array($formData['role'], $providerTeamRoles, true)
                     ? ($formData['owner_user_id'] ?? null)
@@ -1207,7 +1195,7 @@ class UserService
 
             Role::where('name', $formData['role'])->firstOrFail();
 
-            $isGlobalPlatform = in_array($formData['role'], ['super_admin', 'admin', 'country_admin'], true);
+            $isGlobalPlatform = $formData['role'] === 'super_admin';
 
             if ($isGlobalPlatform) {
                 $formData['venues'] = Venue::pluck('id')->toArray();
@@ -1227,6 +1215,7 @@ class UserService
                 'phone'                => $formData['phone'] ?? $existing->phone,
                 'country_id'           => $formData['country_id'] ?? $existing->country_id,
                 'assigned_country_ids' => $formData['assigned_country_ids'] ?? $existing->assigned_country_ids,
+                'platform_scope_all'=>$formData['platform_scope_all']??false, 'assigned_city_ids'=>$formData['assigned_city_ids']??[], 'assigned_business_ids'=>$formData['assigned_business_ids']??[],
                 'owner_user_id'        => in_array($formData['role'], $providerTeamRoles, true)
                     ? ($formData['owner_user_id'] ?? null)
                     : null,
@@ -1282,7 +1271,7 @@ class UserService
     private function validatedPermissionOverrides($request, string $role): array
     {
         $provider = in_array($role, \App\Support\Capabilities::providerRoles(), true);
-        $caps = $provider ? \App\Support\Capabilities::ownerCaps() : \App\Support\Capabilities::all();
+        $caps = $provider ? \App\Support\Capabilities::ownerCaps() : \App\Support\Capabilities::ceiling($role);
         return $request->validate([
             'custom_permissions' => 'sometimes|array:grant,revoke',
             'custom_permissions.grant' => 'sometimes|array', 'custom_permissions.revoke' => 'sometimes|array',
@@ -1333,6 +1322,7 @@ class UserService
         ]);
 
         $formData += $this->validatedPermissionOverrides($request, $formData['role'] ?? RoleGrantGuard::primaryTeamRole($user) ?? 'staff');
+        $formData += \App\Support\PlatformScope::validate($request,$user);
         \App\Support\TeamDirectory::validateVenueGrant($request, $user);
 
         try {
@@ -1353,6 +1343,7 @@ class UserService
                 'phone'  => array_key_exists('phone', $formData) ? $formData['phone'] : null,
             ], fn ($value) => $value !== null);
 
+            foreach (['platform_scope_all','assigned_city_ids','assigned_business_ids'] as $scopeField) if(array_key_exists($scopeField,$formData))$updateData[$scopeField]=$formData[$scopeField];
             if (array_key_exists('custom_permissions', $formData)) $updateData['custom_permissions'] = $formData['custom_permissions'];
             if (array_key_exists('country_id', $formData)) {
                 $updateData['country_id'] = $formData['country_id'];
@@ -1396,7 +1387,7 @@ class UserService
             if (isset($formData['venues'])) {
                 $currentRole         = $user->roles->first();
                 $roleName            = $currentRole ? $currentRole->name : null;
-                $isSuperAdminOrAdmin = in_array($roleName, ['super_admin', 'admin', 'country_admin'], true);
+                $isSuperAdminOrAdmin = $roleName === 'super_admin';
 
                 if ($isSuperAdminOrAdmin) {
                     $formData['venues'] = Venue::pluck('id')->toArray();
@@ -1435,6 +1426,7 @@ class UserService
                 'business_id'=>$memberBusiness?->id, 'primary_owner_id'=>$memberBusiness?->owner_id,
                 'role' => $user->getRoleNames()->all(), 'status' => $user->status,
                 'location_ids' => $user->assigned_location_ids, 'country_ids' => $user->assigned_country_ids,
+                'global_scope'=>(bool)$user->platform_scope_all,'city_ids'=>$user->assigned_city_ids,'business_ids'=>$user->assigned_business_ids,'custom_permissions'=>$user->custom_permissions,'effective_permissions'=>$user->fresh()->capabilities(),
             ]);
             DB::commit();
 

@@ -113,12 +113,7 @@ class AdminReferenceDataService
                 $ownersInScope = Venue::whereIn('id', AccessScope::allowedVenueIds($user) ?: [0])
                     ->whereNotNull('owner_user_id')->distinct()->pluck('owner_user_id')->all();
 
-                $query->where(function ($q) use ($countryIds, $ownersInScope) {
-                    $q->whereIn('country_id', $countryIds ?: [0]);
-                    if ($ownersInScope) {
-                        $q->orWhereIn('id', $ownersInScope);
-                    }
-                });
+                $query->whereIn('id', $ownersInScope);
             }
         }
 

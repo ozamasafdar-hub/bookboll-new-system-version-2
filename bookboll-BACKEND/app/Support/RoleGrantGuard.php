@@ -29,7 +29,9 @@ class RoleGrantGuard
         return match ($role) {
             'super_admin'                      => 100,
             'admin'                            => 90,
-            'country_admin', 'platform_staff'  => 70,
+            'country_admin' => 90,
+            'platform_staff' => 70,
+            'platform_viewer','data_room' => 60,
             'provider_admin'                   => 50,
             'facility_admin'                   => 40,
             'provider_supervisor'              => 35,
@@ -66,12 +68,12 @@ class RoleGrantGuard
             return false;
         }
 
-        if ($role === 'super_admin') return AccountAdministration::isSuperAdmin($actor);
+        if (in_array($role,['super_admin','admin','country_admin'],true)) return AccountAdministration::isSuperAdmin($actor);
         $isGlobal = AccessScope::isGlobal($actor) && !AccessScope::isProviderScoped($actor) && !AccessScope::businessId($actor) && !$actor->owner_user_id;
 
         // Only a global admin creates global or platform-side accounts.
         if (in_array($role, Capabilities::platformRoles(), true)) {
-            return $isGlobal;
+            return AccountAdministration::isSuperAdmin($actor) || ($actor->hasAnyRole(['admin','country_admin']) && $actor->hasCapability(Capabilities::MANAGE_TEAM));
         }
 
         if ($role === 'provider_admin') {
@@ -98,7 +100,8 @@ class RoleGrantGuard
         } elseif (AccessScope::isProviderScoped($actor)) {
             return false;
         }
-        if ($target->hasRole('super_admin')) return AccountAdministration::isSuperAdmin($actor);
+        if ($actor->id === $target->id) return true;
+        if ($target->hasAnyRole(['super_admin','admin','country_admin'])) return AccountAdministration::isSuperAdmin($actor);
         if (AccountAdministration::isSuperAdmin($actor)) return true;
 
         return self::rankOf($actor) >= self::rankOf($target);
@@ -109,7 +112,11 @@ class RoleGrantGuard
     {
         if (!self::mayTouch($actor, $target)) return false;
         if (AccessScope::businessId($actor) || AccessScope::isGlobal($actor)) return true;
-        if ($target->hasAnyRole(Capabilities::platformRoles()) || !AccessScope::businessId($target)) return false;
+        if ($target->hasAnyRole(Capabilities::platformRoles())) {
+            if (!$actor->hasAnyRole(['admin','country_admin']) || $target->platform_scope_all) return false;
+            return PlatformScope::contains($actor,$target);
+        }
+        if (!AccessScope::businessId($target)) return false;
         return TeamDirectory::scope(User::query(), $actor)->whereKey($target->id)->exists();
     }
 

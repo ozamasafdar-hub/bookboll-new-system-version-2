@@ -136,7 +136,7 @@ final class PaymentRefundService
         $source = $this->details->find($actor, $id);
         if ($source->source_type==='membership' && $source->method==='account_credit') {
             $this->providerScope($actor,collect([$source]));
-            return app(MembershipCreditPayments::class)->refundPreview($source,!PaymentRefundAccess::platform($actor));
+            return app(MembershipCreditPayments::class)->refundPreview($source,!PaymentRefundAccess::creditPlatform($actor));
         }
         abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or participant removal.');
         $whole = $this->plan($actor, $source);
@@ -153,11 +153,11 @@ final class PaymentRefundService
             'status'=>$rows->first()->booking?->status,'amount'=>(float)$rows->sum('amount'),
             'refundable'=>$rows->every(fn($p)=>$p->status==='paid' && !$p->payment_refund_id),
         ])->values()->all();
-        return ['credit_refund'=>app(CreditRefundFunding::class)->preview($plan['payments'],false,true,!PaymentRefundAccess::platform($actor)),
+        return ['credit_refund'=>app(CreditRefundFunding::class)->preview($plan['payments'],false,true,!PaymentRefundAccess::creditPlatform($actor)),
             'eligible'=>$eligible,'booking_scope'=>$bookingScope,'bookings'=>$bookings,
             'selected_booking_ids'=>$plan['payments']->pluck('booking_id')->filter()->unique()->values()->all(),
             'selection_reason'=>$eligible?null:'Choose an unrefunded booking. Some receipts in this checkout have already been refunded.',
-            'provider_authority'=>!PaymentRefundAccess::platform($actor),
+            'provider_authority'=>!PaymentRefundAccess::creditPlatform($actor),
             'fingerprint'=>$plan['fingerprint'], 'charge_id'=>$charge['id'], 'currency'=>$plan['currency'],
             'amount'=>Money::toMajor($bookingScope?$plan['scopedAmount']:$charge['amount'], $plan['currency']), 'amount_minor'=>$bookingScope?$plan['scopedAmount']:$charge['amount'],
             'payments'=>$plan['payments']->map(fn ($p) => ['id'=>$p->id, 'payment_id'=>$p->payment_id, 'booking_ref'=>$p->booking?->booking_id,
@@ -175,7 +175,7 @@ final class PaymentRefundService
 
     private function providerScope($actor, $payments): void
     {
-        if (PaymentRefundAccess::platform($actor)) return;
+        if (PaymentRefundAccess::creditPlatform($actor)) return;
         abort_if($payments->contains('type','deposit'),403,'Online deposits are non-refundable. Cancel the selected booking without refunding its deposit. Only Bookboll platform staff can approve a deposit refund.');
         $business=\App\Support\AccessScope::managedBusiness($actor);
         abort_unless($business && $payments->every(fn($p)=>($p->financial_context['operator']??'')==='provider'
@@ -187,9 +187,9 @@ final class PaymentRefundService
         $this->authorize($actor);
         abort_unless(in_array($requestedFor,['bookboll','provider','customer'],true),422,'Choose who requested the refund.');
         abort_unless($delivery==='bookboll_credit',403,'Bank refunds are available to platform staff only from Customer Wallets.');
-        if (!PaymentRefundAccess::platform($actor)) $requestedFor='provider';
+        if (!PaymentRefundAccess::creditPlatform($actor)) $requestedFor='provider';
         // The refund action explicitly issues credit; cash conversion is a separate platform operation.
-        abort_if(!PaymentRefundAccess::platform($actor) && $requestedFor==='bookboll',403,'A provider cannot initiate a refund on behalf of Bookboll.');
+        abort_if(!PaymentRefundAccess::creditPlatform($actor) && $requestedFor==='bookboll',403,'A provider cannot initiate a refund on behalf of Bookboll.');
         $source = $this->details->find($actor, $id);
         if ($source->source_type==='membership' && $source->method==='account_credit') {
             $this->providerScope($actor,collect([$source]));
@@ -228,7 +228,7 @@ final class PaymentRefundService
                 $locked = Payment::whereIn('id', $plan['payments']->modelKeys())->with('ownedAllocations')->orderBy('id')->lockForUpdate()->get();
                 abort_unless($this->facts($locked) === $plan['facts'], 409, 'The connected transactions changed. Review the refund again.');
                 $funding=null;
-                if ($delivery==='bookboll_credit' || !PaymentRefundAccess::platform($actor)) {
+                if ($delivery==='bookboll_credit' || !PaymentRefundAccess::creditPlatform($actor)) {
                     // Verify ownership and receipt evidence for provider refunds,
                     // but let a refund debit become owed after an earlier payout.
                     // Online refunds still follow the gateway's actual result.

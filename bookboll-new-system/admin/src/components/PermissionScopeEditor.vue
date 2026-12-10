@@ -10,7 +10,7 @@
  * records a `grant`).
  */
 import { ref, computed } from 'vue'
-import { CAP_INFO, roleBaseCaps, can, editableCapsForRole, prereqsOf, dependentsOf } from '../lib/permissions.js'
+import { PLATFORM_DEPS, CAP_INFO, roleBaseCaps, can, editableCapsForRole, prereqsOf, dependentsOf } from '../lib/permissions.js'
 import { Check, ChevronDown, SlidersHorizontal, MapPin, X } from 'lucide-vue-next'
 import MultiSelect from './MultiSelect.vue'
 
@@ -58,14 +58,16 @@ const isBase = (cap) => baseCaps.value.includes(cap)
 // depends on it (View bookings off ⇒ Manage bookings off). The resulting
 // effective set is converted back into { grant, revoke } relative to the role.
 function toggleCap(cap) {
+  if (!isOn(cap) && props.editableCapabilities && !props.editableCapabilities.includes(cap)) return
   const editable = editableCapsForRole(props.role)
   const on = new Set(editable.filter(c => isOn(c)))
   if (on.has(cap)) {
     on.delete(cap)
     for (const d of dependentsOf(cap)) on.delete(d)
+    if(props.platformScope)for(const [d,deps] of Object.entries(PLATFORM_DEPS))if(deps.includes(cap))on.delete(d)
   } else {
     on.add(cap)
-    for (const p of prereqsOf(cap)) on.add(p)
+    for (const p of (props.platformScope ? (PLATFORM_DEPS[cap]||[]) : prereqsOf(cap))) if(!props.editableCapabilities || props.editableCapabilities.includes(p)) on.add(p)
   }
   const base = new Set(baseCaps.value)
   const g = [], r = []
@@ -108,9 +110,9 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
       <div class="pse-scope-top">
         <div>
           <div id="pse-scope-title" class="pse-section-title">Access scope</div>
-          <p class="pse-hint">{{ allowWholeBusiness ? (platformScope ? 'Select specific venues, or leave this empty to use the assigned countries. With neither, no venues are accessible.' : 'Leave locations empty to give access to the whole business.') : 'Select at least one venue within your own access.' }}</p>
+          <p class="pse-hint">{{ allowWholeBusiness ? (platformScope ? 'Venues narrow the assigned countries, cities or businesses. Without any assignment, no records are accessible.' : 'Leave locations empty to give access to the whole business.') : 'Select at least one venue within your own access.' }}</p>
         </div>
-        <span class="pse-scope-pill" :class="{ all: !locationIds.length }"><MapPin :size="13" />{{ !locationIds.length ? (allowWholeBusiness ? (platformScope ? 'Country access' : 'Whole business') : 'Select venues') : `${locationIds.length} of ${availableLocations.length} locations` }}</span>
+        <span class="pse-scope-pill" :class="{ all: !locationIds.length }"><MapPin :size="13" />{{ !locationIds.length ? (allowWholeBusiness ? (platformScope ? 'Assigned scope' : 'Whole business') : 'Select venues') : `${locationIds.length} of ${availableLocations.length} locations` }}</span>
       </div>
 
       <div class="pse-field">
@@ -122,7 +124,7 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
             <button type="button" :disabled="!locationIds.length" @click="unselectAllLocations">Unselect all</button>
           </div>
         </div>
-        <MultiSelect v-if="availableLocations.length" :model-value="locationIds" :options="locationOptions" :placeholder="platformScope ? 'Use country access (or choose venues)' : allowWholeBusiness ? 'All locations' : 'Select venues'" :max-display="2" @update:model-value="emit('update:locationIds', $event)" />
+        <MultiSelect v-if="availableLocations.length" :model-value="locationIds" :options="locationOptions" :placeholder="platformScope ? 'Use assigned scope (or narrow to venues)' : allowWholeBusiness ? 'All locations' : 'Select venues'" :max-display="2" @update:model-value="emit('update:locationIds', $event)" />
         <div v-else class="pse-empty">No locations yet.</div>
         <div v-if="selectedLocations.length" class="pse-selected" aria-label="Selected locations">
           <span v-for="l in selectedLocations" :key="l.id" class="pse-tagchip">{{ l.name }}<button type="button" :aria-label="`Remove ${l.name}`" @click="removeLocation(l.id)"><X :size="12" /></button></span>

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import DataRoomAnalytics from '../components/DataRoomAnalytics.vue'
 import PaymentAnalytics from '../components/PaymentAnalytics.vue'
 import ProgramActivity from '../components/ProgramActivity.vue'
 import Bookings from './Bookings.vue'
@@ -20,7 +21,7 @@ const analyticsTab = computed(() => {
 function setAnalyticsTab(tab){ router.replace({query:{...route.query,tab:tab==='activity' ? undefined : tab}}) }
 </script>
 <template>
-  <div class="page">
+  <DataRoomAnalytics v-if="['data_room','platform_viewer'].includes(currentUser?.role) || (['admin','country_admin'].includes(currentUser?.role) && !currentUser?.platform_scope_all)" /><div v-else class="page">
     <div class="page-header"><div><h1 class="page-title">Business analytics</h1><div class="page-subtitle">Bookings, payments, memberships and events across your business.</div></div></div>
     <nav class="analytics-tabs" aria-label="Analytics views"><button :aria-pressed="analyticsTab==='activity'" :class="{active:analyticsTab==='activity'}" @click="setAnalyticsTab('activity')">Bookings &amp; activity</button><button v-if="can(CAP.MANAGE_CUSTOMERS)" :aria-pressed="analyticsTab==='customers'" :class="{active:analyticsTab==='customers'}" @click="setAnalyticsTab('customers')">Customers</button><button v-if="can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="analyticsTab==='payments'" :class="{active:analyticsTab==='payments'}" @click="setAnalyticsTab('payments')">Payments &amp; revenue</button>
       <button v-if="canViewFees" :aria-pressed="analyticsTab==='fees'" :class="{active:analyticsTab==='fees'}" @click="setAnalyticsTab('fees')">Bookboll fees</button>

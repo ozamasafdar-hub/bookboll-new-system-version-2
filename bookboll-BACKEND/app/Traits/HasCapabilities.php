@@ -24,25 +24,7 @@ trait HasCapabilities
 
     public function hasCapability(?string $cap): bool
     {
-        if (! $cap) {
-            return false;
-        }
-
-        if ($this->hasAnyRole(Capabilities::globalRoles())) {
-            return true;
-        }
-
-        $overrides = $this->capabilityOverrides();
-
-        if (in_array($cap, $overrides['revoke'], true)) {
-            return false;
-        }
-
-        if (in_array($cap, $this->roleCapabilities(), true)) {
-            return true;
-        }
-
-        return in_array($cap, $overrides['grant'], true);
+        return $cap && in_array($cap,$this->capabilities(),true);
     }
 
     /** True when the user holds ANY of these. Mirrors an array in PAGE_CAP. */
@@ -73,16 +55,22 @@ trait HasCapabilities
             return $this->capabilityCache = Capabilities::all();
         }
 
+        $platformRole = \App\Support\RoleGrantGuard::primaryTeamRole($this);
+        $platform = in_array($platformRole,Capabilities::platformRoles(),true);
         $overrides = $this->capabilityOverrides();
         $revoke = $overrides['revoke'];
 
-        $set = array_diff($this->roleCapabilities(), $revoke);
+        $set = array_diff($platform ? (Capabilities::roleMap()[$platformRole]??[]) : $this->roleCapabilities(), $revoke);
         foreach ($overrides['grant'] as $g) {
             if (! in_array($g, $revoke, true)) {
                 $set[] = $g;
             }
         }
 
+        if ($platform) {
+            $set=array_values(array_intersect($set,Capabilities::ceiling($platformRole)));
+            do { $before=$set; foreach(Capabilities::prerequisites() as $cap=>$needs) if(array_diff($needs,$set)) $set=array_values(array_diff($set,[$cap])); } while($before!==$set);
+        }
         // Stable order, matching Capabilities::all().
         return $this->capabilityCache = array_values(
             array_filter(Capabilities::all(), fn ($c) => in_array($c, $set, true))

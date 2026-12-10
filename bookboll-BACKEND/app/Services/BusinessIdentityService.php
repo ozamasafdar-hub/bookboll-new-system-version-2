@@ -85,7 +85,7 @@ class BusinessIdentityService
         }
 
         // Country permission is the server's call, never the browser's.
-        if (! empty($data['country_id']) && ! $this->mayUseCountry($user, (int) $data['country_id'])) {
+        if (!AccessScope::isGlobal($user) && (empty($data['country_id']) || $user->assigned_city_ids || $user->assigned_business_ids || AccessScope::pinnedVenueIds($user) || !$this->mayUseCountry($user,(int)$data['country_id']))) {
             return sendError('You cannot create a business in that country.', [
                 'country_id' => ['Outside your jurisdiction.'],
             ], 403);
@@ -94,6 +94,7 @@ class BusinessIdentityService
         // A retried request must return the original business, not a second one.
         $existing = Business::where('idempotency_key', $data['idempotency_key'])->first();
         if ($existing) {
+            abort_unless(\App\Support\PlatformScope::businesses($user)->whereKey($existing->id)->exists(),403);
             return sendSuccess('Business created', [
                 'contract_version' => self::CONTRACT_VERSION,
                 'business'         => $this->map($existing),
@@ -133,8 +134,8 @@ class BusinessIdentityService
     /** Update the business contact without changing an owner's personal profile. */
     public function updateContact(Request $request, int $id)
     {
-        abort_unless($request->user()?->hasRole('super_admin') && !AccessScope::isProviderScoped($request->user()), 403);
-        $business = Business::findOrFail($id);
+        abort_unless($this->canManageBusinesses($request->user()),403);
+        $business = \App\Support\PlatformScope::businesses($request->user())->findOrFail($id);
         \App\Support\BusinessPhone::prepare($request);
         $data = $request->validate(['phone' => \App\Support\BusinessPhone::rules()], \App\Support\BusinessPhone::messages());
         $business->update(['phone' => $data['phone']]);

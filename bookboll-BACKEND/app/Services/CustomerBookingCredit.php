@@ -121,9 +121,9 @@ class CustomerBookingCredit
             && ($p->processing_cost['settlement_currency']??'')==='AUD' && $credit->currency==='AUD' && $credit->amount_minor>0 && $this->banked($credit);
     }
 
-    public function statement(User $user): array
+    public function statement(User $user, ?User $scopeActor=null): array
     {
-        $credits=Credit::where('user_id',$user->id)->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
+        $credits=Credit::where('user_id',$user->id)->when($scopeActor,fn($q)=>\App\Support\CustomerWalletScope::apply($q,$scopeActor))->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
             ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund',
                 'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'uses.payment','game','request'])->orderByDesc('id')->get();
         $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
@@ -153,6 +153,14 @@ class CustomerBookingCredit
                 'original_minor'=>$c->metadata['original_minor']??null,'settlement_pending'=>$c->amount_minor===0,'blocked_reason'=>$c->blocked_reason,
                 'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'source_type'=>$u->payment?->source_type,'title'=>$u->payment?->financial_context['membership_title']??$u->payment?->financial_context['event_title']??null,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
             unset($balance);
+        }
+        if ($scopeActor && !\App\Support\AccessScope::isGlobal($scopeActor)) {
+            $paymentIds=collect($entries)->flatMap(fn($e)=>array_column($e['uses'],'payment_id'))->filter()->unique();
+            $visible=app(PaymentReportService::class)->authorizedQuery($scopeActor)->whereIn('id',$paymentIds)->pluck('id')->all();
+            foreach($entries as &$entry) foreach($entry['uses'] as &$use) if(!in_array($use['payment_id'],$visible,true)) {
+                $use['booking_id']=null;$use['payment_id']=null;$use['source_type']=null;$use['title']='Credit used outside your assigned scope';
+            }
+            unset($entry,$use);
         }
         foreach ($balances as &$b) { $b['debt_minor']=max(0,-$b['available_minor']); $b['available_minor']=max(0,$b['available_minor']); }
         $backing['debt_minor']=max(0,-$backing['available_minor']); $backing['available_minor']=max(0,$backing['available_minor']);

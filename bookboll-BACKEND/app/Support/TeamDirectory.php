@@ -24,11 +24,11 @@ final class TeamDirectory
         if ($business = AccessScope::business($actor)) return self::forBusiness($query, $business);
         if (AccessScope::isProviderScoped($actor)) return $query->whereRaw('1 = 0');
         if (AccessScope::isGlobal($actor)) return $query;
-        $countries = AccessScope::jurisdictionCountryIds($actor) ?? [];
-        return $query->where(function ($q) use ($countries) {
-            $q->whereIn('country_id', $countries);
-            foreach ($countries as $id) $q->orWhereJsonContains('assigned_country_ids', $id)->orWhereJsonContains('assigned_country_ids', (string) $id);
-        });
+        $ids=AccessScope::allowedVenueIds($actor)??[];
+        // Do not expose a broader team simply because one venue overlaps.
+        $businessIds=PlatformScope::businesses($actor)->pluck('id')->all();
+        $platformIds=User::role(Capabilities::platformRoles())->get()->filter(fn($u)=>!$u->hasAnyRole(['super_admin','admin','country_admin']) && PlatformScope::contains($actor,$u))->pluck('id')->all();
+        return $query->where(fn($q)=>$q->whereKey($actor->id)->orWhereIn('users.id',$platformIds)->orWhereHas('businessMemberships',fn($m)=>$m->whereIn('business_id',$businessIds)->where('status','active')));
     }
 
     public static function venues(User $actor): Builder
