@@ -65,6 +65,12 @@ class BenchmarkTransactionsPreview extends Command
         try {
             for ($run = 1; $run <= $runs; $run++) {
                 foreach (['cold', 'warm'] as $mode) {
+                    // Each sample represents a separate HTTP request. Release the
+                    // previous response and cyclic report/model references before
+                    // measuring another full rebuild in this long-lived CLI process.
+                    unset($request, $response, $body);
+                    gc_collect_cycles();
+                    gc_mem_caches();
                     $request = Request::create('/api/admin/payments/dashboard', 'GET', $parameters + ($mode === 'cold' ? ['refresh'=>'1'] : []));
                     $request->headers->set('from', 'admin-web');
                     $request->setUserResolver(fn () => $actor);
