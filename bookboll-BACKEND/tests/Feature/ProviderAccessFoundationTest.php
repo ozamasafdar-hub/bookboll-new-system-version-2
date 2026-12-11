@@ -66,7 +66,7 @@ it('limits team picker records to the business and delegated scope',function(){
  $p2=ClassProgram::forceCreate(['name'=>'Excluded program','venue_id'=>$v->id,'owner_user_id'=>$owner->id]);
  $pf=ClassProgram::forceCreate(['name'=>'Foreign program','owner_user_id'=>$other->id]);
  $m=providerActor('facility_admin',['owner_user_id'=>$owner->id,'assigned_location_ids'=>[$v->id],'assigned_listing_ids'=>[$l->id],'assigned_program_ids'=>[$p->id]]);
- $this->actingAs($m)->getJson('/api/business/team')->assertOk()->assertJsonCount(1,'data.listings')->assertJsonPath('data.listings.0.id',$l->id)->assertJsonCount(1,'data.programs')->assertJsonPath('data.programs.0.id',$p->id);
+ $this->actingAs($m)->getJson('/api/business/team')->assertOk()->assertJsonCount(1,'data.listings')->assertJsonPath('data.listings.0.id',$l->id)->assertJsonPath('data.listings.0.location_id',$v->id)->assertJsonCount(1,'data.programs')->assertJsonPath('data.programs.0.id',$p->id);
  $admin=providerActor('super_admin');$options=\App\Support\BusinessTeamAccess::options($admin,$b);
  expect($options['listings']->pluck('id')->all())->toEqualCanonicalizing([$l->id,$l2->id]);
  expect($options['programs']->pluck('id')->all())->toEqualCanonicalizing([$p->id,$p2->id]);

@@ -19,7 +19,7 @@ final class ProviderTeamScope
             $q->whereIn('venue_id',$venueIds);
             if ($ownerId && !AccessScope::pinnedVenueIds($actor)) $q->orWhere(fn($p)=>$p->whereNull('venue_id')->where('owner_user_id',$ownerId));
         });
-        return ['listings'=>$listings->orderBy('name')->get(['id','name','venue_id as location_id']),
+        return ['listings'=>$listings->orderBy('name')->get(['id','name','venue_id'])->map(fn($record)=>['id'=>$record->id,'name'=>$record->name,'location_id'=>$record->venue_id]),
             'programs'=>$programs->orderBy('name')->get(['id','name','venue_id as location_id'])];
     }
 
