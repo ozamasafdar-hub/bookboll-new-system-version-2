@@ -191,6 +191,7 @@ class BookbollWallet
         $states=$this->availability->paymentStates($local->whereIn('type',['contract_transfer','contract_backing','booking_credit_income','booking_credit_return'])->pluck('payment_id')->unique()->all());
         $creditPayments=Payment::whereIn('id',$local->whereIn('type',['booking_credit_income','booking_credit_return'])->pluck('payment_id'))->get()->keyBy('id');
         $bankRefunds=\App\Models\CustomerCreditBankRefund::whereIn('id',$local->pluck('metadata.credit_bank_refund_id')->filter())->pluck('status','id');
+        $conversions=app(WalletDisplayConversion::class)->forEntries($local);
         foreach ($local as $e) {
             $held=in_array($e->type,['contract_transfer','contract_backing'],true)
                 && in_array($e->metadata['component']??'', ['held','backing_held'],true) && empty($states[$e->payment_id]['released_at']);
@@ -204,6 +205,7 @@ class BookbollWallet
             'available_minor'=>$held?0:$e->amount_minor,'under_process_minor'=>$held?$e->amount_minor:0,'state'=>$e->type==='customer_credit_bank_refund' ? match($bankRefunds[$e->metadata['credit_bank_refund_id']??0]??'unknown') { 'succeeded'=>'Completed', 'failed','canceled'=>'Failed · credit restored', default=>'Under process' } : ($held?'Under process':'Completed'),
             'type'=>$e->type,'transfer_id'=>$e->transfer_id,'channel'=>null,'currency'=>'AUD',
             'metadata'=>$e->metadata,'stripe_availability'=>null,'handover'=>$handovers[$e->metadata['handover_lot_id']??0]??null,
+            'statement_conversion'=>$conversions[$e->id]??null,
             ]);
         }
         $balance = 0;

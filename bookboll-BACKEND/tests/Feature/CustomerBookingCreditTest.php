@@ -43,6 +43,32 @@ beforeEach(function () {
 });
 afterEach(function(){Model::setEventDispatcher($this->dispatcher);DB::disconnect('sqlite');});
 
+it('displays credit purchases and returns using their own checkout conversion',function(){
+    $b=creditBooking($this,5000);creditReserve($this,$b,5000);
+    DB::transaction(fn()=>$this->service->consumeBookings([$b->id]));
+    // The funding receipt must not replace the quote saved for this purchase.
+    $this->source->update(['processing_cost'=>array_merge($this->source->processing_cost,['payment_amount_minor'=>20000])]);
+    $entries=\App\Models\BookbollTreasuryEntry::all();
+    $quotes=app(\App\Services\WalletDisplayConversion::class)->forEntries($entries);
+    expect($quotes[$entries->first()->id])->toBe(['currency'=>'QAR','factor'=>100,'originalMinor'=>5000,'audMinor'=>2000]);
+    $negative=0;creditCompanyFunds($this,$negative);
+    DB::transaction(fn()=>$this->service->cancelBooking($b,true));
+    $returned=\App\Models\BookbollTreasuryEntry::where('type','booking_credit_return')->firstOrFail();
+    expect(app(\App\Services\WalletDisplayConversion::class)->forEntries(collect([$returned]))[$returned->id])->toBe($quotes[$entries->first()->id]);
+});
+
+it('displays bank refund movements from the saved refund backing and native currency',function(){
+    $refund=\App\Models\CustomerCreditBankRefund::create(['credit_id'=>$this->credit->id,'requested_by'=>$this->user->id,
+        'idempotency_key'=>'display-refund','charge_id'=>'ch_display','currency'=>'QAR','amount_minor'=>2500,'backing_minor'=>1000,'status'=>'succeeded','reason'=>'test']);
+    $entry=new \App\Models\BookbollTreasuryEntry(['payment_id'=>$this->source->id,'amount_minor'=>-1000,
+        'type'=>'customer_credit_bank_refund','metadata'=>['credit_bank_refund_id'=>$refund->id]]);
+    $entry->id=123;
+    expect(app(\App\Services\WalletDisplayConversion::class)->forEntries(collect([$entry]))[123])
+        ->toBe(['currency'=>'QAR','factor'=>100,'originalMinor'=>2500,'audMinor'=>1000]);
+    $entry->transfer_id=99;
+    expect(app(\App\Services\WalletDisplayConversion::class)->forEntries(collect([$entry]))[123])->toBeNull();
+});
+
 function creditBooking($t,int $minor,string $currency='QAR'): Booking
 {
     $c=['operator'=>'bookboll','channel'=>'marketplace','currency'=>$currency,'total_minor'=>$minor,'net_fee_minor'=>intdiv($minor,10)];

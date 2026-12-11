@@ -91,8 +91,10 @@ class BusinessWalletStatement
         $members=DB::query()->fromSub(clone $base,'members')->whereIn('statement_key',$page->getCollection()->pluck('statement_key'))->get()->groupBy('statement_key');
         $bookings=\App\Models\Booking::whereIn('id',$members->flatten(1)->pluck('booking_id')->filter()->unique())->with(['listing:id,name','venue:id,name'])->get()->keyBy('id');
         $payments=\App\Models\Payment::with('paymentRefund')->whereIn('id',$members->flatten(1)->pluck('payment_id')->filter()->unique())->get()->keyBy('id');
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments,$pendingCreditIds) {
+        $creditConversions = app(WalletDisplayConversion::class)->forEntries($rows->filter(fn($e) => !empty($e->metadata['credit_use_id'])));
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments,$pendingCreditIds,$creditConversions) {
             $entry = $rows[$group->entry_id];
+            if ($conversion = $creditConversions[$entry->id] ?? null) $entry->setAttribute('statement_conversion', $conversion);
             $parts=$members->get($group->statement_key,collect());
             $entry->setAttribute('related_bookings',$parts->pluck('booking_id')->filter()->unique()->map(fn($id)=>$bookings->get($id))->filter()->values());
             $entry->setAttribute('allocation_payment_ids',$parts->pluck('payment_id')->filter()->unique()->values());
