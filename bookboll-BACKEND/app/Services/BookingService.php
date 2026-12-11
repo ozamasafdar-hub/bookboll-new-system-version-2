@@ -140,7 +140,7 @@ class BookingService
             })
             ->latest('id');
 
-        $query = applyVenueFilter($query, 'venue_id');
+        $this->applyDashboardScope($query, false);
 
         if (! $exportAll) {
             $records_per_page = $request->records_per_page ?? 10;
@@ -5425,7 +5425,7 @@ class BookingService
 
     private function assertCancellationRefundPermission($actor, $booking): void
     {
-        if (AccessScope::isPlatform($actor) && (int)$booking->user_id !== (int)$actor->id
+        if ((AccessScope::isPlatform($actor) || AccessScope::isProviderScoped($actor)) && (int)$booking->user_id !== (int)$actor->id
             && !$actor->hasCapability(Capabilities::REFUND_CREDIT)) {
             abort_if($booking->payments()->where('method','account_credit')->where('status','paid')->exists()
                 || (float)$booking->gift_card_amount>0,403,'Credit refund permission is required to cancel this paid booking.');

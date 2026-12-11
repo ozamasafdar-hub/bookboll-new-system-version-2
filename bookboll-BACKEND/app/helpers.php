@@ -1952,7 +1952,8 @@ if (! function_exists('processBookingCancellation')) {
         $refundActor=$cancelledByUserId ? \App\Models\User::find($cancelledByUserId) : null;
         $providerRefund=$customerDecision===null && !$isSystemCancel && $refundActor
             && !\App\Support\PaymentRefundAccess::platform($refundActor)
-            && (bool)\App\Support\AccessScope::managedBusiness($refundActor);
+            && \App\Support\AccessScope::isProviderScoped($refundActor)
+            && (bool)\App\Support\AccessScope::businessId($refundActor);
         app(\App\Services\CustomerBookingCredit::class)->cancelBooking($booking, $customerDecision === null || $customerDecision['early'] === true, false, $providerRefund);
         $voided = $booking->payments()->whereIn('status', ['pending','unpaid'])->update(['status'=>'cancelled']);
         if ($voided) $historyNotes[] = "{$voided} unpaid payment records cancelled; no further collection is due.";

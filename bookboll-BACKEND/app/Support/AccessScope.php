@@ -227,7 +227,10 @@ class AccessScope
 
     public static function pinnedVenueIds(?User $user): array
     {
-        if (! $user) {
+        // Venue creation also writes a legacy pivot for owners. It is not an
+        // access restriction. Platform pins must still be read here because
+        // they determine whether a platform account has global access.
+        if (! $user || ($user->hasRole('provider_admin') && ! self::isPlatform($user))) {
             return [];
         }
 

@@ -854,7 +854,10 @@ class PaymentService
                 });
             });
 
-        $query = applyVenueFilterToPayments($query);
+        // Use the same listing, membership and financial-owner boundaries as
+        // the payments screen, including when the export URL is opened directly.
+        $query->whereIn('payments.id', app(PaymentReportService::class)
+            ->authorizedQuery(auth()->user())->select('payments.id'));
 
         if (!$exportAll) {
             $records_per_page = $request->records_per_page ?? 10;

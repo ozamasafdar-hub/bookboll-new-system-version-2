@@ -82,6 +82,23 @@ function cancelAs($test, User $actor, int $bookingId)
     ]);
 }
 
+it('requires refund permission when a provider cancellation returns paid credit', function (string $role) {
+    Role::findOrCreate($role, 'web');
+    $actor = ($this->mk)($role.'-credit@test.local', $role, ['owner_user_id'=>$this->owner->id]);
+    $payment = \App\Models\Payment::create(['payment_id'=>'CREDIT-CANCEL-'.$role,'booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,
+        'method'=>'account_credit','status'=>'paid','amount'=>45,'currency'=>'QAR','type'=>'full']);
+    cancelAs($this, $actor, $this->booking->id)->assertForbidden();
+    expect($this->booking->fresh()->status)->toBe(BookingStatus::CONFIRMED)
+        ->and($payment->fresh()->status)->toBe('paid');
+    $actor->update(['custom_permissions'=>['grant'=>[Capabilities::REFUND_CREDIT]]]);
+    $credit = \Mockery::mock(\App\Services\CustomerBookingCredit::class)->makePartial();
+    $credit->shouldReceive('cancelBooking')->once()->withArgs(fn ($booking,$refund,$deposit,$retainFee) =>
+        $booking->id === $this->booking->id && $refund && !$deposit && $retainFee)->passthru();
+    app()->instance(\App\Services\CustomerBookingCredit::class, $credit);
+    cancelAs($this, $actor->fresh(), $this->booking->id)->assertSuccessful();
+    expect($this->booking->fresh()->status)->toBe(BookingStatus::CANCELLED);
+})->with(['staff','provider_supervisor']);
+
 it('lets the business owner cancel a booking at their own venue', function () {
     cancelAs($this, $this->owner, $this->booking->id)->assertSuccessful();
 

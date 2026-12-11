@@ -29,6 +29,31 @@ it('requires an explicit credit refund grant for operational staff and respects 
  $staff->update(['custom_permissions'=>['grant'=>[C::REFUND_CREDIT,C::EXPORT_PAYMENTS],'revoke'=>[C::VIEW_PAYMENTS]]]);
  foreach([C::REFUND_CREDIT,C::ACCEPT_PAYMENTS,C::EXPORT_PAYMENTS] as $cap)expect($staff->fresh()->hasCapability($cap))->toBeFalse();
 });
+
+it('does not turn an owner venue-creation pivot into a wallet or team restriction', function () {
+ [$owner,$business,$venue,$otherVenue]=providerFixture();
+ \Illuminate\Support\Facades\DB::table('user_venue')->insert(['user_id'=>$owner->id,'venue_id'=>$venue->id]);
+ $staff=providerActor('staff',['owner_user_id'=>$owner->id]);
+ expect(AccessScope::pinnedVenueIds($owner))->toBe([])
+  ->and(AccessScope::allowedVenueIds($owner))->toEqualCanonicalizing([$venue->id,$otherVenue->id]);
+ $this->actingAs($owner)->getJson('/api/admin/business-wallets')->assertOk();
+ $this->putJson('/api/business/team/'.$staff->id,['custom_permissions'=>['grant'=>[C::REFUND_CREDIT]]])->assertOk();
+});
+
+it('scopes legacy booking and payment exports to assigned listings', function () {
+ [$owner,$business,$venue,$otherVenue]=providerFixture();
+ $customer=User::factory()->create();$bookings=[];$payments=[];$listings=[];
+ foreach ([$venue,$venue,$otherVenue] as $index=>$v) {
+  $listing=Listing::forceCreate(['name'=>'Export listing '.$index,'venue_id'=>$v->id,'base_price'=>10,'slot_duration'=>60,'capacity'=>1,'payment_options'=>[]]);
+  $booking=Booking::create(['venue_id'=>$v->id,'listing_id'=>$listing->id,'user_id'=>$customer->id,'subtotal'=>10,'total_price'=>10]);
+  $payment=\App\Models\Payment::create(['payment_id'=>'EXPORT-'.$index,'booking_id'=>$booking->id,'user_id'=>$customer->id,'amount'=>10,'currency'=>'QAR','method'=>'cash','status'=>'paid','type'=>'full']);
+  $listings[]=$listing;$bookings[]=$booking;$payments[]=$payment;
+ }
+ $staff=providerActor('staff',['owner_user_id'=>$owner->id,'assigned_location_ids'=>[$venue->id],'assigned_listing_ids'=>[$listings[0]->id], 'custom_permissions'=>['grant'=>[C::EXPORT_BOOKINGS,C::EXPORT_PAYMENTS]]]);
+ $this->actingAs($staff);$request=\Illuminate\Http\Request::create('/','GET',['export_all'=>1]);
+ expect(app(\App\Services\BookingService::class)->getBookingsForExport($request)->pluck('id')->all())->toBe([$bookings[0]->id]);
+ expect(app(\App\Services\PaymentService::class)->getPaymentsForExport($request)->pluck('id')->all())->toBe([$payments[0]->id]);
+});
 it('blocks viewer writes exports and platform pages on direct routes',function(){
  [$owner]=providerFixture();$u=providerActor('provider_viewer',['owner_user_id'=>$owner->id,'custom_permissions'=>['grant'=>C::all()]]);$this->actingAs($u);
  foreach(['/api/admin/bookings/dashboard','/api/admin/payments/confirm','/api/admin/provider-members','/api/business/team'] as $p)$this->postJson($p,[])->assertForbidden();
