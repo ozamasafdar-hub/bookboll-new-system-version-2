@@ -1,0 +1,377 @@
+{
+  "checked_at": "2026-12-11T22:40:26.554Z",
+  "checks": [
+    {
+      "label": "provider fresh paid membership",
+      "ok": true
+    },
+    {
+      "label": "provider payment refunded",
+      "ok": true
+    },
+    {
+      "label": "provider successful credit delivery",
+      "ok": true
+    },
+    {
+      "label": "provider one new credit",
+      "ok": true
+    },
+    {
+      "label": "provider credit QAR",
+      "ok": true
+    },
+    {
+      "label": "provider full native credit",
+      "ok": true
+    },
+    {
+      "label": "provider immediately usable credit",
+      "ok": true
+    },
+    {
+      "label": "provider available state",
+      "ok": true
+    },
+    {
+      "label": "provider verified settlement backing",
+      "ok": true
+    },
+    {
+      "label": "provider balance increase",
+      "ok": true
+    },
+    {
+      "label": "provider no bank conversion",
+      "ok": true
+    },
+    {
+      "label": "provider member received reset",
+      "ok": true
+    },
+    {
+      "label": "provider member ledger outstanding",
+      "ok": true
+    },
+    {
+      "label": "provider refunded access held",
+      "ok": true
+    },
+    {
+      "label": "provider receipt fully reversed",
+      "ok": true
+    },
+    {
+      "label": "provider replay does not add provider entries",
+      "ok": true
+    },
+    {
+      "label": "provider replay same credit IDs",
+      "ok": true
+    },
+    {
+      "label": "provider replay credit unchanged",
+      "ok": true
+    },
+    {
+      "label": "provider replay company unchanged",
+      "ok": true
+    },
+    {
+      "label": "Provider full settlement deducted",
+      "ok": true
+    },
+    {
+      "label": "Provider original net removed from processing",
+      "ok": true
+    },
+    {
+      "label": "Provider retained platform and gateway fees increase owed",
+      "ok": true
+    },
+    {
+      "label": "Provider final receipt net is retained fees owed",
+      "ok": true
+    },
+    {
+      "label": "Provider fee retained by Bookboll",
+      "ok": true
+    },
+    {
+      "label": "Bookboll advances provider shortfall",
+      "ok": true
+    },
+    {
+      "label": "Provider advance and repayment balance",
+      "ok": true
+    },
+    {
+      "label": "bookboll fresh paid membership",
+      "ok": true
+    },
+    {
+      "label": "bookboll payment refunded",
+      "ok": true
+    },
+    {
+      "label": "bookboll successful credit delivery",
+      "ok": true
+    },
+    {
+      "label": "bookboll one new credit",
+      "ok": true
+    },
+    {
+      "label": "bookboll credit QAR",
+      "ok": true
+    },
+    {
+      "label": "bookboll full native credit",
+      "ok": true
+    },
+    {
+      "label": "bookboll immediately usable credit",
+      "ok": true
+    },
+    {
+      "label": "bookboll available state",
+      "ok": true
+    },
+    {
+      "label": "bookboll verified settlement backing",
+      "ok": true
+    },
+    {
+      "label": "bookboll balance increase",
+      "ok": true
+    },
+    {
+      "label": "bookboll no bank conversion",
+      "ok": true
+    },
+    {
+      "label": "bookboll member received reset",
+      "ok": true
+    },
+    {
+      "label": "bookboll member ledger outstanding",
+      "ok": true
+    },
+    {
+      "label": "bookboll refunded access held",
+      "ok": true
+    },
+    {
+      "label": "bookboll receipt fully reversed",
+      "ok": true
+    },
+    {
+      "label": "bookboll replay does not add provider entries",
+      "ok": true
+    },
+    {
+      "label": "bookboll replay same credit IDs",
+      "ok": true
+    },
+    {
+      "label": "bookboll replay credit unchanged",
+      "ok": true
+    },
+    {
+      "label": "bookboll replay company unchanged",
+      "ok": true
+    },
+    {
+      "label": "Bookboll full principal reversed",
+      "ok": true
+    },
+    {
+      "label": "Bookboll receipt retains gateway loss",
+      "ok": true
+    },
+    {
+      "label": "Bookboll processing income removed",
+      "ok": true
+    },
+    {
+      "label": "Bookboll cleared balance covers gateway loss",
+      "ok": true
+    },
+    {
+      "label": "Bookboll owned membership does not debit provider",
+      "ok": true
+    },
+    {
+      "label": "Bookboll owed stays zero with available funds",
+      "ok": true
+    }
+  ],
+  "cases": {
+    "provider": {
+      "program": 2415,
+      "member": {
+        "received": 0,
+        "balance": 100,
+        "effective_status": "paused"
+      },
+      "payment": 29284,
+      "credit": {
+        "id": 169,
+        "refund_id": 470,
+        "currency": "QAR",
+        "amount_minor": 10000,
+        "remaining_minor": 10000,
+        "backing_aud_minor": 4204,
+        "state": "available"
+      },
+      "settlement": {
+        "payer": "provider",
+        "settlement_currency": "AUD",
+        "settlement_payment_minor": 4204,
+        "settlement_bookboll_fee_minor": 420,
+        "settlement_fee_minor": 261
+      },
+      "customer_credit_before": 80000,
+      "customer_credit_after": 90000,
+      "provider_before": {
+        "balance_minor": 166091,
+        "available_minor": -15649,
+        "owed_minor": 15649,
+        "under_process_minor": 181740
+      },
+      "provider_after": {
+        "balance_minor": 161887,
+        "available_minor": -16330,
+        "owed_minor": 16330,
+        "under_process_minor": 178217
+      },
+      "bookboll_before": {
+        "cash_minor": 26887,
+        "available_minor": 26887,
+        "negative_minor": 0,
+        "under_process_minor": 113523
+      },
+      "bookboll_after": {
+        "cash_minor": 26206,
+        "available_minor": 26206,
+        "negative_minor": 0,
+        "under_process_minor": 113523
+      },
+      "provider_entries": [
+        {
+          "id": 14242,
+          "type": "advance_repayment",
+          "amount_minor": -681
+        },
+        {
+          "id": 14241,
+          "type": "credit_refund_advance",
+          "amount_minor": 681
+        },
+        {
+          "id": 14240,
+          "type": "processing_fee",
+          "amount_minor": -261
+        },
+        {
+          "id": 14239,
+          "type": "processing_fee",
+          "amount_minor": 261
+        },
+        {
+          "id": 14238,
+          "type": "retained_fee",
+          "amount_minor": -420
+        },
+        {
+          "id": 14237,
+          "type": "refund",
+          "amount_minor": -3784
+        },
+        {
+          "id": 14236,
+          "type": "processing_fee",
+          "amount_minor": -261
+        },
+        {
+          "id": 14235,
+          "type": "platform_fee",
+          "amount_minor": -420
+        },
+        {
+          "id": 14234,
+          "type": "online_payment",
+          "amount_minor": 4204
+        }
+      ],
+      "bookboll_receipt": {
+        "amount_minor": 420,
+        "income_minor": 420,
+        "reversal_minor": 0,
+        "stripe_fee_minor": 261,
+        "under_process_minor": 420
+      },
+      "member_id": 2126
+    },
+    "bookboll": {
+      "program": 2416,
+      "member": {
+        "received": 0,
+        "balance": 100,
+        "effective_status": "paused"
+      },
+      "payment": 29285,
+      "credit": {
+        "id": 170,
+        "refund_id": 471,
+        "currency": "QAR",
+        "amount_minor": 10000,
+        "remaining_minor": 10000,
+        "backing_aud_minor": 4204,
+        "state": "available"
+      },
+      "settlement": {
+        "payer": "bookboll",
+        "settlement_currency": "AUD",
+        "settlement_payment_minor": 4204,
+        "settlement_bookboll_fee_minor": 0,
+        "settlement_fee_minor": 261
+      },
+      "customer_credit_before": 90000,
+      "customer_credit_after": 100000,
+      "provider_before": {
+        "balance_minor": 161887,
+        "available_minor": -16330,
+        "owed_minor": 16330,
+        "under_process_minor": 178217
+      },
+      "provider_after": {
+        "balance_minor": 161887,
+        "available_minor": -16330,
+        "owed_minor": 16330,
+        "under_process_minor": 178217
+      },
+      "bookboll_before": {
+        "cash_minor": 26206,
+        "available_minor": 26206,
+        "negative_minor": 0,
+        "under_process_minor": 113523
+      },
+      "bookboll_after": {
+        "cash_minor": 25945,
+        "available_minor": 25945,
+        "negative_minor": 0,
+        "under_process_minor": 109580
+      },
+      "provider_entries": [],
+      "bookboll_receipt": {
+        "amount_minor": -261,
+        "income_minor": 4204,
+        "reversal_minor": 4204,
+        "stripe_fee_minor": 261,
+        "under_process_minor": 0
+      },
+      "member_id": 2127
+    }
+  }
+}

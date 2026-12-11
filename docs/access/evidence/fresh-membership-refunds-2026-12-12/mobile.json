@@ -1,0 +1,20 @@
+{
+  "checks": [
+    {
+      "label": "provider",
+      "width": 390,
+      "overflow": false
+    },
+    {
+      "label": "bookboll",
+      "width": 390,
+      "overflow": false
+    },
+    {
+      "label": "Customer wallet balance QAR 1,000.00 after two QAR 100 refunds",
+      "width": 390,
+      "overflow": false
+    }
+  ],
+  "errors": []
+}

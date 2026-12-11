@@ -1,0 +1,19 @@
+{
+  "checks": [
+    {
+      "label": "provider",
+      "member_id": 2126,
+      "member_status": "cancelled",
+      "program_inactive": true,
+      "note": "Manual prepaid-pass cancellation is disallowed by enrolment policy; refunded record retained."
+    },
+    {
+      "label": "bookboll",
+      "member_id": 2127,
+      "member_status": "active",
+      "program_inactive": true,
+      "note": "Manual prepaid-pass cancellation is disallowed by enrolment policy; refunded record retained."
+    }
+  ],
+  "financial_balances_unchanged": true
+}
