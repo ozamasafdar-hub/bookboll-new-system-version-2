@@ -1,0 +1,159 @@
+{
+  "deployment": "1adab08f-cdc4-4a24-af7b-429807a24ce4",
+  "commit": "df75f137ac5770b7b7aec844b0cb6f26ee9bed9e",
+  "status": "SUCCESS",
+  "runtimeErrors": {
+    "environment": {
+      "id": "4e93ebf7-420e-4390-8c47-51cf198e98dd",
+      "name": "preview"
+    },
+    "range": {
+      "start": "2026-12-11T22:13:00.000Z",
+      "end": "2026-12-11T22:24:45.632Z"
+    },
+    "resultType": "rows",
+    "warnings": [],
+    "rows": {
+      "columns": [
+        {
+          "name": "timestamp",
+          "type": "text"
+        },
+        {
+          "name": "service",
+          "type": "text"
+        },
+        {
+          "name": "deployment",
+          "type": "text"
+        },
+        {
+          "name": "replica",
+          "type": "text"
+        },
+        {
+          "name": "level",
+          "type": "text"
+        },
+        {
+          "name": "message",
+          "type": "text"
+        }
+      ],
+      "rows": [],
+      "olderCursor": null,
+      "newerCursor": null,
+      "hasMore": {
+        "older": false,
+        "newer": false
+      }
+    }
+  },
+  "http5xx": {
+    "environment": {
+      "id": "4e93ebf7-420e-4390-8c47-51cf198e98dd",
+      "name": "preview"
+    },
+    "range": {
+      "start": "2026-12-11T22:13:00.000Z",
+      "end": "2026-12-11T22:24:45.649Z"
+    },
+    "resultType": "rows",
+    "warnings": [],
+    "rows": {
+      "columns": [
+        {
+          "name": "timestamp",
+          "type": "text"
+        },
+        {
+          "name": "deployment",
+          "type": "text"
+        },
+        {
+          "name": "replica",
+          "type": "text"
+        },
+        {
+          "name": "method",
+          "type": "text"
+        },
+        {
+          "name": "host",
+          "type": "text"
+        },
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "http_status",
+          "type": "text"
+        },
+        {
+          "name": "http_status_class",
+          "type": "text"
+        },
+        {
+          "name": "edge_region",
+          "type": "text"
+        },
+        {
+          "name": "upstream_proto",
+          "type": "text"
+        },
+        {
+          "name": "downstream_proto",
+          "type": "text"
+        },
+        {
+          "name": "request_id",
+          "type": "text"
+        },
+        {
+          "name": "response_details",
+          "type": "text"
+        },
+        {
+          "name": "upstream_address",
+          "type": "text"
+        },
+        {
+          "name": "client_ua",
+          "type": "text"
+        },
+        {
+          "name": "upstream_errors",
+          "type": "text"
+        },
+        {
+          "name": "src_ip",
+          "type": "text"
+        },
+        {
+          "name": "total_duration",
+          "type": "number"
+        },
+        {
+          "name": "upstream_req_duration",
+          "type": "number"
+        },
+        {
+          "name": "tx_bytes",
+          "type": "number"
+        },
+        {
+          "name": "rx_bytes",
+          "type": "number"
+        }
+      ],
+      "rows": [],
+      "olderCursor": null,
+      "newerCursor": null,
+      "hasMore": {
+        "older": false,
+        "newer": false
+      }
+    }
+  }
+}

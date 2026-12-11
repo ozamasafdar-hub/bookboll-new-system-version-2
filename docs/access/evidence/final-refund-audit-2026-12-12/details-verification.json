@@ -1,0 +1,16 @@
+[
+  {
+    "screen": "Grouped CAD payment breakdown",
+    "values": [
+      "CAD 150.00Wallet · AUD 159.80",
+      "≈ -CAD 15.00Wallet · -AUD 15.98",
+      "≈ -CAD 8.54Wallet · -AUD 9.10",
+      "≈ +CAD 126.46Wallet · +AUD 134.72"
+    ]
+  },
+  {
+    "screen": "Bookboll debit detail",
+    "amount": "≈ -QAR 1.00\nWallet · -AUD 0.42",
+    "overflow": false
+  }
+]

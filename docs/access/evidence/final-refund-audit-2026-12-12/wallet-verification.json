@@ -1,0 +1,272 @@
+[
+  {
+    "name": "aud",
+    "width": 1440,
+    "rows": [
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "primary": "+AUD 86.20",
+    "secondary": "Wallet · +AUD 86.20",
+    "amounts": [
+      "AUD 100.00Wallet · AUD 100.00",
+      "-AUD 10.00Wallet · -AUD 10.00",
+      "-AUD 3.80Wallet · -AUD 3.80",
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-refund",
+    "width": 1440,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ -CAD 22.51",
+    "secondary": "Wallet · -AUD 23.98",
+    "amounts": [
+      "≈ -CAD 25.01Wallet · -AUD 26.64",
+      "≈ +CAD 2.50Wallet · +AUD 2.66",
+      "≈ -CAD 22.51Wallet · -AUD 23.98"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-payment",
+    "width": 1440,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ +CAD 126.46",
+    "secondary": "Wallet · +AUD 134.72",
+    "amounts": [
+      "CAD 150.00Wallet · AUD 159.80",
+      "≈ -CAD 15.00Wallet · -AUD 15.98",
+      "≈ -CAD 8.54Wallet · -AUD 9.10",
+      "≈ +CAD 126.46Wallet · +AUD 134.72"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "bookboll",
+    "width": 1440,
+    "amounts": [
+      "+AUD 10.00Wallet · +AUD 10.00",
+      "≈ +QAR 5.26Wallet · +AUD 2.19",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42"
+    ],
+    "errors": []
+  },
+  {
+    "name": "aud",
+    "width": 390,
+    "rows": [
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "primary": "+AUD 86.20",
+    "secondary": "Wallet · +AUD 86.20",
+    "amounts": [
+      "AUD 100.00Wallet · AUD 100.00",
+      "-AUD 10.00Wallet · -AUD 10.00",
+      "-AUD 3.80Wallet · -AUD 3.80",
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-refund",
+    "width": 390,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ -CAD 22.51",
+    "secondary": "Wallet · -AUD 23.98",
+    "amounts": [
+      "≈ -CAD 25.01Wallet · -AUD 26.64",
+      "≈ +CAD 2.50Wallet · +AUD 2.66",
+      "≈ -CAD 22.51Wallet · -AUD 23.98"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-payment",
+    "width": 390,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ +CAD 126.46",
+    "secondary": "Wallet · +AUD 134.72",
+    "amounts": [
+      "CAD 150.00Wallet · AUD 159.80",
+      "≈ -CAD 15.00Wallet · -AUD 15.98",
+      "≈ -CAD 8.54Wallet · -AUD 9.10",
+      "≈ +CAD 126.46Wallet · +AUD 134.72"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "bookboll",
+    "width": 390,
+    "amounts": [
+      "+AUD 10.00Wallet · +AUD 10.00",
+      "≈ +QAR 5.26Wallet · +AUD 2.19",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42"
+    ],
+    "errors": []
+  },
+  {
+    "name": "aud",
+    "width": 360,
+    "rows": [
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "primary": "+AUD 86.20",
+    "secondary": "Wallet · +AUD 86.20",
+    "amounts": [
+      "AUD 100.00Wallet · AUD 100.00",
+      "-AUD 10.00Wallet · -AUD 10.00",
+      "-AUD 3.80Wallet · -AUD 3.80",
+      "+AUD 86.20Wallet · +AUD 86.20"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-refund",
+    "width": 360,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ -CAD 22.51",
+    "secondary": "Wallet · -AUD 23.98",
+    "amounts": [
+      "≈ -CAD 25.01Wallet · -AUD 26.64",
+      "≈ +CAD 2.50Wallet · +AUD 2.66",
+      "≈ -CAD 22.51Wallet · -AUD 23.98"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "cad-payment",
+    "width": 360,
+    "rows": [
+      "≈ -CAD 22.51Wallet · -AUD 23.98",
+      "≈ +CAD 126.46Wallet · +AUD 134.72",
+      "≈ -CAD 0.01Wallet · -AUD 0.01",
+      "≈ -CAD 45.00Wallet · -AUD 47.93",
+      "≈ +CAD 41.96Wallet · +AUD 44.70"
+    ],
+    "primary": "≈ +CAD 126.46",
+    "secondary": "Wallet · +AUD 134.72",
+    "amounts": [
+      "CAD 150.00Wallet · AUD 159.80",
+      "≈ -CAD 15.00Wallet · -AUD 15.98",
+      "≈ -CAD 8.54Wallet · -AUD 9.10",
+      "≈ +CAD 126.46Wallet · +AUD 134.72"
+    ],
+    "overflow": false,
+    "errors": []
+  },
+  {
+    "name": "bookboll",
+    "width": 360,
+    "amounts": [
+      "+AUD 10.00Wallet · +AUD 10.00",
+      "≈ +QAR 5.26Wallet · +AUD 2.19",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42",
+      "-AUD 0.04",
+      "≈ -QAR 1.00Wallet · -AUD 0.42",
+      "+AUD 0.04",
+      "≈ +QAR 1.00Wallet · +AUD 0.42"
+    ],
+    "errors": []
+  }
+]

@@ -60,21 +60,32 @@ function deepMember($t, bool $disputed = false): array {
     return [Payment::findOrFail($order->fresh()->payment_id),$charge,BusinessWallet::sole()];
 }
 
-it('AUDIT full membership refund removes the received amount from the member ledger',function () {
+it('AUDIT full membership credit refund removes received money once without refunding Stripe',function () {
     [$payment,$charge,$wallet]=deepMember($this);
     $gateway=Mockery::mock(StripeRefundGateway::class);
     $gateway->shouldReceive('charge')->andReturn($charge);
-    $gateway->shouldReceive('create')->once()->andReturn(['id'=>'re_deep','charge'=>$payment->charge_id,'amount'=>10000,'currency'=>'qar','status'=>'succeeded']);
+    $gateway->shouldNotReceive('create');
     app()->instance(StripeRefundGateway::class,$gateway);
     $service=app(PaymentRefundService::class);
     $preview=$service->preview($this->admin,$payment->id);
+    $service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider');
+    $entryCount=$wallet->entries()->count();
     $service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider');
     $member=ProviderMember::sole();
     $summary=app(ProviderMemberLedger::class)->summary($member);
     fwrite(STDERR,json_encode(['audit'=>'member-refund','payment_status'=>$payment->fresh()->status,
         'wallet_minor'=>$this->ledger->balances($wallet)['balance_minor'],'member_status'=>$member->status,
         'received'=>$summary['received'],'balance'=>$summary['balance']]).PHP_EOL);
-    expect($summary['received'])->toBe(0.0);
+    $credit=\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->sole();
+    $refund=\App\Models\PaymentRefund::where('source_payment_id',$payment->id)->sole();
+    expect($summary['received'])->toBe(0.0)->and($summary['balance'])->toBe(100.0)
+        ->and($payment->fresh()->status)->toBe('refunded')
+        ->and($refund->delivery_method)->toBe('bookboll_credit')->and($refund->status)->toBe('succeeded')
+        ->and($refund->stripe_refund_id)->toBeNull()
+        ->and($credit->native_currency)->toBe('QAR')->and($credit->native_amount_minor)->toBe(10000)
+        ->and($credit->currency)->toBe('AUD')->and($credit->amount_minor)->toBe(4200)
+        ->and($this->ledger->balances($wallet)['balance_minor'])->toBe(-633)
+        ->and($wallet->entries()->count())->toBe($entryCount);
 });
 
 it('AUDIT a fully itemized mixed Stripe payout reconciles its cash and charges including its own withdrawal',function () {
@@ -185,19 +196,31 @@ it('AUDIT collected system fees cannot remain spendable after their only funding
     expect($balances['available_minor'])->toBe(0);
 });
 
-it('AUDIT full booking refund updates the booking paid status',function () {
+it('AUDIT full booking credit refund updates paid status once without refunding Stripe',function () {
     [$p,$charge,$wallet]=deepReceipt($this,'AUD');
     $p->booking->update(['status'=>'confirmed','payment_status'=>'fully_paid']);
     $gateway=Mockery::mock(StripeRefundGateway::class);
     $gateway->shouldReceive('charge')->andReturn($charge);
-    $gateway->shouldReceive('create')->once()->andReturn(['id'=>'re_booking','charge'=>$p->charge_id,'amount'=>10000,'currency'=>'aud','status'=>'succeeded']);
+    $gateway->shouldNotReceive('create');
     app()->instance(StripeRefundGateway::class,$gateway);
     $service=app(PaymentRefundService::class);
     $preview=$service->preview($this->admin,$p->id);
     $service->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
+    $entryCount=$wallet->entries()->count();
+    $service->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
     fwrite(STDERR,json_encode(['audit'=>'booking-paid-status','receipt'=>$p->fresh()->status,
         'booking_payment_status'=>$p->booking->fresh()->payment_status,'booking_status'=>$p->booking->fresh()->status]).PHP_EOL);
-    expect($p->booking->fresh()->payment_status)->not->toBe('fully_paid');
+    $credit=\App\Models\CustomerBookingCredit::where('payment_id',$p->id)->sole();
+    $refund=\App\Models\PaymentRefund::where('source_payment_id',$p->id)->sole();
+    expect($p->booking->fresh()->payment_status)->toBe('pending')
+        ->and($p->booking->fresh()->status)->toBe('confirmed')
+        ->and($p->fresh()->status)->toBe('refunded')
+        ->and($refund->delivery_method)->toBe('bookboll_credit')->and($refund->status)->toBe('succeeded')
+        ->and($refund->stripe_refund_id)->toBeNull()
+        ->and($credit->native_currency)->toBe('AUD')->and($credit->native_amount_minor)->toBe(10000)
+        ->and($credit->amount_minor)->toBe(10000)
+        ->and($this->ledger->balances($wallet)['balance_minor'])->toBe(-1300)
+        ->and($wallet->entries()->count())->toBe($entryCount);
 });
 
 it('keeps FX losses idempotent and distinguishes partial refunds from principal and dispute costs',function () {

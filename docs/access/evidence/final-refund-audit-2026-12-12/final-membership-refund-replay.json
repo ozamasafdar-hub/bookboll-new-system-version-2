@@ -1,0 +1,14 @@
+{
+  "checks": [
+    {
+      "label": "provider membership refund replay returns original refund without additional credit",
+      "payment": 25504,
+      "ok": true
+    },
+    {
+      "label": "bookboll membership refund replay returns original refund without additional credit",
+      "payment": 25505,
+      "ok": true
+    }
+  ]
+}

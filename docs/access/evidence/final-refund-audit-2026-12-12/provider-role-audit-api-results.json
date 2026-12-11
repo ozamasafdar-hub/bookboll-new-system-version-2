@@ -1,0 +1,1301 @@
+{
+  "checks": [
+    {
+      "label": "provider_admin own booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin platform wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_admin customer wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_admin other-business member",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 742"
+      }
+    },
+    {
+      "label": "provider_admin other-business booking",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_admin Stripe refund denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_admin own member",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin own payment",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin credit refund preview default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin wallet default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin credit refund write authorization",
+      "ok": true,
+      "detail": {
+        "status": 422,
+        "message": "The fingerprint field is required. (and 1 more error)"
+      }
+    },
+    {
+      "label": "provider_admin payment export default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin booking export default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin customer export default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin team default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_admin member export gate default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin member export gate default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "facility_admin Stripe refund denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "facility_admin customer export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "facility_admin other-business member",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 742"
+      }
+    },
+    {
+      "label": "facility_admin own booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin payment export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "facility_admin credit refund write authorization",
+      "ok": true,
+      "detail": {
+        "status": 422,
+        "message": "The fingerprint field is required. (and 1 more error)"
+      }
+    },
+    {
+      "label": "facility_admin booking export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "facility_admin platform wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "facility_admin other-business booking",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "facility_admin wallet default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "facility_admin customer wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "facility_admin credit refund preview default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin own member",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin team default",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin own payment",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin permission edit revokes session",
+      "ok": true,
+      "detail": {
+        "status": 401,
+        "message": "This session has ended. Sign in again."
+      }
+    },
+    {
+      "label": "facility_admin granted booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin bank settings still denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "facility_admin Stripe stays denied after grants",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "facility_admin granted payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin granted refund preview",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin granted wallet",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin granted member export gate",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin export prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "facility_admin revoked payment view",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "facility_admin refund prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "facility_admin same-business other-venue denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "facility_admin same-venue other-listing denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "facility_admin scoped wallet hidden",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Business wallets include every location. Ask an owner with whole-business access to review the wallet."
+      }
+    },
+    {
+      "label": "facility_admin other-program write denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "facility_admin other-listing collect denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "facility_admin scoped allowed booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin same-venue other-program denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "facility_admin scoped allowed membership",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin scoped listing catalogue",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin listing choices restricted",
+      "ok": true,
+      "detail": [
+        388
+      ]
+    },
+    {
+      "label": "facility_admin forced program filter",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin excluded program search empty",
+      "ok": true
+    },
+    {
+      "label": "facility_admin scoped booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin export includes assigned listing only",
+      "ok": true
+    },
+    {
+      "label": "facility_admin scoped payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "facility_admin payment export excludes other listings",
+      "ok": true
+    },
+    {
+      "label": "provider_supervisor other-business booking",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_supervisor other-business member",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 742"
+      }
+    },
+    {
+      "label": "provider_supervisor own booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor Stripe refund denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_supervisor member export gate default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_supervisor customer export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_supervisor credit refund write authorization",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor customer wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_supervisor platform wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_supervisor wallet default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor booking export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_supervisor payment export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_supervisor credit refund preview default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor team default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "You do not have permission to manage this business team."
+      }
+    },
+    {
+      "label": "provider_supervisor own member",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor own payment",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor permission edit revokes session",
+      "ok": true,
+      "detail": {
+        "status": 401,
+        "message": "This session has ended. Sign in again."
+      }
+    },
+    {
+      "label": "provider_supervisor Stripe stays denied after grants",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_supervisor bank settings still denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor granted payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor granted booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor granted wallet",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor granted refund preview",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor granted member export gate",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor export prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_supervisor revoked payment view",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor refund prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_supervisor same-business other-venue denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_supervisor same-venue other-listing denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_supervisor other-listing collect denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_supervisor scoped allowed booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor same-venue other-program denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "provider_supervisor other-program write denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "provider_supervisor scoped wallet hidden",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Business wallets include every location. Ask an owner with whole-business access to review the wallet."
+      }
+    },
+    {
+      "label": "provider_supervisor scoped allowed membership",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor scoped listing catalogue",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor listing choices restricted",
+      "ok": true,
+      "detail": [
+        388
+      ]
+    },
+    {
+      "label": "provider_supervisor forced program filter",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor excluded program search empty",
+      "ok": true
+    },
+    {
+      "label": "provider_supervisor scoped booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor export includes assigned listing only",
+      "ok": true
+    },
+    {
+      "label": "provider_supervisor scoped payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_supervisor payment export excludes other listings",
+      "ok": true
+    },
+    {
+      "label": "staff other-business booking",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "staff other-business member",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 742"
+      }
+    },
+    {
+      "label": "staff payment export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "staff credit refund preview default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff team default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "You do not have permission to manage this business team."
+      }
+    },
+    {
+      "label": "staff platform wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "staff booking export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "staff own booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff customer export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "staff wallet default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff member export gate default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "staff Stripe refund denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "staff credit refund write authorization",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff customer wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "staff own payment",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff own member",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff permission edit revokes session",
+      "ok": true,
+      "detail": {
+        "status": 401,
+        "message": "This session has ended. Sign in again."
+      }
+    },
+    {
+      "label": "staff bank settings still denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff granted wallet",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff granted payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff granted refund preview",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff Stripe stays denied after grants",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "staff granted booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff granted member export gate",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff revoked payment view",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff refund prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "staff export prerequisite revoke",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "staff same-business other-venue denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "staff same-venue other-listing denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "staff scoped allowed booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff same-venue other-program denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "staff scoped wallet hidden",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Business wallets include every location. Ask an owner with whole-business access to review the wallet."
+      }
+    },
+    {
+      "label": "staff other-program write denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "staff other-listing collect denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "staff scoped allowed membership",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff scoped listing catalogue",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff listing choices restricted",
+      "ok": true,
+      "detail": [
+        388
+      ]
+    },
+    {
+      "label": "staff forced program filter",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff excluded program search empty",
+      "ok": true
+    },
+    {
+      "label": "staff scoped booking export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff export includes assigned listing only",
+      "ok": true
+    },
+    {
+      "label": "staff scoped payment export",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "staff payment export excludes other listings",
+      "ok": true
+    },
+    {
+      "label": "provider_viewer other-business booking",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_viewer other-business member",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 742"
+      }
+    },
+    {
+      "label": "provider_viewer credit refund preview default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_viewer booking export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_viewer own booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer team default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "You do not have permission to manage this business team."
+      }
+    },
+    {
+      "label": "provider_viewer wallet default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is not included in your permissions."
+      }
+    },
+    {
+      "label": "provider_viewer platform wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_viewer customer wallet denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This action is available to the platform team only."
+      }
+    },
+    {
+      "label": "provider_viewer payment export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_viewer credit refund write authorization",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Viewer accounts are read-only."
+      }
+    },
+    {
+      "label": "provider_viewer customer export default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_viewer member export gate default",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Export permission is required."
+      }
+    },
+    {
+      "label": "provider_viewer Stripe refund denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Viewer accounts are read-only."
+      }
+    },
+    {
+      "label": "provider_viewer own payment",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer own member",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer booking write denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Viewer accounts are read-only."
+      }
+    },
+    {
+      "label": "Viewer cannot be granted refund/export",
+      "ok": true,
+      "detail": {
+        "status": 422,
+        "message": "The selected custom_permissions.grant.0 is invalid. (and 1 more error)"
+      }
+    },
+    {
+      "label": "provider_viewer same-venue other-listing denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_viewer same-venue other-program denied",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "message": "No query results for model [App\\Models\\ProviderMember] 2125"
+      }
+    },
+    {
+      "label": "provider_viewer scoped wallet hidden",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Business wallets include every location. Ask an owner with whole-business access to review the wallet."
+      }
+    },
+    {
+      "label": "provider_viewer same-business other-venue denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "This booking is outside your assigned access."
+      }
+    },
+    {
+      "label": "provider_viewer other-program write denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Viewer accounts are read-only."
+      }
+    },
+    {
+      "label": "provider_viewer other-listing collect denied",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "message": "Viewer accounts are read-only."
+      }
+    },
+    {
+      "label": "provider_viewer scoped allowed booking",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer scoped allowed membership",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer scoped listing catalogue",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer listing choices restricted",
+      "ok": true,
+      "detail": [
+        388
+      ]
+    },
+    {
+      "label": "provider_viewer forced program filter",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "provider_viewer excluded program search empty",
+      "ok": true
+    }
+  ],
+  "passed": 175,
+  "total": 175
+}

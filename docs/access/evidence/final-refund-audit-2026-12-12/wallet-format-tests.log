@@ -1,0 +1,19 @@
+✔ distinguishes recorded checkout amounts from net proceeds and allocated Stripe costs (19.0112ms)
+✔ uses the allocation pair when a shared checkout hides full-charge amounts (0.283ms)
+✔ uses the combined checkout conversion for grouped wallet net amounts (1.2151ms)
+✔ uses each record’s currency and precision, including offline fees and reversals (0.4411ms)
+✔ never borrows a rate for a balance, AUD-only transfer, or unverified record (0.294ms)
+✔ checkout currency is primary and the actual wallet movement is secondary (20.1335ms)
+✔ recorded fees and allocated costs retain their own precision and signs (0.5794ms)
+✔ AUD checkouts show an explicitly labelled wallet line without an estimate (0.3213ms)
+✔ unavailable amounts are not represented as zero and non-checkout transfers stay wallet-only (0.3481ms)
+✔ credit purchases never borrow the original funding receipt rate (0.5147ms)
+✔ partial system fee recoveries use the saved full-fee ratio instead of the full original fee (0.3827ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 112.9346
