@@ -57,10 +57,37 @@ beforeEach(function () {
     $this->payment->ownedAllocations()->createMany([
         ['bucket'=>'platform','amount_minor'=>2000,'currency'=>'QAR','fee_rate'=>20,'basis'=>'saved_quote'],
         ['bucket'=>'venue','amount_minor'=>8000,'currency'=>'QAR','fee_rate'=>20,'basis'=>'saved_quote']]);
+    verifiedRefundReceipt($this->payment);
     $this->gateway = new FakePaymentRefundGateway;
     app()->instance(StripeRefundGateway::class,$this->gateway);
     $this->actingAs($this->admin);
 });
+
+/** Explicit original receipt evidence; never infer settlement from a refund. */
+function verifiedRefundReceipt(Payment $payment): void {
+    $minor=\App\Support\Money::toMinor($payment->amount,$payment->currency);
+    $ctx=$payment->financial_context;
+    $fee=(int)round($minor*($ctx['fee_rate']??20)/100);
+    $payment->forceFill(['financial_context'=>array_replace($ctx,[
+        'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY,
+        'total_minor'=>$minor,'net_fee_minor'=>$fee]),
+        'processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','currency'=>$payment->currency,'amount_minor'=>0,
+            'settlement_currency'=>'AUD','settlement_payment_minor'=>(int)round($minor*.4),
+            'settlement_bookboll_fee_minor'=>(int)round($fee*.4),'settlement_fee_minor'=>0,
+            'balance_transaction_id'=>'txn_original_'.$payment->id,'charge_amount_minor'=>$minor,
+            'settlement_amount_minor'=>(int)round($minor*.4),'exchange_rate'=>.4]])->saveQuietly();
+}
+
+function creditBalanceForTest(): int {
+    return (int)(app(\App\Services\CustomerBookingCredit::class)->statement(test()->customer)['balances'][0]['available_minor']??0);
+}
+
+function bankRefundForTest(): array {
+    submitRefundForTest(refundPreviewForTest())->assertOk()->assertJsonPath('data.delivery_method','bookboll_credit');
+    $credit=\App\Models\CustomerBookingCredit::sole();
+    return ['/api/admin/customer-wallets/credits/'.$credit->id.'/bank-refund',[
+        'amount_minor'=>10000,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Customer requests original card refund']];
+}
 
 it('downloads the booking payment document with its recorded currency and customer-facing fields', function () {
     $this->payment->forceFill(['currency'=>'AUD','notes'=>'Internal processing reference'])->saveQuietly();
@@ -95,21 +122,19 @@ function submitRefundForTest(string $fingerprint) {
     return test()->postJson('/api/admin/payments/'.test()->payment->id.'/refund', ['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll']);
 }
 
-it('cancels all shared-deposit bookings only after Stripe confirms and preserves collected cash', function () {
+it('credits all selected shared-deposit bookings immediately and preserves collected cash', function () {
     $this->payment->ownedAllocations()->delete();
     $this->payment->forceFill(['type'=>'deposit','amount'=>10])->saveQuietly();
     $second=Booking::withoutEvents(function () { $b=$this->booking->replicate();$b->uuid=(string)\Illuminate\Support\Str::uuid();$b->booking_id='QA-DEPOSIT-SECOND';$b->save();return $b; });
     $other=Payment::withoutEvents(function () use ($second) { $p=$this->payment->replicate();$p->booking_id=$second->id;$p->payment_id='QA-DEPOSIT-SECOND';$p->save();return $p; });
     $arrival=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL','financial_context'=>$this->context]));
     $paid=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$second->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'paid','payment_id'=>'QA-COLLECTED','financial_context'=>$this->context]));
+    verifiedRefundReceipt($this->payment);verifiedRefundReceipt($other);
     $this->gateway->data['amount']=2000;$this->gateway->resultStatus='pending';
     $fingerprint=refundPreviewForTest();
     $response=$this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','cancel_booking_ids'=>[$this->booking->id,$second->id]])->assertOk()
-        ->assertJsonPath('data.policy_version',3)->assertJsonPath('data.retains_bookboll_fee',false);
-    expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending');
-    $this->putJson('/api/admin/bookings/'.$this->booking->id.'/payments/'.$arrival->id.'/collect',['method'=>'cash'])->assertStatus(409);
-    $this->gateway->data['refunds']['data'][0]['status']='succeeded';
-    app(PaymentRefundService::class)->sync(PaymentRefund::first());
+        ->assertJsonPath('data.policy_version',4)->assertJsonPath('data.retains_bookboll_fee',true);
+    expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(2000);
     app(PaymentRefundService::class)->sync(PaymentRefund::first());
     expect($this->booking->fresh()->status)->toBe('cancelled')->and($second->fresh()->status)->toBe('cancelled')
         ->and($arrival->fresh()->status)->toBe('cancelled')->and($arrival->fresh()->amount)->toBe('90.00')
@@ -120,12 +145,14 @@ it('cancels all shared-deposit bookings only after Stripe confirms and preserves
     expect($this->booking->fresh()->status)->toBe('cancelled');
 });
 
-it('keeps a deposit reservation and allows arrival collection when its refund fails', function () {
-    $this->payment->ownedAllocations()->delete();$this->payment->forceFill(['type'=>'deposit','amount'=>10])->saveQuietly();
+it('keeps the booking and arrival payment unchanged when deposit credit lacks settlement evidence', function () {
+    $this->payment->ownedAllocations()->delete();
+    $this->payment->forceFill(['type'=>'deposit','amount'=>10,'processing_cost'=>null])->saveQuietly();
     $arrival=Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,'type'=>'remaining','amount'=>90,'currency'=>'QAR','method'=>'cash','status'=>'pending','payment_id'=>'QA-ARRIVAL','financial_context'=>$this->context]));
-    $this->gateway->data['amount']=1000;$this->gateway->resultStatus='failed';
-    submitRefundForTest(refundPreviewForTest())->assertOk()->assertJsonPath('data.status','failed');
-    expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending');
+    $this->gateway->data['amount']=1000;
+    submitRefundForTest(refundPreviewForTest())->assertConflict();
+    expect($this->booking->fresh()->status)->toBe('confirmed')->and($arrival->fresh()->status)->toBe('pending')
+        ->and(PaymentRefund::count())->toBe(0)->and(creditBalanceForTest())->toBe(0)->and($this->gateway->calls)->toBe(0);
     $this->putJson('/api/admin/bookings/'.$this->booking->id.'/payments/'.$arrival->id.'/collect',['method'=>'cash'])->assertOk();
 });
 
@@ -148,12 +175,13 @@ it('refunds the full original charge once without changing on-site balances or o
     $fingerprint = refundPreviewForTest();
     submitRefundForTest($fingerprint)->assertOk()->assertJsonPath('data.status','succeeded');
     submitRefundForTest($fingerprint)->assertOk()->assertJsonPath('data.status','succeeded');
-    expect($this->gateway->calls)->toBe(1)->and(PaymentRefund::count())->toBe(1)
+    expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(10000)->and(PaymentRefund::count())->toBe(1)
         ->and($this->payment->fresh()->status)->toBe('refunded')->and($this->payment->fresh()->amount)->toBe('100.00')
         ->and($this->payment->fresh()->paid_at->format('Y-m-d H:i:s'))->toBe('2026-11-11 12:00:00')
         ->and($arrival->fresh()->status)->toBe('pending')->and($this->booking->fresh()->status)->toBe('confirmed');
     $this->getJson('/api/admin/payments/'.$this->payment->id.'/details?row_id='.$this->payment->id.':platform')->assertOk()
-        ->assertJsonPath('data.refund.status','succeeded')->assertJsonPath('data.refund.receipt_url','https://pay.stripe.com/receipts/fixture')
+        ->assertJsonPath('data.refund.status','succeeded')->assertJsonPath('data.refund.delivery_method','bookboll_credit')
+        ->assertJsonPath('data.refund.receipt_url',null)
         ->assertJsonPath('data.can_request_refund',false);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&status=refunded')->assertOk()
         ->assertJsonPath('data.summary.0.bookboll_received',0)->assertJsonPath('data.payments.total',2);
@@ -168,22 +196,22 @@ it('records a customer request and returns the entire charge once in its origina
     $refund = PaymentRefund::sole();
     expect($refund->requested_for)->toBe('customer')->and((int) $refund->requested_by)->toBe(auth()->id())
         ->and((int) $refund->amount_minor)->toBe(10000)->and($refund->currency)->toBe('QAR')
-        ->and($this->gateway->data['amount_refunded'])->toBe(10000)->and($this->gateway->calls)->toBe(1);
+        ->and(creditBalanceForTest())->toBe(10000)->and($this->gateway->data['amount_refunded'])->toBe(0)->and($this->gateway->calls)->toBe(0);
     $this->getJson('/api/admin/payments/dashboard?report_version=2&refund_for=customer')
         ->assertOk()->assertJsonPath('data.payments.total', 2);
 });
 
-it('rejects provider accounts and non-admin platform staff even with payment permissions', function () {
+it('rejects provider and non-admin platform bank refunds even with payment permissions', function () {
+    [$path,$body]=bankRefundForTest();
     foreach (['provider_admin','facility_admin','staff','platform_staff','country_admin'] as $role) {
         $actor = User::factory()->create(['status'=>User::ACTIVE]); $actor->assignRole($role);
-        $this->actingAs($actor)->getJson('/api/admin/payments/'.$this->payment->id.'/refund-preview')->assertForbidden();
-        $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>str_repeat('a',64),'reason'=>'duplicate','requested_for'=>'bookboll'])->assertForbidden();
-        $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund-refresh')->assertForbidden();
+        $this->actingAs($actor)->postJson($path,$body)->assertForbidden();
+        expect(creditBalanceForTest())->toBe(10000);
     }
-    expect($this->gateway->calls)->toBe(0);
+    expect($this->gateway->calls)->toBe(0)->and(\App\Models\CustomerCreditBankRefund::count())->toBe(0);
 });
 
-it('shows and refunds a direct provider receipt with stored allocations exactly once', function () {
+it('shows a legacy direct provider receipt but requires review before pooled credit', function () {
     $owner = User::factory()->create(['status'=>User::ACTIVE]);
     $owner->assignRole('provider_admin');
     $business = Business::create(['owner_id'=>$owner->id,'name'=>'Connect refund QA','username'=>'connect-refund-qa','status'=>'active','plan'=>'free']);
@@ -197,15 +225,9 @@ it('shows and refunds a direct provider receipt with stored allocations exactly 
     $this->getJson('/api/admin/payments/'.$this->payment->id.'/details?row_id='.$this->payment->id.':venue')->assertOk()
         ->assertJsonPath('data.payment.amount',80)->assertJsonPath('data.payment.recipient_kind','provider')
         ->assertJsonPath('data.connected_transactions.0.amount',20)->assertJsonPath('data.payment.receipt_amount',fn($value)=>(float)$value === 100.0);
-    $fingerprint = refundPreviewForTest();
-    submitRefundForTest($fingerprint)->assertOk();
-    submitRefundForTest($fingerprint)->assertOk();
-    expect($this->gateway->calls)->toBe(1)->and(Payment::count())->toBe(1);
-    foreach ([$this->admin,$owner] as $actor) {
-        $this->actingAs($actor)->getJson('/api/admin/payments/analytics')->assertOk()
-            ->assertJsonPath('data.summary.0.refunded',100)->assertJsonPath('data.summary.0.bookboll_received',0)
-            ->assertJsonPath('data.summary.0.provider_received',0)->assertJsonPath('data.summary.0.total_sales',0);
-    }
+    submitRefundForTest(refundPreviewForTest())->assertConflict();
+    expect($this->gateway->calls)->toBe(0)->and(PaymentRefund::count())->toBe(0)
+        ->and($this->payment->fresh()->status)->toBe('paid')->and(creditBalanceForTest())->toBe(0);
 });
 
 it('also refuses a provider identity carrying an admin role', function () {
@@ -227,31 +249,41 @@ it('does not expose another business connected payment or allow forged detail ID
     $this->getJson('/api/admin/payments/'.$other->id.'/details')->assertNotFound();
 });
 
-it('keeps pending and failed refunds out of refunded payment status', function () {
-    $this->gateway->resultStatus = 'pending';
-    submitRefundForTest(refundPreviewForTest())->assertOk()->assertJsonPath('data.status','pending');
-    expect($this->payment->fresh()->status)->toBe('paid');
-    $this->gateway->data['refunds']['data'][0]['status'] = 'failed';
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund-refresh')->assertOk()->assertJsonPath('data.refund.status','failed');
-    expect($this->payment->fresh()->status)->toBe('paid');
+it('keeps issued credit separate from pending and failed bank conversion', function () {
+    [$path,$body]=bankRefundForTest();
+    $this->gateway->resultStatus='pending';
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','pending');
+    expect($this->payment->fresh()->status)->toBe('refunded')->and(creditBalanceForTest())->toBe(0);
+    $this->gateway->data['refunds']['data'][0]['status']='failed';
+    $id=\App\Models\CustomerCreditBankRefund::sole()->id;
+    $this->postJson('/api/admin/customer-wallets/bank-refunds/'.$id.'/refresh')->assertOk()->assertJsonPath('data.status','failed');
+    expect($this->payment->fresh()->status)->toBe('refunded')->and(creditBalanceForTest())->toBe(10000)->and($this->gateway->calls)->toBe(1);
 });
 
-it('recovers an accepted refund after a timeout without another money-moving request', function () {
-    $this->gateway->timeout = true;
-    submitRefundForTest(refundPreviewForTest())->assertOk()->assertJsonPath('data.status','unknown');
-    expect($this->payment->fresh()->status)->toBe('paid');
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund-refresh')->assertOk()->assertJsonPath('data.refund.status','succeeded');
-    expect($this->payment->fresh()->status)->toBe('refunded')->and($this->gateway->calls)->toBe(1);
+it('recovers an accepted wallet bank refund after timeout without another money-moving request', function () {
+    [$path,$body]=bankRefundForTest();
+    $this->gateway->timeout=true;
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','unknown');
+    expect(creditBalanceForTest())->toBe(0);
+    $id=\App\Models\CustomerCreditBankRefund::sole()->id;
+    $this->postJson('/api/admin/customer-wallets/bank-refunds/'.$id.'/refresh')->assertOk()->assertJsonPath('data.status','succeeded');
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','succeeded');
+    expect($this->payment->fresh()->status)->toBe('refunded')->and(creditBalanceForTest())->toBe(0)->and($this->gateway->calls)->toBe(1);
 });
 
-it('updates confirmed refunds through replay-safe processor events', function () {
-    $this->gateway->resultStatus = 'pending';
-    submitRefundForTest(refundPreviewForTest())->assertOk();
-    $this->gateway->data['refunds']['data'][0]['status'] = 'succeeded';
-    $event = \Stripe\Event::constructFrom(['id'=>'evt_refund','type'=>'refund.updated','data'=>['object'=>['charge'=>'ch_refund_fixture']]]);
+it('updates wallet bank refunds through replay-safe processor events without another provider debit', function () {
+    [$path,$body]=bankRefundForTest();
+    $this->gateway->resultStatus='pending';
+    $this->postJson($path,$body)->assertOk();
+    $this->gateway->data['refunds']['data'][0]['status']='succeeded';
+    $event=\Stripe\Event::constructFrom(['id'=>'evt_refund','type'=>'refund.updated','data'=>['object'=>['charge'=>'ch_refund_fixture']]]);
     app(PaymentRefundService::class)->webhook($event);
+    app(\App\Services\BusinessWalletProcessor::class)->webhook($event);
     app(PaymentRefundService::class)->webhook($event);
-    expect($this->payment->fresh()->status)->toBe('refunded')->and(PaymentRefund::count())->toBe(1)->and($this->gateway->calls)->toBe(1);
+    app(\App\Services\BusinessWalletProcessor::class)->webhook($event);
+    expect(\App\Models\CustomerCreditBankRefund::sole()->status)->toBe('succeeded')
+        ->and($this->payment->fresh()->status)->toBe('refunded')->and(PaymentRefund::count())->toBe(1)
+        ->and(creditBalanceForTest())->toBe(0)->and($this->gateway->calls)->toBe(1);
 });
 
 it('rejects changed payment facts, mismatched processor amounts and previous partial refunds', function () {
@@ -280,7 +312,7 @@ it('blocks real refunds in the workspace even when a gateway is configured', fun
     expect($this->gateway->calls)->toBe(0)->and(PaymentRefund::count())->toBe(0);
 });
 
-it('inherits the original Stripe receipt on external allocation rows and refunds the complete split', function (bool $explicit) {
+it('inherits original Stripe receipts on legacy allocation rows without inventing pooled refund backing', function (bool $explicit) {
     $this->payment->ownedAllocations()->delete();
     $context = array_merge($this->context, ['operator'=>'provider','business_id'=>987]);
     $this->payment->forceFill(['financial_context'=>$context,'stripe_receipt_url'=>'https://pay.stripe.com/receipts/fixture'])->saveQuietly();
@@ -295,12 +327,9 @@ it('inherits the original Stripe receipt on external allocation rows and refunds
     $this->getJson('/api/admin/payments/'.$children->first()->id.'/details')->assertOk()
         ->assertJsonPath('data.refund_source_payment_id',$this->payment->id)
         ->assertJsonCount(2,'data.connected_transactions');
-    submitRefundForTest(refundPreviewForTest())->assertOk();
-    expect($this->payment->fresh()->status)->toBe('refunded');
-    foreach ($children as $child) expect($child->fresh()->status)->toBe('refunded');
-    $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()
-        ->assertJsonPath('data.payments.total',2)->assertJsonPath('data.summary.0.bookboll_received',0)
-        ->assertJsonPath('data.payments.data.0.stripe_refund_receipt_url','https://pay.stripe.com/receipts/fixture');
+    submitRefundForTest(refundPreviewForTest())->assertConflict();
+    expect($this->payment->fresh()->status)->toBe('paid')->and(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
+    foreach ($children as $child) expect($child->fresh()->status)->toBe('paid');
     // Even when opened via a child without Stripe IDs, reveal another booking
     // settled by this charge and its separately stored fee/share records.
     $otherBooking = $this->booking->replicate(); $otherBooking->uuid = (string)\Illuminate\Support\Str::uuid();
@@ -327,8 +356,9 @@ it('reviews and refunds all bookings sharing one Stripe charge as one operation'
         ->assertJsonCount(3,'data.connected_transactions');
     $preview = $this->getJson('/api/admin/payments/'.$this->payment->id.'/refund-preview')->assertOk()
         ->assertJsonCount(2,'data.payments')->assertJsonPath('data.amount',100);
-    submitRefundForTest($preview->json('data.fingerprint'))->assertOk();
-    expect($this->gateway->calls)->toBe(1)->and($second->fresh()->status)->toBe('refunded');
+    verifiedRefundReceipt($this->payment);verifiedRefundReceipt($second);
+    submitRefundForTest(refundPreviewForTest())->assertOk();
+    expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(10000)->and($second->fresh()->status)->toBe('refunded');
 });
 
 it('blocks legacy provider wallet credits that cannot be tied to an exact receipt reversal', function () {
@@ -360,12 +390,12 @@ it('applies the venue-local refundable window at its exact boundary and retains 
     $estimate = $this->getJson('/api/customer/bookings/cancellation-preview?'.http_build_query($request))
         ->assertOk()->assertJsonPath('data.refund_minor', $expected)->json('data');
     $request['fingerprint'] = $estimate['fingerprint'];
-    $state = $expected ? 'refunded' : 'none';
+    $state = $expected ? 'credited' : 'none';
     $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()
         ->assertJsonPath('data.cancellation.state', $state)->assertJsonPath('data.booking.id', $this->booking->id);
     $this->postJson('/api/customer/bookings/cancel', $request)->assertOk()->assertJsonPath('data.booking.status', 'cancelled');
-    expect($this->booking->fresh()->status)->toBe('cancelled')->and($this->gateway->data['amount_refunded'])->toBe($expected)
-        ->and($this->gateway->calls)->toBe($expected ? 1 : 0)
+    expect($this->booking->fresh()->status)->toBe('cancelled')->and(creditBalanceForTest())->toBe($expected)->and($this->gateway->data['amount_refunded'])->toBe(0)
+        ->and($this->gateway->calls)->toBe(0)
         ->and($this->payment->fresh()->status)->toBe($expected ? 'refunded' : 'paid');
 })->with([[0,'full',10000], [1,'full',0], [-3600,'deposit',0], [-1,'remaining',10000]]);
 
@@ -392,9 +422,9 @@ it('refunds only the cancelled slot on a shared charge and refunds its sibling i
     foreach ([$this->booking,$second] as $index=>$booking) {
         $preview=$this->getJson('/api/customer/bookings/cancellation-preview?booking_id='.$booking->id)->assertOk()->json('data');
         $this->postJson('/api/customer/bookings/cancel',['booking_id'=>$booking->id,'fingerprint'=>$preview['fingerprint']])
-            ->assertOk()->assertJsonPath('data.cancellation.state','refunded');
+            ->assertOk()->assertJsonPath('data.cancellation.state','credited');
         if (!$index) expect($p->fresh()->status)->toBe('paid')->and($second->fresh()->status)->toBe('confirmed');
-        expect($this->gateway->data['amount_refunded'])->toBe(($index+1)*10000);
+        expect(creditBalanceForTest())->toBe(($index+1)*10000)->and($this->gateway->calls)->toBe(0);
     }
     expect(PaymentRefund::count())->toBe(2);
 });
@@ -465,12 +495,12 @@ it('issues a funded credit refund once without a Stripe refund and preserves its
     expect($this->service->statement($this->customer)['backing']['available_minor'])->toBe(0);
 });
 
-it('requires agreement and preserves pending receipt backing for instant native credit',function(){
+it('issues credit without an extra agreement field and preserves pending receipt backing',function(){
     fundedCreditRefundFixture($this);$fingerprint=refundPreviewForTest();
     $body=['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit'];
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertStatus(422);
     DB::table('bookboll_wise_deposits')->delete();
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body+['customer_agreed'=>true])->assertOk();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
     $statement=app(\App\Services\CustomerBookingCredit::class)->statement($this->customer);
     expect(PaymentRefund::count())->toBe(1)->and($this->gateway->calls)->toBe(0)
         ->and($statement['balances'][0]['available_minor'])->toBe(10000)
@@ -534,7 +564,7 @@ it('instantly credits a pending receipt with a Bookboll shortfall and blocks unf
     $service=app(\App\Services\CustomerBookingCredit::class);
     expect($service->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000)
         ->and(\App\Models\CustomerBookingCredit::count())->toBe(1)
-        ->and($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-200')
+        ->and($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-600')
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBeLessThan(0)
         ->and($this->gateway->calls)->toBe(0);
     expect(fn()=>$service->assertPayoutBacking())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'shortfall');
@@ -550,8 +580,8 @@ it('guarantees credit after provider funds were paid out and records the shortfa
     $body=['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
-    expect($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-3600')
-        ->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->sum('amount_minor'))->toBe('3600')
+    expect($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-4000')
+        ->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->sum('amount_minor'))->toBe('4000')
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(0)
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(400)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000)
@@ -568,13 +598,13 @@ it('rejects credit when the original company allocation cannot be debited',funct
 it('lets the original provider owner refund with the recorded fee allocation and no extra privileges',function(){
     fundedCreditRefundFixture($this,true);$this->actingAs($this->owner);$fingerprint=refundPreviewForTest();
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
-    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(1800)
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(14000)
+    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(1400)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(14400)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and(\App\Support\PaymentRefundAccess::allows($this->owner))->toBeFalse();
 });
 
-it('atomically cancels an eligible customer booking into AUD credit without queueing a bank refund',function(){
+it('atomically cancels an eligible customer booking into native credit without queueing a bank refund',function(){
     fundedCreditRefundFixture($this);
     $this->actingAs($this->customer);
     $preview=$this->getJson('/api/customer/bookings/cancellation-preview?booking_id='.$this->booking->id);
@@ -659,23 +689,24 @@ it('refunds one booking from a pooled charge and only cancels explicitly selecte
     $this->payment->forceFill(['amount'=>50,'financial_context'=>array_replace($this->context,['total_minor'=>5000,'fee_minor'=>1000])])->saveQuietly();
     $second=Booking::withoutEvents(function(){$b=$this->booking->replicate();$b->uuid=(string)\Illuminate\Support\Str::uuid();$b->booking_id='QA-SELECTED-REFUND';$b->save();return $b;});
     $other=Payment::withoutEvents(function()use($second){$p=$this->payment->replicate();$p->booking_id=$second->id;$p->payment_id='QA-SELECTED-RECEIPT';$p->save();return $p;});
+    verifiedRefundReceipt($this->payment);verifiedRefundReceipt($other);
     $path='/api/admin/payments/'.$this->payment->id;
     $preview=$this->getJson($path.'/refund-preview?booking_id='.$this->booking->id)->assertOk()->assertJsonPath('data.amount',50)->json('data');
     $body=['fingerprint'=>$preview['fingerprint'],'booking_id'=>$this->booking->id,'reason'=>'requested_by_customer','requested_for'=>'bookboll'];
     $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$second->id]])->assertStatus(422);
     $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$this->booking->id]])->assertOk();
     $this->postJson($path.'/refund',$body+['cancel_booking_ids'=>[$this->booking->id]])->assertOk();
-    expect($this->gateway->calls)->toBe(1)->and($this->gateway->data['amount_refunded'])->toBe(5000)
+    expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(5000)
         ->and($this->payment->fresh()->status)->toBe('refunded')->and($this->booking->fresh()->status)->toBe('cancelled')
         ->and($other->fresh()->status)->toBe('paid')->and($second->fresh()->status)->toBe('confirmed');
     $this->getJson($path.'/details')->assertOk()->assertJsonPath('data.can_request_refund',true)->assertJsonPath('data.refund_source_payment_id',$other->id);
     $preview=$this->getJson($path.'/refund-preview?booking_id='.$second->id)->assertOk()->assertJsonPath('data.amount',50)->json('data');
     $this->postJson($path.'/refund',['fingerprint'=>$preview['fingerprint'],'booking_id'=>$second->id,'reason'=>'requested_by_customer','requested_for'=>'bookboll'])->assertOk();
-    expect($this->gateway->calls)->toBe(2)->and($this->gateway->data['amount_refunded'])->toBe(10000)
+    expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(10000)
         ->and($other->fresh()->status)->toBe('refunded')->and($second->fresh()->status)->toBe('confirmed');
 });
 
-it('advances only processing costs from Bookboll and recovers them once from future cleared provider income',function(){
+it('advances retained platform and processing fees and recovers them once from future cleared income',function(){
     fundedCreditRefundFixture($this,true);
     DB::table('stripe_wallet_payout_items')->where('charge_id',$this->payment->charge_id)->delete();
     $this->wallet->entries()->where('event_key','qa-credit-buffer')->delete();
@@ -686,16 +717,16 @@ it('advances only processing costs from Bookboll and recovers them once from fut
     $body=['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
     $this->postJson($path,$body)->assertOk();$this->postJson($path,$body)->assertOk();
     expect($this->gateway->calls)->toBe(0)->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->count())->toBe(1)
-        ->and(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(-200)
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(9800)
+        ->and(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(-600)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(9400)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000);
     $new=Payment::withoutEvents(function(){ $p=$this->payment->replicate();$p->forceFill(['payment_id'=>'QA-ADVANCE-RECOVERY','status'=>'paid','payment_refund_id'=>null,'charge_id'=>'ch_advance_recovery','processing_cost'=>array_replace($p->processing_cost,['balance_transaction_id'=>'txn_advance_recovery'])]);$p->save();return $p;});
     app(\App\Services\SettlementWalletLedger::class)->sync($new);
     \App\Services\StripeWalletAvailability::recordBankProof('po_credit_refund',now()->subHour(),[['id'=>'txn_advance_recovery','source'=>'ch_advance_recovery']]);
     app(\App\Services\SystemFeeCollections::class)->collect($this->business->id);
     app(\App\Services\SystemFeeCollections::class)->collect($this->business->id);
-    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(3200)
-        ->and($this->account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('200')
+    expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(2800)
+        ->and($this->account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('600')
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(10400);
 });
 
