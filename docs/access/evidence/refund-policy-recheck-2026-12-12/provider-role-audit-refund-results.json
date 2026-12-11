@@ -1,0 +1,13 @@
+{
+  "checks": [
+    "staff default cancellation cannot return credit",
+    "provider_supervisor default cancellation cannot return credit",
+    "provider_viewer default cancellation cannot return credit",
+    "Granted staff returns exactly QAR 10 once",
+    "provider_admin returns exactly QAR 10 once",
+    "facility_admin returns exactly QAR 10 once",
+    "provider_supervisor returns exactly QAR 10 once",
+    "Custom refund grant cannot override excluded listing",
+    "Platform cleanup returns exactly QAR 10 once"
+  ]
+}

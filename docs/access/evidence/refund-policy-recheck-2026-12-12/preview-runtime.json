@@ -1,0 +1,8 @@
+{
+  "deploymentId": "174eb82f-6d08-407d-9cc8-2187ba80249c",
+  "status": "SUCCESS",
+  "applicationCommit": "c50780ff8e813083d86cb9b06ac11a6f23ae892e",
+  "logWindowStart": "2026-12-11T21:30:00Z",
+  "filter": "ERROR OR Undefined array OR Exception",
+  "matchingLogs": []
+}

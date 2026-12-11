@@ -169,7 +169,7 @@ it('loads related allocations independently of table filters and preserves origi
     $this->getJson('/api/admin/payments/'.$this->payment->id.'/details?row_id=999999:platform')->assertNotFound();
 });
 
-it('refunds the full original charge once without changing on-site balances or original amounts', function () {
+it('credits the full original charge once without changing on-site balances or original amounts', function () {
     $arrival = Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,'type'=>'remaining',
         'amount'=>50,'currency'=>'QAR','method'=>'cash','status'=>'pending','payment_id'=>'ARRIVAL','financial_context'=>$this->context]));
     $fingerprint = refundPreviewForTest();
@@ -271,7 +271,7 @@ it('recovers an accepted wallet bank refund after timeout without another money-
     expect($this->payment->fresh()->status)->toBe('refunded')->and(creditBalanceForTest())->toBe(0)->and($this->gateway->calls)->toBe(1);
 });
 
-it('updates wallet bank refunds through replay-safe processor events without another provider debit', function () {
+it('updates wallet bank refunds through replay-safe processor events without duplicating credit', function () {
     [$path,$body]=bankRefundForTest();
     $this->gateway->resultStatus='pending';
     $this->postJson($path,$body)->assertOk();

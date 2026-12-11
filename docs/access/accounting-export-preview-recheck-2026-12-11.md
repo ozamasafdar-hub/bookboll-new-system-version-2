@@ -1,5 +1,7 @@
 # Accounting and export preview recheck — 11 December 2026
 
+> Follow-up: the 23 older refund-test failures recorded here are resolved in the [12 December refund-policy recheck](refund-policy-preview-recheck-2026-12-12.md). This report preserves the earlier run's findings.
+
 ## Accounting corrections
 
 The seven reported failures were in `NativeCustomerCreditTest`. All nine cases now reflect the accepted policy: provider credit earnings process for seven days, cleared unused customer-credit backing is available to Bookboll, and Bookboll guarantees customer credit refunds after provider payout.
