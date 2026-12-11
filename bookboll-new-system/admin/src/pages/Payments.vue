@@ -33,7 +33,7 @@ const { currentUser, can } = useCurrentUser()
 const { requirePremium } = usePremium()
 const perspective = ref('')
 const platform = computed(() => perspective.value ? perspective.value === 'platform' : ['super_admin', 'admin', 'country_admin', 'platform_staff','platform_viewer','data_room'].includes(currentUser.value?.role))
-const canRefund = computed(() => currentUser.value?.role==='provider_admin' || (can(CAP.REFUND_CREDIT) && platform.value && !currentUser.value?.owner_user_id))
+const canRefund = computed(() => can(CAP.REFUND_CREDIT))
 const bulkAllowed=ref(false), selection=ref(new Map()), bulkAction=ref('')
 const selectingAll=ref(false), allFiltered=ref(false)
 let selectionRequest=0

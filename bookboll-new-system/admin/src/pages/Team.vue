@@ -84,7 +84,7 @@ const assignableRoles = computed(() => {
   if (isPlatformSide.value) return [...ASSIGNABLE_TEAM_ROLES]
   const tier = {senior_employee:'staff', junior_employee:'provider_viewer', guard:'provider_viewer'}[actorRole.value] || actorRole.value
   const index = ASSIGNABLE_TEAM_ROLES.indexOf(tier)
-  return index < 0 ? [] : ASSIGNABLE_TEAM_ROLES.slice(index)
+  return index < 0 ? [] : ASSIGNABLE_TEAM_ROLES.slice(index + 1)
 })
 
 // ── Jurisdiction (which businesses a platform user may manage) ────────────────

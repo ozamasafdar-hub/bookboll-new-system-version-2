@@ -102,8 +102,10 @@ final class PaymentRefundService
     {
         [$charge, $account] = $this->charge($source);
         $payments = $this->chargePayments($source, $charge);
-        $visible=$this->report->authorizedQuery($actor)->whereIn('id',$payments->modelKeys())->pluck('id')->all();
-        abort_if(array_diff($payments->modelKeys(),$visible),403,'This checkout includes records outside your assigned access. Ask an authorised manager to refund it.');
+        if ($actor) {
+            $visible=$this->report->authorizedQuery($actor)->whereIn('id',$payments->modelKeys())->pluck('id')->all();
+            abort_if(array_diff($payments->modelKeys(),$visible),403,'This checkout includes records outside your assigned access. Ask an authorised manager to refund it.');
+        }
         $this->assertWalletSafe($payments);
         if ($bookingScope === null) {
             $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
