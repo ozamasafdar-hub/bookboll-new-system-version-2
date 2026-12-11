@@ -285,7 +285,7 @@ class CustomerService
                         ->from('payments')
                         ->whereColumn('payments.user_id', 'users.id')
                         ->whereIn('payments.id', $paymentIds)
-                        ->where('payments.status', '!=', PaymentStatus::PAID);
+                        ->whereIn('payments.status', ['pending', 'unpaid']);
                 },
                 'total_spent'      => function ($q) use ($paymentIds) {
                     $q->selectRaw('COALESCE(SUM(amount), 0)')

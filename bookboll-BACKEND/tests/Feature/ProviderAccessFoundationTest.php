@@ -55,6 +55,7 @@ it('scopes legacy booking and payment exports to assigned listings', function ()
  expect(app(\App\Services\PaymentService::class)->getPaymentsForExport($request)->pluck('id')->all())->toBe([$payments[0]->id]);
  Role::findOrCreate('customer','web');$customer->assignRole('customer');
  foreach ([0,1] as $i) \App\Models\Payment::create(['payment_id'=>'EXPORT-DUE-'.$i,'booking_id'=>$bookings[$i]->id,'user_id'=>$customer->id,'amount'=>5,'currency'=>'QAR','method'=>'cash','status'=>'pending','type'=>'remaining']);
+ \App\Models\Payment::create(['payment_id'=>'EXPORT-REFUNDED','booking_id'=>$bookings[0]->id,'user_id'=>$customer->id,'amount'=>100,'currency'=>'QAR','method'=>'cash','status'=>'refunded','type'=>'full']);
  $row=app(\App\Services\CustomerService::class)->getCustomersForExport($request)->firstWhere('id',$customer->id);
  expect($row)->not->toBeNull()->and($row->bookings_count)->toBe(1)
   ->and((float)$row->total_spent)->toBe(10.0)->and((float)$row->total_due_amount)->toBe(5.0);
