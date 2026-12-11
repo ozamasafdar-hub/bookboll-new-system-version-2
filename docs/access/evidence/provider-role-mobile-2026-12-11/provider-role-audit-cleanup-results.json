@@ -1,0 +1,94 @@
+[
+  {
+    "label": "Credit booking cancelled 21652",
+    "ok": true
+  },
+  {
+    "label": "Credit booking cancelled 21660",
+    "ok": true
+  },
+  {
+    "label": "Credit booking cancelled 21661",
+    "ok": true
+  },
+  {
+    "label": "Credit booking cancelled 21662",
+    "ok": true
+  },
+  {
+    "label": "Credit booking cancelled 21663",
+    "ok": true
+  },
+  {
+    "label": "Credit booking cancelled 21664",
+    "ok": true
+  },
+  {
+    "label": "Cancel unpaid booking 21649",
+    "ok": true
+  },
+  {
+    "label": "Cancel unpaid booking 21650",
+    "ok": true
+  },
+  {
+    "label": "Cancel unpaid booking 21651",
+    "ok": true
+  },
+  {
+    "label": "Cancel QA membership 1966",
+    "ok": true
+  },
+  {
+    "label": "Cancel QA membership 1967",
+    "ok": true
+  },
+  {
+    "label": "Hide QA listing 388",
+    "ok": true
+  },
+  {
+    "label": "Hide QA listing 389",
+    "ok": true
+  },
+  {
+    "label": "Hide QA listing 390",
+    "ok": true
+  },
+  {
+    "label": "Deactivate QA venue 2308",
+    "ok": true
+  },
+  {
+    "label": "Deactivate QA account facility_admin",
+    "ok": true
+  },
+  {
+    "label": "Inactive login denied facility_admin",
+    "ok": true
+  },
+  {
+    "label": "Deactivate QA account provider_supervisor",
+    "ok": true
+  },
+  {
+    "label": "Inactive login denied provider_supervisor",
+    "ok": true
+  },
+  {
+    "label": "Deactivate QA account staff",
+    "ok": true
+  },
+  {
+    "label": "Inactive login denied staff",
+    "ok": true
+  },
+  {
+    "label": "Deactivate QA account provider_viewer",
+    "ok": true
+  },
+  {
+    "label": "Inactive login denied provider_viewer",
+    "ok": true
+  }
+]

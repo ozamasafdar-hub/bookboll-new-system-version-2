@@ -1,0 +1,6 @@
+{
+  "checks": [
+    "Actual booking and payment XLSX files contain assigned listing records only",
+    "FAIL Expected values to be strictly equal:\n\n180 !== 0\n"
+  ]
+}

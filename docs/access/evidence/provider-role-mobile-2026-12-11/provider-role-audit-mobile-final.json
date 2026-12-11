@@ -1,0 +1,569 @@
+{
+  "checks": [
+    {
+      "role": "provider_admin",
+      "label": "Allowed booking direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Mobile booking no horizontal overflow",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Viewer has no booking edit or collect actions",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Mobile collection choices available",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Collection fits 360px",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "other_listing mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "other_venue mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "foreign-business mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "foreign-business does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Allowed membership mobile link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Membership actions respect viewer",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Membership fits 360px",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Other membership program mobile direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_admin",
+      "label": "Membership credit refund authorisation",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "provider_admin",
+      "label": "Out-of-listing credit refund blocked",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "provider_admin",
+      "label": "Stripe refund stays unavailable",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_admin",
+      "label": "Membership export permission",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "provider_admin",
+      "label": "No mobile JavaScript errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "role": "facility_admin",
+      "label": "Allowed booking direct link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Mobile booking no horizontal overflow",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Viewer has no booking edit or collect actions",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Mobile collection choices available",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Collection fits 360px",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "other_listing mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "other_listing does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "other_venue mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "other_venue does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "foreign-business mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "foreign-business does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Allowed membership mobile link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Membership actions respect viewer",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Membership fits 360px",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Other membership program mobile direct link",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Excluded membership drawer absent",
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "Membership credit refund authorisation",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "facility_admin",
+      "label": "Out-of-listing credit refund blocked",
+      "ok": true,
+      "detail": {
+        "status": 404
+      }
+    },
+    {
+      "role": "facility_admin",
+      "label": "Stripe refund stays unavailable",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "facility_admin",
+      "label": "Membership export permission",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "facility_admin",
+      "label": "No mobile JavaScript errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Allowed booking direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Mobile booking no horizontal overflow",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Viewer has no booking edit or collect actions",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Mobile collection choices available",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Collection fits 360px",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "other_listing mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "other_listing does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "other_venue mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "other_venue does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "foreign-business mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "foreign-business does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Allowed membership mobile link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Membership actions respect viewer",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Membership fits 360px",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Other membership program mobile direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Excluded membership drawer absent",
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Membership credit refund authorisation",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Out-of-listing credit refund blocked",
+      "ok": true,
+      "detail": {
+        "status": 404
+      }
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Stripe refund stays unavailable",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "Membership export permission",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "No mobile JavaScript errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "role": "staff",
+      "label": "Allowed booking direct link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Mobile booking no horizontal overflow",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Viewer has no booking edit or collect actions",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Mobile collection choices available",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Collection fits 360px",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "other_listing mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "other_listing does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "other_venue mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "other_venue does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "foreign-business mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "foreign-business does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Allowed membership mobile link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Membership actions respect viewer",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Membership fits 360px",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Other membership program mobile direct link",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Excluded membership drawer absent",
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "Membership credit refund authorisation",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "staff",
+      "label": "Out-of-listing credit refund blocked",
+      "ok": true,
+      "detail": {
+        "status": 404
+      }
+    },
+    {
+      "role": "staff",
+      "label": "Stripe refund stays unavailable",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "staff",
+      "label": "Membership export permission",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "role": "staff",
+      "label": "No mobile JavaScript errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Allowed booking direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Mobile booking no horizontal overflow",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Viewer has no booking edit or collect actions",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "other_listing mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "other_listing does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "other_venue mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "other_venue does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "foreign-business mobile deep link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "foreign-business does not render booking content",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Allowed membership mobile link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Membership actions respect viewer",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Membership fits 360px",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Other membership program mobile direct link",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Excluded membership drawer absent",
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Membership credit refund authorisation",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Out-of-listing credit refund blocked",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Stripe refund stays unavailable",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_viewer",
+      "label": "Membership export permission",
+      "ok": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "role": "provider_viewer",
+      "label": "No mobile JavaScript errors",
+      "ok": true,
+      "detail": []
+    }
+  ]
+}
