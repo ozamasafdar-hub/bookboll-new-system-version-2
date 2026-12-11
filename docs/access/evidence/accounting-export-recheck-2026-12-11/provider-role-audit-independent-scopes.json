@@ -1,0 +1,436 @@
+{
+  "checks": [
+    {
+      "role": "facility_admin",
+      "label": "venue allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "venue other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "venue other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "venue allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "venue other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "venue foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing other listing",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "listing foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership other venue",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership other membership",
+      "status": 404,
+      "ok": true
+    },
+    {
+      "role": "facility_admin",
+      "label": "membership foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "venue foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing other listing",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "listing foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership other venue",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership other membership",
+      "status": 404,
+      "ok": true
+    },
+    {
+      "role": "provider_supervisor",
+      "label": "membership foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "venue foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing other listing",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "listing foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership other venue",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership other membership",
+      "status": 404,
+      "ok": true
+    },
+    {
+      "role": "staff",
+      "label": "membership foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "venue foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing other listing",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing other venue",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing other membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "listing foreign business",
+      "status": 403,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership allowed booking",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership other listing",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership other venue",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership allowed membership",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership other membership",
+      "status": 404,
+      "ok": true
+    },
+    {
+      "role": "provider_viewer",
+      "label": "membership foreign business",
+      "status": 403,
+      "ok": true
+    }
+  ]
+}

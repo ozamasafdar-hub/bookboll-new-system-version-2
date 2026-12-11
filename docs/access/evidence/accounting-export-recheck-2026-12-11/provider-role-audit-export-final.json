@@ -1,0 +1,7 @@
+{
+  "checks": [
+    "Actual booking and payment XLSX files contain assigned listing records only",
+    "Customer XLSX counts, paid totals and outstanding totals reconcile to scoped records",
+    "Refunded credit payments are excluded from outstanding amounts"
+  ]
+}

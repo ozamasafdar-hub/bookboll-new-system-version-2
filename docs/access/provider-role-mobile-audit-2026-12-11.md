@@ -1,5 +1,7 @@
 # Provider role and mobile access audit — 11 December 2026
 
+> Follow-up: the seven native-credit failures and blocked export deployment described below are superseded by the [accounting/export preview recheck](accounting-export-preview-recheck-2026-12-11.md). This document preserves the original audit results and limitations.
+
 ## Scope
 
 Preview only: bookboll-admin-preview.up.railway.app. Actual password logins were used for Owner (provider_admin), Manager (facility_admin), Supervisor (provider_supervisor), Staff and Viewer. Existing QA owner 40073 belongs to business 25; temporary role accounts 44060–44063 were created for this audit. No production accounts, real card refunds or external messages were used.

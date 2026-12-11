@@ -1,0 +1,23 @@
+{
+  "deploymentId": "174eb82f-6d08-407d-9cc8-2187ba80249c",
+  "status": "SUCCESS",
+  "commit": "c50780ff8e813083d86cb9b06ac11a6f23ae892e",
+  "checks": [
+    {
+      "timestamp": "2026-12-11T20:39:24.778745797Z",
+      "message": "Selected environment checks passed."
+    },
+    {
+      "timestamp": "2026-12-11T20:40:49.299757655Z",
+      "message": "        \"Reserved payout refund creates no artificial advance\","
+    },
+    {
+      "timestamp": "2026-12-11T20:40:49.299763638Z",
+      "message": "        \"Reserved payout refund restores company credit backing exactly\","
+    },
+    {
+      "timestamp": "2026-12-11T20:40:49.299766911Z",
+      "message": "    \"passed\": true,"
+    }
+  ]
+}

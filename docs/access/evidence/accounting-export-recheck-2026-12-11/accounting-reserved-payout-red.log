@@ -1,0 +1,21 @@
+⨯
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\NativeCustomerCreditTest > it makes credit-funded provider earnings eligible for month-end…
+  Failed asserting that 1 is identical to 0.
+
+  at tests\Feature\NativeCustomerCreditTest.php:126
+    122▕     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
+    123▕     expect(CreditUse::first()->state)->toBe('returned');
+    124▕     expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
+    125▕     expect($ledger->balances($this->wallet))->toMatchArray(['available_minor'=>-1512,'owed_minor'=>0]);
+  ➜ 126▕     expect(\App\Models\BusinessWalletDebt::count())->toBe(0);
+    127▕     expect(fn()=>$ledger->markPaid($payout,$this->admin->id,'Stale request',null))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'reduced the balance');
+    128▕     $payout->update(['status'=>'cancelled']);$this->service->reconcileReturns();
+    129▕     expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
+    130▕     expect($ledger->balances($this->wallet)['available_minor'])->toBe(0);
+
+  1   tests\Feature\NativeCustomerCreditTest.php:126
+
+
+  Tests:    1 failed (15 assertions)
+  Duration: 30.17s
