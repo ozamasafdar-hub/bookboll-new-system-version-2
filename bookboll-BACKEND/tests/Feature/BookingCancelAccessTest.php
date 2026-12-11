@@ -56,9 +56,11 @@ beforeEach(function () {
     };
 
     $this->owner = ($this->mk)('owner@test.local', 'provider_admin');
+    \App\Models\Business::create(['name'=>'Owner business','username'=>'owner-test','owner_id'=>$this->owner->id,'legacy_owner_id'=>$this->owner->id,'status'=>'active']);
     $this->venue = Venue::create(['name' => 'Owner Venue', 'owner_user_id' => $this->owner->id]);
 
     $this->rivalOwner = ($this->mk)('rival@test.local', 'provider_admin');
+    \App\Models\Business::create(['name'=>'Rival business','username'=>'rival-test','owner_id'=>$this->rivalOwner->id,'legacy_owner_id'=>$this->rivalOwner->id,'status'=>'active']);
     $this->rivalVenue = Venue::create(['name' => 'Rival Venue', 'owner_user_id' => $this->rivalOwner->id]);
 
     $this->customer = ($this->mk)('customer@test.local', 'customer');
@@ -88,6 +90,7 @@ it('lets the business owner cancel a booking at their own venue', function () {
 
 it('lets the provider ladder cancel at their own venue', function () {
     foreach (['facility_admin', 'provider_supervisor', 'staff'] as $role) {
+        \Illuminate\Support\Facades\Auth::forgetGuards();
         $booking = Booking::create([
             'user_id'  => $this->customer->id, 'venue_id' => $this->venue->id,
             'date'     => \Carbon\Carbon::tomorrow()->toDateString(),
@@ -107,14 +110,14 @@ it('does NOT let another business cancel your booking', function () {
     // Before scoping, any role that passed the role list could cancel any booking.
     $res = cancelAs($this, $this->rivalOwner, $this->booking->id);
 
-    expect($res->json('success'))->toBeFalse();
+    $res->assertForbidden();
     expect($this->booking->refresh()->status)->toBe(BookingStatus::CONFIRMED);
 });
 
 it('does NOT let a provider_viewer cancel', function () {
     $viewer = ($this->mk)('viewer@test.local', 'provider_viewer', ['owner_user_id' => $this->owner->id]);
 
-    expect(cancelAs($this, $viewer, $this->booking->id)->json('success'))->toBeFalse();
+    cancelAs($this, $viewer, $this->booking->id)->assertForbidden();
     expect($this->booking->refresh()->status)->toBe(BookingStatus::CONFIRMED);
 });
 
@@ -140,11 +143,10 @@ it('does not let a non-owner staff member cancel a COMPLETED booking', function 
     expect($this->booking->refresh()->status)->toBe(BookingStatus::COMPLETED);
 });
 
-it('keeps the gate role able to cancel at its own venue', function () {
-    // guard holds no manage_bookings but could cancel before this change; kept on
-    // purpose for no-shows, now limited to venues it is assigned to.
+it('keeps legacy guards read only even at their own venue', function () {
+    // Legacy guards follow the same read-only ceiling as viewers.
     $guard = ($this->mk)('guard@test.local', 'guard', ['owner_user_id' => $this->owner->id]);
 
-    cancelAs($this, $guard, $this->booking->id)->assertSuccessful();
-    expect($this->booking->refresh()->status)->toBe(BookingStatus::CANCELLED);
+    cancelAs($this, $guard, $this->booking->id)->assertForbidden();
+    expect($this->booking->refresh()->status)->toBe(BookingStatus::CONFIRMED);
 });

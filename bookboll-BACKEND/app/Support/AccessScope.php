@@ -471,6 +471,7 @@ class AccessScope
                     });
                 }
             })
+            ->when($user && self::pinsApply($user) && self::pinnedVenueIds($user),fn($q)=>$q->whereIn('venue_id',$venueIds))
             ->when($user && self::pinnedProgramIds($user),fn($q)=>$q->whereIn('id',self::pinnedProgramIds($user)))
             ->pluck('id')->map(fn ($i) => (int) $i)->all();
     }

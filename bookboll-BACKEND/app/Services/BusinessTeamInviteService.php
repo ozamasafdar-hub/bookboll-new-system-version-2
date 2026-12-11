@@ -26,7 +26,10 @@ class BusinessTeamInviteService
             $countries = AccessScope::jurisdictionCountryIds($actor);
             abort_if($countries !== null && !in_array((int) $business->country_id, $countries, true), 403);
         }
+        abort_unless(RoleGrantGuard::mayGrant($actor,(string)$request->input('role')),403);
         $data = \App\Support\BusinessTeamAccess::validate($request, \App\Support\BusinessTeamAccess::options($actor, $business));
+        $request->merge(['assigned_location_ids'=>$data['location_ids']]);
+        \App\Support\ProviderTeamScope::validate($request,null,$business);
         abort_unless(RoleGrantGuard::mayGrant($actor, $data['role']), 403);
         $user = DB::transaction(function () use ($business, $data, $actor, $request) {
             $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
@@ -39,6 +42,7 @@ class BusinessTeamInviteService
                 'password' => Str::random(48), 'status' => $data['status'] ?? User::ACTIVE,
                 'custom_permissions' => $data['permissions'],
                 'assigned_location_ids' => $data['location_ids'] ?: null,
+                'assigned_listing_ids'=>$data['assigned_listing_ids']??[], 'assigned_program_ids'=>$data['assigned_program_ids']??[],
                 'country_id' => $business->country_id,
                 'owner_user_id' => $data['role'] === 'provider_admin' ? null : \App\Support\BusinessMembershipSync::ownerUserIdForBusiness($business->id),
             ]);

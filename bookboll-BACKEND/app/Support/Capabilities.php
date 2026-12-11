@@ -127,7 +127,7 @@ class Capabilities
     /** @return string[] */
     public static function viewerCaps(): array
     {
-        return [self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::VIEW_SUBSCRIPTIONS];
+        return [self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::VIEW_SUBSCRIPTIONS,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS];
     }
 
     /** @return string[] */
@@ -135,12 +135,12 @@ class Capabilities
     {
         return array_merge(self::viewerCaps(), [
             self::MANAGE_BOOKINGS, self::MANAGE_SUBSCRIPTIONS,
-            self::MANAGE_CUSTOMERS, self::ACCEPT_PAYMENTS,
+            self::MANAGE_CUSTOMERS, self::ACCEPT_PAYMENTS, self::VIEW_CUSTOMERS, self::VIEW_PAYMENTS,
         ]);
     }
 
     /**
-     * Supervisor adds catalog, promotions and moderation. Exports, website and
+     * Supervisor adds catalog and promotions. Exports, website and
      * wallet are NOT base — the owner/manager grants those per person.
      *
      * @return string[]
@@ -148,23 +148,23 @@ class Capabilities
     public static function supervisorCaps(): array
     {
         return array_merge(self::staffCaps(), [
-            self::MANAGE_LISTINGS, self::MANAGE_PROMOCODES, self::MODERATE_EVENTS,
+            self::MANAGE_LISTINGS, self::MANAGE_PROMOCODES,
         ]);
     }
 
-    /** Manager = the whole business except editing payout details. @return string[] */
+    /** Manager handles operations and lower-role team members; wallet and exports are opt-in. @return string[] */
     public static function managerCaps(): array
     {
-        return array_merge(self::supervisorCaps(), self::exports(), [
+        return array_merge(self::supervisorCaps(), [
             self::MANAGE_WEBSITE, self::MANAGE_WEBSITE_BLOG, self::MANAGE_TEAM,
-            self::VIEW_WALLET, self::WITHDRAW_FUNDS,
+            self::REFUND_CREDIT, self::VIEW_ANALYTICS,
         ]);
     }
 
     /** @return string[] */
     public static function ownerCaps(): array
     {
-        return array_merge(self::managerCaps(), [self::MANAGE_PAYOUTS]);
+        return array_merge(self::managerCaps(), self::exports(), [self::VIEW_WALLET,self::WITHDRAW_FUNDS,self::MANAGE_PAYOUTS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
     }
 
     /**
@@ -213,6 +213,7 @@ class Capabilities
 
             // Legacy provider-side rows kept working
             'senior_employee' => [
+                self::VIEW_CUSTOMERS, self::VIEW_PAYMENTS,
                 self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::MANAGE_BOOKINGS,
                 self::MANAGE_CUSTOMERS, self::ACCEPT_PAYMENTS,
             ],
@@ -229,6 +230,13 @@ class Capabilities
     /** Hard role ceilings also apply to legacy stored grants. */
     public static function ceiling(string $role): array
     {
+        if (in_array($role,self::providerRoles(),true)) {
+            if (in_array($role,['provider_viewer','guard'],true)) return array_merge(self::viewerCaps(),[self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_ANALYTICS,self::VIEW_EVENTS]);
+            if ($role==='provider_admin') return self::ownerCaps();
+            if ($role==='facility_admin') return array_values(array_diff(self::ownerCaps(),[self::MANAGE_PAYOUTS]));
+            $base=$role==='provider_supervisor' ? self::supervisorCaps() : (self::roleMap()[$role]??[]);
+            return array_merge($base,self::exports(),[self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::REFUND_CREDIT,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
+        }
         if ($role==='data_room') return [self::VIEW_ANALYTICS];
         if ($role==='platform_viewer') return array_merge(self::roleMap()[$role],[self::VIEW_ANALYTICS,self::VIEW_WALLET,self::VIEW_CUSTOMER_WALLETS]);
         if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
@@ -237,7 +245,7 @@ class Capabilities
 
     public static function prerequisites(): array
     {
-        return [self::MANAGE_BOOKINGS=>[self::VIEW_BOOKINGS],self::MANAGE_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::MANAGE_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::ACCEPT_PAYMENTS=>[self::VIEW_PAYMENTS],self::REFUND_CREDIT=>[self::VIEW_PAYMENTS],self::REFUND_STRIPE=>[self::VIEW_CUSTOMER_WALLETS],self::MANAGE_CREDIT_HOLDS=>[self::VIEW_CUSTOMER_WALLETS],self::MODERATE_EVENTS=>[self::VIEW_EVENTS],self::EXPORT_BOOKINGS=>[self::VIEW_BOOKINGS],self::EXPORT_PAYMENTS=>[self::VIEW_PAYMENTS],self::EXPORT_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::EXPORT_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::EXPORT_ANALYTICS=>[self::VIEW_ANALYTICS],self::EXPORT_EVENTS=>[self::VIEW_EVENTS]];
+        return [self::MANAGE_PAYOUTS=>[self::VIEW_WALLET],self::WITHDRAW_FUNDS=>[self::VIEW_WALLET],self::EXPORT_CATALOG=>[self::MANAGE_LISTINGS],self::MANAGE_BOOKINGS=>[self::VIEW_BOOKINGS],self::MANAGE_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::MANAGE_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::ACCEPT_PAYMENTS=>[self::VIEW_PAYMENTS],self::REFUND_CREDIT=>[self::VIEW_PAYMENTS],self::REFUND_STRIPE=>[self::VIEW_CUSTOMER_WALLETS],self::MANAGE_CREDIT_HOLDS=>[self::VIEW_CUSTOMER_WALLETS],self::MODERATE_EVENTS=>[self::VIEW_EVENTS],self::EXPORT_BOOKINGS=>[self::VIEW_BOOKINGS],self::EXPORT_PAYMENTS=>[self::VIEW_PAYMENTS],self::EXPORT_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::EXPORT_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::EXPORT_ANALYTICS=>[self::VIEW_ANALYTICS],self::EXPORT_EVENTS=>[self::VIEW_EVENTS]];
     }
 
     /** Roles that see the whole platform, unscoped. @return string[] */

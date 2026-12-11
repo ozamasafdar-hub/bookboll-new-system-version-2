@@ -116,7 +116,7 @@ it('blocks removal demotion and deactivation of the last active owner',function 
 it('rejects ownership escalation by managers staff and non-superadmin platform accounts',function (string $role) {
     [$b,$owner]=moBusiness(); $actor=moUser($role);
     if (in_array($role,['facility_admin','staff'])) BusinessMembership::create(['business_id'=>$b->id,'user_id'=>$actor->id,'role'=>$role,'scope'=>'all','status'=>'active']);
-    $this->actingAs($actor)->postJson("/api/admin/businesses/{$b->id}/invitations",['name'=>'Denied','email'=>'denied@example.test','role'=>'provider_admin'])->assertStatus(in_array($role,['admin','facility_admin'])?422:403);
+    $this->actingAs($actor)->postJson("/api/admin/businesses/{$b->id}/invitations",['name'=>'Denied','email'=>'denied@example.test','role'=>'provider_admin'])->assertForbidden();
     $this->putJson('/api/admin/users/'.$actor->id,['role'=>'provider_admin'])->assertForbidden();
     $this->putJson('/api/admin/users/'.$owner->id,['status'=>'inactive'])->assertForbidden();
 })->with(['facility_admin','staff','admin','country_admin']);

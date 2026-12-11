@@ -26,6 +26,8 @@ final class PaymentReportService
         $businessId = $platform ? null : AccessScope::businessId($actor);
         $venueIds = AccessScope::allowedVenueIds($actor);
         $query = Payment::query();
+        if ($pins=AccessScope::pinnedListingIds($actor)) $query->where(fn($q)=>$q->whereNull('booking_id')->orWhereHas('booking',fn($b)=>$b->whereIn('listing_id',$pins)));
+        if ($pins=AccessScope::pinnedProgramIds($actor)) $query->where(fn($q)=>$q->where(fn($w)=>$w->whereNull('subscription_id')->where(fn($s)=>$s->whereNull('source_type')->orWhere('source_type','!=','membership')))->orWhereHas('subscription',fn($s)=>$s->whereIn('program_id',$pins))->orWhereIn('financial_context->program_id',$pins));
         if ($venueIds !== null) {
             $programIds = AccessScope::scopedProgramIds($actor, $venueIds);
             $historicalOwner = !$platform && $businessId && $actor->hasRole('provider_admin');
@@ -97,7 +99,7 @@ final class PaymentReportService
             ksort($criteria);
             $capabilities = $actor->getAllPermissions()->pluck('name')->sort()->values()->all();
             $readScope = hash('sha256', json_encode([$scope, $capabilities, $actor->custom_permissions,
-                AccessScope::pinnedListingIds($actor), (bool)\App\Support\BusinessSupport::session()]));
+                AccessScope::pinnedListingIds($actor), AccessScope::pinnedProgramIds($actor), (bool)\App\Support\BusinessSupport::session()]));
             $part = 'response:'.hash('sha256',json_encode([$criteria,$analyticsOnly]));
             $data = PaymentReportCache::remember($readScope,$part,function () use ($request,$analyticsOnly) {
                 $build = clone $request;
@@ -118,7 +120,7 @@ final class PaymentReportService
         $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
-        $mayRefund = \App\Support\PaymentRefundAccess::allows($actor);
+        $mayRefund = \App\Support\PaymentRefundAccess::canRefund($actor);
         $mayOpenBookings = $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar']);
         $listingPins = AccessScope::pinnedListingIds($actor);
         $retainedArrivalBookings = $actor->hasRole('provider_admin') ? array_fill_keys(\App\Models\FinancialContract::where('subject_type','booking')
@@ -152,7 +154,7 @@ final class PaymentReportService
                     || ($request->user()?->hasRole('provider_admin') && (int)($row['business_id']??0)===(int)(AccessScope::businessId($request->user())??-1)))
                 && (!$listingPins || in_array((int)$row['listing_id'], $listingPins, true));
             $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'] && ($venueIds === null || in_array((int)$row['venue_id'],$venueIds,true) || isset($retainedArrivalBookings[(int)($row['booking_id']??0)]));
-            $row['can_review'] = $mayRefund && $row['category'] === 'unclassified';
+            $row['can_review'] = \App\Support\PaymentRefundAccess::allows($actor) && $row['category'] === 'unclassified';
             // Provider choices describe their customer payments and wallet adjustments.
             if ((!$receiptView || empty($row['wallet_charge'])) && (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge']))) {
                 $availableCollections[$row['collection_kind']] = true;

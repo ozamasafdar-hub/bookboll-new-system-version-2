@@ -469,7 +469,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::put('wallet-payouts/transactions/{id}', [WalletPayoutController::class, 'updateTransaction'])->name('wallet-payouts.transactions.update');
         });
 
-        Route::get('membership-listings', [\App\Http\Controllers\MembershipListingController::class, 'index'])->middleware('capability:view_listings,manage_listings');
+        Route::get('membership-listings', [\App\Http\Controllers\MembershipListingController::class, 'index'])->middleware('capability:view_subscriptions,manage_subscriptions,manage_listings');
         Route::get('membership-schedule', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'schedule'])
             ->middleware('capability:view_calendar,view_subscriptions,manage_subscriptions');
         Route::middleware('capability:view_subscriptions,manage_subscriptions')->group(function () {
@@ -502,7 +502,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::post('membership-listings/{id}/checkout', [\App\Http\Controllers\MembershipListingController::class, 'checkout'])->middleware('capability:manage_listings');
         Route::post('membership-listings/{id}/billing', [\App\Http\Controllers\MembershipListingController::class, 'billing'])->middleware('capability:manage_listings');
         // Memberships & subscriptions
-        Route::middleware('capability:view_listings,manage_listings')->group(function () {
+        Route::middleware('capability:view_subscriptions,manage_subscriptions')->group(function () {
             Route::get('subscriptions/dashboard', [ClassMembershipController::class, 'dashboard'])->name('subscriptions.dashboard');
             Route::post('subscriptions/dashboard', [ClassMembershipController::class, 'store'])->name('subscriptions.dashboard.store');
             Route::post('subscriptions/dashboard/bulk-cancel', [ClassMembershipController::class, 'bulkCancel'])->name('subscriptions.dashboard.bulk-cancel');
@@ -693,7 +693,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
 
         // Door check-in (admin app QR scanner)
         // Door check-in
-        Route::middleware('capability:view_listings,manage_listings')->group(function () {
+        Route::middleware('capability:view_subscriptions,manage_subscriptions')->group(function () {
             Route::prefix('checkin')->name('checkin.')->group(function () {
                 Route::get('lookup', [CheckInController::class, 'lookup'])->name('lookup');
                 Route::get('recent', [CheckInController::class, 'recent'])->name('recent');

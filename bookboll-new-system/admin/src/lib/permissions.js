@@ -81,21 +81,21 @@ const OPS_CAPS = [
 ]
 
 // ── Provider role tiers (each builds on the one below) ────────────────────────
-const VIEWER_CAPS = [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.VIEW_SUBSCRIPTIONS]
+const VIEWER_CAPS = [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.VIEW_SUBSCRIPTIONS, CAP.VIEW_CUSTOMERS, CAP.VIEW_PAYMENTS]
 const STAFF_CAPS = [
   ...VIEWER_CAPS, CAP.MANAGE_BOOKINGS, CAP.MANAGE_SUBSCRIPTIONS, CAP.MANAGE_CUSTOMERS, CAP.ACCEPT_PAYMENTS,
 ]
-// Supervisor adds catalog + promotions + moderation. Exports / website / wallet
+// Supervisor adds catalog and promotions. Exports / website / wallet
 // are NOT base — owner/manager grant them per-person (matrix "special permission").
 const SUPERVISOR_CAPS = [
-  ...STAFF_CAPS, CAP.MANAGE_LISTINGS, CAP.MANAGE_PROMOCODES, CAP.MODERATE_EVENTS,
+  ...STAFF_CAPS, CAP.MANAGE_LISTINGS, CAP.MANAGE_PROMOCODES,
 ]
-// Manager = the whole business except editing payout details (owner-grant only).
+// Manager handles operations and lower-role team members; wallet and exports are opt-in.
 const MANAGER_CAPS = [
-  ...SUPERVISOR_CAPS, ...ALL_EXPORTS,
-  CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS,
+  ...SUPERVISOR_CAPS,
+  CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.REFUND_CREDIT, CAP.VIEW_ANALYTICS,
 ]
-const OWNER_CAPS = [...MANAGER_CAPS, CAP.MANAGE_PAYOUTS]
+const OWNER_CAPS = [...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
 
 // Country Admin = super-equivalent BUT scoped to their countries, so they do NOT hold
 // the GLOBAL Bookboll-HQ content caps (one marketplace site/blog/catalog for everyone)
@@ -129,7 +129,7 @@ const ROLE_CAPS = {
   provider_viewer:     VIEWER_CAPS,
 
   // ── Legacy (pre-migration) — kept so existing rows keep working ──
-  senior_employee: [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.MANAGE_BOOKINGS, CAP.MANAGE_CUSTOMERS, CAP.ACCEPT_PAYMENTS],
+  senior_employee: [CAP.VIEW_CUSTOMERS, CAP.VIEW_PAYMENTS, CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.MANAGE_BOOKINGS, CAP.MANAGE_CUSTOMERS, CAP.ACCEPT_PAYMENTS],
   junior_employee: [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.MANAGE_BOOKINGS],
   guard:           [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS],
 }
@@ -159,7 +159,7 @@ export function effectiveCaps(role, overrides = null) {
   const revoke = new Set(overrides?.revoke || [])
   const set = new Set(base.filter(c => !revoke.has(c)))
   for (const g of (overrides?.grant || [])) if (!revoke.has(g)) set.add(g)
-  if (PLATFORM_ROLES.includes(role) || role === 'country_admin') {
+  if (ROLE_CAPS[role]) {
     const ceiling=roleCeiling(role)
     for (const c of set) if (!ceiling.includes(c)) set.delete(c)
     let changed=true
@@ -169,12 +169,19 @@ export function effectiveCaps(role, overrides = null) {
 }
 
 export function roleCeiling(role) {
+  if ([...PROVIDER_ROLES,'senior_employee','junior_employee','guard'].includes(role)) {
+    if (['provider_viewer','guard'].includes(role)) return [...VIEWER_CAPS,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS]
+    if (role==='provider_admin') return [...OWNER_CAPS]
+    if (role==='facility_admin') return OWNER_CAPS.filter(c=>c!==CAP.MANAGE_PAYOUTS)
+    return [...ROLE_CAPS[role],...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.REFUND_CREDIT,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
+  }
   if(role==='data_room') return [CAP.VIEW_ANALYTICS]
   if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
   if(role==='platform_staff') return ALL.filter(c=>![CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
   return ['admin','country_admin'].includes(role) ? ROLE_CAPS.admin : ALL
 }
 export const PLATFORM_DEPS = {
+  manage_payouts:[CAP.VIEW_WALLET],withdraw_funds:[CAP.VIEW_WALLET],export_catalog:[CAP.MANAGE_LISTINGS],
   manage_bookings:['view_bookings'],manage_subscriptions:['view_subscriptions'],manage_customers:['view_customers'],accept_payments:['view_payments'],refund_credit:['view_payments'],refund_stripe:['view_customer_wallets'],manage_credit_holds:['view_customer_wallets'],moderate_events:['view_events'],export_bookings:['view_bookings'],export_payments:['view_payments'],export_customers:['view_customers'],export_subscriptions:['view_subscriptions'],export_analytics:['view_analytics'],export_events:['view_events'],
 }
 // ── Page access ───────────────────────────────────────────────────────────────
@@ -241,16 +248,16 @@ export function canAccessPage(path, role, overrides = null) {
 // ── Human-facing capability metadata (My Team "Advanced" permission editor) ───
 // label = verb phrase; group = editor section; side = which role sides see it.
 export const CAP_INFO = {
-  [CAP.VIEW_ANALYTICS]: {label:'View analytics',group:'Reports',side:'platform'},
-  [CAP.VIEW_PAYMENTS]: {label:'View payments',group:'Operations',side:'platform'},
-  [CAP.VIEW_CUSTOMERS]: {label:'View customers',group:'Operations',side:'platform'},
-  [CAP.VIEW_EVENTS]: {label:'View events',group:'Operations',side:'platform'},
-  [CAP.REFUND_CREDIT]: {label:'Refund to Bookboll credit',group:'Refunds & wallets',side:'platform'},
+  [CAP.VIEW_ANALYTICS]: {label:'View analytics',group:'Reports',side: 'both'},
+  [CAP.VIEW_PAYMENTS]: {label:'View payments',group:'Operations',side: 'both'},
+  [CAP.VIEW_CUSTOMERS]: {label:'View customers',group:'Operations',side: 'both'},
+  [CAP.VIEW_EVENTS]: {label:'View events',group:'Operations',side: 'both'},
+  [CAP.REFUND_CREDIT]: {label:'Refund to Bookboll credit',group:'Refunds & wallets',side: 'both'},
   [CAP.REFUND_STRIPE]: {label:'Refund credit through Stripe (Customer wallets only)',group:'Refunds & wallets',side:'platform'},
   [CAP.VIEW_CUSTOMER_WALLETS]: {label:'View customer wallets',group:'Refunds & wallets',side:'platform'},
   [CAP.MANAGE_CREDIT_HOLDS]: {label:'Place or release credit holds',group:'Refunds & wallets',side:'platform'},
-  [CAP.EXPORT_ANALYTICS]: {label:'Export analytics',group:'Export data',side:'platform'},
-  [CAP.EXPORT_EVENTS]: {label:'Export events',group:'Export data',side:'platform'},
+  [CAP.EXPORT_ANALYTICS]: {label:'Export analytics',group:'Export data',side: 'both'},
+  [CAP.EXPORT_EVENTS]: {label:'Export events',group:'Export data',side: 'both'},
   [CAP.VIEW_CALENDAR]:        { label: 'View calendar',        group: 'Operations', side: 'both' },
   [CAP.VIEW_BOOKINGS]:        { label: 'View bookings',        group: 'Operations', side: 'both' },
   [CAP.MANAGE_BOOKINGS]:      { label: 'Manage bookings',      group: 'Operations', side: 'both' },
@@ -299,18 +306,7 @@ export function editableCapsForRole(role) {
 // A cap REQUIRES the caps listed (you can't manage bookings without viewing them,
 // can't edit payouts/withdraw without seeing the wallet, can't export what you
 // can't access). The editor cascades on these so a contradictory tick is impossible.
-export const CAP_DEPS = {
-  [CAP.MANAGE_BOOKINGS]:      [CAP.VIEW_BOOKINGS],
-  [CAP.ACCEPT_PAYMENTS]:      [CAP.VIEW_BOOKINGS],
-  [CAP.MANAGE_SUBSCRIPTIONS]: [CAP.VIEW_SUBSCRIPTIONS],
-  [CAP.MANAGE_PAYOUTS]:       [CAP.VIEW_WALLET],
-  [CAP.WITHDRAW_FUNDS]:       [CAP.VIEW_WALLET],
-  [CAP.EXPORT_BOOKINGS]:      [CAP.VIEW_BOOKINGS],
-  [CAP.EXPORT_SUBSCRIPTIONS]: [CAP.VIEW_SUBSCRIPTIONS],
-  [CAP.EXPORT_PAYMENTS]:      [CAP.ACCEPT_PAYMENTS],
-  [CAP.EXPORT_CUSTOMERS]:     [CAP.MANAGE_CUSTOMERS],
-  [CAP.EXPORT_CATALOG]:       [CAP.MANAGE_LISTINGS],
-}
+export const CAP_DEPS = PLATFORM_DEPS
 // reverse index: cap → caps that depend on it
 const CAP_DEPENDENTS = {}
 for (const [c, reqs] of Object.entries(CAP_DEPS)) for (const r of reqs) (CAP_DEPENDENTS[r] ||= []).push(c)
@@ -369,8 +365,8 @@ export const ROLE_INFO = {
     label: 'Manager', side: 'provider',
     tagline: 'Runs the business day-to-day',
     color: '#0891b2', bg: '#ecfeff',
-    can:    ['Everything for assigned venues — bookings, customers, payments, venues & programs, promotions', 'View payment setup & moderate events'],
-    cannot: ['Manage the business’s Stripe connection'],
+    can:    ['Everything for assigned venues — bookings, customers, payments, venues & programs, promotions', 'Refund to Bookboll credit and manage lower-role team members'],
+    cannot: ['Change bank details or ownership; grant access beyond their own', 'Wallet visibility and exports require permission'],
   },
   provider_supervisor: {
     label: 'Supervisor', side: 'provider',
@@ -390,7 +386,7 @@ export const ROLE_INFO = {
     label: 'Viewer', side: 'provider',
     tagline: 'Read-only',
     color: '#64748b', bg: '#f8fafc',
-    can:    ['View the calendar, bookings & members'],
+    can:    ['View assigned calendar, bookings, members, customers and payments'],
     cannot: ['Make any changes'],
   },
   // Legacy display (pre-migration users)

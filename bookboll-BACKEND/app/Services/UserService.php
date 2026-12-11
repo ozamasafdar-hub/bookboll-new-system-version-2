@@ -960,8 +960,8 @@ class UserService
             // are reflected: the json column the dashboard writes and the
             // user_venue pivot older members still hold.
             'assigned_location_ids' => AccessScope::pinnedVenueIds($user),
-            'assigned_listing_ids'  => [],
-            'assigned_program_ids'  => [],
+            'assigned_listing_ids'  => array_values((array) $user->assigned_listing_ids),
+            'assigned_program_ids'  => array_values((array) $user->assigned_program_ids),
             'plan'                  => 'free',
             'premium_since'         => null,
         ];
@@ -996,6 +996,10 @@ class UserService
             'venues'                 => 'nullable|array',
             // The dashboard's name for the same pins — accepted here too so a new
             // team member can be scoped at creation, not only on a later edit.
+            'assigned_listing_ids' => 'sometimes|nullable|array',
+            'assigned_listing_ids.*' => 'integer|exists:listings,id',
+            'assigned_program_ids' => 'sometimes|nullable|array',
+            'assigned_program_ids.*' => 'integer|exists:class_programs,id',
             'assigned_location_ids'   => 'sometimes|nullable|array',
             'assigned_location_ids.*' => 'numeric|exists:venues,id',
             'venues.*'               => 'numeric|exists:venues,id',
@@ -1081,6 +1085,7 @@ class UserService
                 ]);
             }
 
+            foreach (['assigned_listing_ids','assigned_program_ids'] as $scopeField) if (array_key_exists($scopeField,$formData)) $user->forceFill([$scopeField=>$formData[$scopeField]])->save();
             if (array_key_exists('assigned_location_ids', $formData)) {
                 $formData['venues'] = array_values(array_unique(array_map(
                     'intval', (array) ($formData['assigned_location_ids'] ?? [])
@@ -1227,7 +1232,7 @@ class UserService
 
             $venues = array_values(array_unique(array_map('intval', $formData['assigned_location_ids'] ?? $formData['venues'] ?? [])));
             $existing->venues()->sync($venues);
-            $existing->forceFill(['assigned_location_ids'=>$venues, 'custom_permissions'=>$formData['custom_permissions'] ?? null])->save();
+            $existing->forceFill(['assigned_listing_ids'=>$formData['assigned_listing_ids']??[], 'assigned_program_ids'=>$formData['assigned_program_ids']??[], 'assigned_location_ids'=>$venues, 'custom_permissions'=>$formData['custom_permissions'] ?? null])->save();
 
             // Same bridge as createUser(): a customer promoted to business staff
             // must be a member of that business, not only pointed at its owner.
@@ -1270,8 +1275,8 @@ class UserService
 
     private function validatedPermissionOverrides($request, string $role): array
     {
-        $provider = in_array($role, \App\Support\Capabilities::providerRoles(), true);
-        $caps = $provider ? \App\Support\Capabilities::ownerCaps() : \App\Support\Capabilities::ceiling($role);
+        \App\Support\ProviderTeamScope::validatePermissions($request,$role);
+        $caps = \App\Support\Capabilities::ceiling($role);
         return $request->validate([
             'custom_permissions' => 'sometimes|array:grant,revoke',
             'custom_permissions.grant' => 'sometimes|array', 'custom_permissions.revoke' => 'sometimes|array',
@@ -1316,6 +1321,10 @@ class UserService
             // are written, because a pin can arrive through either and
             // AccessScope::pinnedVenueIds() reads both — leaving one stale means a
             // venue you "removed" is still enforced.
+            'assigned_listing_ids' => 'sometimes|nullable|array',
+            'assigned_listing_ids.*' => 'integer|exists:listings,id',
+            'assigned_program_ids' => 'sometimes|nullable|array',
+            'assigned_program_ids.*' => 'integer|exists:class_programs,id',
             'assigned_location_ids'   => 'sometimes|nullable|array',
             'assigned_location_ids.*' => 'numeric|exists:venues,id',
             'business_name'          => 'nullable|string|max:150',
@@ -1343,7 +1352,7 @@ class UserService
                 'phone'  => array_key_exists('phone', $formData) ? $formData['phone'] : null,
             ], fn ($value) => $value !== null);
 
-            foreach (['platform_scope_all','assigned_city_ids','assigned_business_ids'] as $scopeField) if(array_key_exists($scopeField,$formData))$updateData[$scopeField]=$formData[$scopeField];
+            foreach (['platform_scope_all','assigned_city_ids','assigned_business_ids','assigned_listing_ids','assigned_program_ids'] as $scopeField) if(array_key_exists($scopeField,$formData))$updateData[$scopeField]=$formData[$scopeField];
             if (array_key_exists('custom_permissions', $formData)) $updateData['custom_permissions'] = $formData['custom_permissions'];
             if (array_key_exists('country_id', $formData)) {
                 $updateData['country_id'] = $formData['country_id'];

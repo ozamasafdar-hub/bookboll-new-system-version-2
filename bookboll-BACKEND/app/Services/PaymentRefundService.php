@@ -20,7 +20,7 @@ final class PaymentRefundService
 
     private function authorize($actor): void
     {
-        abort_unless(PaymentRefundAccess::canRefund($actor), 403, 'Refunds require a platform admin or the business owner/admin.');
+        abort_unless(PaymentRefundAccess::canRefund($actor), 403, 'Credit refund permission is required.');
         abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Online refunds are currently unavailable. No refund has been submitted.');
         app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');
     }
@@ -102,6 +102,8 @@ final class PaymentRefundService
     {
         [$charge, $account] = $this->charge($source);
         $payments = $this->chargePayments($source, $charge);
+        $visible=$this->report->authorizedQuery($actor)->whereIn('id',$payments->modelKeys())->pluck('id')->all();
+        abort_if(array_diff($payments->modelKeys(),$visible),403,'This checkout includes records outside your assigned access. Ask an authorised manager to refund it.');
         $this->assertWalletSafe($payments);
         if ($bookingScope === null) {
             $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
@@ -177,7 +179,7 @@ final class PaymentRefundService
     {
         if (PaymentRefundAccess::creditPlatform($actor)) return;
         abort_if($payments->contains('type','deposit'),403,'Online deposits are non-refundable. Cancel the selected booking without refunding its deposit. Only Bookboll platform staff can approve a deposit refund.');
-        $business=\App\Support\AccessScope::managedBusiness($actor);
+        $business=\App\Support\AccessScope::business($actor);
         abort_unless($business && $payments->every(fn($p)=>($p->financial_context['operator']??'')==='provider'
             && (int)($p->financial_context['business_id']??0)===(int)$business->id),403,'Only the original business may refund these receipts. Ask Bookboll to review exceptions.');
     }

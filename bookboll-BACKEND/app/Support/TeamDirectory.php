@@ -21,7 +21,14 @@ final class TeamDirectory
 
     public static function scope(Builder $query, User $actor): Builder
     {
-        if ($business = AccessScope::business($actor)) return self::forBusiness($query, $business);
+        if ($business = AccessScope::business($actor)) {
+            $query=self::forBusiness($query,$business);
+            if (AccessScope::pinnedVenueIds($actor) || AccessScope::pinnedListingIds($actor) || AccessScope::pinnedProgramIds($actor)) {
+                $ids=(clone $query)->get()->filter(fn($u)=>ProviderTeamScope::contains($actor,$u))->modelKeys();
+                $query->whereIn('users.id',$ids);
+            }
+            return $query;
+        }
         if (AccessScope::isProviderScoped($actor)) return $query->whereRaw('1 = 0');
         if (AccessScope::isGlobal($actor)) return $query;
         $ids=AccessScope::allowedVenueIds($actor)??[];
@@ -39,6 +46,7 @@ final class TeamDirectory
 
     public static function validateVenueGrant(Request $request, ?User $target = null, ?Business $business = null): void
     {
+        ProviderTeamScope::validate($request,$target,$business);
         $field = $request->has('assigned_location_ids') ? 'assigned_location_ids' : ($request->has('venues') ? 'venues' : null);
         $actor = $request->user();
         $business ??= $target ? AccessScope::business($target) : null;

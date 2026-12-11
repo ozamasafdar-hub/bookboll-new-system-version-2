@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 class PlatformRoleAccess
 {
     public function handle(Request $r,Closure $next) {
-        $u=$r->user();if(!$u || !AccessScope::isPlatform($u))return $next($r);
+        $u=$r->user();if(!$u || !AccessScope::isPlatform($u))return app(ProviderRoleAccess::class)->handle($r,$next);
         abort_unless($u->status===\App\Models\User::ACTIVE,403,'Your account is inactive.');
         $role=RoleGrantGuard::primaryTeamRole($u);if($role==='super_admin')return $next($r);
         if (!$r->is('api/admin/*')) {

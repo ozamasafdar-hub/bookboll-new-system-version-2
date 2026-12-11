@@ -82,7 +82,7 @@ class RoleGrantGuard
         }
         if (in_array($role, Capabilities::providerRoles(), true)) {
             // A provider manager may staff their own business; never above themselves.
-            return $isGlobal || self::rankOf($actor) >= self::rank($role);
+            return $isGlobal || self::rankOf($actor) > self::rank($role);
         }
 
         // Unknown / customer-side roles are not team roles.
@@ -104,14 +104,15 @@ class RoleGrantGuard
         if ($target->hasAnyRole(['super_admin','admin','country_admin'])) return AccountAdministration::isSuperAdmin($actor);
         if (AccountAdministration::isSuperAdmin($actor)) return true;
 
-        return self::rankOf($actor) >= self::rankOf($target);
+        return AccessScope::isProviderScoped($actor) ? ($actor->hasRole('provider_admin') || self::rankOf($actor) > self::rankOf($target)) : self::rankOf($actor) >= self::rankOf($target);
     }
 
     /** Direct account edits and removals have the directory's jurisdiction. */
     public static function mayAdministerAccount(User $actor, User $target): bool
     {
         if (!self::mayTouch($actor, $target)) return false;
-        if (AccessScope::businessId($actor) || AccessScope::isGlobal($actor)) return true;
+        if (AccessScope::businessId($actor)) return ProviderTeamScope::contains($actor,$target);
+        if (AccessScope::isGlobal($actor)) return true;
         if ($target->hasAnyRole(Capabilities::platformRoles())) {
             if (!$actor->hasAnyRole(['admin','country_admin']) || $target->platform_scope_all) return false;
             return PlatformScope::contains($actor,$target);

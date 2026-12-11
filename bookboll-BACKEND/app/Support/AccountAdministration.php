@@ -41,7 +41,7 @@ class AccountAdministration
         abort_if($request->has('password'), 422, 'Use Account security to change a password.');
         if ($target->id === $request->user()->id) {
             abort_if(($request->filled('role') && $request->role !== RoleGrantGuard::primaryTeamRole($target)) || ($request->filled('status') && $request->status !== User::ACTIVE), 422, 'Ask another authorised administrator to change your own access.');
-            foreach (['custom_permissions', 'platform_scope_all', 'assigned_city_ids', 'assigned_business_ids', 'assigned_country_ids', 'assigned_location_ids', 'venues', 'country_id'] as $field) {
+            foreach (['custom_permissions', 'platform_scope_all', 'assigned_city_ids', 'assigned_business_ids', 'assigned_country_ids', 'assigned_location_ids', 'assigned_listing_ids', 'assigned_program_ids', 'venues', 'country_id'] as $field) {
                 if (!$request->has($field)) continue;
                 $before = match ($field) {
                     'venues', 'assigned_location_ids' => AccessScope::pinnedVenueIds($target),

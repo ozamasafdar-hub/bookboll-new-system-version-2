@@ -449,7 +449,7 @@ class BusinessService
         $owner = $request->user();
         $business = $this->teamBusiness($request);
 
-        $members = \App\Support\TeamDirectory::forBusiness($this->user::query(), $business)
+        $members = \App\Support\TeamDirectory::scope($this->user::query(), $owner)
             ->latest()
             ->get()
             ->map(fn(User $u) => $this->userService->formatTeamUser($u))

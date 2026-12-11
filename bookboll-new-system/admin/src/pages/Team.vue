@@ -390,7 +390,7 @@ async function persistAdminUser(payload) {
     // Which venues this person may manage. Scoped roles only: for an owner or a
     // platform role the picker is hidden, and sending [] would strip their access.
     ...(isScopedRole(payload.role)
-      ? { assigned_location_ids: payload.assigned_location_ids || [] }
+      ? { assigned_location_ids: payload.assigned_location_ids || [], assigned_listing_ids: payload.assigned_listing_ids || [], assigned_program_ids: payload.assigned_program_ids || [] }
       : {}),
     ...(payload.business_name ? { business_name: payload.business_name } : {}),
     username: payload.username || null,
@@ -663,7 +663,7 @@ async function saveTeam() {
     // Venue pins, for the roles that are meant to be scoped. Omitted for the rest
     // so an unscoped role is never silently narrowed to nothing.
     ...(isScopedRole(teamForm.value.role)
-      ? { assigned_location_ids: teamForm.value.assigned_location_ids || [] }
+      ? { assigned_location_ids: teamForm.value.assigned_location_ids || [], assigned_listing_ids: teamForm.value.assigned_listing_ids || [], assigned_program_ids: teamForm.value.assigned_program_ids || [] }
       : {}),
   }
   const changes = selfEdit ? { name: body.name, email: body.email, phone: body.phone } : body

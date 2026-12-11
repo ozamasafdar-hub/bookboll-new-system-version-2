@@ -8,7 +8,7 @@ use App\Support\Capabilities;
  * Capability checks that mirror lib/permissions.js `can(cap, role, overrides)`.
  *
  * Resolution order, exactly as the dashboard does it:
- *   1. super_admin (and the legacy `admin`) always pass — an override must never
+ *   1. super_admin always passes — an override must never
  *      be able to lock the owner out.
  *   2. an explicit revoke wins over the role's base set.
  *   3. the role's base set.
@@ -56,7 +56,7 @@ trait HasCapabilities
         }
 
         $platformRole = \App\Support\RoleGrantGuard::primaryTeamRole($this);
-        $platform = in_array($platformRole,Capabilities::platformRoles(),true);
+        $platform = in_array($platformRole,array_merge(Capabilities::platformRoles(),Capabilities::providerRoles()),true);
         $overrides = $this->capabilityOverrides();
         $revoke = $overrides['revoke'];
 

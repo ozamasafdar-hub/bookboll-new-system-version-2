@@ -69,7 +69,7 @@ final class BusinessOwnership
             if ($wasOwner && $target->status === User::ACTIVE && ($removing || $role !== 'provider_admin' || $status !== User::ACTIVE)) self::keepActiveOwner($business,$target);
         }
         if ($role === 'provider_admin' && !$removing) {
-            abort_if($request->input('assigned_location_ids') || $request->input('venues') || $request->input('custom_permissions.grant') || $request->input('custom_permissions.revoke'),422,'Owners have full business access. Remove venue restrictions and custom permission overrides first.');
+            abort_if($request->input('assigned_listing_ids') || $request->input('assigned_program_ids') || $request->input('assigned_location_ids') || $request->input('venues') || $request->input('custom_permissions.grant') || $request->input('custom_permissions.revoke'),422,'Owners have full business access. Remove venue restrictions and custom permission overrides first.');
         }
     }
 

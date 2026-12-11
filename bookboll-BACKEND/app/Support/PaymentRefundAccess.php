@@ -15,7 +15,7 @@ final class PaymentRefundAccess
 
     public static function canRefund(?User $actor): bool
     {
-        return !BusinessSupport::session() && (self::creditPlatform($actor) || (bool) AccessScope::managedBusiness($actor));
+        return !BusinessSupport::session() && (self::creditPlatform($actor) || ($actor && $actor->hasCapability(Capabilities::REFUND_CREDIT) && AccessScope::isProviderScoped($actor) && AccessScope::businessId($actor)));
     }
 
     public static function creditPlatform(?User $actor): bool

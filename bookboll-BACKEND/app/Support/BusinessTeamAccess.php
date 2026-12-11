@@ -37,6 +37,8 @@ final class BusinessTeamAccess
     public static function validate(Request $request, array $options): array
     {
         $data = $request->validate([
+            'assigned_listing_ids'=>'sometimes|array','assigned_listing_ids.*'=>'integer|exists:listings,id',
+            'assigned_program_ids'=>'sometimes|array','assigned_program_ids.*'=>'integer|exists:class_programs,id',
             'phone' => 'nullable|string|max:30',
             'name' => 'required|string|max:100', 'email' => 'required|email|max:255|unique:users,email',
             'role' => ['required', Rule::in($options['roles'])],
@@ -47,6 +49,8 @@ final class BusinessTeamAccess
             'permissions.grant.*' => ['string', Rule::in($options['capabilities'])],
             'permissions.revoke.*' => ['string', Rule::in(Capabilities::ownerCaps())],
         ]);
+        ProviderTeamScope::validatePermissions($request,$data['role'],'permissions');
+        abort_if(array_diff($data['permissions']['grant']??[],Capabilities::ceiling($data['role'])),422,'These permissions are not available for this role.');
         $data['location_ids'] = array_values(array_unique(array_map('intval', $data['location_ids'] ?? [])));
         abort_if(!$options['all_venues_allowed'] && !$data['location_ids'], 422, 'Select the venues this person may access. Your account cannot grant whole-business access.');
         abort_if($data['role'] === 'provider_admin' && $data['location_ids'], 422, 'The owner must have whole-business access.');
