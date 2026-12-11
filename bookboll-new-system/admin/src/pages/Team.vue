@@ -29,6 +29,7 @@ import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
 import PermissionScopeEditor from '../components/PermissionScopeEditor.vue'
 import PlatformAccessEditor from '../components/PlatformAccessEditor.vue'
+import ProviderAccessEditor from '../components/ProviderAccessEditor.vue'
 import RoleSelect from '../components/RoleSelect.vue'
 import { usePagination } from '../lib/usePagination.js'
 import { ROLE_INFO, roleLabel as roleLabelFn, PLATFORM_ROLES, PROVIDER_ROLES, CAP, effectiveCaps } from '../lib/permissions.js'
@@ -373,6 +374,7 @@ function openAdminEdit(u) {
   triedSave.value = false
   clearDirty()
   showModal.value = true
+  if (PROVIDER_ROLES.includes(u.role)||u.business_id) loadProviderOptions(u)
 }
 // Persist via Laravel /admin/users (Sanctum).
 async function persistAdminUser(payload) {
@@ -543,6 +545,23 @@ const team        = ref([])
 const filterRole  = ref('')
 const filterLoc   = ref('')
 const teamForm    = ref(defaultTeamForm())
+const teamStatus = ref('')
+const providerOptionsLoading = ref(false)
+const providerOptionsReady = ref(false)
+const providerRoleIcons = {provider_admin:Crown,facility_admin:ShieldCheck,provider_supervisor:UsersRound,staff:User,provider_viewer:Eye}
+const providerEditorRoles = computed(()=>[...new Set([...assignableRoles.value.filter(r=>PROVIDER_ROLES.includes(r)),...(editing.value&&['senior_employee','junior_employee','guard'].includes(editing.value.role)?[editing.value.role]:[])])])
+async function loadProviderOptions(user) {
+  const business=businesses.value.find(b=>String(b.id)===String(user.business_id)||String(b.owner_user_id)===String(user.owner_user_id||user.id))
+  const id=user.business_id||business?.id
+  providerOptionsReady.value=false;listings.value=[];programs.value=[]
+  if(!id){formError.value='Business access settings could not be found.';return}
+  providerOptionsLoading.value=true;formError.value=''
+  try {
+    const res=await apiFetch(`/admin/businesses/${id}/invitation-options`)
+    if(!res.success)throw new Error(apiErr(res,'Could not load access choices.'))
+    listings.value=res.data.listings||[];programs.value=res.data.programs||[];providerOptionsReady.value=true
+  }catch(e){formError.value=e.message}finally{providerOptionsLoading.value=false}
+}
 watch(() => teamForm.value.role, role => { if (role === 'provider_admin') { teamForm.value.assigned_location_ids=[]; teamForm.value.custom_permissions={grant:[],revoke:[]}; if (!editing.value) teamForm.value.status='active' } })
 watch(() => adminForm.value.role, role => { if (role === 'provider_admin' && editing.value) { adminForm.value.assigned_location_ids=[]; adminForm.value.custom_permissions={grant:[],revoke:[]} } })
 
@@ -561,7 +580,7 @@ function defaultTeamForm() {
 // Scope options for the permission editor, limited to the relevant business.
 // Super admin: the owner picked in the form. Provider: their own business.
 const editorOwnerId = computed(() =>
-  isSuperAdmin.value ? (adminForm.value.owner_user_id || null) : currentOwnerUserId.value)
+  isPlatformSide.value ? (adminForm.value.owner_user_id || null) : currentOwnerUserId.value)
 // Venues on offer in the scope picker, for the company currently selected.
 //
 // Two things this has to get right, both of which produced an empty list:
@@ -586,10 +605,11 @@ const editorLocations = computed(() => {
 })
 const editorLocIdSet = computed(() => new Set(editorLocations.value.map(l => l.id)))
 const editorListings = computed(() => listings.value.filter(l => editorLocIdSet.value.has(l.location_id)))
-const editorPrograms = computed(() => programs.value.filter(p => editorLocIdSet.value.has(p.location_id)))
+const editorPrograms = computed(() => programs.value.filter(p => !p.location_id || editorLocIdSet.value.has(p.location_id)))
 
 const filteredTeam = computed(() => {
   let list = team.value
+  if (teamStatus.value) list = list.filter(u=>u.status===teamStatus.value)
   if (filterRole.value) list = list.filter(u => u.role === filterRole.value)
   // "Location" = who has access to this venue: scoped members via their
   // assigned_location_ids (the Access Scope picker), legacy members via the old
@@ -623,6 +643,8 @@ function openTeamNew() {
   teamForm.value = defaultTeamForm()
   if (!assignableRoles.value.includes(teamForm.value.role)) teamForm.value.role = assignableRoles.value[0] || ''
   if (providerVenueLimited.value) teamForm.value.assigned_location_ids = [...assignedLocationIds.value]
+  teamForm.value.assigned_listing_ids=[...(currentUser.value?.assigned_listing_ids||[])]
+  teamForm.value.assigned_program_ids=[...(currentUser.value?.assigned_program_ids||[])]
   triedSave.value = false
   clearDirty()
   showModal.value = true
@@ -754,8 +776,8 @@ async function load() {
     // The owner's venues, for the scope picker.
     locations.value = (teamRes.data?.venues || [])
       .map(v => ({ ...v, owner_user_id: v.owner_user_id ?? ownerId }))
-    listings.value = []
-    programs.value = []
+    listings.value = teamRes.data?.listings || []
+    programs.value = teamRes.data?.programs || []
   }
   } catch (e) { loadError.value = e.message || 'The directory could not be loaded.' } finally { loadingDirectory.value = false }
 }
@@ -922,12 +944,11 @@ const roleInfo   = (r) => TEAM_ROLES.find(x => x.value === r) || { label: r, col
 const locName    = (id) => locations.value.find(l => l.id === id)?.name || '—'
 // Human summary of a user's location scope (assigned_location_ids; empty = all).
 function scopeSummary(u) {
-  if (u?.role === 'provider_admin') return 'All venues · full business access'
-  const ids = u?.assigned_location_ids || []
-  if (!ids.length) return u?.location_id ? locName(u.location_id) : 'All locations'
-  if (ids.length === 1) return locName(ids[0])
-  return `${ids.length} locations`
+  if (u?.role === 'provider_admin') return 'Whole business'
+  const venues=u?.assigned_location_ids||[],listings=u?.assigned_listing_ids||[],programs=u?.assigned_program_ids||[]
+  return [venues.length===1?locName(venues[0]):venues.length?venues.length+' venues':u?.location_id?locName(u.location_id):'All venues',listings.length?listings.length+' booking listings':null,programs.length?programs.length+' membership programs':null].filter(Boolean).join(' · ')
 }
+
 const countryName = (id) => countries.value.find(c => c.id === id)?.name
 const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); return o?.username ? `@${o.username}` : o?.full_name || '—' }
 
@@ -1098,6 +1119,7 @@ function avatarColor(id) {
       <BusinessAssignment v-if="assignmentBusiness" :business="assignmentBusiness" @close="assignmentBusiness=null" @assigned="assignmentSaved"/>
       <!-- Admin modal -->
       <PlatformAccessEditor v-if="showModal && PLATFORM_ROLES.includes(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
+      <ProviderAccessEditor v-else-if="showModal && editing && (PROVIDER_ROLES.includes(adminForm.role)||editing.business_id)" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :locations="editorLocations" :listings="editorListings" :programs="editorPrograms" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :business-name="editing.business_name||businesses.find(b=>String(b.id)===String(editing.business_id))?.name||'Business team'" :warning="adminAccessWarning" :error="formError" :saving="saving" :loading="providerOptionsLoading||!providerOptionsReady" @retry="loadProviderOptions(editing)" @close="requestCloseTeamModal" @save="saveAdmin"/>
       <div v-else-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
         <div class="modal team-dialog" v-dialog="requestCloseTeamModal" @input="markDirty" @change="markDirty">
           <div class="modal-header">
@@ -1257,19 +1279,20 @@ function avatarColor(id) {
     <template v-else>
       <div class="page-header">
         <div>
-          <h1 class="page-title">My Team</h1>
-          <div class="page-subtitle">Owners share full business access. Managers and staff work within their assigned permissions.</div>
+          <h1 class="page-title">My team</h1>
+          <div class="page-subtitle">Manage who works in your business and what they can access.</div>
         </div>
-        <button class="btn btn-primary" @click="openTeamNew"><Plus :size="15" />{{ actorRole === 'provider_admin' ? 'Add owner or staff' : 'Add team member' }}</button>
+        <button class="btn btn-primary" :disabled="loadingDirectory||!!loadError" @click="openTeamNew"><Plus :size="15" />{{ actorRole === 'provider_admin' ? 'Add owner or staff' : 'Add team member' }}</button>
       </div>
 
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
       <p v-if="loadingDirectory" class="directory-results" role="status">Loading your team…</p>
       <div class="directory-quick-filters provider-role-filters" aria-label="Filter team by role">
-        <button :aria-pressed="!filterRole" @click="filterRole=''">All members <b>{{ team.length }}</b></button>
-        <button v-for="r in TEAM_ROLES" :key="r.value" :aria-pressed="filterRole===r.value" @click="filterRole=r.value">{{ r.label }} <b>{{ countByRole[r.value] }}</b></button>
+        <button :aria-pressed="!filterRole" @click="filterRole=''"><UsersRound :size="17"/>All members <b>{{ team.length }}</b></button>
+        <button v-for="r in TEAM_ROLES" :key="r.value" :aria-pressed="filterRole===r.value" @click="filterRole=r.value"><component :is="providerRoleIcons[r.value]" :size="17"/>{{ r.label }} <b>{{ countByRole[r.value] }}</b></button>
       </div>
 
+      <details class="team-role-guide provider-guide"><summary><ShieldCheck :size="17"/>Understand roles & access<ChevronDown :size="16"/></summary><div class="provider-guide-grid"><div v-for="r in TEAM_ROLES" :key="r.value"><component :is="providerRoleIcons[r.value]" :size="20"/><strong>{{r.label}}</strong><p>{{r.desc}}</p></div></div><p>Empty scope means the whole business. Stripe refunds are platform-only; bank settings stay with owners.</p></details>
       <!-- Toolbar -->
       <FilterBar
         v-model:search="search"
@@ -1277,11 +1300,11 @@ function avatarColor(id) {
         v-model:city="filterCity"
         :countries="countries"
         :cities="cities"
-        :extra-count="(filterRole ? 1 : 0) + (filterLoc ? 1 : 0)"
+        :extra-count="(filterRole ? 1 : 0) + (filterLoc ? 1 : 0) + (teamStatus ? 1 : 0)"
         search-placeholder="Search by name or email..."
-        @clear="filterRole = ''; filterLoc = ''"
+        @clear="filterRole = ''; filterLoc = ''; teamStatus = ''"
       >
-        <div class="lf-selects">
+        <div class="lf-selects"><div class="lf-field"><label>Status</label><select class="filter-select" v-model="teamStatus"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
           <div class="lf-field"><label>Role</label>
             <select class="filter-select" v-model="filterRole">
               <option value="">All roles</option>
@@ -1315,18 +1338,16 @@ function avatarColor(id) {
                 <div class="team-email">{{ u.email }}</div>
               </div>
               <div class="team-card-menu">
-                <button v-if="assignableRoles.includes(u.role) || (['senior_employee','junior_employee','guard'].includes(u.role) && ['provider_admin','facility_admin'].includes(actorRole))" class="btn-icon" @click="openTeamEdit(u)" :aria-label="'Edit access for ' + u.full_name" title="Edit"><Edit2 :size="15" /></button>
+                <button v-if="assignableRoles.includes(u.role) || (['senior_employee','junior_employee','guard'].includes(u.role) && ['provider_admin','facility_admin'].includes(actorRole))" class="btn-icon" @click="openTeamEdit(u)" :aria-label="'Edit access for ' + u.full_name" title="Edit access"><Edit2 :size="15" /><span>Edit access</span></button>
                 <button v-if="String(u.id)!==String(currentUser?.id) && (assignableRoles.includes(u.role) || (['senior_employee','junior_employee','guard'].includes(u.role) && ['provider_admin','facility_admin'].includes(actorRole)))" class="btn-icon danger" :disabled="!!ownerAccessWarning(u, team, currentUser?.id)" @click="removeTeam(u)" :aria-label="'Remove access for ' + u.full_name"  :title="ownerAccessWarning(u, team, currentUser?.id) || 'Remove team access'"><Trash2 :size="15" /></button>
               </div>
             </div>
             <div class="team-card-body">
               <span class="role-pill" :style="`background:${roleInfo(u.role).bg}; color:${roleInfo(u.role).color}; border-color:${roleInfo(u.role).color}22`">
-                <Shield v-if="u.role==='facility_admin'" :size="11" />
-                <UserCog v-else-if="u.role==='senior_employee'" :size="11" />
-                <User v-else :size="11" />
+                <component :is="providerRoleIcons[u.role]||User" :size="14"/>
                 {{ roleInfo(u.role).label }}
               </span>
-              <span v-if="u.is_primary_owner" class="primary-owner-label">Primary contact</span><span v-if="u.status !== 'active'" class="status-pill status-inactive">Inactive</span>
+              <span v-if="(u.custom_permissions?.grant?.length||0)+(u.custom_permissions?.revoke?.length||0)" class="provider-custom">Custom permissions</span><span v-if="String(u.id)===String(currentUser?.id)" class="primary-owner-label">You</span><span v-if="u.is_primary_owner" class="primary-owner-label">Primary contact</span><span v-if="u.status !== 'active'" class="status-pill status-inactive">Inactive</span>
             </div>
             <div class="team-card-footer">
               <div class="team-meta"><MapPin :size="12" /><span>{{ scopeSummary(u) }}</span></div>
@@ -1338,54 +1359,15 @@ function avatarColor(id) {
         <PaginationBar v-if="filteredTeam.length > 0" :page="teamPage" :perPage="teamPerPage" :totalPages="teamTotalPages" :total="filteredTeam.length" :visiblePages="teamVisiblePages" @update:perPage="teamPerPage=$event" @goTo="teamGoTo" />
       </template>
 
-      <!-- Provider modal -->
-      <div v-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
-        <div class="modal team-dialog" v-dialog="requestCloseTeamModal" @input="markDirty" @change="markDirty">
-          <div class="modal-header">
-            <div class="modal-title">{{ editing ? 'Edit team member' : actorRole === 'provider_admin' ? 'Add owner or staff' : 'Add team member' }}</div>
-            <button class="btn-icon" @click="requestCloseTeamModal" aria-label="Close"><X :size="18" /></button>
-          </div>
-          <div class="modal-body">
-            <div class="form-row">
-              <div class="form-group"><label class="form-label">Full name <span class="required">*</span></label><input aria-label="Full name" v-model="teamForm.full_name" :class="{ 'input-invalid': triedSave && !teamForm.full_name }" placeholder="Jane Smith" /></div>
-              <div class="form-group"><label class="form-label">Email <span class="required">*</span></label><input aria-label="Email" v-model="teamForm.email" type="email" :class="{ 'input-invalid': triedSave && !teamForm.email }" placeholder="jane@example.com" /></div>
-            </div>
-            <div class="form-row">
-              <div class="form-group"><label class="form-label">Phone</label><input aria-label="Phone" v-model="teamForm.phone" placeholder="+971 50 123 4567" /></div>
-              <div class="form-group"><label class="form-label">Status</label>
-                <select aria-label="Team member status" v-model="teamForm.status" :disabled="!!teamAccessWarning || (!editing && teamForm.role==='provider_admin')"><option value="active">Active</option><option value="inactive">Inactive</option></select>
-              </div>
-            </div>
-            <div class="form-group team-role-field"><label class="form-label">Business role</label><RoleSelect v-model="teamForm.role" :roles="assignableRoles" :disabled="!!teamAccessWarning" inline /></div>
-            <p v-if="teamAccessWarning" class="team-help access-guidance">{{ teamAccessWarning }} Contact details remain editable.</p>
-            <!-- Per-user permissions + location/listing/program scope -->
-            <p class="refund-access"><strong>Online refunds</strong>{{ refundAccessText(teamForm.role, true) }}</p>
-            <p v-if="teamForm.role === 'provider_admin'" class="team-help">Owners have full access to all venues, website settings, payments and the team. At least one owner must stay active.</p>
-            <PermissionScopeEditor v-else-if="!teamAccessWarning"
-              :role="teamForm.role"
-              :allow-whole-business="!providerVenueLimited"
-              v-model:permissions="teamForm.custom_permissions"
-              v-model:locationIds="teamForm.assigned_location_ids"
-              v-model:listingIds="teamForm.assigned_listing_ids"
-              v-model:programIds="teamForm.assigned_program_ids"
-              :available-locations="editorLocations"
-              :available-listings="editorListings"
-              :available-programs="editorPrograms"
-            />
-            <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-secondary" @click="requestCloseTeamModal">Cancel</button>
-            <button class="btn btn-primary" :disabled="!teamForm.full_name || !teamForm.email || saving" @click="saveTeam">{{ saving ? 'Saving…' : editing ? 'Save changes' : 'Add team member' }}</button>
-          </div>
-        </div>
-      </div>
+      <ProviderAccessEditor v-if="showModal" :model-value="teamForm" @update:model-value="teamForm=$event;markDirty()" :editing="editing" :roles="providerEditorRoles" :locations="editorLocations" :listings="editorListings" :programs="editorPrograms" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :allow-whole-business="!providerVenueLimited" :required-listing-ids="currentUser?.assigned_listing_ids||[]" :required-program-ids="currentUser?.assigned_program_ids||[]" :business-name="currentUser?.business_name||'Your business team'" :warning="teamAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveTeam"/>
     </template>
 
   </div>
 </template>
 
 <style scoped>
+.provider-role-filters button{display:flex;align-items:center;gap:8px;min-height:46px}.provider-guide{margin:0 0 20px;border:1px solid var(--border);border-radius:12px;padding:12px 16px;background:var(--surface)}.provider-guide summary{cursor:pointer}.provider-guide summary svg:last-child{margin-left:auto}.provider-guide>p{font-size:12px;color:var(--text-muted);line-height:1.6}.provider-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;padding:18px 0 6px}.provider-guide-grid>div{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;font-size:13px}.provider-guide-grid svg{color:var(--primary-ink)}.provider-guide-grid p{grid-column:1/-1;font-size:12px;line-height:1.5;margin:0;color:var(--text-muted)}.provider-custom{font-size:11px;color:#6952aa;background:#f0ebfc;border-radius:5px;padding:4px 6px}.team-card .team-card-menu .btn-icon:first-child{width:auto;display:inline-flex;gap:6px;padding:8px;color:var(--primary-ink);font-size:12px;min-height:44px}.team-card .team-card-menu .btn-icon.danger{min-width:44px;min-height:44px}.team-card .team-card-header{flex-wrap:wrap}.team-card .team-card-info{min-width:0}.team-card .team-email{overflow-wrap:anywhere}.team-card .team-card-menu{margin-left:auto}.team-card .team-meta{align-items:flex-start;line-height:1.6}.team-card .team-meta svg{flex-shrink:0;margin-top:3px}@media(max-width:600px){.team-grid{grid-template-columns:minmax(0,1fr)!important}.team-card .team-card-menu{width:100%;justify-content:flex-end}.provider-guide-grid{grid-template-columns:1fr}.team-card .team-card-body{flex-wrap:wrap}}
+
 .platform-role-filters{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 14px;margin-bottom:4px;scrollbar-width:thin}.platform-role-filter{display:flex;align-items:center;gap:9px;flex-shrink:0;min-height:48px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit;font-size:13px}.platform-role-filter b{font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}.platform-role-filter[aria-pressed=true]{border-color:#245fe5;color:var(--primary-ink,#245fe5);background:color-mix(in srgb,var(--surface) 94%,#245fe5);font-weight:700}.platform-role-filter:focus-visible{outline:2px solid #245fe5;outline-offset:2px}.platform-role-badge{gap:6px;padding:6px 9px;font-size:12px}.team-role-guide summary{display:flex;align-items:center;gap:8px;min-height:42px}.team-role-guide dl{line-height:1.6}.platform-directory .row-actions{flex-wrap:wrap}.platform-directory .account-identity small{overflow-wrap:anywhere}.platform-directory .btn{min-height:38px}@media(max-width:650px){.platform-directory .row-actions .btn{min-height:44px}.platform-role-filter{padding:10px 12px}.platform-directory td[data-label=Scope]{line-height:1.6}}
 .directory-header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
 .directory-header p { margin-bottom:0; }

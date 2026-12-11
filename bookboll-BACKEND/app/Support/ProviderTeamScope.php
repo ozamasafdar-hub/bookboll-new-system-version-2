@@ -8,6 +8,21 @@ use Illuminate\Validation\ValidationException;
 /** Provider delegation can only narrow an actor's business and record access. */
 final class ProviderTeamScope
 {
+    /** Picker data uses the same tenant and record limits as submitted assignments. */
+    public static function options(User $actor, Business $business, array $venueIds): array
+    {
+        $listings=Listing::whereIn('venue_id',$venueIds);
+        if ($pins=AccessScope::pinnedListingIds($actor)) $listings->whereIn('id',$pins);
+        $programIds=AccessScope::scopedProgramIds($actor,$venueIds);
+        $ownerId=BusinessMembershipSync::ownerUserIdForBusiness($business->id);
+        $programs=\App\Models\ClassProgram::whereIn('id',$programIds)->where(function($q) use($venueIds,$ownerId,$actor){
+            $q->whereIn('venue_id',$venueIds);
+            if ($ownerId && !AccessScope::pinnedVenueIds($actor)) $q->orWhere(fn($p)=>$p->whereNull('venue_id')->where('owner_user_id',$ownerId));
+        });
+        return ['listings'=>$listings->orderBy('name')->get(['id','name','venue_id as location_id']),
+            'programs'=>$programs->orderBy('name')->get(['id','name','venue_id as location_id'])];
+    }
+
     public static function contains(User $actor, User $target): bool
     {
         if (AccessScope::businessId($actor)!==AccessScope::businessId($target)) return false;

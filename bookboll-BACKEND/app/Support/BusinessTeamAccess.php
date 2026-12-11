@@ -26,9 +26,11 @@ final class BusinessTeamAccess
             ->when($scopeOwner, fn ($q) => $q->orWhere(fn ($legacy) => $legacy->whereNull('business_id')->where('owner_user_id', $scopeOwner))));
         $allowed = AccessScope::allowedVenueIds($actor);
         if ($allowed !== null) $venues->whereIn('id', $allowed);
+        $venues=$venues->orderBy('name')->get(['id','name']);
         return [
             'roles' => $roles, 'has_owner' => (bool) $owner,
-            'venues' => $venues->orderBy('name')->get(['id', 'name'])->toArray(),
+            'venues' => $venues->toArray(),
+            ...ProviderTeamScope::options($actor,$business,$venues->modelKeys()),
             'all_venues_allowed' => !AccessScope::isProviderScoped($actor) || AccessScope::pinnedVenueIds($actor) === [],
             'capabilities' => array_values(array_intersect(Capabilities::ownerCaps(), $actor->capabilities())),
         ];

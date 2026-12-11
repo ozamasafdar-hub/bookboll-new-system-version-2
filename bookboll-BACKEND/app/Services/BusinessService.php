@@ -465,6 +465,7 @@ class BusinessService
         return sendSuccess('Team fetched successfully', [
             'users'  => $members,
             'venues' => $venues,
+            ...\App\Support\ProviderTeamScope::options($owner,$business,$venues->modelKeys()),
         ]);
     }
 
