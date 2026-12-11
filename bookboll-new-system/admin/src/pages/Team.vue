@@ -364,6 +364,12 @@ function openAdminEdit(u) {
     assigned_listing_ids:  [...(u.assigned_listing_ids  || [])],
     assigned_program_ids:  [...(u.assigned_program_ids  || [])],
   }
+  // Represent legacy unrestricted access with empty fields. New selections must
+  // narrow access instead of being overridden by a hidden global flag.
+  if (PLATFORM_ROLES.includes(u.role) && u.platform_scope_all && !adminAccessWarning.value) {
+    adminForm.value.platform_scope_all = false
+    for (const key of ['assigned_country_ids','assigned_city_ids','assigned_business_ids','assigned_location_ids']) adminForm.value[key] = []
+  }
   triedSave.value = false
   clearDirty()
   showModal.value = true
@@ -1091,7 +1097,7 @@ function avatarColor(id) {
       <BusinessSupportDialog v-if="supportBusiness && isSuperAdmin" :business="supportBusiness" @close="supportBusiness=null" />
       <BusinessAssignment v-if="assignmentBusiness" :business="assignmentBusiness" @close="assignmentBusiness=null" @assigned="assignmentSaved"/>
       <!-- Admin modal -->
-      <PlatformAccessEditor v-if="showModal && PLATFORM_ROLES.includes(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :superadmin="isSuperAdmin" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
+      <PlatformAccessEditor v-if="showModal && PLATFORM_ROLES.includes(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
       <div v-else-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
         <div class="modal team-dialog" v-dialog="requestCloseTeamModal" @input="markDirty" @change="markDirty">
           <div class="modal-header">
@@ -1198,14 +1204,12 @@ function avatarColor(id) {
               Provider admins set their country in the Company details section above.
             -->
             <section v-if="PLATFORM_ROLES.includes(adminForm.role) && adminForm.role!=='super_admin' && !adminAccessWarning">
-              <label v-if="isSuperAdmin" class="form-label"><input type="checkbox" v-model="adminForm.platform_scope_all" /> Entire platform</label>
-              <p v-else-if="adminForm.platform_scope_all" class="field-hint">Entire-platform access can only be changed by Superadmin.</p>
-              <template v-if="!adminForm.platform_scope_all">
+              <div>
                 <div class="form-group"><label class="form-label">Countries</label><MultiSelect v-model="adminForm.assigned_country_ids" :options="countries.map(c=>({value:c.id,label:c.name}))" placeholder="Choose countries" /></div>
                 <div class="form-group"><label class="form-label">Cities</label><MultiSelect v-model="adminForm.assigned_city_ids" :options="cities.filter(c=>!adminForm.assigned_country_ids.length || adminForm.assigned_country_ids.includes(Number(c.country_id))).map(c=>({value:c.id,label:c.name}))" placeholder="Narrow to cities" /></div>
                 <div class="form-group"><label class="form-label">Businesses</label><MultiSelect v-model="adminForm.assigned_business_ids" :options="businesses.map(b=>({value:Number(b.id),label:b.name || b.business_name}))" placeholder="Narrow to businesses" /></div>
                 <p class="field-hint">Selected countries, cities, businesses and venues narrow access together. With no assignment, all locations are accessible within the role’s permissions.</p>
-              </template>
+              </div>
             </section>
             <div class="grid grid-2" v-if="['super_admin'].includes(adminForm.role)">
               <div class="form-group"><label class="form-label">Country</label>
