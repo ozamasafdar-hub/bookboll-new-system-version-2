@@ -121,6 +121,7 @@ final class PaymentReportService
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
         $mayRefund = \App\Support\PaymentRefundAccess::canRefund($actor);
+        $mayReview = \App\Support\PaymentRefundAccess::allows($actor);
         $mayOpenBookings = $actor->hasAnyCapability(['view_bookings','manage_bookings','view_calendar']);
         $listingPins = AccessScope::pinnedListingIds($actor);
         $retainedArrivalBookings = $actor->hasRole('provider_admin') ? array_fill_keys(\App\Models\FinancialContract::where('subject_type','booking')
@@ -154,7 +155,7 @@ final class PaymentReportService
                     || ($request->user()?->hasRole('provider_admin') && (int)($row['business_id']??0)===(int)(AccessScope::businessId($request->user())??-1)))
                 && (!$listingPins || in_array((int)$row['listing_id'], $listingPins, true));
             $row['can_collect'] = $row['can_collect'] && $row['can_view_booking'] && ($venueIds === null || in_array((int)$row['venue_id'],$venueIds,true) || isset($retainedArrivalBookings[(int)($row['booking_id']??0)]));
-            $row['can_review'] = \App\Support\PaymentRefundAccess::allows($actor) && $row['category'] === 'unclassified';
+            $row['can_review'] = $mayReview && $row['category'] === 'unclassified';
             // Provider choices describe their customer payments and wallet adjustments.
             if ((!$receiptView || empty($row['wallet_charge'])) && (!$providerView || $row['recipient_kind'] === 'provider' || $row['category'] === 'unclassified' || !empty($row['wallet_charge']))) {
                 $availableCollections[$row['collection_kind']] = true;

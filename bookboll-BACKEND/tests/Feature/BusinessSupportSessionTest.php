@@ -149,10 +149,12 @@ it('uses the scoped bearer even when a superadmin web cookie is also authenticat
 
 it('allows fee evidence generation in a support session but still uses its scoped identity',function () {
     $f=bsFixture(); $token=bsStart($f)['token'];
-    $this->mock(\App\Services\StripeFeeEvidence::class,function($mock)use($f){
-        $mock->shouldReceive('request')->once()->withArgs(fn($actor,$id)=>$actor->id===$f[1]->id && $id===987654)
+    $payment=\App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::create(['payment_id'=>'QA-SUPPORT-EVIDENCE','user_id'=>$f[1]->id,'type'=>'full','amount'=>10,'currency'=>'QAR','method'=>'online','status'=>'paid','financial_context'=>['business_id'=>$f[2]->id]]));
+    $this->mock(\App\Services\StripeFeeEvidence::class,function($mock)use($f,$payment){
+        $mock->shouldReceive('request')->once()->withArgs(fn($actor,$id)=>$actor->id===$f[1]->id && $id===$payment->id)
             ->andReturn(['status'=>'waiting']);
     });
-    bsRequest($token,'POST','/api/admin/payments/987654/fee-report')->assertOk()->assertJsonPath('data.status','waiting');
-    bsRequest($token,'POST','/api/admin/payments/987654/refund')->assertForbidden();
+    bsRequest($token,'POST','/api/admin/payments/'.$payment->id.'/fee-report')->assertOk()->assertJsonPath('data.status','waiting');
+    bsRequest($token,'POST','/api/admin/payments/'.$payment->id.'/refund')->assertForbidden();
+    bsRequest($token,'POST','/api/admin/payments/987654/fee-report')->assertNotFound();
 });
