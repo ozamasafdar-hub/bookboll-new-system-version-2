@@ -69,7 +69,11 @@ class VerifyCustomerWalletPreview extends Command
             $this->same((int)$payout->amount_minor,3600,'Month end reserves cleared credit provider share');
             $this->same($payout->fresh()->status,'pending','Superadmin approval remains required');
             $this->same($ledger->requestMonthEnd($wallet,$clock),null,'Month-end request is idempotent');
+            $companyBeforeReturn=app(BookbollWallet::class)->balances($account)['cash_minor'];
             $creditService->cancelBooking($b,true);$this->same($use->fresh()->state,'returned','Bookboll returns credit despite a reserved provider payout');
+            $this->same($ledger->balances($wallet)['owed_minor'],0,'A payout reservation is not provider debt');
+            $this->same(\App\Models\BusinessWalletDebt::where('business_id',$business->id)->count(),0,'Reserved payout refund creates no artificial advance');
+            $this->same(app(BookbollWallet::class)->balances($account)['cash_minor'],$companyBeforeReturn+3600,'Reserved payout refund restores company credit backing exactly');
             $payout->update(['status'=>'cancelled']);$creditService->reconcileReturns($b->id);
             $this->same($use->fresh()->state,'returned','Cancelled reservation restores funded credit');
             $this->same($available(),$host,'Refund restores exact AUD debit');
@@ -79,9 +83,14 @@ class VerifyCustomerWalletPreview extends Command
             $ledger->entry($wallet,'qa-credit-paid-'.$id,'payout',-3600,now(),['stripe_settlement_required'=>false]);
             $creditService->cancelBooking($b2,true);$use2=CreditUse::where('booking_id',$b2->id)->firstOrFail();
             $this->same($use2->state,'returned','Bookboll advances credit after provider payout');
+            $this->same($ledger->balances($wallet)['owed_minor'],3600,'Completed payout refund records the provider shortfall');
+            $this->same((int)\App\Models\BusinessWalletDebt::where('business_id',$business->id)->sum('amount_minor'),3600,'Only the completed payout needs a company advance');
+            $creditService->cancelBooking($b2,true);
+            $this->same(\App\Models\BusinessWalletDebt::where('business_id',$business->id)->count(),1,'Refund replay cannot duplicate advance debt');
             $recovery=$ledger->entry($wallet,'qa-credit-recovery-'.$id,'online_payment',3600,now()->addDay(),['stripe_settlement_required'=>false]);
             $creditService->reconcileReturns($b2->id);$this->same($use2->fresh()->state,'returned','Uncleared recovery does not delay customer credit');
             $recovery->update(['available_at'=>now()->subSecond()]);$creditService->reconcileReturns($b2->id);
+            $this->same($ledger->balances($wallet)['owed_minor'],0,'Cleared future income offsets provider debt');
             $this->same($use2->fresh()->state,'returned','Cleared provider recovery funds the refund');
             $this->same($available(),$host,'Recovered refund restores exact AUD amount');
             $mixed=$makeBooking('provider',(int)($host*5/2)+2000);$q=app(CustomerCreditQuote::class)->create($user,'QAR',(int)($host*5/2)+2000);$creditService->reserve($user,[$mixed->id],$q['id']);

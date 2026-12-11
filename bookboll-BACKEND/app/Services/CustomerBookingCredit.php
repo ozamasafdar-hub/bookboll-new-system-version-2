@@ -480,13 +480,15 @@ class CustomerBookingCredit
             if ($use->state==='spent') {
                 $ctx=$use->payment->financial_context;
                 $wallet=($ctx['operator']??'')==='provider'?app(BusinessWalletLedger::class)->wallet((int)$ctx['business_id'],'AUD'):null;
-                $before=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
+                $before=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['owed_minor']:0;
                 $use->update(['metadata'=>array_merge($use->metadata??[],['return_retains_platform_fee'=>$retainPlatformFee])]);
                 $this->postUse($use,true);
-                $after=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['available_minor']:0;
+                $after=$wallet?app(BusinessWalletLedger::class)->balances($wallet)['owed_minor']:0;
                 // Only this return's new shortfall is guaranteed, not a debt
                 // that the receiving business already owed for another receipt.
-                $returnShortfall=max(0,max(0,-$after)-max(0,-$before));
+                // An unsubmitted payout only reserves cash. Cancelling that
+                // request releases it; it is not money advanced to a provider.
+                $returnShortfall=max(0,$after-$before);
             }
             $paid=$use->state==='spent';
             $use->update(['state'=>$paid && $use->payment->source_type!=='event_join'?'refund_pending':'returned','metadata'=>array_merge($use->metadata??[],[
