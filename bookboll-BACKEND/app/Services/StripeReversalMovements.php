@@ -22,6 +22,14 @@ class StripeReversalMovements
         $payments=Payment::where('charge_id',$charge['id'])->where('method','online')
             ->whereIn('type',['full','remaining','deposit','commission'])->orderBy('id')->get();
         if ($payments->isEmpty()) return;
+        // Older confirmed fee snapshots may predate per-receipt settlement
+        // allocations. Refresh them from the expanded original charge before
+        // calculating a reversal; a refund's FX rate cannot supply that basis.
+        if ($payments->contains(fn($p)=>StripeProcessingFees::eligible($p)
+            && !isset($p->processing_cost['settlement_payment_minor'],$p->processing_cost['settlement_bookboll_fee_minor']))
+            && is_array($charge['balance_transaction']??null)) {
+            app(StripeProcessingFees::class)->record($charge);
+        }
         $internal=PaymentRefund::where('charge_id',$charge['id'])->whereNotIn('status',['failed','canceled'])->get()
             ->reject(fn($r)=>$r->delivery_method==='bookboll_credit');
         foreach ($charge['refunds']['data'] ?? [] as $refund) {
@@ -67,6 +75,7 @@ class StripeReversalMovements
         $payments=Payment::whereIn('id',json_decode($movement->payment_ids,true))->orderBy('id')->get();
         $currency=strtoupper($bt['currency']);
         abort_unless($payments->isNotEmpty() && $payments->every(fn($p)=>($p->processing_cost['status']??'')==='confirmed'
+            && isset($p->processing_cost['settlement_payment_minor'],$p->processing_cost['settlement_bookboll_fee_minor'])
             && ($p->processing_cost['settlement_currency']??'')===$currency
             && in_array($p->processing_cost['payer']??'', ['provider','bookboll'],true)),409,'Reversal settlement is not confirmed.');
         $total=$payments->sum(fn($p)=>Money::toMinor($p->amount,$p->currency));

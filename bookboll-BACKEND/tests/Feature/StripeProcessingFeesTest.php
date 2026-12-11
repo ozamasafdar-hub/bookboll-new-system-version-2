@@ -72,6 +72,39 @@ function costTotals($p)
 
     return $totals->result()[0];
 }
+
+it('repairs incomplete original settlement allocations before confirming refund movements',function(){
+    $p=costReceipt(costBooking($this));$this->ledger->online($p->booking,[$p->id]);
+    $charge=costCharge([$p],200,'AUD',4000);
+    app(StripeProcessingFees::class)->record($charge);
+    $cost=$p->fresh()->processing_cost;
+    unset($cost['settlement_payment_minor'],$cost['settlement_bookboll_fee_minor']);
+    $p->forceFill(['processing_cost'=>$cost])->saveQuietly();
+    $charge['refunds']['data']=[['id'=>'re_old_snapshot','charge'=>$p->charge_id,'currency'=>'qar','amount'=>10000,
+        'balance_transaction'=>['id'=>'txn_old_refund','source'=>'re_old_snapshot','currency'=>'aud','amount'=>-4010,'fee'=>0,'net'=>-4010]]];
+    $service=app(\App\Services\StripeReversalMovements::class);
+    $service->reconcile($charge);$service->reconcile($charge);
+    expect($p->fresh()->processing_cost)->toMatchArray(['settlement_payment_minor'=>4000,'settlement_bookboll_fee_minor'=>400]);
+    $row=\Illuminate\Support\Facades\DB::table('stripe_reversal_movements')->where('id','txn_old_refund')->first();
+    $allocation=json_decode($row->allocations,true)[$p->id];
+    expect($allocation['company_minor']+$allocation['provider_minor'])->toBe(-4010)
+        ->and($allocation['fx_minor'])->toBe(-10)
+        ->and(\Illuminate\Support\Facades\DB::table('stripe_reversal_movements')->where('id','txn_old_refund')->count())->toBe(1);
+});
+
+it('requires the original settlement allocation when a refund has only reversal evidence',function(){
+    $p=costReceipt(costBooking($this));$this->ledger->online($p->booking,[$p->id]);
+    $charge=costCharge([$p],200,'AUD',4000);
+    app(StripeProcessingFees::class)->record($charge);
+    $cost=$p->fresh()->processing_cost;unset($cost['settlement_payment_minor']);
+    $p->forceFill(['processing_cost'=>$cost])->saveQuietly();
+    unset($charge['balance_transaction']);
+    $charge['refunds']['data']=[['id'=>'re_missing_basis','charge'=>$p->charge_id,'currency'=>'qar','amount'=>10000,
+        'balance_transaction'=>['id'=>'txn_missing_basis','source'=>'re_missing_basis','currency'=>'aud','amount'=>-4010,'fee'=>0,'net'=>-4010]]];
+    expect(fn()=>app(\App\Services\StripeReversalMovements::class)->reconcile($charge))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'Reversal settlement is not confirmed');
+    expect(\Illuminate\Support\Facades\DB::table('stripe_reversal_movements')->where('id','txn_missing_basis')->value('allocations'))->toBeNull();
+});
 it('deducts confirmed full-payment costs once, with equal wallet and report earnings', function () {
     $b = costBooking($this);
     $p = costReceipt($b);
