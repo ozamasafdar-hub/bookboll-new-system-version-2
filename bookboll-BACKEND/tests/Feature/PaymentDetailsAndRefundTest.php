@@ -594,6 +594,31 @@ it('preserves company reserves while allowing the provider to issue guaranteed c
         ->and(PaymentRefund::count())->toBe(1)->and($this->gateway->calls)->toBe(0);
 });
 
+it('enforces provider credit-refund roles without granting bank refunds',function(string $role,bool $grant,bool $allowed){
+    fundedCreditRefundFixture($this,true);
+    Role::findOrCreate($role,'web');
+    $actor=User::factory()->create(['status'=>User::ACTIVE,'owner_user_id'=>$this->owner->id,
+        'custom_permissions'=>['grant'=>$grant?[Capabilities::REFUND_CREDIT]:[]]]);
+    $actor->assignRole($role);$this->actingAs($actor);
+    $path='/api/admin/payments/'.$this->payment->id;
+    if(!$allowed){
+        $this->getJson($path.'/refund-preview')->assertForbidden();
+        $this->postJson($path.'/refund',['delivery_method'=>'bookboll_credit'])->assertForbidden();
+        expect(PaymentRefund::count())->toBe(0);
+    }else{
+        $fingerprint=$this->getJson($path.'/refund-preview')->assertOk()->json('data.fingerprint');
+        $body=['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','customer_agreed'=>true];
+        $this->postJson($path.'/refund',$body+['delivery_method'=>'original_payment'])->assertStatus(422);
+        $this->postJson($path.'/refund',$body+['delivery_method'=>'bookboll_credit'])->assertOk();
+        expect(PaymentRefund::sole()->delivery_method)->toBe('bookboll_credit')
+            ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000);
+    }
+    expect($this->gateway->calls)->toBe(0);
+})->with([
+    ['facility_admin',false,true],['provider_supervisor',false,false],['staff',false,false],
+    ['provider_supervisor',true,true],['staff',true,true],['provider_viewer',true,false],
+]);
+
 it('uses the joiner event preference only when funded and reverses the host credit',function(bool $funded){
     fundedCreditRefundFixture($this);
     $host=User::factory()->create();
