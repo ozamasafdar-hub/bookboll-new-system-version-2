@@ -4584,6 +4584,14 @@ class BookingService
         }
     }
 
+    /** Financial summaries and exports use the same record boundary as bookings. */
+    public function authorizedFinancialQuery()
+    {
+        $query = $this->bookingModel::query();
+        $this->applyDashboardScope($query, false);
+        return $query;
+    }
+
     protected function applyDashboardFilters($query, array $f): void
     {
         if (!empty($f['customer_id'])) $query->where('bookings.user_id', (int)$f['customer_id']);

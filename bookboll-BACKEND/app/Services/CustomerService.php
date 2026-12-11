@@ -265,9 +265,11 @@ class CustomerService
     {
         $tags      = $request->tag ?? null;
         $exportAll = $request->export_all == 1 || $request->export_all === '1';
+        $bookingIds = app(BookingService::class)->authorizedFinancialQuery()->select('bookings.id');
+        $paymentIds = app(PaymentReportService::class)->authorizedQuery($request->user() ?? auth()->user())->select('payments.id');
 
         $query = $this->filteredCustomerQuery($request)
-            ->withCount(['bookings'])
+            ->withCount(['bookings' => fn ($q) => $q->whereIn('bookings.id', $bookingIds)])
             ->with(['tags'])
             ->addSelect([
                 'loyalty_balance'  => function ($q) {
@@ -278,16 +280,18 @@ class CustomerService
                         ->from('loyalty_points')
                         ->whereColumn('loyalty_points.user_id', 'users.id');
                 },
-                'total_due_amount' => function ($q) {
+                'total_due_amount' => function ($q) use ($paymentIds) {
                     $q->selectRaw('COALESCE(SUM(amount), 0)')
                         ->from('payments')
                         ->whereColumn('payments.user_id', 'users.id')
+                        ->whereIn('payments.id', $paymentIds)
                         ->where('payments.status', '!=', PaymentStatus::PAID);
                 },
-                'total_spent'      => function ($q) {
+                'total_spent'      => function ($q) use ($paymentIds) {
                     $q->selectRaw('COALESCE(SUM(amount), 0)')
                         ->from('payments')
                         ->whereColumn('payments.user_id', 'users.id')
+                        ->whereIn('payments.id', $paymentIds)
                         ->where('payments.status', PaymentStatus::PAID);
                 },
             ])

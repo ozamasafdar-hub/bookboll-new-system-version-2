@@ -53,6 +53,11 @@ it('scopes legacy booking and payment exports to assigned listings', function ()
  $this->actingAs($staff);$request=\Illuminate\Http\Request::create('/','GET',['export_all'=>1]);
  expect(app(\App\Services\BookingService::class)->getBookingsForExport($request)->pluck('id')->all())->toBe([$bookings[0]->id]);
  expect(app(\App\Services\PaymentService::class)->getPaymentsForExport($request)->pluck('id')->all())->toBe([$payments[0]->id]);
+ Role::findOrCreate('customer','web');$customer->assignRole('customer');
+ foreach ([0,1] as $i) \App\Models\Payment::create(['payment_id'=>'EXPORT-DUE-'.$i,'booking_id'=>$bookings[$i]->id,'user_id'=>$customer->id,'amount'=>5,'currency'=>'QAR','method'=>'cash','status'=>'pending','type'=>'remaining']);
+ $row=app(\App\Services\CustomerService::class)->getCustomersForExport($request)->firstWhere('id',$customer->id);
+ expect($row)->not->toBeNull()->and($row->bookings_count)->toBe(1)
+  ->and((float)$row->total_spent)->toBe(10.0)->and((float)$row->total_due_amount)->toBe(5.0);
 });
 it('blocks viewer writes exports and platform pages on direct routes',function(){
  [$owner]=providerFixture();$u=providerActor('provider_viewer',['owner_user_id'=>$owner->id,'custom_permissions'=>['grant'=>C::all()]]);$this->actingAs($u);
