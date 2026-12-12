@@ -10,7 +10,7 @@ beforeEach(function () {
     // This isolated schema exercises content review, with no external payments.
     $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
     Role::findOrCreate('super_admin', 'web');
-    $this->reviewer = User::factory()->create(); $this->reviewer->assignRole('super_admin');
+    $this->reviewer = User::factory()->create(['status'=>User::ACTIVE]); $this->reviewer->assignRole('super_admin');
     $this->actingAs($this->reviewer)->withHeader('from','admin-web');
     $this->reviewVenue = Venue::create(['name'=>'Review court','status'=>'active','approval_status'=>'approved']);
     $this->submission = Listing::create(['venue_id'=>$this->reviewVenue->id,'name'=>'Court A','base_price'=>100,'capacity'=>1,'slot_duration'=>60,'payment_options'=>[],'status'=>'active','approval_status'=>'pending','eligibility_status'=>'eligible']);
@@ -96,4 +96,31 @@ it('does not assign an explicitly company-operated membership to its previous ow
     $this->reviewVenue->forceFill(['operator_type'=>'bookboll'])->save();
     $program=ClassProgram::create(['name'=>'Transferred membership','venue_id'=>$this->reviewVenue->id,'owner_user_id'=>(string)$owner->id,'mapped_owner_user_id'=>$owner->id,'monthly_price'=>100,'currency'=>'QAR']);
     expect(App\Support\MembershipListingPolicy::business($program))->toBeNull();
+});
+it('provides business review context without exposing integration or bank secrets', function () {
+    $owner=User::factory()->create(['name'=>'Review owner']);
+    $business=Business::create(['username'=>'review-details-'.uniqid(),'name'=>'Detailed business','status'=>'pending',
+        'owner_id'=>$owner->id,'created_by'=>$this->reviewer->id,'phone'=>'+97412345678','brand_name'=>'Court club',
+        'smtp_config'=>['password'=>'private-smtp-secret'],'whatsapp_config'=>['token'=>'private-wa-secret']]);
+    $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
+    $rows=$this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items');
+    $row=collect($rows)->first(fn($i)=>$i['_type']==='business'&&(int)$i['id']===$business->id);
+    expect($row['owner']['id'])->toBe($owner->id)->and($row['created_by_account']['id'])->toBe($this->reviewer->id)
+        ->and($row['brand_name'])->toBe('Court club')->and($row['venues'][0]['listing_count'])->toBe(1)
+        ->and($row)->not->toHaveKeys(['smtp_config','whatsapp_config','wallet_bank_profile'])
+        ->and($row['owner'])->not->toHaveKey('password');
+});
+it('includes venue submission metadata and its previous snapshot for a real comparison', function () {
+    $this->reviewVenue->forceFill(['approval_status'=>'pending','submitted_by_name'=>'Venue submitter',
+        'submitted_at'=>'2026-12-12 08:30:00','previous_snapshot'=>['name'=>'Earlier court'],'photos'=>['https://example.com/court.jpg']])->save();
+    $rows=$this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items');
+    $row=collect($rows)->first(fn($i)=>$i['_type']==='venue'&&(int)$i['id']===$this->reviewVenue->id);
+    expect($row['submitted_by_name'])->toBe('Venue submitter')->and($row['submitted_at'])->toContain('2026-12-12T08:30:00')
+        ->and($row['previous_snapshot']['name'])->toBe('Earlier court')->and($row['photos'])->toHaveCount(1);
+});
+it('includes the reviewer in decision history and rejects blank change requests', function () {
+    $url='/api/admin/approvals/listing/'.$this->submission->id.'/request-changes';
+    $this->postJson($url,['review_version'=>ApprovalReview::version($this->submission),'admin_note'=>'   '])->assertUnprocessable();
+    $this->postJson($url,['review_version'=>ApprovalReview::version($this->submission),'admin_note'=>'Add a cover photo.'])->assertOk();
+    $this->getJson('/api/admin/approvals/dashboard')->assertOk()->assertJsonPath('data.history.0.reviewer_name',$this->reviewer->name);
 });

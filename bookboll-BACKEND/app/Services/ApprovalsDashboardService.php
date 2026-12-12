@@ -65,7 +65,11 @@ class ApprovalsDashboardService
             'listings'  => $listings,
             'programs'  => $programs,
             'items'     => $items,
-            'history' => $history->limit(100)->get()->map(function ($row) { $row->reviewed = json_decode($row->reviewed, true); return $row; }),
+            'history' => $history->limit(100)->get()->map(function ($row) {
+                $row->reviewed = json_decode($row->reviewed, true);
+                $row->reviewer_name = User::find($row->actor_id)?->name;
+                return $row;
+            }),
             'providers' => $this->buildProviders($listings, $programs),
         ]);
     }
@@ -145,7 +149,40 @@ class ApprovalsDashboardService
 
     private function mapSimple($item, string $type): array
     {
-        return array_merge($item->only(['phone','address','username','business_types']),['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name, 'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'), 'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item), 'readiness'=>ApprovalReview::readiness($item), 'prerequisites'=>ApprovalReview::prerequisites($item), 'approval_status'=>'pending']);
+        $details = $item->only(['phone','address','username','business_types','photo_url','photos','previous_snapshot']);
+        if ($item instanceof Business) {
+            // Explicit review fields only: never expose bank, SMTP or WhatsApp credentials.
+            $owner = $item->ownerMembership?->user ?? $item->owner;
+            $creator = $item->created_by ? User::find($item->created_by) : null;
+            $venues = Venue::where('business_id', $item->id)->with(['city','country'])->orderBy('name')->get();
+            $details = array_merge($details, $item->only(['brand_name','brand_tagline','brand_logo_url','brand_enabled',
+                'brand_subdomain','brand_custom_domain','brand_domain_status','brand_languages','plan',
+                'brand_show_venues','brand_show_events','brand_show_programs']), [
+                'country_name'=>$item->country?->name,
+                'owner'=> $owner?->only(['id','name','email','phone']),
+                'created_by_account'=> $creator?->only(['id','name','email']),
+                'team_count'=>$item->activeMemberships()->count(),
+                'venues'=>$venues->map(fn ($venue)=>[
+                    'id'=>(string)$venue->id, 'name'=>$venue->name, 'address'=>$venue->address,
+                    'location'=>$venue->location_label, 'approval_status'=>$venue->approval_status,
+                    'listing_count'=>Listing::where('venue_id',$venue->id)->count(),
+                    'membership_count'=>ClassProgram::where('venue_id',$venue->id)->count(),
+                ])->values()->all(),
+            ]);
+        } else {
+            $details = array_merge($details, [
+                'country_name'=>$item->country?->name, 'city_name'=>$item->city?->name,
+                'maps_url'=>$item->maps_url, 'timezone'=>$item->timezone_override,
+                'currency'=>$item->currency_override,
+                'submitted_at'=>$item->submitted_at?->toIso8601String(),
+                'submitted_by_name'=>$item->submitted_by_name,
+            ]);
+        }
+        return array_merge($details, ['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name,
+            'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'),
+            'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(),
+            'updated_at'=>$item->updated_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item),
+            'readiness'=>ApprovalReview::readiness($item), 'prerequisites'=>ApprovalReview::prerequisites($item), 'approval_status'=>'pending']);
     }
 
     // ── Listing ──────────────────────────────────────────────────────────────
@@ -435,6 +472,9 @@ class ApprovalsDashboardService
             'readiness' => ApprovalReview::readiness($l),
             'prerequisites' => ApprovalReview::prerequisites($l),
             'business_name' => $venue?->business_id ? Business::find($venue->business_id)?->name : 'Bookboll',
+            'venue_name' => $venue?->name,
+            'address' => $venue?->address,
+            'currency' => \App\Support\CommissionPolicy::venueCurrency($venue),
             'location_id'           => $l->venue_id ? (string) $l->venue_id : null,
             'venue_id'              => $l->venue_id ? (string) $l->venue_id : null,
             'owner_user_id'         => $ownerId,
@@ -482,6 +522,8 @@ class ApprovalsDashboardService
             'readiness' => ApprovalReview::readiness($p),
             'prerequisites' => ApprovalReview::prerequisites($p),
             'business_name' => $p->venue?->business_id ? Business::find($p->venue->business_id)?->name : 'Bookboll',
+            'venue_name' => $p->venue?->name,
+            'address' => $p->venue?->address,
             'uuid'                     => $p->uuid,
             'name'                     => $p->name,
             'description'              => $p->description,
