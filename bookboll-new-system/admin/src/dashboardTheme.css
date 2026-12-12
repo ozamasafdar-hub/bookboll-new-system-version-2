@@ -54,7 +54,7 @@ html.adm-dark.adm-shell {
 #app .app { color: var(--text); }
 /* Financial direction is independent of settlement state. These rules also
    apply to drawers teleported outside the dashboard shell. */
-.wallet-negative { color: var(--danger-ink); }
+html.adm-shell .wallet-negative { color: var(--danger-ink); }
 html.adm-shell .wa-state[data-tone], html.adm-shell .treasury-status[data-tone] {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
   border: 1px solid var(--border); border-radius: 6px;
