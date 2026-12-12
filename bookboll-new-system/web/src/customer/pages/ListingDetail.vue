@@ -1701,5 +1701,5 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 </style>
 
 <style scoped>
-.ld-last-minute{display:block;color:var(--primary,#2164ef);background:var(--primary-soft,#eaf1ff);font-size:10px;line-height:1.5;padding:3px 5px;border-radius:4px;margin:5px 0;font-weight:600}
+.ld-last-minute{display:block;color:var(--brand-ink,#2164ef);background:var(--brand-soft,#eaf1ff);font-size:10px;line-height:1.5;padding:3px 5px;border-radius:4px;margin:5px 0;font-weight:600}
 </style>
