@@ -10,7 +10,7 @@ import { useSeo } from '../../lib/seo.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import ChatPreferences from '../components/ChatPreferences.vue'
 import PersonalPage from '../components/PersonalPage.vue'
-import { Wallet } from 'lucide-vue-next'
+import CreditSummary from '../components/CreditSummary.vue'
 useSeo({ title: 'My account', noindex: true, path: '/account' })
 import BrandMark from '../../components/BrandMark.vue'
 import { User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
@@ -152,8 +152,8 @@ function signOut() { customerSignOut(); router.push('/') }
         </div>
       </div>
 
+      <CreditSummary v-if="!isWhiteLabel" />
       <div class="acc-links">
-        <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" class="acc-link"><Wallet :size="20" /><span>My credit wallet</span></router-link>
         <router-link to="/my-bookings" class="acc-link"><CalendarCheck :size="20" /><span>My Bookings</span></router-link>
         <router-link to="/my-memberships" class="acc-link"><Dumbbell :size="20" /><span>My memberships</span></router-link>
 
@@ -425,5 +425,5 @@ function signOut() { customerSignOut(); router.push('/') }
 }
 .acc.acc-signed-in { max-width: none; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 28px; align-items: start; }.acc-summary { min-width: 0; }.acc-prof { flex-direction: column; align-items: flex-start; padding: 22px; }.acc-email { overflow-wrap: anywhere; }.acc-links { grid-template-columns: 1fr; gap: 0; margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); }.acc-link { flex-direction: row; justify-content: flex-start; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; min-height: 52px; padding: 14px 18px; }.acc-link:last-child { border-bottom: 0; }.acc-edit { margin: 0; padding: 0; background: transparent; border: 0; }.acc-section { padding: 26px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); margin-bottom: 20px; }.acc-section-title { font-size: 19px; margin: 0 0 8px; font-weight: 700; }.acc-section-intro, .acc-save-hint { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin: 0 0 18px; }.acc-subsection-title { font-size: 15px; margin: 26px 0 10px; }.acc-priv { min-height: 70px; border-radius: 10px; }.acc-priv-mkt { margin-bottom: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 16px 0; }.acc-priv-mkt:last-child { border-bottom: 0; }.acc-save { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 12px 24px; }.acc-save-hint { flex: 1 1 240px; margin: 0; }.acc-save .acc-btn { width: auto; min-width: 160px; margin: 0; font-size: 14px; }.acc-cam { width: 36px; height: 36px; }.acc-gimg-x { min-width: 32px; min-height: 32px; }.acc-field input { min-width: 0; }.acc-out { min-height: 44px; }
 @media(max-width:860px) { .acc.acc-signed-in { grid-template-columns: 1fr; gap: 22px; }.acc-prof { flex-direction: row; align-items: center; }.acc-links { grid-template-columns: 1fr 1fr; }.acc-link { font-size: 12px; padding: 12px; border-bottom: 0; }.acc-section { padding: 20px 16px; }.acc-bio, .acc-field input { font-size: 16px; }.acc-save .acc-btn { width: 100%; } }
-@media(max-width:860px) { .acc-summary { display: contents; }.acc-prof { grid-row: 1; }.acc-edit { grid-row: 2; }.acc-links { grid-row: 3; }.acc-out { grid-row: 4; } }
+@media(max-width:860px) { .acc-summary { display: contents; }.acc-prof { grid-row: 1; }.acc-edit { grid-row: 2; }.credit-summary { grid-row: 3; }.acc-links { grid-row: 4; }.acc-out { grid-row: 5; } }
 </style>
