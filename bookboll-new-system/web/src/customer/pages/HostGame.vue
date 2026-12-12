@@ -19,6 +19,7 @@ import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhone
 import { TEAM_OPTIONS, roundsFor, matchesInRound, totalGames, roundName, fmtTime, consecutiveSlots, normTime, addMinutes } from '../../customer/bracket.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import EventFeeSummary from '../components/EventFeeSummary.vue'
+import HostFlowActions from '../components/HostFlowActions.vue'
 import { eventSpotAmounts, suggestedSpotPrice } from '../../lib/eventPayments.js'
 import { validateHostBasics } from '../../lib/hostBasics.js'
 import { validateHostMedia } from '../../lib/hostMedia.js'
@@ -354,6 +355,15 @@ const steps = computed(() => type.value === 'tournament'
   ? ['Details', 'Teams', 'Schedule', 'Contact & rules', 'Review']
   : ['Venue & slots', 'Players', 'Price & payments', 'Game details', 'Checkout'])
 const lastStep = computed(() => steps.value.length)
+const actionLabel = computed(() => saving.value ? 'Publishing…' : pricingVenue.value ? 'Checking venue price…' : imgUploading.value ? 'Uploading photos…' : step.value < lastStep.value ? (step.value === lastStep.value - 1 ? 'Review & checkout' : 'Continue') : dueNowNet.value > 0 ? `Pay ${hostCharge.value.cur} ${dueNowNet.value.toLocaleString()} & publish` : type.value === 'tournament' ? 'Publish tournament' : type.value === 'event' ? 'Publish hangout' : 'Publish game')
+watch(err, async value => {
+  if (!value) return
+  await nextTick()
+  const target = document.querySelector('.hg [aria-invalid="true"]') || document.querySelector('.hg-err')
+  if (target && !target.matches('input,textarea,select,button')) target.setAttribute('tabindex', '-1')
+  target?.scrollIntoView({block:'center',behavior:'auto'})
+  target?.focus({preventScroll:true})
+})
 const stepHeading = ref(null)
 watch(step, async () => { await nextTick(); stepHeading.value?.focus({ preventScroll: true }); stepHeading.value?.scrollIntoView({block:'start',behavior:'auto'}) })
 
@@ -1301,11 +1311,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         <p v-if="stepHead.sub" class="hg-stepsub">{{ stepHead.sub }}</p>
       </div>
 
-      <div v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" class="hg-actions">
-        <button class="hg-back" @click="back"><ArrowLeft :size="16" /> Back</button>
-        <button v-if="step < lastStep && !needsSpotChoice" class="hg-next" :disabled="pricingVenue" @click="next">{{ pricingVenue ? 'Checking venue price…' : step===lastStep-1 ? 'Go to checkout' : 'Continue' }} <ArrowRight :size="16" /></button>
-        <button v-else-if="step >= lastStep" class="hg-submit" :disabled="saving" @click="publish">{{ saving ? 'Publishing…' : (dueNowNet > 0 ? `Pay ${hostCharge.cur} ${dueNowNet.toLocaleString()} & publish` : (type === 'tournament' ? 'Publish tournament' : type === 'event' ? 'Publish hangout' : 'Publish game')) }}</button>
-      </div>
+      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" :label="actionLabel" :busy="saving || pricingVenue || imgUploading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
       <p v-if="err && [2,3,4].includes(step)" class="hg-err" role="alert">{{ err }}</p>
       <!-- Resumed-draft notice: the chooser was skipped to restore progress -->
       <div class="hg-floating-notices"><div v-if="resumedDraft" class="hg-resume">
@@ -1330,9 +1336,9 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <section v-if="step === 2" class="hg-card hg-players">
         <label for="host-total-players" class="hg-l">How many total players are you hosting?</label>
         <p class="hg-note">Already confirmed + new players needed. Include yourself if you’re playing.</p>
-        <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= Math.max(2, f.manual_participants.length)" @click="f.max_players = Math.max(2, f.manual_participants.length, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" placeholder="10" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
-        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p><div class="hg-seat-count" aria-live="polite"><div class="hg-confirmed"><div class="hg-confirmed-control"><button type="button" aria-label="Fewer confirmed players" :disabled="confirmedCount <= 0" @click="confirmedCount--">−</button><input v-model.number="confirmedCount" aria-label="Already confirmed players" type="number" min="0" :max="Number(f.max_players)" /><button type="button" aria-label="More confirmed players" :disabled="confirmedCount >= Number(f.max_players || 0)" @click="confirmedCount++">+</button></div><span>Already confirmed</span></div><div><b>{{ Number(f.max_players) || 0 }}</b><span>Total players</span></div><div class="open"><b>{{ openSpots }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
-        <div class="hg-seat-result">{{ f.manual_participants.length }} out of {{ Number(f.max_players) || 0 }} players added. <b>{{ openSpots }} {{ communityId ? 'spots open to community members' : 'spots open for public bookings' }}.</b></div>
+        <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= Math.max(2, f.manual_participants.length)" @click="f.max_players = Math.max(2, f.manual_participants.length, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" inputmode="numeric" placeholder="—" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
+        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p><div class="hg-seat-count" aria-live="polite"><div class="hg-confirmed"><div class="hg-confirmed-control"><button type="button" aria-label="Fewer confirmed players" :disabled="confirmedCount <= 0" @click="confirmedCount--">−</button><input v-model.number="confirmedCount" aria-label="Already confirmed players" type="number" min="0" :max="Number(f.max_players)" /><button type="button" aria-label="More confirmed players" :disabled="confirmedCount >= Number(f.max_players || 0)" @click="confirmedCount++">+</button></div><span>Already confirmed</span></div><div class="open"><b>{{ Number(f.max_players) > 0 ? openSpots : '—' }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
+        <p v-if="!Number(f.max_players)" class="hg-note hg-capacity-help">Set your total players above to see how many places are available.</p><div v-else class="hg-seat-result">{{ f.manual_participants.length }} out of {{ Number(f.max_players) || 0 }} players added. <b>{{ openSpots }} {{ communityId ? 'spots open to community members' : 'spots open for public bookings' }}.</b></div>
         <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full <small>Free to join · pay only when offered a spot</small></label>
       </section>
       <section v-if="step === 3" class="hg-card"><template v-if="openSpots > 0">        <div class="hg-row">
@@ -1814,6 +1820,8 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       </div>
 
       <div v-if="err && ![2,3,4].includes(step)" class="hg-err" role="alert">{{ err }}</div>
+      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" bottom :context="`Step ${step} of ${lastStep} · ${steps[step-1]}`" :label="actionLabel" :busy="saving || pricingVenue || imgUploading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
+
 
 
     </template>
@@ -2522,6 +2530,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
 .hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-seat-count input{width:100%;max-width:100px;align-self:center;font:inherit;font-size:28px;font-weight:750;text-align:center;border:2px solid var(--brand);border-radius:8px;background:var(--surface);color:var(--brand);padding:8px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
 
+
 </style>
 
 <style scoped>
@@ -2599,5 +2608,23 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-audience{margin:26px 0}.hg-audience>h2{font-size:20px;margin:0 0 18px}.hg-audience-options{display:grid;grid-template-columns:1fr 1fr;gap:20px}.hg-audience-options>div{padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--surface);display:flex;flex-direction:column;align-items:flex-start}.hg-audience-options>div>svg{color:var(--brand)}.hg-audience-options h3{font-size:18px;margin:16px 0 8px}.hg-audience-options p{font-size:14px;line-height:1.6;color:var(--text-muted);margin:0 0 20px}.hg-audience-options .hg-next{width:100%;justify-content:center;margin-top:auto}.hg-audience-options .hg-audience-community{background:var(--brand-tint,#eff6ff)}.hg-audience-open,.hg-audience-create{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;min-height:44px;border:1px solid var(--brand);border-radius:10px;color:var(--brand);background:var(--surface);font:inherit;font-weight:650;text-decoration:none;cursor:pointer}.hg-audience-open{width:100%;margin-top:auto}.hg-audience-picker{width:100%}.hg-audience-picker label{display:block;font-size:13px;font-weight:650;margin-bottom:8px}.hg-audience-picker select{width:100%;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit}.hg-audience-create{margin-top:12px;font-size:13px}.hg-audience-picker .hg-audience-selected{font-size:12px;margin:12px 0}
 .hg-confirmed-control{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}.hg-confirmed-control button{flex:0 0 36px;min-height:40px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--brand);font-size:22px;cursor:pointer}.hg-confirmed-control button:disabled{opacity:.35;cursor:default}.hg-seat-count .hg-confirmed-control input{width:56px;min-width:0;padding:6px 0;appearance:textfield;-moz-appearance:textfield}.hg-confirmed-control input::-webkit-inner-spin-button,.hg-confirmed-control input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.hg-price-tip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);font-size:12px;line-height:1.5}.hg-price-tip>svg{flex-shrink:0}.hg-price-tip>span{flex:1;min-width:140px}.hg-price-tip button{border:0;background:none;color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;font-weight:700;padding:6px;cursor:pointer}
 @media(max-width:650px){.hg-audience-options{grid-template-columns:1fr}.hg-audience-options>div{padding:20px}.hg-seat-count{grid-template-columns:1fr 1fr}.hg-seat-count>.hg-confirmed{grid-column:1/-1;border-bottom:1px solid var(--border);padding:14px}.hg-confirmed-control button{flex-basis:44px;min-height:44px}.hg-seat-count .hg-confirmed-control input{width:72px}.hg-price-tip{padding:10px}.hg-price-tip button{min-height:40px}}
+
+/* Flow controls have their own component; keep notices in the form, clear of navigation. */
+.hg .hg-floating-notices{position:static;max-width:none;margin:0 0 20px;gap:8px}
+.hg .hg-floating-notices :is(.hg-resume,.hg-hold){box-shadow:none}
+.hg .hg-player-control{background:var(--surface);border:1px solid var(--border);gap:8px}
+.hg .hg-player-control .hg-in{color:var(--text);flex:0 1 90px;font-size:28px}
+.hg .hg-player-control .hg-in::placeholder{color:var(--text-muted);opacity:1}
+.hg .hg-player-control button,.hg .hg-confirmed-control button{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 10%,var(--surface));border:1px solid var(--border)}
+.hg .hg-seat-count{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.hg .hg-seat-count>.hg-confirmed{grid-column:auto;border:0;border-right:1px solid var(--border)}
+.hg .hg-seat-count input{color:var(--text);border:1px solid var(--border);font-size:24px}
+.hg .hg-seat-count .open{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 10%,var(--surface))}
+.hg .hg-seat-count .open span{color:var(--text-secondary,var(--text-muted))}
+.hg .hg-capacity-help{margin:0 0 18px}
+.hg [aria-invalid="true"]{border-color:var(--danger-ink,#c62828);background:var(--danger-bg,var(--surface))}
+.hg .hg-waitlist-label{border:1px solid var(--border);background:var(--surface);line-height:1.5}
+.hg .hg-waitlist-label input{width:18px;height:18px;accent-color:var(--brand);flex-shrink:0}
+@media(max-width:760px){.hg{padding-bottom:150px}.hg .hg-confirmed-control{gap:4px}.hg .hg-confirmed-control button{flex-basis:36px;min-height:44px}.hg .hg-seat-count .hg-confirmed-control input{width:44px;font-size:23px}.hg .hg-seat-count>div{padding:16px 8px}.hg .hg-hold{flex-wrap:wrap}.hg .hg-resume{flex-wrap:wrap}}
 
 </style>
