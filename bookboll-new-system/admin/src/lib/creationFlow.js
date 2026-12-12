@@ -2,7 +2,7 @@ export const LISTING_STEPS = [
   { id: 'details', label: 'Listing details', hint: 'Name, category & photos', sections: ['basic', 'images'] },
   { id: 'availability', label: 'Availability', hint: 'Booking length & opening hours', sections: ['timeslot', 'schedule'] },
   { id: 'pricing', label: 'Pricing', hint: 'Base & time-based prices', sections: ['pricing'] },
-  { id: 'extras', label: 'Add-ons & resources', hint: 'Extras, extensions & resources', sections: ['addons', 'extensions', 'resources'] },
+  { id: 'extras', label: 'Offers & extras', hint: 'Offers, add-ons & resources', sections: ['extras', 'addons', 'extensions', 'resources'] },
   { id: 'payments', label: 'Placements and payments', hint: 'Where to book & how to pay', sections: ['placement'] },
   { id: 'review', label: 'Review', hint: 'Check before you save', sections: [] },
 ]
@@ -33,6 +33,12 @@ export function listingStepIssue(step, { form, hours = [], hoursOutOfBounds = []
     }
   }
   if (step === 'pricing' && (!Number.isFinite(Number(form.base_price)) || Number(form.base_price) <= 0)) return { section: 'pricing', message: 'Enter a price greater than 0 for one booking.' }
+  if (step === 'extras') {
+    const offer = form.last_minute_offer
+    if (offer?.enabled && (!(Number(offer.discount_pct)>0 && Number(offer.discount_pct)<=100) || !Number.isInteger(Number(offer.window_minutes)) || Number(offer.window_minutes)<1 || Number(offer.window_minutes)>10080)) return {section:'extras', message:'Set a last-minute discount above 0% up to 100% and a window from 1 minute to 168 hours.'}
+    const comeback = form.comeback_offer
+    if (comeback?.enabled && (!(Number(comeback.discount_pct)>0 && Number(comeback.discount_pct)<=100) || (comeback.max_discount != null && !(Number(comeback.max_discount)>0)))) return {section:'extras', message:'Set a comeback discount above 0% up to 100%, and clear the maximum or enter a positive amount.'}
+  }
   if (step === 'payments' && paymentError) return { section: 'placement', message: paymentError }
   return null
 }

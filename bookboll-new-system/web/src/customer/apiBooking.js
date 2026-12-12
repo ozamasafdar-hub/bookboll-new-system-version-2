@@ -31,6 +31,8 @@ function mapSlot(s) {
     start_time: hm(s.start_time),
     end_time: hm(s.end_time),
     price: Number(s.price) || 0,
+    original_price: Number(s.original_price ?? s.price) || 0,
+    last_minute_discount_pct: Number(s.last_minute_discount_pct) || 0,
     available,
     booked: !available,
     past: false,

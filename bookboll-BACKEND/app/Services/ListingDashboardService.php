@@ -539,6 +539,7 @@ class ListingDashboardService
         $listing['venue_id'] = (string) $targetVenueId;
         // A copied listing needs its own explicit marketing authorization.
         $listing['comeback_offer'] = ['enabled' => false];
+        $listing['last_minute_offer'] = ['enabled' => false];
 
         return array_merge($listing, [
             'hours'          => $data['hours'] ?? [],
@@ -1161,6 +1162,8 @@ class ListingDashboardService
             'show_slot_capacity'      => $l->show_slot_capacity !== false,
             'extension_pricing'       => $l->extension_pricing ?? 'none',
             'comeback_offer'          => $l->comeback_offer,
+            'last_minute_offer'       => $l->last_minute_offer,
+            'min_advance_minutes'     => (int) $l->min_advance_minutes,
             'extension_value'         => (float) ($l->extension_value ?? 0),
             'extension_max_slots'     => 1,
             'booking_hold_minutes'    => (int) ($l->booking_hold_minutes ?? 0),
@@ -1344,6 +1347,7 @@ class ListingDashboardService
             'show_on_customer'      => array_key_exists('show_on_customer', $v) ? (bool) $v['show_on_customer'] : true,
             'extension_pricing'     => $v['extension_pricing'] ?? 'none',
             ...(array_key_exists('comeback_offer', $v) ? ['comeback_offer' => $v['comeback_offer']] : []),
+            ...(array_key_exists('last_minute_offer', $v) ? ['last_minute_offer' => $v['last_minute_offer']] : []),
             'extension_value'       => $v['extension_value'] ?? 0,
             'extension_max_slots'   => 1,
             'booking_hold_minutes'  => $v['booking_hold_minutes'] ?? null,
@@ -1501,6 +1505,10 @@ class ListingDashboardService
             'show_on_marketplace'     => 'nullable|boolean',
             'show_on_provider_site'   => 'nullable|boolean',
             'extension_pricing'       => 'nullable|string|max:32',
+            'last_minute_offer'       => 'sometimes|nullable|array',
+            'last_minute_offer.enabled' => 'sometimes|boolean',
+            'last_minute_offer.discount_pct' => 'required_if:last_minute_offer.enabled,true|nullable|numeric|gt:0|max:100',
+            'last_minute_offer.window_minutes' => 'required_if:last_minute_offer.enabled,true|nullable|integer|min:1|max:10080',
             'comeback_offer'          => 'sometimes|nullable|array',
             'comeback_offer.enabled'  => 'sometimes|boolean',
             'comeback_offer.discount_pct' => 'nullable|numeric|gt:0|max:100',

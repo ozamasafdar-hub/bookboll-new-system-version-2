@@ -1895,6 +1895,7 @@ class BookingService
                 ? AddOn::whereIn('id', $formData['add_ons'])->sum('price')
                 : 0;
 
+            $basePrice = \App\Support\ListingLastMinuteOffer::quote($listing, $formData['date'], $formData['start_time'], $basePrice)['price'];
             $singleSubtotal = round($basePrice + $addOnCost, 2);
 
             $totalBookings    = $formData['quantity'];

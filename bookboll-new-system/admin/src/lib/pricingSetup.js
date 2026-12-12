@@ -24,10 +24,12 @@ export function missingPricingSetup({ enabled, groups = [], form }) {
     (form.extension_pricing === 'percent' && discount < 100) ||
     (form.extension_pricing === 'flat' && discount < base)
   )
-  return [...(!hasCustomPrice ? ['dynamic'] : []), ...(!hasExtension ? ['extension'] : [])]
+  return [...(!hasCustomPrice ? ['dynamic'] : []), ...(!hasExtension ? ['extension'] : []), ...(!form.last_minute_offer?.enabled ? ['last_minute'] : []), ...(!form.comeback_offer?.enabled ? ['comeback'] : [])]
 }
 
 export const pricingRecommendations = {
+  last_minute: { title: 'Last-minute offer', description: 'Fill available times with a discount just before they start.' },
+  comeback: { title: 'Comeback offer', description: 'Invite customers back after their first completed visit.' },
   dynamic: { title: 'Dynamic pricing', description: 'Set a different price for peak hours or quieter days.' },
   extension: { title: 'Session extension discount', description: 'Offer a discount when customers book the next available slot.' },
 }

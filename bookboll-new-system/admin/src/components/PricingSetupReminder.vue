@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { Clock, TrendingUp, ArrowRight, X } from 'lucide-vue-next'
+import { Clock, TrendingUp, Timer, Ticket, ArrowRight, X } from 'lucide-vue-next'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { pricingRecommendations } from '../lib/pricingSetup.js'
 const props = defineProps({ features: { type: Array, default: () => [] }, listingName: String })
@@ -14,7 +14,7 @@ watch(() => props.features, features => { selected.value = features[0] || '' }, 
       <header><div><h2 id="pricing-reminder-title">Listing saved</h2><p class="saved-listing">{{ listingName }}</p></div><button type="button" class="btn btn-icon" aria-label="Close recommendations" @click="emit('close')"><X :size="18"/></button></header>
       <fieldset><legend>Pricing recommendations</legend>
         <label v-for="key in features" :key="key" :class="{chosen:selected===key}">
-          <component :is="key==='dynamic'?TrendingUp:Clock" :size="20"/>
+          <component :is="({dynamic:TrendingUp, extension:Clock, last_minute:Timer, comeback:Ticket})[key]" :size="20"/>
           <span><strong>{{ pricingRecommendations[key].title }}</strong><small>{{ pricingRecommendations[key].description }}</small></span>
           <input v-model="selected" type="radio" name="pricing-recommendation" :value="key"/>
         </label>

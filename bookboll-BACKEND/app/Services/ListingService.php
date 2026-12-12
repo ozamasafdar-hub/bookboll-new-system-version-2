@@ -1933,7 +1933,8 @@ class ListingService
             if ($isAvailable || $isLocked) {
 
                 $pricing = resolveSlotPricing($listing, $weekday, $slotStart, $slotEnd, $specialDay);
-                $price   = $pricing['price'];
+                $offer = $date ? \App\Support\ListingLastMinuteOffer::quote($listing, $slotStartTime->format('Y-m-d'), $slotStart, $pricing['price']) : ['price'=>$pricing['price'], 'original_price'=>$pricing['price'], 'discount'=>0, 'discount_pct'=>0];
+                $price = $offer['price'];
 
                 $duration = getFormattedDuration($slotLength);
 
@@ -1953,6 +1954,8 @@ class ListingService
                     'time'                => "{$slotStart} - {$slotEnd}",
                     'max_bookings_per_slot' => $listing->max_bookings_per_slot,
                     'price'                 => round($price, 2),
+                    'original_price'        => $offer['original_price'],
+                    'last_minute_discount_pct' => $offer['discount_pct'],
                     // Why this slot costs what it costs: which pricing group,
                     // grid cell or special day won, and the base it moved from.
                     // Compact on purpose — the full breakdown repeats the matched
@@ -2204,6 +2207,7 @@ class ListingService
                 $isAvailable = $isOpenOnDay && ! $isHoliday && $isTimeSlotAvailable;
 
                 $dayPrice = determineSlotPrice($listing, $weekday, $startTime, $endTime, $specialDay);
+                $dayPrice = \App\Support\ListingLastMinuteOffer::quote($listing, $dateStr, $startTime, $dayPrice)['price'];
 
                 if (! $isAvailable) {
                     $occupiedSpots = $maxBookingsPerSlot;

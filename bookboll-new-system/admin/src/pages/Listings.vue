@@ -37,6 +37,7 @@ import CreationSteps from '../components/CreationSteps.vue'
 import ListingStartTimes from '../components/ListingStartTimes.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
 import ListingPayments from '../components/ListingPayments.vue'
+import ListingLastMinuteOffer from '../components/ListingLastMinuteOffer.vue'
 import ListingComebackOffer from '../components/ListingComebackOffer.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
@@ -794,11 +795,11 @@ async function setupSavedPricing(feature) {
 }
 async function setupSuggestedPricing(feature) {
   closePricingReminder()
-  selectListingStep(feature === 'extension' ? 'extras' : 'pricing')
+  selectListingStep(feature === 'dynamic' ? 'pricing' : 'extras')
   if (feature === 'extension') toggleExtension(true)
   markDirty()
   await nextTick()
-  const field = [...(listingBodyEl.value?.querySelectorAll(feature === 'dynamic' ? '[aria-label="Dynamic pricing"]' : '[aria-label="Session extension discount"]') || [])].find(element => element.getClientRects().length)
+  const field = [...(listingBodyEl.value?.querySelectorAll(({'dynamic':'[aria-label="Dynamic pricing"]', 'extension':'[aria-label="Session extension discount"]', 'last_minute':'[aria-label="Enable last-minute offer"]', 'comeback':'[aria-label="Enable comeback offer"]'}[feature])) || [])].find(element => element.getClientRects().length)
   field?.scrollIntoView({ behavior:'smooth', block:'center' })
   field?.focus({ preventScroll:true })
   const target = field?.closest?.('.ext-block, .section-card') || field
@@ -815,7 +816,7 @@ const listingEditorKeydown = useEditorDialog(computed(() => view.value === 'edit
 const createdVenue = ref(null)
 const listingStepIndex = computed(() => LISTING_STEPS.findIndex(step => step.id === listingStep.value))
 const currentListingStep = computed(() => LISTING_STEPS[listingStepIndex.value] || LISTING_STEPS[0])
-const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price and time-based prices.', extras: 'Add optional extras, session extensions and shared resources.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
+const listingStepDescription = computed(() => ({ details: 'Show customers what they can book. Add the essentials first, then photos.', availability: 'Set when this listing is available and how long each booking lasts.', pricing: 'Set your base price and time-based prices.', extras: 'Offer discounts, add optional extras and connect shared resources.', payments: 'Choose where customers can book and how they can pay.', review: 'Check the details below. Nothing is published until you choose Create listing.' }[listingStep.value]))
 const listingVenueName = computed(() => locations.value.find(loc => cid(loc.id) === cid(form.value.location_id))?.name || 'No venue selected')
 const listingDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 function listingIssue(step) {
@@ -990,6 +991,7 @@ function defaultForm() {
     max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null, offline_commission_rate: null,
     extension_pricing: 'none', extension_value: 0, extension_max_slots: 1,
     comeback_offer: { enabled: false, discount_pct: 10, max_discount: null },
+    last_minute_offer: { enabled: false, discount_pct: 10, window_minutes: 120 },
   }
 }
 
@@ -1744,6 +1746,7 @@ async function save() {
     loyalty_points: Number(form.value.loyalty_points) || 0,
     booking_color: form.value.booking_color,
     comeback_offer: form.value.comeback_offer,
+    last_minute_offer: form.value.last_minute_offer,
     listing_type: 'per_space',   // all listings are per-space; per-person is handled via Events now
     max_bookings_per_slot: Number(form.value.max_bookings_per_slot) || 1,
     show_slot_capacity: form.value.show_slot_capacity !== false,
@@ -3010,6 +3013,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @deposit-change="changes => { Object.assign(pay, changes); markDirty() }" />
 
         <!-- CONNECTED ADD-ONS -->
+        <ListingLastMinuteOffer v-show="listingStep === 'extras'" :model-value="form.last_minute_offer" :currency="payCur" :price="Number(form.base_price) || 0" :min-advance="Number(form.min_advance_minutes) || 0" :can-authorize="isSuperAdmin || userRole === 'provider'" @update:model-value="value => { form.last_minute_offer = value; markDirty() }" />
         <ListingComebackOffer v-show="listingStep === 'extras'" :model-value="form.comeback_offer" :currency="payCur" :price="Number(form.base_price) || 100" :rate="effectiveCommissionRate" :bookboll-owned="locationIsBookbollOwned" :can-authorize="isSuperAdmin || userRole === 'provider'" @update:model-value="value => { form.comeback_offer = value; markDirty() }" />
         <section v-show="listingStep === 'extras'" class="section-card" >
           <div class="section-head">

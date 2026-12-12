@@ -895,7 +895,8 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
                 <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}</span>
                 <span v-if="selectionUsesLastSpace(s) && s.available" class="ld-slot-x">Overlaps your selection</span>
                 <template v-else-if="s.available">
-                  <span class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="!selectMode && isDisc(s)" class="ld-slot-was">{{ Number(s.price).toLocaleString() }}</s></span>
+                  <small v-if="s.last_minute_discount_pct" class="ld-last-minute">{{ s.last_minute_discount_pct }}% last-minute offer</small>
+                  <span class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="s.last_minute_discount_pct || (!selectMode && isDisc(s))" class="ld-slot-was">{{ Number(s.original_price || s.price).toLocaleString() }}</s></span>
                   <span class="ld-slot-meta"><span v-if="!selectMode && isDisc(s)" class="ld-slot-discount">↓ Extension</span><span v-if="showSpacesLeft && s.capacity > 1" class="ld-slot-left">{{ s.spacesLeft }} left</span></span>
                 </template>
                 <span v-else class="ld-slot-x">{{ s.siblingTaken ? 'In this event' : (s.past ? 'Passed' : (s.capacity > 1 ? 'Full' : 'Booked')) }}</span>
@@ -1697,4 +1698,8 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 @media(max-width:760px) { .ld-checkout .checkout-grid { gap:8px; margin-top:20px; }.ld-checkout .checkout-grid .ld-co-head { display:flex; align-items:flex-start; gap:12px; margin-bottom:22px; }.checkout-grid .ld-co-head h1 { font-size:21px; }.checkout-photo { width:64px; height:64px; }.checkout-grid .ld-co-venue { font-size:12px; margin-top:6px; }.checkout-section { padding:20px 0; }.checkout-section-head { gap:8px; }.checkout-section-head .ld-h2 { font-size:17px; }.checkout-edit { font-size:12px; }.checkout-grid .ld-cart { padding:2px 12px; }.checkout-grid .ld-cart-row { gap:8px; }.checkout-grid .ld-cart-l { font-size:13px; gap:5px; }.checkout-grid .ld-cart-p { font-size:14px; }.checkout-grid .ld-cart-r { gap:2px; }.checkout-grid .ld-cart-x { width:32px; }.checkout-grid .ld-pay-methods.wrap { grid-template-columns:minmax(0,1fr); }.checkout-grid .ld-pay-methods.wrap .ld-pay-opt { padding:16px; }.checkout-grid .checkout-total { padding:20px; }.checkout-grid .checkout-total .ld-map-btn { display:flex; } }
 
 .ld-slot-jump{width:100%;border:1px solid var(--brand,#1a6aff);color:var(--brand,#1a6aff);background:var(--brand-tint,#eff6ff);font:inherit;font-weight:650;cursor:pointer;min-height:48px}.ld-slot-jump:hover{filter:brightness(.96)}
+</style>
+
+<style scoped>
+.ld-last-minute{display:block;color:var(--primary,#2164ef);background:var(--primary-soft,#eaf1ff);font-size:10px;line-height:1.5;padding:3px 5px;border-radius:4px;margin:5px 0;font-weight:600}
 </style>

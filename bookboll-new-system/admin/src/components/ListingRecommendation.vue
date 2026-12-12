@@ -1,6 +1,6 @@
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
-import { TriangleAlert, ArrowRight } from 'lucide-vue-next'
+import { Sparkles, Clock, Timer, Ticket, TrendingUp, ArrowRight } from 'lucide-vue-next'
 import { pricingRecommendations } from '../lib/pricingSetup.js'
 defineProps({ features: Array })
 const emit=defineEmits(['setup'])
@@ -9,7 +9,7 @@ let timer
 function show() {
   clearTimeout(timer)
   const box=trigger.value.getBoundingClientRect()
-  position.value={left:Math.max(8, Math.min(window.innerWidth-304,box.left))+'px',top:(window.innerHeight-box.bottom>210?box.bottom:Math.max(8,box.top-190))+'px'}
+  position.value={left:Math.max(8, Math.min(window.innerWidth-304,box.left))+'px',top:(Math.min(box.bottom+6, Math.max(8,window.innerHeight-360)))+'px'}
   open.value=true
 }
 function focusFirst(){show();requestAnimationFrame(()=>panel.value?.querySelector('button')?.focus())}
@@ -20,12 +20,12 @@ function escape(){ hide();trigger.value?.focus();hide() }
 onBeforeUnmount(()=>clearTimeout(timer))
 </script>
 <template>
-  <button v-if="features.length" ref="trigger" class="recommend-tag" type="button" :aria-expanded="open" aria-haspopup="dialog" @mouseenter="show" @mouseleave="later" @focus="show" @blur="later" @click.stop="show" @keydown.esc.stop="escape" @keydown.down.prevent="focusFirst" @keydown.tab="if(open && !$event.shiftKey){$event.preventDefault(); focusFirst()}"><TriangleAlert :size="13"/>Recommendation · Increase your sales</button>
+  <button v-if="features.length" ref="trigger" class="recommend-tag" type="button" :aria-expanded="open" aria-haspopup="dialog" @mouseenter="show" @mouseleave="later" @focus="show" @blur="later" @click.stop="show" @keydown.esc.stop="escape" @keydown.down.prevent="focusFirst" @keydown.tab="if(open && !$event.shiftKey){$event.preventDefault(); focusFirst()}"><Sparkles :size="13"/>Offers & pricing tips</button>
   <Teleport to="body"><div v-if="open" ref="panel" role="dialog" aria-label="Listing recommendations" class="recommend-pop" :style="position" @mouseenter="stay" @mouseleave="later" @focusin="stay" @focusout="later" @keydown.esc.stop="escape">
-    <button v-for="key in features" :key="key" type="button" @click="hide(); emit('setup',key)"><span><strong>{{ pricingRecommendations[key].title }}</strong><small>{{ pricingRecommendations[key].description }}</small></span><ArrowRight :size="16"/></button>
+    <button v-for="key in features" :key="key" type="button" @click="hide(); emit('setup',key)"><component :is="({dynamic:TrendingUp,extension:Clock,last_minute:Timer,comeback:Ticket})[key]" :size="18"/><span><strong>{{ pricingRecommendations[key].title }}</strong><small>{{ pricingRecommendations[key].description }}</small></span><ArrowRight :size="16"/></button>
     <button class="dismiss" type="button" @click="escape">Close</button>
   </div></Teleport>
 </template>
 <style scoped>
-.recommend-tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;text-align:left;line-height:1.4;background:var(--warning-bg,#fff6df);color:var(--warning-ink,#85500a);border:1px solid #ca943b66;border-radius:5px;margin:0;padding:5px 8px;font:inherit;font-size:11px;cursor:pointer}.recommend-tag svg{flex-shrink:0}.recommend-pop{position:fixed;z-index:12000;width:min(296px,94vw);padding:8px;background:var(--surface,#fff);color:var(--text);box-shadow:0 8px 30px #14314a25;border:1px solid var(--border);border-radius:9px}.recommend-pop button{display:flex;align-items:center;width:100%;gap:10px;padding:8px;background:none;border:0;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.recommend-pop button:hover,.recommend-pop button:focus-visible{background:var(--primary-soft)}.recommend-pop small{display:block;color:var(--text-muted);font-size:12px}.recommend-pop .dismiss{justify-content:flex-end;font-size:12px}
+.recommend-tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;text-align:left;line-height:1.4;background:var(--warning-bg,#fff6df);color:var(--warning-ink,#85500a);border:1px solid #ca943b66;border-radius:5px;margin:0;padding:5px 8px;font:inherit;font-size:11px;cursor:pointer}.recommend-tag svg{flex-shrink:0}.recommend-pop{position:fixed;z-index:12000;width:min(296px,94vw);max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;padding:8px;background:var(--surface,#fff);color:var(--text);box-shadow:0 8px 30px #14314a25;border:1px solid var(--border);border-radius:9px}.recommend-pop button{display:flex;align-items:center;width:100%;gap:10px;padding:8px;background:none;border:0;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.recommend-pop button:hover,.recommend-pop button:focus-visible{background:var(--primary-soft)}.recommend-pop svg{flex-shrink:0}.recommend-pop button>span{flex:1}.recommend-pop small{display:block;color:var(--text-muted);font-size:12px}.recommend-pop .dismiss{justify-content:flex-end;font-size:12px}
 </style>

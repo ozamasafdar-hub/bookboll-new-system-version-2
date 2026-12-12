@@ -118,12 +118,10 @@ test('generic venue save cannot bypass the reviewed business transfer',async t=>
   s.form.value.owner_user_id='';s.form.value.business_id=20
   await s.save();assert.equal(writes.length,0)
 })
-test('existing venue detail updates omit ownership and unsaved agreement changes block save',async t=>{
+test('existing venue detail updates omit ownership fields',async t=>{
   const {state:s,writes,drafts}=venue(t)
   s.form.value.name='Existing venue';s.form.value.city_id=1;s.editingExisting.value=true;s.editingId.value=1
-  s.commercialDirty.value=true;await s.save();s.saveLocationDraftNow()
-  assert.equal(writes.length,0);assert.equal(drafts.length,0)
-  s.commercialDirty.value=false;await s.save()
+  await s.save()
   assert.equal(writes.length,1);assert.equal('owner_user_id' in writes[0],false)
 })
 

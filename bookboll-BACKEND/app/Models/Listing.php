@@ -39,6 +39,7 @@ class Listing extends Model
 
     protected $fillable = [
         'comeback_offer',
+        'last_minute_offer',
         'created_by',
         'name',
         'status',
@@ -95,6 +96,7 @@ class Listing extends Model
 
     protected $casts = [
         'comeback_offer'          => 'array',
+        'last_minute_offer'       => 'array',
         'payment_options'         => 'array',
         'images_urls'             => 'array',
         'amenities'               => 'array',
@@ -161,6 +163,9 @@ class Listing extends Model
         static::saving(function (self $listing) {
             if ($listing->isDirty('comeback_offer')) {
                 $listing->comeback_offer = \App\Support\ListingComebackOffer::normalize($listing, $listing->comeback_offer);
+            }
+            if ($listing->isDirty('last_minute_offer')) {
+                $listing->last_minute_offer = \App\Support\ListingLastMinuteOffer::normalize($listing, $listing->last_minute_offer);
             }
             $fallback = ($listing->attributes['status'] ?? 'active') === 'active';
 
@@ -728,6 +733,7 @@ class Listing extends Model
     {
         return [
             'comeback_offer',
+            'last_minute_offer',
             'name',
             'status',
             'venue_id',

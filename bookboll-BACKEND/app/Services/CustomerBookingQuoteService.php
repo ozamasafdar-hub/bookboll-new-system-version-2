@@ -116,9 +116,10 @@ class CustomerBookingQuoteService
 
             $fullTotal += $fullPrice;
 
+            $offerPrice = \App\Support\ListingLastMinuteOffer::quote($listing, $date, $window['start_time'], $fullPrice)['price'];
             $slotPrice = $this->isExtensionIndex($listing, $index)
-                ? $this->extensionSlotPrice($listing, $fullPrice)
-                : $fullPrice;
+                ? $this->extensionSlotPrice($listing, $offerPrice)
+                : $offerPrice;
 
             $slotsTotal += $slotPrice;
         }
@@ -295,9 +296,10 @@ class CustomerBookingQuoteService
                         $specialDays[$date]
                     );
 
+                    $offer = \App\Support\ListingLastMinuteOffer::quote($listing, $date, $startTime, $fullPrice);
                     $slotPrice = $this->isExtensionIndex($listing, $index)
-                        ? $this->extensionSlotPrice($listing, $fullPrice)
-                        : $fullPrice;
+                        ? $this->extensionSlotPrice($listing, $offer['price'])
+                        : $offer['price'];
 
                     $players    = $this->isPerPerson($listing) ? $quantity : 1;
                     $slotsTotal = round($slotPrice * $players, 2);
@@ -309,6 +311,7 @@ class CustomerBookingQuoteService
                         'end_time'         => $endTime,
                         'quantity'         => $quantity,
                         'extension_index'  => $index,
+                        'last_minute_discount' => round($offer['discount'] * $players, 2),
                         'is_extension'     => $this->isExtensionIndex($listing, $index),
                         'slots_total'      => $slotsTotal,
                         'full_total'       => $fullTotal,
