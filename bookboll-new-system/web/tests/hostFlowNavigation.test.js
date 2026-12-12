@@ -28,3 +28,15 @@ test('a loaded venue is quoted before advancing to payment setup',async()=>{
 test('a quote failure stays on the step and permits retry',async()=>{
   let fail=true;const f=flow({quote:async()=>{if(fail)throw Error('offline');return {total:100}}});await f.advance();assert.equal(f.state.step.value,2);assert.equal(f.state.pricingVenue.value,false);assert.match(f.state.err.value,/try again/);fail=false;await f.advance();assert.equal(f.state.step.value,3)
 })
+
+test('returning from a published checkout clears the unfinished draft prompt',()=>{
+  const source=readFileSync(new URL('../src/customer/pages/HostGame.vue',import.meta.url),'utf8').replace(/\r\n/g,'\n')
+  const start=source.indexOf('onMounted(() => {\n  if (route.query.published)')
+  assert(start>=0)
+  const state={route:{query:{published:'test-event',type:'game'},path:'/host-game'},
+    published:{value:null},draftAvailable:{value:true},resumedDraft:{value:true},
+    clearHostDraft:()=>{},router:{replace:()=>{}},onMounted:fn=>fn()}
+  const context=vm.createContext(state)
+  vm.runInContext('function discardDraft() { clearHostDraft(); draftAvailable.value = false }\n'+source.slice(start,source.indexOf('onBeforeUnmount',start)),context)
+  assert.equal(state.draftAvailable.value,false);assert.equal(state.resumedDraft.value,false);assert.equal(state.published.value.id,'test-event')
+})

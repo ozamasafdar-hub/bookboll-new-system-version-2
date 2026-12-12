@@ -1139,7 +1139,8 @@ onMounted(() => { holdTicker = setInterval(() => { nowTick.value = Date.now() },
 // to start again — their draft is still here.
 onMounted(() => {
   if (route.query.published) {
-    clearHostDraft()
+    discardDraft()
+    resumedDraft.value = false
     published.value = { id: String(route.query.published), type: String(route.query.type || 'game') }
     router.replace({ path: route.path, query: {} })
     return

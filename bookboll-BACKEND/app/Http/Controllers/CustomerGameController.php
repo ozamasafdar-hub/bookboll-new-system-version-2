@@ -346,6 +346,9 @@ class CustomerGameController extends Controller
             'payment_mode' => 'nullable|in:full_online,deposit',
             'deposit_per_person' => 'nullable|numeric|min:0',
             'manual_participants' => 'nullable|array|max:1000',
+            // Empty records represent confirmed seats whose contact details are optional.
+            // Validate the record itself so validated() does not discard those seats.
+            'manual_participants.*' => 'array:name,email,phone',
             'manual_participants.*.name' => 'nullable|string|max:120',
             'manual_participants.*.email' => 'nullable|email|max:191|distinct:ignore_case',
             'manual_participants.*.phone' => 'nullable|string|regex:/^\+[1-9][0-9]{6,14}$/|distinct',
