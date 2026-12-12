@@ -1343,7 +1343,7 @@ function avatarColor(id) {
               </div>
             </div>
             <div class="team-card-body">
-              <span class="role-pill" :style="`background:${roleInfo(u.role).bg}; color:${roleInfo(u.role).color}; border-color:${roleInfo(u.role).color}22`">
+              <span class="role-pill" :data-role="u.role">
                 <component :is="providerRoleIcons[u.role]||User" :size="14"/>
                 {{ roleInfo(u.role).label }}
               </span>
@@ -1449,6 +1449,11 @@ function avatarColor(id) {
 .team-email { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-card-menu { display: flex; gap: 4px; flex-shrink: 0; }
 .team-card-body { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.role-pill[data-role=provider_admin] { background:var(--warning-bg); color:var(--warning-ink); border-color:var(--warning-border); }
+.role-pill[data-role=facility_admin] { background:var(--info-bg); color:var(--info-ink); border-color:var(--info-border); }
+.role-pill[data-role=provider_supervisor] { background:var(--purple-bg); color:var(--purple-ink); border-color:var(--purple-border); }
+.role-pill[data-role=staff] { background:var(--positive-bg); color:var(--positive-ink); border-color:var(--positive-border); }
+.role-pill[data-role=provider_viewer] { background:var(--bg-subtle); color:var(--text-secondary); border-color:var(--border); }
 .role-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid; }
 .status-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .status-inactive { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #991b1b); border: 1px solid var(--danger-border, #fecaca); }

@@ -31,6 +31,12 @@ export function walletAmountLabels({minor, currency = 'AUD', factor = 100, quote
   if (minor == null || minor === '' || !Number.isSafeInteger(Number(minor)))
     return {primary: '—', secondary: '', explanation: 'Amount unavailable'}
   const wallet = (signed && Number(minor) > 0 ? '+' : '') + walletMoney(minor, currency, factor)
+  // Original sale metadata can remain positive after a refund. It is not the
+  // original-currency value of a negative net movement; use its conversion instead.
+  const directionMatches = value => value != null && value !== '' && Number.isSafeInteger(Number(value)) &&
+    Math.sign(Number(value)) === Math.sign(Number(minor))
+  recordedMinor = directionMatches(recordedMinor) ? recordedMinor : undefined
+  allocatedMinor = directionMatches(allocatedMinor) ? allocatedMinor : undefined
   const same = quote?.currency === currency
   // Same-currency records need no conversion or approximation, including net amounts.
   let original = same ? wallet : equivalentLabel(minor, quote, recordedMinor, allocatedMinor)
@@ -42,4 +48,20 @@ export function walletAmountLabels({minor, currency = 'AUD', factor = 100, quote
     explanation: !original ? 'Recorded wallet amount' : same || recordedMinor != null
       ? 'Original checkout currency' : 'Estimated in checkout currency using this transaction’s recorded conversion',
   }
+}
+
+export function walletAmountTone(minor, signed = false) {
+  if (minor == null || minor === '' || !Number.isSafeInteger(Number(minor))) return 'neutral'
+  return Number(minor) < 0 ? 'debit' : signed && Number(minor) > 0 ? 'credit' : 'neutral'
+}
+
+// Use the displayed financial state, which can differ from the source payment's
+// status (a completed adjustment may still point to a pending payment).
+export function walletStatusTone(state) {
+  const value = String(state || '').toLowerCase().replaceAll('_', ' ')
+  if (/failed|needs (review|attention)|bounced|disputed/.test(value)) return 'danger'
+  if (/pending|processing|under process|awaiting|confirmation|held|on hold/.test(value)) return 'warning'
+  if (/refund|reversed|adjusted|returned/.test(value)) return 'reversed'
+  if (/completed|sent|paid|cleared|available|succeeded/.test(value)) return 'success'
+  return 'neutral'
 }

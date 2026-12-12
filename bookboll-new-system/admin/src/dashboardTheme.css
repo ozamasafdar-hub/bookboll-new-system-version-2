@@ -52,6 +52,19 @@ html.adm-dark.adm-shell {
   --shadow-lg: 0 16px 48px #00000040;
 }
 #app .app { color: var(--text); }
+/* Financial direction is independent of settlement state. These rules also
+   apply to drawers teleported outside the dashboard shell. */
+.wallet-negative { color: var(--danger-ink); }
+html.adm-shell .wa-state[data-tone], html.adm-shell .treasury-status[data-tone] {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-subtle); color: var(--text-secondary);
+  line-height: 1.45; white-space: normal; max-width: 100%; width: fit-content; align-self: flex-start;
+}
+html.adm-shell .wa-state[data-tone=success], html.adm-shell .treasury-status[data-tone=success] { background: var(--positive-bg); color: var(--positive-ink); border-color: var(--positive-border); }
+html.adm-shell .wa-state[data-tone=warning], html.adm-shell .treasury-status[data-tone=warning] { background: var(--warning-bg); color: var(--warning-ink); border-color: var(--warning-border); }
+html.adm-shell .wa-state[data-tone=danger], html.adm-shell .treasury-status[data-tone=danger] { background: var(--danger-bg); color: var(--danger-ink); border-color: var(--danger-border); }
+html.adm-shell .wa-state[data-tone=reversed], html.adm-shell .treasury-status[data-tone=reversed] { background: var(--purple-bg); color: var(--purple-ink); border-color: var(--purple-border); }
 #app .app :is(button, a):focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
 #app .app button:disabled { cursor: not-allowed; opacity: .5; }
 #app .app :is(input, select, textarea)::placeholder { color: var(--text-light); opacity: 1; }

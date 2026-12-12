@@ -314,7 +314,7 @@ async function save() {
 .trk-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
 .trk-chip.ok { color: var(--positive-ink, #15803d); background: var(--positive-bg, #f0fdf4); border: 1px solid var(--positive-border, #bbf7d0); }
 .trk-chip.bad { color: var(--warning-ink, #b45309); background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); }
-.trk-input { width: 100%; box-sizing: border-box; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 11px 13px; font-size: 15px; font-family: inherit; outline: none; background: var(--card-bg, #fff); color: var(--text, #0f172a); }
+.trk-input { width: 100%; box-sizing: border-box; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 11px 13px; font-size: 15px; font-family: inherit; outline: none; background: var(--surface, #fff); color: var(--text, #0f172a); }
 .trk-input:focus { border-color: var(--primary, #0f766e); }
 .trk-input.bad { border-color: #f59e0b; }
 .trk-hint { font-size: 12px; color: var(--text-muted, #94a3b8); line-height: 1.5; margin: 0; }
@@ -324,7 +324,7 @@ async function save() {
 .trk-adv summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--text, #334155); display: flex; align-items: center; gap: 8px; padding: 10px 0; list-style: none; }
 .trk-adv summary::-webkit-details-marker { display: none; }
 .trk-adv-body { padding: 4px 0 12px; display: flex; flex-direction: column; gap: 8px; }
-.trk-textarea { width: 100%; box-sizing: border-box; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 11px 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; resize: vertical; outline: none; background: var(--card-bg, #fff); color: var(--text, #0f172a); }
+.trk-textarea { width: 100%; box-sizing: border-box; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; padding: 11px 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; resize: vertical; outline: none; background: var(--surface, #fff); color: var(--text, #0f172a); }
 .trk-textarea:focus { border-color: var(--primary, #0f766e); }
 .trk-warn { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--warning-ink, #b45309); }
 
