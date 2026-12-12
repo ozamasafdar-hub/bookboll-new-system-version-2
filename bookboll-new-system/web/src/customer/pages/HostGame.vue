@@ -355,7 +355,7 @@ const steps = computed(() => type.value === 'tournament'
   ? ['Details', 'Teams', 'Schedule', 'Contact & rules', 'Review']
   : ['Venue & slots', 'Players', 'Price & payments', 'Game details', 'Checkout'])
 const lastStep = computed(() => steps.value.length)
-const actionLabel = computed(() => saving.value ? 'Publishing…' : pricingVenue.value ? 'Checking venue price…' : imgUploading.value ? 'Uploading photos…' : step.value < lastStep.value ? (step.value === lastStep.value - 1 ? 'Review & checkout' : 'Continue') : dueNowNet.value > 0 ? `Pay ${hostCharge.value.cur} ${dueNowNet.value.toLocaleString()} & publish` : type.value === 'tournament' ? 'Publish tournament' : type.value === 'event' ? 'Publish hangout' : 'Publish game')
+const actionLabel = computed(() => saving.value ? 'Publishing…' : gCourtLoading.value ? 'Loading venue…' : pricingVenue.value ? 'Checking venue price…' : imgUploading.value ? 'Uploading photos…' : step.value < lastStep.value ? (step.value === lastStep.value - 1 ? 'Review & checkout' : 'Continue') : dueNowNet.value > 0 ? `Pay ${hostCharge.value.cur} ${dueNowNet.value.toLocaleString()} & publish` : type.value === 'tournament' ? 'Publish tournament' : type.value === 'event' ? 'Publish hangout' : 'Publish game')
 watch(err, async value => {
   if (!value) return
   await nextTick()
@@ -472,6 +472,9 @@ const confirmedCount = computed({
     const n = Math.min(Number(f.value.max_players) || 0, Math.max(0, Math.trunc(Number(value) || 0)))
     f.value.manual_participants = Array.from({length:n}, (_,i) => f.value.manual_participants[i] || {})
   }
+})
+watch(() => [f.value.max_players, f.value.manual_participants.length, f.value.price_per_person, f.value.deposit_per_person, f.value.payment_mode], () => {
+  if ([2,3].includes(step.value)) err.value = ''
 })
 const openSpots = computed(() => Math.max(0, (Number(f.value.max_players) || 0) - f.value.manual_participants.length))
 const eventFeeRate = computed(() => Number(eventConfig.value.seatFeePct ?? 10))
@@ -945,7 +948,7 @@ function validateStep(checkStep = step.value) {
   return true
 }
 async function next() {
-  if (pricingVenue.value) return
+  if (pricingVenue.value || gCourtLoading.value) return
   if (imgUploading.value) { err.value = 'Wait for your photos to finish uploading.'; return }
   if (step.value === lastStep.value - 1) {
     if (!f.value.host_name.trim() || !(f.value.host_whatsapp.trim() || f.value.host_phone.trim())) { err.value = 'Add your name and a WhatsApp or phone number.'; return }
@@ -1311,7 +1314,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         <p v-if="stepHead.sub" class="hg-stepsub">{{ stepHead.sub }}</p>
       </div>
 
-      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" :label="actionLabel" :busy="saving || pricingVenue || imgUploading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
+      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" :label="actionLabel" :busy="saving || pricingVenue || imgUploading || gCourtLoading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
       <p v-if="err && [2,3,4].includes(step)" class="hg-err" role="alert">{{ err }}</p>
       <!-- Resumed-draft notice: the chooser was skipped to restore progress -->
       <div class="hg-floating-notices"><div v-if="resumedDraft" class="hg-resume">
@@ -1820,7 +1823,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       </div>
 
       <div v-if="err && ![2,3,4].includes(step)" class="hg-err" role="alert">{{ err }}</div>
-      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" bottom :context="`Step ${step} of ${lastStep} · ${steps[step-1]}`" :label="actionLabel" :busy="saving || pricingVenue || imgUploading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
+      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" bottom :context="`Step ${step} of ${lastStep} · ${steps[step-1]}`" :label="actionLabel" :busy="saving || pricingVenue || imgUploading || gCourtLoading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
 
 
 
