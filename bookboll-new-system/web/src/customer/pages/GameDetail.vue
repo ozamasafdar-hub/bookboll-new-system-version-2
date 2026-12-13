@@ -20,6 +20,7 @@ import { avatarColor } from '../../lib/avatarColor.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import JoinModal from '../components/JoinModal.vue'
 import EventPaymentNotice from '../components/EventPaymentNotice.vue'
+import EventArtwork from '../components/EventArtwork.vue'
 import { eventPaymentSummary } from '../../lib/eventPayments.js'
 import FormAnswers from '../../components/FormAnswers.vue'
 import { useSeo, eventLd } from '../../lib/seo.js'
@@ -195,7 +196,12 @@ const images = computed(() => {
   return g.photo_url ? [g.photo_url] : []
 })
 const cover = computed(() => images.value[0] || '')
-const headClass = computed(() => game.value?.game_type === 'tournament' ? 'is-tourn' : game.value?.game_type === 'event' ? 'is-event' : 'is-game')
+const eventDate = computed(() => game.value?.game_date ? new Date(game.value.game_date + 'T00:00:00') : null)
+const eventStatus = computed(() => {
+  if (lifeState.value === 'waitlisted') return game.value.allow_waitlist === false ? 'Full' : 'Waitlist open'
+  if (lifeState.value === 'open' && !isUnlimited.value) return spotsLeft.value === 1 ? '1 spot left' : spotsLeft.value + ' spots left'
+  return lifeMeta.value.label
+})
 
 useSeo(() => {
   const g = game.value
@@ -583,67 +589,69 @@ function hostAgain() {
     <div v-if="loading" class="cmsg">Loading…</div>
     <div v-else-if="!game" class="cmsg">Game not found.</div>
     <template v-else>
-      <!-- Luma-inspired top: poster shown IN FULL (left) + title & key facts (right).
-           The old wide hero cropped square/portrait event posters into a thin slice —
-           here the image keeps its natural aspect ratio, so it's always fully visible. -->
-      <details v-if="!route.query.invite && !isHost && myReq?.status !== 'accepted'" class="gd-code-entry"><summary>Have a host invitation code?</summary><form @submit.prevent="claimInvitation"><label for="game-invitation-code">Private invitation code</label><input id="game-invitation-code" v-model.trim="invitationCode" required minlength="16" maxlength="64" autocomplete="off" placeholder="Enter your code"/><button class="gd-join" :disabled="claimingInvite">{{claimingInvite?'Confirming…':'Claim free place'}}</button><p v-if="inviteError" role="alert">{{inviteError}}</p></form></details>
       <section v-if="route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
-      <div class="gd-top">
-        <div class="gd-top-media">
-          <button v-if="cover" type="button" class="gd-poster" aria-label="View event cover" @click="openLightbox(0)">
-            <img :src="cover" :alt="game.title || game.sport || 'Event cover'" />
-            <span class="gd-poster-zoom"><Maximize2 :size="16" /></span>
-          </button>
-          <div v-else class="gd-cover-fb" :class="headClass">
-            <component :is="game.game_type === 'event' ? CalendarDays : Trophy" :size="42" />
-            <span>{{ game.sport || (game.game_type === 'tournament' ? 'Tournament' : game.game_type === 'event' ? 'Hangout' : 'Game') }}</span>
-          </div>
-          <div v-if="images.length > 1" class="gd-gallery">
-            <button v-for="(img, j) in images.slice(1)" :key="img" type="button" class="gd-gallery-img" :aria-label="`View event photo ${j + 2}`" :style="{ backgroundImage: `url(${img})` }" @click="openLightbox(j + 1)"></button>
-          </div>
-        </div>
-        <div class="gd-headinfo">
-          <div class="gd-badge" :class="headClass"><component :is="game.game_type === 'event' ? CalendarDays : Trophy" :size="14" /> {{ game.game_type === 'tournament' ? 'Tournament' : game.game_type === 'event' ? 'Hangout' : 'Game' }}</div>
-          <router-link v-if="communityInfo" :to="`/communities/${communityInfo.id}`" class="gd-community"><Users :size="13" /> {{ communityInfo.name }}</router-link>
-          <h1>{{ game.title || game.sport }}</h1>
-          <div v-if="game.sport" class="gd-sport">{{ game.sport }}<span v-if="game.skill_level && game.skill_level !== 'all'"> · {{ game.skill_level }} level</span></div>
-          <!-- Lifecycle strip: where the event is in Open → Waitlist → Locked → Live → Ended -->
-          <div v-if="lifeState !== 'cancelled'" class="gd-life" :class="'st-' + lifeState">
-            <span class="gd-life-chip">{{ lifeState === 'waitlisted' && game.allow_waitlist === false ? 'Full' : lifeMeta.label }}</span>
-            <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="12" /> Roster locks in {{ lockLabel }}{{ paymentSummary?.nonRefundable ? ' · paid spots are non-refundable' : '' }}</span>
-            <span v-else-if="lifeState === 'waitlisted' && game.allow_waitlist === false" class="gd-life-t">No spots available</span>
-            <span v-else-if="lifeState === 'waitlisted' && isHost" class="gd-life-t">All spots filled. The waitlist is open.</span>
-            <span v-else-if="lifeState === 'waitlisted'" class="gd-life-t">{{ paymentSummary ? 'Full — join the waitlist and pay when a spot opens' : 'Full — new joins queue if a spot frees up' }}</span>
-            <span v-else-if="lifeState === 'locked'" class="gd-life-t">Roster is final — no self-serve joins or drops</span>
-            <span v-else-if="lifeState === 'active'" class="gd-life-t">Being played right now</span>
-            <span v-else-if="lifeState === 'archived'" class="gd-life-t">This event has ended</span>
-          </div>
-          <div class="gd-meta">
-            <div class="fact"><CalendarDays :size="18" /><div><b>{{ dateLabel }}</b><span v-if="game.start_time">{{ game.end_time ? fmtRange12(game.start_time, game.end_time) : fmt12(game.start_time) }}</span></div></div>
-            <div class="fact"><MapPin :size="18" /><div>
-              <b>{{ game.custom_location_name || game.locationName || 'Venue' }}</b>
-              <span v-if="isOwnSpot">
-                <template v-if="canSeeExact && game.custom_location_address">{{ game.custom_location_address }}</template>
-                <template v-else-if="game.hide_location">Exact spot shared once you're accepted</template>
-                <template v-else>Host's own spot</template>
-              </span>
-              <span v-else>Meet at the venue</span>
-            </div></div>
-            <div class="fact"><Users :size="18" /><div>
-              <b v-if="isUnlimited">{{ game.joinedCount }} joined</b>
-              <b v-else>{{ spotsLeft }} of {{ game.max_players }} spots left</b>
-              <span>{{ isUnlimited ? 'Open to all' : game.joinedCount + ' joined' }}</span>
-            </div></div>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="isCancelled" class="gd-cancelled"><X :size="16" /> This event has been cancelled by the host.</div>
-
       <div class="gd-grid">
+        <section class="gd-top" aria-labelledby="event-name">
+          <div class="gd-hero" :class="{ 'has-poster': cover }">
+            <div v-if="cover" class="gd-top-media">
+              <button type="button" class="gd-poster" aria-label="View event cover" @click="openLightbox(0)">
+                <img :src="cover" :alt="game.title || game.sport || 'Event cover'" />
+                <span class="gd-poster-zoom"><Maximize2 :size="16" /></span>
+              </button>
+              <div v-if="images.length > 1" class="gd-gallery">
+                <button v-for="(img, j) in images.slice(1)" :key="img" type="button" class="gd-gallery-img" :aria-label="`View event photo ${j + 2}`" :style="{ backgroundImage: `url(${img})` }" @click="openLightbox(j + 1)"></button>
+              </div>
+            </div>
+            <EventArtwork v-if="!cover" class="gd-cover-fb" :sport="game.sport" :hangout="isHangout" />
+            <div class="gd-headinfo">
+              <div class="gd-kind">
+                <component :is="isHangout ? CalendarDays : Trophy" :size="17" />
+                {{ game.sport && game.sport !== game.title ? game.sport + ' ' + typeWord : isHangout ? 'Hangout' : 'Game' }}
+                <span v-if="game.skill_level && game.skill_level !== 'all'">· {{ game.skill_level }} level</span>
+              </div>
+              <h1 id="event-name">{{ game.title || game.sport || (isHangout ? 'Hangout' : 'Game') }}</h1>
+              <div class="gd-host">
+                <template v-if="game.community_id && communityInfo">
+                  <span class="gd-host-av gd-host-av-comm" :style="communityInfo.avatar_image ? { backgroundImage: `url(${communityInfo.avatar_image})` } : { background: avatarColor(communityInfo.name) }"><Users v-if="!communityInfo.avatar_image" :size="14" /></span>
+                  <span>Hosted by <router-link :to="`/communities/${communityInfo.id}`" class="gd-host-link">{{ communityInfo.name }}</router-link><template v-if="!/communit(y|ies)\s*$/i.test(communityInfo.name || '')"> community</template></span>
+                </template>
+                <template v-else>
+                  <span class="gd-host-av" :style="game.hostAvatar ? { backgroundImage: `url(${game.hostAvatar})` } : { background: avatarColor(game.host_name) }">{{ game.hostAvatar ? '' : ((game.host_name || '?')[0] || '?').toUpperCase() }}</span>
+                  <span>Hosted by <router-link v-if="game.host_customer_id" :to="`/u/${game.host_customer_id}`" class="gd-host-link">{{ (game.host_name||'A player').split(' ')[0] }}</router-link><b v-else>{{ (game.host_name||'A player').split(' ')[0] }}</b></span>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <div class="gd-meta">
+            <div class="gd-fact">
+              <time v-if="eventDate" :datetime="game.game_date" class="gd-date" aria-hidden="true">
+                <span>{{ eventDate.toLocaleDateString('en-US', { month: 'short' }) }}</span>
+                <b>{{ eventDate.getDate() }}</b>
+              </time>
+              <span v-else class="gd-pin"><CalendarDays :size="21" /></span>
+              <div>
+                <strong>{{ dateLabel }}</strong>
+                <span v-if="game.start_time">{{ game.end_time ? fmtRange12(game.start_time, game.end_time) : fmt12(game.start_time) }}</span>
+              </div>
+            </div>
+            <div class="gd-fact">
+              <span class="gd-pin"><MapPin :size="21" /></span>
+              <div>
+                <strong>{{ game.custom_location_name || game.locationName || 'Venue' }}</strong>
+                <span v-if="!canSeeExact">Exact spot shared once you're accepted</span>
+                <template v-else>
+                  <span v-if="isOwnSpot && game.custom_location_address">{{ game.custom_location_address }}</span>
+                  <span v-else-if="!isOwnSpot && game.locationAddress && game.locationAddress !== game.locationName">{{ game.locationAddress }}</span>
+                  <a v-if="directionsUrl" :href="directionsUrl" target="_blank" rel="noopener" class="gd-loc-go"><Navigation :size="13" /> Directions</a>
+                </template>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <div class="gd-main">
-          <!-- Who's going — avatar stack + first names (the social proof row) -->
-          <div v-if="game.joinedCount" class="gd-going">
+          <div v-if="!isHost && game.joinedCount" class="gd-going">
             <div class="gd-going-stack">
               <span v-for="(p, i) in (game.goingAvatars || []).slice(0, 5)" :key="i" class="gd-go-av"
                 :style="p.avatar ? { backgroundImage: `url(${p.avatar})` } : { background: avatarColor(p.name), color: '#fff' }" :title="p.name">{{ p.avatar ? '' : (p.name || '?')[0].toUpperCase() }}</span>
@@ -660,12 +668,12 @@ function hostAgain() {
             <span>{{ game.prize_note || 'Paid by the host directly to the winner(s).' }}</span></div>
           </div>
 
-          <template v-if="game.description">
-            <h2 class="gd-sec-h">About this event</h2>
+          <section v-if="game.description" class="gd-about">
+            <h2>About this event</h2>
             <p class="gd-desc">{{ game.description }}</p>
-          </template>
+          </section>
 
-          <EventPaymentNotice v-if="paymentSummary" :summary="paymentSummary" />
+          <EventPaymentNotice v-if="paymentSummary" :summary="paymentSummary" detailed />
           <div v-else class="gd-pay">
             <ShieldCheck :size="18" />
             <div v-if="stripeTickets"><b>Pay {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} online when the host accepts you.</b>
@@ -673,19 +681,6 @@ function hostAgain() {
             <div v-else-if="Number(game.price_per_person) > 0"><b>Pay the host {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} per person, on arrival.</b>
             Bookboll doesn't handle this payment — you settle it directly with the host in cash or however you both agree.</div>
             <div v-else><b>Free to join.</b> Just request below — no payment needed.</div>
-          </div>
-
-          <!-- Location — venue name + address + directions in one obvious block -->
-          <div v-if="!isOwnSpot && (game.locationName || game.locationAddress)" class="gd-loc-sec">
-            <h2 class="gd-sec-h">Location</h2>
-            <div class="gd-loc-card">
-              <MapPin :size="18" />
-              <div class="gd-loc-info">
-                <b>{{ game.locationName }}</b>
-                <span v-if="game.locationAddress">{{ game.locationAddress }}</span>
-              </div>
-              <a v-if="directionsUrl" :href="directionsUrl" target="_blank" rel="noopener" class="gd-loc-go"><Navigation :size="14" /> Directions</a>
-            </div>
           </div>
 
           <!-- LIVE ROUNDS: the game-day engine (host taps winners; everyone sees standings) -->
@@ -742,27 +737,27 @@ function hostAgain() {
         <!-- SIDEBAR -->
         <aside class="gd-side" :aria-label="isHost ? 'Host tools' : 'Event registration'">
           <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>per person</span></template><template v-else>Free</template></div>
-          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · rest on arrival' : 'Pay in full online' }}</div>
+          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · balance on arrival' : 'Pay in full online' }}</div>
           <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
           <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
-          <div class="gd-host">
-            <template v-if="game.community_id && communityInfo">
-              <span class="gd-host-av gd-host-av-comm" :style="communityInfo.avatar_image ? { backgroundImage: `url(${communityInfo.avatar_image})` } : { background: avatarColor(communityInfo.name) }"><Users v-if="!communityInfo.avatar_image" :size="14" /></span>
-              <span>Hosted by <router-link :to="`/communities/${communityInfo.id}`" class="gd-host-link">{{ communityInfo.name }}</router-link><template v-if="!/communit(y|ies)\s*$/i.test(communityInfo.name || '')"> community</template></span>
-            </template>
-            <template v-else>
-              <span class="gd-host-av" :style="game.hostAvatar ? { backgroundImage: `url(${game.hostAvatar})` } : { background: avatarColor(game.host_name) }">{{ game.hostAvatar ? '' : ((game.host_name || '?')[0] || '?').toUpperCase() }}</span>
-              <span>Hosted by <router-link v-if="game.host_customer_id" :to="`/u/${game.host_customer_id}`" class="gd-host-link">{{ (game.host_name||'A player').split(' ')[0] }}</router-link><b v-else>{{ (game.host_name||'A player').split(' ')[0] }}</b></span>
-            </template>
+          <div v-if="!isCancelled" class="gd-life" :class="'st-' + lifeState">
+            <span class="gd-life-chip">{{ eventStatus }}</span>
+            <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="13" /> Locks in {{ lockLabel }}</span>
+            <span v-else-if="lifeState === 'locked'" class="gd-life-t">Roster is final</span>
           </div>
-          <div v-if="Number(game.prize_pot) > 0" class="gd-side-prize"><Gift :size="15" /> {{ game.currency }} {{ Number(game.prize_pot).toLocaleString() }} prize pot</div>
 
           <!-- Keep roster access even for cancelled events. -->
           <div v-if="isHost" class="gd-manage">
             <div v-if="!isCancelled" class="gd-roster">
               <div class="gd-roster-row">
                 <strong><Users :size="17" /> Confirmed</strong>
-                <b>{{ game.joinedCount || 0 }}<template v-if="!isUnlimited"> of {{ game.max_players }}</template></b>
+                <span class="gd-roster-total">
+                  <span v-if="game.goingAvatars?.length" class="gd-going-stack" aria-hidden="true">
+                    <span v-for="(p, i) in game.goingAvatars.slice(0, 3)" :key="i" class="gd-go-av"
+                      :style="p.avatar ? { backgroundImage: `url(${p.avatar})` } : { background: avatarColor(p.name), color: '#fff' }" :title="p.name">{{ p.avatar ? '' : (p.name || '?')[0].toUpperCase() }}</span>
+                  </span>
+                  <b>{{ game.joinedCount || 0 }}<template v-if="!isUnlimited"> of {{ game.max_players }}</template></b>
+                </span>
               </div>
               <div v-if="!isUnlimited" class="gd-capacity" aria-hidden="true"><span :style="{ width: fillPct + '%' }"></span></div>
               <div v-if="pendingCount" class="gd-roster-row gd-pending"><span>Needs approval</span><b>{{ pendingCount }}</b></div>
@@ -824,24 +819,7 @@ function hostAgain() {
             <div class="gd-closed"><Clock :size="16" /> Requests closed{{ deadlineLabel ? ' on ' + deadlineLabel : '' }}. The host is no longer taking new requests.</div>
           </template>
 
-          <!-- not requested yet: spots filling + how it works + join -->
           <template v-else-if="spotsLeft > 0">
-            <div v-if="!isUnlimited" class="gd-spots">
-              <div class="gd-spots-top"><span>{{ spotsLeft }} {{ spotsLeft === 1 ? 'spot' : 'spots' }} left</span><span class="gd-spots-frac">{{ game.joinedCount || 0 }}/{{ game.max_players }}</span></div>
-              <div class="gd-spots-bar"><div class="gd-spots-fill" :style="{ width: fillPct + '%' }"></div></div>
-            </div>
-            <div class="gd-how">
-              <div class="gd-how-h">How joining works</div>
-              <ol v-if="instantJoin">
-                <li><b>Join</b> — {{ stripeTickets ? 'pay online and your spot is confirmed instantly' : 'your spot is confirmed instantly' }}.</li>
-                <li><b>Show up</b> — you get the host's contact and directions right away.</li>
-              </ol>
-              <ol v-else>
-                <li><b>Request</b> — say a quick hello to the host.</li>
-                <li><b>Host accepts</b> — they choose their players.</li>
-                <li><b>{{ paymentSummary?.onlineDue > 0 ? 'Pay online' : "You’re in" }}</b> — {{ paymentSummary?.onlineDue > 0 ? 'complete payment to confirm your spot.' : 'get their contact and show up.' }}</li>
-              </ol>
-            </div>
             <div v-if="memberGated" class="gd-mgate">
               <div class="gd-mgate-t"><ShieldCheck :size="15" /> {{ communityInfo?.name || 'Community' }} members only</div>
               <p>This event is for community members. Join {{ communityInfo?.name || 'the community' }} first — once you're in, you can {{ instantJoin ? 'join' : 'request to join' }} the event.</p>
@@ -853,13 +831,11 @@ function hostAgain() {
             </div>
             <template v-else>
               <button class="gd-join" :disabled="submitting" @click="openJoin">{{ instantJoin ? (stripeTickets ? 'Pay & join' : 'Join now') : 'Request to join' }}</button>
-              <p class="gd-form-hint">{{ joinHint }}</p>
+              <p class="gd-form-hint">{{ joinHint }}<template v-if="paymentSummary?.nonRefundable"> Paid spots are non-refundable if you cancel.</template></p>
             </template>
           </template>
 
-          <!-- full: instant-join events queue a waitlist; review events just close -->
           <template v-else-if="canWaitlist">
-            <div class="gd-full gd-full-wl"><Users :size="16" /> This {{ isHangout ? 'hangout' : 'game' }} is full</div>
             <div v-if="memberGated" class="gd-mgate-mini"><ShieldCheck :size="14" /> Members-only — join {{ communityInfo?.name || 'the community' }} first to use the waitlist.</div>
             <template v-else>
               <button class="gd-join gd-join-wl" :disabled="submitting" @click="openJoin"><Hourglass :size="15" /> Join the waitlist</button>
@@ -867,6 +843,16 @@ function hostAgain() {
             </template>
           </template>
           <div v-else class="gd-full"><Users :size="16" /> This {{ isHangout ? 'hangout' : 'game' }} is full</div>
+
+          <details v-if="!isCancelled && !route.query.invite && !isHost && myReq?.status !== 'accepted'" class="gd-code-entry">
+            <summary>Have a host invitation code?</summary>
+            <form @submit.prevent="claimInvitation">
+              <label for="game-invitation-code">Private invitation code</label>
+              <input id="game-invitation-code" v-model.trim="invitationCode" required minlength="16" maxlength="64" autocomplete="off" placeholder="Enter your code" />
+              <button class="gd-claim" :disabled="claimingInvite">{{ claimingInvite ? 'Confirming…' : 'Claim free place' }}</button>
+              <p v-if="inviteError" role="alert">{{ inviteError }}</p>
+            </form>
+          </details>
 
           <!-- Sharing and calendar actions -->
           <div v-if="!isCancelled" class="gd-actions">
@@ -1035,9 +1021,56 @@ function hostAgain() {
 
 .cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }
-/* ── Luma-inspired top block: poster (left, shown in full) + title/facts (right) ── */
-.gd-top { display: grid; grid-template-columns: minmax(240px, 330px) 1fr; gap: 26px; align-items: start; }
-.gd-top-media { display: flex; flex-direction: column; gap: 10px; }
+/* Summary stays beside the actions on desktop and leads on smaller screens. */
+.gd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+  align-items: start;
+}
+.gd-top { container-type: inline-size; min-width: 0; border: 1px solid var(--border); border-radius: 20px; overflow: hidden; background: var(--surface); }
+.gd-side { grid-area: 1 / 2 / 3 / 3; }
+.gd-main { min-width: 0; }
+.gd-hero { display: grid; align-items: center; position: relative; overflow: hidden; }
+.gd-hero:not(.has-poster) { background: linear-gradient(112deg,#122d6b 0%,#1843a8 56%,#2865df); min-height: 218px; }
+.gd-hero:not(.has-poster) .gd-headinfo { width: 69%; color: #fff; }
+.gd-hero.has-poster { grid-template-columns: 35% minmax(0, 1fr); background: var(--canvas); }
+.gd-headinfo { padding: clamp(22px, 4cqw, 36px); position: relative; min-width: 0; color: var(--text); }
+.gd-kind { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; font-weight: 650; color: #d3e6ff; }
+.has-poster .gd-kind { color: var(--info-ink); }
+.gd-headinfo h1 { margin: 12px 0 20px; color: inherit; font-weight: 750; font-size: clamp(26px,4.4cqw,36px); letter-spacing: -.035em; line-height: 1.13; text-wrap: balance; overflow-wrap: anywhere; }
+.gd-top-media { display: grid; gap: 8px; padding: 16px 0 16px 16px; min-width: 0; }
+.gd-host { display: flex; align-items: center; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.gd-hero:not(.has-poster) .gd-host :is(b, a) { color: white; }
+.gd-hero:not(.has-poster) .gd-host-av { box-shadow: 0 0 0 1px #ffffff80; }
+.gd-meta { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); padding: 22px clamp(18px, 3.5cqw, 30px); gap: 20px; }
+.gd-fact { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.gd-fact + .gd-fact { border-inline-start: 1px solid var(--border); padding-inline-start: 20px; }
+.gd-fact > div { display: grid; gap: 3px; color: var(--text-secondary); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.gd-fact strong { color: var(--text); font-size: 15px; }
+.gd-pin, .gd-date { width: 46px; flex-shrink: 0; border-radius: 11px; text-align: center; }
+.gd-pin { display: grid; place-items: center; height: 48px; color: var(--info-ink); background: var(--info-bg); }
+.gd-date { box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; color: var(--text); }
+.gd-date span { display: block; background: #ffc567; color: #442700; font-size: 12px; font-weight: 750; line-height: 19px; }
+.gd-date b { font-size: 20px; line-height: 29px; }
+.gd-loc-go { display: inline-flex; align-items: center; gap: 5px; color: var(--info-ink); font-weight: 650; font-size: 13px; width: fit-content; min-height: 24px; text-decoration: none; }
+.gd-loc-go:hover { text-decoration: underline; }
+@container (max-width: 610px) {
+  .gd-meta { grid-template-columns: 1fr; gap: 14px; padding-block: 17px; }
+  .gd-fact + .gd-fact { border: 0; padding: 0; }
+  .gd-hero.has-poster { grid-template-columns: 1fr; }
+  .gd-top-media { padding: 14px 14px 0; }
+  .gd-top-media .gd-poster img { max-height: 42vh; object-fit: contain; }
+}
+@container (max-width: 480px) {
+  .gd-hero:not(.has-poster) .gd-headinfo { width: 100%; }
+  .gd-hero:not(.has-poster) .gd-kind { padding-inline-end: 93px; min-height: 36px; }
+  .gd-hero:not(.has-poster) h1 { margin-top: 26px; }
+  .gd-hero:not(.has-poster) { min-height: 0; }
+  .gd-headinfo { padding: 18px; }
+  .gd-headinfo h1 { font-size: 24px; }
+}
 
 /* Poster keeps its NATURAL aspect ratio — never cropped. Click opens the lightbox. */
 .gd-poster { position: relative; display: block; width: 100%; padding: 0; border: 1px solid var(--border, #e2e8f0); border-radius: 20px; overflow: hidden; cursor: zoom-in; background: var(--bg, #f1f5f9); box-shadow: 0 10px 30px rgba(15,23,42,.10); }
@@ -1045,22 +1078,9 @@ function hostAgain() {
 .gd-poster-zoom { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; background: rgba(15,23,42,.55); color: #fff; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s; }
 .gd-poster:hover .gd-poster-zoom { opacity: 1; }
 
-/* No photo → branded gradient placeholder in the poster slot (keeps the old header hues) */
-.gd-cover-fb { aspect-ratio: 4 / 3; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #fff; font-weight: 800; font-size: 15px; text-transform: capitalize; }
-.gd-cover-fb.is-game { background: linear-gradient(135deg,#2563eb,#1d4ed8); }
-.gd-cover-fb.is-tourn { background: linear-gradient(135deg,#f43f5e,#e11d48); }
-.gd-cover-fb.is-event { background: linear-gradient(135deg,#f59e0b,#d97706); }
-
-/* Title column — type badge is a tinted pill now that it sits on the page, not on a photo */
-.gd-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; padding: 5px 12px; border-radius: 999px; }
-.gd-badge.is-game { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1d4ed8); }
-.gd-badge.is-tourn { background: var(--danger-bg, #ffe4e6); color: #e11d48; }
-.gd-badge.is-event { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #b45309); }
-.gd-community { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; font-size: 12.5px; font-weight: 800; color: #0d9488; background: var(--success-bg, #f0fdfa); border: 1px solid var(--success-border, #99f6e4); padding: 5px 12px; border-radius: 999px; text-decoration: none; }
-.gd-community:hover { border-color: #0d9488; }
 /* Lifecycle strip (Open → Waitlist → Locked → Live → Ended) */
-.gd-life { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
-.gd-life-chip { flex-shrink: 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; padding: 4px 11px; border-radius: 999px; }
+.gd-life { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; margin: 14px 0 18px; }
+.gd-life-chip { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
 .gd-life.st-open .gd-life-chip { background: var(--success-bg, #dcfce7); color: var(--success-ink, #15803d); }
 .gd-life.st-waitlisted .gd-life-chip { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
 .gd-life.st-locked .gd-life-chip { background: var(--bg, #e2e8f0); color: var(--text-secondary, #334155); }
@@ -1140,10 +1160,6 @@ function hostAgain() {
   .gd-chat { border-radius: 20px; }
   .gd-chatfab { bottom: 26px; }
 }
-.gd-headinfo h1 { font-size: 30px; font-weight: 900; color: var(--text, #0f172a); margin: 12px 0 4px; line-height: 1.15; overflow-wrap: anywhere; }
-.gd-sport { font-size: 15px; color: var(--text-muted, #64748b); text-transform: capitalize; }
-.gd-meta { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
-
 /* extra photos — thumbnails under the poster */
 .gd-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
 .gd-gallery-img { height: 64px; width: 100%; border-radius: 10px; background-size: cover; background-position: center; border: 1px solid var(--border, #e2e8f0); display: block; padding: 0; cursor: zoom-in; transition: transform .12s; }
@@ -1201,31 +1217,21 @@ function hostAgain() {
 .gd-modal-keep { background: var(--bg, #f1f5f9); color: var(--text-secondary, #334155); }
 .gd-modal-cancel { background: #dc2626; color: #fff; }
 .gd-modal-keep:disabled, .gd-modal-cancel:disabled { opacity: .6; cursor: default; }
-.gd-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; margin-top: 20px; }
-.fact { display: flex; align-items: center; gap: 11px; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 14px 16px; color: var(--brand-ink, var(--brand)); min-width: 0; }
-.fact > svg { flex-shrink: 0; }
-.fact div { display: flex; flex-direction: column; color: var(--text, #0f172a); min-width: 0; }
-.fact b { font-size: 14.5px; }
-.fact span { font-size: 12.5px; color: var(--text-light, #94a3b8); }
-.gd-desc { font-size: 15px; color: var(--text-secondary, #334155); line-height: 1.6; margin: 10px 0 18px; }
+.gd-about { padding: 0 2px; margin-bottom: 24px; }
+.gd-about h2 { font-size: 20px; letter-spacing: -.02em; }
+.gd-desc { font-size: 15px; line-height: 1.65; color: var(--text-secondary); white-space: pre-line; overflow-wrap: anywhere; margin: 9px 0 0; }
+.gd-roster-total { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.gd-roster-total .gd-go-av { height: 26px; width: 26px; border-color: var(--surface); }
 .gd-sec-h { font-size: 17px; font-weight: 800; color: var(--text, #0f172a); margin: 22px 0 8px; padding-bottom: 7px; border-bottom: 1px solid var(--border, #eef2f6); }
 
 /* Who's going — overlapping avatars + names line */
-.gd-going { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; }
+.gd-going { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; overflow-wrap: anywhere; }
 .gd-going-stack { display: flex; align-items: center; flex-shrink: 0; }
 .gd-go-av { width: 30px; height: 30px; border-radius: 50%; background: #cbd5e1; background-size: cover; background-position: center; color: var(--text-secondary, #475569); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; border: 2px solid #fff; margin-left: -9px; box-shadow: 0 1px 4px rgba(15,23,42,.08); }
 .gd-go-av:first-child { margin-left: 0; }
 .gd-going-txt { font-size: 13.5px; color: var(--text-muted, #64748b); min-width: 0; }
 .gd-going-txt b { color: var(--text, #0f172a); }
 
-/* Location block */
-.gd-loc-sec { margin-top: 4px; }
-.gd-loc-card { display: flex; align-items: center; gap: 12px; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 14px 16px; }
-.gd-loc-card > svg { color: var(--brand-ink, var(--brand)); flex-shrink: 0; }
-.gd-loc-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.gd-loc-info b { font-size: 14.5px; color: var(--text, #0f172a); }
-.gd-loc-info span { font-size: 13px; color: var(--text-muted, #64748b); }
-.gd-loc-go { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; font-size: 13px; font-weight: 800; color: var(--brand-ink, var(--brand)); text-decoration: none; background: color-mix(in srgb, var(--brand) 10%, var(--surface, white)); padding: 9px 14px; border-radius: 999px; }
 .gd-pay { display: flex; gap: 12px; background: color-mix(in srgb, var(--brand) 8%, var(--surface, white)); border: 1.5px solid var(--success-border, #99f6e4); border-radius: 14px; padding: 16px; color: var(--brand-ink, var(--brand)); }
 .gd-prize { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg,var(--warning-bg, #fffbeb),var(--warning-bg, #fef3c7)); border: 1.5px solid var(--warning-border, #fcd34d); border-radius: 14px; padding: 14px 16px; color: var(--warning-ink, #b45309); margin: 16px 0; }
 .gd-prize b { display: block; font-size: 17px; font-weight: 900; color: var(--warning-ink, #92400e); }
@@ -1292,7 +1298,6 @@ function hostAgain() {
 .gd-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; color: var(--text); font-size: 28px; line-height: 1.2; letter-spacing: -.03em; font-weight: 750; }
 .gd-price span { font-size: 14px; font-weight: 500; letter-spacing: normal; color: var(--text-secondary); }
 .gd-price-sub { font-size: 13px; color: var(--text-secondary); margin-top: 5px; }
-.gd-host { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); margin: 14px 0 16px; overflow-wrap: anywhere; }
 .gd-host-av { width: 26px; height: 26px; border-radius: 50%; background: var(--brand); background-size: cover; background-position: center; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .gd-host-av-comm svg { color: #fff; }
 .gd-host b { color: var(--text, #0f172a); }
@@ -1331,26 +1336,13 @@ function hostAgain() {
 .gd-ta { resize: vertical; font-family: inherit; }
 .gd-err { font-size: 13px; color: var(--danger-ink, #dc2626); margin-bottom: 10px; }
 .gd-closed { display: flex; align-items: flex-start; gap: 8px; background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca); color: var(--danger-ink, #b91c1c); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; font-weight: 600; line-height: 1.45; }
-.gd-join { width: 100%; background: var(--brand); color: #fff; font-weight: 800; font-size: 15.5px; padding: 14px; border: none; border-radius: 12px; cursor: pointer; }
+.gd-claim, .gd-join { width: 100%; background: var(--brand); color: #fff; font-weight: 800; font-size: 15.5px; padding: 14px; border: none; border-radius: 12px; cursor: pointer; }
 .gd-join:disabled { opacity: .6; }
 /* Weak-profile nudge modal (shown from the Join button, skippable) */
 .gd-modal h3.gd-nudge-mh { display: flex; align-items: center; gap: 8px; color: var(--warning-ink, #b45309); }
 .gd-nudge-go { flex: 1; display: inline-flex; align-items: center; justify-content: center; background: var(--brand); color: #fff; font-weight: 800; font-size: 14px; padding: 11px; border-radius: 10px; text-decoration: none; text-align: center; }
 .gd-full { font-size: 15px; font-weight: 700; color: var(--danger-ink, #dc2626); text-align: center; padding: 16px; background: var(--danger-bg, #fef2f2); border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 7px; }
 
-/* spots-filling bar (capped games, before requesting) */
-.gd-spots { margin-bottom: 14px; }
-.gd-spots-top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--text, #0f172a); margin-bottom: 6px; }
-.gd-spots-frac { color: var(--text-light, #94a3b8); font-weight: 600; }
-.gd-spots-bar { height: 7px; border-radius: 999px; background: var(--border, #e2e8f0); overflow: hidden; }
-.gd-spots-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg,var(--brand-accent),var(--brand)); transition: width .3s; }
-
-/* "how joining works" explainer */
-.gd-how { background: var(--canvas, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 14px 16px 14px 14px; margin-bottom: 14px; }
-.gd-how-h { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted, #64748b); margin-bottom: 8px; }
-.gd-how ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
-.gd-how li { font-size: 13px; color: var(--text-secondary, #475569); line-height: 1.4; }
-.gd-how li b { color: var(--text, #0f172a); }
 
 /* universal share / save actions */
 .gd-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border, #e2e8f0); }
@@ -1370,34 +1362,15 @@ function hostAgain() {
   .gd-dock-btn { flex-shrink: 0; background: var(--brand); color: #fff; font-weight: 800; font-size: 15px; padding: 13px 22px; border: none; border-radius: 12px; cursor: pointer; }
   .gd-dock-btn:disabled { opacity: .6; }
 
-  /* 1 + 9: single column, and lift the sidebar (price + primary CTA + host stats/review) ABOVE the long left column */
-  .gd-grid { display: flex; flex-direction: column; grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
-  .gd-side { position: static; order: -1; padding: 16px; border-radius: 16px; }
-  .gd-main { order: 0; }
-
-  /* 2: top block stacks — poster first (full width, natural ratio), then title + facts.
-     align-items must reset to stretch: the desktop grid's `start` would otherwise make
-     the flex-column children shrink to content width (tiny fallback card). */
-  .gd-top { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
-  .gd-poster, .gd-cover-fb { border-radius: 16px; }
-  .gd-cover-fb { aspect-ratio: 16 / 9; }
-  .gd-poster-zoom { opacity: 1; }   /* no hover on touch — keep the zoom hint visible */
-  .gd-headinfo h1 { font-size: 22px; margin-top: 10px; }
-
-  /* long unbroken titles / host text must never push past the card edge */
-  .gd-headinfo h1, .gd-sport, .gd-desc { overflow-wrap: anywhere; }
-
-  /* 4 + 10: tighten fact cards, keep long addresses from causing sideways scroll */
-  .gd-meta { gap: 8px; margin-top: 12px; }
-  .fact { padding: 11px 13px; }
-  .fact b, .fact span { overflow-wrap: anywhere; }
+  .gd-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; gap: 18px; }
+  .gd-side { grid-area: 2 / 1; padding: 16px; border-radius: 16px; }
+  .gd-top { grid-row: 1; border-radius: 16px; }
+  .gd-poster-zoom { opacity: 1; }
 
   /* 5: secondary photos become a single horizontal scroll strip (never stacks into extra rows) */
   .gd-gallery { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 8px; margin-bottom: 12px; }
   .gd-gallery-img { flex: 0 0 88px; height: 72px; width: 88px; }
 
-  /* 7: de-emphasize the secondary explainer so the primary Join CTA reads first */
-  .gd-how { padding: 12px; margin-bottom: 10px; }
 
   /* 6: cancel-confirm dialog becomes a bottom sheet with ≥44px footer buttons */
   .gd-modal-back { align-items: flex-end; padding: 0; }
@@ -1428,5 +1401,10 @@ function hostAgain() {
 .gd-mgate-pending { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--warning-ink, #b45309) !important; }
 .gd-mgate-link { font-size: 12.5px; font-weight: 700; color: var(--brand, #0d9488); text-decoration: none; }
 .gd-mgate-mini { display: flex; align-items: center; gap: 7px; border: 1px solid var(--success-border, #99f6e4); background: var(--success-bg, #f0fdfa); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-weight: 700; color: var(--success-ink, #0f766e); }
-.gd-code-entry{margin:18px 0;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface);font-size:13px}.gd-code-entry summary{cursor:pointer;color:var(--brand);font-weight:650}.gd-code-entry form{display:grid;gap:10px;max-width:360px;margin-top:16px}.gd-code-entry input{padding:12px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--surface);font:inherit}.gd-code-entry button{padding:12px}
+.gd-code-entry { font-size: 13px; margin-top: 12px; }
+.gd-code-entry summary { cursor: pointer; color: var(--info-ink); font-weight: 650; padding: 8px 0; }
+.gd-code-entry form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; }
+.gd-code-entry input { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+.gd-code-entry button { padding: 12px; }
+.gd-claim:disabled { opacity: .6; }
 </style>
