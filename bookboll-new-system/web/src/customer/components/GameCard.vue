@@ -9,7 +9,7 @@ import { Gift, Tag, ChevronRight, MapPin, Users } from 'lucide-vue-next'
 import { fmt12 } from '../../lib/slots.js'
 import { avatarColor } from '../../lib/avatarColor.js'
 import { meetupState, STATE_META } from '../../customer/meetup.js'
-const props = defineProps({ game: { type: Object, required: true } })
+const props = defineProps({ game: { type: Object, required: true }, homePreview: Boolean })
 // Lifecycle chip — only shown when it says something beyond "open for joins".
 const lifeState = computed(() => meetupState(props.game))
 const lifeMeta = computed(() => lifeState.value !== 'open' ? STATE_META[lifeState.value] : null)
@@ -18,52 +18,93 @@ const isEvent = computed(() => props.game.game_type === 'event')
 const typeLabel = computed(() => isTourn.value ? 'Tournament' : isEvent.value ? 'Hangout' : 'Game')
 const topClass = computed(() => isTourn.value ? 'is-tourn' : isEvent.value ? 'is-event' : 'is-game')
 const link = computed(() => isTourn.value ? `/tournaments/${props.game.id}` : `/games/${props.game.id}`)
+const membersOnly = computed(() => props.game.community_id && props.game.community_public !== true)
+const canQueue = computed(() => lifeState.value === 'waitlisted' && props.game.allow_waitlist !== false)
+const availability = computed(() => {
+  if (lifeState.value === 'waitlisted' && !canQueue.value) return 'Full'
+  if (lifeMeta.value) return lifeMeta.value.label
+  if (isTourn.value || !Number(props.game.max_players) || props.game.joinedCount == null) return ''
+  const left = Number(props.game.max_players) - Number(props.game.joinedCount)
+  return left > 0 ? left + (left === 1 ? ' spot left' : ' spots left') : ''
+})
+const action = computed(() => {
+  if (!props.homePreview) return props.game.approval_mode === 'instant' ? 'Join now' : 'Join'
+  if (membersOnly.value || isTourn.value) return 'View details'
+  if (canQueue.value) return 'Join waitlist'
+  if (lifeState.value !== 'open') return 'View details'
+  return props.game.approval_mode === 'instant' ? 'Join now' : 'Request to join'
+})
 
 // Time leads (the timeline already groups by day); a short date tags along so the
 // card still reads standalone (home slider, profile) and in the "Anytime" group.
 const timeLabel = computed(() => props.game.start_time ? fmt12(props.game.start_time) : (props.game.game_date ? 'All day' : 'Anytime'))
-const dateSub = computed(() => props.game.game_date
-  ? new Date(props.game.game_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })
-  : '')
+const date = computed(() => {
+  if (!props.game.game_date) return null
+  const day = new Date(props.game.game_date + 'T00:00:00')
+  return Number.isNaN(day.getTime()) ? null : day
+})
+const dateSub = computed(() => date.value?.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' }))
+const activity = computed(() => {
+  const sport = props.game.sport
+  if (!sport || sport === props.game.title) return typeLabel.value
+  return sport + ' ' + typeLabel.value.toLowerCase()
+})
 </script>
 
 <template>
-  <router-link :to="link" class="gc" :class="topClass">
-    <div class="gc-meta">
+  <router-link :to="link" class="gc" :class="[topClass, { 'gc-preview': homePreview }]">
+    <div v-if="homePreview" class="gc-schedule">
+      <time v-if="date" class="gc-calendar" :datetime="game.game_date">
+        <span>{{ date.toLocaleDateString('en-US', { month: 'short' }) }}</span>
+        <b>{{ date.getDate() }}</b>
+      </time>
+      <div class="gc-when">
+        <strong><template v-if="date">{{ date.toLocaleDateString('en-US', { weekday: 'short' }) }}, </template>{{ timeLabel }}</strong>
+        <span>{{ activity }}</span>
+      </div>
+      <span v-if="availability" class="gc-state" :class="'st-' + lifeState">{{ availability }}</span>
+    </div>
+    <div v-else class="gc-meta">
       <span class="gc-time">{{ timeLabel }}</span>
       <span v-if="dateSub" class="gc-date-s">{{ dateSub }}</span>
       <span v-if="lifeMeta" class="gc-state" :class="'st-' + lifeState">{{ lifeMeta.label }}</span>
       <span class="gc-type" :class="topClass">{{ typeLabel }}<template v-if="game.sport"> · {{ game.sport }}</template></span>
-      <span v-if="game.community_id && game.community_public !== true" class="gc-mem" title="Community members only — join the community to join this event">Members</span>
+      <span v-if="membersOnly" class="gc-mem" title="Community members only — join the community to join this event">Members</span>
     </div>
-    <div class="gc-title">{{ game.title || game.sport }}</div>
-    <!-- People + place context (who's behind it and where — the trust signals) -->
-    <div v-if="game.communityName || game.hostName" class="gc-host">
-      <template v-if="game.communityName">
-        <span class="gc-host-av" :style="game.communityAvatar ? { backgroundImage: `url(${game.communityAvatar})` } : { background: avatarColor(game.communityName) }"><Users v-if="!game.communityAvatar" :size="11" /></span>
-        <span class="gc-host-t">By {{ game.communityName }}<template v-if="!/communit(y|ies)\s*$/i.test(game.communityName)"> community</template></span>
-      </template>
-      <template v-else>
-        <span class="gc-host-av" :style="game.hostAvatar ? { backgroundImage: `url(${game.hostAvatar})` } : { background: avatarColor(game.hostName) }">{{ game.hostAvatar ? '' : (game.hostName[0] || '?').toUpperCase() }}</span>
-        <span class="gc-host-t">By {{ game.hostName }}</span>
-      </template>
-    </div>
-    <div v-if="game.custom_location_name || game.locationName" class="gc-loc"><MapPin :size="12" /> {{ game.custom_location_name || game.locationName }}</div>
-    <div v-if="Number(game.prize_pot) > 0" class="gc-prize"><Gift :size="12" /> {{ game.currency }} {{ Number(game.prize_pot).toLocaleString() }} prize pot</div>
-    <!-- Going stack — overlapping avatars of accepted players (+N) -->
-    <div v-if="game.goingAvatars && game.goingAvatars.length" class="gc-going">
-      <span v-for="(p, i) in game.goingAvatars.slice(0, 4)" :key="i" class="gc-go-av"
-        :style="p.avatar ? { backgroundImage: `url(${p.avatar})` } : { background: avatarColor(p.name), color: '#fff' }" :title="p.name">{{ p.avatar ? '' : (p.name || '?')[0].toUpperCase() }}</span>
-      <span v-if="game.joinedCount > 4" class="gc-go-more">+{{ game.joinedCount - 4 }}</span>
-      <span class="gc-go-t">{{ game.joinedCount }} going</span>
+    <div class="gc-title">{{ game.title || game.sport || typeLabel }}</div>
+    <div class="gc-context">
+      <div v-if="game.communityName || game.hostName" class="gc-host">
+        <template v-if="game.communityName">
+          <span class="gc-host-av" :style="game.communityAvatar ? { backgroundImage: `url(${game.communityAvatar})` } : { background: avatarColor(game.communityName) }"><Users v-if="!game.communityAvatar" :size="11" /></span>
+          <span class="gc-host-t">By {{ game.communityName }}<template v-if="!/communit(y|ies)\s*$/i.test(game.communityName)"> community</template></span>
+        </template>
+        <template v-else>
+          <span class="gc-host-av" :style="game.hostAvatar ? { backgroundImage: `url(${game.hostAvatar})` } : { background: avatarColor(game.hostName) }">{{ game.hostAvatar ? '' : (game.hostName[0] || '?').toUpperCase() }}</span>
+          <span class="gc-host-t">By {{ game.hostName }}</span>
+        </template>
+      </div>
+      <div v-if="!homePreview && (game.custom_location_name || game.locationName)" class="gc-loc"><MapPin :size="12" /> {{ game.custom_location_name || game.locationName }}</div>
+      <span v-if="homePreview && membersOnly" class="gc-mem">Members only</span>
+      <div v-if="Number(game.prize_pot) > 0" class="gc-prize"><Gift :size="12" /> {{ game.currency }} {{ Number(game.prize_pot).toLocaleString() }} prize pot</div>
+      <!-- Going stack — overlapping avatars of accepted players (+N) -->
+      <div v-if="game.goingAvatars?.length || (homePreview && game.joinedCount > 0)" class="gc-going">
+        <span v-for="(p, i) in game.goingAvatars?.slice(0, homePreview ? 3 : 4)" :key="i" class="gc-go-av"
+          :style="p.avatar ? { backgroundImage: `url(${p.avatar})` } : { background: avatarColor(p.name), color: '#fff' }" :title="p.name">{{ p.avatar ? '' : (p.name || '?')[0].toUpperCase() }}</span>
+        <span v-if="!homePreview && game.joinedCount > 4" class="gc-go-more">+{{ game.joinedCount - 4 }}</span>
+        <span class="gc-go-t">{{ game.joinedCount }} going</span>
+      </div>
     </div>
     <div class="gc-spacer"></div>
     <div class="gc-foot">
-      <span class="gc-price"><Tag :size="12" />
+      <span v-if="homePreview" class="gc-price">
+        <template v-if="Number(game.price_per_person) > 0"><b>{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}</b> {{ isTourn ? 'per team' : 'per person' }}</template>
+        <template v-else><b>Free entry</b></template>
+      </span>
+      <span v-else class="gc-price"><Tag :size="12" />
         <template v-if="Number(game.price_per_person) > 0"><b>{{ Number(game.price_per_person).toLocaleString() }} {{ game.currency }}</b> / {{ isTourn ? 'Team' : 'Person' }}</template>
         <template v-else><b>Free</b> entry</template>
       </span>
-      <span class="gc-join">{{ game.approval_mode === 'instant' ? 'Join now' : 'Join' }} <ChevronRight :size="14" /></span>
+      <span class="gc-join">{{ action }} <ChevronRight :size="14" /></span>
     </div>
   </router-link>
 </template>
@@ -139,4 +180,76 @@ const dateSub = computed(() => props.game.game_date
   .gc { max-width: 88%; }
 }
 .gc-mem { display: inline-flex; align-items: center; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--success-ink, #0f766e); background: var(--success-bg, #ccfbf1); border-radius: 999px; padding: 3px 8px; margin-inline-start: 6px; }
+.gc-context { display: contents; }
+
+/* Home carousel. The date tab uses the Events section's amber palette. */
+.gc.gc-preview {
+  width: 410px;
+  padding: 18px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .15s;
+  container-type: inline-size;
+}
+.gc-preview:hover, .gc-preview:focus-visible { transform: none; border-color: var(--info-ink); }
+.gc-preview:focus-visible { outline: 2px solid var(--info-ink); outline-offset: -2px; }
+.gc-schedule { display: flex; align-items: center; gap: 12px; }
+.gc-calendar {
+  flex: 0 0 46px;
+  text-align: center;
+  color: var(--text);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.gc-calendar span { display: block; background: #ffc567; color: #442700; font-size: 12px; font-weight: 800; line-height: 19px; }
+.gc-calendar b { font-size: 20px; line-height: 29px; letter-spacing: -.03em; }
+.gc-when { display: grid; min-width: 0; gap: 3px; line-height: 1.3; }
+.gc-when strong { font-size: 16px; color: var(--text); letter-spacing: -.02em; }
+.gc-when span { font-weight: 600; color: var(--text-secondary); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-preview .gc-state, .gc-preview .gc-mem {
+  margin-inline-start: auto;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.gc-preview .st-open { background: var(--success-bg); color: var(--success-ink); }
+.gc-preview .gc-title { font-size: 19px; line-height: 1.3; font-weight: 700; letter-spacing: -.025em; margin: 15px 0 0; overflow-wrap: anywhere; }
+.gc-preview .gc-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: auto; }
+.gc-preview .gc-context:has(> *) { padding-top: 12px; }
+.gc-preview .gc-host, .gc-preview .gc-going, .gc-preview .gc-prize { margin-top: 0; }
+.gc-preview .gc-host { flex: 1 1 115px; }
+.gc-preview .gc-host-t, .gc-preview .gc-go-t { font-size: 13px; font-weight: 550; color: var(--text-secondary); }
+.gc-preview .gc-host-av { width: 24px; height: 24px; }
+.gc-preview .gc-go-av { border-color: var(--surface); }
+.gc-preview .gc-spacer { flex: none; min-height: 15px; }
+.gc-preview .gc-foot { padding-top: 13px; gap: 8px; }
+.gc-preview .gc-price { flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; gap: 1px 5px; align-items: baseline; white-space: normal; }
+.gc-preview .gc-price b { font-size: 16px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.gc-preview .gc-join { background: #1d55da; padding: 0 13px 0 16px; min-height: 40px; gap: 5px; font-size: 14px; font-weight: 700; border-radius: 10px; }
+.gc-preview:hover .gc-join { background: #1744b0; }
+@media (max-width: 760px) {
+  .gc.gc-preview { padding: 14px; max-width: 94%; }
+  .gc-preview .gc-join { min-height: 44px; }
+}
+@container (max-width: 310px) {
+  .gc-schedule { gap: 8px; }
+  .gc-when strong { font-size: 14px; }
+  .gc-when span { font-size: 12px; }
+  .gc-preview .gc-state { padding: 4px 7px; font-size: 11px; }
+  .gc-preview .gc-title { font-size: 17px; }
+  .gc-preview .gc-join { font-size: 13px; gap: 2px; padding: 0 8px 0 11px; }
+  .gc-preview .gc-price { flex-direction: column; }
+}
+@container (max-width: 249px) {
+  .gc-preview .gc-go-av { display: none; }
+  .gc-preview .gc-go-t { margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-preview, .gc-preview .gc-join svg { transition: none; }
+  .gc-preview:hover .gc-join svg { transform: none; }
+}
 </style>

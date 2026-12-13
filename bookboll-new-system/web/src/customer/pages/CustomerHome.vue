@@ -192,7 +192,7 @@ watch(() => customer.value?.id, refreshLoyalty)
       <!-- Games -->
       <ServiceRow v-if="brandShows('events')" title="Events" tone="events" :icon="CalendarDays" subtitle="Join a game. Meet someone new." show-subtitle viewAll="/games">
         <template v-if="gamesEnabled !== false && games.length">
-          <GameCard v-for="g in games.slice(0, 10)" :key="g.id" :game="g" />
+          <GameCard v-for="g in games.slice(0, 10)" :key="g.id" :game="g" home-preview />
           <router-link to="/host-game" class="host-card">
             <div class="host-plus"><Plus :size="26" /></div>
             <div class="host-title">Host &amp; Earn</div>
