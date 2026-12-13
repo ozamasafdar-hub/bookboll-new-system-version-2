@@ -88,8 +88,8 @@ async function download(format){
 .pr input{background:var(--surface);border:1px solid var(--border);color:var(--text);padding:9px;border-radius:8px;margin-inline-start:auto;min-width:0}
 .pr-line{justify-content:space-between;padding:8px 0}.pr b{white-space:nowrap;font-variant-numeric:tabular-nums}
 .pr-total,.pr .pr-entry{border-top:1px solid var(--border);padding:14px 0}.pr-total{font-weight:700}
-.pr button{background:transparent;border:0;font:inherit;font-weight:600;color:var(--primary);cursor:pointer;min-height:42px}
-.pr .pr-entry{text-align:start;width:100%;color:var(--text);border-radius:0}.pr-entry b{margin-inline-start:auto}.pr-entry:hover span{color:var(--primary)}
+.pr button{background:transparent;border:0;font:inherit;font-weight:600;color:var(--info-ink);cursor:pointer;min-height:42px}
+.pr .pr-entry{text-align:start;width:100%;color:var(--text);border-radius:0}.pr-entry b{margin-inline-start:auto}.pr-entry:hover span{color:var(--info-ink)}
 .pr-download button{border:1px solid var(--border);border-radius:8px;justify-content:center;flex:1}
 .pr .negative,.pr [role=alert]{color:var(--danger-ink,#c33737)}.pr .pr-note{color:var(--warning-ink)}.pr svg{flex:none}
 </style>

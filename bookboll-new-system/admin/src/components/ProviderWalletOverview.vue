@@ -55,7 +55,9 @@ function open(id){panel.value='';emit('entry',id)}
   <div v-if="panel==='calculation'" class="pw-calculation">
     <h3>Cleared balance to date</h3>
     <div v-for="(amount,label) in overview?.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-    <div v-if="balances.available_minor<0"><span>Shortfall excluded from payout</span><b>{{money(-balances.available_minor)}}</b></div>
+    <div v-if="balances.available_minor<0" class="pw-shortfall"><span>{{balances.owed_minor?'Cleared balance after deductions':'Balance after payout reservations'}}</span><b class="negative">{{money(balances.available_minor)}}</b></div>
+    <p v-if="balances.owed_minor">Future cleared earnings cover the {{money(balances.owed_minor)}} owed before a new payout.</p>
+    <p v-else-if="balances.available_minor<0">A pending payout exceeds cleared funds. Bookboll will review it.</p>
     <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
     <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}} · Month closes {{cutoff}}. New refunds or cleared sales may change this amount.</p>
     <p v-if="balances.processing_costs_pending">Waiting for final processing costs before a payout can be requested.</p>
@@ -80,11 +82,11 @@ function open(id){panel.value='';emit('entry',id)}
 <style scoped>
 .pw-summary{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin:10px 0 18px}
 .pw-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--border)}
-.pw-summary button,.pw-debts button{color:var(--primary);font:inherit;cursor:pointer;border:0;background:transparent;display:flex;align-items:center;gap:6px;padding:0;text-align:start}
+.pw-summary button,.pw-debts button{color:var(--info-ink);font:inherit;cursor:pointer;border:0;background:transparent;display:flex;align-items:center;gap:6px;padding:0;text-align:start}
 .pw-cards button{background:var(--surface);padding:19px 15px;flex-direction:column;align-items:stretch;color:var(--text);gap:9px;overflow-wrap:anywhere}
 .pw-cards .calculation,.pw-cards button:hover{background:color-mix(in srgb,var(--primary) 7%,var(--surface))}
 .pw-cards span{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;min-height:32px}
-.pw-cards svg{color:var(--primary);flex:none}.pw-cards svg:last-child{margin-inline-start:auto}
+.pw-cards svg{color:var(--info-ink);flex:none}.pw-cards svg:last-child{margin-inline-start:auto}
 .pw-cards .processing svg:first-child,.pw-cards .debt svg:first-child{color:var(--warning-ink)}
 .pw-cards .sent svg:first-child{color:var(--positive-ink)}
 .pw-cards strong,.pw-debts>strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
@@ -95,10 +97,11 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-toolbar,.pw-calculation{border-top:1px solid var(--border);padding:12px 18px;font-size:13px}
 .pw-toolbar{flex-wrap:wrap;gap:10px 18px}.pw-toolbar button:first-child{margin-inline-end:auto}
 .pw-toolbar button,.pw-debts button{font-weight:600;min-height:35px}
+.pw-toolbar label{white-space:nowrap}.pw-toolbar select{width:auto;max-width:100%}
 .pw-toolbar select{background:var(--surface);color:var(--text);padding:6px;border-radius:6px;border:1px solid var(--border)}
 .pw-calculation div{margin:0 auto;padding:7px 0}.pw-calculation b{white-space:nowrap}
 .pw-total,.pw-debts article{border-top:1px solid var(--border);padding-top:14px;margin-top:18px}
-.pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:9px;accent-color:var(--primary);margin:12px 0}
+.pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:9px;accent-color:var(--info-ink);margin:12px 0}
 @media(max-width:1200px){.pw-cards{grid-template-columns:repeat(4,minmax(0,1fr))}.pw-cards .calculation{grid-column:1/-1;gap:4px}.pw-cards .calculation strong{font-size:25px}}
 @media(max-width:800px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pw-cards button{padding:14px 11px}.pw-toolbar button{min-height:42px}.pw-toolbar{gap:4px 14px;padding:9px 12px}}
 </style>
