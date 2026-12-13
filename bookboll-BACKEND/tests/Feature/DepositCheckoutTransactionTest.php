@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Booking;
+use App\Models\Business;
 use App\Models\Listing;
 use App\Models\Payment;
 use App\Models\Schedule;
@@ -24,8 +25,16 @@ beforeEach(function () {
 
     $this->owner    = User::factory()->create();
     $this->customer = User::factory()->create();
+    $this->business = Business::create([
+        'name'     => 'Deposit Tx Biz',
+        'username' => 'deposit-tx-biz-'.uniqid(),
+        'status'   => 'active',
+        'owner_id' => $this->owner->id,
+    ]);
     $this->venue    = Venue::create([
         'name'              => 'Deposit Tx Venue',
+        'business_id'       => $this->business->id,
+        'operator_type'     => 'provider',
         'owner_user_id'     => $this->owner->id,
         'currency_override' => 'QAR',
         'status'            => 'active',
@@ -95,15 +104,30 @@ afterEach(function () {
     ApiRequestor::setHttpClient($this->previousStripeClient);
 });
 
-it('creates a deposit_remaining_on_arrival checkout session without nested savepoints', function () {
+function trackBookingServiceTransactions(): Closure
+{
+    $calls = 0;
+
+    Event::listen(TransactionBeginning::class, function () use (&$calls) {
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12) as $frame) {
+            if (($frame['class'] ?? null) === BookingService::class
+                && ($frame['function'] ?? null) === 'createCustomerBooking') {
+                $calls++;
+                break;
+            }
+        }
+    });
+
+    return function () use (&$calls): int {
+        return $calls;
+    };
+}
+
+it('creates a deposit_remaining_on_arrival checkout session without a nested transaction in createCustomerBooking', function () {
     $this->actingAs($this->customer);
 
-    $baseLevel = DB::transactionLevel();
-    $maxDelta  = 0;
-
-    Event::listen(TransactionBeginning::class, function () use ($baseLevel, &$maxDelta) {
-        $maxDelta = max($maxDelta, DB::transactionLevel() - $baseLevel);
-    });
+    $baseLevel        = DB::transactionLevel();
+    $bookingTxStarted = trackBookingServiceTransactions();
 
     $response = app(PaymentService::class)->createCheckoutSession([
         'venue_id'       => $this->venue->id,
@@ -118,7 +142,7 @@ it('creates a deposit_remaining_on_arrival checkout session without nested savep
 
     $payload = $response->getData();
     expect($payload->success)->toBeTrue(json_encode($payload))
-        ->and($maxDelta)->toBe(1)
+        ->and($bookingTxStarted())->toBe(0)
         ->and(DB::transactionLevel())->toBe($baseLevel)
         ->and(Booking::count())->toBe(2)
         ->and((float) Payment::where('type', 'deposit')->first()->amount)->toBe(30.0)
@@ -129,12 +153,8 @@ it('falls back to live commission rate when deposit amount and percentage are ze
     $this->actingAs($this->customer);
     $this->listing->update(['payment_options' => $paymentOptions]);
 
-    $baseLevel = DB::transactionLevel();
-    $maxDelta  = 0;
-
-    Event::listen(TransactionBeginning::class, function () use ($baseLevel, &$maxDelta) {
-        $maxDelta = max($maxDelta, DB::transactionLevel() - $baseLevel);
-    });
+    $baseLevel        = DB::transactionLevel();
+    $bookingTxStarted = trackBookingServiceTransactions();
 
     $response = app(PaymentService::class)->createCheckoutSession([
         'venue_id'       => $this->venue->id,
@@ -149,7 +169,7 @@ it('falls back to live commission rate when deposit amount and percentage are ze
     $payload = $response->getData();
     $booking = Booking::sole();
     expect($payload->success)->toBeTrue(json_encode($payload))
-        ->and($maxDelta)->toBe(1)
+        ->and($bookingTxStarted())->toBe(0)
         ->and(DB::transactionLevel())->toBe($baseLevel)
         ->and((float) ($booking->payment_breakdown['deposit_amount'] ?? -1))->toBe(10.0)
         ->and((float) ($booking->payment_breakdown['remaining_amount'] ?? -1))->toBe(90.0)
@@ -169,12 +189,8 @@ it('rolls back cleanly without SAVEPOINT errors when checkout fails after bookin
     $this->actingAs($this->customer);
     $this->failStripeCheckout = true;
 
-    $baseLevel = DB::transactionLevel();
-    $maxDelta  = 0;
-
-    Event::listen(TransactionBeginning::class, function () use ($baseLevel, &$maxDelta) {
-        $maxDelta = max($maxDelta, DB::transactionLevel() - $baseLevel);
-    });
+    $baseLevel        = DB::transactionLevel();
+    $bookingTxStarted = trackBookingServiceTransactions();
 
     $thrown = null;
     try {
@@ -193,7 +209,7 @@ it('rolls back cleanly without SAVEPOINT errors when checkout fails after bookin
 
     expect($thrown)->not->toBeNull()
         ->and($thrown->getMessage())->not->toContain('SAVEPOINT')
-        ->and($maxDelta)->toBe(1)
+        ->and($bookingTxStarted())->toBe(0)
         ->and(DB::transactionLevel())->toBe($baseLevel)
         ->and(Booking::count())->toBe(0)
         ->and(Payment::count())->toBe(0);
@@ -202,12 +218,8 @@ it('rolls back cleanly without SAVEPOINT errors when checkout fails after bookin
 it('still manages its own transaction when createCustomerBooking is called directly', function () {
     $this->actingAs($this->customer);
 
-    $baseLevel = DB::transactionLevel();
-    $maxDelta  = 0;
-
-    Event::listen(TransactionBeginning::class, function () use ($baseLevel, &$maxDelta) {
-        $maxDelta = max($maxDelta, DB::transactionLevel() - $baseLevel);
-    });
+    $baseLevel        = DB::transactionLevel();
+    $bookingTxStarted = trackBookingServiceTransactions();
 
     $request = Request::create('/api/customer/bookings/create', 'POST', [
         'venue_id'       => $this->venue->id,
@@ -223,7 +235,7 @@ it('still manages its own transaction when createCustomerBooking is called direc
     $response = app(BookingService::class)->createCustomerBooking($request);
 
     expect($response->getData()->success)->toBeTrue(json_encode($response->getData()))
-        ->and($maxDelta)->toBe(1)
+        ->and($bookingTxStarted())->toBe(1)
         ->and(DB::transactionLevel())->toBe($baseLevel)
         ->and(Booking::count())->toBe(1);
 });

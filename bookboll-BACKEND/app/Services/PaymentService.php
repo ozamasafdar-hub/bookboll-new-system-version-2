@@ -1725,6 +1725,7 @@ class PaymentService
             if ($creditUsed > 0 && $paymentAmount <= 0) {
                 app(CustomerBookingCredit::class)->consumeBookings($allBookingIds);
                 DB::commit();
+                $committed = true;
                 return sendSuccess('Booking paid with booking credit', ['free_booking'=>true,'credit_used'=>Money::toMajor($creditUsed,$createdBookings[0]->currency),
                     'bookings'=>Booking::whereIn('id',$allBookingIds)->get(),'url'=>null]);
             }
@@ -1737,6 +1738,7 @@ class PaymentService
                     $booking->history()->create(['user_id'=>$user->id,'action'=>'payment_received','description'=>'Deposit covered by Bookboll discount; arrival balance remains pending.']);
                 }
                 DB::commit();
+                $committed = true;
                 $confirmedBookings = Booking::whereIn('id', $allBookingIds)->get();
                 return sendSuccess('Booking confirmed; the discounted deposit is covered. Pay the remaining balance at the venue.', ['bookings' => $confirmedBookings, 'free_booking' => true, 'remaining_on_arrival' => true,
                     'booking_conversion' => \App\Support\BookingConversion::schedule($confirmedBookings, (int)$user->id)]);
