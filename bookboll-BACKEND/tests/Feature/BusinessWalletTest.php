@@ -206,6 +206,24 @@ it('requests only matured month-end funds and preserves the bank snapshot', func
     walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC', [$p->id]);
     $request = $this->ledger->requestMonthEnd($w);
     expect($request->amount_minor)->toBe(9000)->and($this->ledger->requestMonthEnd($w))->toBeNull()->and($this->ledger->balances($w)['on_hold_minor'])->toBe(9000);
+    $snapshot = $request->fresh()->statement_snapshot;
+    expect($snapshot['estimated'])->toBeFalse()
+        ->and(array_sum(array_column($snapshot['rows'],'amount')))->toBe(9000)
+        ->and($snapshot['total'])->toBe(9000)
+        ->and($request->toArray())->not->toHaveKey('statement_snapshot');
+    $url = '/api/admin/business-wallets/'.$w->id.'/report?';
+    $this->actingAs($this->owner)->getJson($url.'payout_id='.$request->id)->assertOk()->assertJsonPath('data.total',9000);
+    $this->getJson($url.'month=2026-11')->assertOk()->assertJsonPath('data.total',18000);
+    $this->getJson($url.'payout_id=999999')->assertNotFound();
+    $csv = $this->get($url.'month=2026-11&format=csv')->assertOk()->assertDownload()->streamedContent();
+    expect($csv)->toContain('180.00')->not->toContain('QA58');
+    $legacy = $request->fresh();
+    $legacy->statement_snapshot = null;
+    $history = app(\App\Services\ProviderWalletReport::class)->payout($w,$legacy);
+    expect($history['estimated'])->toBeTrue()->and($history['total'])->toBe(9000);
+    $this->getJson('/api/admin/business-wallets/'.$w->id.'/entries?statement=1&type=fees')
+        ->assertOk()->assertJsonPath('data.entries.total',2);
+    $this->get($url.'month=2026-11&format=pdf')->assertOk()->assertDownload();
     $w->update(['bank_details' => ['country' => 'US', 'account' => 'new-account']]);
     expect($request->fresh()->bank_snapshot['country'])->toBe('QA');
     $this->ledger->markPaid($request, $this->owner->id, 'QA transfer reference', null);
@@ -254,6 +272,7 @@ it('isolates currencies and denies other businesses and platform bank edits', fu
     $other = User::factory()->create(['status' => 'active']);
     $other->assignRole('provider_admin');
     $this->actingAs($other)->getJson('/api/admin/business-wallets/'.$w->id.'/entries')->assertForbidden();
+    $this->getJson('/api/admin/business-wallets/'.$w->id.'/report?month=2026-11')->assertForbidden();
     $admin = User::factory()->create(['status' => 'active']);
     $admin->assignRole('super_admin');
     $this->actingAs($admin)->putJson('/api/admin/business-wallets/'.$w->id.'/bank', [])->assertForbidden();
@@ -360,7 +379,10 @@ it('allows a business manager to read its wallet but never change bank details o
     $manager->assignRole('facility_admin');
     BusinessMembership::create(['business_id' => $this->business->id, 'user_id' => $manager->id, 'role' => 'facility_admin', 'scope' => 'all', 'status' => 'active']);
     $wallet = $this->ledger->wallet($this->business->id, 'AUD');
-    $this->actingAs($manager)->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries')->assertOk();
+    $this->actingAs($manager)->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries')->assertForbidden();
+    $manager->update(['custom_permissions'=>['grant'=>['view_wallet']]]);
+    $this->actingAs($manager->fresh())->getJson('/api/admin/business-wallets/'.$wallet->id.'/entries')->assertOk();
+    $this->getJson('/api/admin/business-wallets/'.$wallet->id.'/report?month=2026-11&format=csv')->assertForbidden();
     $this->putJson('/api/admin/business-wallets/'.$wallet->id.'/bank', [])->assertForbidden();
     $this->putJson('/api/admin/business-wallet-banks/'.$this->business->id, [])->assertForbidden();
     $payout = $wallet->payouts()->create(['cycle' => '2026-11', 'amount_minor' => 100, 'bank_snapshot' => []]);
@@ -420,26 +442,36 @@ class WalletRefundGatewayFixture extends StripeRefundGateway
     }
 }
 it('executes reviewed refunds through the API with the requested wallet fee policy', function ($type, $by) {
+    config(['business_wallet.settlement_currency'=>true, 'business_wallet.processing_fees'=>true]);
     $b = walletBooking($this);
-    $p = walletReceipt($b, $type === 'deposit' ? 10 : 100, $type);
-    if ($type === 'full') {
-        $this->ledger->online($b, [$p->id]);
-    }
+    $context = array_merge($b->financial_context,['wallet_version'=>2,'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY,
+        'net_fee_minor'=>1000,'currency'=>'QAR','payment_recorded_at'=>now()->subHour()->toDateTimeString()]);
+    if ($type==='deposit') $context['deposit_minor']=2500;
+    $b->forceFill(['financial_context'=>$context])->saveQuietly();
+    $p = walletReceipt($b, $type === 'deposit' ? 25 : 100, $type);
+    $p->forceFill(['financial_context'=>$context,'processing_cost'=>['status'=>'confirmed','currency'=>'QAR','payer'=>'provider',
+        'payment_recorded_at'=>$context['payment_recorded_at'],'charge_amount_minor'=>$type==='deposit'?2500:10000,
+        'settlement_amount_minor'=>$type==='deposit'?1000:4000,
+        'settlement_currency'=>'AUD','settlement_payment_minor'=>$type==='deposit'?1000:4000,'settlement_bookboll_fee_minor'=>400,
+        'settlement_fee_minor'=>0,'amount_minor'=>0,'balance_transaction_id'=>'txn_wallet_test','exchange_rate'=>0.4]])->saveQuietly();
+    app(\App\Services\SettlementWalletLedger::class)->sync($p->fresh());
     $gateway = new WalletRefundGatewayFixture;
-    $gateway->chargeData = ['id' => $p->charge_id, 'paid' => true, 'captured' => true, 'disputed' => false, 'currency' => 'qar', 'amount' => $type === 'deposit' ? 1000 : 10000, 'amount_refunded' => 0, 'refunds' => ['data' => []]];
+    $gateway->chargeData = ['id' => $p->charge_id, 'paid' => true, 'captured' => true, 'disputed' => false, 'currency' => 'qar', 'amount' => $type === 'deposit' ? 2500 : 10000, 'amount_refunded' => 0, 'refunds' => ['data' => []]];
     app()->instance(StripeRefundGateway::class, $gateway);
     $admin = User::factory()->create(['status' => 'active']);
     $admin->assignRole('super_admin');
     $this->actingAs($admin);
     $url = '/api/admin/payments/'.$p->id;
     $preview = $this->getJson($url.'/refund-preview')->assertOk()->json('data');
-    expect($preview['wallet_fee_policy'])->toBeTrue()->and($preview['retained_wallet_fee'])->toEqual(0);
+    expect($preview['wallet_fee_policy'])->toBeTrue()->and($preview['retained_wallet_fee'])->toEqual(10);
     $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk()->assertJsonPath('data.requested_for', $by)->assertJsonPath('data.status', 'succeeded');
-    expect($this->ledger->balances($this->ledger->wallet($this->business->id,'QAR'))['balance_minor'])->toBe(0)->and($gateway->calls)->toBe(1);
+    expect($this->ledger->balances($this->ledger->wallet($this->business->id,'AUD'))['balance_minor'])->toBe($by==='provider'?-400:0)
+        ->and(\App\Models\CustomerBookingCredit::count())->toBe(1)->and($gateway->calls)->toBe(0);
     $this->postJson($url.'/refund', ['fingerprint' => $preview['fingerprint'], 'reason' => 'requested_by_customer', 'requested_for' => $by])->assertOk();
-    expect($gateway->calls)->toBe(1);
-    $q = collect($this->getJson('/api/admin/payments/analytics')->assertOk()->json('data.summary'))->firstWhere('currency', 'QAR');
-    expect($q['platform_fees'])->toEqual(0)->and($q['provider_received'])->toEqual(0);
+    expect($gateway->calls)->toBe(0);
+    $q = collect($this->getJson('/api/admin/payments/analytics?report_version=2')->assertOk()->json('data.summary'))->firstWhere('currency', 'QAR');
+    $this->assertNotNull($q, $type.' '.$by.' payment summary');
+    expect($q['platform_fees'])->toEqual($by==='provider'?10:0)->and($q['provider_received'])->toEqual($by==='provider'?-10:0);
 })->with([['full', 'provider'], ['full', 'bookboll'], ['deposit', 'provider'], ['deposit', 'bookboll']]);
 
 it('protects payout review, private receipts and duplicate submissions', function () {

@@ -1,0 +1,104 @@
+<script setup>
+import {computed,ref,watch} from 'vue'
+import {Wallet, ChevronDown, ArrowUpRight, Clock3, Landmark, CircleCheck, HandCoins, FileText} from 'lucide-vue-next'
+import {walletMoney as money} from '../lib/walletDirectory.js'
+import WalletDrawer from './WalletDrawer.vue'
+
+const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,cutoff:String,month:String})
+const emit=defineEmits(['processing','payouts','entry','report'])
+const panel=ref('')
+const preference='bb-wallet-display-'+props.wallet.id
+const currency=ref(localStorage.getItem(preference)||'AUD')
+watch(currency,v=>localStorage.setItem(preference,v))
+const rate=computed(()=>props.overview?.rates.find(q=>q.currency===currency.value))
+const date=v=>new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:props.wallet.timezone||undefined})
+const estimate=n=>money(n*rate.value.originalMinor/rate.value.audMinor,rate.value.currency,rate.value.factor)
+const cards=computed(()=>{
+  const b=props.balances
+  const next=b.next_wednesday && b.next_wednesday_minor>0
+  return [
+    {label:'Available for '+props.month,icon:Wallet,amount:b.month_end_minor,action:'calculation',
+      hint:props.bank.auto_payout===false?'Automatic payouts paused':!props.bank.bank_last4?'Bank details required':'Request after '+props.cutoff},
+    {label:'Processing',icon:Clock3,amount:b.under_process_minor,action:'processing',
+      hint:next?money(b.next_wednesday_minor)+' expected '+date(b.next_wednesday+'T12:00:00Z'):b.under_process_minor?'Awaiting clearance':'Nothing pending'},
+    {label:'Payout in progress',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
+      hint:b.payout_processing_minor?money(b.payout_processing_minor)+' transferring':b.payout_review_minor?'Awaiting approval':'View requests'},
+    {label:'Owed to Bookboll',icon:HandCoins,amount:b.owed_minor,action:'debt',hint:b.owed_minor?'Cleared earnings repay this':'View recovery history'},
+    {label:'Sent to bank',icon:CircleCheck,amount:b.payout_sent_minor,action:'sent',hint:'All payout periods'}
+  ]
+})
+function activate(key){
+  if(key==='processing')emit('processing')
+  else if(['pending','sent'].includes(key))emit('payouts',key)
+  else panel.value=panel.value===key?'':key
+}
+function open(id){panel.value='';emit('entry',id)}
+</script>
+<template>
+<section class="pw-summary" aria-label="Wallet overview">
+  <div class="pw-cards">
+    <button v-for="card in cards" :key="card.action" :class="card.action" type="button" @click="activate(card.action)">
+      <span><component :is="card.icon" :size="17"/>{{card.label}}<ChevronDown v-if="card.action==='calculation'" :size="14"/><ArrowUpRight v-else :size="14"/></span>
+      <strong :class="{negative:card.action==='debt'&&card.amount}">{{money(card.amount)}}</strong>
+      <small v-if="rate">≈ {{estimate(card.amount||0)}}</small>
+      <small>{{card.hint}}</small>
+    </button>
+  </div>
+  <div class="pw-toolbar">
+    <button @click="activate('calculation')" :aria-expanded="panel==='calculation'">How much will I receive? <ChevronDown :size="15"/></button>
+    <label v-if="overview?.rates.length">Also show
+      <select v-model="currency" aria-label="Estimated display currency"><option value="AUD">AUD only</option><option v-for="q in overview.rates" :key="q.currency" :value="q.currency">≈ {{q.currency}}</option></select>
+    </label>
+    <button v-if="wallet.id!=='unsettled'" @click="emit('report')"><FileText :size="16"/>Monthly statement</button>
+  </div>
+  <p v-if="rate">Estimates use the recorded rate from {{date(rate.date)}}. Payouts settle in AUD.</p>
+  <div v-if="panel==='calculation'" class="pw-calculation">
+    <h3>Cleared balance to date</h3>
+    <div v-for="(amount,label) in overview?.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
+    <div v-if="balances.available_minor<0"><span>Shortfall excluded from payout</span><b>{{money(-balances.available_minor)}}</b></div>
+    <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
+    <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}} · Month closes {{cutoff}}. New refunds or cleared sales may change this amount.</p>
+    <p v-if="balances.processing_costs_pending">Waiting for final processing costs before a payout can be requested.</p>
+  </div>
+</section>
+<WalletDrawer v-if="panel==='debt'" title="Owed to Bookboll" subtitle="Cleared wallet balance" @close="panel=''">
+  <div class="pw-debts">
+    <strong :class="{negative:balances.owed_minor}">{{money(balances.owed_minor)}}</strong>
+    <p>{{balances.owed_minor?'Future cleared earnings cover this shortfall automatically.':'Your cleared wallet has no shortfall.'}} Pending payout reservations are excluded.</p>
+    <h3>Advance and fee recovery</h3>
+    <p>These charges are already in your wallet. Recovery shows what Bookboll has matched to cleared funds and can update later.</p>
+    <p v-if="!overview?.debts.length">No recorded advances or fees to track.</p>
+    <article v-for="d in overview?.debts" :key="d.entry">
+      <button @click="open(d.entry)">{{d.label}} <ArrowUpRight :size="15"/></button>
+      <small>{{date(d.date)}} · #{{d.entry}}</small>
+      <progress :max="d.total||1" :value="d.recovered" aria-label="Recovered"></progress>
+      <dl><dt>Original</dt><dd>{{money(d.total)}}</dd><dt>Recovered</dt><dd>{{money(d.recovered)}}</dd><dt>Remaining</dt><dd>{{money(d.remaining)}}</dd></dl>
+    </article>
+  </div>
+</WalletDrawer>
+</template>
+<style scoped>
+.pw-summary{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin:10px 0 18px}
+.pw-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--border)}
+.pw-summary button,.pw-debts button{color:var(--primary);font:inherit;cursor:pointer;border:0;background:transparent;display:flex;align-items:center;gap:6px;padding:0;text-align:start}
+.pw-cards button{background:var(--surface);padding:19px 15px;flex-direction:column;align-items:stretch;color:var(--text);gap:9px;overflow-wrap:anywhere}
+.pw-cards .calculation,.pw-cards button:hover{background:color-mix(in srgb,var(--primary) 7%,var(--surface))}
+.pw-cards span{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;min-height:32px}
+.pw-cards svg{color:var(--primary);flex:none}.pw-cards svg:last-child{margin-inline-start:auto}
+.pw-cards .processing svg:first-child,.pw-cards .debt svg:first-child{color:var(--warning-ink)}
+.pw-cards .sent svg:first-child{color:var(--positive-ink)}
+.pw-cards strong,.pw-debts>strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.negative{color:var(--danger-ink,#c33737)}
+.pw-summary small,.pw-summary p,.pw-debts p,.pw-debts small{color:var(--text-muted);font-size:12px;line-height:1.55}
+.pw-summary>p{padding:0 18px 12px;margin:0}
+.pw-toolbar,.pw-toolbar label,.pw-calculation div{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.pw-toolbar,.pw-calculation{border-top:1px solid var(--border);padding:12px 18px;font-size:13px}
+.pw-toolbar{flex-wrap:wrap;gap:10px 18px}.pw-toolbar button:first-child{margin-inline-end:auto}
+.pw-toolbar button,.pw-debts button{font-weight:600;min-height:35px}
+.pw-toolbar select{background:var(--surface);color:var(--text);padding:6px;border-radius:6px;border:1px solid var(--border)}
+.pw-calculation div{margin:0 auto;padding:7px 0}.pw-calculation b{white-space:nowrap}
+.pw-total,.pw-debts article{border-top:1px solid var(--border);padding-top:14px;margin-top:18px}
+.pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:9px;accent-color:var(--primary);margin:12px 0}
+@media(max-width:1200px){.pw-cards{grid-template-columns:repeat(4,minmax(0,1fr))}.pw-cards .calculation{grid-column:1/-1;gap:4px}.pw-cards .calculation strong{font-size:25px}}
+@media(max-width:800px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pw-cards button{padding:14px 11px}.pw-toolbar button{min-height:42px}.pw-toolbar{gap:4px 14px;padding:9px 12px}}
+</style>

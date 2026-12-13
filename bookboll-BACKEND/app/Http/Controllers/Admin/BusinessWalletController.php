@@ -10,6 +10,7 @@ use App\Models\BusinessWalletPayout;
 use App\Models\User;
 use App\Services\BusinessWalletLedger;
 use App\Services\BusinessWalletStatement;
+use App\Services\ProviderWalletReport;
 use App\Services\ProviderWisePayouts;
 use App\Services\TransactionRecords;
 use App\Services\WiseProviderGateway;
@@ -192,7 +193,12 @@ class BusinessWalletController extends Controller
             if ($creditPayment=$e->metadata['credit_payment_id']??null) {
                 // Show the venue's booking tender, not the unrelated event joiner's receipt.
                 $e->setRelation('payment', \App\Models\Payment::find($creditPayment,['id','payment_id','financial_context','amount','currency','method','status']));
-                if (!$platform) $e->setAttribute('metadata', \Illuminate\Support\Arr::except($e->metadata??[],['source_payment_id']));
+                $e->setAttribute('refund',null);
+                if (!$platform) {
+                    $e->setAttribute('metadata', \Illuminate\Support\Arr::except($e->metadata??[],['source_payment_id']));
+                    $e->setAttribute('payment_id',$creditPayment);
+                    $e->setAttribute('allocation_payment_ids',[$creditPayment]);
+                }
             }
             $e->setAttribute('original_minor_factor', Money::factor($e->metadata['original_currency'] ?? $e->payment?->currency ?? $w->currency));
             $b = $e->booking;
@@ -206,7 +212,35 @@ class BusinessWalletController extends Controller
             // The wallet needs a booking summary, not the internal financial snapshot.
             $b?->makeHidden('financial_context');
         });
-        return sendSuccess('Wallet ledger', ['entries' => $entries, 'statement_summary'=>$statementSummary, 'payouts' => $payouts, 'balances' => $ledger->balances($w)]);
+        $balances = $ledger->balances($w);
+        return sendSuccess('Wallet ledger', ['entries' => $entries, 'statement_summary'=>$statementSummary, 'payouts' => $payouts,
+            'balances'=>$balances,'overview'=>$r->boolean('overview') ? app(ProviderWalletReport::class)->overview($w,$balances) : null]);
+    }
+
+    public function report(Request $r, int $id, ProviderWalletReport $reports)
+    {
+        $w = $this->wallet($r,$id);
+        $d = $r->validate(['month'=>'required_without:payout_id|date_format:Y-m','payout_id'=>'required_without:month|integer|min:1','format'=>'sometimes|in:pdf,csv']);
+        if (isset($d['format'])) abort_unless($r->user()->hasCapability(\App\Support\Capabilities::EXPORT_PAYMENTS),403);
+        $payout = isset($d['payout_id']) ? $w->payouts()->findOrFail($d['payout_id']) : null;
+        $report = ($payout ? $reports->payout($w,$payout) : $reports->month($w,$d['month']))
+            + ['currency'=>$w->currency,'timezone'=>$w->timezone,'wallet'=>$w->id];
+        $name = 'wallet-'.$id.'-'.($payout ? 'payout-'.$payout->id : $d['month']);
+        if (($d['format']??null)==='pdf') {
+            return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.provider-wallet',$report)->download($name.'.pdf');
+        }
+        if (($d['format']??null)==='csv') {
+            return response()->streamDownload(function () use ($report) {
+                $out = fopen('php://output','w');
+                fputcsv($out,[$report['title'],$report['estimated']?'Reconstructed history':'Recorded statement'],',', '"', '');
+                fputcsv($out,['Entry','Date ('.$report['timezone'].')','Movement',$report['currency']],',','"','');
+                foreach ($report['rows'] as $row) fputcsv($out,[$row['entry'],$row['date'],$row['label'],number_format($row['amount']/100,2,'.','')],',','"','');
+                foreach ($report['adjustments'] as $label=>$value) fputcsv($out,['','',$label,number_format($value/100,2,'.','')],',','"','');
+                fputcsv($out,['','','Total',number_format($report['total']/100,2,'.','')],',','"','');
+                fclose($out);
+            },$name.'.csv',['Content-Type'=>'text/csv']);
+        }
+        return sendSuccess('Wallet report',$report);
     }
 
     public function businessBank(Request $r, int $id)

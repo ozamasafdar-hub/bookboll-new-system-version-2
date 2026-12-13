@@ -567,6 +567,10 @@ it('instantly credits a pending receipt with a Bookboll shortfall and blocks unf
         ->and($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-600')
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBeLessThan(0)
         ->and($this->gateway->calls)->toBe(0);
+    $statement = $this->getJson('/api/admin/business-wallets/'.$this->wallet->id.'/entries?statement=1&overview=1&type=advance')
+        ->assertOk()->assertJsonCount(1,'data.entries.data')->assertJsonPath('data.entries.data.0.advance_minor',600)
+        ->assertJsonPath('data.entries.data.0.amount_minor',0)->assertJsonPath('data.overview.debts.0.remaining',600)->json('data');
+    expect(array_sum($statement['overview']['lines']))->toBe($statement['balances']['available_minor']);
     expect(fn()=>$service->assertPayoutBacking())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'shortfall');
 });
 

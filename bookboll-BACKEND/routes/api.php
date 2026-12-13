@@ -635,6 +635,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::put('business-wallet-banks/{id}',[$controller,'businessBank']);
             Route::post('business-wallets',[$controller,'open']);
             Route::get('business-wallets/{id}/entries',[$controller,'entries']);
+            Route::get('business-wallets/{id}/report',[$controller,'report']);
             Route::get('business-wallets/{id}/entries/{entry}/records',[$controller,'records']);
             Route::get('business-wallets/for-payment/{id}',[$controller,'forPayment']);
             Route::put('business-wallets/{id}/bank',[$controller,'bank']);

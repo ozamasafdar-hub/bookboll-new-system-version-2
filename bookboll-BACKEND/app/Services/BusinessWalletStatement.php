@@ -16,6 +16,7 @@ class BusinessWalletStatement
         // A payment and its deductions are one wallet credit. Processing hold
         // transfers net to zero and must never look like extra payments/refunds.
         $key = "CASE
+            WHEN type IN ('credit_refund_advance','advance_repayment') THEN REPLACE(event_key,':repayment','')
             WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',COALESCE((SELECT CONCAT(currency,':',COALESCE(NULLIF(charge_id,''),NULLIF(payment_intent_id,''),CONCAT('id:',id))) FROM payments WHERE payments.id=business_wallet_entries.payment_id),payment_id))
             WHEN JSON_EXTRACT(metadata,'$.membership_reversal')=true AND JSON_EXTRACT(metadata,'$.refund_id') IS NOT NULL AND type IN ('refund','retained_fee') THEN CONCAT('membership-refund:',JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.refund_id')),IF(amount_minor>0,':reversed',':original'))
             WHEN event_key LIKE 'booking-credit:%:return%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',2),':return')
@@ -29,12 +30,15 @@ class BusinessWalletStatement
             COALESCE(MIN(CASE WHEN type = 'online_payment' THEN id END), MAX(CASE WHEN type IN ('refund','refund_failed') THEN id END), MIN(id)) AS entry_id,
             MIN(created_at) AS recorded_at, MIN(payment_id) AS payment_id, SUM(amount_minor) AS net_minor,
             SUM(CASE WHEN type='online_payment' THEN amount_minor ELSE 0 END) AS gross_minor,
+            SUM(CASE WHEN type='credit_refund_advance' THEN amount_minor ELSE 0 END) AS advance_minor,
+            MAX(CASE WHEN type='booking_credit_payment' THEN JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.credit_use_id')) END) AS credit_use_id,
             SUM(CASE WHEN type='platform_fee' THEN amount_minor ELSE 0 END) AS platform_minor,
             SUM(CASE WHEN type='processing_fee' THEN amount_minor ELSE 0 END) AS processing_minor,
             SUM(CASE WHEN type IN ('refund','booking_credit_return') THEN amount_minor ELSE 0 END) AS refunded_minor,
             SUM(CASE WHEN type='fee_reversal' THEN amount_minor ELSE 0 END) AS returned_fee_minor,
             SUM(CASE WHEN type='retained_fee' THEN amount_minor ELSE 0 END) AS retained_fee_minor,
             CASE WHEN MAX(type='online_payment')=1 THEN 'payment'
+                WHEN MAX(type='credit_refund_advance')=1 THEN 'advance'
                 WHEN MAX(type='booking_credit_payment')=1 THEN 'credit_payment'
                 WHEN MAX(type='refund_failed')=1 OR (MAX(type='refund')=1 AND SUM(amount_minor)>0) THEN 'refund_reversed'
                 WHEN MAX(type IN ('refund','booking_credit_return'))=1 THEN 'refund'
@@ -60,7 +64,18 @@ class BusinessWalletStatement
                 $query->where('recorded_at', $operator, ($field==='from'?$date->startOfDay():$date->endOfDay())->setTimezone(config('app.timezone')));
             }
         }
-        if (!empty($filters['type'])) $query->where('kind', $filters['type']);
+        if (!empty($filters['type'])) {
+            match ($filters['type']) {
+                'earnings' => $query->whereIn('kind',['payment','credit_payment']),
+                'refunds' => $query->whereIn('kind',['refund','refund_reversed','cancellation_fee']),
+                'credit' => $query->where(fn ($q) => $q->where('kind','credit_payment')->orWhere('statement_key','like','booking-credit:%')),
+                'fees' => $query->where(fn ($q) => $q->whereIn('kind',['offline_fee','dispute_fee','cancellation_fee'])
+                    ->orWhere('platform_minor','<>',0)->orWhere('processing_minor','<>',0)->orWhere('retained_fee_minor','<>',0)->orWhere('returned_fee_minor','<>',0)
+                    ->orWhereIn('credit_use_id',\App\Models\CustomerBookingCreditUse::where('settlement_fee_minor','>',0)->select('id'))),
+                'payouts' => $query->whereIn('kind',['payout','payout_return']),
+                default => $query->where('kind', $filters['type']),
+            };
+        }
         if (!empty($filters['state'])) {
             $heldPayments = $wallet->entries()->select('payment_id')->whereNotNull('payment_id')->processingAt(now())
                 ->groupBy('payment_id')->havingRaw('SUM(amount_minor)>0');
@@ -92,8 +107,14 @@ class BusinessWalletStatement
         $bookings=\App\Models\Booking::whereIn('id',$members->flatten(1)->pluck('booking_id')->filter()->unique())->with(['listing:id,name','venue:id,name'])->get()->keyBy('id');
         $payments=\App\Models\Payment::with('paymentRefund')->whereIn('id',$members->flatten(1)->pluck('payment_id')->filter()->unique())->get()->keyBy('id');
         $creditConversions = app(WalletDisplayConversion::class)->forEntries($rows->filter(fn($e) => !empty($e->metadata['credit_use_id'])));
-        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments,$pendingCreditIds,$creditConversions) {
+        $uses = \App\Models\CustomerBookingCreditUse::whereIn('id',$rows->pluck('metadata.credit_use_id')->filter())->get()->keyBy('id');
+        $page->setCollection($page->getCollection()->map(function ($group) use ($rows,$held,$refunds,$stripeStates,$handovers,$members,$bookings,$payments,$pendingCreditIds,$creditConversions,$uses) {
             $entry = $rows[$group->entry_id];
+            if ($group->kind==='credit_payment' && ($use=$uses->get($entry->metadata['credit_use_id']??null))) {
+                $group->gross_minor = $use->settlement_minor;
+                $group->platform_minor = -$use->settlement_fee_minor;
+            }
+            $entry->setAttribute('advance_minor',(int)$group->advance_minor);
             if ($conversion = $creditConversions[$entry->id] ?? null) $entry->setAttribute('statement_conversion', $conversion);
             $parts=$members->get($group->statement_key,collect());
             $entry->setAttribute('related_bookings',$parts->pluck('booking_id')->filter()->unique()->map(fn($id)=>$bookings->get($id))->filter()->values());

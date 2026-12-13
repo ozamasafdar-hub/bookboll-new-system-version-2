@@ -2,11 +2,12 @@
 import {ref,computed,onMounted,onUnmounted,watch,nextTick} from 'vue'
 import {RefreshCw,Landmark,X,Download,ChevronDown,Clock3,ArrowUpRight,Info} from 'lucide-vue-next'
 import {apiFetch,getAdminToken} from '../lib/api.js'
-import WalletOverview from '../components/WalletOverview.vue'
+import ProviderWalletOverview from '../components/ProviderWalletOverview.vue'
+import ProviderWalletReport from '../components/ProviderWalletReport.vue'
 import WalletActivity from '../components/WalletActivity.vue'
 import WalletDirectory from '../components/WalletDirectory.vue'
 import InfoTip from '../components/InfoTip.vue'
-import { businessAudWallets, payoutHelp, walletBusinessSelection, walletCurrency, walletMoney } from '../lib/walletDirectory.js'
+import { businessAudWallets, walletBusinessSelection, walletCurrency, walletMoney } from '../lib/walletDirectory.js'
 import ProviderWisePayout from '../components/ProviderWisePayout.vue'
 import { payoutStage, payoutLabel, payoutLabels } from '../lib/payoutState.js'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
@@ -52,19 +53,19 @@ async function load(){
     if(!selectionInitialized||(businessId.value&&!result.businesses.some(b=>String(b.id)===businessId.value))){businessId.value=walletBusinessSelection(result,route.query);selectionInitialized=true}
     await nextTick()
     if(!wallets.value.some(w=>String(w.id)===walletId.value))walletId.value=String((wallets.value.find(w=>String(w.id)===String(route.query.wallet))||wallets.value.find(w=>w.basis==='stripe_settlement')||wallets.value[0])?.id||'')
-    await nextTick(); selecting=false; rememberWallet(); await entries()
+    await nextTick(); selecting=false; rememberWallet(); await entries(true)
   }catch(e){if(version===loadRequest)error.value=e.message}finally{if(version===loadRequest)selecting=false}
 }
-function entries(){
+function entries(refreshOverview=false){
   clearTimeout(entriesTimer)
-  const id=walletId.value, query={...filters.value,statement:1}, key=JSON.stringify([id,query])
+  const id=walletId.value, query={...filters.value,statement:1,overview:refreshOverview||!detail.value?.overview?1:undefined}, key=JSON.stringify([id,query])
   if(activeEntryKey===key&&activeEntries)return activeEntries
   const version=++entryRequest
   entryAbort?.abort(); entryAbort=new AbortController()
   if(!id){detail.value=null;entriesLoading.value=false;return Promise.resolve()}
   if(query.from&&query.to&&query.from>query.to){entriesLoading.value=false;return Promise.resolve()}
   entriesLoading.value=true; activeEntryKey=key
-  activeEntries=(async()=>{try{const r=await call(`/admin/business-wallets/${id}/entries`,{query,signal:entryAbort.signal});if(id===walletId.value&&version===entryRequest){detail.value=r;error.value=''}}catch(e){if(id===walletId.value&&version===entryRequest)error.value=e.message}finally{if(version===entryRequest){entriesLoading.value=false;activeEntryKey='';activeEntries=null}}})()
+  activeEntries=(async()=>{try{const r=await call(`/admin/business-wallets/${id}/entries`,{query,signal:entryAbort.signal});if(id===walletId.value&&version===entryRequest){detail.value={...r,overview:r.overview??detail.value?.overview};error.value=''}}catch(e){if(id===walletId.value&&version===entryRequest)error.value=e.message}finally{if(version===entryRequest){entriesLoading.value=false;activeEntryKey='';activeEntries=null}}})()
   return activeEntries
 }
 function scheduleEntries(delay=0){if(selecting)return;clearTimeout(entriesTimer);entriesTimer=setTimeout(entries,delay)}
@@ -91,8 +92,18 @@ const displayWallet=computed(()=>wallet.value||{id:'unsettled',business_id:busin
 const payoutBank=computed(()=>wallet.value||business.value||{})
 const monthEnd=computed(()=>balances.value.month_end||new Date(new Date().getFullYear(),new Date().getMonth()+1,0,12).toISOString())
 const payoutMonth = computed(() => new Date(monthEnd.value).toLocaleDateString(undefined, {month:'long',timeZone:wallet.value?.timezone || undefined}))
-const nextWednesdayLabel = computed(() => balances.value.next_wednesday ? new Date(balances.value.next_wednesday+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',timeZone:'UTC'}) : 'Wednesday')
+
 const walletTabs=ref(null)
+const report=ref(null)
+watch(walletId,()=>{report.value=null})
+async function showRecord(id){
+  report.value=null
+  tab.value='ledger'
+  filters.value={sort:'date',direction:'desc',from:'',to:'',channel:'',type:'',state:'',search:'',booking_id:'',entry_id:String(id),page:1}
+  await router.push({query:{...route.query,business:businessId.value,wallet:walletId.value,entry:String(id),booking:undefined}})
+  await nextTick()
+  walletTabs.value?.scrollIntoView({block:'start'})
+}
 async function showUnderProcess() {
   tab.value='ledger'
   filters.value={from:'',to:'',channel:'',type:'',state:'held',search:'',booking_id:'',page:1}
@@ -103,11 +114,11 @@ async function showPayouts(status=''){tab.value='payouts';payoutStatus.value=sta
 async function showEntryPayout(id){
   await showPayouts()
   const payout = detail.value?.payouts?.find(p => String(p.id) === String(id))
-  if (payout) await openReview(payout)
+  if (payout) report.value={payout}
   else if (id && walletId.value) {
     try {
       const result = await call('/admin/business-wallets/'+walletId.value+'/entries', {query:{payout_id:id}})
-      if (result.payouts.length) await openReview(result.payouts[0])
+      if (result.payouts.length) report.value={payout:result.payouts[0]}
       else error.value = 'This payout record is unavailable.'
     } catch (e) { error.value = e.message }
   }
@@ -132,9 +143,10 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
      <button class="wallet-text-button wallet-rules-trigger" :aria-expanded="rulesOpen" @click="rulesOpen=!rulesOpen">How payouts work <ChevronDown :size="14"/></button>
    </section>
    <div v-if="rulesOpen" class="wallet-rules"><h2>How this wallet works</h2><p>Stripe confirms when each payment clears. Your share moves into the monthly payout after its automatic transfer to the pooled bank account succeeds. Transfers are scheduled on Wednesdays; bank delays can change when they finish. Eligible funds are requested automatically after each month closes, then reviewed by Bookboll before transfer. This wallet does not offer instant withdrawals. Refunds and fees can reduce the balance.</p><p>Full online payments deduct Bookboll’s fee and actual Stripe processing costs from provider earnings. For deposit + on-arrival bookings, Bookboll covers Stripe costs. Dispute fees and exchange differences follow the payment’s original processing-fee payer.</p><p>Wallet balances are in AUD. System fees in another currency use your latest verified Stripe settlement rate, saved once. If no rate is available, the fee stays pending. Open a transaction to see the original amount and saved conversion. Bank changes apply to future requests; existing requests keep their saved account.</p><p v-if="wallet" class="wallet-help">Opening balance: zero on {{date(wallet.created_at)}}. Earlier payments stay in their original records.</p><p v-else>No settled funds yet. Offline fees appear below while they await conversion. Your AUD wallet opens after the first settlement. You can add bank details now.</p></div>
-   <WalletOverview :title="'Available for '+payoutMonth+' payout'" :available="balances.month_end_minor" :subtitle="'Cleared funds · requested after '+shortDate(monthEnd)" :help="payoutHelp.current" :balances="balances" :footer="payoutBank.auto_payout===false?'Monthly payout requests are paused':'Payout requests start automatically at month-end'" @transactions="showUnderProcess" @payouts="showPayouts()"/>
-   <div v-if="balances.owed_minor>0" class="wallet-attention" role="status"><Info :size="17"/><div><strong>Balance owed · {{money(balances.owed_minor)}}</strong><p>Deducted from future cleared earnings before your next payout.</p></div></div>
-   <div v-else-if="balances.available_minor<0" class="wallet-attention" role="status"><Info :size="17"/><p>Refunds or charges reduced the funds for a pending payout. Bookboll must review that request before it can be sent. <button class="wallet-text-button" @click="showPayouts('pending')">View payout requests →</button></p></div>
+   <ProviderWalletOverview :key="displayWallet.id" :wallet="displayWallet" :bank="payoutBank" :month="payoutMonth" :cutoff="shortDate(monthEnd)" :balances="balances" :overview="detail?.overview" @processing="showUnderProcess" @payouts="showPayouts" @entry="showRecord" @report="report={}"/>
+   <ProviderWalletReport v-if="report && wallet" :wallet="wallet" :payout="report.payout" @close="report=null" @receipt="download" @entry="showRecord"/>
+
+   <div v-if="balances.awaiting_payout_minor>0 && balances.available_minor<0" class="wallet-attention" role="status"><Info :size="17"/><p>Refunds or charges reduced the funds for a pending payout. Bookboll must review that request before it can be sent. <button class="wallet-text-button" @click="showPayouts('pending')">View payout requests →</button></p></div>
 
    <div v-if="balances.processing_costs_pending" class="wallet-attention"><Info :size="17"/><div><p v-if="balances.processing_costs_pending">{{balances.processing_costs_pending}} settlements or fee conversions awaiting confirmation. Payouts resume once resolved.</p></div></div>
    <div v-if="balances.payout_return_pending_minor>0" class="wallet-attention"><Info :size="16"/><p>{{money(balances.payout_return_pending_minor)}} in sent transfers needs return confirmation. These funds remain deducted until Wise confirms the credit. <button class="wallet-text-button" @click="showPayouts('pending')">View affected payouts →</button></p></div>
@@ -145,7 +157,7 @@ const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank
   <template v-if="business">
    <nav ref="walletTabs" class="wallet-tabs" aria-label="Wallet sections"><button :aria-current="tab==='ledger'?'page':undefined" @click="tab='ledger'">Transactions <span v-if="detail?.entries">{{detail.entries.total}}</span></button><button :aria-current="tab==='payouts'?'page':undefined" @click="tab='payouts'">Payout history <span v-if="(detail?.payouts||[]).some(p=>p.status==='pending')">{{(detail?.payouts||[]).filter(p=>p.status==='pending').length}} pending</span></button></nav>
    <WalletActivity v-if="tab==='ledger'" :key="displayWallet.id" :wallet="displayWallet" :detail="detail" :admin="admin" :loading="entriesLoading" v-model:filters="filters" @updated="load" @payouts="showEntryPayout"/>
-   <section v-else class="wallet-payouts"><div class="payout-heading"><div><h2>Bank transfers</h2><p>Track each request through approval, transfer and any return. A cancelled request is not retried automatically for the same month.</p></div><label>Status<select v-model="payoutStatus"><option value="">All requests</option><option value="pending">Approval / processing</option><option v-for="(label,key) in payoutLabels" :key="key" :value="key">{{label}}</option></select></label></div><div class="wallet-table"><table><thead><tr><th>Month</th><th>Receiving bank</th><th>Status</th><th class="number">Amount</th><th>Notes / receipt</th><th></th></tr></thead><tbody><tr v-for="p in payoutRows" :key="p.id" class="wallet-data-row"><td data-label="Month">{{p.cycle}}<small>Request #{{p.id}}</small></td><td data-label="Receiving bank">{{p.bank_name}}<small>{{p.bank_country}} · ending {{p.bank_last4}}</small></td><td data-label="Status"><span class="payout-state" :class="payoutStage(p)">{{payoutLabel(p)}}</span><small v-if="p.wise">{{p.wise.external_id?'Wise #'+p.wise.external_id:'Quote ready'}} · Fee {{money(p.wise.fee_minor)}}</small><small v-if="p.paid_at">{{date(p.paid_at)}}</small></td><td class="number" data-label="Payout amount">{{money(p.amount_minor)}}<small v-if="p.wise?.status==='returned'">{{money(p.wise.returned_minor)}} returned to wallet</small><small v-else-if="p.wise&&!p.wise.resolved_at">Quoted bank amount {{money(p.wise.target_minor)}}</small></td><td data-label="Notes / receipt">{{p.notes||'—'}}<button v-if="p.has_receipt" class="btn btn-sm" @click="download(p)"><Download :size="14"/> Receipt</button></td><td><button v-if="admin||p.wise" class="btn btn-primary" @click="openReview(p)">{{admin&&p.status==='pending'&&!p.wise?.submitted_at?'Review payout':'View request'}}</button></td></tr><tr v-if="!payoutRows.length"><td colspan="6" class="wallet-empty"><Landmark :size="25"/><h3>{{payoutStatus?'No matching payout requests':'No payouts yet'}}</h3><p>Eligible funds are requested after each month closes. Completed transfers and receipts will appear here.</p></td></tr></tbody></table></div></section>
+   <section v-else class="wallet-payouts"><div class="payout-heading"><div><h2>Bank transfers</h2><p>Track each request through approval, transfer and any return. A cancelled request is not retried automatically for the same month.</p></div><label>Status<select v-model="payoutStatus"><option value="">All requests</option><option value="pending">Approval / processing</option><option v-for="(label,key) in payoutLabels" :key="key" :value="key">{{label}}</option></select></label></div><div class="wallet-table"><table><thead><tr><th>Month</th><th>Receiving bank</th><th>Status</th><th class="number">Amount</th><th>Notes / receipt</th><th></th></tr></thead><tbody><tr v-for="p in payoutRows" :key="p.id" class="wallet-data-row"><td data-label="Month">{{p.cycle}}<small>Request #{{p.id}}</small></td><td data-label="Receiving bank">{{p.bank_name}}<small>{{p.bank_country}} · ending {{p.bank_last4}}</small></td><td data-label="Status"><span class="payout-state" :class="payoutStage(p)">{{payoutLabel(p)}}</span><small v-if="p.wise">{{p.wise.external_id?'Wise #'+p.wise.external_id:'Quote ready'}} · Fee {{money(p.wise.fee_minor)}}</small><small v-if="p.paid_at">{{date(p.paid_at)}}</small></td><td class="number" data-label="Payout amount">{{money(p.amount_minor)}}<small v-if="p.wise?.status==='returned'">{{money(p.wise.returned_minor)}} returned to wallet</small><small v-else-if="p.wise&&!p.wise.resolved_at">Quoted bank amount {{money(p.wise.target_minor)}}</small></td><td data-label="Notes / receipt">{{p.notes||'—'}}<button v-if="p.has_receipt" class="btn btn-sm" @click="download(p)"><Download :size="14"/> Receipt</button></td><td><button class="btn btn-sm" @click="report={payout:p}">Track payout</button><button v-if="admin||p.wise" class="btn btn-primary" @click="openReview(p)">{{admin&&p.status==='pending'&&!p.wise?.submitted_at?'Review payout':'View request'}}</button></td></tr><tr v-if="!payoutRows.length"><td colspan="6" class="wallet-empty"><Landmark :size="25"/><h3>{{payoutStatus?'No matching payout requests':'No payouts yet'}}</h3><p>Eligible funds are requested after each month closes. Completed transfers and receipts will appear here.</p></td></tr></tbody></table></div></section>
   </template>
  </template>
 <div v-if="bankOpen||review" class="modal-backdrop"><form v-dialog-focus="closeManagement" class="modal wallet-dialog" @submit.prevent="bankOpen?saveBank():manualPending&&markPaid()"><header class="modal-header"><div><h2>{{bankOpen?'Receiving bank account':admin?'Review bank payout':'Payout details'}}</h2><p>{{business?.name}} · {{wallet?.currency}} <strong v-if="review">{{money(review.payout.amount_minor)}}</strong></p></div><button type="button" class="btn-icon" :disabled="busy" aria-label="Close" @click="closeManagement"><X/></button></header><div class="modal-body"><p v-if="error" class="wallet-error" role="alert">{{error}}</p><template v-if="bankOpen"><BusinessBankFields :form="bank" :countries="data.countries"/><label class="check"><input v-model="autoPayout" type="checkbox"/> Schedule eligible funds for monthly payout</label><label class="check"><input v-model="confirmed" type="checkbox" required/> These details belong to this business and can receive payouts{{wallet?.currency?' in '+wallet.currency:''}}. Existing payout requests keep their saved account.</label></template><template v-else><ProviderWisePayout v-if="review.can_use_wise||review.wise" :payout="review.payout" :transfer="review.wise" :can-send="review.can_use_wise" @updated="refreshPayout"/><p v-if="manualPending">Transfer to the account saved with this request, then record the completed transfer.</p><dl><template v-for="(value,key) in review.bank" :key="key"><dt>{{bankLabels[key]||key}}</dt><dd>{{value||'—'}}</dd></template></dl><template v-if="manualPending"><p v-if="!review.can_pay" class="wallet-error">This request cannot be paid while Stripe settlement or fee conversion is pending or the available balance is insufficient. Wait for confirmation; if the balance has fallen, cancel the request and review a replacement with its recalculated balance.</p><label>Notes<textarea v-model="notes" maxlength="2000" placeholder="Transfer reference or cancellation reason"/></label><label>Receipt (optional, PDF/JPG/PNG, 5 MB)<input type="file" accept="application/pdf,image/png,image/jpeg" @change="receipt=$event.target.files?.[0]||null"/></label><label class="check"><input v-model="confirmed" type="checkbox"/> I have transferred {{money(review.payout.amount_minor)}} to the account above.</label></template><p v-if="review.payout.status==='cancelled'&&!review.wise" class="wallet-help">This request is cancelled. Its reservation was released. Automatic retries for this month have stopped; future monthly payouts continue.</p><section v-if="review.can_replace" class="replacement-review"><h3>Create a replacement request</h3><p>The amount is recalculated from the eligible wallet balance. The request uses the business’s current bank details and needs a separate approval before any transfer.</p><label>Reason<textarea v-model="notes" maxlength="2000" placeholder="Why this payout should be retried"/></label><label class="check"><input type="checkbox" v-model="replacementConfirmed"/> Create a new request for review, without sending a transfer.</label><button type="button" class="btn" :disabled="busy||!replacementConfirmed||notes.trim().length<5" @click="replacePayout">Create replacement request</button></section><button v-else-if="review.replacement_id" type="button" class="btn" @click="openReview({id:review.replacement_id})">Open replacement #{{review.replacement_id}}</button></template></div><footer class="modal-footer"><button v-if="manualPending" type="button" class="btn" :disabled="busy||notes.trim().length<5" @click="cancelPayout">Cancel request</button><button v-if="bankOpen||manualPending" class="btn btn-primary" :disabled="busy||!confirmed||(review&&!review.can_pay)">{{bankOpen?'Save bank details':'Mark as paid'}}</button></footer></form></div>

@@ -50,8 +50,11 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         $summary = $this->getJson('/api/admin/payments/dashboard'.$query)->assertOk()->json('data.summary');
         expect($this->getJson('/api/admin/payments/analytics'.$query)->assertOk()->json('data.summary'))->toBe($summary);
         $totals = collect($summary)->firstWhere('currency','QAR');
-        expect((float)$totals['platform_fees'])->toBe($i === 0 ? 34.0 : 54.0)
-            ->and((float)$totals['provider_received'])->toBe($i === 0 ? 151.0 : 226.0);
+        // The wallet deducts the assessment immediately. Payment totals include
+        // the QAR 4 offline fee only once it has actually been collected.
+        expect((int)$w->entries()->where('type','offline_fee')->sum('amount_minor'))->toBe(-160);
+        expect((float)$totals['platform_fees'])->toBe($i === 0 ? 30.0 : 50.0)
+            ->and((float)$totals['provider_received'])->toBe($i === 0 ? 155.0 : 230.0);
         foreach (Payment::where('financial_context->business_id',$fixture['business_id'])->where('source_type','wallet_fee')->get() as $charge) {
             foreach ([$owner,$admin] as $actor) {
                 $detail=$this->actingAs($actor)->getJson('/api/admin/payments/'.$charge->id.'/details')->assertOk()->json('data');

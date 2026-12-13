@@ -305,7 +305,8 @@ class BusinessWalletLedger
                 return null;
             }
 
-            return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details]);
+            return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details,
+                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount)]);
         });
     }
 
@@ -327,6 +328,7 @@ class BusinessWalletLedger
             $amount = min($this->balances($w,$cutoff)['available_minor']+$since,$this->balances($w)['available_minor']);
             abort_unless($amount>0,409,'There is no eligible balance for a replacement payout.');
             return $w->payouts()->create(['cycle'=>$p->cycle,'amount_minor'=>$amount,'bank_snapshot'=>$w->bank_details,
+                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount),
                 'sandbox_only'=>$p->sandbox_only,'replacement_of'=>$p->id,'notes'=>'Replacement for request #'.$p->id.'. Awaiting approval.']);
         });
     }
