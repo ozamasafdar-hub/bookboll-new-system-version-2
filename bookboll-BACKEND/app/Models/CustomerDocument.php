@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class CustomerDocument extends Model
 {
+    // Newly inserted models sign links before Eloquent reloads database defaults.
+    protected $attributes = ['generation'=>1];
     protected $fillable = ['kind','source_id','customer_id','reference','snapshot'];
     protected $casts = ['snapshot'=>'array','emailed_at'=>'datetime'];
     protected $hidden = ['snapshot','generation'];

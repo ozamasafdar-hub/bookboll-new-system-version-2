@@ -39,6 +39,8 @@ class AppServiceProvider extends ServiceProvider
         // helpers that write invoices and the listener that decides whether to.
         $this->app->singleton(\App\Support\BookingPaymentSync::class);
 
+        // Render just the glyphs needed for this document, including non-Latin names.
+        config(['dompdf.options.enable_font_subsetting'=>true]);
         Booking::observe(BookingObserver::class);
         ClassSubscription::observe(ClassSubscriptionObserver::class);
         Payment::observe(PaymentObserver::class);

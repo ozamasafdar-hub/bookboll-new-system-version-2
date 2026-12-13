@@ -56,7 +56,7 @@ function show(){
 <template>
   <div v-if="allowed" class="receipt-tools">
     <button type="button" class="document-trigger" @click="show"><ReceiptText :size="16"/>{{invoice?'Booking invoice':title==='Refund receipt'?'Refund receipt':'View receipt'}}<ExternalLink :size="14"/></button>
-    <WalletDrawer v-if="open" :title="title" :subtitle="item?.reference || 'Bookboll'" @close="close">
+    <WalletDrawer v-if="open" nested :title="title" :subtitle="item?.reference || 'Bookboll'" @close="close">
       <div class="doc-panel">
         <p v-if="description">{{description}}</p>
         <div v-if="error" role="alert">{{error}}</div>

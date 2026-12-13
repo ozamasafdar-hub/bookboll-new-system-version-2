@@ -84,7 +84,8 @@ it('issues a private immutable invoice and supports revocation, expiry and optio
     $link=$doc->link();
     $b->update(['total_price'=>999]);
     $this->get($link)->assertOk()->assertSee('QAR 175.00')->assertDontSee('999.00')->assertHeader('Referrer-Policy','no-referrer');
-    $this->get($link.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf');
+    $pdf=$this->get($link.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf');
+    expect(strlen($pdf->getContent()))->toBeLessThan(200000);
     expect(Storage::disk('public')->allFiles())->toBeEmpty();
     $this->actingAs(User::factory()->create())->getJson('/api/customer/documents')->assertOk()->assertJsonCount(0,'data.items');
     $this->postJson('/api/customer/documents/'.$doc->id.'/revoke')->assertNotFound();
