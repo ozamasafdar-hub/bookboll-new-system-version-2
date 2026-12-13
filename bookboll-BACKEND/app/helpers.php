@@ -950,17 +950,18 @@ if (! function_exists('timeToMinutes')) {
 if (! function_exists('generateInvoiceId')) {
     function generateInvoiceId()
     {
-        $invoiceNumber = null;
-        DB::transaction(function () use (&$invoiceNumber) {
-
+        $generate = function (): string {
             $year              = now()->year;
-            $latestInvoice     = Invoice::lockForUpdate()->whereYear('created_at', $year)->latest('id')->first();
+            $latestInvoice     = Invoice::lockForUpdate()
+                ->whereBetween('created_at', [now()->startOfYear(), now()->endOfYear()])
+                ->latest('id')
+                ->first();
             $nextInvoiceNumber = $latestInvoice ? (int) substr($latestInvoice->invoice_number, -5) + 1 : 1;
-            $invoiceNumber     = sprintf('INV_%s_%05d', $year, $nextInvoiceNumber);
 
-        });
+            return sprintf('INV_%s_%05d', $year, $nextInvoiceNumber);
+        };
 
-        return $invoiceNumber;
+        return DB::transactionLevel() > 0 ? $generate() : DB::transaction($generate);
     }
 }
 

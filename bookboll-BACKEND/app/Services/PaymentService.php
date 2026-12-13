@@ -1649,6 +1649,8 @@ class PaymentService
 
     public function createCheckoutSession(array $validated, $user)
     {
+        $committed = false;
+
         try {
             DB::beginTransaction();
             if (!empty($validated['use_booking_credit'])) app(FinancialHandoverAccounting::class)->lockPayoutOwner();
@@ -1742,6 +1744,7 @@ class PaymentService
             if ($paymentAmount <= 0) {
                 $this->markBookingsAsFullyPaidFree($createdBookings, $totalPrice, $totalDiscount);
                 DB::commit();
+                $committed = true;
                 return sendSuccess('Booking confirmed successfully', [
                     'free_booking' => true,
                     'bookings' => $createdBookings,
@@ -1888,6 +1891,7 @@ class PaymentService
             ]);
 
             DB::commit();
+            $committed = true;
 
             return sendSuccess('Checkout session created successfully', [
                 'url' => $session->url,
@@ -1898,7 +1902,9 @@ class PaymentService
                 ),
             ]);
         } catch (Exception $e) {
-            DB::rollBack();
+            if (! $committed) {
+                DB::rollBack();
+            }
             Log::error('Create checkout session error: ' . $e->getMessage(), [
                 'user_id' => $user->id,
                 'validated' => $validated,
