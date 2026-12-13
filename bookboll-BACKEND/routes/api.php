@@ -598,6 +598,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
             Route::get('/',[$c,'index']);
             Route::get('coverage',[$c,'coverage']);
+            Route::put('credit-reserve',[$c,'creditReserve']);
             Route::get('earnings',[$c,'earnings']);
             Route::get('earnings/{id}',[$c,'earning']);
             Route::get('earnings/{id}/link',[$c,'earningLink']);

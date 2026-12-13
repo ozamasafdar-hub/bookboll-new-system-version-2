@@ -123,8 +123,21 @@ class BookbollWallet
             if(empty($contractStates[$id]['released_at'])) $pending[$id]=max(0,($pending[$id]??0)+(int)$entries
                 ->filter(fn($e)=>in_array($e->metadata['component']??'', ['held','backing_held'],true))->sum('amount_minor'));
         }
+        // Only restrict company withdrawals. No ledger posting and no new provider
+        // debt when the percentage changes. Never reserve a card return twice.
+        $operating=max(0,$cash-$reserved-$a->reserve_minor);
+        $percent=(int)$a->credit_reserve_percent;
+        $target=intdiv($creditPool['cleared_unused_minor']*$percent+99,100);
+        $protected=min($operating,$target);
+        $recorded=(int)$rows->sum('amount_minor')+(int)$local->sum('amount_minor')+$creditPool['recorded_minor'];
+        $sales=(int)$rows->sum('amount_minor')+(int)$local->whereIn('type',['booking_credit_income','booking_credit_return'])->sum('amount_minor');
+        $advances=\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->whereNull('voided_at')
+            ->get(['amount_minor','conversion'])->sum(fn($d)=>max(0,$d->amount_minor-(int)($d->conversion['collected_minor']??0)));
         return [
-            'cash_minor'=>$cash, 'available_minor'=>max(0,$cash-$reserved-$a->reserve_minor),
+            'cash_minor'=>$cash, 'available_minor'=>$operating-$protected, 'operating_minor'=>$operating,
+            'credit_reserve_percent'=>$percent,'credit_reserve_minor'=>$protected,'credit_reserve_target_minor'=>$target,
+            'sales_net_minor'=>$sales,'provider_advances_minor'=>$advances,'statement_minor'=>$recorded,
+            'uncleared_minor'=>$recorded-$cash-$creditPool['reserved_minor'],
             'negative_minor'=>min(0,$cash-$reserved-$a->reserve_minor),
             'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
             'awaiting_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
@@ -137,11 +150,11 @@ class BookbollWallet
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
             'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
         ] + $this->availability->forecastAmounts($pending,$states)
-            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor,$creditRisk,$creditPool)] : []);
+            + ($explain ? ['coverage'=>$this->coverage($rows,$local,$hold+$contractHold,$reserved,(int)$a->reserve_minor,$creditRisk,$creditPool,$protected)] : []);
     }
 
     /** Explain the existing balance; never post a second charge or count pending income as cash. */
-    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve, array $creditRisk = [], array $creditPool = []): array
+    private function coverage(Collection $rows, Collection $local, int $hold, int $reserved, int $reserve, array $creditRisk, array $creditPool, int $protected): array
     {
         $items = $rows->filter(fn($r)=>(int)$r['available_minor']!==0)->map(function($r) {
             $retained = $r['available_minor']<0 && $r['reversal_minor']>0
@@ -150,7 +163,8 @@ class BookbollWallet
                 'label'=>$retained?'Original processing fee after refund / dispute':($r['available_minor']<0?'Payment adjustment':$r['description']),
                 'amount_minor'=>(int)$r['available_minor'],'created_at'=>$r['created_at']];
         })->values();
-        if ($creditPool['cleared_minor']??0) $items->push(['key'=>'customer-credit-backing','label'=>'Cleared customer-credit backing · still owed to customers','amount_minor'=>$creditPool['cleared_minor']]);
+        if ($creditPool['cleared_minor']) $items->push(['key'=>'customer-credit-backing','label'=>'Cleared credit before card refunds','amount_minor'=>$creditPool['cleared_minor']]);
+        if ($protected) $items->push(['key'=>'credit-reserve','label'=>'Protected for customer credit','amount_minor'=>-$protected]);
         foreach($local as $entry) {
             if (!$entry->amount_minor) continue;
             $items->push(['key'=>'entry:'.$entry->id,'entry_id'=>$entry->id,'payment_id'=>$entry->payment_id,
@@ -208,6 +222,7 @@ class BookbollWallet
             'statement_conversion'=>$conversions[$e->id]??null,
             ]);
         }
+        $rows=app(BookbollCreditStatement::class)->append($rows);
         $balance = 0;
         return $rows->sortBy([['created_at','asc'],['key','asc']])->map(function ($r) use (&$balance) {
             $balance += $r['amount_minor'] ?? 0;

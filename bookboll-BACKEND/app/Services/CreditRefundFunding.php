@@ -79,11 +79,11 @@ final class CreditRefundFunding
                 unset($row);
             }
             $account=BookbollTreasuryAccount::where('mode','recorded')->first();
-            $companyBalance=$account?app(BookbollWallet::class)->balances($account):['available_minor'=>0,'negative_minor'=>0];
-            if (!$allowProcessingAdvance) abort_unless($companyBalance['negative_minor']>=0 && $companyBalance['available_minor'] >= $company,409,'Admin review required: Bookboll has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
+            $companyBalance=$account?app(BookbollWallet::class)->balances($account):['operating_minor'=>0,'negative_minor'=>0];
+            if (!$allowProcessingAdvance) abort_unless($companyBalance['negative_minor']>=0 && $companyBalance['operating_minor'] >= $company,409,'Admin review required: Bookboll has insufficient unreserved funds to cover the refund shortfall or original processing fee.');
             // Credit is a customer entitlement, not proof of cash. Bookboll owns
             // the shortfall; payout checks continue to require real backing.
-            $result['bookboll_shortfall_minor']=max(0,$company-$companyBalance['available_minor']);
+            $result['bookboll_shortfall_minor']=max(0,$company-$companyBalance['operating_minor']);
             $result['native_balances']=collect($result['rows'])->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum('native_minor')])->values()->all();
             $result['processing_advance_minor']=(int)collect($result['rows'])->sum('processing_advance_minor');
             $result['available']=true;

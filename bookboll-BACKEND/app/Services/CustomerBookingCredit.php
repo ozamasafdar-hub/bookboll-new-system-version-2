@@ -255,7 +255,7 @@ class CustomerBookingCredit
                 $fxNeeded+=($c->metadata['reserve_policy']??'')==='bookboll_guarantee_v2'?0:max(0,$partAud-$backing);
                 if ($fxNeeded && $fxCapacity===null) {
                     $account=BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->first();
-                    $fxCapacity=$account?app(BookbollWallet::class)->balances($account)['available_minor']:0;
+                    $fxCapacity=$account?app(BookbollWallet::class)->balances($account)['operating_minor']:0;
                     // Earlier lots in this checkout may already have reserved a top-up.
                     $fxCapacity+=max(0,$fxNeeded-max(0,$partAud-$backing));
                 }
@@ -385,25 +385,36 @@ class CustomerBookingCredit
      */
     public function companyCreditPool(?array $risk = null): array
     {
-        $result=['cleared_minor'=>0,'outstanding_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0];
-        foreach (Credit::with(['payment.paymentRefund','uses','game','request'])->get() as $credit) {
+        $result=['cleared_minor'=>0,'outstanding_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,
+            'recorded_minor'=>0,'cleared_unused_minor'=>0,'pending_unused_minor'=>0];
+        foreach (Credit::with(['payment.paymentRefund','uses','game','request','bankRefunds'])->get() as $credit) {
             $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
             $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used);
             $reserved=min($remaining,(int)$credit->uses->where('state','reserved')->sum('amount_minor'));
-            $result['outstanding_minor']+=max(0,$remaining-CustomerCreditBankRefunds::reserved($credit));
+            $bank=(int)$credit->bankRefunds->whereNotIn('status',['failed','canceled'])->sum('backing_minor');
+            $unused=max(0,$remaining-$bank);
+            $result['recorded_minor']+=$remaining;
+            $result['outstanding_minor']+=$unused;
             // Bank conversions have their own Bookboll cash debit. Keep original backing
             // in this cash bridge until that debit offsets it; never debit it twice.
             $result['reserved_minor']+=$reserved;
-            if ($remaining && $this->ready($credit) && $this->banked($credit)) $result['cleared_minor']+=$remaining-$reserved;
-            else $result['pending_minor']+=$remaining-$reserved;
+            $bucket=$remaining && $this->ready($credit) && $this->banked($credit) ? 'cleared' : 'pending';
+            $result[$bucket.'_minor']+=$remaining-$reserved;
+            $result[$bucket.'_unused_minor']+=max(0,$unused-$reserved);
         }
         // Other lots used to recover a customer's revoked/spent credit are not
         // also available for a company withdrawal. The remaining debt is held
         // separately by BookbollWallet::balances.
         $covered=(int)collect(($risk ?? $this->backingRisk())['entries'])->sum('cleared_backing_minor');
         $result['cleared_minor']=max(0,$result['cleared_minor']-$covered);
+        $result['cleared_unused_minor']=max(0,$result['cleared_unused_minor']-$covered);
         $result['outstanding_minor']=max(0,$result['outstanding_minor']-$covered);
         return $result;
+    }
+
+    public function backingLoss(Credit $credit): int
+    {
+        return $this->loss($credit);
     }
 
     private function postUse(CreditUse $use, bool $reverse): void

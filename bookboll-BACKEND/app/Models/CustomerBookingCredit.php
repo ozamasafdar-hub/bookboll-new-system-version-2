@@ -11,4 +11,5 @@ class CustomerBookingCredit extends Model
     public function game() { return $this->belongsTo(HostedGame::class, 'game_id')->withoutGlobalScope('published'); }
     public function request() { return $this->belongsTo(GameJoinRequest::class, 'request_id'); }
     public function uses() { return $this->hasMany(CustomerBookingCreditUse::class, 'credit_id'); }
+    public function bankRefunds() { return $this->hasMany(CustomerCreditBankRefund::class, 'credit_id'); }
 }

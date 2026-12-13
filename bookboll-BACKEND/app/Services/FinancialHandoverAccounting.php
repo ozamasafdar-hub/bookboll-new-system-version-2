@@ -135,7 +135,7 @@ final class FinancialHandoverAccounting
     {
         if($business) return app(BusinessWalletLedger::class)->balances(app(BusinessWalletLedger::class)->wallet($business,'AUD'))['available_minor'];
         $balance=app(BookbollWallet::class)->balances(app(BookbollTreasury::class)->account('recorded'));
-        return $balance['available_minor']+$balance['negative_minor'];
+        return $balance['operating_minor']+$balance['negative_minor'];
     }
 
     private function amounts(array $lot,Payment $p,bool $synchronize=true): array
