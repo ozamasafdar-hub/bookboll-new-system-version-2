@@ -9,7 +9,7 @@ import { Gift, Tag, ChevronRight, MapPin, Users } from 'lucide-vue-next'
 import { fmt12 } from '../../lib/slots.js'
 import { avatarColor } from '../../lib/avatarColor.js'
 import { meetupState, STATE_META } from '../../customer/meetup.js'
-const props = defineProps({ game: { type: Object, required: true }, homePreview: Boolean })
+const props = defineProps({ game: { type: Object, required: true }, preview: Boolean })
 // Lifecycle chip — only shown when it says something beyond "open for joins".
 const lifeState = computed(() => meetupState(props.game))
 const lifeMeta = computed(() => lifeState.value !== 'open' ? STATE_META[lifeState.value] : null)
@@ -28,7 +28,7 @@ const availability = computed(() => {
   return left > 0 ? left + (left === 1 ? ' spot left' : ' spots left') : ''
 })
 const action = computed(() => {
-  if (!props.homePreview) return props.game.approval_mode === 'instant' ? 'Join now' : 'Join'
+  if (!props.preview) return props.game.approval_mode === 'instant' ? 'Join now' : 'Join'
   if (membersOnly.value || isTourn.value) return 'View details'
   if (canQueue.value) return 'Join waitlist'
   if (lifeState.value !== 'open') return 'View details'
@@ -52,8 +52,8 @@ const activity = computed(() => {
 </script>
 
 <template>
-  <router-link :to="link" class="gc" :class="[topClass, { 'gc-preview': homePreview }]">
-    <div v-if="homePreview" class="gc-schedule">
+  <router-link :to="link" class="gc" :class="[topClass, { 'gc-preview': preview }]">
+    <div v-if="preview" class="gc-schedule">
       <time v-if="date" class="gc-calendar" :datetime="game.game_date">
         <span>{{ date.toLocaleDateString('en-US', { month: 'short' }) }}</span>
         <b>{{ date.getDate() }}</b>
@@ -83,20 +83,20 @@ const activity = computed(() => {
           <span class="gc-host-t">By {{ game.hostName }}</span>
         </template>
       </div>
-      <div v-if="!homePreview && (game.custom_location_name || game.locationName)" class="gc-loc"><MapPin :size="12" /> {{ game.custom_location_name || game.locationName }}</div>
-      <span v-if="homePreview && membersOnly" class="gc-mem">Members only</span>
+      <div v-if="!preview && (game.custom_location_name || game.locationName)" class="gc-loc"><MapPin :size="12" /> {{ game.custom_location_name || game.locationName }}</div>
+      <span v-if="preview && membersOnly" class="gc-mem">Members only</span>
       <div v-if="Number(game.prize_pot) > 0" class="gc-prize"><Gift :size="12" /> {{ game.currency }} {{ Number(game.prize_pot).toLocaleString() }} prize pot</div>
       <!-- Going stack — overlapping avatars of accepted players (+N) -->
-      <div v-if="game.goingAvatars?.length || (homePreview && game.joinedCount > 0)" class="gc-going">
-        <span v-for="(p, i) in game.goingAvatars?.slice(0, homePreview ? 3 : 4)" :key="i" class="gc-go-av"
+      <div v-if="game.goingAvatars?.length || (preview && game.joinedCount > 0)" class="gc-going">
+        <span v-for="(p, i) in game.goingAvatars?.slice(0, preview ? 3 : 4)" :key="i" class="gc-go-av"
           :style="p.avatar ? { backgroundImage: `url(${p.avatar})` } : { background: avatarColor(p.name), color: '#fff' }" :title="p.name">{{ p.avatar ? '' : (p.name || '?')[0].toUpperCase() }}</span>
-        <span v-if="!homePreview && game.joinedCount > 4" class="gc-go-more">+{{ game.joinedCount - 4 }}</span>
+        <span v-if="!preview && game.joinedCount > 4" class="gc-go-more">+{{ game.joinedCount - 4 }}</span>
         <span class="gc-go-t">{{ game.joinedCount }} going</span>
       </div>
     </div>
     <div class="gc-spacer"></div>
     <div class="gc-foot">
-      <span v-if="homePreview" class="gc-price">
+      <span v-if="preview" class="gc-price">
         <template v-if="Number(game.price_per_person) > 0"><b>{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}</b> {{ isTourn ? 'per team' : 'per person' }}</template>
         <template v-else><b>Free entry</b></template>
       </span>
@@ -182,7 +182,7 @@ const activity = computed(() => {
 .gc-mem { display: inline-flex; align-items: center; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--success-ink, #0f766e); background: var(--success-bg, #ccfbf1); border-radius: 999px; padding: 3px 8px; margin-inline-start: 6px; }
 .gc-context { display: contents; }
 
-/* Home carousel. The date tab uses the Events section's amber palette. */
+/* Homepage carousel and Events grid. The date tab uses the Events section's amber palette. */
 .gc.gc-preview {
   width: 410px;
   padding: 18px;

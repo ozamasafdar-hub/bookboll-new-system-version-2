@@ -235,14 +235,13 @@ function onLbKey(e) {
 onMounted(() => window.addEventListener('keydown', onLbKey))
 onUnmounted(() => window.removeEventListener('keydown', onLbKey))
 
-const pendingCount = computed(() => requests.value.filter(r => r.status === 'pending' || (!!paymentSummary.value && r.status === 'payment_pending')).length)
-const acceptedCount = computed(() => requests.value.filter(r => r.status === 'accepted').length)
+const pendingCount = computed(() => requests.value.filter(r => r.status === 'pending').length)
+const paymentPendingCount = computed(() => requests.value.filter(r => r.status === 'payment_pending').length)
 
 const shared = ref(false)
 async function share() {
   try { await navigator.clipboard.writeText(window.location.href); shared.value = true; setTimeout(() => { shared.value = false }, 2000) } catch (e) { /* clipboard blocked */ }
 }
-function scrollToReqs() { document.querySelector('.gd-reqs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
 
 function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d]/g, '') }
 
@@ -591,8 +590,8 @@ function hostAgain() {
       <section v-if="route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
       <div class="gd-top">
         <div class="gd-top-media">
-          <button v-if="cover" type="button" class="gd-poster" @click="openLightbox(0)">
-            <img :src="cover" alt="" />
+          <button v-if="cover" type="button" class="gd-poster" aria-label="View event cover" @click="openLightbox(0)">
+            <img :src="cover" :alt="game.title || game.sport || 'Event cover'" />
             <span class="gd-poster-zoom"><Maximize2 :size="16" /></span>
           </button>
           <div v-else class="gd-cover-fb" :class="headClass">
@@ -600,7 +599,7 @@ function hostAgain() {
             <span>{{ game.sport || (game.game_type === 'tournament' ? 'Tournament' : game.game_type === 'event' ? 'Hangout' : 'Game') }}</span>
           </div>
           <div v-if="images.length > 1" class="gd-gallery">
-            <button v-for="(img, j) in images.slice(1)" :key="img" type="button" class="gd-gallery-img" :style="{ backgroundImage: `url(${img})` }" @click="openLightbox(j + 1)"></button>
+            <button v-for="(img, j) in images.slice(1)" :key="img" type="button" class="gd-gallery-img" :aria-label="`View event photo ${j + 2}`" :style="{ backgroundImage: `url(${img})` }" @click="openLightbox(j + 1)"></button>
           </div>
         </div>
         <div class="gd-headinfo">
@@ -610,8 +609,10 @@ function hostAgain() {
           <div v-if="game.sport" class="gd-sport">{{ game.sport }}<span v-if="game.skill_level && game.skill_level !== 'all'"> · {{ game.skill_level }} level</span></div>
           <!-- Lifecycle strip: where the event is in Open → Waitlist → Locked → Live → Ended -->
           <div v-if="lifeState !== 'cancelled'" class="gd-life" :class="'st-' + lifeState">
-            <span class="gd-life-chip">{{ lifeMeta.label }}</span>
+            <span class="gd-life-chip">{{ lifeState === 'waitlisted' && game.allow_waitlist === false ? 'Full' : lifeMeta.label }}</span>
             <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="12" /> Roster locks in {{ lockLabel }}{{ paymentSummary?.nonRefundable ? ' · paid spots are non-refundable' : '' }}</span>
+            <span v-else-if="lifeState === 'waitlisted' && game.allow_waitlist === false" class="gd-life-t">No spots available</span>
+            <span v-else-if="lifeState === 'waitlisted' && isHost" class="gd-life-t">All spots filled. The waitlist is open.</span>
             <span v-else-if="lifeState === 'waitlisted'" class="gd-life-t">{{ paymentSummary ? 'Full — join the waitlist and pay when a spot opens' : 'Full — new joins queue if a spot frees up' }}</span>
             <span v-else-if="lifeState === 'locked'" class="gd-life-t">Roster is final — no self-serve joins or drops</span>
             <span v-else-if="lifeState === 'active'" class="gd-life-t">Being played right now</span>
@@ -687,18 +688,6 @@ function hostAgain() {
             </div>
           </div>
 
-          <!-- HOST VIEW: requests live on their own page (keeps this page about the event) -->
-          <div v-if="isHost" class="gd-reqs">
-            <router-link :to="`/games/${game.id}/requests`" class="gd-reqlink">
-              <span class="gd-reqlink-ic"><Users :size="20" /></span>
-              <span class="gd-reqlink-tx">
-                <b>{{ paymentSummary ? 'Manage players' : 'Manage join requests' }}</b>
-                <span>{{ pendingCount }} {{ paymentSummary ? 'awaiting payment' : 'pending' }} · {{ acceptedCount }} confirmed<template v-if="waitlistedCount"> · {{ waitlistedCount }} waitlisted</template></span>
-              </span>
-              <span class="gd-reqlink-go"><span v-if="pendingCount" class="gd-reqlink-badge">{{ pendingCount }}</span> Open <ArrowRight :size="16" /></span>
-            </router-link>
-          </div>
-
           <!-- LIVE ROUNDS: the game-day engine (host taps winners; everyone sees standings) -->
           <div v-if="showRounds" class="gd-rounds">
             <h2 class="gd-sec-h">{{ formatMeta?.label || 'Live rounds' }} <span class="gd-rounds-sub">{{ game.courts_count || 1 }} court{{ (game.courts_count || 1) > 1 ? 's' : '' }} · {{ teamSize }}v{{ teamSize }}</span></h2>
@@ -751,8 +740,8 @@ function hostAgain() {
         </div>
 
         <!-- SIDEBAR -->
-        <aside class="gd-side">
-          <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>/person</span></template><template v-else>Free</template></div>
+        <aside class="gd-side" :aria-label="isHost ? 'Host tools' : 'Event registration'">
+          <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>per person</span></template><template v-else>Free</template></div>
           <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · rest on arrival' : 'Pay in full online' }}</div>
           <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
           <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
@@ -768,22 +757,27 @@ function hostAgain() {
           </div>
           <div v-if="Number(game.prize_pot) > 0" class="gd-side-prize"><Gift :size="15" /> {{ game.currency }} {{ Number(game.prize_pot).toLocaleString() }} prize pot</div>
 
-          <!-- cancelled: no actions, just a notice -->
-          <div v-if="isCancelled" class="gd-cancelled-side"><X :size="16" /> This event was cancelled.</div>
-
-          <!-- host's own game: management snapshot -->
-          <div v-else-if="isHost" class="gd-manage">
-            <!-- prominent lifecycle banner (Ended / Live now / Locked) right where the host looks -->
-            <div v-if="['locked', 'active', 'archived'].includes(lifeState)" class="gd-mstate" :class="'st-' + lifeState">
-              <span class="gd-mstate-dot"></span>
-              <b>{{ lifeMeta.label }}</b>
-              <small>{{ lifeState === 'archived' ? `· ${isHangout ? 'hangout' : game.game_type === 'tournament' ? 'tournament' : 'game'} is over — mark who showed up in requests` : lifeState === 'active' ? '· being played now' : '· roster is final' }}</small>
+          <!-- Keep roster access even for cancelled events. -->
+          <div v-if="isHost" class="gd-manage">
+            <div v-if="!isCancelled" class="gd-roster">
+              <div class="gd-roster-row">
+                <strong><Users :size="17" /> Confirmed</strong>
+                <b>{{ game.joinedCount || 0 }}<template v-if="!isUnlimited"> of {{ game.max_players }}</template></b>
+              </div>
+              <div v-if="!isUnlimited" class="gd-capacity" aria-hidden="true"><span :style="{ width: fillPct + '%' }"></span></div>
+              <div v-if="pendingCount" class="gd-roster-row gd-pending"><span>Needs approval</span><b>{{ pendingCount }}</b></div>
+              <div v-if="paymentPendingCount" class="gd-roster-row gd-pending"><span>Awaiting payment</span><b>{{ paymentPendingCount }}</b></div>
+              <div v-if="waitlistedCount" class="gd-roster-row"><span>Waitlisted</span><b>{{ waitlistedCount }}</b></div>
             </div>
-            <div class="gd-manage-stats">
-              <div class="gms"><b>{{ game.joinedCount || 0 }}</b><span>{{ isUnlimited ? 'joined' : 'of ' + game.max_players }}</span></div>
-              <div class="gms"><b :class="{ 'gms-hot': pendingCount }">{{ pendingCount }}</b><span>{{ paymentSummary ? 'awaiting payment' : 'pending' }}</span></div>
-              <div class="gms"><b>{{ acceptedCount }}</b><span>accepted</span></div>
-              <div v-if="waitlistedCount" class="gms"><b>{{ waitlistedCount }}</b><span>waitlist</span></div>
+            <router-link :to="`/games/${game.id}/requests`" class="gd-manage-link">
+              {{ isHangout ? 'Manage guests' : 'Manage players' }} <ArrowRight :size="17" />
+            </router-link>
+          </div>
+          <div v-if="isCancelled" class="gd-cancelled-side"><X :size="16" /> This event was cancelled.</div>
+          <div v-else-if="isHost" class="gd-tools">
+            <div class="gd-host-buttons">
+              <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
+              <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host again</button>
             </div>
             <!-- Community event: members-only vs also-public toggle -->
             <div v-if="game.community_id" class="gd-vis">
@@ -794,15 +788,11 @@ function hostAgain() {
                   <small>{{ game.community_public ? 'Anyone on Bookboll can join.' : 'Listed publicly — but only community members can join.' }}</small>
                 </div>
               </div>
-              <button type="button" class="gd-vis-toggle" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
+              <button type="button" class="gd-vis-toggle" aria-label="Open event to everyone" :class="{ on: game.community_public }" :disabled="togglingVis" :aria-pressed="game.community_public === true" @click="toggleEventPublic"><span class="gd-vis-knob"></span></button>
             </div>
-            <button v-if="pendingCount && !paymentSummary" class="gd-review" @click="scrollToReqs"><Users :size="15" /> Review {{ pendingCount }} request{{ pendingCount > 1 ? 's' : '' }}</button>
-            <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
-            <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host this again</button>
-            <button class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
           </div>
 
-          <!-- joiner who already requested: status + manage their request -->
+          <!-- Guest registration and payment actions -->
           <div v-else-if="myReq" class="gd-mine">
             <template v-if="needsSpotPayment"><p class="gd-paid-note">{{ route.query.payment === 'success' ? 'Waiting for payment confirmation. Your spot will appear as confirmed once payment is verified.' : 'Complete payment to confirm your spot.' }}</p><button class="gd-join" :disabled="checkingPayment" @click="showJoin = true">{{ route.query.payment === 'success' ? 'Resume payment if needed' : `Pay ${game.currency} ${Number(myReq.online_due || paymentSummary?.onlineDue || 0).toLocaleString()} online` }}</button><button v-if="route.query.payment === 'success'" class="gd-side-link" :disabled="checkingPayment" @click="refreshPaymentStatus">{{ checkingPayment ? 'Checking payment…' : 'Check payment status' }}</button></template>
             <div class="gd-myreq" :class="statusMeta[myReq.status]?.cls">
@@ -878,12 +868,13 @@ function hostAgain() {
           </template>
           <div v-else class="gd-full"><Users :size="16" /> This {{ isHangout ? 'hangout' : 'game' }} is full</div>
 
-          <!-- universal: share + save to calendar (any viewer) -->
+          <!-- Sharing and calendar actions -->
           <div v-if="!isCancelled" class="gd-actions">
             <button class="gd-act" @click="share"><component :is="shared ? Check : Copy" :size="15" /> {{ shared ? 'Copied!' : 'Copy link' }}</button>
             <a class="gd-act" :href="waShareUrl" target="_blank"><Share2 :size="15" /> Share</a>
             <a v-if="gcalUrl && (isHost || myAccepted)" class="gd-act gd-act-wide" :href="gcalUrl" target="_blank"><CalendarPlus :size="15" /> Add to calendar</a>
           </div>
+          <button v-if="isHost && !isCancelled" class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
         </aside>
       </div>
 
@@ -1172,9 +1163,9 @@ function hostAgain() {
 /* event cancellation */
 .gd-cancelled { display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--danger-bg, #fef2f2); border: 1.5px solid var(--danger-border, #fecaca); color: var(--danger-ink, #b91c1c); font-weight: 700; font-size: 14.5px; text-align: center; padding: 12px; border-radius: 12px; margin-top: 16px; }
 .gd-cancelled-side { display: flex; align-items: center; justify-content: center; gap: 7px; background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca); color: var(--danger-ink, #b91c1c); font-weight: 700; font-size: 14px; text-align: center; padding: 14px; border-radius: 12px; }
-.gd-cancel-event { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--surface, #ffffff); color: var(--danger-ink, #b91c1c); font-weight: 700; font-size: 13.5px; padding: 10px; border: 1.5px solid var(--danger-border, #fecaca); border-radius: 10px; cursor: pointer; margin-top: 8px; }
+.gd-cancel-event { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--danger-ink); font-size: 13px; font-weight: 650; min-height: 44px; border-radius: 10px; margin: 8px 0 -8px; }
 .gd-cancel-event:hover { background: var(--danger-bg, #fef2f2); }
-.gd-edit-event, .gd-again { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--surface, #ffffff); color: var(--text-secondary, #334155); font-weight: 700; font-size: 13.5px; padding: 10px; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; cursor: pointer; margin-top: 8px; min-height: 42px; }
+.gd-edit-event, .gd-again { display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--brand-tint); color: var(--brand-ink); font-weight: 700; font-size: 13px; padding: 7px 4px; border: 1px solid transparent; border-radius: 10px; margin-top: 8px; min-height: 44px; }
 .gd-edit-event:hover, .gd-again:hover { border-color: var(--brand); color: var(--brand-ink, var(--brand)); }
 
 /* Waitlist join CTA (full instant-join events) */
@@ -1210,7 +1201,7 @@ function hostAgain() {
 .gd-modal-keep { background: var(--bg, #f1f5f9); color: var(--text-secondary, #334155); }
 .gd-modal-cancel { background: #dc2626; color: #fff; }
 .gd-modal-keep:disabled, .gd-modal-cancel:disabled { opacity: .6; cursor: default; }
-.gd-grid { display: grid; grid-template-columns: 1fr 320px; gap: 24px; margin-top: 20px; }
+.gd-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; margin-top: 20px; }
 .fact { display: flex; align-items: center; gap: 11px; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 14px 16px; color: var(--brand-ink, var(--brand)); min-width: 0; }
 .fact > svg { flex-shrink: 0; }
 .fact div { display: flex; flex-direction: column; color: var(--text, #0f172a); min-width: 0; }
@@ -1243,18 +1234,34 @@ function hostAgain() {
 .gd-pay div { font-size: 13.5px; color: var(--text-secondary, #334155); line-height: 1.5; }
 .gd-pay b { color: var(--text, #0f172a); }
 
-.gd-reqs { margin-top: 28px; }
-.gd-reqlink { display: flex; align-items: center; gap: 12px; background: var(--surface, #ffffff); border: 1.5px solid var(--border, #e2e8f0); border-radius: 14px; padding: 14px 16px; text-decoration: none; }
-.gd-reqlink:hover { border-color: var(--brand-accent, #93c5fd); }
-.gd-reqlink-ic { flex-shrink: 0; width: 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--brand) 12%, var(--surface, white)); color: var(--brand-ink, var(--brand)); display: flex; align-items: center; justify-content: center; }
-.gd-reqlink-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.gd-reqlink-tx b { font-size: 15px; color: var(--text, #0f172a); }
-.gd-reqlink-tx span { font-size: 12.5px; color: var(--text-muted, #64748b); margin-top: 2px; }
-.gd-reqlink-go { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: var(--brand-ink, var(--brand)); }
-.gd-reqlink-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 11.5px; font-weight: 800; }
-.gd-reqs h2 { font-size: 20px; font-weight: 800; color: var(--text, #0f172a); display: flex; align-items: center; gap: 10px; }
-.gd-count { font-size: 13px; background: #0f172a; color: #fff; border-radius: 999px; padding: 2px 10px; }
-.gd-hosthint { font-size: 13.5px; color: var(--text-muted, #64748b); margin: 6px 0 14px; }
+/* Host roster and controls */
+.gd-manage { padding-top: 16px; border-top: 1px solid var(--border); }
+.gd-roster { display: grid; gap: 10px; margin-bottom: 16px; }
+.gd-roster-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--text-secondary); }
+.gd-roster-row strong { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.gd-roster-row svg { color: var(--info-ink); }
+.gd-roster-row b { color: var(--text); font-variant-numeric: tabular-nums; }
+.gd-pending b { color: var(--warning-ink); }
+.gd-capacity { height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; }
+.gd-capacity span { display: block; height: 100%; background: var(--success-ink); border-radius: inherit; }
+.gd-manage-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 10px;
+  background: #1d55da;
+  color: white;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.gd-manage-link:hover { background: #1744b0; }
+.gd-host-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.gd-tools .gd-vis { margin: 12px 0 0; }
+.gd-side :is(button, a):focus-visible { outline: 2px solid var(--info-ink); outline-offset: 2px; }
 .gd-noreq { color: var(--text-light, #94a3b8); padding: 24px; text-align: center; background: var(--canvas, #f8fafc); border-radius: 12px; }
 .reqcard { background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
 .reqcard.rs-accepted { border-color: var(--success-border, #86efac); background: var(--success-bg, #f0fdf4); }
@@ -1278,11 +1285,14 @@ function hostAgain() {
 .req-accept { background: #16a34a; color: #fff; }
 .req-reject { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #b91c1c); }
 
-.gd-side { background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 18px; padding: 22px; height: fit-content; position: sticky; top: 20px; }
-.gd-price { font-size: 28px; font-weight: 900; color: var(--text, #0f172a); }
-.gd-price span { font-size: 15px; font-weight: 600; color: var(--text-light, #94a3b8); }
-.gd-price-sub { font-size: 12px; color: var(--text-light, #94a3b8); margin-top: 2px; }
-.gd-host { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted, #64748b); margin: 10px 0 16px; }
+.gd-side { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 20px; height: fit-content; min-width: 0; }
+@media (min-width: 761px) and (min-height: 850px) {
+  .gd-side { position: sticky; top: 145px; }
+}
+.gd-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; color: var(--text); font-size: 28px; line-height: 1.2; letter-spacing: -.03em; font-weight: 750; }
+.gd-price span { font-size: 14px; font-weight: 500; letter-spacing: normal; color: var(--text-secondary); }
+.gd-price-sub { font-size: 13px; color: var(--text-secondary); margin-top: 5px; }
+.gd-host { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); margin: 14px 0 16px; overflow-wrap: anywhere; }
 .gd-host-av { width: 26px; height: 26px; border-radius: 50%; background: var(--brand); background-size: cover; background-position: center; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .gd-host-av-comm svg { color: #fff; }
 .gd-host b { color: var(--text, #0f172a); }
@@ -1290,15 +1300,6 @@ function hostAgain() {
 .gd-host-link:hover { text-decoration: underline; }
 .req-name-link { text-decoration: none; }
 .req-name-link:hover { color: var(--brand-ink, var(--brand)); text-decoration: underline; }
-.gd-mstate { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 10px 13px; border-radius: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-.gd-mstate b { font-weight: 800; text-transform: uppercase; letter-spacing: .03em; font-size: 12.5px; }
-.gd-mstate small { font-weight: 600; opacity: .85; }
-.gd-mstate-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.gd-mstate.st-archived { background: var(--bg, #f1f5f9); color: var(--text-secondary, #475569); }
-.gd-mstate.st-active { background: var(--success-bg, #dcfce7); color: var(--success-ink, #15803d); }
-.gd-mstate.st-active .gd-mstate-dot { animation: gdpulse 1.6s ease infinite; }
-.gd-mstate.st-locked { background: var(--bg, #e2e8f0); color: var(--text-secondary, #334155); }
-.gd-manage-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
 .gd-vis { display: flex; align-items: center; gap: 10px; background: var(--canvas, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
 .gd-vis-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; color: #0d9488; }
 .gd-vis-info b { display: block; font-size: 13px; font-weight: 800; color: var(--text, #0f172a); }
@@ -1308,12 +1309,6 @@ function hostAgain() {
 .gd-vis-toggle:disabled { opacity: .6; }
 .gd-vis-knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface, #fff); transition: transform .15s; }
 .gd-vis-toggle.on .gd-vis-knob { transform: translateX(18px); }
-.gms { background: var(--canvas, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 10px 4px; text-align: center; }
-.gms b { display: block; font-size: 20px; font-weight: 900; color: var(--text, #0f172a); line-height: 1; margin-bottom: 3px; }
-.gms-hot { color: var(--warning-ink, #d97706) !important; }
-.gms span { font-size: 11px; color: var(--text-light, #94a3b8); font-weight: 600; }
-.gd-review { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: var(--brand); color: #fff; font-weight: 800; font-size: 14.5px; padding: 12px; border: none; border-radius: 12px; cursor: pointer; margin-bottom: 8px; }
-.gd-review:hover { background: #0e6a63; }
 .gd-mine { display: flex; flex-direction: column; gap: 10px; }
 .gd-cancel { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--surface, #ffffff); color: var(--danger-ink, #b91c1c); font-weight: 700; font-size: 13.5px; padding: 10px; border: 1.5px solid var(--danger-border, #fecaca); border-radius: 10px; cursor: pointer; }
 .gd-cancel:hover:not(:disabled) { background: var(--danger-bg, #fef2f2); }
@@ -1359,7 +1354,7 @@ function hostAgain() {
 
 /* universal share / save actions */
 .gd-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border, #e2e8f0); }
-.gd-act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--surface, #ffffff); color: var(--text-secondary, #334155); font-weight: 700; font-size: 13px; padding: 10px; border: 1.5px solid var(--border, #e2e8f0); border-radius: 10px; cursor: pointer; text-decoration: none; }
+.gd-act { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-secondary); font-weight: 650; font-size: 13px; padding: 8px; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; text-decoration: none; }
 .gd-act:hover { border-color: var(--brand-accent); color: var(--brand-ink, var(--brand)); background: color-mix(in srgb, var(--brand) 8%, var(--surface, white)); }
 .gd-act-wide { grid-column: 1 / -1; }
 
@@ -1412,14 +1407,11 @@ function hostAgain() {
   /* 8: raise touch targets to ≥44px for sidebar/host controls */
   .gd-side-link { padding: 10px; }
   .gd-cancel, .gd-cancel-event { padding: 12px; }
-  .gd-act { padding: 12px; }
+  .gd-act { padding: 8px 4px; }
   .req-contact { flex-wrap: wrap; }
   .req-wa, .req-tel { padding: 10px 14px; }
   .req-wa { min-width: 44px; min-height: 44px; justify-content: center; }
 
-  /* host manage stats: keep 3 cells comfortable down to 344px */
-  .gd-manage-stats { gap: 6px; }
-  .gms span { white-space: nowrap; }
 }
 
 /* narrow phones: give the lightbox image room between the nav arrows */
