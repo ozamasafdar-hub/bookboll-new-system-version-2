@@ -26,12 +26,14 @@ class BookingCreatedUserNotification extends Notification
         $mail = (new MailMessage)
             ->subject('Your Booking is Created! - #' . $booking->booking_id)
             ->greeting('Hi ' . $booking->user->name . ',')
-            ->line('Your booking for ' . $booking->listing->name . ' at ' . $booking->venue->name . ' has been successfully booked.')
+            ->line('Your booking has been created.')
+            ->line('Activity: ' . ($booking->listing?->name ?? $booking->financial_context['listing_name'] ?? 'Booking'))
+            ->line('Venue: ' . ($booking->venue?->name ?? $booking->financial_context['venue_name'] ?? 'See booking details'))
             ->line('Date: ' . BookingDate::labelOrUnknown($booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($booking->start_time, $booking->end_time))
             ->line('Total: ' . bookingMoney($booking->total_price, $booking));
 
-        if ($booking->venue->maps_url) {
+        if ($booking->venue?->maps_url) {
             $mail->action('View Location on Google Maps', $booking->venue->maps_url);
         }
 

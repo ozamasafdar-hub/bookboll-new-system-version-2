@@ -153,6 +153,14 @@ it('says nothing about an invoice when none has been generated', function () {
     expect(confirmationBody($booking, $user))->not->toContain('View or download your invoice');
 });
 
+it('keeps the private invoice link in confirmation mail if the listing becomes unavailable',function(){
+    $owner=User::factory()->create();
+    $booking=invoiceLinkBooking($owner,BookingPaymentStatus::FULLY_PAID);
+    $invoice=app(\App\Services\CustomerDocuments::class)->issue($booking);
+    $booking->setRelation('listing',null)->setRelation('venue',null);
+    expect(confirmationBody($booking,$owner))->toContain('/api/documents/'.$invoice->document->id.'/');
+});
+
 it('withholds the link while the booking is still unpaid or cancelled', function () {
     foreach ([BookingPaymentStatus::PENDING, BookingPaymentStatus::CANCELLED] as $status) {
         $user    = User::factory()->create();

@@ -32,8 +32,8 @@ class BookingConfirmedUserNotification extends Notification
             ->greeting('Hello ' . $notifiable->name . '!')
             ->line('Your booking #' . $this->booking->booking_id . ' has been confirmed.')
             ->line('**Details:**')
-            ->line('Venue: ' . $this->booking->venue->name)
-            ->line('Activity: ' . $this->booking->listing->name)
+            ->line('Venue: ' . ($this->booking->venue?->name ?? $this->booking->financial_context['venue_name'] ?? 'See booking details'))
+            ->line('Activity: ' . ($this->booking->listing?->name ?? $this->booking->financial_context['listing_name'] ?? 'Booking'))
             ->line('Date: ' . BookingDate::labelOrUnknown($this->booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($this->booking->start_time, $this->booking->end_time))
             ->line('Total: ' . bookingMoney($this->booking->total_price, $this->booking))
@@ -56,7 +56,7 @@ class BookingConfirmedUserNotification extends Notification
             }
         }
 
-        if ($this->booking->venue->maps_url) {
+        if ($this->booking->venue?->maps_url) {
             $mail->action('View Location on Google Maps', $this->booking->venue->maps_url);
         }
 
