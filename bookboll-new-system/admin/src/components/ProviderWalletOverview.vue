@@ -7,6 +7,10 @@ import WalletDrawer from './WalletDrawer.vue'
 const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,cutoff:String,month:String})
 const emit=defineEmits(['processing','payouts','entry','report'])
 const panel=ref('')
+const recoveryFilter=ref('all')
+const debts=computed(()=>props.overview?.debts||[])
+const openCount=computed(()=>debts.value.filter(d=>d.remaining>0).length)
+const recoveryRows=computed(()=>debts.value.filter(d=>recoveryFilter.value==='all'||(recoveryFilter.value==='open')===(d.remaining>0)))
 const preference='bb-wallet-display-'+props.wallet.id
 const currency=ref(localStorage.getItem(preference)||'AUD')
 watch(currency,v=>localStorage.setItem(preference,v))
@@ -37,7 +41,7 @@ function open(id){panel.value='';emit('entry',id)}
 <template>
 <section class="pw-summary" aria-label="Wallet overview">
   <div class="pw-cards">
-    <button v-for="card in cards" :key="card.action" :class="card.action" type="button" @click="activate(card.action)">
+    <button v-for="card in cards" :key="card.action" :class="card.action" type="button" :aria-expanded="card.action==='calculation'?panel==='calculation':undefined" @click="activate(card.action)">
       <span><component :is="card.icon" :size="17"/>{{card.label}}<ChevronDown v-if="card.action==='calculation'" :size="14"/><ArrowUpRight v-else :size="14"/></span>
       <strong :class="{negative:card.action==='debt'&&card.amount}">{{money(card.amount)}}</strong>
       <small v-if="rate">≈ {{estimate(card.amount||0)}}</small>
@@ -45,8 +49,8 @@ function open(id){panel.value='';emit('entry',id)}
     </button>
   </div>
   <div class="pw-toolbar">
-    <button @click="activate('calculation')" :aria-expanded="panel==='calculation'">How much will I receive? <ChevronDown :size="15"/></button>
-    <label v-if="overview?.rates.length">Also show
+    <button @click="activate('calculation')" :aria-expanded="panel==='calculation'">Payout calculation <ChevronDown :size="15"/></button>
+    <label v-if="overview?.rates.length">Estimate
       <select v-model="currency" aria-label="Estimated display currency"><option value="AUD">AUD only</option><option v-for="q in overview.rates" :key="q.currency" :value="q.currency">≈ {{q.currency}}</option></select>
     </label>
     <button v-if="wallet.id!=='unsettled'" @click="emit('report')"><FileText :size="16"/>Monthly statement</button>
@@ -55,7 +59,7 @@ function open(id){panel.value='';emit('entry',id)}
   <div v-if="panel==='calculation'" class="pw-calculation">
     <h3>Cleared balance to date</h3>
     <div v-for="(amount,label) in overview?.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-    <div v-if="balances.available_minor<0" class="pw-shortfall"><span>{{balances.owed_minor?'Cleared balance after deductions':'Balance after payout reservations'}}</span><b class="negative">{{money(balances.available_minor)}}</b></div>
+    <div v-if="balances.available_minor<0" class="pw-shortfall"><span>{{balances.awaiting_payout_minor?'Balance after payout reservations':'Cleared balance after deductions'}}</span><b class="negative">{{money(balances.available_minor)}}</b></div>
     <p v-if="balances.owed_minor">Future cleared earnings cover the {{money(balances.owed_minor)}} owed before a new payout.</p>
     <p v-else-if="balances.available_minor<0">A pending payout exceeds cleared funds. Bookboll will review it.</p>
     <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
@@ -65,16 +69,22 @@ function open(id){panel.value='';emit('entry',id)}
 </section>
 <WalletDrawer v-if="panel==='debt'" title="Owed to Bookboll" subtitle="Cleared wallet balance" @close="panel=''">
   <div class="pw-debts">
-    <strong :class="{negative:balances.owed_minor}">{{money(balances.owed_minor)}}</strong>
-    <p>{{balances.owed_minor?'Future cleared earnings cover this shortfall automatically.':'Your cleared wallet has no shortfall.'}} Pending payout reservations are excluded.</p>
+    <div class="pw-outstanding">
+      <strong :class="{negative:balances.owed_minor}">{{money(balances.owed_minor)}}</strong>
+      <p>{{balances.owed_minor?'Future cleared earnings cover this automatically.':'Your cleared wallet has no shortfall.'}} Pending payouts are excluded.</p>
+    </div>
     <h3>Advance and fee recovery</h3>
-    <p>These charges are already in your wallet. Recovery shows what Bookboll has matched to cleared funds and can update later.</p>
-    <p v-if="!overview?.debts.length">No recorded advances or fees to track.</p>
-    <article v-for="d in overview?.debts" :key="d.entry">
-      <button @click="open(d.entry)">{{d.label}} <ArrowUpRight :size="15"/></button>
-      <small>{{date(d.date)}} · #{{d.entry}}</small>
+    <p>Already included in your wallet balance. Recovery updates when Bookboll matches cleared funds.</p>
+    <nav v-if="debts.length" aria-label="Recovery status">
+      <button v-for="(label,key) in {all:'All',open:'Open',done:'Recovered'}" :key="key" :aria-pressed="recoveryFilter===key" @click="recoveryFilter=key">{{label}} <span>{{key==='all'?debts.length:key==='open'?openCount:debts.length-openCount}}</span></button>
+    </nav>
+    <p v-if="!recoveryRows.length" role="status">{{debts.length?'No records with this status.':'No advances or fees to track.'}}</p>
+    <article v-for="d in recoveryRows" :key="d.entry">
+      <button @click="open(d.entry)"><span>{{d.label}}<small>{{date(d.date)}} · #{{d.entry}}</small></span><ArrowUpRight :size="16"/></button>
+      <div class="pw-recovered"><span>Recovered {{money(d.recovered)}} of {{money(d.total)}}</span>
+        <b :class="{negative:d.remaining}">{{d.remaining?money(d.remaining)+' left':'Recovered'}}</b>
+      </div>
       <progress :max="d.total||1" :value="d.recovered" aria-label="Recovered"></progress>
-      <dl><dt>Original</dt><dd>{{money(d.total)}}</dd><dt>Recovered</dt><dd>{{money(d.recovered)}}</dd><dt>Remaining</dt><dd>{{money(d.remaining)}}</dd></dl>
     </article>
   </div>
 </WalletDrawer>
@@ -89,7 +99,7 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-cards svg{color:var(--info-ink);flex:none}.pw-cards svg:last-child{margin-inline-start:auto}
 .pw-cards .processing svg:first-child,.pw-cards .debt svg:first-child{color:var(--warning-ink)}
 .pw-cards .sent svg:first-child{color:var(--positive-ink)}
-.pw-cards strong,.pw-debts>strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.pw-cards strong,.pw-outstanding strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .negative{color:var(--danger-ink,#c33737)}
 .pw-summary small,.pw-summary p,.pw-debts p,.pw-debts small{color:var(--text-muted);font-size:12px;line-height:1.55}
 .pw-summary>p{padding:0 18px 12px;margin:0}
@@ -100,8 +110,32 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-toolbar label{white-space:nowrap}.pw-toolbar select{width:auto;max-width:100%}
 .pw-toolbar select{background:var(--surface);color:var(--text);padding:6px;border-radius:6px;border:1px solid var(--border)}
 .pw-calculation div{margin:0 auto;padding:7px 0}.pw-calculation b{white-space:nowrap}
-.pw-total,.pw-debts article{border-top:1px solid var(--border);padding-top:14px;margin-top:18px}
-.pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:9px;accent-color:var(--info-ink);margin:12px 0}
+.pw-total,.pw-debts article{border-top:1px solid var(--border);padding-top:14px}
+.pw-summary button[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.pw-calculation{max-width:710px;margin:auto}
+.pw-calculation .pw-total{margin-top:8px;font-size:15px}
+.pw-cards button:focus-visible{outline:2px solid var(--info-ink);outline-offset:-4px}
+.pw-outstanding{padding:16px;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+.pw-outstanding strong{font-size:25px}.pw-outstanding p{margin:6px 0 0}
+.pw-debts nav{display:flex;flex-wrap:wrap;gap:5px;margin:16px 0 8px}
+.pw-debts nav button{font-size:12px;padding:0 8px;color:var(--text-secondary);border-radius:7px;min-height:42px}
+.pw-debts nav button[aria-pressed=true]{background:var(--info-bg);color:var(--info-ink)}
+.pw-debts article button{font-size:14px;line-height:1.5;width:100%;justify-content:space-between}
+.pw-debts small{display:block;font-weight:400}
+.pw-recovered{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:12px;font-variant-numeric:tabular-nums}
+.pw-recovered b:not(.negative){color:var(--positive-ink)}
+.pw-debts progress{appearance:none;border:0;display:block}
+.pw-debts progress,.pw-debts progress::-webkit-progress-bar{background:var(--border);border-radius:8px}
+.pw-debts progress::-webkit-progress-value{background:var(--positive-ink);border-radius:8px}
+.pw-debts progress::-moz-progress-bar{background:var(--positive-ink);border-radius:8px}
+.pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:5px;accent-color:var(--positive-ink);margin:8px 0 16px}
 @media(max-width:1200px){.pw-cards{grid-template-columns:repeat(4,minmax(0,1fr))}.pw-cards .calculation{grid-column:1/-1;gap:4px}.pw-cards .calculation strong{font-size:25px}}
 @media(max-width:800px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pw-cards button{padding:14px 11px}.pw-toolbar button{min-height:42px}.pw-toolbar{gap:4px 14px;padding:9px 12px}}
+@media(max-width:600px){
+ .pw-cards button{gap:5px;padding:12px}
+ .pw-cards span{line-height:1.3}.pw-cards button:not(.calculation) svg:last-child{display:none}
+ .pw-toolbar label{flex:1 0 100%;order:1;border-top:1px solid var(--border);padding-top:8px}
+ .pw-toolbar select{min-height:42px}.pw-toolbar{gap:6px;font-size:12px}
+ .pw-debts nav button{padding-inline:6px;gap:4px}
+}
 </style>
