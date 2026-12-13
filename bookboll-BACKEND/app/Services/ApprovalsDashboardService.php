@@ -51,7 +51,7 @@ class ApprovalsDashboardService
             }
             foreach (\App\Models\BusinessWalletPayout::with(['wallet.business','wiseTransfer'])->where('status','pending')->get() as $payout) {
                 $transfer = $payout->wiseTransfer;
-                $items[] = ['id'=>(string)$payout->id, '_type'=>'payout', 'name'=>'Payout · '.$payout->cycle,
+                $items[] = ['id'=>(string)$payout->id, '_type'=>'payout', 'name'=>'Payout · '.$payout->period_label,
                     'business_name'=>$payout->wallet?->business?->name, 'created_at'=>$payout->created_at?->toIso8601String(),
                     'amount_minor'=>$payout->amount_minor, 'currency'=>$payout->currency,
                     'status'=>$transfer?->submitted_at ? 'processing' : 'pending',

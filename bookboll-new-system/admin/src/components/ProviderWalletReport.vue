@@ -58,7 +58,7 @@ async function download(format){
     <section v-if="payout" class="pr-bank">
       <h3><Landmark :size="17"/> {{payout.bank_name||'Bank transfer'}} {{payout.bank_last4?'•••• '+payout.bank_last4:''}}</h3>
       <strong>{{money(payout.amount_minor)}}</strong>
-      <p class="pr-status"><b :data-stage="stage">{{payoutLabel(payout)}}</b> {{payout.cycle}}</p>
+      <p class="pr-status"><b :data-stage="stage">{{payoutLabel(payout)}}</b> {{payout.period_label||payout.cycle}}</p>
       <p v-if="inconsistent" class="pr-note"><TriangleAlert :size="16"/>The recorded dates are out of order. Check the transfer reference before taking action.</p>
       <div class="pr-line pr-step" v-for="[label,time] in timeline" :key="label"><span>{{label}}</span>{{date(time)}}</div>
       <p v-if="payout.wise?.external_id">Wise #{{payout.wise.external_id}} · Transfer fee {{money(payout.wise.fee_minor)}}</p>

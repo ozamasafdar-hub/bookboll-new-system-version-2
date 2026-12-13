@@ -164,7 +164,7 @@ class ProviderWisePayouts
                     $meta = ['wise_transfer_id'=>$t->external_id,'returned_minor'=>$evidence['returned_minor'],
                         'unreturned_minor'=>$t->debit_minor-$evidence['returned_minor'],'currency'=>'AUD','sandbox_only'=>(bool)$p->sandbox_only];
                     $this->ledger->entry($p->wallet,$event,'payout_return',$delta,now(),[
-                        'payout_id'=>$p->id,'description'=>'Bank payout returned · '.$p->cycle,'metadata'=>$meta]);
+                        'payout_id'=>$p->id,'description'=>'Bank payout returned · '.$p->period_label,'metadata'=>$meta]);
                     $pool->entries()->firstOrCreate(['event_key'=>$event],['type'=>'provider_payout_return','amount_minor'=>$delta,
                         'description'=>'Provider payout returned #'.$p->id,'metadata'=>$meta+['business_id'=>$p->wallet->business_id,'payout_id'=>$p->id]]);
                 }
@@ -192,7 +192,7 @@ class ProviderWisePayouts
         $metadata = ['wise_transfer_id'=>$t->external_id,'wise_fee_minor'=>$t->fee_minor,'recipient_minor'=>$t->target_minor,
             'currency'=>'AUD','sandbox_only'=>(bool)$p->sandbox_only,'paid_by'=>$t->created_by];
         $this->ledger->entry($p->wallet,'payout:'.$p->id,'payout',-$p->amount_minor,now(),[
-            'payout_id'=>$p->id,'description'=>'Bank payout · '.$p->cycle,'metadata'=>$metadata]);
+            'payout_id'=>$p->id,'description'=>'Bank payout · '.$p->period_label,'metadata'=>$metadata]);
         $pool->entries()->firstOrCreate(['event_key'=>'provider-sandbox-payout:'.$p->id],['type'=>'provider_payout_test',
             'amount_minor'=>-$p->amount_minor,'description'=>'Provider payout #'.$p->id,
             'metadata'=>$metadata+['business_id'=>$p->wallet->business_id,'payout_id'=>$p->id]]);

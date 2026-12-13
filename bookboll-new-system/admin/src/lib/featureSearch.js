@@ -4,7 +4,7 @@ import { canAccessPage, can, CAP, PLATFORM_ROLES } from './permissions.js'
 // destinations retain their own permissions and confirmation/save flows.
 const entry = (id, title, description, group, to, keywords = '', extra = {}) => ({ id, title, description, group, to, keywords, ...extra })
 export const FEATURE_DESTINATIONS = [
-  entry('booking-payout', 'Set up online payments', 'Manage your bank account and monthly payouts.', 'Payment setup', '/payment-setup', 'online payments accept cards credit debit stripe bank account add payout method receive money get paid payment gateway', { providerOnly: true, capability: CAP.MANAGE_PAYOUTS }),
+  entry('booking-payout', 'Set up online payments', 'Manage your bank account and scheduled payouts.', 'Payment setup', '/payment-setup', 'online payments accept cards credit debit stripe bank account add payout method receive money get paid payment gateway', { providerOnly: true, capability: CAP.MANAGE_PAYOUTS }),
   entry('booking-wallet', 'Online wallet', 'View online earnings, held funds, fees and bank payouts.', 'Money', '/payment-setup', 'booking online payments payout bank stripe connection', { providerOnly:true }),
   entry('payout-requests', 'Payout requests', 'Review business payouts and bank transfers.', 'Money', '/payout-requests', 'payout requests wallet bank transfers'),
   entry('bookboll-balance', 'Bookboll balance', 'Company earnings, bank transfers, fees and receipts.', 'Money', '/bookboll-balance', 'wise company balance treasury bank transfer fees receipt'),

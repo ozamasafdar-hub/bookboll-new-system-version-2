@@ -1,10 +1,10 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {Wallet, ChevronDown, ArrowUpRight, Clock3, Landmark, CircleCheck, HandCoins, FileText} from 'lucide-vue-next'
+import {Wallet, CalendarClock, ChevronDown, ArrowUpRight, Clock3, Landmark, CircleCheck, HandCoins, FileText} from 'lucide-vue-next'
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import WalletDrawer from './WalletDrawer.vue'
 
-const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,cutoff:String,month:String})
+const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object})
 const emit=defineEmits(['processing','payouts','entry','report'])
 const panel=ref('')
 const recoveryFilter=ref('all')
@@ -17,12 +17,16 @@ watch(currency,v=>localStorage.setItem(preference,v))
 const rate=computed(()=>props.overview?.rates.find(q=>q.currency===currency.value))
 const date=v=>new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:props.wallet.timezone||undefined})
 const estimate=n=>money(n*rate.value.originalMinor/rate.value.audMinor,rate.value.currency,rate.value.factor)
+const schedule=computed(()=>props.balances.payout_schedule)
+const localDate=(v,year=false)=>new Date(v+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:year?'numeric':undefined})
+const frequency=v=>v==='twice_monthly'?'Twice monthly':'Monthly'
+const ready=computed(()=>props.bank.bank_last4 && props.bank.auto_payout!==false && !schedule.value?.paused)
 const cards=computed(()=>{
   const b=props.balances
   const next=b.next_wednesday && b.next_wednesday_minor>0
   return [
-    {label:'Available for '+props.month,icon:Wallet,amount:b.month_end_minor,action:'calculation',
-      hint:props.bank.auto_payout===false?'Automatic payouts paused':!props.bank.bank_last4?'Bank details required':'Request after '+props.cutoff},
+    {label:'Available for payout',icon:Wallet,amount:b.month_end_minor,action:'calculation',
+      hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?'Next request · '+localDate(schedule.value.request_date):'Cleared funds'},
     {label:'Processing',icon:Clock3,amount:b.under_process_minor,action:'processing',
       hint:next?money(b.next_wednesday_minor)+' expected '+date(b.next_wednesday+'T12:00:00Z'):b.under_process_minor?'Awaiting clearance':'Nothing pending'},
     {label:'Payout in progress',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
@@ -48,6 +52,16 @@ function open(id){panel.value='';emit('entry',id)}
       <small>{{card.hint}}</small>
     </button>
   </div>
+  <div v-if="schedule" class="pw-schedule">
+    <CalendarClock :size="19" aria-hidden="true"/>
+    <div>
+      <b>{{frequency(schedule.frequency)}} · {{Number(schedule.period_start.slice(-2))}}–{{localDate(schedule.period_end,true)}}</b>
+      <small v-if="ready">Request on {{localDate(schedule.request_date,true)}} · Bookboll approves each transfer</small>
+      <small v-else>{{bank.bank_last4?'Automatic requests paused':'Add a receiving bank to enable payouts'}}</small>
+      <small v-if="schedule.minimum_minor">Balances below {{money(schedule.minimum_minor)}} carry forward.</small>
+    </div>
+    <span v-if="schedule.next_frequency!==schedule.frequency">{{frequency(schedule.next_frequency)}} from {{localDate(schedule.effective_month+'-01',true)}}</span>
+  </div>
   <div class="pw-toolbar">
     <button @click="activate('calculation')" :aria-expanded="panel==='calculation'">Payout calculation <ChevronDown :size="15"/></button>
     <label v-if="overview?.rates.length">Estimate
@@ -63,7 +77,7 @@ function open(id){panel.value='';emit('entry',id)}
     <p v-if="balances.owed_minor">Future cleared earnings cover the {{money(balances.owed_minor)}} owed before a new payout.</p>
     <p v-else-if="balances.available_minor<0">A pending payout exceeds cleared funds. Bookboll will review it.</p>
     <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
-    <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}} · Month closes {{cutoff}}. New refunds or cleared sales may change this amount.</p>
+    <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}}.<template v-if="schedule"> Period closes {{localDate(schedule.period_end,true)}} ({{schedule.timezone}}).</template> New refunds or cleared sales may change this amount.</p>
     <p v-if="balances.processing_costs_pending">Waiting for final processing costs before a payout can be requested.</p>
   </div>
 </section>
@@ -138,4 +152,7 @@ function open(id){panel.value='';emit('entry',id)}
  .pw-toolbar select{min-height:42px}.pw-toolbar{gap:6px;font-size:12px}
  .pw-debts nav button{padding-inline:6px;gap:4px}
 }
+.pw-schedule{display:flex;gap:10px;align-items:center;padding:14px 18px;border-top:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.5}
+.pw-schedule svg{color:var(--info-ink);flex:none}.pw-schedule small{display:block}.pw-schedule span{font-size:12px;color:var(--info-ink);background:var(--info-bg);padding:5px 10px;border-radius:8px;margin-left:auto}
+@media(max-width:620px){.pw-schedule{display:grid;grid-template-columns:auto 1fr;padding:12px;align-items:start}.pw-schedule span{grid-column:2;margin-left:0;justify-self:start}}
 </style>

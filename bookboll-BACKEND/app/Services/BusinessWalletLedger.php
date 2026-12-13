@@ -258,6 +258,7 @@ class BusinessWalletLedger
         $availability = app(StripeWalletAvailability::class)->forecast($w, $cutoff);
 
         return [
+            'payout_schedule' => app(ProviderPayoutSchedule::class)->periods($w, $cutoff),
             'balance_minor' => $eligible + $hold,
             'available_minor' => $eligible - $reserved,
             // Pending payout reservations are not debt. A refund after payment
@@ -282,31 +283,38 @@ class BusinessWalletLedger
 
     public function requestMonthEnd(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout
     {
-        $clock = $clock ?? CarbonImmutable::now();
-        $cutoff = $clock->setTimezone($w->timezone)->startOfMonth()->subMicrosecond()->utc();
-        $cycle = $cutoff->setTimezone($w->timezone)->format('Y-m');
+        return $this->requestDue($w, $clock);
+    }
 
-        return DB::transaction(function () use ($w, $cutoff, $cycle) {
+    public function requestDue(BusinessWallet $w, ?CarbonImmutable $clock = null): ?BusinessWalletPayout
+    {
+        return DB::transaction(function () use ($w, $clock) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             Business::whereKey($w->business_id)->lockForUpdate()->firstOrFail();
             $w = BusinessWallet::whereKey($w->id)->lockForUpdate()->firstOrFail();
-            // Cancelling a request stops automatic retries for this cycle. A superadmin
-            // must explicitly review a replacement; future month-end cycles still run.
-            if (! $w->auto_payout || ! $w->bank_details || $w->payouts()->where('cycle', $cycle)->exists()) {
+            $schedule = app(ProviderPayoutSchedule::class)->periods($w, $clock ?? CarbonImmutable::now());
+            $start = $schedule['closed_start'];
+            $end = $schedule['closed_end'];
+            $cutoff = CarbonImmutable::parse($end,$w->timezone)->endOfDay()->utc();
+            $cycle = substr($end,0,7);
+            // A cancelled period stays closed. Undated legacy requests cover the whole month.
+            if ($schedule['paused'] || !$w->bank_details || $w->payouts()->where('cycle',$cycle)
+                ->where(fn ($q)=>$q->whereNull('period_end')->orWhere('period_end',$end))->exists()) {
                 return null;
             }
             // Paid requests no longer reserve funds. A late payout still consumes
-            // the earlier month-end earnings; newly matured money cannot replace it.
+            // the earlier period’s earnings. Newly matured money cannot replace it.
             $paidSinceCutoff = (int) $w->entries()->whereIn('type', ['payout','payout_return'])
                 ->where('available_at', '>', $cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
-            // Later debits/refunds must reduce an overdue monthly payout too.
+            // Later debits/refunds must reduce an overdue payout too.
             $amount = min($this->balances($w, $cutoff)['available_minor'] + $paidSinceCutoff, $this->balances($w)['available_minor']);
-            if ($amount <= 0 || $this->pendingProcessingCosts($w) > 0) {
+            if ($amount <= 0 || ($w->currency==='AUD' && $amount < $schedule['closed_minimum_minor']) || $this->pendingProcessingCosts($w) > 0) {
                 return null;
             }
 
             return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details,
-                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount)]);
+                'period_start'=>$start, 'period_end'=>$end, 'automatic_period'=>$w->id.':'.$end,
+                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount, null, $start)]);
         });
     }
 
@@ -322,13 +330,17 @@ class BusinessWalletLedger
             abort_if($p->wiseTransfer?->submitted_at && !$p->wiseTransfer?->resolved_at,409,'Confirm the Wise return before creating another request.');
             abort_unless($w->bank_details,422,'The business owner must save receiving bank details first.');
             abort_if($this->pendingProcessingCosts($w)>0,409,'Wait for outstanding settlement and fee conversions before recalculating.');
-            abort_if($w->payouts()->where('cycle',$p->cycle)->whereIn('status',['pending','paid'])->exists(),409,'There is already an active or completed request for this month.');
-            $cutoff = CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth()->utc();
+            abort_if($w->payouts()->where('cycle',$p->cycle)->whereIn('status',['pending','paid'])
+                ->when($p->period_end,fn($q)=>$q->where(fn($r)=>$r->whereNull('period_end')->orWhere('period_end',$p->period_end)))
+                ->exists(),409,'There is already an active or completed request for this period.');
+            $cutoff = $p->period_end ? CarbonImmutable::parse($p->period_end,$w->timezone)->endOfDay()->utc()
+                : CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth()->utc();
             $since = (int)$w->entries()->whereIn('type',['payout','payout_return'])->where('available_at','>',$cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
             $amount = min($this->balances($w,$cutoff)['available_minor']+$since,$this->balances($w)['available_minor']);
             abort_unless($amount>0,409,'There is no eligible balance for a replacement payout.');
             return $w->payouts()->create(['cycle'=>$p->cycle,'amount_minor'=>$amount,'bank_snapshot'=>$w->bank_details,
-                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount),
+                'period_start'=>$p->period_start,'period_end'=>$p->period_end,
+                'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount, null, $p->period_start),
                 'sandbox_only'=>$p->sandbox_only,'replacement_of'=>$p->id,'notes'=>'Replacement for request #'.$p->id.'. Awaiting approval.']);
         });
     }
@@ -345,7 +357,7 @@ class BusinessWalletLedger
             abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe settlement or fee conversion is still pending. Wait for confirmation before transferring.');
             abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
             app(CustomerBookingCredit::class)->assertPayoutBacking();
-            $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->cycle, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
+            $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->period_label, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);
 
             return $p->fresh();

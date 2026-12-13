@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\BusinessWalletLedger;
 use App\Services\BusinessWalletStatement;
 use App\Services\ProviderWalletReport;
+use App\Services\ProviderPayoutSchedule;
 use App\Services\ProviderWisePayouts;
 use App\Services\TransactionRecords;
 use App\Services\WiseProviderGateway;
@@ -70,6 +71,7 @@ class BusinessWalletController extends Controller
 
         return sendSuccess('Business wallets', [
             'can_manage_payouts' => $admin && ! BusinessSupport::session(),
+            'can_edit_schedule' => $admin && $r->user()->hasRole('super_admin') && !BusinessSupport::session(),
             'pending_settlements'=>$settling->map(fn ($p) => ['payment_id'=>$p->id, 'business_id'=>$p->financial_context['business_id'],
                 'booking_id'=>$p->booking_id, 'amount'=>$p->amount, 'currency'=>$p->currency]),
             'businesses' => $businesses->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'currency' => $b->country?->currency?->code ?: 'QAR',
@@ -84,10 +86,34 @@ class BusinessWalletController extends Controller
                 $w = $wallets->find($p->wallet_id);
 
                 return ['id' => $p->id, 'wallet_id' => $w->id, 'business_id' => $w->business_id, 'business_name' => $businesses->find($w->business_id)?->name, 'currency' => $w->currency, 'minor_factor' => Money::factor($w->currency), 'amount_minor' => $p->amount_minor, 'cycle' => $p->cycle,
-                    'status'=>$p->status,'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer)];
+                    'period_label'=>$p->period_label,'status'=>$p->status,'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer)];
             }) : [],
             'countries' => Country::orderBy('name')->get(['iso2', 'name'])->map(fn ($c) => ['code' => $c->iso2, 'name' => $c->name, 'mode' => BusinessBankDetails::mode($c->iso2)]),
         ]);
+    }
+
+    private function scheduleScope(Request $r): array
+    {
+        abort_unless($r->user()->hasRole('super_admin') && PaymentRefundAccess::allows($r->user()) && !BusinessSupport::session(),403);
+        $d = $r->validate(['business_id'=>'required|integer|min:0']);
+        $id = (int)$d['business_id'];
+        if ($id) $this->business($r,$id);
+        return [$id, $id ? (BusinessWallet::where('business_id',$id)->where('currency','AUD')->value('timezone') ?: 'Asia/Qatar') : 'Asia/Qatar'];
+    }
+
+    public function schedule(Request $r, ProviderPayoutSchedule $schedule)
+    {
+        [$id,$timezone] = $this->scheduleScope($r);
+        return sendSuccess('Provider payout schedule',$schedule->settings($id,$timezone));
+    }
+
+    public function saveSchedule(Request $r, ProviderPayoutSchedule $schedule)
+    {
+        [$id,$timezone] = $this->scheduleScope($r);
+        $values = $r->validate(['frequency'=>'required|in:monthly,twice_monthly,inherit',
+            'minimum_minor'=>'required|integer|min:0|max:99999999','paused'=>'required|boolean',
+            'effective_month'=>'required|date_format:Y-m']);
+        return sendSuccess('Payout schedule saved',$schedule->save($id,$timezone,$values,$r->user()->id));
     }
 
     public function open(Request $r, BusinessWalletLedger $ledger)

@@ -51,11 +51,11 @@ export const NAV_GROUPS = [
     blurb: 'Booking payments, business earnings and bank payouts.',
     tips: [
       'Full online payments go to your online wallet. Earnings become available 14 days after payment.',
-      'Add bank details for automatic month-end payout requests.',
+      'Add bank details for automatic payout requests.',
     ],
     items: [
     { path: '/payments', label: 'Transactions', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
-    { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and monthly payouts' },
+    { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and scheduled payouts' },
     { path: '/payout-requests', label: 'Payout requests', icon: Banknote, desc: 'Approve payouts and track bank transfers or returns' },
     { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings, transfer fees and receipts' },
     { path: '/customer-wallets', label: 'Customer wallets', icon: Wallet, desc: 'Customer credit, AUD backing and returns' },

@@ -65,7 +65,7 @@ const ALL_CARDS = [
   { to: '/customers', icon: Users, title: 'Customers', desc: 'Your customer CRM — profiles, history and loyalty.' },
   { to: '/memberships', icon: Repeat, title: 'Membership listings', desc: 'Sell memberships and prepaid passes on the marketplace and your website.' },
   { to: '/payout-requests', icon: Wallet, title: 'Payout requests', desc: 'Review business payouts and bank transfers.' },
-  { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and monthly payouts.' },
+  { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and scheduled payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
   { to: '/payments', icon: LayoutDashboard, title: 'Transactions', desc: 'Collect and reconcile payments.' },
   { to: '/special-days', icon: CalendarDays, title: 'Schedule exceptions', desc: 'Set holidays and one-off hours or closures.' },
@@ -99,7 +99,7 @@ const siteLive = computed(() => currentUser.value?.brand_enabled === true)
 
 // Payout is deliberately LAST: let providers build their catalogue and website
 // first (no upfront money-setup friction), then connect how they get paid when
-// they're ready to receive monthly payouts.
+// they're ready to receive scheduled payouts.
 const checklist = computed(() => [
   { key: 'listing', to: '/listings', icon: Building2,
     label: 'Add your location & first listing',
@@ -113,7 +113,7 @@ const checklist = computed(() => [
     done: siteLive.value },
   { key: 'wallet', to: '/payment-setup', icon: Wallet,
     label: 'Add your payout bank account',
-    sub: walletReady.value ? 'Bank details saved for monthly payouts.' : 'Add bank details to receive your online earnings.',
+    sub: walletReady.value ? 'Bank details saved for scheduled payouts.' : 'Add bank details to receive your online earnings.',
     done: walletReady.value },
 ])
 const doneCount = computed(() => checklist.value.filter(s => s.done).length)

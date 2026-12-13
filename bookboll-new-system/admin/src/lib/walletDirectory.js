@@ -11,8 +11,8 @@ export function businessAudWallets(data, businessId) {
 }
 
 export const payoutHelp = {
-  current: 'Your cleared share after Bookboll fees, processing costs and refunds. Only payments matched to a successful automatic Stripe bank payout are included. Provider payout requests are created after month-end.',
-  next: 'Your share is still clearing or awaiting the automatic Stripe transfer. Wednesday amounts are expected from Stripe’s availability dates; only a confirmed successful transfer adds them to the monthly payout.',
+  current: 'Your cleared share after Bookboll fees, processing costs and refunds. Only payments matched to a successful automatic Stripe bank payout are included. Provider payout requests are created after each payout period closes.',
+  next: 'Your share is still clearing or awaiting the automatic Stripe transfer. Wednesday amounts are expected from Stripe’s availability dates; only a confirmed successful transfer adds them to the available balance.',
   pending: 'Money already set aside for a payout. The request is waiting for approval or the bank transfer is underway.',
   sent: 'Money sent to your bank, after any returned transfers. Your bank determines when it reaches your account.',
   bank: 'Awaiting approval and processing are current payout requests. Sent to bank covers all payout periods, after returned transfers. Your bank determines when sent funds reach your account.',

@@ -42,9 +42,9 @@ Artisan::command('business-wallets:month-end', function () {
     if (!\App\Services\BusinessWalletLedger::enabled()) return;
     $ledger=app(\App\Services\BusinessWalletLedger::class);
     \App\Models\BusinessWallet::where('auto_payout',true)->whereNotNull('bank_details')->chunkById(200,function($wallets)use($ledger){
-        foreach($wallets as $wallet) $ledger->requestMonthEnd($wallet);
+        foreach($wallets as $wallet) $ledger->requestDue($wallet);
     });
-})->purpose('Create month-end requests from matured business earnings; never transfers money');
+})->purpose('Create due provider payout requests for approval. No bank transfers.');
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();
 Artisan::command('venues:activate-business-changes',function(){
     \App\Models\VenueBusinessTransfer::where('status','scheduled')->where('effective_at','<=',now())->orderBy('id')->chunkById(50,function($rows){

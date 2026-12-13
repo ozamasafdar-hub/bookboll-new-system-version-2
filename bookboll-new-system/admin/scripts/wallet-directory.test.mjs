@@ -68,7 +68,8 @@ test('the directory shows AUD amounts and links for businesses awaiting their fi
     assert.match(html, /1 payments settling/)
     assert.doesNotMatch(html, /balance owed/)
     assert.match(html, /Under process/)
-    assert.match(html, /About this month’s payout/)
+    assert.match(html, /About available funds/)
+    assert.match(html, /Available for payout/)
     assert.match(html, /About funds under process/)
     assert.match(html, /AUD\s*60\.00/)
   } finally { await vite.close() }

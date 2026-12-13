@@ -88,18 +88,19 @@ class ProviderWalletReport
 
     // A payout is a balance calculation. Include prior carry, individual movements
     // newly eligible in this cycle and late bank movements under the same cutoff rules.
-    public function snapshot(BusinessWallet $w, CarbonImmutable $cutoff, int $amount, ?BusinessWalletPayout $legacy = null): array
+    public function snapshot(BusinessWallet $w, CarbonImmutable $cutoff, int $amount, ?BusinessWalletPayout $legacy = null, ?string $periodStart = null): array
     {
         $local = $cutoff->setTimezone($w->timezone);
         $zone = config('app.timezone');
         $eligible = $w->entries()->where(fn ($q) => $q->releasedBy($cutoff)
             ->orWhere(fn ($p)=>$p->whereIn('type',['payout','payout_return'])->where('available_at','>',$cutoff->setTimezone($zone))));
         if ($legacy) $eligible->where('created_at','<=',$legacy->created_at);
-        $prior = (clone $eligible)->releasedBy($local->startOfMonth()->subSecond());
+        $start = $periodStart ? CarbonImmutable::parse($periodStart,$w->timezone) : $local->startOfMonth();
+        $prior = (clone $eligible)->releasedBy($start->subSecond());
         $carry = (int)(clone $prior)->sum('amount_minor');
         $rows = $this->rows($eligible->whereNotIn('id',$prior->select('id')), $w);
         $reserved = $legacy ? 0 : (int)$w->payouts()->where('status','pending')->sum('amount_minor');
-        return $this->statement('Payout calculation · '.$local->format('Y-m'),$rows,[
+        return $this->statement('Payout calculation · '.$start->day.'–'.$local->format('j M Y'),$rows,[
             'Earlier cleared balance'=>$carry,
             'Other pending payouts'=>-$reserved,
             $legacy?'Unitemized difference':'Adjustment to available balance at request'=>$amount-$carry-array_sum(array_column($rows,'amount'))+$reserved,
@@ -109,7 +110,8 @@ class ProviderWalletReport
     public function payout(BusinessWallet $w, BusinessWalletPayout $p): array
     {
         $report = $p->statement_snapshot ?? $this->snapshot($w,
-            CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth(),$p->amount_minor,$p);
+            $p->period_end ? CarbonImmutable::parse($p->period_end,$w->timezone)->endOfDay()
+                : CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth(),$p->amount_minor,$p,$p->period_start);
         $report['title'] .= ' · #'.$p->id.' · '.ucfirst($p->status);
         return $report;
     }

@@ -7,7 +7,7 @@ const props = defineProps({ data: { type: Object, required: true } })
 const emit = defineEmits(['open'])
 const search = ref('')
 const sort = ref('business'), direction = ref('asc')
-const columns = [{key:'business',label:'Business'}, {key:'month_end_minor',label:'Monthly payout'}, {key:'under_process_minor',label:'Under process'}, {key:'awaiting_payout_minor',label:'Payouts in progress'}]
+const columns = [{key:'business',label:'Business'}, {key:'month_end_minor',label:'Available for payout'}, {key:'under_process_minor',label:'Under process'}, {key:'awaiting_payout_minor',label:'Payouts in progress'}]
 function setSort(key) { direction.value = sort.value === key ? (direction.value === 'asc' ? 'desc' : 'asc') : (key === 'business' ? 'asc' : 'desc'); sort.value = key }
 const rows = computed(() => sortWalletDirectory(walletDirectoryRows(props.data).filter(row => row.business.name.toLowerCase().includes(search.value.trim().toLowerCase())), sort.value, direction.value))
 const totals = computed(() => walletCurrencyTotals(rows.value))
@@ -26,7 +26,7 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
       <article v-for="total in totals" :key="total.key">
         <h3>{{total.currency}}</h3>
         <dl>
-          <div><dt>Monthly payout <InfoTip label="About this month’s payout" :text="payoutHelp.current"/></dt><dd>{{money(total.monthEnd,total.currency,total.factor)}}</dd></div>
+          <div><dt>Available for payout <InfoTip label="About available funds" :text="payoutHelp.current"/></dt><dd>{{money(total.monthEnd,total.currency,total.factor)}}</dd></div>
           <div><dt>Under process <InfoTip label="About funds under process" :text="payoutHelp.next"/></dt><dd>{{money(total.nextMonth,total.currency,total.factor)}}</dd></div>
           <div><dt>Payouts in progress <InfoTip label="About payouts in progress" :text="payoutHelp.pending"/></dt><dd>{{money(total.inProgress,total.currency,total.factor)}}</dd></div>
         </dl>
@@ -43,7 +43,7 @@ const amount = (row, key) => row.wallet ? money(row.wallet.balances?.[key], row.
         <tbody>
           <tr v-for="row in rows" :key="`${row.business.id}:${row.wallet?.id || 'unsettled'}`">
             <td><strong>{{row.business.name}}</strong><small v-if="!row.wallet">No AUD settlements yet</small><small v-if="row.pendingSettlements">{{row.pendingSettlements}} payments settling</small><small v-if="row.pendingFees">{{row.pendingFees}} offline fees awaiting conversion</small></td>
-            <td class="number" data-label="Monthly payout">{{amount(row,'month_end_minor')}}</td>
+            <td class="number" data-label="Available for payout">{{amount(row,'month_end_minor')}}</td>
             <td class="number" data-label="Under process">{{amount(row,'under_process_minor')}}</td>
             <td class="number" data-label="Payouts in progress">{{amount(row,'awaiting_payout_minor')}}</td>
             <td><button class="btn btn-secondary" :aria-label="`Open wallet for ${row.business.name}${row.wallet?' in '+row.wallet.currency:''}`" @click="emit('open',row)">Open wallet</button></td>
