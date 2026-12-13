@@ -89,7 +89,7 @@ class LoyaltyRedemptionService
      */
     public function consume(LoyaltyCheckoutQuote $quote, ?int $bookingId = null): void
     {
-        DB::transaction(function () use ($quote, $bookingId) {
+        $run = function () use ($quote, $bookingId): void {
             $fresh = LoyaltyCheckoutQuote::whereKey($quote->id)->lockForUpdate()->first();
             if (! $fresh || $fresh->isSpent() || $fresh->isReleased()) {
                 return;
@@ -105,7 +105,15 @@ class LoyaltyRedemptionService
             ]);
 
             $fresh->forceFill(['consumed_at' => now()])->save();
-        });
+        };
+
+        if (DB::transactionLevel() > 0) {
+            $run();
+
+            return;
+        }
+
+        DB::transaction($run);
     }
 
     /**
@@ -120,14 +128,22 @@ class LoyaltyRedemptionService
             return;
         }
 
-        DB::transaction(function () use ($quote) {
+        $run = function () use ($quote): void {
             $fresh = LoyaltyCheckoutQuote::whereKey($quote->id)->lockForUpdate()->first();
             if (! $fresh || $fresh->isSpent() || $fresh->isReleased()) {
                 return;
             }
 
             $fresh->forceFill(['released_at' => now(), 'reserved_at' => null])->save();
-        });
+        };
+
+        if (DB::transactionLevel() > 0) {
+            $run();
+
+            return;
+        }
+
+        DB::transaction($run);
     }
 
     /**
