@@ -6,7 +6,6 @@ use App\Support\BookingDate;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use Illuminate\Support\Facades\Storage;
 
 class BookingCreatedUserNotification extends Notification
 {
@@ -30,7 +29,7 @@ class BookingCreatedUserNotification extends Notification
             ->line('Your booking for ' . $booking->listing->name . ' at ' . $booking->venue->name . ' has been successfully booked.')
             ->line('Date: ' . BookingDate::labelOrUnknown($booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($booking->start_time, $booking->end_time))
-            ->line('Total: QAR' . number_format($booking->total_price ?? 0, 2));
+            ->line('Total: ' . bookingMoney($booking->total_price, $booking));
 
         if ($booking->venue->maps_url) {
             $mail->action('View Location on Google Maps', $booking->venue->maps_url);
@@ -39,12 +38,9 @@ class BookingCreatedUserNotification extends Notification
         $mail->action('View Booking', config('app.frontend_url'))
             ->line('We look forward to seeing you!');
 
-        if ($this->invoice_path && Storage::disk('public')->exists($this->invoice_path)) {
-            $mail->attach(Storage::disk('public')->path($this->invoice_path), [
-                'as'   => 'Invoice-' . $booking->id . '.pdf',
-                'mime' => 'application/pdf',
-            ]);
-        }
+        $invoice = $booking->latestInvoice;
+        $url = $invoice?->document?->link() ?? $invoice?->full_path;
+        if ($url) $mail->line('[View or download your invoice](' . $url . ')');
 
         return $mail;
     }

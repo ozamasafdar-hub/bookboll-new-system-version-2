@@ -1,16 +1,6 @@
 <?php
 
-/**
- * The booking confirmation email carries the booking's invoice — attached as a
- * PDF, with a link as the fallback.
- *
- * The invoice PDF has always been generated and stored against the booking, but
- * nothing ever showed it to the customer — they had to call the generate-invoice
- * endpoint to get at it. The confirmation email now links the latest one.
- *
- * The link is a markdown line, not a ->action(): MailMessage holds a single
- * action, so adding a third would silently replace 'View Booking'.
- */
+/** New invoices use private links. Preserve historical booking URLs. */
 
 use App\Models\Booking;
 use App\Models\Invoice;
@@ -81,7 +71,53 @@ it('links the invoice on a fully paid booking', function () {
 
     expect(confirmationBody($booking->fresh(), $user))
         ->toContain($invoice->full_path)
-        ->toContain('Download your invoice');
+        ->toContain('View or download your invoice');
+});
+
+it('issues a private immutable invoice and supports revocation, expiry and optional attachment',function(){
+    Storage::fake('public');
+    $user=User::factory()->create(['email'=>'customer@example.com']);
+    $b=invoiceLinkBooking($user,BookingPaymentStatus::FULLY_PAID);
+    $docs=app(\App\Services\CustomerDocuments::class);
+    $invoice=$docs->issue($b);
+    $doc=$invoice->document;
+    $link=$doc->link();
+    $b->update(['total_price'=>999]);
+    $this->get($link)->assertOk()->assertSee('QAR 175.00')->assertDontSee('999.00')->assertHeader('Referrer-Policy','no-referrer');
+    $this->get($link.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf');
+    expect(Storage::disk('public')->allFiles())->toBeEmpty();
+    $this->actingAs(User::factory()->create())->getJson('/api/customer/documents')->assertOk()->assertJsonCount(0,'data.items');
+    $this->postJson('/api/customer/documents/'.$doc->id.'/revoke')->assertNotFound();
+    $this->actingAs($user)->getJson('/api/customer/documents')->assertOk()->assertJsonPath('data.items.0.reference',$doc->reference);
+    $this->postJson('/api/customer/documents/'.$doc->id.'/revoke')->assertOk();
+    $this->get($link)->assertNotFound();
+    $this->get($link.'/pdf')->assertNotFound();
+    $fresh=$doc->refresh()->link();
+    config(['mail.default'=>'array']);
+    $delivery=app(\App\Services\DocumentDelivery::class);
+    expect($delivery->send($doc))->toBeTrue()->and($delivery->send($doc,true))->toBeTrue();
+    $mail=app('mail.manager')->mailer('array')->getSymfonyTransport()->messages();
+    expect($mail->first()->getOriginalMessage()->getAttachments())->toBeEmpty()
+        ->and($mail->last()->getOriginalMessage()->getAttachments()[0]->getBody())->toStartWith('%PDF');
+    $this->travel(31)->days();
+    $this->get($fresh)->assertStatus(410);
+    $this->get($doc->link())->assertOk();
+    expect(Storage::disk('public')->allFiles())->toBeEmpty();
+});
+
+it('serves an older invoice only to its booking owner and keeps the original bytes', function () {
+    Storage::fake('public');
+    $owner=User::factory()->create();
+    $booking=invoiceLinkBooking($owner,BookingPaymentStatus::FULLY_PAID);
+    $invoice=invoiceFor($booking,'invoices/invoice_INV_2026_00009_2.pdf');
+    Storage::disk('public')->put($invoice->path,'%PDF-original');
+    $path='/api/customer/documents/original/'.$invoice->id;
+    $this->actingAs(User::factory()->create())->postJson($path)->assertNotFound();
+    $this->actingAs($owner)->getJson('/api/customer/documents?archive=1')->assertOk()
+        ->assertJsonPath('data.items.0.available',true);
+    $url=$this->postJson($path)->assertOk()->json('data.url');
+    $this->get($url.'/pdf')->assertOk()->assertContent('%PDF-original');
+    Storage::disk('public')->assertExists($invoice->path);
 });
 
 it('links the LATEST invoice when the booking has been re-invoiced', function () {
@@ -113,7 +149,7 @@ it('says nothing about an invoice when none has been generated', function () {
     $user    = User::factory()->create();
     $booking = invoiceLinkBooking($user, BookingPaymentStatus::FULLY_PAID);
 
-    expect(confirmationBody($booking, $user))->not->toContain('Download your invoice');
+    expect(confirmationBody($booking, $user))->not->toContain('View or download your invoice');
 });
 
 it('withholds the link while the booking is still unpaid or cancelled', function () {
@@ -123,7 +159,7 @@ it('withholds the link while the booking is still unpaid or cancelled', function
         invoiceFor($booking, 'invoices/invoice_INV_2026_00011_'.$booking->id.'.pdf');
 
         expect(confirmationBody($booking->fresh(), $user))
-            ->not->toContain('Download your invoice');
+            ->not->toContain('View or download your invoice');
     }
 });
 
@@ -140,7 +176,7 @@ it('keeps the single mail action pointing at the booking', function () {
         ->and($mail->actionUrl)->toBe(config('app.frontend_url'));
 });
 
-it('attaches the invoice PDF when the file exists', function () {
+it('sends a link without attaching even a legacy file', function () {
     Storage::fake('public');
     $user    = User::factory()->create();
     $booking = invoiceLinkBooking($user, BookingPaymentStatus::FULLY_PAID);
@@ -149,10 +185,7 @@ it('attaches the invoice PDF when the file exists', function () {
 
     $mail = (new BookingConfirmedUserNotification($booking->fresh()))->toMail($user);
 
-    expect($mail->attachments)->toHaveCount(1)
-        ->and($mail->attachments[0]['file'])->toBe(Storage::disk('public')->path($invoice->path))
-        ->and($mail->attachments[0]['options']['as'])->toBe('Invoice-'.$booking->fresh()->booking_id.'.pdf')
-        ->and($mail->attachments[0]['options']['mime'])->toBe('application/pdf');
+    expect($mail->attachments)->toBeEmpty();
 });
 
 it('still links, but does not attach, when the PDF is missing from disk', function () {
@@ -194,7 +227,7 @@ it('regenerates the invoice BEFORE sending the confirmation, so the emailed PDF 
 
     $latest = $booking->fresh()->latestInvoice;
     expect($latest->id)->not->toBe($stale->id);
-    Storage::disk('public')->assertExists($latest->path);
+    expect($latest->path)->toBeNull()->and($latest->document->snapshot['payments'])->toHaveCount(1);
 
     Notification::assertSentTo($user, BookingConfirmedUserNotification::class, function ($n) use ($latest) {
         return $n->booking->latestInvoice->id === $latest->id;
@@ -210,7 +243,22 @@ it('reports false when it does not confirm, so callers regenerate themselves', f
     Notification::assertNothingSent();
 });
 
-it('delivers the PDF as a real MIME attachment, with the payment facts in the body', function () {
+it('keeps the joiner receipt private and excludes host revenue, notes and booking split rows',function(){
+    $joiner=User::factory()->create();
+    $host=User::factory()->create();
+    $payment=Payment::create(['user_id'=>$joiner->id,'source_type'=>'event_join','type'=>'deposit',
+        'method'=>'online','amount'=>20,'currency'=>'CAD','status'=>'paid','date'=>today(),'payment_id'=>'QA-EVENT-RECEIPT',
+        'notes'=>'Internal note','financial_context'=>['event_title'=>'Late doubles','host_credit_minor'=>1500,'arrival_due_minor'=>3000]]);
+    $doc=\App\Models\CustomerDocument::where('kind','payment')->where('source_id',$payment->id)->sole();
+    $this->get($doc->link())->assertOk()->assertSee('Event receipt')->assertSee('Late doubles')->assertSee('CAD 20.00')
+        ->assertSee('CAD 30.00')->assertDontSee('CAD 15.00')->assertDontSee('Internal note');
+    $this->actingAs($host)->getJson('/api/customer/documents')->assertJsonCount(0,'data.items');
+    $this->actingAs($joiner)->getJson('/api/customer/documents')->assertJsonPath('data.items.0.id',$doc->id);
+    $payment->type=PaymentType::BOOKING_COMMISSION;
+    expect(app(\App\Services\CustomerDocuments::class)->eligible($payment))->toBeFalse();
+});
+
+it('delivers a lightweight message with linked invoice and payment facts', function () {
     // Through the real mail pipeline (array transport), not just the
     // MailMessage object — what the customer's mail client actually receives.
     Storage::fake('public');
@@ -239,15 +287,12 @@ it('delivers the PDF as a real MIME attachment, with the payment facts in the bo
     $email = $messages->first()->getOriginalMessage();
 
     $attachments = $email->getAttachments();
-    expect($attachments)->toHaveCount(1)
-        ->and($attachments[0]->getFilename())->toBe('Invoice-'.$booking->fresh()->booking_id.'.pdf')
-        ->and($attachments[0]->getMediaType().'/'.$attachments[0]->getMediaSubtype())->toBe('application/pdf')
-        ->and($attachments[0]->getBody())->toBe('%PDF-1.4 test');
+    expect($attachments)->toBeEmpty();
 
     $html = $email->getHtmlBody();
     expect($html)->toContain('Amount paid: QAR 175.00')
         ->not->toContain('325.00')
         ->toContain('Method: Credit Card')
         ->toContain('Invoice number: INV_2026_00030')
-        ->toContain('Download your invoice');
+        ->toContain('View or download your invoice');
 });

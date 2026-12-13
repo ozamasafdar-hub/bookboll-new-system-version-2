@@ -469,6 +469,7 @@ class MembershipCollections
                     $credit->update(['financial_context'=>array_merge($credit->financial_context,['member_id'=>$member->id,'membership_reference'=>$order->reference])]);
                     app(CustomerBookingCredit::class)->consumePayments([$creditId]);
                 }
+                if ($cash) app(DocumentDelivery::class)->capture('payment',$payment->id);
                 $order->status = 'settling';
                 $order->save();
             }

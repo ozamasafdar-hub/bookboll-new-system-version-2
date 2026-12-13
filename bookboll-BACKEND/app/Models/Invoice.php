@@ -24,6 +24,11 @@ class Invoice extends Model
 
     protected $appends = ['full_path'];
 
+    public function document()
+    {
+        return $this->hasOne(CustomerDocument::class,'source_id')->where('kind','invoice');
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

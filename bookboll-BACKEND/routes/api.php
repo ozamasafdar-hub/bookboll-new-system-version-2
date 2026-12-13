@@ -128,6 +128,9 @@ Route::prefix('business')->name('business.')->group(function () {
     Route::get('countries', [BusinessController::class, 'countries'])->name('countries');
 });
 
+Route::get('documents/{id}/{until}/{signature}/{format?}',[\App\Http\Controllers\CustomerDocumentController::class,'show'])
+    ->whereNumber('id')->whereNumber('until')->where('signature','[a-f0-9]{64}')->where('format','pdf')->middleware('throttle:60,1');
+
 Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::class])->group(function () {
 
     Route::post('admin/businesses/{business}/support-session', [\App\Http\Controllers\Admin\BusinessSupportController::class, 'store'])->middleware('throttle:20,1');
@@ -480,6 +483,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::get('offline-membership-receipts', [\App\Http\Controllers\ProviderMemberController::class, 'offlineReceipts'])->middleware('capability:accept_payments');
             Route::get('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'show']);
             Route::get('provider-members/{id}/payments/{payment}/receipt', [\App\Http\Controllers\ProviderMemberController::class, 'receipt']);
+            Route::post('provider-members/{id}/payments/{payment}/receipt/document',[\App\Http\Controllers\CustomerDocumentController::class,'member'])
+                ->middleware(['capability:accept_payments','throttle:20,1']);
         });
         Route::middleware('capability:manage_subscriptions')->group(function () {
             Route::post('membership-plans', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'savePlan']);
@@ -795,6 +800,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::post('bookings/completed', [BookingController::class, 'completed'])->name('bookings.completed');
             Route::post('bookings/confirm', [BookingController::class, 'confirm'])->name('bookings.confirm');
             Route::post('bookings/generate-invoice', [BookingController::class, 'generateInvoice'])->name('bookings.generate-invoice');
+            Route::post('bookings/{id}/invoice/document',[\App\Http\Controllers\CustomerDocumentController::class,'booking'])
+                ->whereNumber('id')->middleware(['capability:accept_payments','throttle:20,1']);
             Route::get('bookings/customer/{customerId}/history', [BookingController::class, 'customerHistory'])->name('bookings.customer.history');
             Route::get('bookings/form-data', [BookingController::class, 'formData'])->name('bookings.form-data');
             Route::get('bookings/payment-methods', [BookingController::class, 'getPaymentMethods'])->name('bookings.payment-methods');
@@ -832,6 +839,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::get('payments/export', [PaymentController::class, 'export'])->name('payments.export');
             Route::post('payments/{id}/mark-received', [PaymentController::class, 'markPaymentAsReceived'])->name('payments.mark-received');
             Route::get('payments/{id}/invoice', [PaymentController::class, 'downloadInvoice'])->name('payments.invoice');
+            Route::post('payments/{id}/{kind}/document',[\App\Http\Controllers\CustomerDocumentController::class,'payment'])
+                ->whereNumber('id')->whereIn('kind',['invoice','refund'])->middleware(['capability:export_payments','throttle:20,1']);
             Route::apiResource('payments', PaymentController::class);
         });
 
@@ -868,6 +877,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
     });
 
     Route::prefix('customer')->group(function () {
+        Route::get('documents',[\App\Http\Controllers\CustomerDocumentController::class,'mine']);
+        Route::post('documents/original/{id}',[\App\Http\Controllers\CustomerDocumentController::class,'original'])->whereNumber('id')->middleware('throttle:30,1');
+        Route::post('documents/{id}/revoke',[\App\Http\Controllers\CustomerDocumentController::class,'revoke'])->whereNumber('id');
     Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
 

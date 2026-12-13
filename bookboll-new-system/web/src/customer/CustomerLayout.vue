@@ -1,4 +1,5 @@
 <script setup>
+import { Files as DocumentsIcon } from 'lucide-vue-next'
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { selectedCity, selectedCountry, customer, isCustomer, customerSignOut, customerTheme, toggleCustomerTheme, locationPrompted, markLocationPrompted } from '../lib/customerSession.js'
@@ -156,6 +157,7 @@ function signOut() { customerSignOut(); menuOpen.value = false; router.push('/')
               <router-link to="/my-bookings" class="cust-menu-item" @click="menuOpen=false"><CalendarCheck :size="15" />{{ $t('account.myBookings') }}</router-link>
               <router-link to="/my-memberships" class="cust-menu-item" @click="menuOpen=false"><Dumbbell :size="15" />My memberships</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" class="cust-menu-item" @click="menuOpen=false"><Wallet :size="15" />My credit wallet</router-link>
+              <router-link v-if="!isWhiteLabel" to="/my-documents" class="cust-menu-item" @click="menuOpen=false"><DocumentsIcon :size="15" />My documents</router-link>
 
               <router-link v-if="!isWhiteLabel" to="/my-games" class="cust-menu-item" @click="menuOpen=false"><CalendarDays :size="15" />{{ $t('account.myEvents') }}</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" class="cust-menu-item" @click="menuOpen=false"><UsersRound :size="15" />My Communities</router-link>

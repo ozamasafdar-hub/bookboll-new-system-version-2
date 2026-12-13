@@ -42,6 +42,17 @@ class AppServiceProvider extends ServiceProvider
         Booking::observe(BookingObserver::class);
         ClassSubscription::observe(ClassSubscriptionObserver::class);
         Payment::observe(PaymentObserver::class);
+        Payment::saved(function (Payment $payment) {
+            if ($payment->status==='paid' && ($payment->wasRecentlyCreated || $payment->wasChanged('status'))) {
+                app(\App\Services\DocumentDelivery::class)->capture('payment',$payment->id);
+            }
+        });
+        \App\Models\PaymentRefund::saved(function ($refund) {
+            if ($refund->status==='succeeded' && ($refund->wasRecentlyCreated || $refund->wasChanged('status'))) {
+                app(\App\Services\DocumentDelivery::class)->capture('refund',$refund->id);
+            }
+        });
+        \App\Models\ProviderMemberPayment::created(fn($row)=>app(\App\Services\DocumentDelivery::class)->capture('member',$row->id));
         \Illuminate\Support\Facades\DB::listen(\App\Support\PaymentReportCache::written(...));
         if (config('preview.workspace')) \App\Support\WorkspaceIntegrations::disableOutbound();
         else \Stripe\ApiRequestor::setHttpClient(new \App\Support\ReleaseGuardedStripeClient(new \Stripe\HttpClient\CurlClient()));

@@ -115,6 +115,7 @@ const router = createRouter({
     customer('/rewards', Rewards),
     customer('/account', Account),
     customer('/my-credit-wallet', CreditWallet),
+    customer('/my-documents', () => import('./customer/pages/MyDocuments.vue')),
     customer('/my-games', MyGames),
     customer('/my-bookings', MyBookings),
     customer('/thank-you', ThankYou),

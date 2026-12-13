@@ -298,6 +298,12 @@ it('links the wallet, payment, customer and member to the same storefront receip
         ->assertJsonPath('data.entries.data.0.source_payment_id',$order->payment_id);
     $this->getJson('/api/admin/payments/'.$order->payment_id.'/details')->assertOk()->assertJsonPath('data.records.member_id',$order->member_id)
         ->assertJsonPath('data.document.receipt_id',ProviderMemberPayment::sole()->id);
+    $docPath='/api/admin/provider-members/'.$order->member_id.'/payments/'.ProviderMemberPayment::sole()->id.'/receipt/document';
+    $link=$this->postJson($docPath,['action'=>'link'])->assertOk()->json('data.url');
+    $this->get($link)->assertOk()->assertSee('Membership receipt');
+    $this->get($link.'/pdf')->assertOk()->assertHeader('Content-Type','application/pdf');
+    expect(\App\Models\CustomerDocument::where('kind','payment')->where('source_id',$order->payment_id)
+        ->where('customer_id',$this->buyer->id)->exists())->toBeTrue();
 })->with(['marketplace','provider_site']);
 
 it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {

@@ -8,7 +8,6 @@ use App\Models\User;
 use App\Notifications\BookingConfirmedUserNotification;
 use App\Notifications\BookingCreatedAdminNotification;
 use App\Services\AuditLogService;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -965,27 +964,6 @@ if (! function_exists('generateInvoiceId')) {
     }
 }
 
-if (! function_exists('generateAndStoreInvoicePdf')) {
-    function generateAndStoreInvoicePdf($booking, $invoiceNumber)
-    {
-        $pdf = Pdf::loadView('pdfs.booking-invoice', compact('booking', 'invoiceNumber'));
-
-        $fileName     = 'invoice_' . $invoiceNumber . '_' . $booking->id . '.pdf';
-        $relativePath = 'invoices/' . $fileName;
-
-        Storage::disk('public')->makeDirectory('invoices');
-        $bytes = $pdf->output();
-        if (! Storage::disk('public')->put($relativePath, $bytes)) {
-            // A full volume can leave an empty/partial file. Do not create an
-            // invoice row or mark its payments invoiced after a failed write.
-            Storage::disk('public')->delete($relativePath);
-            throw new \RuntimeException('Could not store the booking invoice. Check available storage.');
-        }
-
-        return $relativePath;
-    }
-}
-
 if (! function_exists('getSessionId')) {
     function getSessionId()
     {
@@ -1045,18 +1023,7 @@ if (! function_exists('createBookingInvoiceWithNotification')) {
     {
         try {
 
-            $invoiceNumber = generateInvoiceId();
-
-            $invoicePath = generateAndStoreInvoicePdf($booking, $invoiceNumber);
-
-            $user->invoices()->create([
-                'user_id'        => $user->id,
-                'status'         => 'generated',
-                'path'           => $invoicePath,
-                'booking_id'     => $booking->id,
-                'invoice_number' => $invoiceNumber,
-            ]);
-            app(\App\Support\BookingPaymentSync::class)->markInvoiced($booking);
+            app(\App\Services\CustomerDocuments::class)->issue($booking);
 
             if (! $notify) {
                 return;
@@ -1109,23 +1076,7 @@ if (! function_exists('regenerateBookingInvoice')) {
                 return;
             }
 
-            $existingInvoices = $user->invoices()->where('booking_id', $booking->id)->get();
-            foreach ($existingInvoices as $invoice) {
-                $invoice->status = 're_generated';
-                $invoice->save();
-            }
-
-            $invoiceNumber = generateInvoiceId();
-            $invoicePath   = generateAndStoreInvoicePdf($booking, $invoiceNumber);
-
-            $user->invoices()->create([
-                'user_id'        => $user->id,
-                'status'         => 'generated',
-                'path'           => $invoicePath,
-                'booking_id'     => $booking->id,
-                'invoice_number' => $invoiceNumber,
-            ]);
-            app(\App\Support\BookingPaymentSync::class)->markInvoiced($booking);
+            app(\App\Services\CustomerDocuments::class)->issue($booking);
         } catch (Exception $e) {
             Log::error("Failed to regenerate invoice for booking #{$booking->id}: " . $e->getMessage(), [
                 'booking_id' => $booking->id,

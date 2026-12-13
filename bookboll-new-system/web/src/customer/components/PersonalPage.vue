@@ -26,6 +26,7 @@ const links = computed(() => [
   ...(!isWhiteLabel.value ? [{ to: '/my-credit-wallet', label: 'Credit wallet' }] : []),
   ...(brandShows('events') ? [{ to: '/my-games', label: 'Events' }] : []),
   ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: 'Communities' }, { to: `/u/${customer.value?.id}`, label: 'My profile' }] : []),
+  ...(!isWhiteLabel.value ? [{ to:'/my-documents', label:'Documents' }] : []),
   { to: '/account', label: 'Account settings' },
 ])
 </script>

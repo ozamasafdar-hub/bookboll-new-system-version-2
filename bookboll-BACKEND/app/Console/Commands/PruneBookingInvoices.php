@@ -68,6 +68,7 @@ class PruneBookingInvoices extends Command
 
             // The newest N stay, whatever their status or age.
             $superseded = $invoices->slice($keep)
+                ->reject(fn (Invoice $i) => $i->document()->exists())
                 ->filter(fn (Invoice $i) => $olderThan === 0 || $i->created_at?->lt(now()->subDays($olderThan)));
 
             if ($superseded->isEmpty()) {
@@ -104,7 +105,7 @@ class PruneBookingInvoices extends Command
         $missing = collect();
         if ($this->option('missing-files')) {
             $missing = Invoice::query()
-                ->whereNotNull('path')
+                ->whereNotNull('path')->whereDoesntHave('document')
                 ->when($bookings, fn ($q) => $q->whereIn('booking_id', $bookings))
                 ->cursor()
                 ->filter(fn (Invoice $i) => ! $disk->exists($i->path))

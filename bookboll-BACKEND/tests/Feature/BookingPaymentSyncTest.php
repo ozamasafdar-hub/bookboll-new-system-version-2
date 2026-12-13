@@ -133,7 +133,8 @@ it('THE MERCHANT BUG: a balance collected on an already-confirmed booking regene
     expect($booking->payment_status)->toBe(BookingPaymentStatus::FULLY_PAID)
         ->and($booking->full_payment_received)->toBeTrue()
         ->and(invoiceCount($booking))->toBe($before + 1);
-    Storage::disk('public')->assertExists($booking->latestInvoice->path);
+    expect($booking->latestInvoice->path)->toBeNull()
+        ->and($booking->latestInvoice->document->snapshot['payment_status'])->toBe(BookingPaymentStatus::FULLY_PAID);
     // Already confirmed, so no second "confirmed" email.
     Notification::assertNothingSent();
 });
@@ -312,28 +313,25 @@ it('repairs an empty or missing invoice instead of accepting its saved fingerpri
     pendingPayment($booking, PaymentType::FULL, 200, 'MISSING_PDF')->forceFill(['status' => PaymentStatus::REFUNDED])->saveQuietly();
     (new BookingPaymentSync())->reversal($booking->fresh());
     $count = invoiceCount($booking);
-    Storage::disk('public')->put($booking->fresh()->latestInvoice->path, '');
-
+    $old=$booking->fresh()->latestInvoice;
+    $old->document()->delete();
+    $old->update(['path'=>'invoices/missing.pdf']);
+    Storage::disk('public')->put('invoices/missing.pdf','');
     (new BookingPaymentSync())->reversal($booking->fresh());
     expect(invoiceCount($booking))->toBe($count + 1);
-    Storage::disk('public')->delete($booking->fresh()->latestInvoice->path);
+    $booking->fresh()->latestInvoice->document()->delete();
     (new BookingPaymentSync())->reversal($booking->fresh());
     expect(invoiceCount($booking))->toBe($count + 2)
-        ->and(Storage::disk('public')->size($booking->fresh()->latestInvoice->path))->toBeGreaterThan(0);
+        ->and($booking->fresh()->latestInvoice->document)->not->toBeNull();
 });
 
-it('does not register a new invoice when the storage write fails', function () {
+it('issues an invoice without a public storage write', function () {
     $booking = syncBooking(User::factory()->create(), 'confirmed', BookingPaymentStatus::FULLY_PAID);
     $count = invoiceCount($booking);
-    $disk = Mockery::mock(\Illuminate\Filesystem\FilesystemAdapter::class);
-    $disk->shouldReceive('makeDirectory')->with('invoices')->once()->andReturnTrue();
-    $disk->shouldReceive('put')->once()->andReturnFalse();
-    $disk->shouldReceive('delete')->once()->andReturnTrue();
-    Storage::shouldReceive('disk')->with('public')->andReturn($disk);
-
+    Storage::fake('public');
     regenerateBookingInvoice($booking);
-
-    expect(invoiceCount($booking))->toBe($count);
+    expect(invoiceCount($booking))->toBe($count+1)
+        ->and(Storage::disk('public')->allFiles())->toBeEmpty();
 });
 
 it('THE SCREENSHOT BUG: a paid deposit confirms the booking, and it stays deposit_paid', function () {
@@ -382,28 +380,15 @@ it('regenerates the deposit invoice from CONFIRMED state, not the stale pending 
     Storage::fake('public');
     Notification::fake();
 
-    $seen = [];
-    \Illuminate\Support\Facades\View::composer('pdfs.booking-invoice', function ($view) use (&$seen) {
-        $b = $view->getData()['booking'];
-        $seen[] = [
-            'status'         => $b->status,
-            'payment_status' => $b->payment_status,
-            'paid_rows'      => $b->payments()->where('status', PaymentStatus::PAID)->count(),
-        ];
-    });
-
     $booking = syncBooking(User::factory()->create(), 'pending', BookingPaymentStatus::PENDING, 150);
     $deposit = pendingPayment($booking, PaymentType::DEPOSIT, 25, 'PAY_DEP_INV');
 
     $deposit->update(['status' => PaymentStatus::PAID, 'paid_at' => now()]);
 
-    expect($seen)->not->toBeEmpty();
-    $last = end($seen);
-
-    // The PDF the customer receives must show the booking as it now IS.
+    $last = $booking->fresh()->latestInvoice->document->snapshot;
     expect($last['status'])->toBe(BookingStatus::CONFIRMED)
         ->and($last['payment_status'])->toBe(BookingPaymentStatus::DEPOSIT_PAID)
-        ->and($last['paid_rows'])->toBe(1);
+        ->and($last['payments'])->toHaveCount(1);
 
     // Exactly one invoice per payment event — autoConfirm regenerates and
     // reports true, so the sync must not rebuild it a second time.
@@ -413,5 +398,5 @@ it('regenerates the deposit invoice from CONFIRMED state, not the stale pending 
     $latest = $booking->fresh()->latestInvoice;
     Notification::assertSentTo($booking->user, BookingConfirmedUserNotification::class,
         fn ($n) => $n->booking->latestInvoice->id === $latest->id);
-    Storage::disk('public')->assertExists($latest->path);
+    expect($latest->path)->toBeNull();
 });

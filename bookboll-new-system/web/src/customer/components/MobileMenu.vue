@@ -1,4 +1,5 @@
 <script setup>
+import { Files as DocumentsIcon } from 'lucide-vue-next'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer, customerTheme, toggleCustomerTheme } from '../../lib/customerSession.js'
@@ -75,6 +76,7 @@ onBeforeUnmount(() => { desktop?.removeEventListener('change', onResize); unlock
               <router-link to="/my-bookings" @click="close"><CalendarCheck :size="19" />My bookings</router-link>
               <router-link to="/my-memberships" @click="close"><Dumbbell :size="19" />My memberships</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" @click="close"><Wallet :size="19" />My credit wallet</router-link>
+              <router-link v-if="!isWhiteLabel" to="/my-documents" @click="close"><DocumentsIcon :size="19" />My documents</router-link>
 
               <router-link v-if="!isWhiteLabel" to="/my-games" @click="close"><CalendarDays :size="19" />My events</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" @click="close"><UsersRound :size="19" />My communities</router-link>

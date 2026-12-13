@@ -94,11 +94,16 @@ it('downloads the booking payment document with its recorded currency and custom
     $path='/api/admin/payments/'.$this->payment->id.'/invoice';
     $response=$this->get($path)->assertOk()->assertHeader('content-type','application/pdf');
     expect($response->streamedContent())->toStartWith('%PDF-');
+    $link=$this->postJson($path.'/document',['action'=>'link'])->assertOk()->json('data.url');
+    $this->get($link)->assertOk()->assertSee('AUD 100.00')->assertDontSee('Internal processing reference');
+    $this->postJson($path.'/document',['action'=>'revoke'])->assertOk();
+    $this->get($link)->assertNotFound();
     $html=view('pdfs.payment-invoice',['payment'=>$this->payment,'date'=>'2026-11-11'])->render();
     expect($html)->toContain('AUD 100.00')->not->toContain('Internal processing reference');
     $owner=User::factory()->create(['status'=>User::ACTIVE]);
     $owner->assignRole('provider_admin');
     $this->actingAs($owner)->getJson($path)->assertNotFound();
+    $this->postJson($path.'/document',['action'=>'link'])->assertNotFound();
 });
 
 function refundPreviewForTest(): string {
@@ -175,6 +180,9 @@ it('credits the full original charge once without changing on-site balances or o
     $fingerprint = refundPreviewForTest();
     submitRefundForTest($fingerprint)->assertOk()->assertJsonPath('data.status','succeeded');
     submitRefundForTest($fingerprint)->assertOk()->assertJsonPath('data.status','succeeded');
+    $link=$this->postJson('/api/admin/payments/'.$this->payment->id.'/refund/document',['action'=>'link'])->assertOk()->json('data.url');
+    $this->get($link)->assertOk()->assertSee('Bookboll credit')->assertSee('QAR 100.00');
+    $this->get($link.'/pdf')->assertOk()->assertHeader('content-type','application/pdf');
     expect($this->gateway->calls)->toBe(0)->and(creditBalanceForTest())->toBe(10000)->and(PaymentRefund::count())->toBe(1)
         ->and($this->payment->fresh()->status)->toBe('refunded')->and($this->payment->fresh()->amount)->toBe('100.00')
         ->and($this->payment->fresh()->paid_at->format('Y-m-d H:i:s'))->toBe('2026-11-11 12:00:00')

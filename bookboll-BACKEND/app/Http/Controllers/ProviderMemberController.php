@@ -171,9 +171,8 @@ class ProviderMemberController extends Controller {
         $member = Finance::financeQuery($r->user())->findOrFail($id);
         $receipt = $member->payments()->findOrFail($payment);
         abort_unless(app(\App\Services\TransactionRecords::class)->canReadReceipt($r->user(),$receipt,$member),403,'This receipt belongs to another financial owner.');
-        $period = $member->charges()->find($receipt->charge_id);
-        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.member-receipt',compact('member','receipt','period'))
-            ->download('membership-receipt-'.$receipt->id.'.pdf')->header('Cache-Control','private, no-store');
+        $docs = app(\App\Services\CustomerDocuments::class);
+        return $docs->download($docs->member($receipt));
     }
 
     private function validated(Request $r): array {

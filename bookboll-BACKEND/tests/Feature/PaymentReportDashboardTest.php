@@ -280,7 +280,10 @@ it('uses the ledger filters and permissions for payment analytics without leakin
     $viewer=Role::findOrCreate('provider_viewer','web');
     $this->provider->syncRoles([$viewer]);
     app(PermissionRegistrar::class)->forgetCachedPermissions();
-    $this->actingAs($this->provider->fresh())->getJson('/api/admin/payments/analytics')->assertForbidden();
+    // Viewer has scoped view_payments. Export and document sharing remain separate permissions.
+    $this->actingAs($this->provider->fresh())->getJson('/api/admin/payments/analytics')->assertOk();
+    $this->getJson('/api/admin/payments/analytics?export=1')->assertForbidden();
+    $this->postJson('/api/admin/payments/1/invoice/document',['action'=>'link'])->assertForbidden();
 });
 
 it('zero fills daily and monthly payment trends while preserving separate currencies', function () {
@@ -1005,12 +1008,13 @@ it('filters mixed provider payments by the actual combination of collection outc
 });
 
 
-it('filters the five fee types without splitting a pooled customer checkout', function () {
+it('filters all six fee types without splitting a pooled customer checkout', function () {
     sharedCheckoutFixture($this->externalVenue,$this->provider);
     $path='/api/admin/payments/dashboard?report_version=2&presentation=receipts&group_by=stripe';
     $result=$this->actingAs($this->platform)->getJson($path.'&fee_kind=booking_platform_fee')->assertOk()
         ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',45)
-        ->assertJsonCount(5,'data.filter_options.fee_kinds');
+        ->assertJsonPath('data.filter_options.fee_kinds',['online_collection_fee','booking_platform_fee',
+            'membership_platform_fee','retained_refund_fee','event_fee','offline_system_fee']);
     $this->getJson($path.'&fee_kind=membership_platform_fee')->assertOk()->assertJsonPath('data.payments.total',0);
     $groups=$this->getJson('/api/admin/payments/analytics?presentation=receipts&fee_kind=booking_platform_fee')->assertOk()->json('data.analytics.fee_types');
     expect(collect($groups)->firstWhere('key','booking_platform_fee')['summary'][0]['earned_fees'])->toEqual(45);

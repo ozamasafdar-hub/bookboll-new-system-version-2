@@ -3412,61 +3412,8 @@ class BookingService
         abort_unless(AccessScope::canReadBooking($request->user(), $booking), 403, 'This booking is outside your venue access.');
 
         $validated = $request->validate(['regenerate' => 'sometimes|boolean']);
-
-        try {
-            DB::beginTransaction();
-
-            $user = $booking->user;
-
-            $existingInvoice = $user->invoices()->where('booking_id', $booking->id)->latest()->first();
-
-            if ($existingInvoice && ! ($validated['regenerate'] ?? false)) {
-                if (Storage::disk('public')->exists($existingInvoice->path)) {
-                    return response()->download(
-                        Storage::disk('public')->path($existingInvoice->path),
-                        $existingInvoice->invoice_number . '.pdf',
-                        [
-                            'Content-Type' => 'application/pdf',
-                        ]
-                    );
-                } else {
-                    Log::warning("Existing invoice file missing for booking #{$booking->id}, regenerating.");
-                }
-            }
-
-            $invoiceNumber = generateInvoiceId();
-            $invoicePath   = generateAndStoreInvoicePdf($booking, $invoiceNumber);
-
-            $user->invoices()->create([
-                'path'           => $invoicePath,
-                'booking_id'     => $booking->id,
-                'status'         => 're_generated',
-                'invoice_number' => $invoiceNumber,
-            ]);
-
-            DB::commit();
-
-            if (! Storage::disk('public')->exists($invoicePath)) {
-                return sendError('Invoice file not found after generation');
-            }
-
-            return response()->download(
-                Storage::disk('public')->path($invoicePath),
-                $invoiceNumber . '_' . time() . '.pdf',
-                [
-                    'Content-Type'        => 'application/pdf',
-                    'Content-Disposition' => 'attachment; filename="' . $invoiceNumber . '_' . time() . '.pdf"',
-                ]
-            );
-        } catch (Exception $e) {
-            DB::rollBack();
-            Log::error("Failed to generate invoice for booking #{$booking->id}: " . $e->getMessage(), [
-                'request'    => $request->all(),
-                'booking_id' => $booking->id,
-                'exception'  => $e,
-            ]);
-            return sendError('Failed to generate invoice: ' . $e->getMessage());
-        }
+        $docs = app(CustomerDocuments::class);
+        return $docs->download($docs->invoice($docs->issue($booking,$validated['regenerate'] ?? false)));
     }
 
     public function customerBookings($request, string $scope)
@@ -5340,6 +5287,7 @@ class BookingService
                 $old=$b->user_id;$b->update(['user_id'=>$customer->id]);
                 $b->payments()->where('user_id',$old)->update(['user_id'=>$customer->id]);
                 $b->invoices()->where('user_id',$old)->update(['user_id'=>$customer->id]);
+                app(CustomerDocuments::class)->claim($b,$old);
                 \App\Models\BookingClaim::where('booking_id',$b->id)->whereNull('claimed_at')->update(['expires_at'=>now()]);
                 $links=\App\Models\BookingOnlineCollection::where('booking_id',$b->id)->where('status','offered')->pluck('booking_payment_link_id')->filter();
                 \App\Models\BookingPaymentLink::whereIn('id',$links)->where('status','offered')->update(['status'=>'closed','deadline_processed_at'=>now()]);

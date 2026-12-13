@@ -91,15 +91,15 @@ final class TransactionRecords
         if ($payment->source_type === 'membership' && ! empty($records['member_id'])) {
             $receipt = ProviderMemberPayment::where('member_id', $records['member_id'])->where('method', 'stripe')
                 ->whereIn('request_id', MembershipCollection::where('payment_id', $payment->id)->select('reference'))->first();
-            if ($receipt) {
+            if ($receipt && (float)$receipt->amount===(float)$payment->amount) {
                 return ['member_id' => $records['member_id'], 'receipt_id' => $receipt->id, 'reference' => $ref,
                     'amount' => $payment->amount, 'currency' => $payment->currency];
             }
         }
-        if ($payment->booking_id && in_array($payment->type, ['full', 'remaining', 'deposit'], true)
+        if (app(CustomerDocuments::class)->eligible($payment)
             && $actor->hasCapability('accept_payments')) {
             return ['booking_id' => $payment->booking_id, 'payment_id' => $payment->id, 'reference' => $ref,
-                'amount' => $payment->amount, 'currency' => $payment->currency ?: $payment->booking?->venue?->currency_override];
+                'amount' => $payment->amount, 'currency' => $payment->currency ?: $payment->booking?->currency];
         }
 
         return null;

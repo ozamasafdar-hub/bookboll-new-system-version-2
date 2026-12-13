@@ -12,7 +12,6 @@ use PaymentType;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use Illuminate\Support\Facades\Storage;
 
 class BookingConfirmedUserNotification extends Notification
 {
@@ -41,8 +40,8 @@ class BookingConfirmedUserNotification extends Notification
             ->line('Status: Confirmed');
 
         // What was paid, the way a bank or booking platform states it on a
-        // receipt: amount, method, date and the invoice number the attached
-        // PDF carries. Only once money has actually landed.
+        // receipt: amount, method, date and the invoice number the
+        // document carries. Only once money has actually landed.
         if ($invoice = $this->invoice()) {
             $paid = $this->paidPayments();
             if ($paid->isNotEmpty()) {
@@ -63,19 +62,9 @@ class BookingConfirmedUserNotification extends Notification
 
         $mail->action('View Booking', config('app.frontend_url'));
 
-        // The invoice PDF rides along as an attachment, with a link as the
-        // fallback for clients that strip attachments. The link is a markdown
-        // line rather than another ->action(): MailMessage holds a single
-        // action, so a third call would silently replace 'View Booking'.
         if ($invoice = $this->invoice()) {
-            $mail->line('Invoice: [Download your invoice](' . $invoice->full_path . ')');
-
-            if ($invoice->path && Storage::disk('public')->exists($invoice->path)) {
-                $mail->attach(Storage::disk('public')->path($invoice->path), [
-                    'as'   => 'Invoice-' . $this->booking->booking_id . '.pdf',
-                    'mime' => 'application/pdf',
-                ]);
-            }
+            $url = $invoice->document?->link() ?? $invoice->full_path;
+            if ($url) $mail->line('[View or download your invoice](' . $url . ')');
         }
 
         $mail->line('If you have any questions, contact us.')

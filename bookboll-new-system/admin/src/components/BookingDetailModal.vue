@@ -1044,6 +1044,7 @@ function paymentStatusLabel(status) {
           <!-- ── Booking Payments ───────────────────────────────── -->
           <section v-if="!booking.fulfillment_only" class="bdm-section">
             <div class="bdm-section-header"><CreditCard :size="15" />Booking payments</div>
+            <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && can(CAP.MANAGE_BOOKINGS)" invoice :path="'/admin/bookings/'+booking.id+'/invoice'" title="Booking invoice" :description="[bookingRef,listing?.name].filter(Boolean).join(' · ')"/>
             <p v-if="collectNotice" :role="collectNoticeError?'alert':'status'" class="bdm-collection-notice" :class="{error:collectNoticeError}"><AlertCircle v-if="collectNoticeError" :size="18"/><Check v-else :size="18"/>{{collectNotice}}</p>
 
             <div v-if="!visiblePayments.length" class="bdm-empty-state">No payment records found</div>

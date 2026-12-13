@@ -914,6 +914,13 @@ class PaymentService
     public function downloadInvoice($id)
     {
         $payment = app(PaymentDetailService::class)->find(auth()->user(), $id);
+        $documents = app(CustomerDocuments::class);
+        if ($documents->eligible($payment)) {
+            $doc = $documents->payment($payment);
+            return response()->streamDownload(function () use ($documents,$doc) {
+                echo $documents->bytes($doc);
+            }, "receipt-{$payment->id}.pdf", ['Content-Type'=>'application/pdf','Cache-Control'=>'private, no-store']);
+        }
 
         $data = [
             'payment' => $payment,

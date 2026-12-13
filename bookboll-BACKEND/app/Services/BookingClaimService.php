@@ -141,6 +141,7 @@ class BookingClaimService
             $booking->update(['user_id'=>$user->id]);
             Payment::where('booking_id',$booking->id)->where('user_id',$oldUser)->update(['user_id'=>$user->id]);
             Invoice::where('booking_id',$booking->id)->where('user_id',$oldUser)->update(['user_id'=>$user->id]);
+            app(CustomerDocuments::class)->claim($booking,$oldUser);
             $claim->update(['claimed_at'=>now(),'claimed_by'=>$user->id]);
             $booking->history()->create(['action'=>'booking_claimed','user_id'=>$user->id,'description'=>'Walk-in booking claimed by the customer.']);
             return sendSuccess('Booking claimed', ['booking_id'=>$booking->id,

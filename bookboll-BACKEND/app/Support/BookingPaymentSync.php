@@ -133,7 +133,7 @@ final class BookingPaymentSync
     public function markInvoiced(Booking $booking): void
     {
         $invoice = $booking->invoices()->whereNull('payment_id')->latest('id')->first();
-        if ($invoice && $this->hasUsableFile($invoice->path)) {
+        if ($invoice && ($invoice->document()->exists() || $this->hasUsableFile($invoice->path))) {
             $invoice->forceFill(['payment_fingerprint' => self::fingerprint($booking)])->saveQuietly();
         }
     }
@@ -144,7 +144,7 @@ final class BookingPaymentSync
         // regenerated the same refund invoice on every Stripe status check.
         $invoice = $booking->invoices()->whereNull('payment_id')->latest('id')->first();
         return $invoice && $invoice->payment_fingerprint === self::fingerprint($booking)
-            && $this->hasUsableFile($invoice->path);
+            && ($invoice->document()->exists() || $this->hasUsableFile($invoice->path));
     }
 
     private function hasUsableFile(?string $path): bool
