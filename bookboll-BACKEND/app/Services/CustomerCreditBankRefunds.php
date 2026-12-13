@@ -44,6 +44,21 @@ final class CustomerCreditBankRefunds
         abort_unless(PaymentRefundAccess::platform($actor) && !\App\Support\BusinessSupport::session(),403,'Only platform admins can issue bank refunds from Customer Wallets.');
     }
 
+    /** A host and a joiner can have separate credits against the same payment. */
+    public static function eligibleSource(Credit $credit): bool
+    {
+        $payment=$credit->payment;
+        return $credit->source_type==='refund_credit' && $payment?->method==='online'
+            && $payment->charge_id && empty($payment->financial_context['stripe_account_id'])
+            && (int)$credit->user_id>0 && (int)$payment->user_id===(int)$credit->user_id
+            && $credit->refund_id && (int)$credit->refund_id===(int)$payment->payment_refund_id
+            && $payment->paymentRefund?->delivery_method==='bookboll_credit'
+            && $payment->paymentRefund->status==='succeeded'
+            && ($credit->metadata['funding']??null)!=='credit_transfer'
+            && ($credit->native_currency?:$credit->currency)===strtoupper($payment->currency)
+            && ($credit->native_amount_minor??$credit->amount_minor)<=Money::toMinor($payment->amount,$payment->currency);
+    }
+
     public function issue(User $actor,int $creditId,int $amount,string $key,string $reason): BankRefund
     {
         $this->authorize($actor);
@@ -51,8 +66,7 @@ final class CustomerCreditBankRefunds
         $credit=Credit::with('payment.paymentRefund')->findOrFail($creditId);
         $payment=$credit->payment;
         \App\Support\CustomerWalletScope::assertCredit($actor,$credit);
-        abort_unless($credit->source_type==='refund_credit' && $payment?->method==='online'
-            && $payment->charge_id && empty($payment->financial_context['stripe_account_id']),422,'Only unused credit from an original pooled online payment can be refunded to its card.');
+        abort_unless(self::eligibleSource($credit),422,'Only unused refund credit from this customer’s own online payment can return to the original card. Host earnings are credit only.');
         return Cache::lock('stripe-refund:'.$payment->charge_id,120)->block(5,function()use($actor,$credit,$payment,$amount,$key,$reason){
             if($saved=BankRefund::where('idempotency_key',$key)->first()) {
                 abort_unless($saved->credit_id===$credit->id && $saved->amount_minor===$amount,409,'This request key belongs to another refund.');
@@ -60,7 +74,7 @@ final class CustomerCreditBankRefunds
             }
             $charge=$this->gateway->charge($payment->charge_id,$payment->payment_intent_id);
             $clean=$this->withoutCashouts($charge);
-            abort_unless(($charge['paid']??false) && ($charge['captured']??false) && empty($charge['disputed'])
+            abort_unless(($charge['id']??null)===$payment->charge_id && ($charge['paid']??false) && ($charge['captured']??false) && empty($charge['disputed'])
                 && empty($charge['transfer_group']) && empty($charge['transfer_data']['destination'])
                 && strtoupper($charge['currency']??'')===($credit->native_currency?:$credit->currency),409,'The original payment needs review before a bank refund.');
             $legacy=\App\Models\PaymentRefund::where('charge_id',$charge['id'])->where('delivery_method','online')->whereNotIn('status',['failed','canceled'])->get();
@@ -71,6 +85,9 @@ final class CustomerCreditBankRefunds
                 app(FinancialHandoverAccounting::class)->lockPayoutOwner();
                 User::whereKey($credit->user_id)->lockForUpdate()->firstOrFail();
                 $c=Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
+                $c->load(['payment'=>fn($q)=>$q->lockForUpdate(),'payment.paymentRefund']);
+                abort_unless((int)$c->user_id===(int)$credit->user_id && (int)$c->payment_id===(int)$credit->payment_id
+                    && self::eligibleSource($c) && $c->payment->charge_id===$charge['id'],409,'The original payment changed. Refresh this wallet.');
                 $entry=collect(app(CustomerBookingCredit::class)->statement(User::findOrFail($c->user_id))['entries'])->firstWhere('id',$c->id);
                 abort_unless($entry && $entry['state']==='available' && $amount>0 && $amount<=$entry['remaining_minor'],409,'Only available, unspent credit can be refunded. Refresh this wallet.');
                 $pending=BankRefund::where('charge_id',$charge['id'])->whereNotIn('status',['succeeded','failed','canceled'])->sum('amount_minor');

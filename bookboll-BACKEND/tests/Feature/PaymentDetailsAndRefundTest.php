@@ -789,6 +789,58 @@ it('retains voluntary event cancellation for Bookboll and never refunds it on a 
     expect(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
 });
 
+it('returns only a joiner’s unused online payment to their card, never the host share',function(string $role){
+    [$host,$game,$join,$earnings]=eventCancellationFixture($this);
+    $this->admin->syncRoles([$role]);
+    $this->actingAs($this->admin->fresh());
+    $base='/api/admin/customer-wallets';
+    $body=['amount_minor'=>2500,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Joiner requested original card refund'];
+    $this->getJson("$base/$host->id")->assertOk()->assertJsonPath('data.entries.0.bank_refund_eligible',false);
+    $this->postJson("$base/credits/$earnings->id/bank-refund",$body)->assertStatus(422);
+    expect($this->gateway->calls)->toBe(0);
+    app(\App\Services\EventJoinPaymentService::class)->cancelRequest($host,$join);
+    $refund=\App\Models\CustomerBookingCredit::where('source_type','refund_credit')->sole();
+    expect($refund->user_id)->toBe($this->customer->id);
+    $this->getJson($base.'/'.$this->customer->id)->assertOk()->assertJsonPath('data.entries.0.bank_refund_eligible',true)
+        ->assertJsonPath('data.entries.0.payment_type','event_join')->assertJsonPath('data.balances.0.available_minor',10000);
+    $path="$base/credits/$refund->id/bank-refund";
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','succeeded')->assertJsonPath('data.currency','QAR');
+    $this->postJson($path,$body)->assertOk();
+    $this->postJson($path,array_replace($body,['request_key'=>(string)\Illuminate\Support\Str::uuid(),'amount_minor'=>7501]))->assertStatus(409);
+    expect($this->gateway->calls)->toBe(1)->and($this->gateway->data['amount_refunded'])->toBe(2500)
+        ->and($earnings->fresh()->revoked_at)->not->toBeNull();
+    $this->getJson($base)->assertOk()->assertJsonPath('data.currency_totals.0.currency','QAR')
+        ->assertJsonPath('data.currency_totals.0.available_minor',7500);
+    $this->getJson("$base/$host->id")->assertOk()->assertJsonPath('data.balances.0.available_minor',0);
+})->with(['admin','super_admin']);
+
+it('blocks a refund credit assigned to someone other than the original payer',function(){
+    [$host,$game,$join]=eventCancellationFixture($this);
+    app(\App\Services\EventJoinPaymentService::class)->cancelRequest($host,$join);
+    $refund=\App\Models\CustomerBookingCredit::where('source_type','refund_credit')->sole();
+    $refund->update(['user_id'=>$host->id]);
+    $this->getJson('/api/admin/customer-wallets/'.$host->id)->assertOk()->assertJsonPath('data.entries.0.bank_refund_eligible',false);
+    $this->postJson('/api/admin/customer-wallets/credits/'.$refund->id.'/bank-refund',[
+        'amount_minor'=>100,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Incorrect payer test',
+    ])->assertStatus(422);
+    expect($this->gateway->calls)->toBe(0);
+});
+
+it('separates customer wallet totals and sorts by the selected checkout currency',function(){
+    [$host,$game,$join,$earnings]=eventCancellationFixture($this);
+    foreach([[$host,'CAD',2000],[$this->customer,'CAD',3300]] as [$user,$code,$minor]){
+        $payment=$this->payment->replicate();
+        $payment->forceFill(['payment_id'=>uniqid('qa-'),'currency'=>$code,'charge_id'=>uniqid('ch_')])->saveQuietly();
+        $earnings->replicate()->forceFill(['user_id'=>$user->id,'payment_id'=>$payment->id,'native_currency'=>$code,
+            'native_amount_minor'=>$minor,'amount_minor'=>5000-$minor])->saveQuietly();
+    }
+    $this->getJson('/api/admin/customer-wallets?currency=CAD&sort=pending&direction=desc')->assertOk()
+        ->assertJsonPath('data.data.0.id',$this->customer->id)
+        ->assertJsonPath('data.currency_totals.0.currency','CAD')->assertJsonPath('data.currency_totals.0.pending_minor',5300)
+        ->assertJsonPath('data.currency_totals.1.currency','QAR')->assertJsonPath('data.currency_totals.1.pending_minor',9000);
+    $this->getJson('/api/admin/customer-wallets?currency=QAR')->assertOk()->assertJsonPath('data.total',1)->assertJsonPath('data.data.0.id',$host->id);
+});
+
 it('refunds host removal once as native customer credit without requiring a bank-refund preference',function(){
     [$host,$game,$join,$credit]=eventCancellationFixture($this);
     $service=app(\App\Services\EventJoinPaymentService::class);
