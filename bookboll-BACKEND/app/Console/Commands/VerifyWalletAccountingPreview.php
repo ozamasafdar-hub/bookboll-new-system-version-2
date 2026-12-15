@@ -148,10 +148,11 @@ class VerifyWalletAccountingPreview extends Command
             [$cp,$cq,$cw]=$this->membership();$this->cleared($cp,$cw,$cq);
             $fake=new class($cq) extends StripeRefundGateway {
                 public int $calls=0;
+                public string $status='succeeded';
                 public function __construct(public array $value){}
                 public function charge(?string $chargeId,?string $intentId,?string $account=null):array{return $this->value;}
                 public function create(array $charge,string $reason,string $key,?string $account):array{
-                    $this->calls++;$r=['id'=>'re_creditqa'.Str::random(12),'charge'=>$charge['id'],'amount'=>$charge['refund_amount'],'currency'=>$charge['currency'],'status'=>'succeeded','metadata'=>['bookboll_refund_key'=>$key]];
+                    $this->calls++;$r=['id'=>'re_creditqa'.Str::random(12),'charge'=>$charge['id'],'amount'=>$charge['refund_amount'],'currency'=>$charge['currency'],'status'=>$this->status,'metadata'=>['bookboll_refund_key'=>$key]];
                     $this->value['refunds']['data'][]=$r;$this->value['amount_refunded']+=$r['amount'];return $r;
                 }
             };app()->instance(StripeRefundGateway::class,$fake);
@@ -198,11 +199,22 @@ class VerifyWalletAccountingPreview extends Command
                 }
             }
             $this->same($fake->calls,1,'Blocked roles cannot reach the processor');
+            $this->reuse($lot,$platform,$fake);
+            $credits=app(\App\Services\CustomerBookingCredit::class);
+            $opening=$credits->protectedPool()['protected_minor'];
+            $fake->status='pending';
             $result=$bankRefunds->issue($platform,$lot->id,10000,'credit-bank:'.Str::uuid(),'QA original card conversion');
-            $this->same($result->status,'succeeded','Platform admin can return unused credit');
+            $this->same($result->status,'pending','Card refund remains pending');
+            $this->same($credits->protectedPool()['protected_minor'],$opening,'Pending return remains protected');
+            $success=array_replace($result->processor,['status'=>'succeeded']);
+            $bankRefunds->record($result,$success);
+            $bankRefunds->record($result,$success);
+            $this->same($credits->protectedPool()['protected_minor'],$opening-4200,'Succeeded return releases backing once');
+            $this->same($credits->statement(User::findOrFail($lot->user_id))['balances'][0]['refund_pending_minor'],0,'Card hold cleared');
+            $this->same($result->fresh()->status,'succeeded','Platform admin can return unused credit');
             $this->same($fake->calls,2,'One card return per sale');
             $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Card return preserves the seller reversal');
-            $this->info(json_encode(['wallet_accounting'=>'passed','assertions'=>$this->checks,
+            $this->info(json_encode(['wallet_accounting'=>'passed','credit_reuse'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;
         } catch (\Throwable $e) {
@@ -211,6 +223,159 @@ class VerifyWalletAccountingPreview extends Command
         } finally {
             while (DB::transactionLevel()>$level) DB::rollBack();
         }
+    }
+
+    /** Spend the same refund across two new sales, then restore its original card eligibility. */
+    private function reuse(\App\Models\CustomerBookingCredit $lot, User $admin, StripeRefundGateway $gateway): void
+    {
+        $buyer=User::findOrFail($lot->user_id);
+        $credits=app(\App\Services\CustomerBookingCredit::class);
+        $quotes=app(\App\Services\CustomerCreditQuote::class);
+        $statement=fn()=>$credits->statement($buyer);
+        $pool=fn()=>$credits->protectedPool()['protected_minor'];
+        $opening=$pool();
+        $account=app(BookbollTreasury::class)->account('recorded');
+        $activity=fn()=>(int)app(\App\Services\BookbollWallet::class)->statement($account,true)->sum('amount_minor');
+        $start=$activity();
+        $reservations=BookbollTreasury::poolReservations();
+        $this->same($statement()['balances'][0]['available_minor'],10000,'Original QAR refund available');
+
+        $business=Business::create(['name'=>'QA second seller','username'=>'qa-reuse-'.Str::lower(Str::random(12)),
+            'owner_id'=>$admin->id,'status'=>'active']);
+        $venue=Venue::forceCreate(['name'=>'QA second venue','business_id'=>$business->id,'owner_user_id'=>$admin->id,
+            'operator_type'=>'provider','status'=>'active','currency_override'=>'QAR','timezone_override'=>'Asia/Qatar']);
+        $listing=\App\Models\Listing::create(['name'=>'QA credit listing','venue_id'=>$venue->id,'status'=>'active',
+            'base_price'=>40,'capacity'=>2,'slot_duration'=>60,'payment_options'=>[]]);
+        $ctx=['wallet_version'=>2,'operator'=>'provider','business_id'=>$business->id,'channel'=>'marketplace',
+            'total_minor'=>4000,'net_fee_minor'=>400,'currency'=>'QAR'];
+        $makeBooking=function(User $customer)use($venue,$listing,$ctx): Booking {
+            $booking=Booking::create(['user_id'=>$customer->id,'venue_id'=>$venue->id,'listing_id'=>$listing->id,
+                'date'=>now()->addMonths(2)->toDateString(),'start_time'=>'17:00','end_time'=>'18:00','subtotal'=>40,
+                'total_price'=>40,'currency'=>'QAR','status'=>'pending','origin'=>'bookboll_web','payment_method'=>'online_payment']);
+            $booking->forceFill(['financial_context'=>$ctx])->saveQuietly();
+            Payment::create(['payment_id'=>'QA-REUSE-'.Str::uuid(),'booking_id'=>$booking->id,'user_id'=>$customer->id,
+                'amount'=>40,'currency'=>'QAR','status'=>'pending','method'=>'online','type'=>'full','financial_context'=>$ctx]);
+            return $booking;
+        };
+        $booking=$makeBooking($buyer);
+        $credits->reserve($buyer,[$booking->id],$quotes->create($buyer,'QAR',4000)['id']);
+
+        $processor=clone $gateway;
+        $processor->status='pending';
+        $bank=new \App\Services\CustomerCreditBankRefunds($processor);
+        try {
+            $bank->issue($admin,$lot->id,6001,'credit-bank:'.Str::uuid(),'QA over available balance');
+            throw new \RuntimeException('Card return spent reserved credit');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            $this->same($e->getStatusCode(),409,'Cannot return reserved funds');
+        }
+        $pending=$bank->issue($admin,$lot->id,3000,'credit-bank:'.Str::uuid(),'QA pending return');
+        $view=$statement();
+        $balance=$view['balances'][0];
+        $this->same($balance['available_minor'],3000,'Only unreserved credit is spendable');
+        $this->same($balance['reserved_minor'],4000,'Checkout shown separately');
+        $this->same($balance['refund_pending_minor'],3000,'QAR pending card return shown once');
+        $this->same($view['backing']['refund_pending_minor'],1260,'Pending AUD backing shown once');
+        $this->same($activity()+$view['backing']['refund_pending_minor'],$start,'Activity plus card hold matches original backing');
+        $this->same($pool(),$opening,'Card and checkout reservations preserve the pool');
+        $this->same(BookbollTreasury::poolReservations(),$reservations,'Both holds excluded from payouts');
+        $failed=array_replace($pending->processor,['status'=>'failed']);
+        $bank->record($pending,$failed);
+        $bank->record($pending,$failed);
+        $this->same($statement()['balances'][0]['available_minor'],6000,'Failed card return releases once');
+        $this->same($statement()['backing']['refund_pending_minor'],0,'Failed hold cleared');
+
+        $credits->consumeBookings([$booking->id]);
+        $credits->consumeBookings([$booking->id]);
+        $wallet=app(BusinessWalletLedger::class)->wallet($business->id,'AUD');
+        $seller=fn()=>(int)$wallet->entries()->sum('amount_minor');
+        $this->same($seller(),1512,'Booking seller receives one net share');
+        $this->same($pool(),$opening-1680,'Booking consumes only its backing');
+
+        $program=ClassProgram::create(['name'=>'QA credit membership','venue_id'=>$venue->id,'owner_user_id'=>(string)$admin->id,
+            'mapped_owner_user_id'=>$admin->id,'status'=>'active','currency'=>'QAR','monthly_price'=>60,'billing_interval'=>'once']);
+        $order=MembershipCollection::create(['reference'=>(string)Str::uuid(),'program_id'=>$program->id,'customer_id'=>$buyer->id,
+            'business_id'=>$business->id,'channel'=>'marketplace','title'=>'QA credit membership','currency'=>'QAR',
+            'amount_minor'=>6000,'interval'=>'once','status'=>'open','terms'=>['platform_fee'=>['rate'=>10,'source'=>'default']]]);
+        $memberships=app(\App\Services\MembershipCreditPayments::class);
+        $memberships->reserve($order,$buyer,$quotes->create($buyer,'QAR',6000)['id']);
+        foreach ([1,2] as $attempt) {
+            $this->same(app(MembershipCollections::class)->settle($order->fresh(),null),'paid','Membership settles idempotently');
+        }
+        $tender=Payment::findOrFail($order->fresh()->terms['credit']['payment_id']);
+        $this->same($tender->charge_id,null,'Membership needs no new charge');
+        $this->same($seller(),3780,'Seller receives both shares once');
+        $this->same($pool(),$opening-4200,'Credit fully consumed');
+        $this->same($activity(),$start-4200,'Pool activity reconciles both sales');
+        $this->same($statement()['entries'][0]['remaining_minor'],0,'No card return available after spending');
+        $preview=$memberships->refundPreview($tender,false);
+        foreach ([1,2] as $attempt) {
+            $memberships->refund($tender,$admin,$preview['fingerprint'],'customer_requested',false);
+        }
+        $this->same($seller(),1512,'Only booking share remains');
+        $this->same($statement()['balances'][0]['available_minor'],6000,'Membership restored once');
+        $credits->cancelBooking($booking,true);
+        $credits->cancelBooking($booking,true);
+        $this->same($seller(),0,'Both seller reversals reconcile');
+        $this->same($pool(),$opening,'Reused credit backing fully restored');
+        $this->same($statement()['entries'][0]['id'],$lot->id,'Original source preserved');
+        $this->same($statement()['balances'][0]['available_minor'],10000,'Original QAR amount restored');
+        $this->eventReuse($buyer,$admin,$makeBooking,$gateway);
+        $this->same($activity(),$start,'Reversed sales and event reconcile to opening activity');
+    }
+
+    private function eventReuse(User $buyer, User $host, callable $makeBooking, StripeRefundGateway $gateway): void
+    {
+        foreach ([$buyer,$host] as $user) {
+            if (!$user->uuid) $user->forceFill(['uuid'=>(string)Str::uuid()])->saveQuietly();
+        }
+        $events=new class extends \App\Services\EventJoinPaymentService {
+            protected function client(): \Stripe\StripeClient
+            {
+                throw new \LogicException('Credit-only join must never start card checkout');
+            }
+        };
+        $credits=app(\App\Services\CustomerBookingCredit::class);
+        $quotes=app(\App\Services\CustomerCreditQuote::class);
+        $before=$credits->protectedPool()['protected_minor'];
+        $game=\App\Models\HostedGame::create(['host_customer_id'=>$host->uuid,'host_name'=>$host->name,'title'=>'QA credit transfer',
+            'game_date'=>now()->addWeek()->toDateString(),'start_time'=>'18:00:00','end_time'=>'19:00:00','max_players'=>4,
+            'price_per_person'=>100,'currency'=>'QAR','payment_model_version'=>2,'payment_mode'=>'full_online','published_at'=>now(),
+            'payment_policy'=>\App\Support\EventPaymentPolicy::quote('full_online',100,'QAR')]);
+        $events->join($buyer,$game,['non_refundable_accepted'=>true,'credit_quote_id'=>$quotes->create($buyer,'QAR',10000)['id']]);
+        $join=$game->joinRequests()->sole();
+        $this->same($join->payment->method,'account_credit','Event join paid entirely with restored credit');
+        $this->same($credits->statement($buyer)['balances'][0]['available_minor'],0,'Player credit consumed');
+        $earnings=\App\Models\CustomerBookingCredit::where('payment_id',$join->payment_id)->where('source_type','event_earnings')->sole();
+        $this->same($credits->statement($host)['balances'][0]['pending_minor'],9000,'Host earnings pending until event ends');
+        $this->same($credits->protectedPool()['protected_minor'],$before-420,'Only event commission exits protected funds');
+
+        // Exercise completion in a separate savepoint, then return to the upcoming event.
+        DB::beginTransaction();
+        try {
+            $earnings->update(['available_at'=>now()->subMinute()]);
+            $booking=$makeBooking($host);
+            $credits->reserve($host,[$booking->id],$quotes->create($host,'QAR',4000)['id']);
+            $credits->consumeBookings([$booking->id]);
+            $this->same($credits->statement($host)['balances'][0]['available_minor'],5000,'Host spends only own credit');
+            $credits->cancelBooking($booking,true);
+            $this->same($credits->statement($host)['balances'][0]['available_minor'],9000,'Host credit restored');
+            try {
+                (new \App\Services\CustomerCreditBankRefunds($gateway))->issue($host,$earnings->id,4000,'credit-bank:'.Str::uuid(),'QA host earnings');
+                throw new \RuntimeException('Host earnings were cashable');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+                $this->same($e->getStatusCode(),422,'Restored host credit cannot be returned to a card');
+            }
+        } finally {
+            DB::rollBack();
+        }
+        \Illuminate\Support\Carbon::withTestNow($events->creditDeadline($game),function()use($events,$buyer,$join){
+            $events->cancelRequest($buyer,$join);
+            $events->cancelRequest($buyer,$join->fresh());
+        });
+        $this->same($credits->statement($buyer)['balances'][0]['available_minor'],10000,'At 48 hours the player recovers the original credit');
+        $this->same($earnings->fresh()->revoked_at!==null,true,'Cancelled spot removes host earnings');
+        $this->same($credits->protectedPool()['protected_minor'],$before,'Event cancellation reconciles customer pool');
     }
 
     private function same($actual,$expected,string $label): void

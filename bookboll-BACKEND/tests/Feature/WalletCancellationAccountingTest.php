@@ -99,6 +99,10 @@ it('reconciles a membership card return once when the processor total arrives be
     $bank=app(\App\Services\CustomerCreditBankRefunds::class);
     $request=$bank->issue($this->admin,$credit->id,7000,(string)Str::uuid(),'Partial membership return');
     $statement=fn()=>app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0];
+    $pending=app(\App\Services\CustomerBookingCredit::class)->statement($this->owner);
+    expect($pending['balances'][0])->toMatchArray(['currency'=>'QAR','available_minor'=>3000,'refund_pending_minor'=>7000])
+        ->and($pending['backing']['refund_pending_minor'])->toBe(2940)
+        ->and($pending['entries'][0]['bank_refunds'][0])->not->toHaveKeys(['processor','charge_id','reason']);
     $charge['amount_refunded']=7000;
     $charge['refunds']['data']=[$return];
     $ledger=app(\App\Services\MembershipWalletLedger::class);
@@ -121,7 +125,8 @@ it('reconciles a membership card return once when the processor total arrives be
     $bank->refresh($this->admin,$request->id);
     $bank->refresh($this->admin,$request->id);
     expect($payment->fresh()->processor_adjustment['loss_minor'])->toBe(1000)
-        ->and($statement()['available_minor'])->toBe(2000)->and($statement()['debt_minor'])->toBe(0)
+        ->and($statement()['available_minor'])->toBe(2000)
+        ->and($statement()['refund_pending_minor'])->toBe(0)->and($statement()['debt_minor'])->toBe(0)
         ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
 });
 
