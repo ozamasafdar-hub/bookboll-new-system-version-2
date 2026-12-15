@@ -456,6 +456,7 @@ it('splits a custom deposit into the exact fee, credit and arrival balance', fun
     $this->service->join($this->joiner,$this->game,['non_refundable_accepted'=>true]);
     $payment=Payment::first();
     expect((float)$payment->amount)->toBe(50.0)->and($payment->financial_context['host_credit_minor'])->toBe(2000);
+    expect(\App\Services\SettlementWalletLedger::bookingFee($payment))->toBe(3000);
     $credit=Mockery::mock(CustomerBookingCredit::class);
     $credit->shouldReceive('grantEventCredit')->once()->withArgs(fn($p,$g,$r,$minor,$cur)=>$minor===2000 && $cur==='QAR');
     app()->instance(CustomerBookingCredit::class,$credit);

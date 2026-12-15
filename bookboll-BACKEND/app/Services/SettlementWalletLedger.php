@@ -26,7 +26,10 @@ class SettlementWalletLedger
     {
         $amount = Money::toMinor($p->amount, $p->currency);
         if ($p->financial_context['collection_fee'] ?? false) return min($amount,max(0,(int)$p->financial_context['net_fee_minor']));
-        if ($p->type === 'deposit' && isset($p->financial_context['deposit_minor'])) {
+        // An event deposit can include host earnings. Only the frozen fee for
+        // this tender belongs to Bookboll, even when the whole deposit was paid by card.
+        if ($p->type === 'deposit' && (isset($p->financial_context['deposit_minor'])
+            || ($p->source_type === EventJoinPaymentService::CHECKOUT_SOURCE && isset($p->financial_context['net_fee_minor'])))) {
             return min($amount, max(0, (int) $p->financial_context['net_fee_minor']));
         }
         if (in_array($p->type, ['deposit', 'commission'], true)) {

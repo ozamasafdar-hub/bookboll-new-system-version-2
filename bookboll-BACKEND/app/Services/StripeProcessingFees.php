@@ -31,8 +31,8 @@ class StripeProcessingFees
     public static function payer(Payment $p): string
     {
         if (in_array($p->processing_cost['payer'] ?? '', ['provider','bookboll'], true)) return $p->processing_cost['payer'];
-        // A deposit is Bookboll's fee. It never carries a provider processing charge,
-        // including when that deposit is refunded. Later online balances are distinct receipts.
+        // Bookboll covers processing on deposits, even after a refund.
+        // Later online balances are distinct receipts.
         return in_array($p->type, ['full', 'remaining'], true) && $p->booking && BusinessWalletLedger::uses($p->booking)
             ? 'provider' : 'bookboll';
     }
