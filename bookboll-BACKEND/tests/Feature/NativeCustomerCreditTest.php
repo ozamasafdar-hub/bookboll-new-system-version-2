@@ -47,8 +47,8 @@ function nativeCreditSpend($t): void {
     DB::transaction(fn()=>$t->service->consumeBookings([$t->booking->id]));
 }
 function nativeCreditWithdrawCompanyCash($t): void {
-    $transfer=$t->account->transfers()->create(['request_key'=>(string)\Illuminate\Support\Str::uuid(),'quote_id'=>'qa-native-credit-pool','status'=>'sent','debit_minor'=>3850,'target_minor'=>3850,'target_currency'=>'AUD','fee_minor'=>0,'expires_at'=>now()->addHour(),'bank_snapshot'=>[],'quote'=>[],'created_by'=>$t->admin->id]);
-    $t->account->entries()->create(['event_key'=>'qa-company-withdrawal','type'=>'bank_transfer','transfer_id'=>$transfer->id,'amount_minor'=>-3850,'description'=>'QA cleared cash withdrawal']);
+    $transfer=$t->account->transfers()->create(['request_key'=>(string)\Illuminate\Support\Str::uuid(),'quote_id'=>'qa-native-credit-pool','status'=>'sent','debit_minor'=>650,'target_minor'=>650,'target_currency'=>'AUD','fee_minor'=>0,'expires_at'=>now()->addHour(),'bank_snapshot'=>[],'quote'=>[],'created_by'=>$t->admin->id]);
+    $t->account->entries()->create(['event_key'=>'qa-company-withdrawal','type'=>'bank_transfer','transfer_id'=>$transfer->id,'amount_minor'=>-650,'description'=>'QA cleared cash withdrawal']);
     expect(app(BookbollWallet::class)->balances($t->account)['available_minor'])->toBe(0);
 }
 
@@ -60,7 +60,7 @@ it('keeps QAR face value and debits Bookboll FX while paying the new provider co
     expect(app(BusinessWalletLedger::class)->balances($this->wallet))->toMatchArray(['available_minor'=>0,'under_process_minor'=>1512,'owed_minor'=>0]);
     // AUD 38.50 cleared cash is split between Bookboll (including unused
     // customer-credit backing) and the provider's seven-day held share.
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850-1512);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650+168-80);
     expect((int)\App\Models\BookbollTreasuryEntry::where('type','booking_credit_fx')->sum('amount_minor'))->toBe(-80);
     nativeCreditRate($this,4500);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
@@ -68,7 +68,7 @@ it('keeps QAR face value and debits Bookboll FX while paying the new provider co
     expect($this->credit->uses()->first()->state)->toBe('returned');
     expect($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
     expect(app(BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(0);
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650);
     expect(app(BusinessWalletLedger::class)->balances($this->wallet)['under_process_minor'])->toBe(0);
     expect(\App\Models\BusinessWalletDebt::count())->toBe(0);
 });
@@ -76,10 +76,10 @@ it('keeps QAR face value and debits Bookboll FX while paying the new provider co
 it('credits the FX gain to Bookboll and reverses it exactly on refund',function(){
     nativeCreditRate($this,3800);nativeCreditSpend($this);
     expect(app(BusinessWalletLedger::class)->balances($this->wallet))->toMatchArray(['available_minor'=>0,'under_process_minor'=>1368]);
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850-1368);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650+152+80);
     expect((int)\App\Models\BookbollTreasuryEntry::where('type','booking_credit_fx')->sum('amount_minor'))->toBe(80);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650);
 });
 
 it('does not allow cross-currency use and keeps other balances separate',function(){
@@ -91,15 +91,14 @@ it('does not allow cross-currency use and keeps other balances separate',functio
 it('reserves the FX top-up against Bookboll withdrawals before confirmation',function(){
     nativeCreditRate($this,4200);$q=app(CustomerCreditQuote::class)->create($this->customer,'QAR',4000);
     DB::transaction(fn()=>$this->service->reserve($this->customer,[$this->booking->id],$q['id']));
-    expect(app(BookbollWallet::class)->balances($this->account))->toMatchArray(['available_minor'=>3850-1600-80,'credit_fx_reserved_minor'=>80]);
+    expect(app(BookbollWallet::class)->balances($this->account))->toMatchArray(['available_minor'=>650-80,'credit_fx_reserved_minor'=>80]);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,false));
-    expect(app(BookbollWallet::class)->balances($this->account))->toMatchArray(['available_minor'=>3850,'credit_fx_reserved_minor'=>0]);
+    expect(app(BookbollWallet::class)->balances($this->account))->toMatchArray(['available_minor'=>650,'credit_fx_reserved_minor'=>0]);
 });
 
 it('rejects an unfunded legacy FX shortfall atomically without using provider money',function(){
     nativeCreditRate($this,8000);
-    // The original event lot has no guarantee policy. Withdraw its cleared
-    // backing first so the FX shortfall is genuinely unfunded.
+    // Withdraw only company earnings. Host principal cannot cover an FX top-up.
     nativeCreditWithdrawCompanyCash($this);
     $q=app(CustomerCreditQuote::class)->create($this->customer,'QAR',4000);
     expect(fn()=>DB::transaction(fn()=>$this->service->reserve($this->customer,[$this->booking->id],$q['id'])))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
@@ -128,7 +127,7 @@ it('makes credit-funded provider earnings eligible for month-end approval withou
     $payout->update(['status'=>'cancelled']);$this->service->reconcileReturns();
     expect(CreditUse::first()->state)->toBe('returned')->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
     expect($ledger->balances($this->wallet)['available_minor'])->toBe(0);
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650);
 });
 
 it('splits mixed credit and card once and releases the full native reservation on abandonment',function(){
@@ -151,16 +150,16 @@ it('routes all credit revenue to Bookboll for its own venue and returns it witho
     $p=Payment::where('booking_id',$this->booking->id)->first();$ctx=$p->financial_context;$ctx['operator']='bookboll';
     $p->update(['financial_context'=>$ctx]);nativeCreditSpend($this);
     expect(app(BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(0)
-        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850);
+        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650+1600);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850)
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650)
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
 });
 
 it('advances native credit after a completed payout and recovers provider debt from future earnings',function(){
     nativeCreditRate($this,5500);nativeCreditSpend($this);
     $ledger=app(BusinessWalletLedger::class);
-    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850-1980);
+    expect(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(650+220-600);
     $this->wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
     $this->travelTo(\Carbon\CarbonImmutable::parse('2027-01-01 08:00:00','UTC'));
     $payout=$ledger->requestMonthEnd($this->wallet);
@@ -170,7 +169,7 @@ it('advances native credit after a completed payout and recovers provider debt f
     $payout->update(['status'=>'paid']);
     DB::transaction(fn()=>$this->service->cancelBooking($this->booking,true));
     expect(CreditUse::first()->state)->toBe('returned')
-        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(3850-1980)
+        ->and(app(BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(650-1980)
         ->and($ledger->balances($this->wallet))->toMatchArray(['available_minor'=>-1980,'owed_minor'=>1980])
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(8000);
     expect((int)\App\Models\BusinessWalletDebt::sum('amount_minor'))->toBe(1980);

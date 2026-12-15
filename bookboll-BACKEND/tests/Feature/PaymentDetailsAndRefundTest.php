@@ -494,7 +494,7 @@ it('issues a funded credit refund once without a Stripe refund and preserves its
     expect($this->gateway->calls)->toBe(0)->and(\App\Models\CustomerBookingCredit::count())->toBe(1)
         ->and($this->service->statement($this->customer)['balances'][0])->toMatchArray(['currency'=>'QAR','available_minor'=>10000])
         ->and($this->service->statement($this->customer)['backing']['available_minor'])->toBe(4000)
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe($before);
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe($before-4000);
     app(PaymentRefundService::class)->sync(PaymentRefund::first(),$this->gateway->data);
     expect($this->service->statement($this->customer)['backing']['available_minor'])->toBe(4000);
     $this->gateway->data['amount_refunded']=10000;
@@ -594,8 +594,8 @@ it('guarantees credit after provider funds were paid out and records the shortfa
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
     expect($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-4000')
         ->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->sum('amount_minor'))->toBe('4000')
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(0)
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(400)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-3600)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(0)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000)
         ->and($this->gateway->calls)->toBe(0);
 });
@@ -611,7 +611,7 @@ it('lets the original provider owner refund with the recorded fee allocation and
     fundedCreditRefundFixture($this,true);$this->actingAs($this->owner);$fingerprint=refundPreviewForTest();
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>$fingerprint,'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     expect(app(\App\Services\BusinessWalletLedger::class)->balances($this->wallet)['available_minor'])->toBe(1400)
-        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(14400)
+        ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(10400)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['backing']['available_minor'])->toBe(4000)
         ->and(\App\Support\PaymentRefundAccess::allows($this->owner))->toBeFalse();
 });
@@ -765,7 +765,7 @@ it('reconciles provider credit backing through a second provider, return and car
         $balance=$treasury->balances($this->account);
         $statement=$treasury->statement($this->account);
         expect($statement->first()['balance_after_minor'])->toBe($balance['statement_minor'])
-            ->and($statement->sum('amount_minor')-$balance['uncleared_minor']-$balance['customer_credit_pool']['reserved_minor'])->toBe($balance['cash_minor']);
+            ->and($statement->sum('amount_minor')-$balance['uncleared_minor'])->toBe($balance['cash_minor']);
         return [$balance['cash_minor'],(int)$this->wallet->entries()->sum('amount_minor'),(int)$recipient->entries()->sum('amount_minor'),
             $balance['customer_credit_pool']['outstanding_minor'],creditBalanceForTest()];
     };
@@ -774,9 +774,9 @@ it('reconciles provider credit backing through a second provider, return and car
         'requested_for'=>$requestedFor,'delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     // AUD 40 gross, AUD 4 fee. Provider-initiated refunds retain the original fee.
     $debit=$requestedFor==='provider'?4000:3600;
-    $afterRefund=[$cash+$debit,$first-$debit,0,4000,10000];
+    $afterRefund=[$cash+$debit-4000,$first-$debit,0,4000,10000];
     expect($snapshot())->toBe($afterRefund);
-    $entry=$treasury->statement($this->account)->firstWhere('credit_kind','issued');
+    $entry=$treasury->statement($this->account,true)->firstWhere('credit_kind','issued');
     expect($entry['amount_minor'])->toBe(4000)->and($entry['customer_id'])->toBe($this->customer->id)
         ->and($entry['business_id'])->toBe($this->business->id);
     $ctx=array_replace($this->booking->financial_context,['business_id'=>$second->id]);
@@ -794,9 +794,9 @@ it('reconciles provider credit backing through a second provider, return and car
     });
     expect($snapshot())->toBe([$cash+$debit-3600,$first-$debit,3600,0,0])
         ->and($ledger->balances($recipient)['under_process_minor'])->toBe(3600);
-    $spent=$treasury->statement($this->account)->where('credit_kind','spent');
-    expect($spent->sum('amount_minor'))->toBe(-3600)->and($spent->pluck('business_id')->unique()->values()->all())->toBe([$second->id]);
-    $this->getJson('/api/admin/bookboll-balance/statement?movement=spent')->assertOk()->assertJsonPath('data.entries.total',2);
+    $spent=$treasury->statement($this->account,true)->where('credit_kind','spent');
+    expect($spent->sum('amount_minor'))->toBe(-4000)->and($spent->pluck('business_id')->unique()->values()->all())->toBe([$second->id]);
+    $this->getJson('/api/admin/bookboll-balance/statement?movement=spent')->assertOk()->assertJsonPath('data.entries.total',1);
     DB::transaction(fn()=>$credits->cancelBooking($booking,true));
     expect($snapshot())->toBe($afterRefund);
     $credit=\App\Models\CustomerBookingCredit::sole();
@@ -806,46 +806,46 @@ it('reconciles provider credit backing through a second provider, return and car
         ->and($this->gateway->calls)->toBe(1);
 })->with(['bookboll','provider']);
 
-it('limits company payouts without double reserving returned or refunded credit',function(){
+it('excludes all protected credit even with a legacy zero reserve and a partial card return',function(){
     fundedCreditRefundFixture($this,true);
-    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit'])->assertOk();
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     $wallet=app(\App\Services\BookbollWallet::class);
-    $before=$wallet->balances($this->account);
-    $path='/api/admin/bookboll-balance/credit-reserve';
-    $this->putJson($path,['previous'=>0,'percent'=>101])->assertUnprocessable();
-    $this->putJson($path,['previous'=>0,'percent'=>50])->assertOk();
-    $this->putJson($path,['previous'=>0,'percent'=>100])->assertStatus(409);
-    $after=$wallet->balances($this->account->refresh(),null,true);
-    expect($after['credit_reserve_minor'])->toBe(2000)->and($after['available_minor'])->toBe($before['available_minor']-2000)
-        ->and($after['cash_minor'])->toBe($before['cash_minor'])->and($after['coverage']['amount_minor'])->toBe($after['available_minor'])
-        ->and(creditBalanceForTest())->toBe(10000);
-    $this->putJson($path,['previous'=>50,'percent'=>100])->assertOk();
+    $before=$wallet->balances($this->account,null,true);
+    expect($before['available_minor'])->toBe(10400)
+        ->and($before['coverage']['amount_minor'])->toBe(10400)
+        ->and($before['customer_credit_pool']['protected_minor'])->toBe(4000)
+        ->and(\App\Services\BookbollTreasury::poolReservations())->toBe(4000)
+        ->and($wallet->statement($this->account)->where('type','credit_backing'))->toHaveCount(0);
+    $this->putJson('/api/admin/bookboll-balance/credit-reserve',['previous'=>0,'percent'=>0])->assertNotFound();
     $credit=\App\Models\CustomerBookingCredit::sole();
     $this->postJson('/api/admin/customer-wallets/credits/'.$credit->id.'/bank-refund',['amount_minor'=>2500,
         'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Return to original card'])->assertOk();
     $after=$wallet->balances($this->account->refresh());
-    expect($after['credit_reserve_minor'])->toBe(3000)->and($after['available_minor'])->toBe($before['available_minor']-4000)
-        ->and($after['customer_credit_pool']['cleared_unused_minor'])->toBe(3000);
-    $this->admin->syncRoles(['admin']);
-    $this->actingAs($this->admin->fresh())->putJson($path,['previous'=>100,'percent'=>0])->assertForbidden();
+    expect($after['available_minor'])->toBe($before['available_minor'])
+        ->and($after['customer_credit_pool']['protected_minor'])->toBe(3000)
+        ->and($wallet->statement($this->account,true)->sum('amount_minor'))->toBe(3000)
+        ->and(creditBalanceForTest())->toBe(7500);
 });
 
-it('allows company payout of cleared unused credits then carries spent backing as owed without double returns',function(){
+it('protects credits after a full company withdrawal and releases only the new commission on spend',function(){
     fundedCreditRefundFixture($this,true);
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true])->assertOk();
     $wallet=app(\App\Services\BookbollWallet::class);$service=app(\App\Services\CustomerBookingCredit::class);
     $before=$wallet->balances($this->account);
     expect($before['customer_credit_pool'])->toMatchArray(['cleared_minor'=>4000,'outstanding_minor'=>4000]);
     $transfer=$this->account->transfers()->create(['request_key'=>(string)\Illuminate\Support\Str::uuid(),'quote_id'=>'qa-credit-pool','status'=>'sent','debit_minor'=>$before['available_minor'],'target_minor'=>$before['available_minor'],'target_currency'=>'AUD','fee_minor'=>0,'expires_at'=>now()->addHour(),'bank_snapshot'=>[],'quote'=>[],'created_by'=>$this->admin->id]);
-    $this->account->entries()->create(['type'=>'bank_transfer','event_key'=>'qa-credit-pool-company-payout','transfer_id'=>$transfer->id,'amount_minor'=>-$before['available_minor'],'description'=>'Company payout including cleared credit backing']);
+    $this->account->entries()->create(['type'=>'bank_transfer','event_key'=>'qa-credit-pool-company-payout','transfer_id'=>$transfer->id,'amount_minor'=>-$before['available_minor'],'description'=>'Company earnings only']);
     expect($wallet->balances($this->account)['available_minor'])->toBe(0)
         ->and($service->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000);
     $ctx=$this->booking->financial_context;
     $booking=Booking::withoutEvents(function()use($ctx){$b=$this->booking->replicate();$b->forceFill(['uuid'=>(string)\Illuminate\Support\Str::uuid(),'booking_id'=>'QA-CREDIT-POOL-USE','financial_context'=>$ctx]);$b->save();return $b;});
     Payment::withoutEvents(function()use($booking,$ctx){$p=$this->payment->replicate();$p->forceFill(['booking_id'=>$booking->id,'payment_id'=>'QA-CREDIT-POOL-TENDER','status'=>'pending','financial_context'=>$ctx,'payment_refund_id'=>null,'charge_id'=>null,'payment_intent_id'=>null,'processing_cost'=>null,'paid_at'=>null]);$p->save();});
     $quote=app(\App\Services\CustomerCreditQuote::class)->create($this->customer,'QAR',10000);
-    DB::transaction(function()use($service,$booking,$quote){$service->reserve($this->customer,[$booking->id],$quote['id']);$service->consumeBookings([$booking->id]);$service->consumeBookings([$booking->id]);});
-    expect($wallet->balances($this->account))->toMatchArray(['available_minor'=>0,'negative_minor'=>-3600])
+    DB::transaction(fn()=>$service->reserve($this->customer,[$booking->id],$quote['id']));
+    expect($wallet->balances($this->account)['customer_credit_pool'])->toMatchArray(['reserved_minor'=>4000,'protected_minor'=>4000])
+        ->and(\App\Services\BookbollTreasury::poolReservations())->toBe(4000);
+    DB::transaction(function()use($service,$booking){$service->consumeBookings([$booking->id]);$service->consumeBookings([$booking->id]);});
+    expect($wallet->balances($this->account))->toMatchArray(['available_minor'=>400,'negative_minor'=>0])
         ->and($wallet->balances($this->account)['customer_credit_pool']['outstanding_minor'])->toBe(0)
         ->and(\App\Models\CustomerBookingCreditUse::where('state','spent')->count())->toBe(1);
     DB::transaction(function()use($service,$booking){$service->cancelBooking($booking,true);$service->cancelBooking($booking,true);});
@@ -1011,7 +1011,7 @@ it('credit-only policy converts unused credit to card once without a second prov
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
     expect($this->gateway->calls)->toBe(1)->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(7500)
-        ->and($ledger->balances($this->account)['cash_minor'])->toBe($company-1000);
+        ->and($ledger->balances($this->account)['cash_minor'])->toBe($company);
     $this->actingAs($this->owner)->postJson($path,array_replace($body,['request_key'=>(string)\Illuminate\Support\Str::uuid()]))->assertForbidden();
 });
 
@@ -1024,7 +1024,8 @@ it('credit-only policy restores failed bank refunds and reserves uncertain outco
     $path='/api/admin/customer-wallets/credits/'.$credit->id.'/bank-refund';
     $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status',$timeout?'unknown':'failed');
     expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe($timeout?0:10000)
-        ->and($ledger->balances($this->account)['cash_minor'])->toBe($before-($timeout?4000:0));
+        ->and($ledger->balances($this->account)['cash_minor'])->toBe($before)
+        ->and($ledger->balances($this->account)['customer_credit_pool']['protected_minor'])->toBe(4000);
     if($timeout) {
         $this->postJson($path,array_replace($body,['request_key'=>(string)\Illuminate\Support\Str::uuid()]))->assertStatus(409);
         $this->gateway->data['refunds']['data'][0]['status']='failed';
@@ -1111,7 +1112,7 @@ it('credit-only policy charges actual bank refund FX to Bookboll and recognizes 
     $service->bankMovement($this->account,$deposit,$bt);
     $this->gateway->data['refunds']['data'][0]['balance_transaction']=$bt['id'];
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
-    expect($ledger->balances($this->account)['cash_minor'])->toBe($before-1005)
+    expect($ledger->balances($this->account)['cash_minor'])->toBe($before-5)
         ->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(7500);
 });

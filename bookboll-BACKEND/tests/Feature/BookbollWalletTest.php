@@ -200,3 +200,26 @@ it('sorts company wallet by record date rather than future paid dates and preser
     $this->getJson($path.'?sort=invalid')->assertStatus(422);
     $this->getJson('/api/admin/bookboll-balance/earnings/'.$new->id.'/link')->assertOk()->assertJsonPath('data.available',true);
 });
+
+it('rejects a pre-existing company quote when its debit would touch protected host credit',function(){
+    $p=bwPayment($this,'event_host','bookboll','event_join');
+    bwClear($this,[$p]);
+    $bank=['recipient_id'=>12,'currency'=>'AUD'];
+    $this->account->update(['bank'=>$bank]);
+    $gateway=Mockery::mock(WiseTreasuryGateway::class);
+    $gateway->shouldReceive('guardSnapshot')->with($bank);
+    $gateway->shouldReceive('connection')->andReturn(['bank'=>$bank,'available_minor'=>9500]);
+    $gateway->shouldNotReceive('create','fund');
+    $service=Mockery::mock(BookbollTreasury::class,[$gateway])->makePartial();
+    $service->shouldReceive('refreshRecordedEvidence')->once();
+    $quote=$this->account->transfers()->create(['request_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'quote_id'=>'customer-pool-check','status'=>'quoted','debit_minor'=>700,'target_minor'=>650,
+        'target_currency'=>'AUD','fee_minor'=>50,'expires_at'=>now()->addMinutes(10),'bank_snapshot'=>$bank,
+        'quote'=>[],'created_by'=>$this->actor->id]);
+    \App\Models\CustomerBookingCredit::create(['user_id'=>$this->actor->id,'payment_id'=>$p->id,
+        'game_id'=>0,'request_id'=>0,'currency'=>'AUD','source_type'=>'event_earnings','amount_minor'=>9000,'available_at'=>now()->addDay()]);
+    expect($this->wallet->balances($this->account)['available_minor'])->toBe(700);
+    expect(fn()=>$service->submit($quote,$service->fingerprint($quote->fresh())))
+        ->toThrow(HttpException::class,'Insufficient funds after protecting customer credit');
+    expect($quote->fresh()->status)->toBe('quoted')->and(BookbollTreasury::poolReservations())->toBe(9000);
+});

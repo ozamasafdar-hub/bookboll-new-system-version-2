@@ -13,7 +13,7 @@ const explanation=computed(()=>{
  const r=props.row
  if(r.credit_kind==='bank'){
   if(r.state?.startsWith('Failed'))return 'The card refund failed. The customer can use the credit again.'
-  if(r.amount_minor>0)return 'This adjustment reduces the cost of the card refund to Bookboll.'
+  if(r.amount_minor>0)return 'The card return was reversed and the credit is back in the pool.'
   return r.state==='Completed'?'Bookboll returned unused credit to the original card. The provider was already charged when the credit was issued.':'The customer’s credit is reserved while the card refund is checked.'
  }
  if(r.credit_kind==='advance'){
@@ -24,7 +24,7 @@ const explanation=computed(()=>{
  if(r.type.includes('_fx'))return 'The exchange rate changed between the original payment and the new purchase. Bookboll covers the difference.'
  if(r.credit_kind==='issued'){
   if(r.amount_minor<0)return 'The original payment was reversed or adjusted. This reduces the credit backing in the statement.'
-  return r.credit_source==='event_earnings'?'The host earned this credit from event payments. They can spend it once released. It cannot go to a bank.':'The customer received credit from a refund. Once the funds clear, the credit reserve determines how much can be paid out.'
+  return r.credit_source==='event_earnings'?'The host earned this credit from event payments. They can spend it once released. It cannot go to a bank.':'The customer received credit from a refund. The full amount stays protected until spent or returned to the original card.'
  }
  if(r.credit_kind==='returned')return r.type==='credit_backing'?'The cancelled purchase restored the original customer credit. The customer can spend it again.':'This cancels the Bookboll share of the credit purchase.'
  if(r.type==='booking_credit_income')return r.business_id?'This is Bookboll’s share of the new sale. The provider receives the rest.':'Bookboll received payment for its own sale from customer credit.'

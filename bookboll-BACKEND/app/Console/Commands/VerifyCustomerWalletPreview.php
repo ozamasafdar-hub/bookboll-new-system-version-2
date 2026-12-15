@@ -34,11 +34,13 @@ class VerifyCustomerWalletPreview extends Command
             $account=app(BookbollTreasury::class)->account('recorded');$before=app(BookbollWallet::class)->balances($account);
             // Ensure this isolated test's company-side refund is funded even if other preview QA rows carry debt.
             $gross=max(10000,(abs((int)$before['negative_minor'])+10000)*10);$fee=intdiv($gross,5);$host=$gross-$fee;
+            $reservedBefore=BookbollTreasury::poolReservations();
             $source=Payment::withoutEvents(fn()=>Payment::forceCreate(['payment_id'=>'QA-CREDIT-'.$id,'user_id'=>$user->id,'source_type'=>'event_join','method'=>'online','type'=>'full','status'=>'paid','amount'=>$gross/40,'currency'=>'QAR','paid_at'=>now(),'charge_id'=>'ch_qa_credit_'.$id,
                 'financial_context'=>['operator'=>'event_host','total_minor'=>$gross*5/2,'host_credit_minor'=>$host*5/2,'platform_fee_minor'=>$fee*5/2,'net_fee_minor'=>$fee*5/2,'processing_fee_policy'=>\App\Services\StripeProcessingFees::POLICY],
                 'processing_cost'=>['status'=>'confirmed','payer'=>'bookboll','settlement_currency'=>'AUD','settlement_payment_minor'=>$gross,'settlement_bookboll_fee_minor'=>$fee,'settlement_fee_minor'=>300,'balance_transaction_id'=>'txn_qa_credit_'.$id]]));
             $credit=Credit::create(['user_id'=>$user->id,'payment_id'=>$source->id,'game_id'=>0,'request_id'=>0,'currency'=>'AUD','amount_minor'=>$host,'native_currency'=>'QAR','native_amount_minor'=>(int)($host*5/2),'available_at'=>now()->addHour()]);
             $available=fn()=>$creditService->statement($user)['backing']['available_minor'];
+            $this->same(BookbollTreasury::poolReservations()-$reservedBefore,$host,'Pending host funds protected at shared bank');
             $this->same($available(),0,'Event must end first');$credit->update(['available_at'=>now()->subHour()]);
             $this->same($available(),0,'Stripe paid alone does not prove Wise receipt');
             $po='po_qa_credit_'.$id;
@@ -47,6 +49,11 @@ class VerifyCustomerWalletPreview extends Command
             DB::table('stripe_wallet_payout_items')->insert(['payout_id'=>$po,'charge_id'=>$source->charge_id,'balance_transaction_id'=>'txn_qa_credit_'.$id,'currency'=>'AUD']);
             DB::table('bookboll_wise_deposits')->insert(['account_id'=>$account->id,'wise_reference'=>'qa-credit-'.$id,'stripe_payout'=>$po,'wise_balance'=>'qa-synthetic-rollback','received_minor'=>$gross-300,'company_minor'=>$fee-300,'received_at'=>now()]);
             $this->same($available(),$host,'Exact source bank evidence releases AUD backing for QAR credit');
+            $company=app(BookbollWallet::class);
+            $cleared=$company->balances($account);
+            $this->same($cleared['cash_minor']-$before['cash_minor'],$fee-300,'Only the net event fee reaches company cash');
+            $this->same($cleared['customer_credit_pool']['protected_minor']-$before['customer_credit_pool']['protected_minor'],$host,'All host earnings remain outside payouts');
+            $this->same($company->statement($account)->where('type','credit_backing')->count(),0,'Company statement excludes customer principal');
             $makeBooking=function(string $operator='provider',int $minor=10000,string $currency='QAR')use($user,$business,$venue,$listing){
                 $ctx=['wallet_version'=>2,'operator'=>$operator,'business_id'=>$business->id,'channel'=>'marketplace','total_minor'=>$minor,'net_fee_minor'=>intdiv($minor,10),'currency'=>$currency];
                 $b=Booking::create(['user_id'=>$user->id,'venue_id'=>$venue->id,'listing_id'=>$listing->id,'date'=>now()->addMonths(2)->toDateString(),'start_time'=>'17:00','end_time'=>'18:00','subtotal'=>$minor/100,'total_price'=>$minor/100,'currency'=>$currency,'status'=>'pending','origin'=>'bookboll_web','payment_method'=>'online_payment']);
@@ -54,9 +61,12 @@ class VerifyCustomerWalletPreview extends Command
                 Payment::create(['payment_id'=>'QA-CREDIT-BOOKING-'.Str::uuid(),'booking_id'=>$b->id,'user_id'=>$user->id,'amount'=>$minor/100,'currency'=>$currency,'status'=>'pending','method'=>'online','type'=>'full','financial_context'=>$ctx]);return $b;
             };
             $b=$makeBooking();$quote=app(CustomerCreditQuote::class)->create($user,'QAR',10000);
-            $creditService->reserve($user,[$b->id],$quote['id']);$creditService->consumeBookings([$b->id]);$creditService->consumeBookings([$b->id]);
+            $creditService->reserve($user,[$b->id],$quote['id']);
+            $this->same(BookbollTreasury::poolReservations()-$reservedBefore,$host,'Checkout reservations remain protected');
+            $creditService->consumeBookings([$b->id]);$creditService->consumeBookings([$b->id]);
             $wallet=$ledger->wallet($business->id,'AUD');$use=CreditUse::where('booking_id',$b->id)->firstOrFail();
             $this->same($available(),$host-4000,'Credit deducted once');
+            $this->same(BookbollTreasury::poolReservations()-$reservedBefore,$host-4000,'Only consumed credit leaves the pool');
             $this->same($ledger->balances($wallet)['available_minor'],0,'Credit earnings cannot pay out during seven-day processing');
             $this->same($ledger->balances($wallet)['under_process_minor'],3600,'Credit share shows under process');
             \Carbon\Carbon::setTestNow(now()->addDays(7));
@@ -73,7 +83,7 @@ class VerifyCustomerWalletPreview extends Command
             $creditService->cancelBooking($b,true);$this->same($use->fresh()->state,'returned','Bookboll returns credit despite a reserved provider payout');
             $this->same($ledger->balances($wallet)['owed_minor'],0,'A payout reservation is not provider debt');
             $this->same(\App\Models\BusinessWalletDebt::where('business_id',$business->id)->count(),0,'Reserved payout refund creates no artificial advance');
-            $this->same(app(BookbollWallet::class)->balances($account)['cash_minor'],$companyBeforeReturn+3600,'Reserved payout refund restores company credit backing exactly');
+            $this->same(app(BookbollWallet::class)->balances($account)['cash_minor'],$companyBeforeReturn-400,'Credit restoration reverses only company commission');
             $payout->update(['status'=>'cancelled']);$creditService->reconcileReturns($b->id);
             $this->same($use->fresh()->state,'returned','Cancelled reservation restores funded credit');
             $this->same($available(),$host,'Refund restores exact AUD debit');

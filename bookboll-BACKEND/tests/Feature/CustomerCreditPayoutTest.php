@@ -53,7 +53,8 @@ it('retains a credit-paid deposit when staff only cancel the booking',function()
 it('moves credit ownership exactly once and makes the provider share eligible for month end',function(){
     $ledger=app(BusinessWalletLedger::class);$this->wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
     expect($ledger->balances($this->wallet)['available_minor'])->toBe(3600)
-        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(6100)
+        ->and(app(BookbollWallet::class)->balances($this->account)['available_minor'])->toBe(2100)
+        ->and(app(BookbollWallet::class)->balances($this->account)['customer_credit_pool']['protected_minor'])->toBe(4000)
         ->and($this->service->statement($this->customer)['balances'][0]['available_minor'])->toBe(4000)
         ->and($this->booking->fresh()->status)->toBe('confirmed');
     $clock=\Carbon\CarbonImmutable::parse('2027-01-01 08:00:00','UTC');

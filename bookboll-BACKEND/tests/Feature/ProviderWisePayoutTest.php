@@ -218,7 +218,7 @@ it('quotes the saved provider bank and shows fee within the wallet debit', funct
 
 it('submits once and records one payout only after Wise reports sent', function () {
     $q=providerQuote(); providerSubmit($q)->assertOk(); providerSubmit($q)->assertOk();
-    Http::assertSentCount(7); // recipient create/read, quote, recipient check, cash, create, fund
+    Http::assertSentCount(8); // Check shared cash at reservation and again before funding.
     expect($this->payout->fresh()->status)->toBe('pending');
     providerRefresh()->assertOk()->assertJsonPath('data.wise.status','processing');
     $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk(); providerRefresh()->assertOk();
@@ -291,6 +291,19 @@ it('records actual sent funds even when a refund after submission creates a nega
     $this->ledger->entry($this->wallet,'later-refund','refund',-3000,now());
     $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk();
     expect($this->ledger->balances($this->wallet)['available_minor'])->toBe(-3000);
+});
+
+it('rejects a reviewed provider payout when customer credit now needs the same cash',function(){
+    $q=providerQuote();
+    $this->cash=10000;
+    $payment=\App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::forceCreate([
+        'payment_id'=>'qa-host-credit','user_id'=>$this->owner->id,'type'=>'full','method'=>'online',
+        'source_type'=>'event_join','status'=>'paid','amount'=>1,'currency'=>'AUD','paid_at'=>now()]));
+    \App\Models\CustomerBookingCredit::create(['user_id'=>$this->owner->id,'payment_id'=>$payment->id,
+        'source_type'=>'event_earnings','game_id'=>0,'request_id'=>0,'currency'=>'AUD','amount_minor'=>100,'available_at'=>now()->addDay()]);
+    expect(BookbollTreasury::poolReservations())->toBe(100);
+    providerSubmit($q)->assertConflict();
+    expect(ProviderWiseTransfer::sole()->submitted_at)->toBeNull();
 });
 
 it('blocks approval after a refund reduces the available balance', function () {

@@ -6,15 +6,14 @@ use App\Models\{Business, BusinessWalletDebt, CustomerBookingCredit as Credit};
 use App\Support\Money;
 use Illuminate\Support\Collection;
 
-/** Read-only ledger projection. Its new rows total the gross credit pool in
- * BookbollWallet. The treasury already records fees, FX, advances and card debits. */
+/** Separate customer principal movements from company fees and advances. */
 final class BookbollCreditStatement
 {
     public function __construct(private CustomerBookingCredit $credits) {}
 
-    public function append(Collection $rows): Collection
+    public function append(Collection $rows, bool $pool): Collection
     {
-        $lots=Credit::with(['payment.paymentRefund','payment.booking','game','request','uses.payment.booking'])->get();
+        $lots=Credit::with(['payment.paymentRefund','payment.booking','game','request','uses.payment.booking','bankRefunds'])->get();
         $byPayment=$lots->keyBy('payment_id');
         $byUse=[];
         $byCredit=$lots->keyBy('id');
@@ -22,12 +21,15 @@ final class BookbollCreditStatement
         foreach ($lots as $credit) {
             $host=$credit->source_type==='event_earnings';
             $label=$host?'Host earnings credited':'Refund credited to customer';
+            if (!$pool) {
+                foreach ($credit->uses as $use) $byUse[$use->id]=[$credit,$use];
+                continue;
+            }
             $state=$credit->blocked_at?'On hold':($credit->available_at->isFuture()?'Pending release':
                 ($this->credits->banked($credit)?'Cleared':'Awaiting settlement'));
             $extra->push($this->movement($credit,null,'issued',$label,$credit->amount_minor,$credit->created_at,$state));
             $spent=0;
             foreach ($credit->uses as $use) {
-                $byUse[$use->id]=[$credit,$use];
                 // A released reservation was never a sale.
                 if (!in_array($use->state,['spent','refund_pending','returned'],true)
                     || ($use->state==='returned' && !$use->settlement_minor)) continue;
@@ -41,7 +43,8 @@ final class BookbollCreditStatement
                 } else $spent+=$part;
             }
             // A spent loss is accounted for separately as a recovery hold.
-            $loss=min(max(0,$credit->amount_minor-$spent),$this->credits->backingLoss($credit));
+            $card=(int)$credit->bankRefunds->whereNotIn('status',['failed','canceled'])->sum('backing_minor');
+            $loss=min(max(0,$credit->amount_minor-$spent-$card),$this->credits->backingLoss($credit));
             if ($loss) $extra->push($this->movement($credit,null,'issued',$host?'Host earnings reversed':'Customer credit reversed',
                 -$loss,$credit->revoked_at ?: $credit->updated_at,'Reversed'));
         }

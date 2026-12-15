@@ -370,46 +370,31 @@ class CustomerBookingCredit
      * to other customers cannot cover a spent-credit source reversal. */
     public function assertPayoutBacking(): void
     {
-        $guaranteed=Credit::where('source_type','refund_credit')->where('metadata->reserve_policy','bookboll_guarantee_v2')->whereNull('revoked_at')->exists()
-            || CreditUse::where('metadata->return_reserve_policy','bookboll_guarantee_v2')->exists();
-        if (!$guaranteed && !$this->backingRisk()['hold_minor']) return;
+        if (!Credit::exists()) return;
         $account=BookbollTreasuryAccount::where('mode','recorded')->first();
         abort_unless($account && app(BookbollWallet::class)->balances($account)['negative_minor']>=0,
             409,'Customer credit backing has a shortfall. Recover or fund it before sending payouts.');
     }
 
-    /** Cleared unused customer-credit backing may finance a company payout.
-     * This is an outstanding customer obligation, never earned company revenue.
-     * Recompute from lots and uses so spend, return and repeated webhooks cannot
-     * issue a second cash credit. The caller holds the common payout-owner lock.
-     */
-    public function companyCreditPool(?array $risk = null): array
+    /** AUD backing belongs to the credit ledger, including holds and host earnings.
+     * Moving credit between available and reserved never changes company cash. */
+    public function protectedPool(): array
     {
-        $result=['cleared_minor'=>0,'outstanding_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,
-            'recorded_minor'=>0,'cleared_unused_minor'=>0,'pending_unused_minor'=>0];
+        $pool=['outstanding_minor'=>0,'cleared_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'card_pending_minor'=>0,'return_pending_minor'=>0];
         foreach (Credit::with(['payment.paymentRefund','uses','game','request','bankRefunds'])->get() as $credit) {
             $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
-            $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used);
+            $bank=$credit->bankRefunds->whereNotIn('status',['failed','canceled']);
+            $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used-(int)$bank->sum('backing_minor'));
+            $pool['return_pending_minor']+=(int)$credit->uses->where('state','refund_pending')->sum('amount_minor');
+            $pool['card_pending_minor']+=(int)$bank->where('status','!=','succeeded')->sum('backing_minor');
             $reserved=min($remaining,(int)$credit->uses->where('state','reserved')->sum('amount_minor'));
-            $bank=(int)$credit->bankRefunds->whereNotIn('status',['failed','canceled'])->sum('backing_minor');
-            $unused=max(0,$remaining-$bank);
-            $result['recorded_minor']+=$remaining;
-            $result['outstanding_minor']+=$unused;
-            // Bank conversions have their own Bookboll cash debit. Keep original backing
-            // in this cash bridge until that debit offsets it; never debit it twice.
-            $result['reserved_minor']+=$reserved;
-            $bucket=$remaining && $this->ready($credit) && $this->banked($credit) ? 'cleared' : 'pending';
-            $result[$bucket.'_minor']+=$remaining-$reserved;
-            $result[$bucket.'_unused_minor']+=max(0,$unused-$reserved);
+            $pool['reserved_minor']+=$reserved;
+            $pool['outstanding_minor']+=$remaining;
+            $bucket=$remaining && $this->ready($credit) && $this->banked($credit) ? 'cleared_minor' : 'pending_minor';
+            $pool[$bucket]+=$remaining-$reserved;
         }
-        // Other lots used to recover a customer's revoked/spent credit are not
-        // also available for a company withdrawal. The remaining debt is held
-        // separately by BookbollWallet::balances.
-        $covered=(int)collect(($risk ?? $this->backingRisk())['entries'])->sum('cleared_backing_minor');
-        $result['cleared_minor']=max(0,$result['cleared_minor']-$covered);
-        $result['cleared_unused_minor']=max(0,$result['cleared_unused_minor']-$covered);
-        $result['outstanding_minor']=max(0,$result['outstanding_minor']-$covered);
-        return $result;
+        $pool['protected_minor']=$pool['outstanding_minor']+$pool['card_pending_minor']+$pool['return_pending_minor'];
+        return $pool;
     }
 
     public function backingLoss(Credit $credit): int

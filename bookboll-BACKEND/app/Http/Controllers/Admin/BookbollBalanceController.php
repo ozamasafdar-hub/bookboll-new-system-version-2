@@ -32,7 +32,6 @@ class BookbollBalanceController extends Controller
         $a = $service->account($r->input('mode','recorded'));
         $rows = collect();
         return sendSuccess('Bookboll balance', [
-            'can_edit_credit_reserve'=>$a->mode==='recorded' && AccountAdministration::isSuperAdmin($r->user()),
             'can_pay_out'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace') && (bool)config('bookboll_balance.wallet_payouts_enabled'), 'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
             'can_simulate'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
             'wise_sandbox_has_destination'=>(bool) config('bookboll_balance.sandbox_recipient_id')
@@ -42,23 +41,6 @@ class BookbollBalanceController extends Controller
                 'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::whereNull('voided_at')->whereNull('conversion->collected_at')->count() : 0],
             'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
         ]);
-    }
-
-    public function creditReserve(Request $r, BookbollTreasury $service)
-    {
-        $this->authorizeActor($r);
-        $input=$r->validate(['percent'=>'required|integer|between:0,100','previous'=>'required|integer|between:0,100']);
-        $account=$service->account('recorded');
-        \Illuminate\Support\Facades\DB::transaction(function () use ($r,$account,$input) {
-            $locked=BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
-            $previous=(int)$locked->credit_reserve_percent;
-            abort_unless($previous===(int)$input['previous'],409,'Another admin changed the reserve. Refresh and review the new amount.');
-            $percent=(int)$input['percent'];
-            if ($previous===$percent) return;
-            $locked->update(['credit_reserve_percent'=>$percent]);
-            AccountAdministration::audit($r,'treasury.credit_reserve_changed','treasury',$locked->id,compact('previous','percent'));
-        });
-        return sendSuccess('Credit reserve saved',['percent'=>(int)$input['percent']]);
     }
 
     public function coverage(Request $r, BookbollTreasury $service, BookbollWallet $wallet)
@@ -155,7 +137,8 @@ class BookbollBalanceController extends Controller
     {
         $this->authorizeActor($r); $d=$this->filters($r);
         $d+=$r->validate(['movement'=>'nullable|in:credit,issued,spent,returned,bank,advance']);
-        $rows=$wallet->statement($service->account('recorded'))->filter(function ($x) use ($d) {
+        $pool=in_array($d['movement']??null,['credit','issued','spent','returned','bank'],true);
+        $rows=$wallet->statement($service->account('recorded'),$pool)->filter(function ($x) use ($d) {
             if (!empty($d['movement']) && (empty($x['credit_kind']) || ($d['movement']!=='credit' && $x['credit_kind']!==$d['movement']))) return false;
             $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();
             return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',array_map(fn($key)=>$x[$key]??'', ['description','payment_ref','booking_ref','listing_name','venue_name','checkout_search']))),mb_strtolower($d['search'])))
