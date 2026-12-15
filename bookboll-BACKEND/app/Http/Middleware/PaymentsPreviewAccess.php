@@ -63,6 +63,9 @@ class PaymentsPreviewAccess
         // ownership checks still apply and deliveries remain disabled in preview.
         if ($request->isMethod('POST') && preg_match('#^api/membership-payment/[0-9a-fA-F-]{36}/checkout$#D', $request->path())) return $next($request);
         if ($request->is('api/customer/booking-claims/inspect', 'api/customer/booking-claims/claim', 'api/customer/booking-payment-links/inspect', 'api/customer/booking-payment-links/checkout')) return $next($request);
+        // Read-only invitation preview sends the secret in the body to keep it out of URLs.
+        // Joining and managing the link still require an authenticated customer.
+        if ($request->isMethod('POST') && preg_match('#^api/marketplace/games/[0-9a-fA-F-]{36}/check-player-link$#D', $request->path())) return $next($request);
         $user = Auth::guard('sanctum')->user();
         if (!$user && !in_array($request->method(), ['GET','HEAD','OPTIONS'], true)) {
             return response()->json(['success'=>false,'message'=>'Sign in to save changes.'],401);

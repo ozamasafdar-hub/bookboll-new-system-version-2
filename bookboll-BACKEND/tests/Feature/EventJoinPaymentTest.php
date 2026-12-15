@@ -89,6 +89,18 @@ beforeEach(function () {
 
 afterEach(function () { Model::setEventDispatcher($this->events); DB::disconnect('sqlite'); });
 
+it('lets signed-out preview visitors inspect a private invitation but requires sign-in to join', function () {
+    $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
+    config(['preview.enabled'=>true, 'preview.workspace'=>true]);
+    $id = $this->game->uuid;
+    $token = app(GamePlayerLinks::class)->settings($this->host, $id)->getData(true)['data']['token'];
+    $this->postJson("/api/marketplace/games/$id/check-player-link", ['token'=>$token])
+        ->assertOk()->assertJsonPath('data.auto_approve', false)->assertJsonMissing(['token'=>$token]);
+    $this->postJson("/api/customer/games/$id/join-by-link", ['token'=>$token, 'auto_approve'=>false])->assertUnauthorized();
+    $this->postJson("/api/customer/games/$id/player-link")->assertUnauthorized();
+    expect(GameJoinRequest::count())->toBe(0);
+});
+
 it('checks the authenticated private invitation endpoints and keeps credentials out of public responses', function () {
     // The in-memory event fixture has no deployment approval documents.
     $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
