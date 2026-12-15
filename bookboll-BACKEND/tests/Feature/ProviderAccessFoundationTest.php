@@ -16,16 +16,18 @@ function providerFixture():array{
 }
 it('keeps provider defaults and hard ceilings consistent for all roles',function(){
  foreach(C::providerRoles() as $role){$u=providerActor($role,['custom_permissions'=>['grant'=>C::all()]]);
- foreach([C::REFUND_STRIPE,C::VIEW_CUSTOMER_WALLETS,C::MANAGE_CREDIT_HOLDS,C::PLATFORM_ADMIN,C::MANAGE_GEOGRAPHY] as $cap)expect($u->hasCapability($cap))->toBeFalse();
+ foreach([C::REFUND_CREDIT,C::REFUND_STRIPE,C::VIEW_CUSTOMER_WALLETS,C::MANAGE_CREDIT_HOLDS,C::PLATFORM_ADMIN,C::MANAGE_GEOGRAPHY] as $cap)expect($u->hasCapability($cap))->toBeFalse();
  if($role!=='provider_admin')expect($u->hasCapability(C::MANAGE_PAYOUTS))->toBeFalse();
  if(in_array($role,['provider_viewer','guard']))foreach([C::MANAGE_BOOKINGS,C::ACCEPT_PAYMENTS,C::REFUND_CREDIT,C::EXPORT_PAYMENTS] as $cap)expect($u->hasCapability($cap))->toBeFalse();
  }
  foreach(['facility_admin','provider_supervisor','staff'] as $role){$u=providerActor($role);expect($u->hasCapability(C::ACCEPT_PAYMENTS))->toBeTrue()->and($u->hasCapability(C::VIEW_WALLET))->toBeFalse()->and($u->hasCapability(C::EXPORT_BOOKINGS))->toBeFalse();}
 });
-it('requires an explicit credit refund grant for operational staff and respects revoked prerequisites',function(){
+it('ignores legacy provider refund grants and respects payment export prerequisites',function(){
  [$owner,$b]=providerFixture();$staff=providerActor('staff',['owner_user_id'=>$owner->id]);
  expect(PaymentRefundAccess::canRefund($staff))->toBeFalse();
- $staff->update(['custom_permissions'=>['grant'=>[C::REFUND_CREDIT,C::EXPORT_PAYMENTS]]]);expect(PaymentRefundAccess::canRefund($staff->fresh()))->toBeTrue();
+ $staff->update(['custom_permissions'=>['grant'=>[C::REFUND_CREDIT,C::EXPORT_PAYMENTS]]]);
+ expect(PaymentRefundAccess::canRefund($staff->fresh()))->toBeFalse()
+  ->and($staff->fresh()->hasCapability(C::EXPORT_PAYMENTS))->toBeTrue();
  $staff->update(['custom_permissions'=>['grant'=>[C::REFUND_CREDIT,C::EXPORT_PAYMENTS],'revoke'=>[C::VIEW_PAYMENTS]]]);
  foreach([C::REFUND_CREDIT,C::ACCEPT_PAYMENTS,C::EXPORT_PAYMENTS] as $cap)expect($staff->fresh()->hasCapability($cap))->toBeFalse();
 });
@@ -37,7 +39,11 @@ it('does not turn an owner venue-creation pivot into a wallet or team restrictio
  expect(AccessScope::pinnedVenueIds($owner))->toBe([])
   ->and(AccessScope::allowedVenueIds($owner))->toEqualCanonicalizing([$venue->id,$otherVenue->id]);
  $this->actingAs($owner)->getJson('/api/admin/business-wallets')->assertOk();
- $this->putJson('/api/business/team/'.$staff->id,['custom_permissions'=>['grant'=>[C::REFUND_CREDIT]]])->assertOk();
+ $this->putJson('/api/business/team/'.$staff->id,['custom_permissions'=>['grant'=>[C::REFUND_CREDIT]]])
+  ->assertUnprocessable()->assertJsonValidationErrors('custom_permissions');
+ $this->putJson('/api/business/team/'.$staff->id,['custom_permissions'=>['grant'=>[C::EXPORT_PAYMENTS]]])->assertOk();
+ expect($staff->fresh()->hasCapability(C::EXPORT_PAYMENTS))->toBeTrue()
+  ->and(PaymentRefundAccess::canRefund($staff->fresh()))->toBeFalse();
 });
 
 it('scopes legacy booking and payment exports to assigned listings', function () {
