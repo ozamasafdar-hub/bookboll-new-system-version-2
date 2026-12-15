@@ -39,12 +39,12 @@ test('failed city requests clear stale fees and provide a retry without guessing
  succeeds=true;await p.loadCities();assert.equal(p.cityError.value,'');assert.deepEqual(p.cities.value,[{id:3}])
 })
 
-test('published fee types keep marketplace memberships, website links and offline collections distinct', async()=>{
- const fees={facility:10,program:9.5,site:0,booking_offline:4}
+test('published fee types keep marketplace memberships, website sales and dashboard links distinct', async()=>{
+ const fees={facility:10,program:9.5,site:0,booking_collection:5,membership_collection:6}
  const p=page(async()=>({success:true,data:{countries:[],global:{rates:fees}}}))
  await p.loadCountries()
- assert.deepEqual(publicFeeTypes.map(f=>formatFee(p.global.value.rates[f.key])),['10%','9.5%','0%','4%'])
- assert.ok(publicFeeTypes.find(f=>f.key==='site').basis.includes('QR'))
+ assert.deepEqual(publicFeeTypes.map(f=>formatFee(p.global.value.rates[f.key])),['10%','9.5%','0%','5%','6%'])
+ assert.ok(publicFeeTypes.find(f=>f.key==='membership_collection').basis.includes('QR'))
  assert.equal(formatFee(null),'—')
  assert.equal(formatFee(undefined),'—')
 })

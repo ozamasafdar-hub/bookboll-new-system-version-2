@@ -12,7 +12,7 @@ useSeo({
 })
 
 const { policies, failed, reload } = useBookingPolicies()
-const UPDATED = '4 December 2026'
+const UPDATED = '16 December 2026'
 
 const SECTIONS = [
   { id: 'about', n: 1, title: 'About these terms' },
@@ -92,7 +92,8 @@ const SECTIONS = [
           <li><b>Bank charges and online payment gateway fees.</b> {{ refundFeeRule }} Your card issuer may apply its own exchange rate if your account currency differs from the checkout currency.</li>
           <li>My bookings shows the deadline for your booking in the venue’s time zone. Within the refundable window, you can request a refund of your full online payment or any separately paid online balance. The venue handles money paid directly to it. Contact the venue or Bookboll if a payment needs reconciliation.</li>
           <li v-if="policies?.noshow_policy" class="public-notice">{{ policies.noshow_policy }}</li>
-          <li><b>Bookboll credit refunds.</b> Eligible refunds are issued to your Bookboll wallet in the original payment currency. Unused refund credit may be returned to the original online payment method by Bookboll platform staff on request; contact @bookboll.qa on Instagram from your wallet. Spent or reserved credit cannot also be refunded to your bank. Event earnings and loyalty rewards cannot be withdrawn. Provider-issued refunds retain the original platform fee, charged to the provider wallet and recovered from future payouts if necessary. Eligible customer cancellations do not charge that platform fee to the provider. Original payment processing costs remain with their recorded payer.</li>
+          <li><b>Bookboll credit refunds.</b> Eligible payments return to your wallet in the original currency. You can ask Bookboll to return unused refund credit to your original payment method. Only a Platform Admin or Super Admin can do this. Spent or reserved credit, event earnings and loyalty rewards are ineligible.</li>
+          <li><b>Direct refunds.</b> Providers cannot issue credits or card refunds through Bookboll. If you arrange a refund directly with a provider, check your wallet and payment history first to avoid a duplicate refund.</li>
           <li><b>Refund timing.</b> Refunds to the original payment method usually arrive within 5–10 business days after issue. Your bank may take longer. Credit does not change whether a booking is refundable.</li>
           <li><b>If the provider cancels on you</b> (court closed, class cancelled), contact the provider: rebooking, credit or any money back for amounts they hold is handled by them under their own policy and the law that applies to them.</li>
           <li>Loyalty points redeemed on a booking the provider cancels may be re-credited by Bookboll at its discretion.</li>

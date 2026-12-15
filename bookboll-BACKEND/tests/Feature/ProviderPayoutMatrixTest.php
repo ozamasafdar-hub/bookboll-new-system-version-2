@@ -8,7 +8,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-it('reconciles separate provider payout ledgers with full payments, deposits, refunds and cancelled offline fees', function () {
+it('reconciles separate provider payout ledgers with full payments, deposits, refunds and fee-free offline bookings', function () {
     Storage::fake('local');
     // RefreshDatabase has already opened the disposable test connection.
     // The command checks the config name; no connection is purged or reopened.
@@ -31,8 +31,7 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         $fixture['before_request']=$ledger->balances($fixtureWallet);
         $fixture['payout_id']=$ledger->requestMonthEnd($fixtureWallet)->id;
         $fixture['after_request']=$ledger->balances($fixtureWallet);
-        // The assessed offline charge on QAR 100 is QAR 4, or AUD 1.60 at the fixture's 0.40 settlement rate.
-        $amount = ($i === 0 ? 2800 : 5800) - 160;
+        $amount = $i === 0 ? 2800 : 5800;
         expect($fixture['before_request']['available_minor'])->toBe($amount)
             ->and($fixture['before_request']['on_hold_minor'])->toBe(3400)
             ->and($fixture['after_request']['awaiting_payout_minor'])->toBe($amount)
@@ -50,9 +49,7 @@ it('reconciles separate provider payout ledgers with full payments, deposits, re
         $summary = $this->getJson('/api/admin/payments/dashboard'.$query)->assertOk()->json('data.summary');
         expect($this->getJson('/api/admin/payments/analytics'.$query)->assertOk()->json('data.summary'))->toBe($summary);
         $totals = collect($summary)->firstWhere('currency','QAR');
-        // The wallet deducts the assessment immediately. Payment totals include
-        // the QAR 4 offline fee only once it has actually been collected.
-        expect((int)$w->entries()->where('type','offline_fee')->sum('amount_minor'))->toBe(-160);
+        expect($w->entries()->where('type','offline_fee')->exists())->toBeFalse();
         expect((float)$totals['platform_fees'])->toBe($i === 0 ? 30.0 : 50.0)
             ->and((float)$totals['provider_received'])->toBe($i === 0 ? 155.0 : 230.0);
         foreach (Payment::where('financial_context->business_id',$fixture['business_id'])->where('source_type','wallet_fee')->get() as $charge) {

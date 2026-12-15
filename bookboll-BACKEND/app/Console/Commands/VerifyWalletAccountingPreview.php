@@ -156,7 +156,9 @@ class VerifyWalletAccountingPreview extends Command
                 }
             };app()->instance(StripeRefundGateway::class,$fake);
             $refunds=app(PaymentRefundService::class);$pv=$refunds->preview($admin,$cp->id);
-            $refunds->refund($admin,$cp->id,$pv['fingerprint'],'requested_by_customer','provider','bookboll_credit');
+            $this->same($pv['fee_options']['provider']['provider_debit_minor'],4200,'Provider covers both fees');
+            $this->same($pv['fee_options']['bookboll']['provider_debit_minor'],3567,'Bookboll covers both fees');
+            $refunds->refund($admin,$cp->id,$pv['fingerprint'],'requested_by_customer','customer','bookboll_credit',true,null,[],'provider');
             $this->same($fake->calls,0,'Credit refund never calls Stripe');
             $this->same($ledger->balances($cw)['owed_minor'],633,'Provider credit refund retains original platform fee');
             $credit=\App\Models\CustomerBookingCredit::where('payment_id',$cp->id)->where('source_type','refund_credit')->firstOrFail();
@@ -167,6 +169,39 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($ledger->balances($cw)['owed_minor'],633,'Bank conversion does not debit provider again');
             $statement=app(\App\Services\CustomerBookingCredit::class)->statement(User::findOrFail($credit->user_id));
             $this->same(collect($statement['entries'])->firstWhere('id',$credit->id)['remaining_minor'],0,'Bank refund consumes customer credit');
+            $actor = function(string $role): User {
+                Role::findOrCreate($role,'web');
+                $user = User::withoutEvents(fn()=>User::create(['name'=>'QA refund permissions','email'=>'qa-refund-'.Str::uuid().'@example.invalid',
+                    'password'=>bcrypt(Str::random(40)), 'status'=>'active']));
+                $user->assignRole($role);
+                return $user;
+            };
+            [$sale,$charge,$wallet]=$this->membership();
+            $this->cleared($sale,$wallet,$charge);
+            $fake->value=$charge;
+            $platform=$actor('admin');
+            $provider=$actor('provider_admin');
+            $staff=$actor('platform_staff');
+            $this->same(\App\Support\PaymentRefundAccess::canRefund($provider),false,'Provider cannot issue credit');
+            $review=$refunds->preview($platform,$sale->id);
+            $refunds->refund($platform,$sale->id,$review['fingerprint'],'requested_by_customer','provider','bookboll_credit',true,null,[],'bookboll');
+            $this->same($ledger->balances($wallet)['owed_minor'],0,'No fees owed when Bookboll covers costs');
+            $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Seller returns only the original net sale');
+            $this->same(app(\App\Services\BookbollWallet::class)->receipt($sale->fresh())['amount_minor'],-213,'Only processing expense remains with Bookboll');
+            $lot=\App\Models\CustomerBookingCredit::where('payment_id',$sale->id)->where('source_type','refund_credit')->sole();
+            foreach ([$provider,$staff] as $blocked) {
+                try {
+                    $bankRefunds->issue($blocked,$lot->id,10000,'credit-bank:'.Str::uuid(),'QA role check');
+                    throw new \RuntimeException('Unexpected card access');
+                } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+                    $this->same($e->getStatusCode(),403,'Card refund denied before gateway');
+                }
+            }
+            $this->same($fake->calls,1,'Blocked roles cannot reach the processor');
+            $result=$bankRefunds->issue($platform,$lot->id,10000,'credit-bank:'.Str::uuid(),'QA original card conversion');
+            $this->same($result->status,'succeeded','Platform admin can return unused credit');
+            $this->same($fake->calls,2,'One card return per sale');
+            $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Card return preserves the seller reversal');
             $this->info(json_encode(['wallet_accounting'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;

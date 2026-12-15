@@ -136,7 +136,7 @@ it('reserves credit on a renewal draft only with consent and applies it once',fu
     expect(CreditUse::first()->state)->toBe('returned');
 });
 
-it('pays an event entirely with credit and returns the same lots only when the host cancels',function(bool $hostCancels){
+it('preserves the source of credit-only event payments under the cancellation policy',function(string $scenario){
     $game=\App\Models\HostedGame::create(['host_customer_id'=>$this->owner->uuid,'host_name'=>$this->owner->name,'title'=>'Credit event',
         'game_date'=>now()->addWeek()->toDateString(),'start_time'=>'18:00:00','end_time'=>'19:00:00','max_players'=>4,'price_per_person'=>100,
         'currency'=>'AUD','payment_model_version'=>2,'payment_mode'=>'full_online','published_at'=>now(),
@@ -150,14 +150,26 @@ it('pays an event entirely with credit and returns the same lots only when the h
     $hostCredit=Credit::where('user_id',$this->owner->id)->sole();
     expect($hostCredit->native_amount_minor)->toBe(9000)->and($hostCredit->amount_minor)->toBe(9000)
         ->and(app(CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['pending_minor'])->toBe(9000);
-    $service->cancelRequest($hostCancels?$this->owner:$this->buyer,$request);
-    $service->cancelRequest($hostCancels?$this->owner:$this->buyer,$request->fresh());
+    expect(fn()=>$service->cancelRequest($this->owner,$request))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'Contact this player');
+    expect($request->fresh()->status)->toBe('accepted')->and($hostCredit->fresh()->revoked_at)->toBeNull();
+    $returned=$scenario!=='late';
+    if ($scenario==='whole event') {
+        $game->update(['status'=>'cancelled']);
+        $service->cancelEvent($game);
+        $service->cancelEvent($game);
+    } else {
+        if (!$returned) $this->travelTo($service->creditDeadline($game)->addSecond());
+        $service->cancelRequest($this->buyer,$request);
+        $service->cancelRequest($this->buyer,$request->fresh());
+        $this->travelBack();
+    }
+    expect(Credit::where('user_id',$this->buyer->id)->sole()->id)->toBe($this->credit->id);
     expect($hostCredit->fresh()->revoked_at)->not->toBeNull()
-        ->and(CreditUse::first()->state)->toBe($hostCancels?'returned':'spent')
-        ->and(app(CustomerBookingCredit::class)->statement($this->buyer)['balances'][0]['available_minor'])->toBe($hostCancels?10000:0);
+        ->and(CreditUse::first()->state)->toBe($returned?'returned':'spent')
+        ->and(app(CustomerBookingCredit::class)->statement($this->buyer)['balances'][0]['available_minor'])->toBe($returned?10000:0);
     $account=app(BookbollTreasury::class)->account('recorded');
-    expect((int)$account->entries()->whereIn('type',['event_credit_income','event_credit_return','event_credit_forfeited'])->sum('amount_minor'))->toBe($hostCancels?0:10000);
-})->with([false,true]);
+    expect((int)$account->entries()->whereIn('type',['event_credit_income','event_credit_return','event_credit_forfeited'])->sum('amount_minor'))->toBe($returned?0:10000);
+})->with(['early','late','whole event']);
 
 it('settles only the card remainder of a split event payment or releases credit on expiry',function(bool $paid){
     $this->credit->update(['amount_minor'=>4000,'native_amount_minor'=>4000]);
