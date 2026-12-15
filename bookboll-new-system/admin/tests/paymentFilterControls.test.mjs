@@ -72,8 +72,8 @@ test('fee choices use the posted method, status, rate and fee types in the fee r
 })
 
 
-test('both payment perspectives and analytics expose the same five fee types', () => {
-  const expected=['booking_platform_fee','membership_platform_fee','retained_refund_fee','event_fee','offline_system_fee'];
+test('both payment perspectives and analytics expose online collection fees and historical offline fees', () => {
+  const expected=['online_collection_fee','booking_platform_fee','membership_platform_fee','retained_refund_fee','event_fee','offline_system_fee'];
   for(const platform of [true,false]) for(const fees of [true,false]) {
     assert.deepEqual(filterChoices(base(),data,platform,fees).fee_kind.map(x=>x.value),expected);
   }
