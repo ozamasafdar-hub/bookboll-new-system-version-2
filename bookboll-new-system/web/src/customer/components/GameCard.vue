@@ -1,15 +1,24 @@
 <script setup>
-/**
- * GameCard — Luma-style TEXT-FIRST event card: time · type, title, host, venue,
- * going-avatars, price + Join. No cover image on the card by design — photos live
- * on the event detail page (the card reads faster and fits more events per screen).
- */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Gift, Tag, ChevronRight, MapPin, Users } from 'lucide-vue-next'
 import { fmt12 } from '../../lib/slots.js'
 import { avatarColor } from '../../lib/avatarColor.js'
 import { meetupState, STATE_META } from '../../customer/meetup.js'
 const props = defineProps({ game: { type: Object, required: true }, preview: Boolean })
+
+// Only the homepage carousel and Events grid use cover thumbnails. Prefer
+// the resized cover, then the same first original shown on the detail page.
+const coverSources = computed(() => {
+  if (!props.preview) return []
+  const { cover, images, photos, photo_url } = props.game
+  const valid = url => typeof url === 'string' && url.trim()
+  const first = list => Array.isArray(list) && list.find(valid)
+  const original = first(images) || first(photos) || photo_url
+  return [...new Set([cover, original].filter(valid).map(url => url.trim()))]
+})
+const coverIndex = ref(0)
+const coverUrl = computed(() => coverSources.value[coverIndex.value])
+watch(coverSources, () => { coverIndex.value = 0 })
 // Lifecycle chip — only shown when it says something beyond "open for joins".
 const lifeState = computed(() => meetupState(props.game))
 const lifeMeta = computed(() => lifeState.value !== 'open' ? STATE_META[lifeState.value] : null)
@@ -52,7 +61,7 @@ const activity = computed(() => {
 </script>
 
 <template>
-  <router-link :to="link" class="gc" :class="[topClass, { 'gc-preview': preview }]">
+  <router-link :to="link" class="gc" :class="[topClass, { 'gc-preview': preview, 'gc-with-cover': coverUrl }]">
     <div v-if="preview" class="gc-schedule">
       <time v-if="date" class="gc-calendar" :datetime="game.game_date">
         <span>{{ date.toLocaleDateString('en-US', { month: 'short' }) }}</span>
@@ -71,6 +80,8 @@ const activity = computed(() => {
       <span class="gc-type" :class="topClass">{{ typeLabel }}<template v-if="game.sport"> · {{ game.sport }}</template></span>
       <span v-if="membersOnly" class="gc-mem" title="Community members only — join the community to join this event">Members</span>
     </div>
+    <img v-if="coverUrl" :key="coverUrl" class="gc-cover" :src="coverUrl" alt=""
+      loading="lazy" decoding="async" width="92" height="92" @error="coverIndex++" />
     <div class="gc-title">{{ game.title || game.sport || typeLabel }}</div>
     <div class="gc-context">
       <div v-if="game.communityName || game.hostName" class="gc-host">
@@ -231,11 +242,38 @@ const activity = computed(() => {
 .gc-preview .gc-price b { font-size: 16px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .gc-preview .gc-join { background: #1d55da; padding: 0 13px 0 16px; min-height: 40px; gap: 5px; font-size: 14px; font-weight: 700; border-radius: 10px; }
 .gc-preview:hover .gc-join { background: #1744b0; }
+.gc-preview.gc-with-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto auto auto;
+  column-gap: 13px;
+}
+.gc-with-cover :is(.gc-schedule, .gc-spacer, .gc-foot) { grid-column: 1 / -1; }
+.gc-cover {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  align-self: center;
+  margin-top: 15px;
+  width: clamp(64px, 24cqw, 88px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.gc-with-cover .gc-title { align-self: start; }
+.gc-with-cover .gc-context { min-width: 0; }
+@container (max-width: 350px) {
+  .gc-with-cover .gc-go-av { display: none; }
+  .gc-with-cover .gc-go-t { margin: 0; }
+}
 @media (max-width: 760px) {
   .gc.gc-preview { padding: 14px; max-width: 94%; }
   .gc-preview .gc-join { min-height: 44px; }
 }
 @container (max-width: 310px) {
+  .gc-cover { grid-row: 2; width: 56px; }
+  .gc-with-cover .gc-context { grid-column: 1 / -1; }
   .gc-schedule { gap: 8px; }
   .gc-when strong { font-size: 14px; }
   .gc-when span { font-size: 12px; }
