@@ -2884,7 +2884,9 @@ class CustomerGameService
     {
         $ids      = $games->pluck('id')->all();
         $requests = $ids
-            ? GameJoinRequest::whereIn('game_id', $ids)->where('status', 'accepted')->get()
+            ? GameJoinRequest::whereIn('game_id', $ids)
+                ->where(fn ($q) => $q->where('status', 'accepted')->orWhere(fn ($hold) => $hold->activeHold()))
+                ->get()->groupBy('game_id')
             : collect();
 
         $venues = Venue::whereIn('id', $games->pluck('location_id')->filter()->unique())->get()->keyBy('id');
@@ -2896,7 +2898,8 @@ class CustomerGameService
 
         return $games->map(function (HostedGame $g) use ($requests, $venues, $hosts, $communities, $variants) {
             $community = $g->community_id ? $communities->get($g->community_id) : null;
-            $going = $requests->where('game_id', $g->id);
+            $places = $requests->get($g->id, collect());
+            $going = $places->where('status', 'accepted');
             $host  = $hosts->get($g->host_customer_id);
             $venue = $g->location_id ? $venues->get($g->location_id) : null;
 
@@ -2911,6 +2914,7 @@ class CustomerGameService
                 'locationName'    => $venue?->name ?? '',
                 'locationAddress' => $venue?->address ?? '',
                 'joinedCount'     => $going->count(),
+                'heldCount'       => $places->count() - $going->count(),
                 // Legacy rows point at customers that were never migrated, so the
                 // name saved on the row is the dependable one.
                 'hostName'        => $host?->name ?: (string) $g->host_name,

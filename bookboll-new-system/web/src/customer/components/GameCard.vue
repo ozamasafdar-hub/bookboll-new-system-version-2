@@ -33,7 +33,7 @@ const availability = computed(() => {
   if (lifeState.value === 'waitlisted' && !canQueue.value) return 'Full'
   if (lifeMeta.value) return lifeMeta.value.label
   if (isTourn.value || !Number(props.game.max_players) || props.game.joinedCount == null) return ''
-  const left = Number(props.game.max_players) - Number(props.game.joinedCount)
+  const left = Number(props.game.max_players) - Number(props.game.joinedCount) - Number(props.game.heldCount || 0)
   return left > 0 ? left + (left === 1 ? ' spot left' : ' spots left') : ''
 })
 const action = computed(() => {

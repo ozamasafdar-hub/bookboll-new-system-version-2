@@ -69,6 +69,15 @@ it('rejects an unexpected live Stripe response', function () {
     expect(fn()=>(new WorkspaceStripeClient($inner))->request('get','https://api.stripe.com/v1/charges',['Authorization: Bearer sk_test_QaOnly'],[],false))->toThrow(\Stripe\Exception\ApiConnectionException::class);
 });
 
+it('allows only a specific event checkout POST to resume in the test workspace', function () {
+    $url = '/api/customer/games/'.Illuminate\Support\Str::uuid().'/checkout';
+    expect(WorkspaceStripeSandbox::allowsBookingRoute(Request::create($url,'POST')))->toBeTrue()
+        ->and(WorkspaceStripeSandbox::allowsBookingRoute(Request::create($url,'GET')))->toBeFalse()
+        ->and(WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/api/customer/games/invalid/checkout','POST')))->toBeFalse();
+    config(['preview.stripe_sandbox'=>false]);
+    expect(WorkspaceStripeSandbox::allowsBookingRoute(Request::create($url,'POST')))->toBeFalse();
+});
+
 it('allows customer checkout and the exact dashboard collection link in sandbox', function () {
     foreach ([['POST','api/customer/payments/create-checkout-session'],['POST','api/customer/loyalty/checkout-quote'],['GET','api/customer/payments/checkout-session/cs_test_Qa'],['POST','api/customer/payments/checkout-session/cs_test_Qa/abandon']] as [$method,$path]) {
         expect(WorkspaceStripeSandbox::allowsBookingRoute(Request::create('/'.$path,$method)))->toBeTrue();

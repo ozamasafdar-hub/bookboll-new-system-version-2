@@ -89,6 +89,17 @@ beforeEach(function () {
 
 afterEach(function () { Model::setEventDispatcher($this->events); DB::disconnect('sqlite'); });
 
+it('counts live checkout holds separately from confirmed players and releases them on expiry', function () {
+    $row = GameJoinRequest::create(['game_id'=>$this->game->id, 'joiner_customer_id'=>$this->joiner->uuid,
+        'status'=>'payment_pending', 'payment_status'=>'pending', 'seat_reserved_until'=>now()->addMinutes(3)]);
+    $holds = fn () => GameJoinRequest::activeHold()->where('game_id', $this->game->id)->count();
+    expect($holds())->toBe(1)->and($this->service->occupied($this->game))->toBe(1);
+    $this->travel(4)->minutes();
+    expect($holds())->toBe(0)->and($this->service->occupied($this->game))->toBe(0);
+    $row->update(['status'=>'accepted', 'payment_status'=>'paid', 'seat_reserved_until'=>null]);
+    expect($holds())->toBe(0)->and($this->service->occupied($this->game))->toBe(1);
+});
+
 it('lets signed-out preview visitors inspect a private invitation but requires sign-in to join', function () {
     $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
     config(['preview.enabled'=>true, 'preview.workspace'=>true]);

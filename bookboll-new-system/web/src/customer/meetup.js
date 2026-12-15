@@ -54,7 +54,7 @@ export function meetupState(g, acceptedCount = null, now = new Date()) {
   if (lock && now >= lock) return 'locked'
   const cap = Number(g.max_players) || 0
   const joined = acceptedCount == null ? Number(g.joinedCount) || 0 : acceptedCount
-  if (cap > 0 && joined >= cap) return 'waitlisted'
+  if (cap > 0 && joined + Number(g.heldCount || 0) >= cap) return 'waitlisted'
   return 'open'
 }
 

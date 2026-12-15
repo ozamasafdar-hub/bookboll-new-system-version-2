@@ -45,6 +45,11 @@ class GameJoinRequest extends Model
         'updated_at'   => 'datetime',
     ];
 
+    public function scopeActiveHold(\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        $query->where('status', 'payment_pending')->where('seat_reserved_until', '>', now());
+    }
+
     public function game(): BelongsTo
     {
         return $this->belongsTo(HostedGame::class, 'game_id');

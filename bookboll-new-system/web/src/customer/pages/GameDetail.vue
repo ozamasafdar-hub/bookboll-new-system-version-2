@@ -173,7 +173,7 @@ const isUnlimited = computed(() => game.value && !Number(game.value.max_players)
 const spotsLeft = computed(() => {
   if (!game.value) return 0
   if (isUnlimited.value) return Infinity
-  return Math.max(0, game.value.max_players - (game.value.joinedCount || 0))
+  return Math.max(0, game.value.max_players - (game.value.joinedCount || 0) - (game.value.heldCount || 0))
 })
 const isHangout = computed(() => game.value?.game_type === 'event')
 const typeWord = computed(() => game.value?.game_type === 'tournament' ? 'tournament' : isHangout.value ? 'hangout' : 'game')
@@ -240,7 +240,10 @@ const images = computed(() => {
 const cover = computed(() => images.value[0] || '')
 const eventDate = computed(() => game.value?.game_date ? new Date(game.value.game_date + 'T00:00:00') : null)
 const eventStatus = computed(() => {
-  if (lifeState.value === 'waitlisted') return game.value.allow_waitlist === false ? 'Full' : 'Waitlist open'
+  if (lifeState.value === 'waitlisted') {
+    if (game.value.allow_waitlist !== false) return 'Waitlist open'
+    return game.value.heldCount ? 'All remaining spots held' : 'Full'
+  }
   if (lifeState.value === 'open' && !isUnlimited.value) return spotsLeft.value === 1 ? '1 spot left' : spotsLeft.value + ' spots left'
   return lifeMeta.value.label
 })
