@@ -27,7 +27,7 @@ import { validateHostMedia } from '../../lib/hostMedia.js'
 import LiabilityWaiver from '../components/LiabilityWaiver.vue'
 import VenueBrowse from '../components/VenueBrowse.vue'
 import CustomFormBuilder from '../../components/CustomFormBuilder.vue'
-import { ArrowLeft, ArrowRight, Trophy, Gamepad2, Info, Sparkles, Check, MapPin, Clock, UsersRound, Loader, Calendar, Building2, X, Plus, Pencil, Gift, EyeOff, ImagePlus, Copy, Share2, ShieldCheck, CreditCard, Banknote, Zap, RefreshCw, Hourglass, CalendarDays } from 'lucide-vue-next'
+import { ChevronDown, ArrowLeft, ArrowRight, Trophy, Gamepad2, Info, Sparkles, Check, MapPin, Clock, UsersRound, Loader, Calendar, Building2, X, Plus, Pencil, Gift, EyeOff, ImagePlus, Copy, Share2, ShieldCheck, CreditCard, Banknote, Zap, RefreshCw, Hourglass, CalendarDays } from 'lucide-vue-next'
 import { subcategoriesFor } from '../../lib/venueCategories.js'
 import { uploadImage } from '../../lib/imageUpload.js'
 import { durationLabel, SLOT_DURATIONS, toMinutes, endMinutes } from '../../lib/slots.js'
@@ -65,7 +65,7 @@ const venues = ref([])
 
 // shared basics
 const f = ref({
-  title: '', sport: '', skill_level: 'all', description: '', images: [],
+  title: '', sport: '', sportListingId: '', skill_level: 'all', description: '', images: [],
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
   deposit_per_person: '',
@@ -337,15 +337,54 @@ const ACTIVITY_OPTIONS = [
   ...SPORT_OPTIONS,
 ]
 const sportChoices = computed(() => type.value === 'event' ? ACTIVITY_OPTIONS : SPORT_OPTIONS)
+const listingSport = ref('')
 const sportOpen = ref(false)
+const sportQuery = ref('')
+const sportIndex = ref(-1)
 const filteredSports = computed(() => {
-  const q = (f.value.sport || '').trim().toLowerCase()
-  if (!q) return sportChoices.value
-  const hits = sportChoices.value.filter(t => t.toLowerCase().includes(q))
-  return hits.length ? hits : sportChoices.value
+  const options = [listingSport.value, ...sportChoices.value].filter(Boolean)
+  const query = sportQuery.value.trim().toLowerCase()
+  return options.filter((name, index) => name.toLowerCase().includes(query) &&
+    options.findIndex(other => other.toLowerCase() === name.toLowerCase()) === index)
 })
-function pickSport(t) { f.value.sport = t; sportOpen.value = false }
-function onSportBlur() { setTimeout(() => { sportOpen.value = false }, 150) }
+function showSports() {
+  sportOpen.value = true
+  sportQuery.value = ''
+  sportIndex.value = -1
+  sportInput.value?.select()
+}
+function toggleSports() {
+  if (sportOpen.value) { sportOpen.value = false; return }
+  sportInput.value.focus()
+  showSports()
+}
+function searchSports(event) {
+  sportQuery.value = event.target.value
+  sportOpen.value = true
+  sportIndex.value = -1
+}
+function pickSport(name) {
+  f.value.sport = name
+  sportOpen.value = false
+  sportIndex.value = -1
+}
+function navigateSports(event) {
+  if (event.isComposing) return
+  if (event.key === 'Escape' || event.key === 'Tab') { sportOpen.value = false; return }
+  if (event.key === 'Enter' && sportOpen.value) {
+    event.preventDefault()
+    pickSport(filteredSports.value[sportIndex.value] || f.value.sport.trim())
+    return
+  }
+  if (!['ArrowDown','ArrowUp'].includes(event.key)) return
+  event.preventDefault()
+  if (!sportOpen.value) showSports()
+  const count = filteredSports.value.length
+  if (!count) return
+  sportIndex.value = event.key === 'ArrowDown' ? (sportIndex.value + 1) % count :
+    (sportIndex.value <= 0 ? count - 1 : sportIndex.value - 1)
+  nextTick(() => document.getElementById('host-sport-' + sportIndex.value)?.scrollIntoView({ block: 'nearest' }))
+}
 const supportsRounds = computed(() => {
   const s = (f.value.sport || '').trim().toLowerCase()
   return !!s && ROUNDS_SPORTS.some(k => s.includes(k))
@@ -366,7 +405,12 @@ watch(err, async value => {
   target?.focus({preventScroll:true})
 })
 const stepHeading = ref(null)
-watch(step, async () => { await nextTick(); stepHeading.value?.focus({ preventScroll: true }); stepHeading.value?.scrollIntoView({block:'start',behavior:'auto'}) })
+watch(step, async () => {
+  await nextTick()
+  stepHeading.value?.focus({ preventScroll: true })
+  const progress = stepHeading.value?.closest('.hg')?.querySelector('.hg-steps')
+  progress?.scrollIntoView({ block: 'start', behavior: 'auto' })
+})
 
 // ── Hangout: WHERE it's hosted is a screen of its own ─────────────────────────
 // A hangout runs either at a Bookboll venue (browse → open a court → book a slot) or
@@ -392,7 +436,7 @@ const isWideStep = computed(() =>
 const stepHead = computed(() => {
   const T = type.value, S = step.value, city = selectedCity.value?.name || 'your city'
   if (S === lastStep.value) return { title: 'Checkout', sub: 'Pay for your venue and publish your game.' }
-  if (T === 'game') return ({1:{title:'Where are we playing?',sub:'Choose a listing, then book your slots.'},2:{title:'How many people in total?',sub:'Count confirmed players plus open spots. Include yourself if you’re playing.'},3:{title:'Set the public spot price',sub:'Private invitations are free. Choose how everyone else pays.'},4:{title:'Make it your game',sub:'Add a title and your contact details.'}})[S] || {}
+  if (T === 'game') return ({1:{title:'Where are we playing?',sub:'Choose a listing, then book your slots.'},2:{title:'How many people are you hosting?',sub:'Total players = already confirmed + open spots.'},3:{title:'Price per public spot',sub:'Players on your private link join free.'},4:{title:'Game details'}})[S] || {}
   if (S === lastStep.value - 1) return { title: 'Contact & joining rules', sub: 'Tell guests how to reach you and decide when joining closes.' }
   if (T === 'tournament') {
     if (S === 1) return { title: 'Tournament basics', sub: 'Name it, set the entry fee and an optional prize pot.' }
@@ -439,7 +483,10 @@ function applyCourt(card, d, preferredPayment = '') {
     payMethod.value = pl.methods.includes(preferredPayment) ? preferredPayment : pl.methods[0] || ''
   })
   loadEventConfig(card.id)
-  if (!f.value.sport && gCourtObj.value?.sport_category) f.value.sport = gCourtObj.value.sport_category
+  listingSport.value = String(gCourtObj.value?.sport_category || card.sport_category || '').trim()
+  // A new listing supplies a new default. Returning to the same court keeps the host's edit.
+  if (!f.value.sport || String(f.value.sportListingId) !== String(card.id)) f.value.sport = listingSport.value
+  f.value.sportListingId = String(card.id)
 }
 // Open the court's FULL listing page (with a "Select this court" banner). The wizard
 // draft is stashed so it survives the navigation and is restored on return.
@@ -1019,7 +1066,7 @@ async function publishGame() {
     host_name: f.value.host_name, host_phone: f.value.host_phone, host_whatsapp: f.value.host_whatsapp || f.value.host_phone,
     location_id: own ? null : gVenue.value, listing_id: own ? null : gCourt.value,
     city_id: selectedCity.value?.id || null, country_id: selectedCountry.value?.id || null,
-    title: f.value.title, sport: f.value.sport, game_type: type.value,
+    title: f.value.title, sport: f.value.sport.trim(), game_type: type.value,
     game_date: own ? f.value.own_date : gDate.value, start_time: gameRange.value.start, end_time: gameRange.value.end,
     price_per_person: Number(f.value.price_per_person) || 0, currency: currency.value,
     deposit_per_person: f.value.deposit_per_person,
@@ -1300,14 +1347,14 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <div class="hg-stephead">
         <div v-if="communityId && communityName" class="hg-community-chip"><UsersRound :size="13" /> Posting to <b>{{ communityName }}</b></div>
       <div v-if="communityBlocked" class="hg-community-blocked" role="status"><UsersRound :size="14" /> Only the owner, admins and moderators of <b>{{ communityBlocked }}</b> can host meetups there. You can still host this as a public event.</div>
-        <div class="hg-badge" :class="type">
+        <div v-if="type !== 'game'" class="hg-badge" :class="type">
           <component :is="type === 'tournament' ? Trophy : type === 'event' ? Calendar : Gamepad2" :size="15" /> {{ type === 'tournament' ? 'Tournament' : type === 'event' ? 'Hangout' : 'Game' }}
         </div>
-        <span class="hg-stepcount">Step {{ step }} of {{ lastStep }}</span><h2 ref="stepHeading" tabindex="-1" class="hg-steptitle">{{ stepHead.title }}</h2>
+        <h2 ref="stepHeading" tabindex="-1" class="hg-steptitle">{{ stepHead.title }}</h2>
         <p v-if="stepHead.sub" class="hg-stepsub">{{ stepHead.sub }}</p>
       </div>
 
-      <HostFlowActions v-if="!(type === 'tournament' && step === 3 && schedulingMatch)" :label="actionLabel" :busy="saving || pricingVenue || imgUploading || gCourtLoading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
+      <HostFlowActions v-if="type !== 'game' && !(type === 'tournament' && step === 3 && schedulingMatch)" :label="actionLabel" :busy="saving || pricingVenue || imgUploading || gCourtLoading" :show-next="!needsSpotChoice || step >= lastStep" @back="back" @next="step >= lastStep ? publish() : next()" />
       <p v-if="err && [2,3,4].includes(step)" class="hg-err" role="alert">{{ err }}</p>
       <!-- Resumed-draft notice: the chooser was skipped to restore progress -->
       <div class="hg-floating-notices"><div v-if="resumedDraft" class="hg-resume">
@@ -1331,7 +1378,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       </div>
       <section v-if="step === 2" class="hg-card hg-players">
         <label for="host-total-players" class="hg-l">Total players</label>
-        <p class="hg-note" id="capacity-hint"><Info :size="15" /> After publishing, invite confirmed players for free and share a paid link for open spots.</p>
+        <p class="hg-note" id="capacity-hint"><Info :size="15" /> After publishing, share a free link with confirmed players and a paid link for open spots.</p>
         <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= 2" @click="f.max_players = Math.max(2, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" aria-describedby="capacity-hint" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" inputmode="numeric" placeholder="—" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
         <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p>
         <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full <small>Free to join · pay only when offered a spot</small></label>
@@ -1341,47 +1388,59 @@ function goToPublished() { const p = publishedPath.value; published.value = null
             <div v-if="projectedReturn < hostCharge.courtTotal" class="hg-price-tip" role="status"><Info :size="16" /><span>Cover your venue cost: try <b>{{ currency }} {{ recommendedPrice.toLocaleString() }}</b> per spot.</span><button type="button" @click="f.price_per_person = recommendedPrice">Use price</button></div>
           </div>
         </div>
-        <p v-if="minimumSpotPrice > 0" class="hg-minimum">Minimum {{ currency }} {{ minimumSpotPrice.toFixed(2) }} per spot — one tenth of the listing’s base price.</p>
-        <p v-else-if="!ownSpot" class="hg-minimum">Your venue selection sets the minimum spot price. You can adjust it before publishing.</p>
+        <p v-if="minimumSpotPrice > 0" class="hg-minimum">Minimum {{ currency }} {{ minimumSpotPrice.toFixed(2) }} per spot</p>
         <section v-if="Number(f.price_per_person) > 0" class="hg-tickets hg-event-payments" aria-labelledby="event-payment-heading">
-          <h3 id="event-payment-heading" class="hg-l">How will guests pay?</h3>
+          <h3 id="event-payment-heading" class="hg-l">How will public players pay?</h3>
           <div class="hg-tk-grid">
             <button type="button" class="hg-tk hg-tk-online" :class="{ on: effectiveTicketMode === 'full_online' }" :aria-pressed="effectiveTicketMode === 'full_online'" @click="f.payment_mode = 'full_online'">
-              <span class="hg-tk-t"><CreditCard :size="20" /> Full online payment <span class="hg-tk-chip">Recommended</span></span>
-              <strong>{{ eventFeeRate }}% Bookboll fee</strong>
-              <span class="hg-tk-foot">Use it for future bookings. No cash withdrawals.</span>
+              <span class="hg-tk-t"><CreditCard :size="19" /> Pay in full <Check v-if="effectiveTicketMode === 'full_online'" :size="18" /></span>
+              <span class="hg-tk-d">Players pay online. You earn Bookboll credit.</span>
             </button>
             <button type="button" class="hg-tk hg-tk-deposit" :class="{ on: effectiveTicketMode === 'deposit' }" :aria-pressed="effectiveTicketMode === 'deposit'" @click="f.payment_mode = 'deposit'">
-              <span class="hg-tk-t"><Banknote :size="20" /> Deposit + on arrival <span class="hg-tk-chip hg-tk-risk">Risky · less secure</span></span>
-              <strong>{{ eventFeeRate }}% Bookboll fee</strong>
-              <span class="hg-tk-d">Choose the online deposit. Collect the rest directly on arrival.</span>
+              <span class="hg-tk-t"><Banknote :size="19" /> Deposit online <Check v-if="effectiveTicketMode === 'deposit'" :size="18" /></span>
+              <span class="hg-tk-d">Collect the balance yourself on arrival.</span>
             </button>
           </div>
+          <p class="hg-minimum">{{ eventFeeRate }}% Bookboll fee per paid spot, including processing.</p>
           <div v-if="effectiveTicketMode === 'deposit'" class="hg-deposit-field"><label for="host-deposit" class="hg-l">Online deposit per spot ({{ currency }})</label><input id="host-deposit" v-model="f.deposit_per_person" class="hg-in" :class="{ invalid: depositError }" :aria-invalid="!!depositError" aria-describedby="host-deposit-help" type="number" :min="spotSplit.platformFee" :max="Number(f.price_per_person)" :step="1 / (eventConfig.minorFactor || 100)" required placeholder="Enter deposit" /><small id="host-deposit-help" :class="{'hg-field-error': depositError }">{{ depositError || `Minimum ${money(spotSplit.platformFee)} · maximum ${money(Number(f.price_per_person))}` }}</small></div>
           <EventFeeSummary v-if="!depositError" :deposit="f.deposit_per_person === '' ? null : Number(f.deposit_per_person)" :currency="currency" :price="Number(f.price_per_person)" :mode="effectiveTicketMode" :fee-rate="eventFeeRate" :minor-factor="eventConfig.minorFactor" :unit="feeUnit" :own-spot="ownSpot" />
         </section>
 
 
-        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Tip: Cover your venue booking cost</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>If all spots sell</span><b>{{ money(projectedReturn) }}</b></div></div><p>Assumes all {{ openSpots }} spots are paid. Private invitations earn no credit.</p></section>
+        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>If every spot sells</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Estimated return</span><b>{{ money(projectedReturn) }}</b></div></div><p>Based on {{ openSpots }} paid spots. Free invitations reduce this estimate.</p></section>
         </template>
 </section>
 
       <!-- Game details -->
-      <div v-if="step === 4" class="hg-card hg-game-details"><div class="hg-section-title"><Trophy :size="22" /><h3>Game details</h3></div>
-        <label class="hg-l">{{ type === 'tournament' ? 'Tournament name *' : type === 'event' ? 'Hangout title *' : 'Title *' }}</label>
-        <input ref="titleInput" required :aria-invalid="mediaAttempted && !!basicsErrors.title" :aria-describedby="mediaAttempted && basicsErrors.title ? 'host-title-error' : undefined" aria-label="Event title" v-model="f.title" class="hg-in" :placeholder="type === 'tournament' ? 'e.g. Ramadan Cup' : type === 'event' ? 'e.g. Sunday picnic & football' : 'e.g. Friday night 5-a-side'" />
+      <div v-if="step === 4" class="hg-card hg-game-details">
+        <label class="hg-l" for="host-title">Event title *</label>
+        <input id="host-title" ref="titleInput" required :aria-invalid="mediaAttempted && !!basicsErrors.title" :aria-describedby="mediaAttempted && basicsErrors.title ? 'host-title-error' : undefined" aria-label="Event title" v-model="f.title" class="hg-in" :placeholder="type === 'tournament' ? 'e.g. Ramadan Cup' : type === 'event' ? 'e.g. Sunday picnic & football' : 'e.g. Friday night 5-a-side'" />
         <p v-if="mediaAttempted && basicsErrors.title" id="host-title-error" class="hg-field-error">{{ basicsErrors.title }}</p>
         <div class="hg-row">
           <div class="hg-sport-wrap">
-            <label class="hg-l">{{ type === 'event' ? 'Activity (optional)' : 'Sport *' }}</label>
-            <input ref="sportInput" :required="type !== 'event'" :aria-invalid="mediaAttempted && !!basicsErrors.sport" :aria-describedby="mediaAttempted && basicsErrors.sport ? 'host-sport-error' : undefined" aria-label="Sport or activity" v-model="f.sport" class="hg-in"
-                   :placeholder="type === 'event' ? 'Football, bowling, board games…' : 'Search or type a sport…'"
-                   @focus="sportOpen = true" @input="sportOpen = true" @blur="onSportBlur" />
-            <p v-if="mediaAttempted && basicsErrors.sport" id="host-sport-error" class="hg-field-error">{{ basicsErrors.sport }}</p>
-            <div v-if="sportOpen" class="hg-sport-dd">
-              <button v-for="t in filteredSports" :key="t" type="button" class="hg-sport-opt"
-                      :class="{ on: f.sport === t }" @mousedown.prevent="pickSport(t)">{{ t }}</button>
+            <label class="hg-l" for="host-sport">{{ type === 'event' ? 'Activity (optional)' : 'Sport *' }}</label>
+            <div class="hg-sport-field">
+              <input id="host-sport" ref="sportInput" v-model="f.sport" class="hg-in" role="combobox"
+                     aria-label="Sport or activity" aria-autocomplete="list" autocomplete="off" maxlength="80"
+                     aria-controls="host-sports" :aria-expanded="sportOpen && !!filteredSports.length"
+                     :aria-activedescendant="sportOpen && sportIndex >= 0 ? 'host-sport-' + sportIndex : undefined"
+                     :required="type !== 'event'" :aria-invalid="mediaAttempted && !!basicsErrors.sport"
+                     :aria-describedby="mediaAttempted && basicsErrors.sport ? 'host-sport-error' : undefined"
+                     placeholder="Choose or type a sport" @focus="showSports" @click="!sportOpen && showSports()"
+                     @keydown="navigateSports" @input="searchSports" @blur="sportOpen = false" />
+              <button type="button" tabindex="-1" aria-label="Show sports" @mousedown.prevent @click="toggleSports">
+                <ChevronDown :size="17" />
+              </button>
+              <div v-show="sportOpen && filteredSports.length" id="host-sports" role="listbox" aria-label="Sports" class="hg-sport-dd">
+                <div v-for="(name, index) in filteredSports" :id="'host-sport-' + index" :key="name"
+                     class="hg-sport-opt" role="option" :aria-selected="f.sport === name"
+                     :class="{ on: f.sport === name, highlighted: index === sportIndex }"
+                     @mousedown.prevent @click="pickSport(name)">
+                  {{ name }} <small v-if="name === listingSport">From listing</small><Check v-if="f.sport === name" :size="16" />
+                </div>
+              </div>
             </div>
+            <p v-if="mediaAttempted && basicsErrors.sport" id="host-sport-error" class="hg-field-error">{{ basicsErrors.sport }}</p>
           </div>
           <div v-if="type !== 'event'"><label class="hg-l">Skill level</label>
             <select v-model="f.skill_level" class="hg-in">
@@ -1403,6 +1462,35 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           </div>
         </div>
 
+        <!-- Description (+ Photos for games/hangouts) side-by-side to use the width -->
+        <section class="hg-media" aria-label="Description and photos">
+          <div :class="{ 'hg-twocol': isGameLike }">
+          <div>
+            <label for="host-description" class="hg-l">Description *</label>
+            <textarea id="host-description" ref="descriptionInput" required :aria-invalid="mediaAttempted && !!mediaErrors.description" :aria-describedby="mediaAttempted && mediaErrors.description ? 'host-description-error' : undefined" v-model="f.description" class="hg-in hg-ta" :rows="isGameLike ? 4 : 3" placeholder="How will you play? What should players bring?"></textarea>
+            <p v-if="mediaAttempted && mediaErrors.description" id="host-description-error" class="hg-field-error">{{ mediaErrors.description }}</p>
+          </div>
+          <div v-if="isGameLike">
+            <div id="host-photos-label" class="hg-l">Photos <span class="hg-required">Optional</span></div>
+            <div class="hg-drop" role="group" aria-labelledby="host-photos-label" :class="{ on: dropActive }" @dragover.prevent="dropActive = true" @dragleave.prevent="dropActive = false" @drop.prevent="onGameDrop">
+              <div v-if="f.images.length" class="hg-imgs">
+                <div v-for="(img, i) in f.images" :key="img" class="hg-img" :style="{ backgroundImage: `url(${img})` }">
+                  <span v-if="i === 0" class="hg-img-cover">Cover</span>
+                  <button type="button" class="hg-img-x" @click="removeGameImage(i)" title="Remove photo"><X :size="13" /></button>
+                </div>
+              </div>
+              <button id="host-photos" ref="photoButton" type="button" class="hg-drop-btn" :aria-describedby="mediaAttempted && mediaErrors.images ? 'host-photos-hint host-photos-error' : 'host-photos-hint'" :disabled="imgUploading" @click="pickGameFiles">
+                <Loader v-if="imgUploading" :size="15" class="hg-spin" /><ImagePlus v-else :size="15" />
+                {{ imgUploading ? 'Uploading…' : (f.images.length ? 'Add more photos' : 'Upload photos') }}
+              </button>
+              <input ref="gFileInput" type="file" accept="image/*" multiple class="hg-file" @change="onGameFilesChange" />
+              <div id="host-photos-hint" class="hg-drop-hint">The first photo is your cover.</div>
+            </div>
+            <div v-if="imgError" class="hg-img-err" role="alert">{{ imgError }}</div>
+            <p v-if="mediaAttempted && mediaErrors.images" id="host-photos-error" class="hg-field-error">{{ mediaErrors.images }}</p>
+          </div>
+          </div>
+        </section>
         <details v-if="type !== 'event'" class="hg-disclosure"><summary>Prize pot <span>Optional</span></summary>
         <div class="hg-prize-toggle">
           <div class="hg-prize-tl">
@@ -1424,38 +1512,6 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <div class="hg-note"><Info :size="14" /> You pay the winner(s) yourself — Bookboll never holds, guarantees or pays prizes.</div>
         </div>
         </details>
-
-        <!-- Description (+ Photos for games/hangouts) side-by-side to use the width -->
-        <section class="hg-media" aria-labelledby="host-media-heading">
-          <h2 id="host-media-heading">{{ isGameLike ? 'Photos & description' : 'Event description' }}</h2>
-          <p class="hg-media-help">{{ isGameLike ? 'Tell players what to expect.' : 'Tell teams what to expect at your tournament.' }}</p>
-          <div :class="{ 'hg-twocol': isGameLike }">
-          <div>
-            <label for="host-description" class="hg-l">About your event <span class="hg-required">Required</span></label>
-            <textarea id="host-description" ref="descriptionInput" required :aria-invalid="mediaAttempted && !!mediaErrors.description" :aria-describedby="mediaAttempted && mediaErrors.description ? 'host-description-error' : undefined" v-model="f.description" class="hg-in hg-ta" :rows="isGameLike ? 6 : 3" placeholder="Tell players what to expect — the format, who should come, what to bring, the vibe. This becomes the 'About this event' section on your event page."></textarea>
-            <p v-if="mediaAttempted && mediaErrors.description" id="host-description-error" class="hg-field-error">{{ mediaErrors.description }}</p>
-          </div>
-          <div v-if="isGameLike">
-            <div id="host-photos-label" class="hg-l">Photos <span class="hg-required">Optional</span></div>
-            <div class="hg-drop" role="group" aria-labelledby="host-photos-label" :class="{ on: dropActive }" @dragover.prevent="dropActive = true" @dragleave.prevent="dropActive = false" @drop.prevent="onGameDrop">
-              <div v-if="f.images.length" class="hg-imgs">
-                <div v-for="(img, i) in f.images" :key="img" class="hg-img" :style="{ backgroundImage: `url(${img})` }">
-                  <span v-if="i === 0" class="hg-img-cover">Cover</span>
-                  <button type="button" class="hg-img-x" @click="removeGameImage(i)" title="Remove photo"><X :size="13" /></button>
-                </div>
-              </div>
-              <button id="host-photos" ref="photoButton" type="button" class="hg-drop-btn" :aria-describedby="mediaAttempted && mediaErrors.images ? 'host-photos-hint host-photos-error' : 'host-photos-hint'" :disabled="imgUploading" @click="pickGameFiles">
-                <Loader v-if="imgUploading" :size="15" class="hg-spin" /><ImagePlus v-else :size="15" />
-                {{ imgUploading ? 'Uploading…' : (f.images.length ? 'Add more photos' : 'Upload photos') }}
-              </button>
-              <input ref="gFileInput" type="file" accept="image/*" multiple class="hg-file" @change="onGameFilesChange" />
-              <div id="host-photos-hint" class="hg-drop-hint">Add a cover photo to help players recognise your game.</div>
-            </div>
-            <div v-if="imgError" class="hg-img-err" role="alert">{{ imgError }}</div>
-            <p v-if="mediaAttempted && mediaErrors.images" id="host-photos-error" class="hg-field-error">{{ mediaErrors.images }}</p>
-          </div>
-          </div>
-        </section>
       </div>
 
       <!-- STEP 2 (game/hangout) — book a venue OR (hangout) use your own spot -->
@@ -1696,7 +1752,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <div v-if="step >= lastStep - 1" class="hg-card">
         <div class="hg-final" :class="{review:step===lastStep}">
         <div v-if="step===lastStep-1" class="hg-final-main">
-        <div class="hg-section-title"><UsersRound :size="22" /><div><h3>Your host profile</h3><p>Players use these details to reach you.</p></div></div>
+        <div class="hg-section-title"><UsersRound :size="20" /><h3>Host contact</h3></div>
         <div class="hg-row hg-contact-fields">
           <div><label class="hg-l">Your name *</label><input aria-label="Host name" v-model="f.host_name" class="hg-in" /></div>
           <div><label class="hg-l">WhatsApp *</label><PhoneInput v-model="f.host_whatsapp" :default-iso="selectedCountry?.iso_code" placeholder="WhatsApp number" /></div>
@@ -1706,7 +1762,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         <details class="hg-disclosure"><summary>Joining deadline &amp; roster lock <span>Optional</span></summary>
         <label class="hg-l">Joining deadline <span class="hg-rec">Recommended</span></label>
         <input v-model="f.request_deadline" type="datetime-local" :max="eventStartLocal || undefined" class="hg-in" />
-        <div class="hg-hint">Must be before the {{ type === 'tournament' ? 'tournament' : type === 'event' ? 'hangout' : 'game' }} starts — no new {{ type === 'tournament' ? 'team registrations' : 'players' }} are accepted after it. Leave empty to keep it open until it fills up.</div>
+        <div class="hg-hint">Leave blank to allow joining until the roster locks.</div>
 
         <!-- Roster lock: when self-serve drops stop (Reclub-style anti-bailing) -->
         <label class="hg-l">Lock the roster <span class="hg-opt">no self-serve drop-outs after this</span></label>
@@ -2576,7 +2632,31 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-section-title>svg{color:var(--brand);box-sizing:content-box;background:var(--brand-tint,#eff6ff);padding:12px;border-radius:12px;flex-shrink:0}
 .hg-section-title h3{margin:0;font-size:20px}
 .hg-section-title p{margin:5px 0 0;font-size:13px;color:var(--text-muted)}
-.hg-game-details>.hg-l{margin-top:20px}
+.hg-game-details > .hg-row{margin-top:18px}
+.hg-game-details .hg-sport-field{position:relative}
+.hg-sport-field .hg-in{padding-inline-end:44px}
+.hg-sport-field>button{display:grid;place-items:center;position:absolute;right:0;top:0;height:100%;width:42px;background:transparent;color:var(--text-secondary);border:none;cursor:pointer}
+.hg-sport-dd .hg-sport-opt{display:flex;align-items:center;gap:8px;min-height:44px}
+.hg-sport-opt small{color:var(--text-muted);font-size:12px;font-weight:500}
+.hg-sport-opt svg{margin-inline-start:auto}
+.hg-sport-dd .hg-sport-opt.on{color:var(--brand-ink);background:var(--brand-tint)}
+.hg-sport-dd .hg-sport-opt.highlighted{outline:2px solid var(--brand-ink);outline-offset:-2px}
+.hg-game-details .hg-media{margin-top:12px;padding-top:0;border:0}
+.hg-game-details .hg-l{margin-bottom:8px}
+.hg-game-details .hg-in{min-height:46px;background:var(--surface);color:var(--text)}
+.hg-game-details .hg-drop{display:flex;flex-direction:column;align-items:center;min-height:112px;justify-content:center}
+.hg .hg-event-payments .hg-tk .hg-tk-t{width:100%;font-size:15px}
+.hg .hg-event-payments .hg-tk .hg-tk-t svg:last-child:not(:first-child){margin-inline-start:auto;color:var(--brand-ink)}
+.hg .hg-event-payments .hg-tk .hg-tk-d{font-size:13px;color:var(--text-secondary)}
+.hg .hg-event-payments .hg-tk{padding:14px;gap:6px}
+.hg .hg-steps{scroll-margin-top:126px}
+@media(max-width:760px){.hg .hg-steps{scroll-margin-top:72px}.hg .hg-sport-dd{max-height:min(212px,33dvh)}}
+.hg-game-details .hg-drop-btn{color:var(--brand-ink);border-color:var(--border);background:var(--surface)}
+.hg .hg-section-title>svg{color:var(--brand-ink)}
+.hg .hg-steptitle:focus{outline:none}
+.hg .hg-steptitle{scroll-margin-top:150px}
+.hg .hg-stephead{margin-bottom:20px}
+.hg .hg-players .hg-note{color:var(--text-secondary)}
 .hg-contact-fields{align-items:start;gap:20px}
 .hg-final.review .hg-final-side{align-items:start;gap:24px}
 .hg-review{background:var(--canvas,#f8fafc);border:1px solid var(--border);padding:24px;border-radius:16px}

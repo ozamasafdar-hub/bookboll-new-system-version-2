@@ -15,9 +15,9 @@ const fallback = ref('')
 const publicUrl = computed(() => appBaseUrl() + '/games/' + props.gameId)
 const privateUrl = computed(() => publicUrl.value + '#player=' + settings.value.token)
 const groups = computed(() => [
-  { key: 'private', icon: LockKeyhole, title: 'Private link', tag: 'No payment', description: 'Only for players you’ve already confirmed.' },
+  { key: 'private', icon: LockKeyhole, title: 'Private link', tag: 'No payment', description: 'For already confirmed players only.' },
   { key: 'public', icon: Globe, title: 'Public link', tag: settings.value?.paid ? 'Paid spots' : 'Free event',
-    description: settings.value?.paid ? 'New players pay online to secure a spot.' : 'Share with anyone who wants to join.' },
+    description: settings.value?.paid ? 'New players pay online to confirm.' : 'Share with anyone who wants to join.' },
 ])
 
 async function update(options = {}) {
@@ -80,7 +80,7 @@ async function send(key, share) {
               <Check v-if="settings.auto_approve === auto" :size="15"/>{{ auto ? 'Auto-approve' : 'Approve each' }}
             </button>
           </div>
-          <p class="hint">{{ settings.auto_approve ? 'Anyone with this link can join free instantly.' : 'Review each request in Manage players.' }}</p>
+          <p class="hint">{{ settings.auto_approve ? 'Anyone with this link joins free instantly.' : 'Approve requests in Manage players.' }}</p>
         </template>
         <div class="actions">
           <button type="button" :disabled="saving || !!error" @click="send(group.key, false)"><component :is="copied === group.key ? Check : Copy" :size="16"/> {{ copied === group.key ? 'Copied!' : 'Copy link' }}</button>
