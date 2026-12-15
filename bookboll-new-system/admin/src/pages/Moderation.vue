@@ -616,7 +616,7 @@ async function restoreCommunity(c) {
 
     <!-- detail modal -->
     <Teleport to="body">
-      <div v-if="detail" class="mod-overlay" @click.self="closeDetail">
+      <div v-if="detail && !cancelling" class="mod-overlay" @click.self="closeDetail">
         <div class="mod-modal" v-dialog="closeDetail">
           <button class="mod-modal-x" @click="closeDetail" aria-label="Close"><X :size="18" /></button>
 

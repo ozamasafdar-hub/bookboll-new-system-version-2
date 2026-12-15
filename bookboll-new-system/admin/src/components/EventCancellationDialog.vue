@@ -74,7 +74,10 @@ onMounted(() => { dialog.value.showModal(); review() })
             <legend>What should be cancelled?</legend>
             <label class="option" :class="{ selected: !both }">
               <input type="radio" v-model="scope" value="event" name="scope" />
-              <CalendarX :size="19"/><span><b>Event only</b><small>Leave any venue reservation unchanged.</small></span>
+              <CalendarX :size="19"/><span><b>Event only</b>
+                <small v-if="['confirmed','pending'].includes(booking.status)">Keep {{ booking.reference }} for the host.</small>
+                <small v-else>Leave venue records unchanged.</small>
+              </span>
             </label>
             <label class="option" :class="{ selected: both, blocked: booking.blocked }">
               <input type="radio" v-model="scope" value="event_and_booking" name="scope" :disabled="!!booking.blocked" />
@@ -85,7 +88,7 @@ onMounted(() => { dialog.value.showModal(); review() })
             </label>
           </fieldset>
           <section>
-            <h3><Users :size="17"/> Refund breakdown</h3>
+            <h3><Users :size="17"/> Estimated refunds</h3>
             <p>Refunds go to Bookboll wallets as credit.</p>
             <div v-if="!groups.length" class="line">Player refunds <b>None</b></div>
             <div v-for="group in groups" :key="group.currency">
@@ -95,7 +98,7 @@ onMounted(() => { dialog.value.showModal(); review() })
               </details>
               <small v-if="group.restored">Includes {{ money(group.restored,group.currency) }} in restored credit.</small>
               <div v-if="group.arrival" class="line">Unpaid on arrival · waived <span>{{ money(group.arrival,group.currency) }}</span></div>
-              <div v-if="group.earnings" class="line">Host earnings reversed <span>−{{ money(group.earnings,group.currency) }}</span></div>
+              <div v-if="group.earnings" class="line">Host earnings to reverse <span>−{{ money(group.earnings,group.currency) }}</span></div>
             </div>
             <small v-if="estimate.excluded">{{ estimate.excluded }} without a new refund</small>
             <div class="line venue"><span>Venue refund to host</span>
@@ -150,7 +153,7 @@ summary{cursor:pointer;font-weight:650}
 summary span::before{content:'▸ ';color:var(--primary-ink)}
 details[open] summary span::before{content:'▾ '}
 .venue{border-top:1px solid var(--border);margin-top:12px;color:var(--text);font-weight:650}
-.line>:last-child,summary b{text-align:end}
+.line>:last-child,summary b{text-align:end;flex-shrink:0;max-width:60%}
 textarea{margin-top:6px;display:block;width:100%;resize:vertical;font:inherit;font-weight:400}
 .warning,[role=alert]{color:var(--warning-ink);margin:0}
 button{justify-content:center;cursor:pointer;min-height:42px;padding:9px 12px;font-weight:650}
