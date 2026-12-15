@@ -2384,8 +2384,13 @@ class BookingService
             $formData['notes'] = null;
         }
 
+        $manageTransaction = $preparedCheckout === null || DB::transactionLevel() === 0;
+        $committed         = false;
+
         try {
-            DB::beginTransaction();
+            if ($manageTransaction) {
+                DB::beginTransaction();
+            }
 
             // prepareCustomerCheckout() counts existing bookings for every requested
             // slot. Take the listing's booking mutex FIRST so those counts cannot be
@@ -2401,7 +2406,9 @@ class BookingService
                 $preparedCheckout = $this->prepareCustomerCheckout($formData, $user);
 
                 if (! empty($preparedCheckout['errors'])) {
-                    DB::rollBack();
+                    if ($manageTransaction) {
+                        DB::rollBack();
+                    }
                     Log::error('Customer slot booking validation errors', ['Errors' => $preparedCheckout['errors']]);
 
                     return sendError(
@@ -2461,7 +2468,9 @@ class BookingService
                 );
 
                 if (! $booking) {
-                    DB::rollBack();
+                    if ($manageTransaction) {
+                        DB::rollBack();
+                    }
                     Log::error("Failed to create slot booking for user {$user->id} on {$slot['date']}");
 
                     return sendError('Failed to create booking');
@@ -2480,7 +2489,10 @@ class BookingService
                 foreach ($createdBookings as $booking) $booking->update(['promotion_snapshot' => array_merge($booking->promotion_snapshot ?? [],
                     ['usage_reference'=>$checkoutReference, 'usage_state'=>'reserved'])]);
             }
-            DB::commit();
+            if ($manageTransaction) {
+                DB::commit();
+                $committed = true;
+            }
 
             $bookingIds      = $createdBookings->pluck('id');
             $createdBookings = Booking::with(['user', 'venue', 'listing', 'payments', 'addOns', 'resourcesAllocated', 'promocode', 'history'])
@@ -2494,7 +2506,9 @@ class BookingService
             return sendSuccess('Booking confirmed successfully', ['bookings' => $createdBookings,
                 'booking_conversion' => \App\Support\BookingConversion::schedule($createdBookings, (int)$request->user()->id)]);
         } catch (Exception $e) {
-            DB::rollBack();
+            if ($manageTransaction && ! $committed) {
+                DB::rollBack();
+            }
             Log::error('Customer slot bookings failed: ' . $e->getMessage(), ['Exception' => $e]);
 
             return sendError('Something went wrong please try again later: ' . $e->getMessage());
@@ -3061,7 +3075,7 @@ class BookingService
                         ]);
                     }
                 } elseif ($newPaymentStatus === BookingPaymentStatus::DEPOSIT_PAID) {
-                    $totalPrice    = $updateData['total_price'] ?? $booking->total_price;
+                    $totalPrice    = (float) ($updateData['total_price'] ?? $booking->total_price);
                     $depositAmount = \App\Support\BookingPromotion::deposit(
                         $listing, $totalPrice, $booking->commission_channel ?? CommissionPolicy::CHANNEL_MARKETPLACE
                     );
@@ -3069,7 +3083,7 @@ class BookingService
                     $updateData['payment_breakdown'] = [
                         'deposit_amount'   => $depositAmount,
                         'deposit_method'   => PaymentMethod::ONLINE,
-                        'remaining_amount' => $totalPrice - $depositAmount,
+                        'remaining_amount' => round(max(0, $totalPrice - $depositAmount), 2),
                         'remaining_method' => PaymentMethod::CASH,
                     ];
                 } elseif ($newPaymentStatus === BookingPaymentStatus::FULLY_PAID) {
@@ -3889,8 +3903,12 @@ class BookingService
                 default                        => BookingPaymentStatus::PENDING,
             };
 
-            $depositAmount = $formData['payment_method'] === 'deposit_remaining_on_arrival'
-                ? \App\Support\BookingPromotion::deposit($listing, $preRewardTotal, $formData['surface'] ?? 'marketplace') : 0;
+            $isDepositBooking = $paymentStatus == BookingPaymentStatus::DEPOSIT_PAID
+                || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival');
+
+            $depositAmount = $isDepositBooking
+                ? \App\Support\BookingPromotion::deposit($listing, $preRewardTotal, $formData['surface'] ?? 'marketplace')
+                : 0;
 
             $remainingAmount = max(0, $preRewardTotal - $depositAmount);
             [$depositAmount, $remainingAmount] = $netOfReward((float) $depositAmount, (float) $remainingAmount);
@@ -3917,10 +3935,10 @@ class BookingService
                 'full_payment_received' => $paymentStatus == BookingPaymentStatus::FULLY_PAID,
                 'is_free'               => $isPaymentSkipped,
                 'payment_breakdown'     => [
-                    'deposit_amount'   => ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) ? $depositAmount : 0,
-                    'deposit_method'   => ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) ? PaymentMethod::ONLINE : null,
-                    'remaining_amount' => ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) ? $remainingAmount : 0,
-                    'remaining_method' => ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) ? PaymentMethod::CASH : null,
+                    'deposit_amount'   => $isDepositBooking ? $depositAmount : 0,
+                    'deposit_method'   => $isDepositBooking ? PaymentMethod::ONLINE : null,
+                    'remaining_amount' => $isDepositBooking ? $remainingAmount : 0,
+                    'remaining_method' => $isDepositBooking ? PaymentMethod::CASH : null,
                 ],
             ] + $this->commissionSnapshot($listing, $formData, $preRewardTotal) + [
                 // Which rewards quote paid part of this, so a redirect payment
@@ -3944,7 +3962,7 @@ class BookingService
             }
 
             if ($isPaymentSkipped) {
-            } elseif ($paymentStatus == BookingPaymentStatus::DEPOSIT_PAID || ($paymentStatus == BookingPaymentStatus::PENDING && $formData['payment_method'] === 'deposit_remaining_on_arrival')) {
+            } elseif ($isDepositBooking) {
                 $remainingRowAmount = $remainingAmount;
 
                 // Create deposit payment - pending if no payment_intent_id (Stripe checkout), paid if payment_intent_id exists
