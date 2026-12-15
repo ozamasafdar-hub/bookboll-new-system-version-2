@@ -1247,7 +1247,7 @@ function hostAgain() {
 .gd-cancelled-side { display: flex; align-items: center; justify-content: center; gap: 7px; background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca); color: var(--danger-ink, #b91c1c); font-weight: 700; font-size: 14px; text-align: center; padding: 14px; border-radius: 12px; }
 .gd-cancel-event { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--danger-ink); font-size: 13px; font-weight: 650; min-height: 44px; border-radius: 10px; margin: 8px 0 -8px; }
 .gd-cancel-event:hover { background: var(--danger-bg, #fef2f2); }
-.gd-edit-event, .gd-again { display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--brand-tint); color: var(--brand-ink); font-weight: 700; font-size: 13px; padding: 7px 4px; border: 1px solid transparent; border-radius: 10px; margin-top: 8px; min-height: 44px; }
+.gd-edit-event, .gd-again { display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--brand-tint); color: var(--brand-ink); font-weight: 700; font-size: 13px; padding: 7px 4px; border: 1px solid transparent; border-radius: 10px; min-height: 44px; }
 .gd-edit-event:hover, .gd-again:hover { border-color: var(--brand); color: var(--brand-ink, var(--brand)); }
 
 /* Waitlist join CTA (full instant-join events) */
@@ -1331,8 +1331,9 @@ function hostAgain() {
   text-decoration: none;
 }
 .gd-manage-link:hover { background: #1744b0; }
+.gd-tools { display: grid; gap: 10px; margin-top: 10px; }
 .gd-host-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.gd-tools .gd-vis { margin: 12px 0 0; }
+.gd-tools .gd-vis { margin: 2px 0 0; }
 .gd-side :is(button, a):focus-visible { outline: 2px solid var(--info-ink); outline-offset: 2px; }
 .gd-noreq { color: var(--text-light, #94a3b8); padding: 24px; text-align: center; background: var(--canvas, #f8fafc); border-radius: 12px; }
 .reqcard { background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; padding: 16px; margin-bottom: 12px; }

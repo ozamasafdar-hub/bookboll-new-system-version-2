@@ -181,11 +181,23 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
     <p v-if="loading" class="mrq-empty">Loading players…</p>
     <p v-else-if="!game || !isHost" class="mrq-empty">Only the host can manage this game.</p>
     <template v-else>
-      <header class="mrq-head"><div><span class="eyebrow">YOUR GAME</span><h1>Manage participants</h1><p>{{ game.title || game.sport }}</p></div><button class="quiet" @click="load"><RefreshCw :size="16" /> Refresh</button></header>
+      <header class="mrq-head">
+        <div><h1>Manage participants</h1><p>{{ game.title || game.sport }}</p></div>
+        <button class="quiet" aria-label="Refresh" @click="load"><RefreshCw :size="16" /> Refresh</button>
+      </header>
       <section class="roster-overview" aria-label="Player and payment totals">
-        <div><Users :size="19" /><strong>{{ accepted.length }} <small>/ {{cap}}</small></strong><span>Confirmed players</span></div>
-        <div class="paid"><CreditCard :size="19" /><strong>{{money(paidTotal)}}</strong><span>Paid online</span></div>
-        <div class="arrival"><Banknote :size="19" /><strong>{{money(arrivalTotal)}}</strong><span>Due on arrival</span></div>
+        <div class="confirmed">
+          <span><Users :size="18" /> Confirmed players</span>
+          <strong>{{ accepted.length }} <small>/ {{ cap }}</small></strong>
+        </div>
+        <div class="paid">
+          <span><CreditCard :size="18" /> Paid online</span>
+          <strong>{{ money(paidTotal) }}</strong>
+        </div>
+        <div class="arrival">
+          <span><Banknote :size="18" /> Due on arrival</span>
+          <strong>{{ money(arrivalTotal) }}</strong>
+        </div>
       </section>
       <section class="mrq-add" v-if="game.status!=='cancelled' && lifeState!=='archived'">
         <div><h2>Your own players</h2><p>Add a free place or share an invitation.</p></div>
@@ -220,14 +232,111 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
 .mrq-invite-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mrq-invite-actions :deep(.invite-open){width:auto}
 @media(max-width:650px){.mrq-invite-actions{width:100%}.mrq-invite-actions>*{flex:1 1 auto;min-height:44px}}
-.mrq{max-width:1080px;margin:0 auto;padding-bottom:40px;color:var(--text)}.cback{display:inline-flex;align-items:center;gap:7px;color:var(--brand);text-decoration:none;font-size:13px;font-weight:650;margin:8px 0 24px}.mrq-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}.eyebrow{font-size:11px;font-weight:750;letter-spacing:.08em;color:var(--brand)}h1{font-size:30px;letter-spacing:-.7px;margin:7px 0}h2{font-size:17px;margin:0 0 6px}.mrq-head p,.mrq-add p{margin:0;color:var(--text-muted);font-size:14px}.roster-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}.roster-overview>div{display:grid;gap:8px;padding:22px;background:var(--surface);border:1px solid var(--border);border-radius:14px}.roster-overview svg{color:var(--brand)}.roster-overview strong{font-size:24px;letter-spacing:-.4px}.roster-overview strong small{font-size:16px;color:var(--text-muted)}.roster-overview span{font-size:12px;color:var(--text-muted)}.roster-overview .paid{background:var(--success-bg,#effaf5);border-color:#c9e8d9}.roster-overview .paid svg,.roster-overview .paid strong{color:#087653}.roster-overview .arrival{background:var(--warning-bg,#fffbef);border-color:#efe1b7}.arrival-text,.roster-overview .arrival strong,.roster-overview .arrival svg{color:#906414}.mrq-add{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px;border:1px solid var(--border);border-radius:14px;background:var(--surface);margin-bottom:18px}button{font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary,.quiet,.remove,.attendance button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:10px 15px;border-radius:9px;font-size:13px;font-weight:650;border:1px solid transparent;text-decoration:none}.primary{background:var(--brand,#1768ff);color:white}.quiet{background:var(--surface);border-color:var(--border);color:var(--text)}.remove{color:#b42336;background:var(--danger-bg,#fff1f2);border-color:#f1d4da}.compact{padding:8px 12px}.waitlist-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);line-height:1.6;margin:18px 0}.waitlist-note>span{flex-basis:100%;margin-left:24px}.roster-list{border:1px solid var(--border);background:var(--surface);border-radius:14px;overflow:hidden}.roster-tools{padding:18px;border-bottom:1px solid var(--border)}.mrq-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:15px}.mrq-tabs button{display:flex;align-items:center;gap:7px;white-space:nowrap;border:0;border-radius:8px;padding:9px 11px;font-size:12px;font-weight:650;background:transparent;color:var(--text-muted)}.mrq-tabs button.on{background:var(--brand-tint,#edf3ff);color:var(--brand)}.mrq-tabs button span{font-size:11px;opacity:.75}.mrq-search{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;color:var(--text-muted)}.mrq-search input{border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:13px;min-width:0;width:100%}.player-row{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:16px;align-items:center;padding:22px 20px;border-bottom:1px solid var(--border)}.player-row:last-child{border-bottom:0}.player-main{display:flex;gap:12px;align-items:center;min-width:0}.player-main strong{font-size:14px;overflow-wrap:anywhere}.player-avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--brand-tint,#edf3ff);color:var(--brand);flex-shrink:0}.player-avatar.manual{background:#e9f6ef;color:#087653}.player-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--text-muted);margin-top:7px}.status{padding:4px 7px;border-radius:5px;background:var(--canvas)}.status.accepted{background:#e9f6ef;color:#087653}.status.rejected{background:#fff1f2;color:#b42336}.status.payment_pending{background:#fffbef;color:#906414}.player-money{display:flex;gap:20px}.player-money>div{display:grid;gap:5px;font-size:13px}.player-money span{font-size:11px;color:var(--text-muted)}.player-actions{display:flex;justify-content:flex-end;gap:8px}.invite-code,.attendance{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--text-muted);padding-left:54px}.invite-code code{font-size:12px;letter-spacing:1px;color:var(--text);overflow-wrap:anywhere}.attendance button{min-height:34px;padding:5px 10px;background:var(--canvas);border-color:var(--border);font-size:11px;color:var(--text-muted)}.attendance .selected{color:#087653;border-color:#a6d7bd;background:#e9f6ef}.error{color:#b42336;background:#fff1f2;border:1px solid #f1d4da;padding:12px;border-radius:8px;font-size:13px}.mrq-empty{text-align:center;padding:50px 20px;color:var(--text-muted);font-size:14px}.invite-overlay{position:fixed;inset:0;background:#0b172b88;z-index:3000;display:grid;place-items:center;padding:20px}.invite-dialog{width:100%;max-width:440px;max-height:calc(100dvh - 40px);overflow:auto;box-sizing:border-box;background:var(--surface,#fff);color:var(--text,#14213a);border-radius:20px;padding:26px;box-shadow:0 24px 80px #0003}.invite-dialog header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.invite-icon{display:grid;place-items:center;width:44px;height:44px;background:var(--brand-tint,#edf3ff);color:var(--brand);border-radius:12px}.invite-dialog h2{font-size:23px}.invite-dialog p{color:var(--text-muted);font-size:13px;line-height:1.5}.invite-dialog fieldset{border:0;padding:0;margin:20px 0;display:flex;gap:8px}.invite-dialog legend{font-size:12px;font-weight:650;margin-bottom:10px}.invite-dialog fieldset label{flex:1;padding:11px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;display:flex;gap:5px;align-items:center;cursor:pointer}.invite-dialog fieldset label.selected{color:var(--brand);background:var(--brand-tint,#edf3ff);border-color:var(--brand)}.contact-field{display:grid;gap:8px;margin:14px 0;font-size:13px;font-weight:650}.contact-field>input{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:13px;width:100%;box-sizing:border-box}.contact-field>input[aria-invalid=true]{border-color:#dc2626}.invite-help{display:flex;gap:8px;align-items:center;padding:12px;background:var(--success-bg,#effaf5);border-radius:8px}.invite-dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}.mrq :is(button,a,input):focus-visible,.invite-dialog :is(button,input):focus-visible{outline:2px solid var(--brand);outline-offset:3px}
-@media(max-width:850px){.player-row{grid-template-columns:1fr auto}.player-money{grid-column:1/-1;grid-row:2;padding-left:54px}.roster-overview strong{font-size:20px}}@media(max-width:560px){h1{font-size:25px}.mrq-head{align-items:flex-start}.mrq-head>.quiet{font-size:0;padding:10px}.roster-overview{gap:8px}.roster-overview>div{padding:13px 10px}.roster-overview strong{font-size:17px}.roster-overview span{font-size:10px}.mrq-add{padding:16px;align-items:flex-start;flex-direction:column}.mrq-add>.primary{width:100%}.player-row{display:flex;flex-wrap:wrap;padding:18px 15px;gap:14px}.player-main{width:100%}.player-money{padding-left:54px;width:100%}.player-actions{width:100%;justify-content:flex-start;padding-left:54px;flex-wrap:wrap}.invite-code,.attendance{padding-left:0}.invite-dialog{padding:20px}.invite-dialog fieldset{gap:5px}.roster-tools{padding:12px}.mrq-tabs{padding-bottom:12px}.roster-overview strong small{font-size:12px}}
-.mrq .roster-overview .paid :is(svg,strong),.mrq .player-avatar.manual,.mrq .status.accepted{color:var(--success-ink)}
-.mrq .player-avatar.manual,.mrq .status.accepted{background:var(--success-bg)}
-.mrq .arrival-text,.mrq .roster-overview .arrival :is(svg,strong),.mrq .status.payment_pending,.mrq .status.pending{color:var(--warning-ink)}
-.mrq .status.payment_pending,.mrq .status.pending{background:var(--warning-bg)}
-.mrq :is(.remove,.status.rejected,.error){background:var(--danger-bg);color:var(--danger-ink)}
-.mrq .roster-overview :is(.paid,.arrival),.mrq .remove{border-color:var(--border)}
-.mrq .mrq-tabs button.on,.mrq .eyebrow{color:var(--brand-ink)}
-.mrq .player-actions button{min-height:44px}
+.mrq{max-width:1080px;margin:0 auto;padding-bottom:40px;color:var(--text)}
+.cback{display:inline-flex;align-items:center;gap:7px;color:var(--brand-ink);text-decoration:none;font-size:13px;font-weight:650;min-height:44px;margin:0 0 12px}
+.mrq-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+h1{font-size:30px;letter-spacing:-.7px;margin:0 0 6px}
+h2{font-size:17px;margin:0 0 6px}
+.mrq-head p,.mrq-add p{margin:0;color:var(--text-muted);font-size:14px}
+.cback:hover{text-decoration:underline}
+.mrq-head>div{min-width:0;overflow-wrap:anywhere}
+.roster-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.roster-overview>div{display:grid;align-content:start;gap:10px;padding:18px 20px;background:var(--surface);border:1px solid var(--border);border-radius:14px}
+.roster-overview span{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;line-height:1.35}
+.roster-overview svg{flex-shrink:0}
+.confirmed svg{color:var(--brand-ink)}
+.roster-overview strong{font-size:24px;line-height:1.2;letter-spacing:-.4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.roster-overview small{font-size:16px;color:var(--text-muted)}
+.roster-overview .paid{background:var(--success-bg);color:var(--success-ink);border-color:var(--success-border)}
+.roster-overview .arrival{background:var(--warning-bg);color:var(--warning-ink);border-color:var(--warning-border)}
+.arrival-text,.refund-pending{color:var(--warning-ink)}
+.mrq-add{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px;border:1px solid var(--border);border-radius:14px;background:var(--surface);margin-bottom:18px}
+button{font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+.primary,.quiet,.remove,.attendance button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:10px 15px;border-radius:9px;font-size:13px;font-weight:650;border:1px solid transparent;text-decoration:none}
+.primary{background:color-mix(in srgb,var(--brand) 85%,#142132);color:white}
+.quiet{background:var(--surface);border-color:var(--border);color:var(--text)}
+.remove{color:var(--danger-ink);background:var(--danger-bg);border-color:var(--danger-border)}
+.remove:hover:not(:disabled){border-color:var(--danger-ink)}
+.compact{padding:8px 12px}
+.waitlist-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);line-height:1.6;margin:18px 0}
+.waitlist-note>span{flex-basis:100%;margin-left:24px}
+.roster-list{border:1px solid var(--border);background:var(--surface);border-radius:14px;overflow:hidden}
+.roster-tools{padding:18px;border-bottom:1px solid var(--border)}
+.mrq-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:15px}
+.mrq-tabs button{display:flex;align-items:center;gap:7px;white-space:nowrap;border:0;border-radius:8px;padding:9px 11px;font-size:12px;font-weight:650;background:transparent;color:var(--text-muted)}
+.mrq-tabs button.on{background:var(--brand-tint,#edf3ff);color:var(--brand-ink)}
+.mrq-tabs button span{font-size:12px;font-variant-numeric:tabular-nums}
+.mrq-search{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;color:var(--text-muted)}
+.mrq-search input{border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:13px;min-width:0;width:100%}
+.player-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:16px;align-items:center;padding:22px 20px;border-bottom:1px solid var(--border)}
+.player-row:last-child{border-bottom:0}
+.player-actions button{min-height:44px}
+.player-main{display:flex;gap:12px;align-items:center;min-width:0}
+.player-main strong{font-size:14px;overflow-wrap:anywhere}
+.player-avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--brand-tint,#edf3ff);color:var(--brand-ink);flex-shrink:0}
+.player-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);margin-top:6px}
+.status{font-weight:600;padding:4px 8px;border-radius:6px;background:var(--canvas)}
+.player-avatar.manual,.status.accepted,.attendance .selected{background:var(--success-bg);color:var(--success-ink)}
+.status.rejected,.error{background:var(--danger-bg);color:var(--danger-ink)}
+.status.payment_pending,.status.pending,.status.waitlisted{background:var(--warning-bg);color:var(--warning-ink)}
+.player-money{display:flex;flex-wrap:wrap;gap:20px}
+.player-money>div{display:grid;gap:5px;font-size:13px}
+.player-money span{font-size:11px;color:var(--text-muted)}
+.player-actions{grid-column:-2/-1;display:flex;justify-content:flex-end;gap:8px}
+.invite-code,.attendance{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--text-muted);padding-left:54px}
+.invite-code code{font-size:12px;letter-spacing:1px;color:var(--text);overflow-wrap:anywhere}
+.attendance button{min-height:34px;padding:5px 10px;background:var(--canvas);border-color:var(--border);font-size:11px;color:var(--text-muted)}
+.attendance .selected{border-color:var(--success-border)}
+.error{border:1px solid var(--danger-border);padding:12px;border-radius:8px;font-size:13px}
+.mrq-empty{text-align:center;padding:50px 20px;color:var(--text-muted);font-size:14px}
+.invite-overlay{position:fixed;inset:0;background:#0b172b88;z-index:3000;display:grid;place-items:center;padding:20px}
+.invite-dialog{width:100%;max-width:440px;max-height:calc(100dvh - 40px);overflow:auto;box-sizing:border-box;background:var(--surface,#fff);color:var(--text,#14213a);border-radius:20px;padding:26px;box-shadow:0 24px 80px #0003}
+.invite-dialog header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.invite-icon{display:grid;place-items:center;width:44px;height:44px;background:var(--brand-tint,#edf3ff);color:var(--brand-ink);border-radius:12px}
+.invite-dialog h2{font-size:23px}
+.invite-dialog p{color:var(--text-muted);font-size:13px;line-height:1.5}
+.invite-dialog fieldset{border:0;padding:0;margin:20px 0;display:flex;gap:8px}
+.invite-dialog legend{font-size:12px;font-weight:650;margin-bottom:10px}
+.invite-dialog fieldset label{flex:1;padding:11px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;display:flex;gap:5px;align-items:center;cursor:pointer}
+.invite-dialog fieldset label.selected{color:var(--brand-ink);background:var(--brand-tint,#edf3ff);border-color:var(--brand-ink)}
+.contact-field{display:grid;gap:8px;margin:14px 0;font-size:13px;font-weight:650}
+.contact-field>input{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:13px;width:100%;box-sizing:border-box}
+.contact-field>input[aria-invalid=true]{border-color:#dc2626}
+.invite-help{display:flex;gap:8px;align-items:center;padding:12px;background:var(--success-bg,#effaf5);border-radius:8px}
+.invite-dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+.mrq :is(button,a,input):focus-visible,.invite-dialog :is(button,input):focus-visible{outline:2px solid var(--brand-ink);outline-offset:3px}
+@media(max-width:850px){.player-row{grid-template-columns:1fr auto}
+.player-money{grid-column:1/-1;grid-row:2;padding-left:54px}
+.roster-overview strong{font-size:20px}
+.roster-overview>div{padding:15px 12px}
+}
+@media(max-width:560px){h1{font-size:25px}
+.mrq-head{align-items:flex-start}
+.mrq-head>.quiet{font-size:0;padding:10px}
+.roster-overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+
+.roster-overview .confirmed{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+
+.roster-overview>div{padding:13px 10px}
+.roster-overview strong{font-size:17px}
+.roster-overview span{font-size:12px;gap:5px}
+.mrq-add{padding:16px;align-items:flex-start;flex-direction:column}
+.mrq-add>.primary{width:100%}
+.player-row{display:flex;flex-wrap:wrap;padding:18px 15px;gap:14px}
+.player-main{width:100%}
+.player-money{padding-left:0;width:100%}
+.player-actions{width:100%;justify-content:flex-end;flex-wrap:wrap}
+.invite-code,.attendance{padding-left:0}
+.invite-dialog{padding:20px}
+.invite-dialog fieldset{gap:5px}
+.roster-tools{padding:12px}
+.mrq-tabs{padding-bottom:12px}
+.roster-overview strong small{font-size:12px}
+}
+@media(max-width:360px){
+  .roster-overview span{font-size:11px}
+  .roster-overview svg{width:15px}
+  .mrq-invite-actions{display:grid;grid-template-columns:1fr}
+}
 </style>

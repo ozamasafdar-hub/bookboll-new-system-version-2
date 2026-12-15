@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Check, Copy, Globe, LockKeyhole, RefreshCw, Share2, UserPlus, X } from 'lucide-vue-next'
+import { Check, Copy, Globe, LockKeyhole, RefreshCw, Share2, TriangleAlert, UserPlus, X } from 'lucide-vue-next'
 import { appBaseUrl } from '../../lib/appBase.js'
 import { playerLinkRequest } from '../apiGames.js'
 
@@ -72,7 +72,10 @@ async function send(key, share) {
     <template v-if="settings">
       <p class="tip">Both links use the same spots. Invite confirmed players first.</p>
       <section v-for="group in groups" :key="group.key" :class="group.key" :aria-label="group.title">
-        <h3><component :is="group.icon" :size="17"/>{{ group.title }}<span>{{ group.tag }}</span></h3>
+        <h3>
+          <component :is="group.icon" :size="17"/>{{ group.title }}
+          <span><TriangleAlert v-if="group.key === 'private'" :size="14" aria-hidden="true"/>{{ group.tag }}</span>
+        </h3>
         <p>{{ group.description }}</p>
         <template v-if="group.key === 'private'">
           <div class="approval" role="group" aria-label="How should new private requests be approved?">
@@ -102,7 +105,7 @@ async function send(key, share) {
 
 <style scoped>
 .invite-open,.invite-panel button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;border:1px solid var(--border);border-radius:10px;font:inherit;font-weight:650;font-size:14px;cursor:pointer;background:var(--surface);color:var(--text);padding:6px 10px}
-.invite-open{color:var(--brand-ink);background:var(--info-bg,var(--surface));width:100%}
+.invite-open{min-height:44px;color:var(--brand-ink);background:var(--info-bg,var(--surface));width:100%}
 .invite-panel{color:var(--text);text-align:start;box-sizing:border-box}
 dialog.invite-panel{margin:auto;border:1px solid var(--border);border-radius:20px;padding:18px;width:min(440px,calc(100% - 24px));max-height:92dvh;background:var(--surface);overscroll-behavior:contain}
 dialog.invite-panel::backdrop{background:rgba(4,15,32,.58)}
@@ -114,8 +117,14 @@ dialog.invite-panel::backdrop{background:rgba(4,15,32,.58)}
 .invite-panel .tip{margin:10px 0 14px}
 .invite-panel>section{border:1px solid var(--border);padding:15px;border-radius:14px;margin-top:12px;--tone:var(--brand-ink);--button:#1d54d9}
 .invite-panel .private{--tone:var(--success-ink,#108674);--button:#087466}
-.invite-panel h3 svg{color:var(--tone)}
-.invite-panel h3 span{margin-inline-start:auto;font-size:12px;color:var(--tone);padding:4px 8px;background:color-mix(in srgb,var(--tone) 11%,transparent);border-radius:20px}
+.invite-panel h3>svg{color:var(--tone)}
+.invite-panel h3 span{display:inline-flex;align-items:center;gap:5px;margin-inline-start:auto;white-space:nowrap;font-size:12px;color:var(--tone);padding:4px 8px;background:color-mix(in srgb,var(--tone) 11%,transparent);border-radius:20px}
+.invite-panel .private h3 span{
+  color:var(--warning-ink);
+  background:color-mix(in srgb,#facc15 18%,var(--surface));
+  border:1px solid var(--warning-border);
+}
+:global(html.cust-dark .invite-panel .private h3 span){color:#ffe16d}
 .invite-panel .actions,.invite-panel .approval{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
 .invite-panel .approval{border-radius:11px;padding:3px;gap:3px;background:var(--bg)}
 .invite-panel .approval button{background:transparent;border-color:transparent;font-size:13px;min-height:40px;padding:4px;color:var(--text-secondary)}
