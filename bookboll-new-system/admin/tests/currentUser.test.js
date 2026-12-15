@@ -37,14 +37,15 @@ test('an explicitly unrestricted server scope overrides stale row and membership
 test('row fallback retains all scope types and effective grants when no envelope is available', () => {
   const user = mapLaravelUserToAdmin({ id: 12, assigned_location_ids: ['24'], venues: [{ id: 25 }],
     assigned_listing_ids: [68], assigned_program_ids: ['7'], assigned_country_ids: [1],
-    custom_permissions: { grant: ['manage_team'], revoke: [] },
+    custom_permissions: { grant: ['view_wallet', 'manage_team'], revoke: [] },
   }, ['staff'])
   assert.deepEqual(user.assigned_location_ids, [24, 25])
   assert.deepEqual(user.assigned_listing_ids, [68])
   assert.deepEqual(user.assigned_program_ids, [7])
   assert.deepEqual(user.assigned_country_ids, [1])
   applyLaravelUser({ id: 12 }, ['staff'], null, user.custom_permissions)
-  assert.equal(can('manage_team'), true)
+  assert.equal(can('view_wallet'), true)
+  assert.equal(can('manage_team'), false, 'staff cannot exceed the role ceiling')
   clearLaravelUser()
 })
 

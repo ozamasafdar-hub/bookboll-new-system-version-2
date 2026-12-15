@@ -21,7 +21,7 @@ test('shared deposit previews agree across differing fees, dynamic prices and cu
  p.online_deposit_pct=30;assert.equal(depositError(p,'',100,20,'QAR'),'')
 })
 test('pricing recommendations follow actual prices without an enable flag',()=>{
- const form={base_price:100,extension_value:10,extension_pricing:'percent'}
+ const form={base_price:100,extension_value:10,extension_pricing:'percent',last_minute_offer:{enabled:true},comeback_offer:{enabled:true}}
  assert.deepEqual(missingPricingSetup({form,groups:[]}),['dynamic'])
  assert.deepEqual(missingPricingSetup({enabled:false,form,groups:[{price:120,days:'1',start_time:'18:00',end_time:'20:00'}]}),[])
  assert.deepEqual(missingPricingSetup({form,groups:[{price:100,days:'1'}]}),['dynamic'])

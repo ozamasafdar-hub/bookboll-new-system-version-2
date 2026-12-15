@@ -337,3 +337,19 @@ for (const app of ['web', 'admin', 'business']) {
     env.unmounted.forEach(cb => cb())
   })
 }
+
+for (const app of ['web', 'admin', 'business']) {
+  test(app + ' suppresses tracking on payment and claim pages, including locale and trailing slash', () => {
+    const env = environment(app)
+    env.mount()
+    for (const path of ['/pay-booking', '/ar/pay-membership/', '/claim-booking/']) {
+      const before = env.google().length
+      env.navigate(path)
+      env.reapply()
+      assert.equal(env.google().length, before)
+      assert.equal(env.nodes.some(n => 'data-bb-trk' in n.attrs), false)
+      env.navigate('/venues')
+      assert.ok(env.google().length > before)
+    }
+  })
+}

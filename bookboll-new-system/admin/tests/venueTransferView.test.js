@@ -1,137 +1,82 @@
-/**
- * The venue transfer dialog's explanatory half.
- *
- * The figures come from the server and are tested with the flow. What is
- * tested here is what the operator is TOLD before they commit: the two periods
- * cannot overlap, the dialog never claims money will move, and a mode that
- * asserts nothing about the past does not display invented zeros as if it had.
- */
-
+// Exercise the current operating-business review. A financial handover is a separate action.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parse, compileScript } from '@vue/compiler-sfc'
-import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
-import * as finance from '../src/lib/finance.js'
+import { setupComponent } from './helpers/componentSetup.mjs'
 
 const SOURCE = readFileSync(new URL('../src/components/VenueTransfer.vue', import.meta.url), 'utf8')
 
-function setup(t, props = {}) {
-  let code = compileScript(parse(SOURCE).descriptor, { id: 'vt' }).content
-  for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().reverse()) {
-    if (node.type === 'ImportDeclaration') {
-      code = code.slice(0, node.start) + node.specifiers.map(s =>
-        `const ${s.local.name}=imports[${JSON.stringify(node.source.value)}][${JSON.stringify(s.type === 'ImportDefaultSpecifier' ? 'default' : s.imported.name)}];`
-      ).join('\n') + code.slice(node.end)
-    } else if (node.type === 'ExportDefaultDeclaration') {
-      code = code.slice(0, node.start) + 'return ' + code.slice(node.declaration.start)
-    }
-  }
-  const noop = () => {}
-  const imports = new Proxy({
-    vue: { ...vue, onMounted: noop },
-    '../lib/finance.js': finance,
-    '../lib/financeApi.js': { financeRequest: async () => ({ ok: true, data: { can_transfer: true, businesses: [{ id: 20, name: 'Al Hilal sports hub', owner_user_id: '5' }] } }) },
-  }, { get: (o, k) => o[k] || new Proxy({}, { get: () => noop }) })
-
-  const scope = vue.effectScope()
-  t.after(() => scope.stop())
-
-  return scope.run(() => new Function('imports', code)(imports)
-    .setup(vue.reactive({ venueId: 1, venueName: 'Al Sadd', currentOwner: 'Operated by Bookboll', ...props }), { expose: noop, emit: noop }))
+function setup(t) {
+  const calls = []
+  const { state, stop } = setupComponent('VenueTransfer', {venueId:1, currentOwner:'Bookboll'}, {
+    vue: {...vue, onMounted(){}},
+    '../lib/api.js': {apiFetch: async (path,{body}) => {
+      calls.push({path, body})
+      return {success:true,data:{
+        preview_token:'review-test',
+        transfer:{status:'review', to_business_id:body.business_id, effective_at:body.effective_at},
+        impact:{bookings:0, memberships:3, blockers:[]},
+      }}
+    }},
+  })
+  t.after(stop)
+  state.options.value={businesses:[{id:20,name:'Al Hilal sports hub'}],programs:[],transfers:[]}
+  state.business.value='20'
+  return {state,calls}
 }
 
-/** The same formatting the dialog uses, so these assert the DATE, not a locale. */
-const shown = iso => new Date(`${iso}T00:00:00Z`)
-  .toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-
-const legacy = { business_id: 20, effective_from: '2026-10-22', history_mode: 'legacy_deposit_fee', arrival_policy: 'confirm_cash', from_date: '2026-10-01', to_date: '2026-10-21' }
-
-// ── the cut-off ────────────────────────────────────────────────────────────
-
-test('the two periods may not touch, and the dialog says so before the server does', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-  Object.assign(s.form.value, legacy)
-  assert.equal(s.dateIssue.value, '', 'a legal range must not be flagged')
-  assert.equal(s.historyDays.value, 21, 'the range is inclusive of both ends')
-
-  // The exact mistake the screen exists to prevent: history running INTO the
-  // day the new business takes over, so one booking belongs to both periods.
-  s.form.value.to_date = '2026-10-22'
-  assert.ok(s.dateIssue.value.includes(shown('2026-10-22')),
-    `the message must name the cut-off; got: ${s.dateIssue.value}`)
-  assert.equal(s.historyDays.value, 0, 'an invalid range must not report a span')
-
-  s.form.value.to_date = '2026-09-01'
-  assert.match(s.dateIssue.value, /on or after/, 'an inverted range is its own message')
-})
-
-test('it stays silent about dates the operator has not reached yet', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-  Object.assign(s.form.value, { ...legacy, from_date: '', to_date: '' })
-  assert.equal(s.dateIssue.value, '', 'nagging about an empty field reads as a failure they caused')
-
-  s.form.value.history_mode = 'preserve'
-  s.form.value.to_date = '2099-01-01'
-  assert.equal(s.dateIssue.value, '', 'preserve mode has no history range to validate')
-})
-
-// ── what the operator is promised ──────────────────────────────────────────
-
-test('it never claims money will move, in either mode', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-
-  for (const mode of ['preserve', 'legacy_deposit_fee']) {
-    Object.assign(s.form.value, { ...legacy, history_mode: mode })
-    const all = s.effects.value.map(r => r.text).join(' ')
-
-    assert.match(all, /No money is moved/, `${mode}: the costliest misreading of this screen`)
-    assert.match(all, /no payout is created/i)
-    assert.match(all, /does not settle or end them/)
-    assert.ok(s.effects.value.some(r => r.tone === 'no'), `${mode}: the "will not" lines must be marked as such`)
+test('a scheduled transfer requires a future time before requesting a review',async t=>{
+  const {state:s,calls}=setup(t)
+  s.when.value='scheduled'
+  for (const invalid of ['2000-01-01T09:00','invalid']) {
+    s.effective.value=invalid
+    assert.match(s.dateIssue.value,/future/)
+    await s.preview()
   }
+  assert.equal(calls.length,0)
+  s.effective.value='2099-01-01T09:00'
+  await s.preview()
+  assert.equal(s.dateIssue.value,'')
+  assert.equal(calls[0].body.effective_at,new Date(s.effective.value).toISOString())
 })
 
-test('it names the destination and the period it is asserting about', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-  Object.assign(s.form.value, legacy)
-  const all = s.effects.value.map(r => r.text).join(' ')
-
-  assert.match(all, /Al Hilal sports hub becomes the operator of Al Sadd/)
-  assert.ok(all.includes(`${shown('2026-10-01')} – ${shown('2026-10-21')}`),
-    'the period it asserts about must be spelled out, not left as "the range"')
-  assert.match(all, /cash Al Hilal sports hub already collected/)
+test('dates stay quiet until entered and an immediate change ignores a stale schedule',async t=>{
+  const {state:s,calls}=setup(t)
+  s.when.value='scheduled'
+  assert.equal(s.dateIssue.value,'')
+  s.effective.value='2000-01-01T09:00'
+  s.when.value='now'
+  assert.equal(s.dateIssue.value,'')
+  const before=Date.now()
+  await s.preview()
+  assert.ok(Date.parse(calls[0].body.effective_at)>=before)
 })
 
-test('preserve mode promises the past is untouched, and claims nothing about it', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-  Object.assign(s.form.value, { ...legacy, history_mode: 'preserve' })
-
-  assert.match(s.effects.value.map(r => r.text).join(' '), /stays exactly as recorded/)
-
-  // The server returns zeros here deliberately. Rendering them as "0 deposits
-  // re-labelled" would present an assertion the transfer never made.
-  s.preview.value = { eligible_count: 0, pending_arrival_count: 0, excluded_count: 0, landlord_obligation_count: 2, totals: [] }
-  assert.deepEqual(s.reviewStats.value.map(r => r.label), ['Recorded landlord agreements'])
-  assert.equal(s.reviewStats.value[0].tone, 'warn', 'rent that survives the transfer is not a neutral fact')
+test('review explicitly distinguishes ownership, collections and payouts',()=>{
+  assert.match(SOURCE,/moves no money and creates no payout/)
+  assert.match(SOURCE,/Financial handovers require separate approval/)
+  assert.match(SOURCE,/Unpaid arrival balances remain collectible by the original business/)
+  assert.match(SOURCE,/review\.impact\.financial_effect/)
 })
 
-test('a count the server did not send is shown as unknown, never as zero', async t => {
-  const s = setup(t)
-  await vue.nextTick()
-  Object.assign(s.form.value, legacy)
-  s.preview.value = { landlord_obligation_count: 0, totals: [] }
-
-  assert.deepEqual(s.reviewStats.value.map(r => r.value), ['—', '—', '—', '—', '0'])
+test('the review names the destination and displays the server effective time',async t=>{
+  const {state:s}=setup(t)
+  await s.preview()
+  assert.equal(s.destinationName(s.review.value.transfer.to_business_id),'Al Hilal sports hub')
+  assert.equal(s.destinationName(null),'Bookboll')
+  assert.match(SOURCE,/new Date\(review\.transfer\.effective_at\)\.toLocaleString\(\)/)
 })
 
-// ── it has to survive dark mode ────────────────────────────────────────────
+test('the financial handover control is only available once the change is active',()=>{
+  assert.match(SOURCE,/<FinancialHandoverReview v-if="review\?\.transfer.status==='active'"/)
+})
+
+test('a missing impact count remains distinct from a verified zero',async t=>{
+  const {state:s}=setup(t)
+  await s.preview()
+  assert.deepEqual(s.counts.value.map(item=>item.value),[0,3,'—','—'])
+})
 
 test('every token the dialog reads is defined by the theme, in both palettes', () => {
   const styles = SOURCE.slice(SOURCE.indexOf('<style'))
@@ -147,7 +92,7 @@ test('every token the dialog reads is defined by the theme, in both palettes', (
 
   // Backgrounds are stated, not inherited: these panels keep their own colour
   // in both themes, so their text has to be stated against it.
-  for (const rule of ['.vt-seg-past', '.vt-seg-future', '.vt-stat-warn']) {
+  for (const rule of ['.transfer-dialog', '.transfer-impact div', '.transfer-warning', '.transfer-error']) {
     assert.match(styles, new RegExp(`\\${rule}[^}]*background:`), `${rule} must paint its own background`)
   }
 })

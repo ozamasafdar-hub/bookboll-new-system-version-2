@@ -3,11 +3,13 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import * as slots from '../../src/lib/slots.js'
-import * as pricingSetup from '../../src/lib/pricingSetup.js'
+import * as pricingSheet from '../../src/lib/pricingSheet.js'
 
 export function setupComponent(file, props, extraImports = {}) {
   const source = readFileSync(new URL(`../../src/components/${file}.vue`, import.meta.url), 'utf8')
-  let code = compileScript(parse(source).descriptor, { id: 'creation-controls' }).content
+  const { descriptor, errors } = parse(source, { filename: file + '.vue' })
+  if (errors.length) throw errors[0]
+  let code = compileScript(descriptor, { id: 'creation-controls' }).content
   for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().reverse()) {
     if (node.type === 'ImportDeclaration') {
       const declarations = node.specifiers.map(s => `const ${s.local.name} = imports[${JSON.stringify(node.source.value)}][${JSON.stringify(s.type === 'ImportDefaultSpecifier' ? 'default' : s.imported.name)}];`).join('\n')
@@ -26,16 +28,31 @@ export function setupComponent(file, props, extraImports = {}) {
   }))
   return { state, events, props: reactiveProps, stop: () => scope.stop() }
 }
-export function setupPricingGrid(overrides = {}) {
-  const errors = []
-  const props = {
-    groups: [], hours: [], venueHours: [], customSlots: [], startTimeMode: 'auto',
-    basePrice: 100, slotDuration: 60, pattern: 'B', currency: 'QAR', ...overrides,
+export function setupPricingSheet(t) {
+  const listeners = new Map()
+  const original = {}
+  for (const [name, value] of Object.entries({
+    document: {
+      addEventListener: (key, listener) => listeners.set(key, listener),
+      removeEventListener: key => listeners.delete(key),
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  })) {
+    original[name] = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value })
   }
-  const component = setupComponent('PricingGrid', props, {
+  const component = setupComponent('PricingSheet', { groups: [], basePrice: 100, currency: 'QAR' }, {
+    vue: { ...vue, onBeforeUnmount: fn => t.after(fn) },
     '../lib/slots': slots,
-    '../lib/pricingSetup.js': pricingSetup,
-    '../lib/toast.js': { useToast: () => ({ error: message => errors.push(message) }) },
+    '../lib/pricingSheet.js': pricingSheet,
   })
-  return { ...component, errors }
+  t.after(() => {
+    component.stop()
+    for (const [key, descriptor] of Object.entries(original)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete globalThis[key]
+    }
+  })
+  return { ...component, listeners }
 }

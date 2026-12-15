@@ -29,7 +29,7 @@ function signup(t,api={}) {
   t.after(()=>{cleanups.forEach(fn=>fn());scope.stop()})
   return {state,calls}
 }
-test('business details validate before account panel; registration still requires verified email',async t=>{
+test('business details validate before account panel; validate contact and payout details before registration',async t=>{
   const {state:s,calls}=signup(t)
   s.continueBusiness()
   assert.equal(s.accountPanel.value,1)
@@ -38,26 +38,31 @@ test('business details validate before account panel; registration still require
   await vue.nextTick();s.userStatus.value='ok';s.continueBusiness()
   assert.equal(s.accountPanel.value,2)
   assert.equal(calls.length,0)
-  s.fullName.value='Test Owner';s.email.value='owner@example.test';s.password.value='test-only-password'
-  await vue.nextTick();await s.createAccount()
+  s.fullName.value='Test Owner';s.email.value='invalid';s.password.value='test-only-password'
+  await s.createAccount()
   assert.equal(calls.length,0)
-  assert.match(s.err1.value,/Verify your email/)
-  s.emailVerified.value=true;s.emailToken.value='test-proof';await s.createAccount()
+  assert.equal(s.invalid('email'),true)
+  s.email.value='owner@example.test'
+  let valid=false, reported=false
+  const field={checkValidity:()=>valid,reportValidity:()=>{reported=true},focus(){}}
+  s.formElement.value={querySelector:selector=>selector==='.bank-fields'?{querySelectorAll:()=>[field]}:null}
+  await s.createAccount()
+  assert.equal(calls.length,0)
+  assert.equal(reported,true)
+  assert.match(s.err1.value,/bank details/)
+  s.bank.value={country:'QA',bank_name:'Test Bank',holder:'Test Owner',iban:'QA-TEST'}
+  valid=true
+  await s.createAccount()
   assert.equal(calls.length,1)
-  assert.equal(calls[0].email_verification_token,'test-proof')
+  assert.equal(calls[0].email,'owner@example.test')
+  assert.deepEqual(calls[0].bank,s.bank.value)
   assert.equal(calls[0].business_name,'Example Club')
   assert.equal(calls[0].phone,'+97455500001')
   assert.equal(s.step.value,2)
 })
-test('email verification and username checks ignore responses for an edited value',async t=>{
-  let resolveVerify,resolveUser
-  const {state:s}=signup(t,{verifyEmailOtp:()=>new Promise(r=>resolveVerify=r),checkUsername:()=>new Promise(r=>resolveUser=r)})
-  s.email.value='first@example.test';await vue.nextTick();s.otp.value='123456'
-  const pending=s.confirmOtp()
-  s.email.value='second@example.test';await vue.nextTick()
-  resolveVerify({success:true,data:{email_verification_token:'old-proof'}});await pending
-  assert.equal(s.emailVerified.value,false)
-  assert.equal(s.emailToken.value,'')
+test('username checks ignore responses for an edited value',async t=>{
+  let resolveUser
+  const {state:s}=signup(t,{checkUsername:()=>new Promise(r=>resolveUser=r)})
   s.username.value='old-club';await vue.nextTick();const checking=s.checkUsername()
   s.username.value='new-club';await vue.nextTick()
   resolveUser({success:true,data:{available:false}});await checking

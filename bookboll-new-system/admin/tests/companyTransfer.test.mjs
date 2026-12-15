@@ -18,6 +18,7 @@ for (const canReadTransfer of [true, false]) {
     const { state, stop } = setupComponent('../pages/BookbollBalance', {}, {
       vue:{ ...vue, onMounted() {}, onUnmounted() {} },
       'vue-router':{ useRoute:()=>({query:{}}), useRouter:()=>({}) },
+      '../lib/currentUser.js':{ useCurrentUser:()=>({ can:()=>true }) },
       '../lib/api.js':{ apiFetch },
     })
     t.after(stop)

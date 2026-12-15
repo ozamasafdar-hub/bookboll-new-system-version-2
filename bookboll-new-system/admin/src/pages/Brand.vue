@@ -193,6 +193,11 @@ const sections = ref(readWebsiteSections())
 const sectionsSaving = ref(false)
 const sectionsVerification = ref('checking') // checking | applied | mismatch | unavailable
 const sectionsMismatched = ref([])
+const verificationIssue = computed(() => {
+  if (sectionsVerification.value === 'mismatch') return 'Saved changes have not applied to the website yet.'
+  if (sectionsVerification.value === 'unavailable') return 'Could not verify the public website.'
+  return ''
+})
 async function checkWebsiteSections() {
   const checkingOwnerId = ownerId.value
   if (!checkingOwnerId || isPlatformMode.value) return false
@@ -225,7 +230,8 @@ async function confirmSectionsSaved(nextPages) {
     return false
   }
   pages.value = nextPages
-  iframeKey.value++
+  markSaved()
+  reloadPreview()
   if (!await checkWebsiteSections()) {
     toast.error(sectionsVerification.value === 'mismatch'
       ? 'Settings saved, but the website has not applied them. See Website sections for details.'
@@ -474,8 +480,6 @@ async function save() {
   if (!res.success) { saving.value = false; toast.error(res.message || 'Could not save.'); return }
   if (nextPages && !await confirmSectionsSaved(nextPages)) { saving.value = false; return }
   saving.value = false
-  markSaved()
-  reloadPreview()
   toast.success('Site changes saved.')
   return true
 }
@@ -599,6 +603,10 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
           <button v-for="tab in websiteTabs" :key="tab.key" :class="{active: websiteTab === tab.key}" :aria-current="websiteTab === tab.key ? 'location' : undefined" @click="scrollToSection(tab.key)"><component :is="tab.icon" :size="17" /><span>{{ tab.label }}</span></button>
         </nav>
         <div ref="panelScroll" class="se-panel-scroll" @scroll.passive="trackEditorSection">
+          <div v-if="!isPlatformMode && verificationIssue" class="wl-card" role="status">
+            <p class="wl-warn">{{ verificationIssue }}</p>
+            <button type="button" class="wl-btn wl-btn-soft" :disabled="saving" @click="checkWebsiteSections">Check again</button>
+          </div>
           <section data-editor-section="appearance" class="wl-card se-site-card">
             <div class="se-row"><h2>{{ isPlatformMode ? 'Marketplace website' : 'Business website' }}</h2><span class="se-status" :class="{live: isPlatformMode || f.brand_enabled}"><i />{{ isPlatformMode || f.brand_enabled ? 'Live' : 'Unpublished' }}</span></div>
             <p>Your colours, photos and content. Preview every change before saving.</p>

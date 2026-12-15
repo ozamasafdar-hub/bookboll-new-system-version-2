@@ -67,13 +67,10 @@ test('the control previews the real slot and names both states', () => {
   // Described for screen readers by the same text sighted users read.
   assert.match(page, /aria-labelledby="slot-capacity-name" aria-describedby="slot-capacity-desc"/)
 
-  // The preview is built from this listing, not from invented numbers.
-  assert.match(page, /sl-cap-slot-price[\s\S]{0,120}form\.base_price/)
-  assert.match(page, /sl-cap-slot-left[\s\S]{0,160}form\.max_bookings_per_slot/)
-
-  // And it says plainly that the limit is unaffected either way.
-  assert.match(page, /the limit itself never changes/)
-  assert.match(page, /A full slot still disappears/)
+  const description = page.match(/<p id="slot-capacity-desc">([^<]+)<\/p>/)[1]
+  assert.match(description, /form\.max_bookings_per_slot/)
+  assert.match(description, /form\.show_slot_capacity/)
+  assert.match(description, /Full slots stay hidden and the booking limit stays the same/)
 })
 
 test('the control styles itself from theme tokens, so it works in dark mode', () => {

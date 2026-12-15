@@ -29,7 +29,8 @@ test('search honors page capabilities and payout overrides', () => {
   assert.equal(searchFeatures('online payments', { role: 'provider_viewer', providerScoped: true }).length, 0)
   assert.ok(!searchFeatures('online payments', { role: 'facility_admin', providerScoped: true }).some(item => item.id.endsWith('-payout')))
   const granted = { role: 'facility_admin', providerScoped: true, overrides: { grant: [CAP.MANAGE_PAYOUTS] } }
-  assert.equal(searchFeatures('online payments', granted)[0].id, 'booking-payout')
+  assert.ok(!searchFeatures('online payments', granted).some(item => item.id.endsWith('-payout')), 'bank setup is owner-only')
+  assert.equal(searchFeatures('online payments', owner)[0].id, 'booking-payout')
   assert.ok(!searchFeatures('payout', { ...owner, overrides: { revoke: [CAP.MANAGE_PAYOUTS] } }).some(item => item.id.endsWith('-payout')))
   assert.equal(searchFeatures('countries', owner).length, 0)
   assert.ok(!searchFeatures('online payments', { role: 'super_admin', providerScoped: false }).some(item => item.id.endsWith('-payout')))

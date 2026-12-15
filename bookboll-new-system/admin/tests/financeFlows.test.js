@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { setupComponent } from './helpers/componentSetup.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
@@ -20,37 +21,74 @@ function setup(t,file,props={},handler=async()=>({ok:false,message:'Unavailable'
   return {state,requests,events}
 }
 const options={capabilities:{reports:true,marketing_costs:true},currencies:['QAR'],countries:[{id:1,name:'Qatar'}]}
-const preview={preview_token:'test',expires_at:'2099-01-01T00:00:00Z',business_id:20,effective_from:'2026-10-15',history_mode:'legacy_deposit_fee',arrival_policy:'confirm_cash',eligible_count:1,pending_arrival_count:1,excluded_count:0,landlord_obligation_count:0,totals:[{currency:'QAR',deposit_to_fee:'20',provider_cash:'80',earnings_delta:'0'}],warnings:[],blockers:[]}
+function transfer(t, handler) {
+  const requests = []
+  const {state,stop} = setupComponent('VenueTransfer',{venueId:1}, {
+    vue:{...vue,onMounted(){}},
+    '../lib/api.js':{apiFetch:async(path,{body})=>{
+      requests.push({path,body})
+      return {success:true,data:await handler(path,body)}
+    }},
+  })
+  t.after(stop)
+  state.options.value={businesses:[{id:20,name:'Test club'}],programs:[],transfers:[]}
+  state.business.value='20'
+  return {state,requests}
+}
+const review = () => ({preview_token:'review-1',transfer:{status:'review',updated_at:new Date().toISOString()},impact:{blockers:[]}})
 
-test('legacy transfer cannot commit without acknowledgement, and edits invalidate reviewed amounts',async t=>{
-  const {state:s,requests,events}=setup(t,'VenueTransfer',{venueId:1,venueName:'Example'},async(path)=>path.endsWith('/transfer-options')?{ok:true,data:{can_transfer:true,reconciliation_version:4,businesses:[]}}:path.endsWith('/transfer-preview')?{ok:true,data:preview}:{ok:true,data:{transfer:{id:1},venue:{id:1,business_id:20}}})
-  await vue.nextTick();Object.assign(s.form.value,{business_id:20,effective_from:'2026-10-15',history_mode:'legacy_deposit_fee',arrival_policy:'confirm_cash',from_date:'2025-01-01',to_date:'2026-10-14'})
-  await s.review();await s.commit()
-  assert.equal(requests.filter(r=>r.path.endsWith('/transfers')).length,0)
-  s.agreed.value=true;s.form.value.business_id=21
-  assert.equal(s.preview.value,null);assert.equal(s.agreed.value,false)
-  s.form.value.business_id=20;await s.review();s.agreed.value=true;await s.commit()
-  const write=requests.find(r=>r.path.endsWith('/transfers'))
-  assert.equal(write.body.acknowledge_legacy_cash,true)
-  assert.equal('amount' in write.body,false)
-  assert.deepEqual(events,[['transferred',{id:1,business_id:20}]])
-})
-test('blocked/expired transfer previews do not write',async t=>{
-  const {state:s,requests}=setup(t,'VenueTransfer',{venueId:1})
-  s.preview.value={...preview,blockers:['Settled to another provider']};s.agreed.value=true;await s.commit()
-  s.preview.value={...preview,expires_at:'2000-01-01'};await s.commit()
-  assert.equal(requests.filter(r=>r.method==='POST').length,0)
+test('a venue change requires a review and submits only the reviewed token and retry key',async t=>{
+  const {state:s,requests}=transfer(t,path=>path.endsWith('transfer-preview')?review():{transfer:{status:'active'}})
+  s.programIds.value=['7']
+  await s.confirm()
+  assert.equal(requests.length,0)
+  await s.preview()
+  assert.equal(requests[0].body.arrival_collection,'original_business')
+  assert.deepEqual(requests[0].body.program_ids,[7])
+  assert.equal(requests[0].body.business_id,20)
+  await Promise.all([s.confirm(),s.confirm()])
+  assert.equal(requests.length,2)
+  assert.equal(requests[1].path,'/admin/venues/1/transfers')
+  assert.deepEqual(Object.keys(requests[1].body).sort(),['idempotency_key','preview_token'])
+  assert.equal(requests[1].body.preview_token,'review-1')
+  assert.ok(requests[1].body.idempotency_key)
+  assert.equal(s.review.value.transfer.status,'active')
+  assert.equal(s.canConfirm.value,false)
 })
 
-test('changing pending balance policy invalidates the financial review',async t=>{
-  const {state:s}=setup(t,'VenueTransfer',{venueId:1})
-  assert.equal(s.form.value.arrival_policy,'keep_pending')
-  s.preview.value={...preview};s.agreed.value=true
-  s.form.value.arrival_policy='confirm_cash'
-  assert.equal(s.preview.value,null)
-  assert.equal(s.agreed.value,false)
-  assert.equal(finance.transferPreviewValid({...preview,arrival_policy:'confirm_cash'},{...preview,arrival_policy:'keep_pending'}),false)
+test('blocked, expired and incomplete venue reviews never submit',async t=>{
+  const {state:s,requests}=transfer(t,()=>assert.fail('no write expected'))
+  s.review.value=review()
+  s.review.value.impact.blockers.push('Pending checkouts')
+  await s.confirm()
+  s.review.value=review()
+  s.review.value.transfer.updated_at='2000-01-01T00:00:00Z'
+  await s.confirm()
+  assert.match(s.error.value,/expired/)
+  s.review.value=review()
+  s.review.value.preview_token=''
+  await s.confirm()
+  assert.equal(requests.length,0)
 })
+
+test('edits discard venue reviews, including a response still in flight',async t=>{
+  let resolve
+  const {state:s,requests}=transfer(t,()=>new Promise(done=>{resolve=done}))
+  const pending=s.preview()
+  s.business.value='21'
+  resolve(review())
+  await pending
+  assert.equal(s.review.value,null)
+  s.review.value=review()
+  s.programIds.value.push('8')
+  assert.equal(s.review.value,null)
+  s.review.value=review()
+  s.when.value='scheduled'
+  assert.equal(s.review.value,null)
+  await s.confirm()
+  assert.equal(requests.length,1)
+})
+
 test('business assignment restricts roles to provider roles and invalidates account/role changes',async t=>{
   const {state:s,requests}=setup(t,'BusinessAssignment',{business:{business_id:20}},async(path,{body}={})=>path.endsWith('/assignment-options')?{ok:true,data:{can_assign:true,roles:['super_admin','provider_admin','staff'],candidates:[]}}:{ok:true,data:{preview_token:'test',expires_at:'2099-01-01',business_id:20,user_id:body.user_id,role:body.role,blockers:[],warnings:[]}})
   await s.load();assert.deepEqual(s.roles.value,['provider_admin','staff'])

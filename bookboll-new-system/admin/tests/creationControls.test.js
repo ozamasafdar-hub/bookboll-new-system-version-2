@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { setupComponent, setupPricingGrid } from './helpers/componentSetup.mjs'
+import { setupComponent, setupPricingSheet } from './helpers/componentSetup.mjs'
 import * as storefrontSort from '../src/lib/storefrontSort.js'
 import * as photoOrder from '../src/lib/photoOrder.js'
 
@@ -8,15 +8,6 @@ function setup(t, file, props, extraImports) {
   const component = setupComponent(file, props, extraImports)
   t.after(component.stop)
   return component
-}
-function pricing(t) {
-  const result = setupPricingGrid({ hours: [
-    { day_of_week: 1, is_open: true, periods: [{ open_time: '09:00', close_time: '18:00' }] },
-    { day_of_week: 2, is_open: false, periods: [] },
-  ] })
-  t.after(result.stop)
-  result.state.directPriceInput.value = 150
-  return result
 }
 
 test('searching filter options preserves independent multiple selections and clears the entire filter', t => {
@@ -136,55 +127,55 @@ test('an older server that ignores a sort change cannot produce a success messag
   assert.equal(state.changed.value,true)
 })
 
-/* Painted squares live in pricing GROUPS here, not in a separate `cells` array:
- * the grid pools each price's squares and cuts them back into hour-range
- * rectangles, so a contiguous drag is one group rather than one row per hour. */
-const painted = (groups) => groups.map(g => [g.price, g.start_time, g.end_time, String(g.days)])
+const press = { pointerType: 'mouse', button: 0, preventDefault() {} }
+const monday = { r: 9, c: 0 }
 
-test('touch scroll does not paint prices; a completed tap paints once', t => {
-  const { state, props } = pricing(t)
-  const first = { day: 1, slot: '09:00' }, second = { day: 1, slot: '10:00' }
-  state.onPointerDown({ pointerType: 'touch', button: 0 }, first)
-  state.onPointerEnter({ pointerType: 'touch', buttons: 1 }, second)
-  state.endPaint() // the browser cancels the gesture when the grid scrolls
-  assert.equal(props.groups.length, 0)
-  state.onPointerDown({ pointerType: 'touch', button: 0 }, first)
-  state.onClick({ detail: 1 }, first) // touch compatibility click with no pointerType
-  assert.deepEqual(painted(props.groups), [[150, '09:00', '10:00', '1']])
-  assert.equal(state.painting.value, false)
+test('touch scrolling cancels a paint gesture and a completed tap commits once', t => {
+  const { state, events, listeners } = setupPricingSheet(t)
+  const touch = { ...press, pointerType: 'touch' }
+  state.chooseBrush(150)
+  state.start(touch, monday)
+  state.updateDrag({r:10,c:0})
+  listeners.get('pointercancel')()
+  assert.deepEqual(events, [])
+  assert.equal(listeners.size,0)
+  state.start(touch, monday)
+  listeners.get('pointerup')()
+  assert.equal(events.length,1)
+  assert.equal(events[0][0],'update:pricing')
+  const [group] = events[0][1].groups
+  assert.deepEqual([group.price,group.start_time,group.end_time,String(group.days)],[150,'09:00','10:00','1'])
+  assert.equal(state.drag.value,null)
 })
 
-test('mouse click and drag paint once without the click erasing the price', t => {
-  const { state, props } = pricing(t)
-  const first = { day: 1, slot: '09:00' }, second = { day: 1, slot: '10:00' }
-  state.onPointerDown({ pointerType: 'mouse', button: 2 }, first)
-  assert.equal(props.groups.length, 0)
-  const press = { pointerType: 'mouse', button: 0, preventDefault() {} }
-  state.onPointerDown(press, first)
-  state.onPointerEnter({ pointerType: 'mouse', buttons: 1 }, second)
-  state.endPaint()
-  // Both hours merge into one rectangle, and the click that ends the drag must
-  // not be read as a second press — that would erase what was just painted.
-  assert.deepEqual(painted(props.groups), [[150, '09:00', '11:00', '1']])
-  state.onClick({ detail: 1 }, first) // legacy MouseEvent
-  assert.deepEqual(painted(props.groups), [[150, '09:00', '11:00', '1']])
-  state.onPointerDown(press, first)
-  state.endPaint()
-  state.onClick({ pointerType: 'mouse', detail: 1 }, first)
-  assert.deepEqual(painted(props.groups), [[150, '10:00', '11:00', '1']])
+test('mouse drag paints intervening hours once, undo restores base pricing', t => {
+  const { state, events, listeners } = setupPricingSheet(t)
+  state.chooseBrush(150)
+  state.start({...press,button:2},monday)
+  assert.equal(listeners.size,0)
+  state.start(press,monday)
+  state.updateDrag({r:11,c:0})
+  listeners.get('pointerup')()
+  state.finish()
+  assert.equal(events.length,1)
+  const [group] = events[0][1].groups
+  assert.deepEqual([group.price,group.start_time,group.end_time,String(group.days)],[150,'09:00','12:00','1'])
+  state.history('undo')
+  assert.deepEqual(events[1],['update:pricing',{base:100,groups:[]}])
 })
 
-test('keyboard pricing works on closed days and enforces the minimum price', t => {
-  const { state, props } = pricing(t)
-  const closedDay = { day: 2, slot: '09:15' }
-  state.interval.value = 15
-  state.directPriceInput.value = 50
-  state.onClick({ detail: 0 }, closedDay)
-  assert.equal(props.groups.length, 0)
-  assert.equal(state.priceInputError.value, true)
-  state.directPriceInput.value = 150
-  state.onClick({ detail: 0 }, closedDay)
-  assert.deepEqual(painted(props.groups), [[150, '09:15', '09:30', '2']])
+test('keyboard editing rejects zero and applies a positive price to the selected day', t => {
+  const { state, events } = setupPricingSheet(t)
+  state.select({r:9,c:1})
+  state.keydown({target:null,key:'0',preventDefault(){}})
+  const enter = {key:'Enter',preventDefault(){},stopPropagation(){}}
+  state.editKey(enter)
+  assert.equal(events.length,0)
+  assert.match(state.error.value,/greater than zero/)
+  state.editValue.value='150'
+  state.editKey(enter)
+  const [group] = events[0][1].groups
+  assert.deepEqual([group.price,group.start_time,group.end_time,String(group.days)],[150,'09:00','10:00','2'])
 })
 
 test('copying hours requires confirmation and creates independent day periods', async t => {

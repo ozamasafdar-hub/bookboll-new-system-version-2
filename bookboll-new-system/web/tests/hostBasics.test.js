@@ -18,9 +18,9 @@ test('hangout activity stays optional and tournaments do not require a player li
 })
 const source = readFileSync(new URL('../src/customer/pages/HostGame.vue',import.meta.url),'utf8')
 test('real title and sport fields expose both errors after Continue and clear independently', async () => {
-  const template = ['titleInput','sportInput'].map(ref => source.match(new RegExp(`<input ref="${ref}"[\\s\\S]*?/>`))[0]).join('')
+  const template = ['titleInput','sportInput'].map(ref => source.match(new RegExp(`<input\\b[^>]*\\bref="${ref}"[\\s\\S]*?/>`))[0]).join('')
   async function render(form, attempted) {
-    return renderToString(createSSRApp({render:compile(template),setup:()=>({f:form,type:'game',mediaAttempted:attempted,basicsErrors:validateHostBasics(form),sportOpen:false,onSportBlur:()=>{}})}))
+    return renderToString(createSSRApp({render:compile(template),setup:()=>({f:form,type:'game',mediaAttempted:attempted,basicsErrors:validateHostBasics(form),sportOpen:false,showSports(){}, navigateSports(){}, searchSports(){}, sportBlur(){}})}))
   }
   const before=await render({...base},false), after=await render({...base},true)
   assert.equal((before.match(/aria-invalid="true"/g)||[]).length,0)

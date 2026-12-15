@@ -2836,7 +2836,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <div class="sl-cap-main">
                 <div class="sl-cap-text">
                   <strong id="slot-capacity-name">Show remaining spaces</strong>
-                  <p id="slot-capacity-desc">Display “{{ Number(form.max_bookings_per_slot) || 1 }} left” on available slots.</p>
+                  <p id="slot-capacity-desc">{{ form.show_slot_capacity !== false ? 'Show “' + (Number(form.max_bookings_per_slot) || 1) + ' left” on available slots.' : 'Hide the remaining count on available slots.' }} Full slots stay hidden and the booking limit stays the same.</p>
                 </div>
                 <label class="sl-cap-control" for="slot-capacity-switch">
                   <span class="sl-cap-state" :class="{ on: form.show_slot_capacity !== false }">{{ form.show_slot_capacity !== false ? 'Shown' : 'Hidden' }}</span>
