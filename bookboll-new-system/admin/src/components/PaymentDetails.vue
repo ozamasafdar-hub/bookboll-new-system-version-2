@@ -25,6 +25,9 @@ const emit = defineEmits(['close','booking','changed'])
 const active = ref(props.payment), data = ref(null), loading = ref(false), error = ref('')
 const refundOpen = ref(false), refundPreview = ref(null), refundBusy = ref(false), refundError = ref(''), reason = ref('requested_by_customer')
 const requestedFor = ref('provider'), refundMethod=ref('bookboll_credit'), customerAgreed=ref(true)
+const feePayer = ref('')
+const chooseFees = computed(() => !!refundPreview.value?.fee_options?.provider)
+const funding = computed(() => refundPreview.value?.fee_options?.[feePayer.value] || refundPreview.value?.credit_refund)
 const refundReviewReason=ref(''), refundReviewSent=ref(false)
 const refundBookingId=ref(''), cancelRefundBookings=ref([])
 const refundableBookings=computed(()=>(refundPreview.value?.bookings||[]).filter(b=>refundPreview.value?.selected_booking_ids?.includes(b.id)))
@@ -95,6 +98,7 @@ async function inspect(row) { history.value.push(active.value); await load(row) 
 async function back() { await load(history.value.pop()) }
 async function openRefund() {
   if (!mayRefund.value) return
+  feePayer.value = ''
   refundOpen.value = true; refundError.value = ''; refundPreview.value = null; requestedFor.value = ''; refundMethod.value='bookboll_credit'; customerAgreed.value=true
   refundBookingId.value=''; cancelRefundBookings.value=[]
   if (data.value.refund_disabled_reason) return
@@ -106,16 +110,17 @@ async function loadRefundSelection() {
   try {
     const response = await previewPaymentRefund(sourceId.value,refundBookingId.value)
     if (!response.success) throw new Error(response.message)
+    feePayer.value = ''
     refundPreview.value = response.data
     if(response.data.provider_authority)requestedFor.value='provider'
   } catch(e) { refundError.value = e.message; refundPreview.value = null }
   finally { refundBusy.value = false }
 }
 async function confirmRefund() {
-  if (!mayRefund.value || !refundPreview.value?.eligible || refundBusy.value || !requestedFor.value || (refundMethod.value==='bookboll_credit'&&(!customerAgreed.value||!refundPreview.value.credit_refund?.available))) return
+  if (!mayRefund.value || !refundPreview.value?.eligible || refundBusy.value || !requestedFor.value || (chooseFees.value && !feePayer.value) || (refundMethod.value==='bookboll_credit'&&(!customerAgreed.value||!funding.value?.available))) return
   refundBusy.value = true; refundError.value = ''
   try {
-    const response = await requestPaymentRefund(sourceId.value, {fingerprint:refundPreview.value.fingerprint, reason:reason.value,requested_for:requestedFor.value,delivery_method:refundMethod.value,customer_agreed:customerAgreed.value,booking_id:refundBookingId.value||null,cancel_booking_ids:cancelRefundBookings.value})
+    const response = await requestPaymentRefund(sourceId.value, {fingerprint:refundPreview.value.fingerprint, reason:reason.value,requested_for:requestedFor.value,fee_payer:chooseFees.value?feePayer.value:null,delivery_method:refundMethod.value,customer_agreed:customerAgreed.value,booking_id:refundBookingId.value||null,cancel_booking_ids:cancelRefundBookings.value})
     if (!response.success) throw new Error(response.message)
     await load(); emit('changed')
   } catch(e) { refundError.value = e.message; refundPreview.value = null }
@@ -201,6 +206,7 @@ onBeforeUnmount(() => { request++ })
         </section>
         <p v-if="current.review_reason && !providerPayment" class="pay-notice">{{ current.review_reason }}</p>
         <PaymentReviewPanel v-if="!loading && !error && data?.review" :key="current.id" :payment="current" :review="data.review" @busy="reviewBusy=$event" @saved="reviewSaved"/>
+        <p v-if="data?.provider_offline_refunds_only && !refund && current?.status==='paid'" class="pay-notice">Provider refunds are handled offline. Check for prior refunds, then contact the customer to arrange repayment.</p>
         <div v-if="canRecord||(!refund&&(receiptUrl||isStripeOnlinePayment(current)))||(mayRefund&&!refundOpen)" class="pay-detail-actions">
           <button v-if="canRecord" class="btn primary" :disabled="collectionBusy" @click="recordPayment">Record payment received</button>
           <a v-if="!refund&&receiptUrl" class="btn pay-stripe-receipt" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16" /> {{ current.status === 'refunded' ? 'Stripe refund receipt' : 'Stripe receipt' }} <ArrowUpRight :size="14" /></a>
@@ -230,22 +236,34 @@ onBeforeUnmount(() => { request++ })
               <template v-if="refundPreview">
                 <label v-if="refundPreview.bookings?.length>1" class="refund-selection">Refund for<select v-model="refundBookingId" :disabled="refundBusy" @change="loadRefundSelection"><option value="">Entire checkout · {{refundPreview.bookings.length}} bookings</option><option v-for="b in refundPreview.bookings" :key="b.id" :value="b.id" :disabled="!b.refundable">{{b.reference}} · {{money(b.amount,refundPreview.currency)}}{{b.refundable?'':' · already refunded'}}</option></select></label>
                 <p v-if="refundPreview.selection_reason" class="pay-notice">{{refundPreview.selection_reason}}</p>
-                <RefundMethodChoice v-model="refundMethod" v-model:agreed="customerAgreed" :credit="refundPreview.credit_refund" :amount="money(refundPreview.amount,refundPreview.currency)" :busy="refundBusy" staff/>
+                <RefundMethodChoice v-model="refundMethod" v-model:agreed="customerAgreed" :credit="funding" :amount="money(refundPreview.amount,refundPreview.currency)" :busy="refundBusy" staff/>
                 <fieldset v-if="refundableBookings.length" class="refund-cancellation"><legend>Also cancel bookings?</legend><small>Leave unchecked to keep the reservation.</small><label v-for="b in refundableBookings" :key="b.id"><input v-model="cancelRefundBookings" type="checkbox" :value="b.id" :disabled="refundBusy||b.status==='cancelled'"/> {{b.reference}} <span>{{b.status==='cancelled'?'Already cancelled':'Release this slot'}}</span></label></fieldset>
                 <div class="refund-choice-fields"><label v-if="!refundPreview.provider_authority">Initiated by<select v-model="requestedFor" :disabled="refundBusy"><option disabled value="">Choose requester</option><option value="customer">Customer</option><option value="provider">Provider</option><option v-if="!refundPreview.provider_authority" value="bookboll">Bookboll</option></select></label><label>Reason<select v-model="reason" :disabled="refundBusy"><option value="requested_by_customer">Requested by customer</option><option value="duplicate">Duplicate payment</option><option value="fraudulent">Fraudulent payment</option></select></label></div>
-                <div v-if="refundPreview.provider_authority || requestedFor==='provider'" class="pay-notice" role="note"><strong>Retained refund fee: {{money(refundPreview.retained_wallet_fee,refundPreview.currency)}}</strong><p>The provider’s wallet is charged its refundable share plus this platform fee. Any shortfall is owed and deducted from future payouts.</p><p v-if="reason==='requested_by_customer'">If the customer cancels through the app or website within the refund policy, you will not be charged this platform fee. Ask them to cancel there instead.</p></div>
+                <fieldset v-if="chooseFees" class="refund-cancellation">
+                  <legend>Who covers the fees?</legend>
+                  <label v-for="payer in ['provider','bookboll']" :key="payer">
+                    <input type="radio" v-model="feePayer" :value="payer" :disabled="refundBusy"/>
+                    {{ payer==='bookboll'?'Bookboll':'Provider' }}
+                  </label>
+                  <small>The sale is reversed from the provider. This choice covers the platform fee and payment processing only.</small>
+                  <dl v-if="feePayer && funding.available">
+                    <div><dt>Platform fee</dt><dd>{{money(refundPreview.platform_fee_aud_minor/100,'AUD')}}</dd></div>
+                    <div><dt>Processing fee</dt><dd>{{money(funding.original_processing_minor/100,'AUD')}}</dd></div>
+                    <div><dt>Provider wallet deduction</dt><dd>{{money(funding.provider_debit_minor/100,'AUD')}}</dd></div>
+                  </dl>
+                  <small v-if="feePayer && funding.provider_advance_minor">Owed from future payouts · {{money(funding.provider_advance_minor/100,'AUD')}}</small>
+                </fieldset>
                 <details class="refund-choice-breakdown"><summary>Refund breakdown &amp; affected bookings</summary>
-                  <dl v-if="refundPreview.credit_refund?.amount_minor && (refundPreview.provider_authority || requestedFor!=='provider')"><div><dt>From provider’s share</dt><dd>{{money(refundPreview.credit_refund.provider_minor/100,'AUD')}}</dd></div><div><dt>Bookboll share returned</dt><dd>{{money(refundPreview.credit_refund.bookboll_minor/100,'AUD')}}</dd></div></dl>
-                  <p>{{refundPreview.provider_authority || requestedFor==='provider'?'Bookboll’s platform fee is retained.':'Bookboll’s fee is returned.'}} Original processing costs stay with their recorded payer. {{refundMethod==='bookboll_credit'?'No additional bank refund charge is created.':'Additional bank refund charges may apply to that payer.'}}</p>
+                  <dl v-if="funding?.provider_minor != null && (!chooseFees || feePayer)"><div><dt>From provider</dt><dd>{{money(funding.provider_minor/100,'AUD')}}</dd></div><div><dt>From Bookboll</dt><dd>{{money(funding.bookboll_minor/100,'AUD')}}</dd></div></dl>
+                  <p>Eligible unused credit can be returned to the original card by a Platform Admin or Super Admin. This won’t reverse the sale twice.</p>
                   <p>Only the bookings checked above will be cancelled after the refund succeeds.</p>
-                  <p v-if="refundPreview.credit_refund?.processing_advance_minor">Bookboll advances {{money(refundPreview.credit_refund.processing_advance_minor/100,'AUD')}} for the original processing cost and recovers it from the provider’s future cleared earnings.</p>
                   <ul><li v-for="p in refundPreview.payments" :key="p.id">{{p.booking_ref||p.payment_id||'#'+p.id}}</li></ul>
                 </details>
               </template>
               <p v-if="refundError" class="pay-notice pay-error" role="alert">{{refundError}}</p>
               <details v-if="data.provider_refund_review_allowed" :open="refundPreview?.credit_refund?.review_required || !!refundError" class="refund-choice-breakdown"><summary>Need Bookboll to review an exception?</summary><p v-if="refundReviewSent||data.refund_review?.status==='pending'" role="status">Sent to Bookboll for review. No money has moved.</p><template v-else><label>Reason<textarea v-model="refundReviewReason" rows="2" maxlength="1000" placeholder="Explain the refund exception"/></label><button class="btn" :disabled="refundBusy||refundReviewReason.trim().length<10" @click="sendRefundReview">Request Bookboll review</button></template></details>
             </div>
-            <footer><button class="btn" :disabled="refundBusy" @click="refundOpen=false">Keep payment</button><button v-if="refundPreview" class="btn refund-choice-confirm" :class="refundMethod" :disabled="refundBusy||!refundPreview.eligible||!requestedFor||(refundMethod==='bookboll_credit'&&(!customerAgreed||!refundPreview.credit_refund?.available))" @click="confirmRefund">{{refundBusy?'Processing…':refundMethod==='bookboll_credit'?'Issue '+money(refundPreview.amount,refundPreview.currency)+' credit':'Refund '+money(refundPreview.amount,refundPreview.currency)+' online'}}</button><button v-else-if="refundError" class="btn" :disabled="refundBusy" @click="openRefund">Review again</button></footer>
+            <footer><button class="btn" :disabled="refundBusy" @click="refundOpen=false">Keep payment</button><button v-if="refundPreview" class="btn refund-choice-confirm" :class="refundMethod" :disabled="refundBusy||!refundPreview.eligible||!requestedFor||(chooseFees&&!feePayer)||(refundMethod==='bookboll_credit'&&(!customerAgreed||!funding?.available))" @click="confirmRefund">{{refundBusy?'Processing…':refundMethod==='bookboll_credit'?'Issue '+money(refundPreview.amount,refundPreview.currency)+' credit':'Refund '+money(refundPreview.amount,refundPreview.currency)+' online'}}</button><button v-else-if="refundError" class="btn" :disabled="refundBusy" @click="openRefund">Review again</button></footer>
           </section>
         </div></Teleport><p v-if="!refundOpen&&refundError" class="pay-notice pay-error" role="alert">{{ refundError }}</p>
 

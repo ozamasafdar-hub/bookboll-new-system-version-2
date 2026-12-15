@@ -137,6 +137,8 @@ it('keeps offline fees after cancellations and price edits and allows negative b
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
     $b = walletBooking($this, ['origin' => 'manual_admin']);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>400,'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $w = BusinessWallet::firstOrFail();
     expect($this->ledger->balances($w)['available_minor'])->toBe(-400);
     $b->update(['total_price' => 20, 'status' => 'cancelled']);
@@ -148,12 +150,11 @@ it('keeps offline fees after cancellations and price edits and allows negative b
     $totals->add($rows[0]);
     expect($totals->result()[0]['platform_fees'])->toBe(4.0)->and($totals->result()[0]['total_sales'])->toBe(0.0);
 });
-it('requires acceptance and honors explicit offline fee exemptions', function () {
+it('ignores old offline overrides without requiring acceptance', function () {
     $this->actingAs($this->owner);
-    expect(fn () => walletBooking($this, ['origin' => 'manual_admin']))->toThrow(ValidationException::class);
-    $this->business->forceFill(['offline_commission_rate' => 0])->save();
+    $this->business->forceFill(['offline_commission_rate' => 4])->save();
     $b = walletBooking($this, ['origin' => 'manual_admin']);
-    expect($b->financial_context['offline_fee_minor'])->toBe(0);
+    expect($b->financial_context['offline_fee_minor']??0)->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
 });
 it('does not assess an offline fee on customer cash or Bookboll staff bookings', function () {
     $this->actingAs($this->owner);
@@ -321,6 +322,8 @@ it('reports wallet fees without inflating customer sales in payments and analyti
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
     $b = walletBooking($this, ['origin' => 'manual_admin']);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>400,'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $report = $this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data');
     $analytics = $this->getJson('/api/admin/payments/analytics')->assertOk()->json('data');
     expect($report['summary'])->toBe($analytics['summary']);
@@ -330,17 +333,14 @@ it('reports wallet fees without inflating customer sales in payments and analyti
     expect($row['wallet_charge'])->toBeTrue()->and($row['venue_id'])->toBe((string) $this->venue->id)->and($row['booking_ref'])->toBe($b->booking_id);
 });
 
-it('validates staff booking acceptance at the API and assesses the fee once', function () {
+it('creates staff bookings without fee acceptance or debt', function () {
     $customer=User::factory()->create(['status'=>'active']);
     $customer->assignRole('customer');
     DB::table('business_customer')->insert(['user_id'=>$customer->id,'owner_user_id'=>$this->owner->id]);
     $this->actingAs($this->owner)->withHeaders(['from' => 'admin-web']);
     $body = ['listing_id' => $this->listing->id, 'location_id' => $this->venue->id, 'customer_id' => $customer->id, 'booking_date' => now()->addDay()->toDateString(), 'start_time' => '17:00', 'end_time' => '18:00', 'players' => 1, 'total' => 100, 'payment_method' => 'payment_skipped'];
-    $this->postJson('/api/admin/bookings/dashboard', $body)->assertUnprocessable()->assertJsonValidationErrors('offline_fee_accepted');
-    $this->postJson('/api/admin/bookings/dashboard', $body + ['offline_fee_accepted'=>true,'expected_offline_fee_rate'=>3])->assertConflict();
-    expect(Booking::count())->toBe(0);
-    $this->postJson('/api/admin/bookings/dashboard', $body + ['offline_fee_accepted' => true,'expected_offline_fee_rate'=>4])->assertCreated();
-    expect(BusinessWalletEntry::where('type', 'offline_fee')->sum('amount_minor'))->toEqual(-400);
+    $this->postJson('/api/admin/bookings/dashboard', $body)->assertCreated();
+    expect(BusinessWalletEntry::where('type', 'offline_fee')->count())->toBe(0);
 });
 
 it('stores encrypted bank details for owners only and logs only masked details', function () {

@@ -186,11 +186,10 @@ class VerifyMembershipPromotionsPreview extends Command
             'owner_user_id'=>$newProgram->owner_user_id,'offline_commission_rate'=>12])->save();
         $second=$makeReceipt();$fees->record($member->fresh(),$second);$fees->record($member->fresh(),$second);
         foreach([$first,$second] as $receipt) {
-            $receipt->refresh();$debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->sole();
+            $receipt->refresh();$debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->exists();
             $this->same($receipt->financial_context['business_id'],(int)$originalBusiness,'Offline receipt retains original contract business');
-            $this->same($receipt->platform_fee_minor,160,'Offline receipt retains agreed fee after operator change');
-            $this->same($debt->business_id,(int)$originalBusiness,'System fee debt belongs to original recipient');
-            $this->same($debt->amount_minor,160,'System fee is assessed exactly once');
+            $this->same($receipt->platform_fee_minor,0,'Offline membership has no fee even with historical overrides');
+            $this->same($debt,false,'Repeated offline collection creates no provider debt');
         }
     }
 }

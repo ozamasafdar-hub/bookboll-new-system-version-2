@@ -300,7 +300,13 @@ function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d
 const cancelling = ref(false)
 async function cancelMyRequest() {
   if (!myReq.value || cancelling.value) return
-  if (!(await confirm({title:'Leave this event?',message:'Your spot will open for another player.',confirmText:'Leave event',cancelText:'Keep my spot'}))) return
+  const paid = myReq.value.payment_status === 'paid'
+  const eligible = paid && Date.parse(myReq.value.credit_deadline) >= Date.now()
+  const message = !paid ? 'Your spot will open for another player.'
+    : eligible ? 'Leave at least 48 hours before the start to get your full payment back as Bookboll credit.'
+    : paymentSummary.value?.mode === 'deposit' ? 'You will lose your deposit if you leave.'
+    : 'Less than 48 hours remain. You won’t receive a refund.'
+  if (!(await confirm({title:'Leave this event?',message,confirmText:'Leave event',cancelText:'Keep my spot'}))) return
   cancelling.value = true
   const { error } = await cancelJoinRequest(myReq.value.id)
   cancelling.value = false
@@ -855,7 +861,7 @@ function hostAgain() {
               <a v-if="game.host_whatsapp" :href="waLink(game.host_whatsapp)" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
               <!-- Self-serve drop only until the lock — then the roster is final. -->
-              <button v-if="!isLockedNow" class="gd-cancel" :disabled="cancelling" @click="cancelMyRequest">
+              <button v-if="!isLockedNow || (myReq.payment_status==='paid' && lifeState==='locked')" class="gd-cancel" :disabled="cancelling" @click="cancelMyRequest">
                 <X :size="15" /> {{ cancelling ? 'Leaving…' : "Leave event" }}
               </button>
               <div v-else-if="lifeState === 'locked'" class="gd-lock-note"><Clock :size="13" /> Roster locked — to drop out now, message the host.</div>
@@ -898,7 +904,7 @@ function hostAgain() {
             </div>
             <template v-else>
               <button class="gd-join" :disabled="submitting" @click="openJoin">{{ instantJoin ? (stripeTickets ? 'Pay & join' : 'Join now') : 'Request to join' }}</button>
-              <p class="gd-form-hint">{{ joinHint }}<template v-if="paymentSummary?.nonRefundable"> Paid spots are non-refundable if you cancel.</template></p>
+              <p class="gd-form-hint">{{ joinHint }}</p>
             </template>
           </template>
 

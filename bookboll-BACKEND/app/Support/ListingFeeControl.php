@@ -33,7 +33,6 @@ class ListingFeeControl
         self::guardBookingAccess($request, $data, $listing);
         Validator::make($data, ['commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'website_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
-            'offline_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             'collection_commission_rate' => 'nullable|numeric|between:0,100|decimal:0,2',
             "$paymentKey.shared_deposit" => 'sometimes|boolean',
             "$paymentKey.online_deposit_pct" => 'nullable|numeric|between:0,70|decimal:0,2',

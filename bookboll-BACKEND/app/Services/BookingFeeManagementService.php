@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 /** Reviewed, channel-specific changes. Selected-only never changes the parent default. */
 class BookingFeeManagementService
 {
-    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate', 'offline' => 'offline_commission_rate', 'collection' => 'collection_commission_rate', 'membership_collection' => 'membership_collection_commission_rate'];
+    private const FIELDS = ['marketplace' => 'marketplace_commission_rate', 'website' => 'website_commission_rate', 'collection' => 'collection_commission_rate', 'membership_collection' => 'membership_collection_commission_rate'];
 
     private function authorize(Request $request): void
     {
@@ -43,11 +43,10 @@ class BookingFeeManagementService
             $business = CommissionPolicy::businessFor($probe);
             $geography = app(MarketSettings::class)->config(app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id, $venue->city);
             return ['id' => $venue->id, 'name' => $venue->name, 'overrides' => $this->rates($venue),
-                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'offline' => null, 'collection' => null],
+                'business_id' => $business?->id, 'business_rates' => $business ? $this->rates($business) : ['marketplace' => null, 'website' => null, 'collection' => null, 'membership_collection' => null],
                 'geography' => ['membership_collection' => ['rate'=>(float)$geography['effective']['membership_collection'], 'source'=>$geography['sources']['membership_collection']], 'marketplace' => ['rate' => (float) $geography['effective']['facility'], 'source' => $geography['sources']['facility']],
                     'website' => ['rate' => (float) $geography['effective']['site'], 'source' => $geography['sources']['site']],
-                    'collection' => ['rate'=>(float)$geography['effective']['booking_collection'], 'source'=>$geography['sources']['booking_collection']],
-                    'offline' => ['rate' => (float) $geography['effective']['booking_offline'], 'source' => $geography['sources']['booking_offline']]],
+                    'collection' => ['rate'=>(float)$geography['effective']['booking_collection'], 'source'=>$geography['sources']['booking_collection']]],
                 'membership_marketplace_geography' => ['rate' => (float) $geography['effective']['program'], 'source' => $geography['sources']['program']],
                 'memberships' => $memberships->where('venue_id', $venue->id)->map(fn ($program) => [
                     'id' => $program->id, 'name' => $program->name, 'type' => 'membership',
@@ -56,7 +55,7 @@ class BookingFeeManagementService
                 'listings' => $listings->where('venue_id', $venue->id)->map(fn ($listing) => [
                     'id' => $listing->id, 'name' => $listing->name,
                     'overrides' => ['collection'=>$listing->collection_commission_rate === null ? null : (float)$listing->collection_commission_rate, 'marketplace' => $listing->commission_rate === null ? null : (float) $listing->commission_rate,
-                        'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate, 'offline'=>$listing->offline_commission_rate === null ? null : (float)$listing->offline_commission_rate],
+                        'website' => $listing->website_commission_rate === null ? null : (float) $listing->website_commission_rate],
                     'fixed' => ['marketplace' => CommissionPolicy::fixedDeposit($listing), 'website' => CommissionPolicy::fixedDeposit($listing, 'site')],
                     'base_price' => (float)$listing->base_price, 'payment_options' => $listing->payment_options ?? [],
                     'currency' => CommissionPolicy::currencyFor($listing),
@@ -78,10 +77,9 @@ class BookingFeeManagementService
     private function validate(Request $request, bool $saving): array
     {
         $rules = [
-            'channels' => 'required|array|min:1|max:5', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
+            'channels' => 'required|array|min:1|max:4', 'channels.*' => ['required', 'distinct', Rule::in(array_keys(self::FIELDS))],
             'marketplace' => 'present|nullable|numeric|between:0,100|decimal:0,2',
             'website' => 'present|nullable|numeric|between:0,100|decimal:0,2',
-            'offline' => 'nullable|numeric|between:0,100|decimal:0,2',
             'collection' => 'nullable|numeric|between:0,100|decimal:0,2',
             'membership_collection' => 'nullable|numeric|between:0,100|decimal:0,2',
             'scope' => ['required', Rule::in(['default', 'all', 'selected'])],

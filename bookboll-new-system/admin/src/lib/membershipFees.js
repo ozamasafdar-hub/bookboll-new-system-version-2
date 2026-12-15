@@ -1,7 +1,6 @@
 export const membershipFeeChannels = [
   { key: 'marketplace', label: 'Bookboll marketplace' },
-  { key: 'website', label: 'Provider site and payment links' },
-  { key: 'offline', label: 'Offline collections' },
+  { key: 'website', label: 'Provider website' },
 ]
 
 function rate(value) {
@@ -19,6 +18,7 @@ export function membershipFeeRows(form, venue) {
 
 // An ordinary listing edit must never write a stale or unauthorised fee override.
 export function membershipFeePayload(payload, original, canManageFees) {
+  delete payload.offline_commission_rate
   delete payload.fee_rates
   delete payload.fee_sources
   for (const { key } of membershipFeeChannels) {

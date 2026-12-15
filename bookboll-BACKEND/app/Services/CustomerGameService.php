@@ -1962,6 +1962,7 @@ class CustomerGameService
         }
 
         if (EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->respond($host, $request, $status);
+        if ($status === 'rejected') app(EventJoinPaymentService::class)->assertRemovable($request);
 
         if ($status === 'accepted') {
             $cap = (int) $game->max_players;
@@ -2064,6 +2065,7 @@ class CustomerGameService
         }
 
         if ($game && EventJoinPaymentService::uses($game)) return app(EventJoinPaymentService::class)->cancelRequest($user, $request);
+        if ($isHost) app(EventJoinPaymentService::class)->assertRemovable($request);
 
         // Close to kick-off the roster is fixed, so a confirmed spot can't be dropped.
         if ($game && $request->status === 'accepted') {
@@ -2353,6 +2355,9 @@ class CustomerGameService
         return [
             'id'                 => $r->uuid,
             'game_id'            => $r->game?->uuid,
+            'credit_deadline' => $paymentState === 'paid' && $r->game && EventJoinPaymentService::uses($r->game)
+                && ($r->payment?->financial_context['event_payment_mode'] ?? $r->payment_snapshot['paymentMode'] ?? $r->game->payment_mode) === 'full_online' && $r->payment?->type !== 'deposit'
+                ? app(EventJoinPaymentService::class)->creditDeadline($r->game)->toIso8601String() : null,
             'joiner_customer_id' => $r->joiner_customer_id,
             'host_added' => (bool)$r->host_added,
             'private_invite' => ($r->payment_snapshot['source'] ?? null) === 'player_link',

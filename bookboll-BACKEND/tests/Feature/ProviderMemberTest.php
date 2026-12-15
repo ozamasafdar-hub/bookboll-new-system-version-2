@@ -26,11 +26,8 @@ it('keeps offline receipt ownership and fee history immutable after the program 
     $this->venue->forceFill(['business_id'=>$newBusiness->id,'owner_user_id'=>$newOwner->id])->save();
     $this->program->forceFill(['operator_type'=>'provider','operating_business_id'=>$newBusiness->id,'mapped_owner_user_id'=>$newOwner->id,'owner_user_id'=>(string)$newOwner->id,'offline_commission_rate'=>12])->save();
     $second=$makeReceipt();$fees->record($member->fresh(),$second);$fees->record($member->fresh(),$first->fresh());
-    foreach([$first,$second] as $receipt) expect($receipt->fresh()->financial_context['business_id'])->toBe($this->business->id)->and($receipt->fresh()->platform_fee_minor)->toBe($rate*100);
-    if ($rate) foreach([$first,$second] as $receipt) {
-        $debt=\App\Models\BusinessWalletDebt::where('event_key','member-offline:'.$receipt->id)->sole();
-        expect($debt->business_id)->toBe($this->business->id)->and($debt->amount_minor)->toBe($rate*100);
-    }
+    foreach([$first,$second] as $receipt) expect($receipt->fresh()->financial_context['business_id'])->toBe($this->business->id)->and($receipt->fresh()->platform_fee_minor)->toBe(0);
+    expect(\App\Models\BusinessWalletDebt::where('type','membership_fee')->count())->toBe(0);
     $legacy=$makeReceipt();
     $report=app(\App\Services\OfflineMembershipReport::class);
     expect(collect($report->rows($this->owner))->pluck('member_receipt_id')->unique()->values()->all())->toBe([$first->id,$second->id]);
@@ -167,6 +164,9 @@ it('reports offline collections once and links assessed system fees back to thei
     $this->postJson($path,$body)->assertOk();
     $this->postJson($path,$body)->assertOk();
     $receipt=ProviderMemberPayment::sole();
+    // Replay a receipt assessed before offline charges were discontinued.
+    $receipt->update(['platform_fee_minor'=>400,'platform_fee_rate'=>4,'financial_context'=>array_merge($receipt->financial_context,['fee_minor'=>400,'fee_rate'=>4])]);
+    \App\Models\BusinessWalletDebt::create(['business_id'=>$this->business->id,'event_key'=>'member-offline:'.$receipt->id,'type'=>'membership_fee','currency'=>$receipt->currency ?: 'QAR','amount_minor'=>400]);
     $report='/api/admin/payments/dashboard?report_version=2&group_by=stripe&search=MR-'.str_pad($receipt->id,6,'0',STR_PAD_LEFT);
     $provider=$this->getJson($report.'&presentation=payments&method=wire_transfer')->assertOk()->json('data');
     expect($provider['payments']['total'])->toBe(1)->and($provider['payments']['data'][0]['amount'])->toEqual(100)
@@ -305,7 +305,7 @@ it('enrols a staff member on the selected term schedule and records only the fee
         $record=$url.'/'.$member['id'];
         $this->postJson($record.'/payments',$receipt)->assertOk();
         $this->postJson($record.'/payments',$receipt)->assertOk();
-        $this->getJson($record)->assertOk()->assertJsonCount(1,'data.payments')->assertJsonPath('data.payments.0.platform_fee',2)
+        $this->getJson($record)->assertOk()->assertJsonCount(1,'data.payments')->assertJsonPath('data.payments.0.platform_fee',0)
             ->assertJsonPath('data.member.balance',$first-50);
     }
 });

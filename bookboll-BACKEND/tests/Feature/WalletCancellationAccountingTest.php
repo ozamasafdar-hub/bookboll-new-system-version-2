@@ -125,6 +125,27 @@ it('reconciles a membership card return once when the processor total arrives be
         ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
 });
 
+it('reverses the same sale once and posts the fee choice to the correct wallets', function ($source, $payer) {
+    [$payment,$charge,$wallet]=$source==='membership'?auditMember($this):auditReceipt($this);
+    walletStripePayoutEvidence($wallet);
+    $gateway=Mockery::mock(StripeRefundGateway::class);
+    $gateway->shouldReceive('charge')->andReturn($charge);
+    $gateway->shouldNotReceive('create');
+    app()->instance(StripeRefundGateway::class,$gateway);
+    $service=app(PaymentRefundService::class);
+    $before=(int)$wallet->entries()->sum('amount_minor');
+    $preview=$service->preview($this->admin,$payment->id);
+    $expected=$payer==='provider'?4200:3567;
+    expect($preview['fee_options'][$payer]['provider_debit_minor'])->toBe($expected);
+    foreach ([1,2] as $attempt) {
+        $service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer',
+            $payer==='bookboll'?'provider':'bookboll','bookboll_credit',true,null,[],$payer);
+        expect((int)$wallet->entries()->sum('amount_minor'))->toBe($before-$expected)
+            ->and(app(\App\Services\BookbollWallet::class)->receipt($payment->fresh())['amount_minor'])->toBe($payer==='provider'?420:-213)
+            ->and(\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->sole()->native_amount_minor)->toBe(10000);
+    }
+})->with([['booking','provider'],['membership','provider'],['booking','bookboll'],['membership','bookboll']]);
+
 it('recovers a post-payout provider refund once even if an admin returns the credit to the card',function(string $source,bool $returnToCard) {
     [$payment,$charge,$wallet]=$source==='membership'?auditMember($this):auditReceipt($this);
     walletStripePayoutEvidence($wallet);
@@ -141,7 +162,7 @@ it('recovers a post-payout provider refund once even if an admin returns the cre
     }
     app()->instance(StripeRefundGateway::class,$gateway);
     $service=app(PaymentRefundService::class);
-    $preview=$service->preview($this->owner,$payment->id);
+    $preview=$service->preview($this->admin,$payment->id);
     if ($returnToCard) {
         try {
             $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','online',true);
@@ -153,12 +174,12 @@ it('recovers a post-payout provider refund once even if an admin returns the cre
             ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(0)
             ->and(\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->exists())->toBeFalse();
     }
-    $result=$service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true);
+    $result=$service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true,null,[],'provider');
     expect($result['status'])->toBe('succeeded')
         ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-4200)
         ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(4200);
     $count=$wallet->entries()->count();
-    $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true);
+    $service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true,null,[],'provider');
     expect($wallet->entries()->count())->toBe($count);
     expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['available_minor'])->toBe(10000);
     if ($returnToCard) {
@@ -410,6 +431,11 @@ it('reverses both sides of a collected membership system fee when its cash recei
     $receipt=$member->payments()->create(['request_id'=>(string)Str::uuid(),'charge_id'=>$member->charges()->first()->id,
         'amount'=>100,'method'=>'cash','paid_on'=>now()->toDateString(),'recorded_by'=>$this->owner->id]);
     $fees=app(\App\Services\MembershipOfflineFees::class);$fees->record($member,$receipt);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $receipt->refresh()->update(['platform_fee_minor'=>400,'platform_fee_rate'=>4]);
+    $legacyDebt=BusinessWalletDebt::create(['business_id'=>$this->business->id,'event_key'=>'member-offline:'.$receipt->id,
+        'type'=>'membership_fee','currency'=>$member->currency,'amount_minor'=>400]);
+    app(\App\Services\SettlementWalletLedger::class)->postKnownDebt($legacyDebt);
     $collector=app(\App\Services\SystemFeeCollections::class);
     $collector->collect($this->business->id);
     expect(BusinessWalletDebt::sole()->conversion['collected_minor'])->toBe(168);

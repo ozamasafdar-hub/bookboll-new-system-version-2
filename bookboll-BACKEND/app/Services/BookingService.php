@@ -5455,10 +5455,10 @@ class BookingService
 
     private function assertCancellationRefundPermission($actor, $booking): void
     {
-        if ((AccessScope::isPlatform($actor) || AccessScope::isProviderScoped($actor)) && (int)$booking->user_id !== (int)$actor->id
-            && !$actor->hasCapability(Capabilities::REFUND_CREDIT)) {
+        if ((AccessScope::isProviderScoped($actor) || (AccessScope::isPlatform($actor) && (int)$booking->user_id !== (int)$actor->id))
+            && !\App\Support\PaymentRefundAccess::canRefund($actor)) {
             abort_if($booking->payments()->where('method','account_credit')->where('status','paid')->exists()
-                || (float)$booking->gift_card_amount>0,403,'Credit refund permission is required to cancel this paid booking.');
+                || (float)$booking->gift_card_amount>0,403,'Contact Bookboll to cancel a booking paid with credit. Check the original payment before arranging any refund.');
         }
     }
 

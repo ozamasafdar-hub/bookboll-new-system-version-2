@@ -958,7 +958,7 @@ const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); re
 // restricted to a single venue.
 const GLOBAL_ROLES = ['super_admin', 'admin']
 function refundAccessText(role, business) {
-  if (business) return 'Eligible refunds go to Bookboll credit. Only the platform can return credit to the original payment method.'
+  if (business) return 'For refunds, contact the customer and arrange repayment offline. Only Bookboll can issue wallet credit or a card refund.'
   return GLOBAL_ROLES.includes(role)
     ? 'Stripe refunds require permission and are available only from Customer Wallets, within the assigned scope.'
     : role === 'platform_staff' ? 'Can issue Bookboll credit refunds. Stripe refunds are never available to Platform Staff.' : 'Read-only access. Refunds are not available.'
@@ -1029,7 +1029,7 @@ function avatarColor(id) {
         <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages operations and lower roles within assigned scope. Cannot manage Admins or Superadmins. Stripe refunds are restricted to Customer wallets.</dd><dt>Viewer</dt><dd>Read-only operational records within assigned scope. No exports.</dd><dt>Data Room</dt><dd>Aggregate analytics only. No customer records or exports.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
         <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
         <p>Use Edit access for venue assignments and advanced permissions. Deactivate an account to stop sign-in without deleting its history.</p>
-        <p v-if="teamView === 'businesses'">Bookboll processes provider-requested online refunds. Business roles cannot issue a Stripe refund directly.</p>
+        <p v-if="teamView === 'businesses'">Businesses arrange refunds directly with customers offline.</p>
       </details>
       <!-- Search -->
       <FilterBar
@@ -1292,7 +1292,7 @@ function avatarColor(id) {
         <button v-for="r in TEAM_ROLES" :key="r.value" :aria-pressed="filterRole===r.value" @click="filterRole=r.value"><component :is="providerRoleIcons[r.value]" :size="17"/>{{ r.label }} <b>{{ countByRole[r.value] }}</b></button>
       </div>
 
-      <details class="team-role-guide provider-guide"><summary><ShieldCheck :size="17"/>Understand roles & access<ChevronDown :size="16"/></summary><div class="provider-guide-grid"><div v-for="r in TEAM_ROLES" :key="r.value"><component :is="providerRoleIcons[r.value]" :size="20"/><strong>{{r.label}}</strong><p>{{r.desc}}</p></div></div><p>Empty scope means the whole business. Stripe refunds are platform-only; bank settings stay with owners.</p></details>
+      <details class="team-role-guide provider-guide"><summary><ShieldCheck :size="17"/>Understand roles & access<ChevronDown :size="16"/></summary><div class="provider-guide-grid"><div v-for="r in TEAM_ROLES" :key="r.value"><component :is="providerRoleIcons[r.value]" :size="20"/><strong>{{r.label}}</strong><p>{{r.desc}}</p></div></div><p>Empty scope means the whole business. Only Bookboll can issue dashboard refunds. Owners manage bank settings.</p></details>
       <!-- Toolbar -->
       <FilterBar
         v-model:search="search"

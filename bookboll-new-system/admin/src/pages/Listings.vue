@@ -988,7 +988,7 @@ function defaultForm() {
     // while hidden from customers, or the reverse. Both off = inactive.
     show_on_admin: true, show_on_customer: true,
     loyalty_points: 0, booking_color: '#10b981', listing_type: 'per_space',
-    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null, offline_commission_rate: null,
+    max_bookings_per_slot: 1, show_slot_capacity: true, commission_rate: null, website_commission_rate: null,
     extension_pricing: 'none', extension_value: 0, extension_max_slots: 1,
     comeback_offer: { enabled: false, discount_pct: 10, max_discount: null },
     last_minute_offer: { enabled: false, discount_pct: 10, window_minutes: 120 },
@@ -1027,7 +1027,6 @@ const ownSiteFees = computed(() => {
 const payExample = computed(() => {
   const loc = locations.value.find(l => cid(l.id) === cid(form.value.location_id))
   return { ...paymentExample(form.value.base_price, effectiveCommissionRate.value, ownSiteFees.value, pay.value.deposit_amount, pay.value.site_deposit_amount, payCur.value, pay.value.online_deposit_pct, pay.value.site_online_deposit_pct, true),
-    offlinePct: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : (loc?.booking_fees?.offline?.rate ?? 4),
     marketplaceSource: form.value.commission_rate != null && form.value.commission_rate !== '' ? 'listing' : loc?.booking_fees?.marketplace?.source,
     websiteSource: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? 'listing' : loc?.booking_fees?.website?.source }
 })
@@ -1752,7 +1751,6 @@ async function save() {
     show_slot_capacity: form.value.show_slot_capacity !== false,
     ...(isSuperAdmin.value ? {
       commission_rate: form.value.commission_rate != null && form.value.commission_rate !== '' ? Number(form.value.commission_rate) : null,
-      offline_commission_rate: form.value.offline_commission_rate != null && form.value.offline_commission_rate !== '' ? Number(form.value.offline_commission_rate) : null,
       website_commission_rate: form.value.website_commission_rate != null && form.value.website_commission_rate !== '' ? Number(form.value.website_commission_rate) : null,
     } : {}),
   }
@@ -3009,7 +3007,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           @placement="updatePaymentPlacement" @method="updatePaymentMethod"
           @commission="form.commission_rate = $event; markDirty()"
           @website-commission="form.website_commission_rate = $event; markDirty()"
-          @offline-commission="form.offline_commission_rate = $event; markDirty()"
           @deposit-change="changes => { Object.assign(pay, changes); markDirty() }" />
 
         <!-- CONNECTED ADD-ONS -->

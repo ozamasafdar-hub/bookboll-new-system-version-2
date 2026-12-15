@@ -111,7 +111,8 @@ class MembershipWalletLedger
         $this->delta($wallet,$p,$retainedRows,'retained-fee',-$retained,'retained_fee',false,$extra);
         foreach ([true, false] as $held) {
             $costs = $wallet->entries()->where('payment_id', $p->id)->where('type', 'processing_fee')->where('stripe_settlement_required', $held);
-            $target = ($held === ($loss === 0)) ? -(int) $c['settlement_fee_minor'] : 0;
+            $payer = $refund?->status === 'succeeded' && $refund->feePayer() ? $refund->feePayer() : ($c['payer'] ?? 'provider');
+            $target = $payer === 'provider' && ($held === ($loss === 0)) ? -(int) $c['settlement_fee_minor'] : 0;
             $this->delta($wallet, $p, $costs, $held ? 'cost-held' : 'cost-immediate', $target, 'processing_fee', $held, $extra);
         }
     }

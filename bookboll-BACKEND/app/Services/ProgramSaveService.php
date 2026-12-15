@@ -195,8 +195,8 @@ class ProgramSaveService
         if (!$isDraft) $this->validateTerms($data, $settings);
         if (!$isDraft && !empty($settings['duration_unit'])) abort_unless(!empty($settings['duration_count']), 422, 'Enter the access duration.');
         $data['show_on_provider_site'] ??= $existing?->show_on_provider_site ?? true;
-        $feeOverrides = array_intersect_key($data, array_flip(['marketplace_commission_rate', 'website_commission_rate', 'offline_commission_rate']));
-        abort_if($feeOverrides && !\App\Support\AccountAdministration::isSuperAdmin($user), 403, 'Only superadmins can set membership listing fee overrides.');
+        $feeOverrides = array_intersect_key($data, array_flip(['marketplace_commission_rate', 'website_commission_rate']));
+        abort_if(($feeOverrides || array_key_exists('offline_commission_rate', $data)) && !\App\Support\AccountAdministration::isSuperAdmin($user), 403, 'Only superadmins can set membership listing fee overrides.');
         $base = $this->buildAttributes($data, $ownerId) + $feeOverrides;
 
         // A draft is never live and no money can move, so it skips review entirely.

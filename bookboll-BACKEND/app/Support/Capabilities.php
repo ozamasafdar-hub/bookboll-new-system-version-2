@@ -157,7 +157,7 @@ class Capabilities
     {
         return array_merge(self::supervisorCaps(), [
             self::MANAGE_WEBSITE, self::MANAGE_WEBSITE_BLOG, self::MANAGE_TEAM,
-            self::REFUND_CREDIT, self::VIEW_ANALYTICS,
+            self::VIEW_ANALYTICS,
         ]);
     }
 
@@ -199,7 +199,7 @@ class Capabilities
             // Legacy Laravel role that predates the split; the dashboard treats it
             // as a full platform owner (currentUser.js pickPrimaryRole).
             'admin'          => self::adminCaps(),
-            'country_admin'  => self::adminCaps(),
+            'country_admin'  => array_values(array_diff(self::adminCaps(), [self::REFUND_STRIPE])),
             'platform_staff' => array_merge(self::opsCaps(), [self::VIEW_PAYMENTS,self::VIEW_CUSTOMERS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::REFUND_CREDIT]),
             'platform_viewer' => [self::VIEW_CALENDAR,self::VIEW_BOOKINGS,self::VIEW_SUBSCRIPTIONS,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_EVENTS],
             'data_room' => [self::VIEW_ANALYTICS],
@@ -235,12 +235,13 @@ class Capabilities
             if ($role==='provider_admin') return self::ownerCaps();
             if ($role==='facility_admin') return array_values(array_diff(self::ownerCaps(),[self::MANAGE_PAYOUTS]));
             $base=$role==='provider_supervisor' ? self::supervisorCaps() : (self::roleMap()[$role]??[]);
-            return array_merge($base,self::exports(),[self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::REFUND_CREDIT,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
+            return array_merge($base,self::exports(),[self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
         }
         if ($role==='data_room') return [self::VIEW_ANALYTICS];
         if ($role==='platform_viewer') return array_merge(self::roleMap()[$role],[self::VIEW_ANALYTICS,self::VIEW_WALLET,self::VIEW_CUSTOMER_WALLETS]);
         if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
-        return in_array($role,['admin','country_admin'],true) ? self::adminCaps() : self::all();
+        if ($role==='country_admin') return self::roleMap()[$role];
+        return $role==='admin' ? self::adminCaps() : self::all();
     }
 
     public static function prerequisites(): array

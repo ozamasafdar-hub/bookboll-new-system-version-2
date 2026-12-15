@@ -292,6 +292,7 @@ it('rejects mismatched payment evidence before confirming or crediting a spot', 
 });
 
 it('expires an unpaid checkout without deleting its receipt and preserves paid cancellations', function () {
+    $this->game->update(['game_date'=>now()->addDay()->toDateString()]);
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
     $payment = Payment::first(); $request = GameJoinRequest::first();
     $this->service->expireCheckout('cs_event_'.$payment->id);
@@ -428,14 +429,37 @@ it('records an explicit joiner credit-refund preference and defaults to the bank
         ->and($p->fresh()->financial_context['credit_refund_consented_at'])->toBeNull();
 });
 
-it('does not allow voluntary cancellation to invoke the event refund exception', function () {
+it('denies both host removal routes and credits a full payment exactly 48 hours before play once', function () {
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted'=>true]);
+    $request=GameJoinRequest::first();
+    $payment=Payment::first();
+    $request->update(['status'=>'accepted','payment_status'=>'paid']);
+    $payment->update(['status'=>'paid']);
+    foreach ([
+        fn()=>$this->service->respond($this->host,$request,'rejected'),
+        fn()=>$this->service->cancelRequest($this->host,$request),
+    ] as $attempt) expect($attempt)->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'Contact this player');
+    expect($request->fresh()->status)->toBe('accepted');
+    $refunds=Mockery::mock();
+    $refunds->shouldReceive('refundCancelledEvent')->once()->withArgs(fn($p,$id,$reason)=>$id===$this->joiner->id && $reason==='player_cancelled')->andReturn('succeeded');
+    app()->instance(\App\Services\PaymentRefundService::class,$refunds);
+    $this->travelTo($this->game->game_date->copy()->setTime(18,0)->subHours(48));
+    $this->service->cancelRequest($this->joiner,$request);
+    $this->service->cancelRequest($this->joiner,$request);
+    expect($request->fresh()->payment_status)->toBe('refunded')->and($this->service->occupied($this->game))->toBe(0);
+    $this->travelBack();
+});
+
+it('keeps deposits on voluntary cancellation even a week early', function () {
+    $this->game->update(['payment_mode'=>'deposit','payment_policy'=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,40,10)]);
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);
     $request = GameJoinRequest::first(); $payment = Payment::first();
     $request->update(['status' => 'accepted', 'payment_status' => 'paid']); $payment->update(['status' => 'paid']);
     $this->service->cancelRequest($this->joiner, $request);
+    expect($request->fresh()->refund_state)->toBe('non_refundable');
     $refunds = (new ReflectionClass(\App\Services\PaymentRefundService::class))->newInstanceWithoutConstructor();
-    expect(fn () => $refunds->refundCancelledEvent($payment, $this->joiner->id, 'changed_mind'))
-        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'No eligible event cancellation exists.');
+    expect(fn () => $refunds->refundCancelledEvent($payment->fresh(), $this->joiner->id, 'changed_mind'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'Voluntary event cancellation is non-refundable.');
 });
 
 it('keeps event payment terms and venue times stable after a guest joins', function () {

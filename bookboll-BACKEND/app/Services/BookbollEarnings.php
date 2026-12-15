@@ -31,15 +31,17 @@ class BookbollEarnings
         $gross = $confirmed ? (int) $cost['settlement_payment_minor'] : null;
         $commission = $confirmed ? (int) $cost['settlement_bookboll_fee_minor'] : null;
         $processing = $confirmed ? (int) $cost['settlement_fee_minor'] : null;
-        $expense = $confirmed ? (($cost['payer'] ?? '') === 'bookboll' ? $processing : 0) : null;
+        $refund = $p->paymentRefund;
+        $payer = $cost['payer'] ?? null;
+        if ($refund?->status === 'succeeded' && $refund->feePayer()) $payer = $refund->feePayer();
+        $expense = $confirmed ? ($payer === 'bookboll' ? $processing : 0) : null;
         $earnings = $confirmed ? ($owned ? $gross : $commission) - $expense : null;
         $state = $confirmed ? 'Awaiting Wise reconciliation' : 'Awaiting Stripe evidence';
-        $refund = $p->paymentRefund;
         $adjustment = 0;
         if (($refund && !in_array($refund->status, ['failed', 'canceled', 'cancelled'], true)) || (int) ($p->processor_adjustment['loss_minor'] ?? 0) > 0 || $p->status === 'refunded') {
             // A retained fee can be a provider debt, not received cash. Never make it withdrawable.
             $state = 'Refund / adjustment review';
-            // Reverse the earnings allocated to this receipt. Its original processing cost stays with its payer.
+            // The commission reversal and processing expense follow the saved fee decision.
             if ($confirmed && $refund && $refund->status === 'succeeded' && ($owned || !$refund->retainsBookbollFee())) {
                 $adjustment = -($owned ? $gross : $commission);
                 $earnings += $adjustment;
@@ -80,7 +82,7 @@ class BookbollEarnings
                 ? ($owned ? $originalGross : $originalCommission) - (($cost['payer'] ?? '') === 'bookboll' ? $originalProcessing : 0) : null,
             'original_factor'=>Money::factor($p->currency), 'exchange_rate'=>$cost['exchange_rate'] ?? null,
             'stripe_transaction'=>$cost['balance_transaction_id'] ?? null, 'charge_id'=>$p->charge_id,
-            'state'=>$state, 'fee_payer'=>$cost['payer'] ?? null, 'type'=>$p->type,
+            'state'=>$state, 'fee_payer'=>$payer, 'type'=>$p->type,
         ];
     }
 }

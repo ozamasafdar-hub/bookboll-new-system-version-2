@@ -16,13 +16,30 @@ class EventJoinPaymentService
 
     public static function uses(HostedGame $game): bool { return (int) $game->payment_model_version === 2; }
 
+    private function startsAt(HostedGame $game): Carbon
+    {
+        $timezone = $game->location_id ? Venue::find($game->location_id)?->timezone_override : null;
+        return Carbon::parse($game->game_date->format('Y-m-d').' '.$game->start_time, $timezone ?: config('app.timezone'));
+    }
+
+    public function creditDeadline(HostedGame $game): Carbon
+    {
+        return $this->startsAt($game)->utc()->subHours(48);
+    }
+
+    public function assertRemovable(GameJoinRequest $request): void
+    {
+        abort_if(in_array($request->payment_status, ['paid', 'refund_pending', 'refunded'], true)
+            || ($request->payment_id && Payment::whereKey($request->payment_id)->whereIn('status', ['paid','refunded'])->exists()),
+            403, 'Contact this player and ask them to leave the event from their account. Hosts cannot remove paid players.');
+    }
+
     public function assertJoinable(HostedGame $game, User $user): void
     {
         abort_if($game->payment_policy['manual_only'] ?? false, 422, 'This game is for players already added by the host. Use your invitation to claim your place.');
         abort_if($game->host_customer_id === $user->uuid, 422, 'You cannot buy a spot in your own event.');
         abort_if($game->status === 'cancelled' || $game->moderation_status === 'removed', 422, 'This event is no longer available.');
-        $timezone = $game->location_id ? Venue::find($game->location_id)?->timezone_override : null;
-        $start = Carbon::parse($game->game_date->format('Y-m-d').' '.$game->start_time, $timezone ?: config('app.timezone'));
+        $start = $this->startsAt($game);
         abort_if($start->subMinutes(max(0, (int) $game->lock_minutes_before))->isPast(), 422, 'Joining has closed for this event.');
         abort_if($game->request_deadline?->isPast(), 422, 'Requests for this event have closed.');
         if ($game->community_id) {
@@ -50,7 +67,7 @@ class EventJoinPaymentService
             abort_if($full && !$game->allow_waitlist, 422, 'This event is full.');
             $paid = (int) ($policy['online_minor'] ?? 0) > 0;
             $status = $full ? 'waitlisted' : ($paid ? 'payment_pending' : 'accepted');
-            abort_if($paid && !$full && empty($data['non_refundable_accepted']), 422, 'Confirm that your payment is non-refundable if you cancel or do not attend.');
+            abort_if($paid && !$full && empty($data['non_refundable_accepted']), 422, 'Accept the event cancellation policy before joining.');
             // A new attempt retains any earlier cancelled request and its receipt.
             return GameJoinRequest::create([
                 'game_id' => $game->id, 'joiner_customer_id' => $user->uuid,
@@ -71,7 +88,7 @@ class EventJoinPaymentService
 
     public function checkout(User $user, string $uuid, bool $acknowledged, bool $preferCredit = false, ?string $creditQuoteId = null)
     {
-        abort_unless($acknowledged, 422, 'Confirm the non-refundable cancellation policy before paying.');
+        abort_unless($acknowledged, 422, 'Confirm the event cancellation policy before paying.');
         [$game, $request, $payment] = DB::transaction(function () use ($user, $uuid, $preferCredit, $creditQuoteId) {
             $game = HostedGame::where('uuid', $uuid)->lockForUpdate()->firstOrFail();
             abort_unless(self::uses($game), 422, 'This event uses its original payment arrangement.');
@@ -185,8 +202,8 @@ class EventJoinPaymentService
             ],
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => Money::toMinor($payment->amount,$payment->currency),
                 'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $game->payment_mode === 'deposit'
-                    ? 'Non-refundable if you cancel or do not attend. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
-                    : 'Full spot payment. Non-refundable if you cancel or do not attend.']]]],
+                    ? 'Deposit is non-refundable if you leave. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
+                    : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund for late cancellations or no-shows.']]]],
         ], ['idempotency_key' => 'event-spot-'.$payment->id]);
         StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'booking_ids' => [], 'processed' => false,
             'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => Money::toMinor($payment->amount,$payment->currency), 'currency' => $policy['currency']]]);
@@ -280,7 +297,7 @@ class EventJoinPaymentService
         $request = GameJoinRequest::findOrFail($id);
         $payment = $request->payment_id ? Payment::find($request->payment_id) : null;
         if (!$payment || !in_array($payment->status, ['paid','refunded'], true)) return 'not_required';
-        $actorId = (int) User::where('uuid', HostedGame::withUnpublished()->find($request->game_id)?->host_customer_id)->value('id');
+        $actorId = $reason === 'player_cancelled' ? (int) $payment->user_id : (int) User::where('uuid', HostedGame::withUnpublished()->find($request->game_id)?->host_customer_id)->value('id');
         DB::transaction(function()use($payment,$reason){
             $id=$payment->method==='account_credit'?$payment->id:($payment->financial_context['booking_credit_tender_id']??null);
             if ($id) {
@@ -304,11 +321,11 @@ class EventJoinPaymentService
             abort_unless($game->host_customer_id === $host->uuid, 403, 'Only the host can decide this.');
             abort_if($game->status === 'cancelled' || $game->moderation_status === 'removed', 422, 'This event is no longer available.');
             $request = GameJoinRequest::whereKey($request->id)->lockForUpdate()->firstOrFail();
+            $this->assertRemovable($request);
             abort_if($request->refund_state==='non_refundable',409,'This player already left voluntarily. Their payment is retained.');
             $request->update(['status' => 'rejected', 'seat_reserved_until' => null, 'refund_state' => 'host_removed']);
             return $request;
         });
-        if ($request->payment_status === 'paid') $this->refundRequest($request->id, 'host_removed');
         $this->promoteWaitlist($request->game_id);
         return sendSuccess('Request updated', ['request' => app(CustomerGameService::class)->mapRequest($request->fresh())]);
     }
@@ -320,18 +337,27 @@ class EventJoinPaymentService
 
     public function cancelRequest(User $user, GameJoinRequest $request)
     {
-        $isHost = DB::transaction(function () use ($user, $request) {
+        DB::transaction(function () use ($user, $request) {
             $game = HostedGame::whereKey($request->game_id)->lockForUpdate()->firstOrFail();
             $isHost = $game->host_customer_id === $user->uuid;
             abort_unless($isHost || $request->joiner_customer_id === $user->uuid, 403, 'You cannot cancel this request.');
             $request = GameJoinRequest::whereKey($request->id)->lockForUpdate()->firstOrFail();
-            if (in_array($request->status,['cancelled','rejected'],true)) return $isHost && $request->refund_state==='host_removed';
-            // Retain the receipt, but transfer the forfeited online entitlement
-            // from the host to Bookboll. Never create a customer refund here.
+            if ($isHost) $this->assertRemovable($request);
+            if (in_array($request->status, ['cancelled','rejected'], true)) return;
+            abort_if($game->status === 'cancelled' || $game->moderation_status === 'removed', 409, 'This event was already cancelled.');
             if (!$isHost && $request->payment_id) {
                 app(FinancialHandoverAccounting::class)->lockPayoutOwner();
                 $payment=Payment::whereKey($request->payment_id)->lockForUpdate()->first();
                 if ($payment?->status==='paid' && !$payment->payment_refund_id) {
+                    $mode = $payment->financial_context['event_payment_mode'] ?? $request->payment_snapshot['paymentMode'] ?? $game->payment_mode;
+                    if ($mode === 'full_online' && $payment->type !== 'deposit'
+                        && now()->lte($this->creditDeadline($game))) {
+                        // A failed credit must leave both the seat and the original tenders intact.
+                        $request->update(['status'=>'cancelled', 'seat_reserved_until'=>null, 'refund_state'=>'player_cancelled']);
+                        abort_unless($this->refundRequest($request->id, 'player_cancelled') === 'succeeded',
+                            409, 'We could not return your payment. Your spot is still reserved. Contact Bookboll.');
+                        return;
+                    }
                     $payment->update(['financial_context'=>array_merge($payment->financial_context??[],[
                         'event_join_forfeited_at'=>now()->toIso8601String(),'event_join_forfeited_by'=>$user->id,
                     ])]);
@@ -340,9 +366,7 @@ class EventJoinPaymentService
                 }
             }
             $request->update(['status' => 'cancelled', 'seat_reserved_until' => null, 'refund_state' => $isHost ? 'host_removed' : 'non_refundable']);
-            return $isHost;
         });
-        if ($isHost) $this->refundRequest($request->id, 'host_removed');
         $this->promoteWaitlist($request->game_id);
         return sendSuccess('Request cancelled', ['ok' => true]);
     }
@@ -397,7 +421,10 @@ class EventJoinPaymentService
         $ids = DB::transaction(function () use ($game) {
             $game = HostedGame::withUnpublished()->whereKey($game->id)->lockForUpdate()->firstOrFail();
             abort_unless($game->status === 'cancelled' || $game->moderation_status === 'removed', 409, 'Cancel the event before refunding its spots.');
-            $requests = GameJoinRequest::where('game_id', $game->id)->where(fn($q)=>$q->whereNull('refund_state')->orWhere('refund_state','!=','non_refundable'))->lockForUpdate()->get();
+            $requests = GameJoinRequest::where('game_id', $game->id)
+                ->where(fn($q)=>$q->whereNull('refund_state')->orWhere('refund_state','!=','non_refundable'))
+                ->where(fn($q)=>$q->whereNull('payment_status')->orWhere('payment_status','!=','refunded'))
+                ->lockForUpdate()->get();
             foreach ($requests as $request) $request->update(['status' => 'cancelled', 'seat_reserved_until' => null, 'refund_state' => 'event_cancelled']);
             return $requests->pluck('id')->all();
         });

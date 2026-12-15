@@ -352,7 +352,7 @@ final class PaymentReportService
             if ($refund && empty($row['refund_status'])) {
                 $row['refund_status'] = $refund->status;
                 $row['refund_for'] = $refund->requested_for ?: 'unrecorded';
-                $row['retained_platform_fee'] = $refund->requested_for === 'provider' && (int)$refund->policy_version >= 4 && $refund->status === 'succeeded';
+                $row['retained_platform_fee'] = $refund->retainsBookbollFee() && (int)$refund->policy_version >= 4 && $refund->status === 'succeeded';
             }
             $row['payment_intent_id'] ??= $source->payment_intent_id;
         }
@@ -451,7 +451,7 @@ final class PaymentReportService
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
             'refund_status' => $payment->paymentRefund?->status,
-            'retained_platform_fee' => $payment->paymentRefund?->requested_for === 'provider' && (int)$payment->paymentRefund?->policy_version >= 4 && $payment->paymentRefund?->status === 'succeeded',
+            'retained_platform_fee' => $payment->paymentRefund?->retainsBookbollFee() && (int)$payment->paymentRefund?->policy_version >= 4 && $payment->paymentRefund?->status === 'succeeded',
             'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),
             'stripe_refund_receipt_url' => StripeDocumentLink::sanitize($payment->paymentRefund?->receipt_url),
             'can_collect' => (!config('preview.enabled') || config('preview.workspace')) && $row['status'] === 'pending' && $row['category'] !== 'unclassified'

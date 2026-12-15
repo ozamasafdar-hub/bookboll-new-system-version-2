@@ -117,9 +117,8 @@ const selectedSlot  = ref(null)
 const players       = ref(1)
 const saving        = ref(false)
 const saveError     = ref('')
-const offlineAccepted=ref(false),scheduleChoice=ref(false)
+const scheduleChoice=ref(false)
 const router=useRouter()
-const offlineRate=computed(()=>Number(selectedListing.value?.offline_fee_rate??4))
 function schedule(kind){scheduleChoice.value=false;clearDirty();emit('close');router.push(kind==='special'?{path:'/special-days',query:{new:'1',location_id:venueId.value,listing_id:listingId.value}}:{path:'/listings',query:{schedule:kind,id:kind==='venue'?venueId.value:listingId.value}})}
 
 // ── Add new customer inline ───────────────────────────────────────────────────
@@ -165,7 +164,7 @@ const isPerPerson = computed(() => {
 const maxPlayers = computed(() => selectedListing.value?.capacity || 99)
 
 watch(venueId, () => { listingId.value = ''; picks.value = []; selectedSlot.value = null })
-watch(listingId, () => { offlineAccepted.value = false; selectedSlot.value = null; picks.value = []; addonQty.value = {}; loadListingAddons() })
+watch(listingId, () => { selectedSlot.value = null; picks.value = []; addonQty.value = {}; loadListingAddons() })
 watch(bookingDate, () => { selectedSlot.value = null; slotError.value = '' })
 
 // ── Available time slots ──────────────────────────────────────────────────────
@@ -423,7 +422,6 @@ function validateStep() {
   if(step.value===3) {
     if(paymentChoice.value==='link' && !linkPlan.value?.valid) { linkSetup.value?.validate(); return false }
     if(!paymentMethod.value) return fail('payment','Choose how this booking will be paid.',3),false
-    if(isProviderScoped.value && !inBusinessSupport && offlineRate.value>0 && !offlineAccepted.value) return fail('fee','Accept the system fee before creating the bookings.',3),false
   }
   return true
 }
@@ -464,8 +462,7 @@ async function save() {
     const res=await createDashboardBooking({batch_id:batchId.value,
       listing_id:listingId.value,location_id:venueId.value,customer_id:customerMode.value==='existing' ? customerId.value : null,
       ...(customerMode.value==='invite' ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
-      players:players.value,payment_method:paymentMethod.value,offline_fee_accepted:offlineAccepted.value,
-      ...(isProviderScoped.value && !inBusinessSupport ? {expected_offline_fee_rate:offlineRate.value} : {}),
+      players:players.value,payment_method:paymentMethod.value,
       ...(paymentChoice.value==='link'?{payment_link_plan:linkPlan.value}:{}),
       notes:notes.value.trim(),promocode_id:promoApplied.value?.id || null,
       addons:selectedAddons.value.map(a=>({id:a.id,quantity:addonQty.value[a.id] || 1,unit_price:Number(a.price)})),
@@ -499,7 +496,7 @@ function resetForm() {
   savedBookings.value=[];savedLinks.value=[];linkPlan.value=null
   step.value=0; fieldErrors.value={}; picks.value=[]; batchId.value=crypto.randomUUID(); customerMode.value='skip'; repeatDays.value=[]; repeatWeeks.value=4; repeatNotice.value=''
   walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
-  offlineAccepted.value=false; scheduleChoice.value=false
+  scheduleChoice.value=false
   clearDirty()
   venueId.value = ''; listingId.value = ''; customerId.value = ''
   customerSearch.value = ''; customers.value = []; customerTotal.value = 0
@@ -728,7 +725,7 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
           </template>
 
 
-                      <section v-if="selectedListing && isProviderScoped && !inBusinessSupport" class="nbm-field" data-field="fee" :class="{invalid:fieldErrors.fee}"><label v-if="offlineRate>0" class="nbm-hint" style="display:flex;gap:10px;align-items:flex-start"><input v-model="offlineAccepted" type="checkbox" style="width:18px;flex:none"/><span>I understand {{offlineRate}}% of each booking’s total will be charged to my online wallet. The fee is not recalculated or refunded after a price change or cancellation. A negative balance will be recovered from future earnings.</span></label><p v-else class="nbm-hint">Your business is exempt from the offline booking fee for this listing.</p><p class="nbm-hint">Only blocking hours? Change availability without creating a booking or booking fee. <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Schedule exceptions</button></div></section>
+                      <section v-if="selectedListing && isProviderScoped && !inBusinessSupport" class="nbm-field" data-field="fee" :class="{invalid:fieldErrors.fee}"><p class="nbm-hint">Only blocking hours? <button type="button" class="btn" @click="scheduleChoice=!scheduleChoice">Update schedule</button></p><div v-if="scheduleChoice" class="nbm-field" role="dialog" aria-label="Choose schedule"><strong>Which schedule?</strong><button type="button" class="btn" :disabled="!venueId" @click="schedule('venue')">This venue’s schedule</button><button type="button" class="btn" :disabled="!listingId" @click="schedule('listing')">This listing’s schedule</button><button type="button" class="btn" @click="schedule('special')">Schedule exceptions</button></div></section>
 
                       <!-- Promo code -->
           <div class="nbm-field">

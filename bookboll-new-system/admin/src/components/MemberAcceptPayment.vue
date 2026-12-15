@@ -91,7 +91,6 @@ function close(){if(!p.busy)emit('close')}
 <label class="mac-wide">Staff note (optional)<input v-model="receipt.note" maxlength="500"/>
 </label>
 </div>
-<p class="mac-help" v-if="member.fee_rates?.offline!=null">{{member.fee_rates.offline}}% offline system fee · {{currency((Number(receipt.amount)||0)*member.fee_rates.offline/100)}} charged to your wallet.</p>
 </template>
 <template v-else><MemberPaymentTimeout v-model="receipt.timeout_minutes" :disabled="busy"/><p class="mac-help">Fees apply only when this amount is paid online.</p></template>
 </template>

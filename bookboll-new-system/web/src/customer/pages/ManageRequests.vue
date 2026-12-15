@@ -139,9 +139,15 @@ onMounted(load)
 watch(() => route.params.id, load)
 watch(() => customer.value?.id, load)
 
+function playerContact(player) {
+  const digits = String(player.joiner_whatsapp || player.joiner_phone || '').replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15) return ''
+  return player.joiner_whatsapp ? 'https://wa.me/' + digits : 'tel:+' + digits
+}
+
 async function decide(req, status) {
   if (instantPaid.value && !req.private_invite && status === 'accepted') return
-  if (instantPaid.value && req.payment_status === 'paid' && status === 'rejected' && !(await confirm({title:'Remove this player?',message:'Their online payment returns instantly as Bookboll credit. Your earnings from this spot are reversed. Bookboll covers processing costs.',confirmText:'Remove & refund',cancelText:'Keep player'}))) return
+  if (req.payment_status === 'paid' && status === 'rejected') return
   if (req.private_invite && status === 'rejected') {
     const removing = req.status === 'accepted'
     if (!(await confirm({title: removing ? 'Remove this player?' : 'Decline this request?', message: 'This player won’t be able to reuse the same private link.', confirmText: removing ? 'Remove player' : 'Decline', cancelText:'Go back'}))) return
@@ -217,7 +223,11 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
           <div class="player-actions">
             <button v-if="r.host_added && r.status==='accepted' && !r.invitation_code && !r.invitation_claimed" class="primary compact" @click="openInvite(r)"><Send :size="15"/> Invite</button>
             <button v-if="r.invitation_code" class="quiet" @click="copyInvite(r)"><Copy :size="15"/> Copy invite</button>
-            <button v-if="r.status==='accepted'" class="remove" :disabled="busyId===r.id" @click="decide(r,'rejected')"><X :size="15"/> {{r.payment_status==='paid'?'Remove & refund':'Remove'}}</button>
+            <div v-if="r.status==='accepted' && r.payment_status==='paid'" class="paid-player-help">
+              <a v-if="playerContact(r)" :href="playerContact(r)" target="_blank" rel="noopener noreferrer">Contact player</a>
+              <small>Ask the player to choose <b>Leave event</b> in their account.</small>
+            </div>
+            <button v-else-if="r.status==='accepted'" class="remove" :disabled="busyId===r.id" @click="decide(r,'rejected')"><X :size="15"/> Remove</button>
             <template v-if="(!instantPaid || r.private_invite) && r.status==='pending'"><button class="primary compact" :disabled="busyId===r.id || capFull" @click="decide(r,'accepted')">Approve</button><button class="remove" :disabled="busyId===r.id" @click="decide(r,'rejected')">Decline</button><small v-if="capFull">All spots are filled or held.</small></template>
           </div>
           <div v-if="r.invitation_code" class="invite-code"><span>Private code</span><code>{{r.invitation_code}}</code><span v-for="(state,channelName) in r.invitation_delivery" :key="channelName" v-show="state!=='not_requested'">{{channelName==='email'?'Email':'WhatsApp'}}: {{({pending:'Queued',sending:'Sending',sent:'Sent',preview:'Preview · not sent',needs_review:'Needs attention'})[state] || state}}</span></div>
@@ -229,6 +239,7 @@ const PILL = { pending: 'rp-pending', payment_pending:'rp-pending', accepted: 'r
   </div>
 </template>
 <style scoped>
+.paid-player-help{display:grid;gap:4px;max-width:24ch;line-height:1.45;color:var(--text-muted)}
 .mrq-invite-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mrq-invite-actions :deep(.invite-open){width:auto}
 @media(max-width:650px){.mrq-invite-actions{width:100%}.mrq-invite-actions>*{flex:1 1 auto;min-height:44px}}

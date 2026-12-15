@@ -3,6 +3,8 @@ namespace App\Console\Commands;
 
 use App\Models\{User,Business,Venue,Listing,Booking,Payment,CustomerBookingCredit as Credit,CustomerBookingCreditUse as CreditUse};
 use App\Services\{CustomerBookingCredit,CustomerCreditQuote,BusinessWalletLedger,BookbollTreasury,BookbollWallet};
+use App\Models\{HostedGame, GameJoinRequest};
+use App\Services\{EventJoinPaymentService, StripeRefundGateway, CustomerCreditBankRefunds};
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\{DB,Http,Notification};
 use Illuminate\Support\Str;
@@ -115,8 +117,96 @@ class VerifyCustomerWalletPreview extends Command
             $this->same($creditService->statement($user)['balances'][0]['available_minor'],(int)($host*5/2),'Refund restores exact QAR face value');
             try{app(CustomerCreditQuote::class)->create($user,'AUD',1000);throw new \RuntimeException('Cross-currency credit incorrectly allowed');}catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){$this->checks[]='Credit cannot pay another currency';}
             $credit->update(['blocked_at'=>now(),'blocked_reason'=>'QA review']);$this->same($available(),0,'Review hold prevents new spending');
+            $this->same(BusinessWalletLedger::offlineRate($listing)['rate'],0.0,'No offline booking fee');
+            $this->eventRefunds($source);
             $this->line(json_encode(['passed'=>true,'checks'=>$this->checks,'external_money_moved'=>false,'settlement_evidence'=>'synthetic rollback-only fixture','rows_persisted'=>0],JSON_PRETTY_PRINT));return self::SUCCESS;
         }catch(\Throwable $e){$this->error($e->getMessage().' at '.$e->getFile().':'.$e->getLine());return self::FAILURE;}
         finally{while(DB::transactionLevel()>$level)DB::rollBack();\Carbon\Carbon::setTestNow($originalClock);}
+    }
+    /** Synthetic receipts only. Never submit a processor refund or send an invitation. */
+    private function eventRefunds(Payment $template): void
+    {
+        $account = fn() => User::withoutEvents(fn()=>User::forceCreate([
+            'uuid'=>(string)Str::uuid(), 'name'=>'QA refund rollback',
+            'email'=>Str::uuid().'@example.invalid', 'password'=>bcrypt(Str::random(40)), 'status'=>'active',
+        ]));
+        $host = $account();
+        $player = $account();
+        $events = app(EventJoinPaymentService::class);
+        $gateway = new class extends StripeRefundGateway {
+            public function charge(?string $chargeId, ?string $intentId, ?string $account = null): array
+            {
+                if (!str_starts_with((string)$chargeId, 'ch_qa_policy_')) throw new \LogicException('Unexpected receipt');
+                return ['id'=>$chargeId, 'paid'=>true, 'captured'=>true, 'amount'=>10000,
+                    'currency'=>'qar', 'amount_refunded'=>0, 'refunds'=>['data'=>[]]];
+            }
+            public function create(array $charge, string $reason, string $key, ?string $account): array
+            {
+                throw new \LogicException('No card refunds allowed in this fixture');
+            }
+        };
+        $original = app(StripeRefundGateway::class);
+        app()->instance(StripeRefundGateway::class, $gateway);
+        try {
+            foreach (['early','late','deposit','cancelled'] as $case) {
+                $deposit = in_array($case,['deposit','cancelled'],true);
+                $mode = $deposit ? 'deposit' : 'full_online';
+                $game = HostedGame::withoutEvents(fn()=>HostedGame::forceCreate([
+                    'uuid'=>(string)Str::uuid(),'host_customer_id'=>$host->uuid,'title'=>'QA refund rollback',
+                    'published_at'=>now(),'status'=>'published','moderation_status'=>'active','payment_model_version'=>2,
+                    'payment_mode'=>$mode,'max_players'=>2,'game_date'=>now()->addDays($case==='late'?1:4)->toDateString(),
+                    'start_time'=>'10:00','end_time'=>'11:00',
+                ]));
+                $join = GameJoinRequest::create(['game_id'=>$game->id,'joiner_customer_id'=>$player->uuid,
+                    'status'=>'confirmed','payment_status'=>'paid']);
+                $key = Str::random(14);
+                $payment = Payment::withoutEvents(fn()=>Payment::forceCreate([
+                    'user_id'=>$player->id,'payment_id'=>'QA-POLICY-'.$key,'charge_id'=>'ch_qa_policy_'.$key,
+                    'method'=>'online','source_type'=>'event_join','type'=>$deposit?'deposit':'full',
+                    'status'=>'paid','paid_at'=>now(),'currency'=>'QAR','amount'=>100,
+                    'financial_context'=>array_replace($template->financial_context,[
+                        'hosted_game_id'=>$game->id,'event_join_request_id'=>$join->id,'host_customer_id'=>$host->id,
+                        'event_payment_mode'=>$mode,'total_minor'=>10000,'host_credit_minor'=>$deposit?0:9000,
+                        'platform_fee_minor'=>$deposit?10000:1000,'net_fee_minor'=>$deposit?10000:1000]),
+                    'processing_cost'=>array_replace($template->processing_cost,[
+                        'settlement_payment_minor'=>4000,'settlement_bookboll_fee_minor'=>$deposit?4000:400,
+                        'settlement_fee_minor'=>200,'balance_transaction_id'=>'txn_qa_policy_'.$key]),
+                ]));
+                $join->update(['payment_id'=>$payment->id]);
+                if (!$deposit) {
+                    $earnings = Credit::create(['user_id'=>$host->id,'payment_id'=>$payment->id,'game_id'=>$game->id,
+                        'request_id'=>$join->id,'source_type'=>'event_earnings','currency'=>'AUD','amount_minor'=>3600,
+                        'native_currency'=>'QAR','native_amount_minor'=>9000,'available_at'=>now()->addDays(5)]);
+                    $this->same(CustomerCreditBankRefunds::eligibleSource($earnings),false,'Host earnings cannot return to a card');
+                }
+                try {
+                    $events->cancelRequest($host,$join);
+                    throw new \LogicException('Host removed a paid player');
+                } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+                    $this->same($e->getStatusCode(),403,'Paid player removal blocked');
+                }
+                $refundable = in_array($case,['early','cancelled'],true);
+                if ($refundable && !\App\Support\WorkspaceStripeSandbox::enabled()) {
+                    $this->warn('Sandbox disabled. Skipping simulated refund for '.$case);
+                    continue;
+                }
+                if ($case==='cancelled') {
+                    $game->forceFill(['status'=>'cancelled'])->saveQuietly();
+                    $events->cancelEvent($game);
+                } else {
+                    $events->cancelRequest($player,$join);
+                    $events->cancelRequest($player,$join);
+                }
+                $issued = Credit::where('payment_id',$payment->id)->where('source_type','refund_credit')->get();
+                $this->same($issued->count(),$refundable?1:0,'Player refund count for '.$case);
+                if ($refundable) {
+                    $this->same((int)$issued->first()->native_amount_minor,10000,'Full captured payment credited for '.$case);
+                    $this->same(CustomerCreditBankRefunds::eligibleSource($issued->first()),true,'Only payer credit eligible for card return');
+                }
+                if (!$deposit) $this->same((bool)$earnings->fresh()->revoked_at,true,'Host credit reversed after player leaves');
+            }
+        } finally {
+            app()->instance(StripeRefundGateway::class, $original);
+        }
     }
 }

@@ -22,7 +22,7 @@ const HOST = [
 ]
 const JOIN = [
   { icon: Store, lead: 'Bookboll is just the marketplace.', text: "We're connecting you with the host. We don't run the event." },
-  { icon: Wallet, lead: 'Check the payment plan.', text: 'Your event shows the amount paid online and any balance due to the host on arrival. Online payments are non-refundable if you cancel or do not attend.' },
+  { icon: Wallet, lead: 'Check the payment plan.', text: 'Your event shows the amount paid online and any balance due to the host on arrival. Full payments return as credit if you leave at least 48 hours before play. Deposits return only if the event is cancelled.' },
   { icon: Trophy, lead: 'Prizes come from the host.', text: 'If there’s a prize pot, the HOST pays the winners directly. Bookboll does not hold or guarantee any prize.' },
   { icon: AlertTriangle, lead: 'You join at your own risk.', text: 'The host runs the event. Whatever happens is between you, the host and the venue — not Bookboll.' },
 ]

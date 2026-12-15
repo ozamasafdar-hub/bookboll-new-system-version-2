@@ -20,6 +20,7 @@ final class PaymentActionEvidence
             'receipt_url'=>StripeDocumentLink::sanitize($refund->receipt_url), 'reason'=>$refund->reason,
             'requested_for'=>$refund->requested_for,
             'policy_version'=>(int)($refund->policy_version ?? 1),
+            'refund_fee_payer'=>$refund->feePayer(),
             'retains_bookboll_fee'=>$refund->retainsBookbollFee(),
             'requested_for_label'=>match ($refund->requested_for) { 'customer'=>'Customer', 'provider'=>'Provider', 'bookboll'=>'Bookboll', default=>'Not recorded' },
             'submitted_by'=>$refund->requester?->full_name ?: ($refund->requester?->name ?: 'Not recorded'),

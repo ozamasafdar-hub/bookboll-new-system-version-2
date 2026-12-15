@@ -113,7 +113,7 @@ function submit() {
       </template>
       <EventPaymentNotice v-if="!waitlist" :summary="paymentSummary" />
       <BookingCredit v-if="!waitlist && kind === 'game' && paymentSummary?.onlineDue > 0" checkout purpose="event" :currency="paymentSummary.currency" :due-now="Number(paymentSummary.onlineDue)" v-model="useCredit" @quote="creditQuote = $event" @amount="creditAmount = $event" />
-      <label v-if="!waitlist && paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I understand: no refund if I cancel or do not attend. If the host removes me, my online payment returns as Bookboll credit in the same currency. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
+      <label v-if="!waitlist && paymentSummary?.nonRefundable" class="jm-refund-accept"><input type="checkbox" v-model="refundAccepted" /><span>I accept the {{ paymentSummary.mode === 'deposit' ? 'non-refundable deposit' : '48-hour cancellation' }} policy. <router-link to="/terms#events" target="_blank">Event terms</router-link></span></label>
       <p v-if="!waitlist && paymentSummary?.onlineDue>0" class="jm-credit-preference">If the host or Bookboll cancels, your online payment is returned as Bookboll credit. For a bank refund, contact Bookboll from your wallet.</p>
       <!-- condensed marketplace waiver -->
       <div class="jm-waiver">

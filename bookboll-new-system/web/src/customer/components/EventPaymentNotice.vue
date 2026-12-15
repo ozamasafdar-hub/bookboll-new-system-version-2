@@ -17,12 +17,12 @@ const money = n => Number(n || 0).toLocaleString(undefined,{minimumFractionDigit
         <dd>{{ summary.currency }} {{ money(summary.arrivalDue) }}</dd>
       </div>
     </dl>
-    <p v-if="summary.nonRefundable"><ShieldCheck :size="17" />If you cancel or miss the event, your online payment is non-refundable. If the host or Bookboll cancels, you get your online payment back.</p>
+    <p v-if="summary.nonRefundable"><ShieldCheck :size="17" />{{ summary.mode === 'deposit' ? 'If you leave, your deposit is non-refundable.' : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund after that.' }} If the event is cancelled, your online payment returns as credit.</p>
   </section>
   <section v-else-if="summary" class="event-payment-notice" :class="{deposit:summary.mode==='deposit'}" aria-label="Event payment">
     <div class="epn-heading">{{ summary.mode === 'deposit' ? 'Deposit + pay on arrival' : 'Full online payment' }}</div>
     <dl><div><dt>Pay online</dt><dd>{{ summary.currency }} {{ money(summary.onlineDue) }}</dd></div><div v-if="summary.arrivalDue > 0"><dt>Pay the host on arrival</dt><dd>{{ summary.currency }} {{ money(summary.arrivalDue) }}</dd></div></dl>
-    <p v-if="summary.nonRefundable">Non-refundable if you cancel or do not attend. If the host or Bookboll cancels the event, your online payment is refunded.</p>
+    <p v-if="summary.nonRefundable"><ShieldCheck :size="17" />{{ summary.mode === 'deposit' ? 'If you leave, your deposit is non-refundable.' : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund after that.' }} If the event is cancelled, your online payment returns as credit.</p>
     <p v-if="summary.arrivalDue > 0" class="epn-risk">The remaining payment is arranged directly with the host.</p>
   </section>
 </template>

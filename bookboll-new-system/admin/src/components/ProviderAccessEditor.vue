@@ -12,7 +12,7 @@ const emit=defineEmits(['update:modelValue','close','save','retry'])
 const form=computed(()=>props.modelValue),step=ref(0),attempted=ref(false),body=ref(null),title=ref(null)
 const steps=['Account & role','Access scope','Permissions','Review']
 const icons={provider_admin:Crown,facility_admin:ShieldCheck,provider_supervisor:Users,staff:UserRound,provider_viewer:Eye}
-const notes={provider_admin:'Full business access, team and bank settings',facility_admin:'Manage operations, team and credit refunds',provider_supervisor:'Manage operations, listings and promotions',staff:'Bookings, memberships and payment collection',provider_viewer:'Read-only records within assigned access'}
+const notes={provider_admin:'Full business access, team and bank settings',facility_admin:'Manage operations, team and collections',provider_supervisor:'Manage operations, listings and promotions',staff:'Bookings, memberships and payment collection',provider_viewer:'Read-only records within assigned access'}
 const locked=computed(()=>!!props.warning),owner=computed(()=>form.value.role==='provider_admin')
 const roles=computed(()=>[...new Set([...props.roles,...(props.editing?[form.value.role]:[])])])
 const caps=computed(()=>effectiveCaps(form.value.role,form.value.custom_permissions))
@@ -33,7 +33,6 @@ const scopeError=computed(()=>{
  return ''
 })
 const keyAccess=computed(()=>[
- {label:'Bookboll credit refunds',allowed:caps.value.includes('refund_credit'),icon:Wallet},
  {label:'Data exports',allowed:caps.value.some(c=>c.startsWith('export_')),icon:Download},
  {label:'Business wallet',allowed:caps.value.includes('view_wallet')&&!hasPins.value,icon:Wallet,note:hasPins.value?'Requires whole-business access':null},
  {label:'Bank settings',allowed:owner.value&&caps.value.includes('manage_payouts'),icon:Building2},
@@ -82,7 +81,7 @@ watch(()=>props.error,async value=>{if(value){await nextTick();body.value?.scrol
      <template v-else-if="step===2">
       <p class="pve-hint">Start with {{ROLE_INFO[form.role]?.label||'role'}} defaults. Change only what this person needs.</p>
       <div class="pve-access-list pve-quick-access"><div v-for="item in keyAccess.slice(0,3)" :key="item.label"><component :is="item.icon" :size="17"/><span>{{item.label}}</span><b :class="{allowed:item.allowed}">{{item.allowed?'Allowed':'Off'}}</b></div></div>
-      <p class="pve-policy"><LockKeyhole :size="18"/>{{form.role==='provider_viewer'?'Viewers cannot edit, collect payments, refund or export.':'Stripe refunds are platform-only. Bank settings stay with the business owners.'}}</p>
+      <p class="pve-policy"><LockKeyhole :size="18"/>{{form.role==='provider_viewer'?'Viewers cannot edit, collect payments, refund or export.':'Only Bookboll can issue refunds in the dashboard. Bank settings stay with the business owners.'}}</p>
       <div v-if="owner||locked" class="pve-notice"><ShieldCheck :size="20"/>{{locked?'These permissions are managed by another administrator.':'Owner access covers the whole business. Keep at least one active owner.'}}</div>
       <PermissionScopeEditor v-else :role="form.role" permissions-only :editable-capabilities="actorCaps" :permissions="form.custom_permissions" @update:permissions="update('custom_permissions',$event)"/>
      </template>

@@ -208,6 +208,9 @@ it('converts offline debts only once using the next actual matching Stripe excha
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
     $b = settlementBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>Money::percentOf(Money::toMinor($b->total_price,$b->currency),4),'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     expect(BusinessWallet::count())->toBe(0)->and(BusinessWalletDebt::first()->amount_minor)->toBe(400);
     $this->fees->record(settlementCharge([$old]));
     expect(BusinessWalletDebt::first()->wallet_entry_id)->toBeNull();
@@ -230,7 +233,10 @@ it('converts offline debts only once using the next actual matching Stripe excha
 it('cannot use another business or another original currency to settle a debt', function () {
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
-    settlementBooking($this, ['origin' => 'manual_admin']);
+    $b = settlementBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>Money::percentOf(Money::toMinor($b->total_price,$b->currency),4),'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $otherCurrency = settlementReceipt(settlementBooking($this, ['currency' => 'USD', 'commission_currency' => 'USD']));
     $this->fees->record(settlementCharge([$otherCurrency]));
     $other = Business::create(['name' => 'Other', 'username' => 'other', 'status' => 'active']);
@@ -243,7 +249,10 @@ it('cannot use another business or another original currency to settle a debt', 
 it('uses a deposit rate for offline conversion without charging its processing fee to the provider', function () {
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
-    settlementBooking($this, ['origin' => 'manual_admin']);
+    $b = settlementBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>Money::percentOf(Money::toMinor($b->total_price,$b->currency),4),'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $p = settlementReceipt(settlementBooking($this, ['payment_method' => 'deposit_remaining_on_arrival']), 10, 'deposit');
     $this->fees->record(settlementCharge([$p], 413, 52));
     $w = BusinessWallet::first();
@@ -379,7 +388,10 @@ it('uses Stripe minor-unit exchange multipliers for zero-decimal offline fees', 
     request()->merge(['offline_fee_accepted' => true]);
     $attrs = ['currency' => $bookingCurrency, 'commission_currency' => $bookingCurrency,
         'total_price' => $total, 'subtotal' => $total, 'commission_fee_minor' => Money::toMinor($total / 10, $bookingCurrency)];
-    settlementBooking($this, ['origin' => 'manual_admin'] + $attrs);
+    $b = settlementBooking($this, ['origin' => 'manual_admin'] + $attrs);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>Money::percentOf(Money::toMinor($b->total_price,$b->currency),4),'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $payment = settlementReceipt(settlementBooking($this, $attrs), $total);
     $charge = settlementCharge([$payment], $gross, 0, $walletCurrency);
     $charge['balance_transaction']['exchange_rate'] = $rate;
@@ -394,7 +406,10 @@ it('blocks monthly payout until pending offline fees are converted, then snapsho
     $this->travelTo(CarbonImmutable::parse('2026-11-30', 'UTC'));
     $this->actingAs($this->owner);
     request()->merge(['offline_fee_accepted' => true]);
-    settlementBooking($this, ['origin' => 'manual_admin']);
+    $b = settlementBooking($this, ['origin' => 'manual_admin']);
+    expect(BusinessWalletDebt::count())->toBe(0);
+    $b->forceFill(['financial_context'=>array_merge($b->financial_context,['offline_fee_assessed'=>true,'offline_fee_minor'=>Money::percentOf(Money::toMinor($b->total_price,$b->currency),4),'offline_fee_rate'=>4])])->saveQuietly();
+    $this->ledger->offline($b);
     $this->travelTo(CarbonImmutable::parse('2026-12-01', 'UTC'));
     expect($this->ledger->requestMonthEnd($w))->toBeNull();
     $next = settlementReceipt(settlementBooking($this), 10, 'deposit');

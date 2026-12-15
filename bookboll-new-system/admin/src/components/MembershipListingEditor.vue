@@ -520,7 +520,7 @@ async function save(draft) {
               <section class="wide me-fees"><h4>Transaction fees</h4>
                 <p v-if="!venue">Choose a venue to see the fees for this membership.</p>
                 <template v-else><dl><div v-for="row in feeRows" :key="row.key"><dt>{{ row.label }}</dt><dd>{{ row.effective == null ? 'Rate unavailable' : row.effective + '%' }}<span v-if="row.key!=='offline'"> + Stripe fees</span></dd></div></dl>
-                <p>Each online sale or renewal uses its channel’s rate. Recording an offline collection deducts the system fee from your online wallet.</p>
+                <p>Each online sale or renewal uses its channel’s rate. Offline collections are free.</p>
                 <details v-if="canManageFees"><summary>Set rates for this listing</summary><p>Leave a field blank to inherit its rate. Enter 0 to waive that Bookboll fee.</p><div class="me-fields"><label v-for="row in feeRows" :key="row.key">{{ row.label }} (%)<input v-model="form[row.field]" type="number" min="0" max="100" step="0.01" :placeholder="row.inherited == null ? 'Inherit' : 'Inherit ' + row.inherited + '%'" /></label></div></details></template>
               </section>
             </div>

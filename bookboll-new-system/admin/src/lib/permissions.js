@@ -93,7 +93,7 @@ const SUPERVISOR_CAPS = [
 // Manager handles operations and lower-role team members; wallet and exports are opt-in.
 const MANAGER_CAPS = [
   ...SUPERVISOR_CAPS,
-  CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.REFUND_CREDIT, CAP.VIEW_ANALYTICS,
+  CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.VIEW_ANALYTICS,
 ]
 const OWNER_CAPS = [...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
 
@@ -113,7 +113,7 @@ const ROLE_CAPS = {
   super_admin:    ALL,
   // Spatie seed role used by admin@bookboll.com — same as super_admin in the shell.
   admin:          ALL.filter(c => ![CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
-  country_admin:  ALL.filter(c => ![CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  country_admin:  ALL.filter(c => ![CAP.REFUND_STRIPE,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
   // Full platform powers (per the matrix), scoped to assigned venues/countries.
   // Owner-business website/blog/team/payouts and audit logs are NOT included;
   // event moderation + exports are granted per-person.
@@ -173,12 +173,12 @@ export function roleCeiling(role) {
     if (['provider_viewer','guard'].includes(role)) return [...VIEWER_CAPS,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS]
     if (role==='provider_admin') return [...OWNER_CAPS]
     if (role==='facility_admin') return OWNER_CAPS.filter(c=>c!==CAP.MANAGE_PAYOUTS)
-    return [...ROLE_CAPS[role],...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.REFUND_CREDIT,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
+    return [...ROLE_CAPS[role],...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
   }
   if(role==='data_room') return [CAP.VIEW_ANALYTICS]
   if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
   if(role==='platform_staff') return ALL.filter(c=>![CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
-  return ['admin','country_admin'].includes(role) ? ROLE_CAPS.admin : ALL
+  return ['admin','country_admin'].includes(role) ? ROLE_CAPS[role] : ALL
 }
 export const PLATFORM_DEPS = {
   manage_payouts:[CAP.VIEW_WALLET],withdraw_funds:[CAP.VIEW_WALLET],export_catalog:[CAP.MANAGE_LISTINGS],
@@ -252,7 +252,7 @@ export const CAP_INFO = {
   [CAP.VIEW_PAYMENTS]: {label:'View payments',group:'Operations',side: 'both'},
   [CAP.VIEW_CUSTOMERS]: {label:'View customers',group:'Operations',side: 'both'},
   [CAP.VIEW_EVENTS]: {label:'View events',group:'Operations',side: 'both'},
-  [CAP.REFUND_CREDIT]: {label:'Refund to Bookboll credit',group:'Refunds & wallets',side: 'both'},
+  [CAP.REFUND_CREDIT]: {label:'Refund to Bookboll credit',group:'Refunds & wallets',side: 'platform'},
   [CAP.REFUND_STRIPE]: {label:'Refund credit through Stripe (Customer wallets only)',group:'Refunds & wallets',side:'platform'},
   [CAP.VIEW_CUSTOMER_WALLETS]: {label:'View customer wallets',group:'Refunds & wallets',side:'platform'},
   [CAP.MANAGE_CREDIT_HOLDS]: {label:'Place or release credit holds',group:'Refunds & wallets',side:'platform'},
@@ -365,7 +365,7 @@ export const ROLE_INFO = {
     label: 'Manager', side: 'provider',
     tagline: 'Runs the business day-to-day',
     color: '#0891b2', bg: '#ecfeff',
-    can:    ['Everything for assigned venues — bookings, customers, payments, venues & programs, promotions', 'Refund to Bookboll credit and manage lower-role team members'],
+    can:    ['Everything for assigned venues — bookings, customers, payments, venues & programs, promotions', 'Manage lower-role team members'],
     cannot: ['Change bank details or ownership; grant access beyond their own', 'Wallet visibility and exports require permission'],
   },
   provider_supervisor: {

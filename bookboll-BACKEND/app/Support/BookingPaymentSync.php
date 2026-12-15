@@ -4,11 +4,11 @@ namespace App\Support;
 
 use App\Models\Booking;
 use App\Models\Payment;
+use App\Services\LegacyInvoiceFiles;
 use BookingPaymentStatus;
 use BookingStatus;
 use PaymentStatus;
 use PaymentType;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * The one place a booking is brought in line with its payments.
@@ -149,8 +149,7 @@ final class BookingPaymentSync
 
     private function hasUsableFile(?string $path): bool
     {
-        $disk = Storage::disk('public');
-        return $path && $disk->exists($path) && $disk->size($path) > 0;
+        return app(LegacyInvoiceFiles::class)->exists($path);
     }
 
     private static function fingerprint(Booking $booking): string

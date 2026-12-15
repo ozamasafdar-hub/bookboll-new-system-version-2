@@ -8,7 +8,6 @@ use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletEntry;
 use App\Models\ProviderMember;
 use App\Models\ProviderMemberPayment;
-use App\Support\MembershipListingPolicy;
 use App\Support\Money;
 
 class MembershipOfflineFees
@@ -17,7 +16,8 @@ class MembershipOfflineFees
     {
         $owner=\App\Support\MembershipContractOwner::snapshot($member);
         $business=!empty($owner['business_id']) ? Business::findOrFail($owner['business_id']) : null;
-        $fee=$business ? ($owner['offline_platform_fee'] ?? \App\Support\CommissionPolicy::membershipRate($member->program,'offline',$business))
+        // Keep the original owner on existing contracts.
+        $fee=$business ? ['rate'=>0.0,'source'=>'no_fee']
             : ['rate'=>0.0,'source'=>'bookboll_owned'];
         return ['business'=>$business,'owner'=>$owner,'rate'=>(float)$fee['rate'],'source'=>$fee['source']];
     }
@@ -32,21 +32,12 @@ class MembershipOfflineFees
         $receipt=ProviderMemberPayment::whereKey($receipt->id)->lockForUpdate()->firstOrFail();
         if (($receipt->financial_context['version'] ?? null) === 1) return;
         $terms=$this->terms($member);$business=$terms['business'];
-        abort_if($expectedRate !== null && $expectedRate !== $terms['rate'],409,'The offline membership fee changed. Refresh the membership and review the fee.');
         $fee = Money::percentOf(Money::toMinor($receipt->amount, $member->currency), $terms['rate']);
         $receipt->update(['platform_fee_minor' => $fee, 'platform_fee_rate' => $terms['rate'], 'platform_fee_source' => $terms['source'],
             'financial_context'=>['version'=>1,'business_id'=>$business?->id,'business_name'=>$business?->name ?? 'Bookboll','operator'=>$business?'provider':'bookboll',
                 'program_id'=>$member->program_id,'venue_id'=>$member->program->venue_id,'contract_owner'=>$terms['owner'],
                 'currency'=>$member->currency,'total_minor'=>Money::toMinor($receipt->amount,$member->currency),'fee_minor'=>$fee,
                 'fee_rate'=>$terms['rate'],'fee_source'=>$terms['source'],'recorded_at'=>now()->toIso8601String()]]);
-        if (! $business || ! $fee) {
-            return;
-        }
-        Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
-        $debt = BusinessWalletDebt::create(['business_id' => $business->id, 'event_key' => 'member-offline:'.$receipt->id,
-            'type' => 'membership_fee', 'currency' => $member->currency, 'amount_minor' => $fee]);
-        app(SettlementWalletLedger::class)->postKnownDebt($debt);
-
     }
 
     public function void(ProviderMember $member, ProviderMemberPayment $receipt): void

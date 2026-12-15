@@ -368,7 +368,7 @@ async function changePassword() {
               <div>
                 <strong>Rates are managed per country.</strong> Go to
                 <button class="inline-link" @click="router.push('/countries')">Countries &amp; Cities</button>
-                to set online and offline fees for bookings and memberships by country or city. Businesses, venues and listings can have their own rates.
+                to set online fees for bookings and memberships by country or city. Businesses, venues and listings can have their own rates.
               </div>
             </div>
 

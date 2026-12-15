@@ -1770,7 +1770,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <button v-for="o in [{ v: 0, l: 'At start' }, { v: 60, l: '1h before' }, { v: 120, l: '2h before' }, { v: 720, l: '12h before' }, { v: 1440, l: '24h before' }]" :key="o.v"
             type="button" class="hg-lock-chip" :class="{ on: Number(f.lock_minutes_before) === o.v }" @click="f.lock_minutes_before = o.v">{{ o.l }}</button>
         </div>
-        <div class="hg-hint">Guests can leave before the roster locks. Paid spots are non-refundable if they cancel or do not attend. Refunds apply if you or Bookboll cancel the event.</div>
+        <div class="hg-hint">Paid players manage their own spot. Full payments return as credit if they leave at least 48 hours before play. Deposits return only if the event is cancelled.</div>
 
         </details>
         <!-- Optional live rounds: the game-day matchmaking engine — only for small

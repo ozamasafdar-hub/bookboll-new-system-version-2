@@ -32,7 +32,7 @@ export const paymentBreakdown = platform => platform
 
 export const externalBusinessMetrics = [
   ['provider_total_sales','Total external-business sales','Paid + pending value, including staff-added bookings and Bookboll fees.'],
-  ['provider_manual','Collected from staff-added bookings','Gross direct collections. The wallet records agreed offline fees separately.'],
+  ['provider_manual','Collected from staff-added bookings','Gross direct collections. New offline collections are free.'],
   ['provider_pending','Businesses still to collect','Unpaid provider share that external businesses collect.'],
   ['provider_sales','Sales from marketplace & websites','Customer booking value, including Bookboll fees and arrival balances. Excludes staff-added bookings.'],
 ]

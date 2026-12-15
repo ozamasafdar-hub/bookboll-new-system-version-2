@@ -348,14 +348,14 @@ it('charges the standard-plan offer and applies the access and cancellation term
     expect($m->fresh()->ends_on)->toBe($m->charges()->first()->period_end);
 });
 
-it('records four percent only once per actual offline collection and reverses a void', function () {
+it('records offline collections and voids without wallet charges', function () {
     $member = membershipMember($this);
     $path = '/api/admin/provider-members/'.$member->id.'/payments';
     $this->assertDatabaseCount('business_wallet_debts', 0);
     $body = ['request_id' => (string) Str::uuid(), 'charge_id' => $member->charges()->sole()->id, 'amount' => 25, 'method' => 'cash', 'paid_on' => now()->toDateString()];
     $this->actingAs($this->owner)->postJson($path, $body)->assertOk();
     $this->postJson($path, $body)->assertOk();
-    expect(BusinessWalletDebt::sole()->amount_minor)->toEqual(100);
+    expect(BusinessWalletDebt::count())->toBe(0);
     $this->postJson($path.'/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Duplicate receipt'])->assertOk();
     expect(BusinessWalletDebt::whereNull('voided_at')->count())->toBe(0);
 });
@@ -387,21 +387,21 @@ it('preserves the resolved membership fee at checkout through later rate changes
         ->and((int)BusinessWalletEntry::where('type','processing_fee')->sum('amount_minor'))->toBe(-213);
 })->with([['marketplace',8,'venue'],['provider_site',7.5,'business'],['dashboard',0,'listing']]);
 
-it('snapshots a custom offline collection rate and honors a later zero exemption on new receipts', function () {
+it('ignores retired offline collection rates even from older dashboards', function () {
     $member = membershipMember($this);
     $path = '/api/admin/provider-members/'.$member->id.'/payments';
     $body = ['charge_id'=>$member->charges()->sole()->id, 'amount'=>40, 'method'=>'bank_transfer', 'paid_on'=>now()->toDateString()];
     $this->business->forceFill(['offline_commission_rate'=>5.5])->save();
     $first = $body + ['request_id'=>(string)Str::uuid()];
-    $this->actingAs($this->owner)->postJson($path,$first+['expected_offline_fee_rate'=>4])->assertConflict();
-    expect(ProviderMemberPayment::count())->toBe(0);
+    $this->actingAs($this->owner)->postJson($path,$first+['expected_offline_fee_rate'=>4])->assertOk();
+    expect(ProviderMemberPayment::count())->toBe(1);
     $this->postJson($path,$first+['expected_offline_fee_rate'=>5.5])->assertOk();
     $this->program->forceFill(['offline_commission_rate'=>0])->save();
     $this->postJson($path,$first)->assertOk();
     $this->postJson($path,$body+['request_id'=>(string)Str::uuid()])->assertOk();
-    $this->assertDatabaseHas('provider_member_payments',['request_id'=>$first['request_id'],'platform_fee_rate'=>5.5,'platform_fee_minor'=>220,'platform_fee_source'=>'business']);
-    $this->assertDatabaseHas('provider_member_payments',['platform_fee_rate'=>0,'platform_fee_minor'=>0,'platform_fee_source'=>'listing']);
-    expect((int)BusinessWalletDebt::sole()->amount_minor)->toBe(220);
+    $this->assertDatabaseHas('provider_member_payments',['request_id'=>$first['request_id'],'platform_fee_rate'=>0,'platform_fee_minor'=>0,'platform_fee_source'=>'no_fee']);
+    $this->assertDatabaseHas('provider_member_payments',['platform_fee_rate'=>0,'platform_fee_minor'=>0,'platform_fee_source'=>'no_fee']);
+    expect(BusinessWalletDebt::count())->toBe(0);
 });
 
 it('shares one online checkout per period and prevents duplicate cash collection', function () {
@@ -440,6 +440,10 @@ it('collects an existing recurring member’s next period at the plan price and 
     $path = '/api/admin/provider-members/'.$m->id.'/payments';
     $this->actingAs($this->owner)->postJson($path, $offline)->assertOk();
     $cashReceipt = ProviderMemberPayment::where('method', 'cash')->sole();
+    expect($cashReceipt->platform_fee_minor)->toBe(0);
+    // Exercise conversion and reversal of an outstanding historical fee.
+    $cashReceipt->update(['platform_fee_minor'=>100,'platform_fee_rate'=>4]);
+    BusinessWalletDebt::create(['business_id'=>$this->business->id,'event_key'=>'member-offline:'.$cashReceipt->id,'type'=>'membership_fee','currency'=>'QAR','amount_minor'=>100]);
     $this->getJson('/api/admin/business-wallets')->assertOk()->assertJsonPath('data.pending_debts.0.member_id', $m->id)
         ->assertJsonPath('data.pending_debts.0.receipt_id', $cashReceipt->id);
     $this->travel(5)->seconds();
@@ -852,7 +856,7 @@ it('closes an unused Stripe link before accepting an offline payment', function 
     $this->gateway->shouldReceive('expire')->once()->with($order->session_id);
     $this->postJson($path.'/close-link', $data)->assertOk();
     $this->postJson($path.'/payments', $data + ['request_id' => (string) Str::uuid(), 'amount' => 100, 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertOk();
-    expect(BusinessWalletDebt::sole()->amount_minor)->toBe(400)->and(BusinessWalletEntry::count())->toBe(0);
+    expect(BusinessWalletDebt::count())->toBe(0)->and(BusinessWalletEntry::count())->toBe(0);
 });
 
 it('sends the agreed amount and repeat-safe membership reference through the installed Stripe SDK', function () {
@@ -1135,7 +1139,7 @@ it('keeps a prepaid course or camp end date fixed across a pause and protects th
     $this->postJson($state,['action'=>'resume'])->assertConflict();
 })->with(['course','camp']);
 
-it('uses the pass snapshot and charges the offline system fee only for collected payments in the staff register', function () {
+it('uses the pass snapshot and keeps offline collections free in the staff register', function () {
     $this->program->update(['billing_interval'=>'session','listing_details'=>['type'=>'drop_in','session_count'=>1,'cancel_mode'=>'period_end',
         'promotion'=>'offer','offer_percent'=>25,'billing_mode'=>'manual']]);
     $this->actingAs($this->owner);
@@ -1147,7 +1151,7 @@ it('uses the pass snapshot and charges the offline system fee only for collected
     expect($m->agreed_fee)->toEqual(75)->and($m->currency)->toBe('QAR')->and(BusinessWalletDebt::count())->toBe(0);
     $body=['request_id'=>(string)Str::uuid(),'amount'=>75,'method'=>'cash','paid_on'=>now()->toDateString()];
     foreach ([1,2] as $repeat) $this->postJson($base.'/'.$m->id.'/payments',$body)->assertOk();
-    expect(ProviderMemberPayment::count())->toBe(1)->and(BusinessWalletDebt::sole()->amount_minor)->toEqual(300);
+    expect(ProviderMemberPayment::count())->toBe(1)->and(BusinessWalletDebt::count())->toBe(0);
     $this->postJson($base.'/'.$m->id.'/state',['status'=>'cancelled','reason'=>'Test'])->assertUnprocessable();
 });
 
@@ -1471,7 +1475,7 @@ it('recovers missed finite renewals after Stripe closes even if the invoice curs
         ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(10701);
 })->with(['subscription event','missed event','previously retired']);
 
-it('keeps staff-created monthly package dues and the offline fee within the agreed term', function () {
+it('keeps staff-created monthly package dues within the agreed term', function () {
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-01-31 12:00'));
     membershipPackage($this);
     $this->actingAs($this->owner);
@@ -1482,7 +1486,7 @@ it('keeps staff-created monthly package dues and the offline fee within the agre
     expect($m->agreed_fee)->toEqual(80)->and($m->ends_on)->toBe('2027-04-29')->and($m->currency)->toBe('QAR');
     $this->postJson('/api/admin/provider-members/'.$m->id.'/payments',['charge_id'=>$m->charges()->sole()->id,'request_id'=>(string)Str::uuid(),
         'amount'=>80,'paid_on'=>'2027-01-31','method'=>'cash'])->assertOk();
-    expect(BusinessWalletDebt::sole()->amount_minor)->toEqual(320);
+    expect(BusinessWalletDebt::count())->toBe(0);
     $this->travelTo(\Illuminate\Support\Carbon::parse('2027-05-10 12:00'));
     $m=app(ProviderMemberLedger::class)->sync($m);
     expect($m->charges()->count())->toBe(3)->and($m->effectiveStatus())->toBe('expired');

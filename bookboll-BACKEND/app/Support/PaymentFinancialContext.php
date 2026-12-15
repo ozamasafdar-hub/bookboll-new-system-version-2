@@ -72,25 +72,6 @@ final class PaymentFinancialContext
             && $booking->origin !== 'class_program') {
             $context['wallet_version'] = config('business_wallet.settlement_currency', true) ? 2 : 1;
             $context['wallet_started_at'] = now()->toIso8601String();
-            if ($context['channel'] === 'admin' && AccessScope::isProviderScoped(auth()->user()) && !BusinessSupport::session()) {
-                $listing = $booking->listing ?? (new \App\Models\Listing())->setRelation('venue', $venue);
-                $rate = CommissionPolicy::resolve($listing, 'offline', $business);
-                $expected = request()->validate(['expected_offline_fee_rate'=>'sometimes|numeric|between:0,100|decimal:0,2']);
-                abort_if(isset($expected['expected_offline_fee_rate']) && (float)$expected['expected_offline_fee_rate'] !== $rate['rate'],409,'The offline booking fee changed. Refresh the booking form and review the fee.');
-                // Validate every creation path, including recurring bookings and imports.
-                if ($rate['rate'] > 0 && !request()->boolean('offline_fee_accepted')) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['offline_fee_accepted' =>
-                        'Accept the offline booking fee before adding this booking. The fee is not reversed after cancellation or price changes. Use the schedule editor to block hours without a booking fee.']);
-                }
-                $currency = $booking->currency ?: Booking::currencyForVenue($booking->venue_id);
-                $context['offline_fee_assessed'] = true;
-                $context['offline_fee_rate'] = $rate['rate'];
-                $context['offline_fee_source'] = $rate['source'];
-                $context['offline_fee_minor'] = Money::split(Money::toMinor($booking->total_price, $currency), $rate['rate'])['fee'];
-                $context['offline_fee_basis_minor'] = Money::toMinor($booking->total_price, $currency);
-                $context['offline_fee_accepted_at'] = now()->toIso8601String();
-                $context['offline_fee_accepted_by'] = auth()->id();
-            }
         }
         self::assertDepositWallet($context);
         return $context;

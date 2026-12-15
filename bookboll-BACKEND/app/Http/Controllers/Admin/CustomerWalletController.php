@@ -43,6 +43,7 @@ class CustomerWalletController extends Controller
             $entry['bank_refund_eligible']=$source && $entry['state']==='available' && $entry['remaining_minor']>0
                 && $entry['remaining_backing_aud_minor']>0 && \App\Services\CustomerCreditBankRefunds::eligibleSource($source);
             $entry['payment_type']=$source?->payment?->source_type;
+            if ($entry['bank_refund_eligible']) $entry['refund_fee_payer']=$source->payment->paymentRefund->feePayer();
             if($entry['source_type']==='refund_credit')$entry['refund_consent']=['recorded_by'=>$meta['consented_by']??null,'recorded_at'=>$meta['consented_at']??null];
         }
         return sendSuccess('Customer wallet',['customer'=>$u]+$statement);

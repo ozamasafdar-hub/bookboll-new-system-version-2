@@ -12,7 +12,7 @@ const props = defineProps({
   canManageFees: Boolean,
   canChooseOnline: Boolean,
 })
-const emit = defineEmits(['placement', 'method', 'deposit-change', 'commission', 'website-commission', 'offline-commission'])
+const emit = defineEmits(['placement', 'method', 'deposit-change', 'commission', 'website-commission'])
 const channels = computed(() => [
   {
     id: 'marketplace', label: 'Bookboll marketplace', icon: Store,
@@ -138,15 +138,6 @@ function amount(value) {
             <label>Percentage fee (%)<input type="number" min="0" max="100" step="0.01" :value="channel.percentage" placeholder="Inherit rate" @input="emit(channel.percentageEvent, $event.target.value)" /></label>
             <small>Leave blank to inherit the rate. Enter 0 for no fee.</small>
           </details>
-        </details>
-      </div>
-      <div v-if="!bookbollOwned" class="lp-offline">
-        <strong>Staff-created offline bookings · {{ example.offlinePct }}%</strong>
-        <p v-if="Number(example.offlinePct) > 0">Charged to your wallet when booked.</p>
-        <p v-else>No fee for staff bookings.</p>
-        <details v-if="canManageFees" class="lp-overrides"><summary>Offline booking fee override</summary>
-          <label>Percentage fee (%)<input type="number" min="0" max="100" step="0.01" :value="form.offline_commission_rate" placeholder="Inherit rate" @input="emit('offline-commission', $event.target.value)" /></label>
-          <small>Leave blank to inherit the rate. Enter 0 for no fee.</small>
         </details>
       </div>
     </section>

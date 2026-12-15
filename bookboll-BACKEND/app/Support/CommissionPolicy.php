@@ -99,6 +99,8 @@ class CommissionPolicy
 
     private static function resolvedRate(Listing|ClassProgram|null $item, string $slot, ?Business $business): array
     {
+        // Historical overrides remain on file, but no new offline sale incurs a fee.
+        if ($slot === 'offline') return ['rate' => 0.0, 'source' => 'no_fee'];
         $field = $slot.'_commission_rate';
         $listingField = $slot === 'marketplace' && $item instanceof Listing ? 'commission_rate' : $field;
         if ($item?->$listingField !== null) return ['rate' => (float) $item->$listingField, 'source' => 'listing'];
@@ -110,7 +112,7 @@ class CommissionPolicy
             app(BookingWalletService::class)->countryIdForVenue($venue) ?: $business?->country_id,
             $venue?->city_id ? $venue->city : null
         );
-        $key = match ($slot) { 'website' => 'site', 'offline' => 'booking_offline', 'collection' => 'booking_collection', 'membership_collection' => 'membership_collection', default => $item instanceof ClassProgram ? 'program' : 'facility' };
+        $key = match ($slot) { 'website' => 'site', 'collection' => 'booking_collection', 'membership_collection' => 'membership_collection', default => $item instanceof ClassProgram ? 'program' : 'facility' };
         return ['rate' => (float) $config['effective'][$key], 'source' => $config['sources'][$key]];
     }
 

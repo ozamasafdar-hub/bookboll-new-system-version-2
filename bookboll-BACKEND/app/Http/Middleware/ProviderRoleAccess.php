@@ -49,7 +49,7 @@ class ProviderRoleAccess
         };
         if (!$read && (str_starts_with($path,'subscriptions/programs') || in_array($group,['membership-plans','membership-classes','membership-schedule'],true))) $caps=[C::MANAGE_LISTINGS,C::MANAGE_LISTINGS];
         if ($read && $path==='promocodes/options') $caps=[C::MANAGE_BOOKINGS,C::MANAGE_BOOKINGS];
-        if (preg_match('#/(refund|refund-preview|refund-review|refund-refresh)$#',$path)) $caps=[C::REFUND_CREDIT,C::REFUND_CREDIT];
+        if (preg_match('#/(refund|refund-preview|refund-review|refund-refresh)$#',$path)) abort(403, 'Arrange any refund directly with the customer offline.');
         $collect=(bool)preg_match('#/(combined-link|online-link|close-link|shared-payment-link|payment-link|collect|collect-checkout|payments|advance-periods|charge|retry-charge)(/|$)#',$path);
         if ($collect && !$read) $caps=[C::ACCEPT_PAYMENTS,C::ACCEPT_PAYMENTS];
         abort_unless($caps && $u->hasCapability($caps[$read?0:1]),403,'This action is not included in your permissions.');

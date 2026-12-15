@@ -95,7 +95,7 @@ class SettlementWalletLedger
             if ($full) {
                 $this->ledger->entry($w, 'receipt:'.$p->id, 'online_payment', $gross, $at, $extra + ['description' => 'Online payment · '.$p->booking->booking_id]);
                 $this->ledger->entry($w, 'fee:'.$p->id, 'platform_fee', -$fee, $at, $extra + ['description' => 'Bookboll fee · '.$p->booking->booking_id]);
-                if ($c['payer'] === 'provider') $this->processing($w, $p, $at, $extra, $refund, $state);
+                if ($c['payer'] === 'provider' || $refund?->feePayer() === 'provider') $this->processing($w, $p, $at, $extra, $refund, $state);
             }
             if ($refund) {
                 $this->refund($w, $p, $refund, $state, $full, $gross, $fee, $at, $extra);
@@ -189,8 +189,9 @@ class SettlementWalletLedger
     private function processing(BusinessWallet $w, Payment $p, $at, array $extra, ?PaymentRefund $refund, ?string $state): void
     {
         $reversed = ($refund && ! in_array($state, ['failed', 'canceled'], true)) || (int) ($p->processor_adjustment['loss_minor'] ?? 0) > 0;
+        $payer = $refund?->status === 'succeeded' && $refund->feePayer() ? $refund->feePayer() : $p->processing_cost['payer'];
         foreach (['held', 'immediate'] as $timing) {
-            $target = ($timing === 'immediate') === (bool) $reversed ? -(int) $p->processing_cost['settlement_fee_minor'] : 0;
+            $target = $payer === 'provider' && ($timing === 'immediate') === (bool) $reversed ? -(int) $p->processing_cost['settlement_fee_minor'] : 0;
             $this->delta($w, 'settlement-cost:'.$p->id.':'.$timing, 'processing_fee', $target, $timing === 'held' ? $at : now(),
                 array_replace($extra, ['stripe_settlement_required'=>$timing === 'held', 'description' => 'Stripe processing cost · '.$p->booking->booking_id]));
         }
@@ -205,7 +206,7 @@ class SettlementWalletLedger
         $this->delta($w, $key.':gross', 'refund', $active && $full ? -$gross : 0, $at, array_replace($extra, ['description' => 'Refund · '.$p->booking->booking_id]));
         $this->delta($w, $key.':fee', 'fee_reversal', $active && $full ? $fee : 0, $at, array_replace($extra, ['description' => 'Original Bookboll fee reversed']));
         $retained = $this->delta($w, $key.':retained', 'retained_fee', $active && $refund->retainsBookbollFee() ? -$fee : 0, now(),
-            array_replace($extra, ['description' => 'Provider-requested refund · Bookboll fee retained']));
+            array_replace($extra, ['description' => 'Refund · Provider covers the Bookboll fee']));
         if ((int)$refund->policy_version<4 && $state === 'succeeded' && $refund->retainsBookbollFee() && $retained && empty($retained->metadata['charge_record_id'])) {
             $record = $this->chargeRecord($p->booking, 'REFUND-'.$refund->id.'-'.$p->id, 'retained_refund_fee', self::bookingFee($p), ['wallet_entry_id' => $retained->id]);
             $retained->update(['metadata' => array_merge($retained->metadata, ['charge_record_id' => $record->id])]);
@@ -246,7 +247,7 @@ class SettlementWalletLedger
             'user_id' => Business::find($b->financial_context['business_id'])?->owner_id ?: ($b->created_by ?: $b->user_id),
             'created_by' => auth()->id(), 'type' => $type, 'source_type' => 'wallet_fee', 'date' => now()->toDateString(), 'paid_at' => $type === 'offline_fee' ? null : now(),
             'amount' => Money::toMajor($fee, $b->currency), 'currency' => $b->currency, 'recipient' => '@bookboll', 'method' => 'wallet', 'status' => $type === 'offline_fee' ? 'unpaid' : 'paid',
-            'notes' => $type === 'offline_fee' ? 'Offline booking fee · waiting for a verified Stripe conversion rate' : 'Provider-requested refund · Bookboll fee retained',
+            'notes' => $type === 'offline_fee' ? 'Offline booking fee · waiting for a verified Stripe conversion rate' : 'Refund · Provider covers the Bookboll fee',
             'financial_context' => array_merge($b->financial_context, $extra, ['wallet_charge' => true, 'wallet_booking_id' => $b->id, 'booking_ref' => $b->booking_id,
                 'venue_name' => $b->venue?->name, 'listing_id' => $b->listing_id, 'listing_name' => $b->listing?->name,
                 'fee_rate' => $type === 'offline_fee' ? $b->financial_context['offline_fee_rate'] : ($b->financial_context['fee_rate'] ?? null)])]));

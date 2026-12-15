@@ -219,11 +219,12 @@ it('rejects provider and platform staff access to venue fee review and writes', 
     $this->putJson($url,[])->assertForbidden();
 })->with(['admin','country_admin','platform_staff','provider_admin']);
 
-it('applies offline fee overrides to all or selected children only after review',function($level,$scope){
+it('rejects attempts to reintroduce offline fees at any scope',function($level,$scope){
  [$venue,$a,$b]=feeScopeSecondVenue($this);$a->forceFill(['offline_commission_rate'=>4])->save();$b->forceFill(['offline_commission_rate'=>5])->save();
  $this->actingAs($this->superadmin);$url=$level==='business'?'/api/admin/businesses/'.$this->business->id.'/booking-fees':'/api/admin/venues/'.$venue->id.'/booking-fees';
  $body=feeScopePayload($this,$url,['channels'=>['offline'],'offline'=>2,'scope'=>$scope,'listing_ids'=>$scope==='selected'?[$a->id]:[]]);
- feeScopeCommit($this,$url,$body);expect(\App\Services\BusinessWalletLedger::offlineRate($a->fresh())['rate'])->toBe(2.0)->and(\App\Services\BusinessWalletLedger::offlineRate($b->fresh())['rate'])->toBe($scope==='all'?2.0:5.0);
+ $this->postJson($url.'/preview',$body)->assertUnprocessable();
+ expect(\App\Services\BusinessWalletLedger::offlineRate($a->fresh())['rate'])->toBe(0.0)->and(\App\Services\BusinessWalletLedger::offlineRate($b->fresh())['rate'])->toBe(0.0);
  expect((float)$a->fresh()->commission_rate)->toBe(22.0)->and((float)$a->fresh()->website_commission_rate)->toBe(8.0);
 })->with([['business','all'],['business','selected'],['venue','all'],['venue','selected']]);
 
@@ -234,14 +235,14 @@ it('reviews membership children separately from booking listings and applies onl
     $this->listing->forceFill(['offline_commission_rate'=>6])->save();
     $url = $level==='business' ? '/api/admin/businesses/'.$this->business->id.'/booking-fees' : '/api/admin/venues/'.$this->venue->id.'/booking-fees';
     $this->actingAs($this->superadmin);
-    $payload = feeScopePayload($this, $url, ['channels'=>['offline'], 'offline'=>0, 'scope'=>$scope, 'membership_ids'=>$scope==='selected'?[$program->id]:[]]);
+    $payload = feeScopePayload($this, $url, ['channels'=>['website'], 'website'=>0, 'scope'=>$scope, 'membership_ids'=>$scope==='selected'?[$program->id]:[]]);
     $preview = feeScopeCommit($this, $url, $payload);
     $all = $scope==='all';
     expect($preview['membership_count'])->toBe($all ? 2 : 1)
-        ->and(CommissionPolicy::membershipRate($program->fresh(), 'offline'))->toBe(['rate'=>0.0, 'source'=>$all ? $level : 'listing'])
-        ->and(CommissionPolicy::membershipRate($sibling->fresh(), 'offline')['rate'])->toBe($all ? 0.0 : 8.0)
-        ->and(CommissionPolicy::resolve($this->listing->fresh(), 'offline')['rate'])->toBe($all ? 0.0 : 6.0)
-        ->and(CommissionPolicy::membershipRate($program->fresh(), 'dashboard')['rate'])->toBe(9.0);
+        ->and(CommissionPolicy::membershipRate($program->fresh(), 'dashboard'))->toBe(['rate'=>0.0, 'source'=>$all ? $level : 'listing'])
+        ->and(CommissionPolicy::membershipRate($sibling->fresh(), 'dashboard')['rate'])->toBe($all ? 0.0 : 9.0)
+        ->and(CommissionPolicy::resolve($this->listing->fresh(), 'offline')['rate'])->toBe(0.0)
+        ->and(CommissionPolicy::membershipRate($program->fresh(), 'offline')['rate'])->toBe(0.0);
 })->with([['business','all'],['business','selected'],['venue','all'],['venue','selected']]);
 
 it('protects direct membership listing fees and rejects selecting a membership from another venue', function () {

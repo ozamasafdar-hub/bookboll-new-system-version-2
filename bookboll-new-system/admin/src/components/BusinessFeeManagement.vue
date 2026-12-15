@@ -6,7 +6,7 @@ import { pushToast } from '../lib/toast.js'
 const props = defineProps({ business: Object, venue: Object })
 const emit = defineEmits(['close', 'saved'])
 const state = ref(null), error = ref(''), busy = ref(false), reason = ref(''), review = ref(null), confirmed = ref(false)
-const rates = ref({ marketplace: null, website: null, offline: null, collection: null }), enabled = ref([]), scope = ref('default')
+const rates = ref({ marketplace: null, website: null, collection: null }), enabled = ref([]), scope = ref('default')
 const venueIds = ref([]), listingIds = ref([]), membershipIds = ref([]), search = ref(''), reviewedPayload = ref(null)
 const isVenue = computed(() => !!props.venue)
 const targetName = computed(() => props.venue?.name || props.business?.business_name || props.business?.full_name)
@@ -16,7 +16,6 @@ const channels = [
   { key: 'website', label: 'Provider website', detail: 'Bookings and memberships purchased through the provider website.' },
   { key: 'membership_collection', label: 'Membership online collections', detail: 'Dashboard membership payments. Applied only to the amount paid online, plus gateway processing fees.' },
   { key: 'collection', label: 'Online arrival collections', detail: 'Booking balance collected by payment link or QR. Gateway processing fees are additional; memberships are excluded.' },
-  { key: 'offline', label: 'Offline system fee', detail: 'Applies when provider staff create a booking or collect a membership payment. Set 0 for an exemption.' },
 ]
 const activeChannels = computed(() => channels.filter(c => enabled.value.includes(c.key)))
 const visibleVenues = computed(() => {
@@ -48,7 +47,7 @@ onMounted(load)
 function close() { if (!busy.value) emit('close') }
 function setMode(key, custom) {
   const venue = isVenue.value ? state.value.venues[0] : null
-  rates.value[key] = custom ? (state.value.overrides[key] ?? venue?.business_rates?.[key] ?? venue?.geography?.[key]?.rate ?? (key === 'offline' ? 4 : ['collection', 'membership_collection'].includes(key) ? 5 : 10)) : null
+  rates.value[key] = custom ? (state.value.overrides[key] ?? venue?.business_rates?.[key] ?? venue?.geography?.[key]?.rate ?? (['collection', 'membership_collection'].includes(key) ? 5 : 10)) : null
 }
 function venueSelected(id) { return venueIds.value.includes(id) }
 function listingCounts(bookings = 0, memberships = 0) {

@@ -19,7 +19,7 @@ import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { localDate as today, periodLabel, memberCountry, packageEndsOn, passEndsOn, passCancellation, passLabels, passActions } from '../lib/memberSuite.js'
 import { businessPhoneError } from '../lib/businessPhone.js'
 
-const { can } = useCurrentUser()
+const { can, isProviderScoped } = useCurrentUser()
 const manage = computed(() => can(CAP.MANAGE_SUBSCRIPTIONS))
 const collect = computed(() => manage.value && can(CAP.ACCEPT_PAYMENTS))
 const catalog = computed(() => can(CAP.MANAGE_LISTINGS) || can(CAP.MANAGE_PLATFORM_CATALOG))
@@ -292,7 +292,7 @@ async function copyLink(){try{await navigator.clipboard.writeText(onlineLink.val
 async function recordPayment() {
   const id = member.value.id, key = receipt.value.request_id
   const result = await mutate('/admin/provider-members/'+id+'/payments',
-    {...receipt.value, expected_offline_fee_rate:member.value.fee_rates?.offline}, 'Payment received.')
+    {...receipt.value}, 'Payment received.')
   if (!result || !await open(id)) return
   await load()
   const saved = detail.value?.payments.find(p => p.request_id === key)
@@ -513,6 +513,7 @@ function activityNote(a) {
                 <p v-else-if="profilePass">The last access day stays {{date(detail.member.ends_on)}} when this membership is paused or resumed.</p>
                 <p v-else-if="detail.member.package_terms">{{detail.member.package_terms.payment_option==='upfront'?'Prepaid access continues through '+date(detail.member.ends_on)+'. Refund requests are handled separately.':detail.member.package_terms.package_cancel==='term_end'?'Monthly instalments and access continue through '+date(detail.member.ends_on)+'.':'Future instalments stop after the current month. Access continues through that period.'}}</p>
                 <p v-else>{{ member.offline_listing_terms?.cancel_mode==='period_end' && state==='cancelled' ? 'Access continues through the current period and any agreed commitment. Existing payments and balances are kept.' : 'Existing payments and balances are kept. Pausing stops new fees until the membership resumes.' }}</p>
+                <p v-if="isProviderScoped && state==='cancelled'">Cancelling won’t send a refund. Check for any previous refund, then contact the member to arrange repayment offline.</p>
                   <label>Reason *<textarea v-model="reason" required maxlength="500" rows="2"/>
                 </label>
                 <button class="btn btn-primary" :disabled="busy">Confirm change</button>
@@ -739,7 +740,6 @@ function activityNote(a) {
                   <div class="pm-remaining" v-if="Number(initialAmount)>0 && Number(initialAmount)<Number(terms.first_amount)"><Clock3 :size="16"/><span>Remaining outstanding</span><b>{{money(Number(terms.first_amount)-Number(initialAmount),terms.currency)}}</b></div>
                   <MemberPaymentTimeout v-if="paymentStep==='online'" v-model="initialTimeout" :disabled="busy"/>
                   <fieldset v-if="paymentStep==='offline'" class="pm-offline-methods"><legend>How was it paid?</legend><label v-for="[value,title,icon] in [['cash','Cash',Banknote],['card_terminal','Card at venue',CreditCard],['cheque','Cheque',ReceiptText],['bank_transfer','Bank transfer',Landmark]]" :key="value" :class="{chosen:initialMethod===value}"><input type="radio" v-model="initialMethod" name="initial-method" :value="value" required/><component :is="icon" :size="17"/>{{title}}</label></fieldset>
-                  <p class="pm-step-help" v-if="paymentStep==='offline'">{{selectedProgram.fee_rates?.offline ?? 0}}% offline system fee applies to the amount received.</p>
                   <p class="pm-step-help" v-else>Fees apply only to the amount successfully paid online.</p>
                 </div>
                 <fieldset class="pm-access-choice"><legend><ShieldCheck :size="17"/> When can the member use it?</legend><label :class="{chosen:accessPolicy==='after_payment'}"><input type="radio" v-model="accessPolicy" value="after_payment"/><span><strong>After the first period is paid</strong><small>Partial payments keep access pending. The selected dates stay the same.</small></span></label><label :class="{chosen:accessPolicy==='collect_later'}"><input type="radio" v-model="accessPolicy" value="collect_later"/><span><strong>Allow access and collect later</strong><small>Access follows the selected dates, even with a balance due.</small></span></label></fieldset>

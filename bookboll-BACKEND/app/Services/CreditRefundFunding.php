@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 /** Reserve verified receipt ownership for customer credit. Clearing still gates payouts. */
 final class CreditRefundFunding
 {
-    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true, bool $retainPlatformFee = false): array
+    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true, bool $retainPlatformFee = false, ?string $feePayer = null): array
     {
         $result = ['available'=>false, 'currency'=>'AUD', 'amount_minor'=>0, 'provider_minor'=>0,
             'bookboll_minor'=>0, 'host_minor'=>0, 'original_processing_minor'=>0, 'rows'=>[],
@@ -17,7 +17,7 @@ final class CreditRefundFunding
         try {
             abort_unless($payments->isNotEmpty() && $payments->pluck('user_id')->filter()->unique()->count()===1
                 && $payments->every(fn($p)=>(int)$p->user_id>0), 409, 'The refund must belong to one verified customer account.');
-            $providers=[]; $providerFees=[]; $company=0;
+            $providers=[]; $company=0;
             foreach ($payments as $p) {
                 $c=$p->processing_cost??[]; $ctx=$p->financial_context??[];
                 abort_unless($p->method==='online' && $p->status==='paid' && !$p->payment_refund_id
@@ -42,21 +42,28 @@ final class CreditRefundFunding
                         && $lot->currency==='AUD' && $lot->amount_minor===$host
                         && ($allowProcessingAdvance || !$lot->uses()->whereIn('state',['reserved','spent','refund_pending'])->exists()),409,'The original host credit is not available to fund this refund.');
                 }
-                $provider=$business ? ($retainPlatformFee ? $gross : $gross-$fee) : 0; $bookboll=$gross-$provider-$host;
                 abort_unless($ctx['operator']!=='provider' || $business>0,409,'The original financial owner needs review.');
-                if ($provider) {
+                $processing = (int)$c['settlement_fee_minor'];
+                $provider = $business ? ($retainPlatformFee ? $gross : $gross-$fee) : 0;
+                // Refund only the original net sale from the seller when Bookboll absorbs both fees.
+                if ($business && $feePayer === 'bookboll' && $c['payer'] === 'provider') {
+                    $provider = max(0, $provider - $processing);
+                }
+                $bookboll = $gross - $provider - $host;
+                if ($business && ($provider || $feePayer)) {
                     $w=BusinessWallet::where('business_id',$business)->where('currency','AUD')->first();
                     abort_unless($w && $w->entries()->where('payment_id',$p->id)->where('type','online_payment')->exists(),409,'The original provider earning has not been reconciled.');
                     // Only this receipt's pending share may replace cleared funding.
-                    // Processing fees remain with their original payer and need cover.
+                    // A provider may also assume processing previously covered by Bookboll.
                     $pending=max(0,(int)$w->entries()->where('payment_id',$p->id)->processingAt(now())->sum('amount_minor'));
-                    $providers[$business]=($providers[$business]??0)+max(0,$provider-$pending);
-                    $providerFees[$business]=($providerFees[$business]??0)+($c['payer']==='provider'?(int)$c['settlement_fee_minor']:0);
+                    $extraCost = $feePayer === 'provider' && $c['payer'] === 'bookboll' ? $processing : 0;
+                    $providers[$business]=($providers[$business]??0)+max(0,$provider+$extraCost-$pending);
                 }
                 $company+=max(0,$bookboll-max(0,(int)$companyRow['under_process_minor']));
                 $result['rows'][]=['payment_id'=>$p->id,'user_id'=>$p->user_id,'native_minor'=>Money::toMinor($p->amount,$p->currency),
                     'currency'=>$p->currency,'aud_minor'=>$gross,'provider_minor'=>$provider,'host_minor'=>$host,'bookboll_minor'=>$bookboll,
-                    'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$c['payer'],
+                    'provider_debit_minor'=>$provider+($business && $feePayer==='provider' && $c['payer']==='bookboll' ? $processing : 0),
+                    'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$feePayer ?? $c['payer'],
                     'processing_fee_minor'=>(int)$c['settlement_fee_minor'], 'processing_advance_minor'=>0,
                     'provider_advance_minor'=>0,
                     'reserve_policy'=>$allowProcessingAdvance?'bookboll_guarantee_v2':'receipt_reserve_v1'];
@@ -72,7 +79,7 @@ final class CreditRefundFunding
                 $company+=$advance;
                 foreach ($result['rows'] as &$row) {
                     if ($row['business_id']!==$business) continue;
-                    $row['provider_advance_minor']=min($advance,$row['provider_minor']);
+                    $row['provider_advance_minor']=min($advance,$row['provider_debit_minor']);
                     $row['processing_advance_minor']=$row['fee_payer']==='provider'?min($row['provider_advance_minor'],$row['processing_fee_minor']):0;
                     $advance-=$row['provider_advance_minor'];
                 }
@@ -85,6 +92,8 @@ final class CreditRefundFunding
             // the shortfall; payout checks continue to require real backing.
             $result['bookboll_shortfall_minor']=max(0,$company-$companyBalance['operating_minor']);
             $result['native_balances']=collect($result['rows'])->groupBy('currency')->map(fn($rows,$currency)=>['currency'=>$currency,'amount_minor'=>(int)$rows->sum('native_minor')])->values()->all();
+            $result['provider_advance_minor']=(int)collect($result['rows'])->sum('provider_advance_minor');
+            $result['provider_debit_minor']=(int)collect($result['rows'])->sum('provider_debit_minor');
             $result['processing_advance_minor']=(int)collect($result['rows'])->sum('processing_advance_minor');
             $result['available']=true;
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
