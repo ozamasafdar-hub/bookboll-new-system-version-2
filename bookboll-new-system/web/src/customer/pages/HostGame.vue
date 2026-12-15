@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { appBaseUrl } from '../../lib/appBase.js'
+import EventInviteLinks from '../components/EventInviteLinks.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { selectedCity, selectedCountry, customer, isCustomer } from '../../lib/customerSession.js'
 import { isWhiteLabel } from '../../lib/brand.js'
@@ -67,7 +68,7 @@ const f = ref({
   title: '', sport: '', skill_level: 'all', description: '', images: [],
   allow_waitlist: true,   // when full, queue joiners for freed spots
   price_per_person: '', max_players: '',   // blank — the host types their own capacity
-  manual_participants: [], deposit_per_person: '',
+  deposit_per_person: '',
   payment_mode: 'full_online',   // joiners pay in full online, or a host-selected deposit
   approval_mode: 'instant',  // 'review' (host approves each request) | 'instant' (anyone joins until full)
   prize_on: false, prize_places: [{ amount: '' }],   // optional prize pot, split by place (1st, 2nd…)
@@ -391,7 +392,7 @@ const isWideStep = computed(() =>
 const stepHead = computed(() => {
   const T = type.value, S = step.value, city = selectedCity.value?.name || 'your city'
   if (S === lastStep.value) return { title: 'Checkout', sub: 'Pay for your venue and publish your game.' }
-  if (T === 'game') return ({1:{title:'Where are we playing?',sub:'Choose a listing, then book your slots.'},2:{title:'Who’s playing?',sub:'Set the total and the places you already have filled.'},3:{title:'Set the price for open spots',sub:'Choose how new players pay. See exactly what you receive.'},4:{title:'Make it your game',sub:'Add a title and your contact details.'}})[S] || {}
+  if (T === 'game') return ({1:{title:'Where are we playing?',sub:'Choose a listing, then book your slots.'},2:{title:'How many people in total?',sub:'Count confirmed players plus open spots. Include yourself if you’re playing.'},3:{title:'Set the public spot price',sub:'Private invitations are free. Choose how everyone else pays.'},4:{title:'Make it your game',sub:'Add a title and your contact details.'}})[S] || {}
   if (S === lastStep.value - 1) return { title: 'Contact & joining rules', sub: 'Tell guests how to reach you and decide when joining closes.' }
   if (T === 'tournament') {
     if (S === 1) return { title: 'Tournament basics', sub: 'Name it, set the entry fee and an optional prize pot.' }
@@ -466,21 +467,13 @@ const gameRange = computed(() => {
 })
 
 // Joiners pay Bookboll; hosts never need a Stripe account.
-const confirmedCount = computed({
-  get: () => f.value.manual_participants.length,
-  set: value => {
-    const n = Math.min(Number(f.value.max_players) || 0, Math.max(0, Math.trunc(Number(value) || 0)))
-    f.value.manual_participants = Array.from({length:n}, (_,i) => f.value.manual_participants[i] || {})
-  }
-})
-watch(() => [f.value.max_players, f.value.manual_participants.length, f.value.price_per_person, f.value.deposit_per_person, f.value.payment_mode], () => {
+watch(() => [f.value.max_players, f.value.price_per_person, f.value.deposit_per_person, f.value.payment_mode], () => {
   if ([2,3].includes(step.value)) err.value = ''
 })
-const openSpots = computed(() => Math.max(0, (Number(f.value.max_players) || 0) - f.value.manual_participants.length))
+const openSpots = computed(() => Math.max(0, Number(f.value.max_players) || 0))
 const eventFeeRate = computed(() => Number(eventConfig.value.seatFeePct ?? 10))
 const spotSplit = computed(() => eventSpotAmounts(f.value.price_per_person, effectiveTicketMode.value, eventConfig.value.minorFactor, f.value.deposit_per_person, eventFeeRate.value))
-const manualContributors = computed(() => f.value.manual_participants.length)
-const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue) + manualContributors.value * (Number(f.value.price_per_person) || 0))
+const projectedReturn = computed(() => openSpots.value * (spotSplit.value.hostCredit + spotSplit.value.arrivalDue))
 const depositError = computed(() => {
   if (effectiveTicketMode.value !== 'deposit') return ''
   if (f.value.deposit_per_person === '' || f.value.deposit_per_person == null) return 'Enter the deposit each player will pay online.'
@@ -490,12 +483,12 @@ const depositError = computed(() => {
   if (deposit < Number(eventConfig.value.minimumOnlineAmount || 0)) return 'Increase the deposit to meet the minimum online payment.'
   return ''
 })
-const recommendedPrice = computed(() => Math.ceil(Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor, eventFeeRate.value, manualContributors.value))))
+const recommendedPrice = computed(() => Math.ceil(Math.max(minimumSpotPrice.value, suggestedSpotPrice(hostCharge.value.courtTotal, openSpots.value, effectiveTicketMode.value, eventConfig.value.minorFactor, eventFeeRate.value))))
 const money = value => currency.value + ' ' + Number(value || 0).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:3})
 const effectiveTicketMode = computed(() => f.value.payment_mode === 'deposit' ? 'deposit' : 'full_online')
 const instantJoinHint = computed(() => Number(f.value.price_per_person) > 0
-  ? 'A spot is confirmed after the online payment succeeds. No approval step.'
-  : 'People join instantly until all spots are taken. No approval step.')
+  ? 'Public spots are confirmed after online payment.'
+  : 'Public players join instantly while spots are available.')
 
 // What the host pays now vs on arrival: court deposit (Bookboll commission) or full
 // online for Bookboll venues. Spot fees are collected from joiners, never upfront.
@@ -896,7 +889,6 @@ function validateStep(checkStep = step.value) {
   err.value = ''; mediaAttempted.value = true
   if (checkStep === 2) {
     if (basicsErrors.value.max_players) return (err.value = basicsErrors.value.max_players), false
-    if (f.value.manual_participants.length > Number(f.value.max_players)) return (err.value = 'Total players cannot be fewer than the players you added.'), false
   }
   if (checkStep === 3 && openSpots.value > 0) {
     if (depositError.value) return (err.value = depositError.value), false
@@ -1030,7 +1022,7 @@ async function publishGame() {
     title: f.value.title, sport: f.value.sport, game_type: type.value,
     game_date: own ? f.value.own_date : gDate.value, start_time: gameRange.value.start, end_time: gameRange.value.end,
     price_per_person: Number(f.value.price_per_person) || 0, currency: currency.value,
-    manual_participants: f.value.manual_participants, deposit_per_person: f.value.deposit_per_person,
+    deposit_per_person: f.value.deposit_per_person,
     max_players: seats, skill_level: f.value.skill_level,
     allow_waitlist: f.value.allow_waitlist !== false,
     prize_pot: prizeTotal.value, prize_note: prizeBreakdown.value,
@@ -1338,11 +1330,10 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 
       </div>
       <section v-if="step === 2" class="hg-card hg-players">
-        <label for="host-total-players" class="hg-l">How many total players are you hosting?</label>
-        <p class="hg-note">Already confirmed + new players needed. Include yourself if you’re playing.</p>
-        <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= Math.max(2, f.manual_participants.length)" @click="f.max_players = Math.max(2, f.manual_participants.length, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" inputmode="numeric" placeholder="—" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
-        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p><div class="hg-seat-count" aria-live="polite"><div class="hg-confirmed"><div class="hg-confirmed-control"><button type="button" aria-label="Fewer confirmed players" :disabled="confirmedCount <= 0" @click="confirmedCount--">−</button><input v-model.number="confirmedCount" aria-label="Already confirmed players" type="number" min="0" :max="Number(f.max_players)" /><button type="button" aria-label="More confirmed players" :disabled="confirmedCount >= Number(f.max_players || 0)" @click="confirmedCount++">+</button></div><span>Already confirmed</span></div><div class="open"><b>{{ Number(f.max_players) > 0 ? openSpots : '—' }}</b><span>{{ communityId ? 'Open to members' : 'Open to book' }}</span></div></div>
-        <p v-if="!Number(f.max_players)" class="hg-note hg-capacity-help">Set your total players above to see how many places are available.</p><div v-else class="hg-seat-result">{{ f.manual_participants.length }} out of {{ Number(f.max_players) || 0 }} players added. <b>{{ openSpots }} {{ communityId ? 'spots open to community members' : 'spots open for public bookings' }}.</b></div>
+        <label for="host-total-players" class="hg-l">Total players</label>
+        <p class="hg-note" id="capacity-hint"><Info :size="15" /> After publishing, invite confirmed players for free and share a paid link for open spots.</p>
+        <div class="hg-player-control"><button type="button" aria-label="Fewer players" :disabled="Number(f.max_players) <= 2" @click="f.max_players = Math.max(2, (Number(f.max_players) || 2) - 1)">−</button><input id="host-total-players" aria-describedby="capacity-hint" :aria-invalid="mediaAttempted && !!basicsErrors.max_players" ref="capacityInput" v-model.number="f.max_players" type="number" min="2" max="1000" class="hg-in" inputmode="numeric" placeholder="—" /><span>players</span><button type="button" aria-label="More players" :disabled="Number(f.max_players) >= 1000" @click="f.max_players = Math.min(1000, (Number(f.max_players) || 1) + 1)">+</button></div>
+        <p v-if="mediaAttempted && basicsErrors.max_players" class="hg-field-error" role="alert">{{ basicsErrors.max_players }}</p>
         <label class="hg-waitlist-label"><input type="checkbox" v-model="f.allow_waitlist" /> Allow a waitlist when full <small>Free to join · pay only when offered a spot</small></label>
       </section>
       <section v-if="step === 3" class="hg-card"><template v-if="openSpots > 0">        <div class="hg-row">
@@ -1371,8 +1362,8 @@ function goToPublished() { const p = publishedPath.value; published.value = null
         </section>
 
 
-        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Tip: Cover your venue booking cost</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>Your estimated total</span><b>{{ money(projectedReturn) }}</b></div></div><p>{{ openSpots }} paid spots after fees<template v-if="manualContributors"> + {{ manualContributors }} direct contributions, no fees</template></p><small>Assumes all {{ Number(f.max_players) || 0 }} players pay. Players you add pay you directly; Bookboll does not collect their contribution.</small></section>
-        </template><p v-if="!openSpots" class="hg-note">All places are already filled. No public spot payments or platform fees will be collected.</p>
+        <section class="hg-coverage" aria-label="Booking cost coverage"><h3>Tip: Cover your venue booking cost</h3><div class="hg-coverage-figures"><div><span>Venue cost</span><b>{{ money(hostCharge.courtTotal) }}</b></div><div class="hg-coverage-return"><span>If all spots sell</span><b>{{ money(projectedReturn) }}</b></div></div><p>Assumes all {{ openSpots }} spots are paid. Private invitations earn no credit.</p></section>
+        </template>
 </section>
 
       <!-- Game details -->
@@ -1765,7 +1756,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <template v-if="isGameLike && gameRange">
             <div v-if="!ownSpot" class="hg-review-row hg-review-venue"><span>Venue</span><b>{{ gVenueName }}</b><button type="button" class="hg-review-edit" @click="step=1">Change</button></div><div v-if="ownSpot" class="hg-review-row"><span>Where</span><b>{{ f.loc_name }}<span v-if="f.hide_location"> · exact spot hidden</span></b></div>
             <div class="hg-review-row"><span>When</span><b>{{ fmtDate(ownSpot ? f.own_date : gDate) }} · {{ fmtTime(gameRange.start) }}–{{ fmtTime(gameRange.end) }}<span v-if="ownSpot" class="hg-review-dur"> ({{ durLabel(gameHours) }})</span></b></div>
-            <div class="hg-review-row"><span>{{ type === 'event' ? 'People' : 'Players' }}</span><b>{{ f.max_players }} total · {{ f.manual_participants.length }} confirmed · {{ openSpots }} open</b></div>
+            <div class="hg-review-row"><span>{{ type === 'event' ? 'People' : 'Players' }}</span><b>{{ f.max_players }} total</b></div>
             <div v-if="Number(f.price_per_person) > 0" class="hg-review-row"><span>Tickets</span><b>{{ `${effectiveTicketMode === 'full_online' ? 'Full online' : 'Deposit + on arrival'} · ${eventFeeRate}% fee` }}</b></div>
           </template>
           <template v-else-if="type === 'tournament'">
@@ -1849,13 +1840,16 @@ function goToPublished() { const p = publishedPath.value; published.value = null
       <div class="hg-done">
         <div class="hg-done-ico"><Check :size="26" /></div>
         <h2 class="hg-done-t">Your {{ publishedLabel }} is live!</h2>
-        <p class="hg-done-d">Share the link to invite people directly — and it's also listed on Bookboll for players{{ selectedCity?.name ? ' in ' + selectedCity.name : '' }} to discover and join.</p>
+        <EventInviteLinks v-if="published.type !== 'tournament'" :game-id="published.id" embedded />
+        <template v-else>
         <div class="hg-done-link">
           <span class="hg-done-url">{{ publishedUrl }}</span>
           <button type="button" class="hg-done-copy" @click="copyPublishedLink"><component :is="linkCopied ? Check : Copy" :size="15" /> {{ linkCopied ? 'Copied!' : 'Copy' }}</button>
         </div>
-        <router-link :to="publishedPath + '/requests'" class="hg-manage-players"><UsersRound :size="18" /> Add / Manage participants</router-link><div class="hg-done-actions">
-          <button type="button" class="hg-done-share" @click="sharePublished"><Share2 :size="16" /> Share</button>
+        </template>
+        <div class="hg-done-actions">
+          <router-link v-if="published.type !== 'tournament'" :to="publishedPath + '/requests'" class="hg-done-share"><UsersRound :size="16" /> Manage players</router-link>
+          <button v-else type="button" class="hg-done-share" @click="sharePublished"><Share2 :size="16" /> Share</button>
           <button type="button" class="hg-done-view" @click="goToPublished">View my {{ publishedLabel }}</button>
         </div>
       </div>
@@ -1865,7 +1859,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 </template>
 
 <style scoped>
-.hg-seat-count{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:24px 0;border:1px solid var(--border);border-radius:12px;overflow:hidden}.hg-seat-count>div{display:flex;flex-direction:column;gap:5px;padding:18px;text-align:center}.hg-seat-count b{font-size:28px}.hg-seat-count span{font-size:12px;color:var(--text-muted)}.hg-seat-count .open{background:var(--brand-tint,#eff6ff);color:var(--brand)}.hg-free-note{display:flex;gap:8px;padding:14px;background:var(--success-bg,#ecfdf5);color:var(--success-ink,#047857);border-radius:9px;font-size:13px;line-height:1.5}.hg-free-note svg{flex-shrink:0}.hg-person-row{display:flex;gap:12px;padding:18px 0;border-bottom:1px solid var(--border)}.hg-person-fields{flex:1;min-width:0}.hg-person-fields label{display:block;font-size:12px;margin:8px 0}.hg-person-number{color:var(--brand);font-weight:700;padding-top:14px}.hg-remove-person{align-self:flex-start;border:0;background:none;color:var(--text-muted);padding:12px;cursor:pointer}.hg-small-action{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--brand);background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:10px 14px;border-radius:8px;margin-top:14px;font:inherit;font-weight:650;cursor:pointer}.hg-small-action:disabled{opacity:.45;cursor:default}.hg-seat-result{padding:16px 0;font-size:14px;line-height:1.6}.hg-waitlist-label{display:flex;align-items:center;gap:8px;font-size:14px}.hg-deposit-field{margin-top:20px;max-width:360px}.hg-deposit-field small{display:block;margin-top:8px;color:var(--text-muted)}.hg-cover-summary{border-top:1px solid var(--border);padding-top:18px}.hg-cover-summary>div{display:flex;justify-content:space-between;gap:14px;margin-bottom:12px;font-size:14px}.hg-cover-summary small{color:var(--text-muted);line-height:1.5;display:block}.hg-price-warning{display:flex;align-items:flex-start;gap:12px;padding:18px;margin-top:18px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);border:1px solid #f3d18b;border-radius:12px}.hg-price-warning svg{flex-shrink:0}.hg-price-warning p{font-size:13px;line-height:1.5;margin:8px 0}.hg-price-warning .hg-small-action{margin-top:0}.hg-price-warning b{font-size:14px}@media(max-width:600px){.hg-person-fields .hg-row{grid-template-columns:1fr;gap:0}.hg-seat-count>div{padding:14px 6px}.hg-seat-count b{font-size:24px}.hg-person-row{gap:7px}.hg-cover-summary>div{font-size:13px}}
+.hg-free-note{display:flex;gap:8px;padding:14px;background:var(--success-bg,#ecfdf5);color:var(--success-ink,#047857);border-radius:9px;font-size:13px;line-height:1.5}.hg-free-note svg{flex-shrink:0}.hg-person-row{display:flex;gap:12px;padding:18px 0;border-bottom:1px solid var(--border)}.hg-person-fields{flex:1;min-width:0}.hg-person-fields label{display:block;font-size:12px;margin:8px 0}.hg-person-number{color:var(--brand);font-weight:700;padding-top:14px}.hg-remove-person{align-self:flex-start;border:0;background:none;color:var(--text-muted);padding:12px;cursor:pointer}.hg-small-action{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--brand);background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:10px 14px;border-radius:8px;margin-top:14px;font:inherit;font-weight:650;cursor:pointer}.hg-small-action:disabled{opacity:.45;cursor:default}.hg-waitlist-label{display:flex;align-items:center;gap:8px;font-size:14px}.hg-deposit-field{margin-top:20px;max-width:360px}.hg-deposit-field small{display:block;margin-top:8px;color:var(--text-muted)}.hg-cover-summary{border-top:1px solid var(--border);padding-top:18px}.hg-cover-summary>div{display:flex;justify-content:space-between;gap:14px;margin-bottom:12px;font-size:14px}.hg-cover-summary small{color:var(--text-muted);line-height:1.5;display:block}.hg-price-warning{display:flex;align-items:flex-start;gap:12px;padding:18px;margin-top:18px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);border:1px solid #f3d18b;border-radius:12px}.hg-price-warning svg{flex-shrink:0}.hg-price-warning p{font-size:13px;line-height:1.5;margin:8px 0}.hg-price-warning .hg-small-action{margin-top:0}.hg-price-warning b{font-size:14px}@media(max-width:600px){.hg-person-fields .hg-row{grid-template-columns:1fr;gap:0}.hg-person-row{gap:7px}.hg-cover-summary>div{font-size:13px}}
 
 .hg-minimum{font-size:13px;line-height:1.5;color:var(--text-muted);margin:10px 0 20px}.hg-event-payments{margin-top:24px}.hg-event-payments .hg-tk{display:flex;flex-direction:column;gap:10px;min-width:0;text-align:start;padding:18px}.hg-event-payments .hg-tk-t{flex-wrap:wrap;gap:8px}.hg-event-payments .hg-tk>strong{font-size:20px;color:var(--text)}.hg-event-payments .hg-tk-foot{font-size:12px;line-height:1.5;color:var(--text-muted);margin-top:auto}.hg-event-payments .hg-tk-online.on{background:var(--brand-tint,#eff6ff);border-color:var(--brand)}.hg-event-payments .hg-tk-deposit.on{background:var(--warning-bg,#fffbeb);border-color:var(--warning-ink,#b45309)}.hg-event-payments .hg-tk-risk{color:var(--warning-ink,#92400e);background:var(--warning-bg,#fffbeb);white-space:normal}.hg-event-payments .hg-tk:focus-visible{outline:3px solid var(--brand);outline-offset:3px}@media(max-width:600px){.hg-event-payments .hg-tk-grid{grid-template-columns:1fr}.hg-event-payments .hg-tk{padding:16px}.hg-event-payments .hg-tk-t{font-size:15px}}
 
@@ -2296,7 +2290,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-wv-go:disabled { opacity: .5; cursor: not-allowed; }
 
 .hg-done-back { position: fixed; inset: 0; z-index: 200; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 20px; }
-.hg-done { background: var(--surface, #ffffff); border-radius: 18px; padding: 26px 24px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,.3); }
+.hg-done { background: var(--surface, #ffffff); border-radius: 18px; padding: 26px 24px; max-width: 460px; max-height: 94dvh; overflow-y: auto; width: 100%; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,.3); }
 .hg-done-ico { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg,#10b981,#059669); color: #fff; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; }
 .hg-done-t { font-size: 21px; font-weight: 900; color: var(--text, #0f172a); margin: 0 0 8px; }
 .hg-done-t::first-letter { text-transform: uppercase; }
@@ -2532,13 +2526,13 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 @media(prefers-reduced-motion:reduce) { .hg * { transition: none !important; animation: none !important; } }
 
 
-.hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-seat-count input{width:100%;max-width:100px;align-self:center;font:inherit;font-size:28px;font-weight:750;text-align:center;border:2px solid var(--brand);border-radius:8px;background:var(--surface);color:var(--brand);padding:8px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
+.hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
 
 
 </style>
 
 <style scoped>
-.hg-seat-count{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:24px 0;border:1px solid var(--border);border-radius:12px;overflow:hidden}.hg-seat-count>div{display:flex;flex-direction:column;gap:5px;padding:18px;text-align:center}.hg-seat-count b{font-size:28px}.hg-seat-count span{font-size:12px;color:var(--text-muted)}.hg-seat-count .open{background:var(--brand-tint,#eff6ff);color:var(--brand)}.hg-free-note{display:flex;gap:8px;padding:14px;background:var(--success-bg,#ecfdf5);color:var(--success-ink,#047857);border-radius:9px;font-size:13px;line-height:1.5}.hg-free-note svg{flex-shrink:0}.hg-person-row{display:flex;gap:12px;padding:18px 0;border-bottom:1px solid var(--border)}.hg-person-fields{flex:1;min-width:0}.hg-person-fields label{display:block;font-size:12px;margin:8px 0}.hg-person-number{color:var(--brand);font-weight:700;padding-top:14px}.hg-remove-person{align-self:flex-start;border:0;background:none;color:var(--text-muted);padding:12px;cursor:pointer}.hg-small-action{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--brand);background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:10px 14px;border-radius:8px;margin-top:14px;font:inherit;font-weight:650;cursor:pointer}.hg-small-action:disabled{opacity:.45;cursor:default}.hg-seat-result{padding:16px 0;font-size:14px;line-height:1.6}.hg-waitlist-label{display:flex;align-items:center;gap:8px;font-size:14px}.hg-deposit-field{margin-top:20px;max-width:360px}.hg-deposit-field small{display:block;margin-top:8px;color:var(--text-muted)}.hg-cover-summary{border-top:1px solid var(--border);padding-top:18px}.hg-cover-summary>div{display:flex;justify-content:space-between;gap:14px;margin-bottom:12px;font-size:14px}.hg-cover-summary small{color:var(--text-muted);line-height:1.5;display:block}.hg-price-warning{display:flex;align-items:flex-start;gap:12px;padding:18px;margin-top:18px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);border:1px solid #f3d18b;border-radius:12px}.hg-price-warning svg{flex-shrink:0}.hg-price-warning p{font-size:13px;line-height:1.5;margin:8px 0}.hg-price-warning .hg-small-action{margin-top:0}.hg-price-warning b{font-size:14px}@media(max-width:600px){.hg-person-fields .hg-row{grid-template-columns:1fr;gap:0}.hg-seat-count>div{padding:14px 6px}.hg-seat-count b{font-size:24px}.hg-person-row{gap:7px}.hg-cover-summary>div{font-size:13px}}
+.hg-free-note{display:flex;gap:8px;padding:14px;background:var(--success-bg,#ecfdf5);color:var(--success-ink,#047857);border-radius:9px;font-size:13px;line-height:1.5}.hg-free-note svg{flex-shrink:0}.hg-person-row{display:flex;gap:12px;padding:18px 0;border-bottom:1px solid var(--border)}.hg-person-fields{flex:1;min-width:0}.hg-person-fields label{display:block;font-size:12px;margin:8px 0}.hg-person-number{color:var(--brand);font-weight:700;padding-top:14px}.hg-remove-person{align-self:flex-start;border:0;background:none;color:var(--text-muted);padding:12px;cursor:pointer}.hg-small-action{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--brand);background:var(--brand-tint,#eff6ff);color:var(--brand-ink,var(--brand));padding:10px 14px;border-radius:8px;margin-top:14px;font:inherit;font-weight:650;cursor:pointer}.hg-small-action:disabled{opacity:.45;cursor:default}.hg-waitlist-label{display:flex;align-items:center;gap:8px;font-size:14px}.hg-deposit-field{margin-top:20px;max-width:360px}.hg-deposit-field small{display:block;margin-top:8px;color:var(--text-muted)}.hg-cover-summary{border-top:1px solid var(--border);padding-top:18px}.hg-cover-summary>div{display:flex;justify-content:space-between;gap:14px;margin-bottom:12px;font-size:14px}.hg-cover-summary small{color:var(--text-muted);line-height:1.5;display:block}.hg-price-warning{display:flex;align-items:flex-start;gap:12px;padding:18px;margin-top:18px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);border:1px solid #f3d18b;border-radius:12px}.hg-price-warning svg{flex-shrink:0}.hg-price-warning p{font-size:13px;line-height:1.5;margin:8px 0}.hg-price-warning .hg-small-action{margin-top:0}.hg-price-warning b{font-size:14px}@media(max-width:600px){.hg-person-fields .hg-row{grid-template-columns:1fr;gap:0}.hg-person-row{gap:7px}.hg-cover-summary>div{font-size:13px}}
 
 
 .hg-media { border-top:1px solid var(--border); margin-top:24px; padding-top:24px; }
@@ -2607,28 +2601,22 @@ function goToPublished() { const p = publishedPath.value; published.value = null
 .hg-player-control{max-width:none}}
 
 
-.hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-seat-count input{width:100%;max-width:100px;align-self:center;font:inherit;font-size:28px;font-weight:750;text-align:center;border:2px solid var(--brand);border-radius:8px;background:var(--surface);color:var(--brand);padding:8px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
+.hg .hg-actions{position:static;margin:0 0 20px;box-shadow:none}.hg-floating-notices{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:20px;z-index:45;display:grid;gap:8px;max-width:min(440px,calc(100vw - 32px))}.hg-floating-notices :is(.hg-resume,.hg-hold){margin:0;box-shadow:0 4px 20px #15284418;padding:10px 12px;font-size:12px}.hg{padding-bottom:120px}.hg-tip{display:inline-flex;position:relative;vertical-align:middle;color:var(--text-muted);cursor:help}.hg-tip>span{display:none;position:absolute;top:25px;left:-130px;width:220px;padding:12px;background:var(--text);color:var(--surface);border-radius:8px;font-size:12px;line-height:1.5;z-index:30}.hg-tip:hover>span,.hg-tip:focus>span{display:block}.hg-manage-players{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:white;padding:14px;border-radius:10px;margin-bottom:12px;text-decoration:none;font-weight:700}.hg [aria-invalid="true"]{border-color:#dc2626;background:#fff7f7}
 
 .hg-audience{margin:26px 0}.hg-audience>h2{font-size:20px;margin:0 0 18px}.hg-audience-options{display:grid;grid-template-columns:1fr 1fr;gap:20px}.hg-audience-options>div{padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--surface);display:flex;flex-direction:column;align-items:flex-start}.hg-audience-options>div>svg{color:var(--brand)}.hg-audience-options h3{font-size:18px;margin:16px 0 8px}.hg-audience-options p{font-size:14px;line-height:1.6;color:var(--text-muted);margin:0 0 20px}.hg-audience-options .hg-next{width:100%;justify-content:center;margin-top:auto}.hg-audience-options .hg-audience-community{background:var(--brand-tint,#eff6ff)}.hg-audience-open,.hg-audience-create{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;min-height:44px;border:1px solid var(--brand);border-radius:10px;color:var(--brand);background:var(--surface);font:inherit;font-weight:650;text-decoration:none;cursor:pointer}.hg-audience-open{width:100%;margin-top:auto}.hg-audience-picker{width:100%}.hg-audience-picker label{display:block;font-size:13px;font-weight:650;margin-bottom:8px}.hg-audience-picker select{width:100%;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit}.hg-audience-create{margin-top:12px;font-size:13px}.hg-audience-picker .hg-audience-selected{font-size:12px;margin:12px 0}
-.hg-confirmed-control{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}.hg-confirmed-control button{flex:0 0 36px;min-height:40px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--brand);font-size:22px;cursor:pointer}.hg-confirmed-control button:disabled{opacity:.35;cursor:default}.hg-seat-count .hg-confirmed-control input{width:56px;min-width:0;padding:6px 0;appearance:textfield;-moz-appearance:textfield}.hg-confirmed-control input::-webkit-inner-spin-button,.hg-confirmed-control input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.hg-price-tip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);font-size:12px;line-height:1.5}.hg-price-tip>svg{flex-shrink:0}.hg-price-tip>span{flex:1;min-width:140px}.hg-price-tip button{border:0;background:none;color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;font-weight:700;padding:6px;cursor:pointer}
-@media(max-width:650px){.hg-audience-options{grid-template-columns:1fr}.hg-audience-options>div{padding:20px}.hg-seat-count{grid-template-columns:1fr 1fr}.hg-seat-count>.hg-confirmed{grid-column:1/-1;border-bottom:1px solid var(--border);padding:14px}.hg-confirmed-control button{flex-basis:44px;min-height:44px}.hg-seat-count .hg-confirmed-control input{width:72px}.hg-price-tip{padding:10px}.hg-price-tip button{min-height:40px}}
+.hg-price-tip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--warning-bg,#fffbeb);color:var(--warning-ink,#92400e);font-size:12px;line-height:1.5}.hg-price-tip>svg{flex-shrink:0}.hg-price-tip>span{flex:1;min-width:140px}.hg-price-tip button{border:0;background:none;color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;font-weight:700;padding:6px;cursor:pointer}
+@media(max-width:650px){.hg-audience-options{grid-template-columns:1fr}.hg-audience-options>div{padding:20px}.hg-price-tip{padding:10px}.hg-price-tip button{min-height:40px}}
 
 /* Flow controls have their own component; keep notices in the form, clear of navigation. */
 .hg .hg-floating-notices{position:static;max-width:none;margin:0 0 20px;gap:8px}
 .hg .hg-floating-notices :is(.hg-resume,.hg-hold){box-shadow:none}
-.hg .hg-player-control{background:var(--surface);border:1px solid var(--border);gap:8px}
+.hg .hg-player-control{background:var(--surface);border:1px solid var(--border);gap:8px;margin:12px 0 18px}
 .hg .hg-player-control .hg-in{color:var(--text);flex:0 1 90px;font-size:28px}
 .hg .hg-player-control .hg-in::placeholder{color:var(--text-muted);opacity:1}
-.hg .hg-player-control button,.hg .hg-confirmed-control button{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 10%,var(--surface));border:1px solid var(--border)}
-.hg .hg-seat-count{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
-.hg .hg-seat-count>.hg-confirmed{grid-column:auto;border:0;border-right:1px solid var(--border)}
-.hg .hg-seat-count input{color:var(--text);border:1px solid var(--border);font-size:24px}
-.hg .hg-seat-count .open{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 10%,var(--surface))}
-.hg .hg-seat-count .open span{color:var(--text-secondary,var(--text-muted))}
-.hg .hg-capacity-help{margin:0 0 18px}
+.hg .hg-player-control button{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 10%,var(--surface));border:1px solid var(--border)}
 .hg [aria-invalid="true"]{border-color:var(--danger-ink,#c62828);background:var(--danger-bg,var(--surface))}
 .hg .hg-waitlist-label{border:1px solid var(--border);background:var(--surface);line-height:1.5}
 .hg .hg-waitlist-label input{width:18px;height:18px;accent-color:var(--brand);flex-shrink:0}
-@media(max-width:760px){.hg{padding-bottom:150px}.hg .hg-confirmed-control{gap:4px}.hg .hg-confirmed-control button{flex-basis:36px;min-height:44px}.hg .hg-seat-count .hg-confirmed-control input{width:44px;font-size:23px}.hg .hg-seat-count>div{padding:16px 8px}.hg .hg-hold{flex-wrap:wrap}.hg .hg-resume{flex-wrap:wrap}}
+@media(max-width:760px){.hg{padding-bottom:150px}.hg .hg-hold{flex-wrap:wrap}.hg .hg-resume{flex-wrap:wrap}}
 
 </style>

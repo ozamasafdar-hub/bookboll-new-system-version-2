@@ -295,6 +295,9 @@ class EventJoinPaymentService
 
     public function respond(User $host, GameJoinRequest $request, string $status)
     {
+        if (($request->payment_snapshot['source'] ?? null) === 'player_link') {
+            return app(GamePlayerLinks::class)->decide($host, $request, $status);
+        }
         abort_unless($status === 'rejected', 422, 'Spots are confirmed automatically after payment; no host approval is needed.');
         $request = DB::transaction(function () use ($host, $request, $status) {
             $game = HostedGame::whereKey($request->game_id)->lockForUpdate()->firstOrFail();

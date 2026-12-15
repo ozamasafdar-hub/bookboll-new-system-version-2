@@ -12,7 +12,7 @@ use Illuminate\Notifications\Messages\MailMessage;
 class EventJoinConfirmedNotification extends HostedEventNotification
 {
     /** @param 'instant'|'accepted'|'waitlist' $reason how they got in */
-    public function __construct($game, public string $reason = 'accepted')
+    public function __construct($game, public string $reason = 'accepted', public bool $privateInvite = false)
     {
         parent::__construct($game);
     }
@@ -33,7 +33,9 @@ class EventJoinConfirmedNotification extends HostedEventNotification
         // Confirmed people are the only ones who get a hidden exact address.
         $mail = $this->details($mail, true);
 
-        if ((int) $this->game->payment_model_version === 2) {
+        if ($this->privateInvite) {
+            $mail->line('You joined by private invitation. No payment is required.');
+        } elseif ((int) $this->game->payment_model_version === 2) {
             $policy = $this->game->payment_policy ?? [];
             $mail->line('**Paid online:** '.$this->game->currency.' '.number_format((float) ($policy['onlineDue'] ?? 0), 2));
             if (($policy['arrivalDue'] ?? 0) > 0) $mail->line('**Pay the host on arrival:** '.$this->game->currency.' '.number_format((float) $policy['arrivalDue'], 2));

@@ -159,7 +159,6 @@ function gamePayload(game) {
     host_whatsapp: game.host_whatsapp || game.host_phone || '',
     ...redemptionFields(game.rewards),
     deposit_per_person: game.deposit_per_person === '' ? null : (game.deposit_per_person ?? null),
-    manual_participants: game.manual_participants || [],
     payment_mode: game.payment_mode || 'full_online',
     payment_method: game.payment_method || null,
   }
@@ -510,6 +509,12 @@ export async function loadNotificationFeed(customerId) {
 export async function payForGameSpot(gameId, accepted, preferCredit=false, creditQuoteId=null) {
   const res = await apiFetch(`/customer/games/${encodeURIComponent(gameId)}/checkout`, {method:'POST',body:{non_refundable_accepted:accepted === true,credit_refund_preferred:preferCredit===true,credit_quote_id:creditQuoteId}})
   return res.success ? {checkoutUrl:res.data?.checkout_url || '', request:res.data?.request} : {error:formatErr(res,'Could not start payment.')}
+}
+
+export async function playerLinkRequest(gameId, action, body = {}) {
+  const scope = action === 'check-player-link' ? 'marketplace' : 'customer'
+  const res = await apiFetch(`/${scope}/games/${encodeURIComponent(gameId)}/${action}`, { method: 'POST', body })
+  return res.success ? res.data : { error: formatErr(res, 'Could not load the invitation. Please try again.') }
 }
 
 export async function claimGameInvitation(gameId, token) {

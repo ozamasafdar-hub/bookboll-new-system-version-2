@@ -2355,6 +2355,7 @@ class CustomerGameService
             'game_id'            => $r->game?->uuid,
             'joiner_customer_id' => $r->joiner_customer_id,
             'host_added' => (bool)$r->host_added,
+            'private_invite' => ($r->payment_snapshot['source'] ?? null) === 'player_link',
             'invitation_delivery' => $r->invitation_delivery ?? [],
             'invitation_claimed' => (bool)$r->invitation_claimed_at,
             'refund_state' => $r->refund_state,

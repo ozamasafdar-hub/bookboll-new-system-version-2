@@ -121,6 +121,24 @@ class CustomerGameController extends Controller
         return app(\App\Services\GameParticipantInvitations::class)->addToPublished($request->user(),$uuid,$data,$data['request_key']);
     }
 
+    public function playerLink(Request $request, string $uuid)
+    {
+        $options = $request->validate(['auto_approve' => 'sometimes|boolean', 'reset' => 'sometimes|boolean']);
+        return app(\App\Services\GamePlayerLinks::class)->settings($request->user(), $uuid, $options);
+    }
+
+    public function checkPlayerLink(Request $request, string $uuid)
+    {
+        $data = $request->validate(['token' => 'required|string|size:64']);
+        return app(\App\Services\GamePlayerLinks::class)->preview($uuid, $data['token']);
+    }
+
+    public function joinByLink(Request $request, string $uuid)
+    {
+        $data = $request->validate(['token' => 'required|string|size:64', 'auto_approve' => 'required|boolean']);
+        return app(\App\Services\GamePlayerLinks::class)->join($request->user(), $uuid, $data['token'], (bool) $data['auto_approve']);
+    }
+
     public function claimInvitation(Request $request, string $uuid) {
         $data=$request->validate(['token'=>'required|string|min:16|max:64']);
         return app(\App\Services\GameParticipantInvitations::class)->claim($request->user(),$uuid,$data['token']);

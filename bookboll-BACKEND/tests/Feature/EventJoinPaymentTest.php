@@ -3,6 +3,8 @@
 use App\Models\{GameJoinRequest, HostedGame, Payment, StripeSession, User};
 use App\Services\{CustomerBookingCredit, CustomerGameService, EventJoinPaymentService, StripeProcessingFees, StripeService};
 use App\Support\EventPaymentPolicy;
+use App\Services\GamePlayerLinks;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\{DB, Schema, Notification};
@@ -62,6 +64,7 @@ beforeEach(function () {
         $t->integer('payment_model_version')->default(2); $t->string('payment_mode'); $t->json('payment_policy'); $t->decimal('price_per_person'); $t->string('currency');
         $t->timestamp('published_at'); $t->timestamps();
     });
+    (require database_path('migrations/2026_12_15_000002_add_private_player_links_to_hosted_games.php'))->up();
     Schema::create('game_join_requests', function (Blueprint $t) {
         $t->id(); $t->string('uuid')->nullable(); $t->unsignedBigInteger('game_id'); $t->string('joiner_customer_id')->nullable(); $t->boolean('host_added')->default(false); $t->string('joiner_email')->nullable(); $t->text('invitation_token')->nullable(); $t->timestamp('invitation_claimed_at')->nullable(); $t->json('invitation_delivery')->nullable(); $t->string('joiner_name')->nullable();
         $t->string('joiner_phone')->nullable(); $t->string('joiner_whatsapp')->nullable(); $t->text('joiner_message')->nullable(); $t->json('form_answers')->nullable();
@@ -85,6 +88,105 @@ beforeEach(function () {
 });
 
 afterEach(function () { Model::setEventDispatcher($this->events); DB::disconnect('sqlite'); });
+
+it('checks the authenticated private invitation endpoints and keeps credentials out of public responses', function () {
+    // The in-memory event fixture has no deployment approval documents.
+    $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
+    $id = $this->game->uuid;
+    $base = "/api/customer/games/$id";
+    $this->postJson("$base/player-link")->assertUnauthorized();
+    $this->postJson("$base/join-by-link")->assertUnauthorized();
+    $token = $this->actingAs($this->host, 'sanctum')->postJson("$base/player-link")
+        ->assertOk()->assertJsonPath('data.auto_approve', false)->json('data.token');
+    $this->actingAs($this->joiner, 'sanctum')->postJson("$base/player-link", ['auto_approve'=>true])->assertForbidden();
+    $this->postJson("/api/marketplace/games/$id/check-player-link", ['token'=>$token])
+        ->assertOk()->assertJsonMissing(['token'=>$token]);
+    $this->postJson("$base/join-by-link", ['token'=>$token, 'auto_approve'=>false])
+        ->assertOk()->assertJsonPath('data.request.status', 'pending')->assertJsonPath('data.request.checkout_required', false);
+    $row = GameJoinRequest::sole();
+    $row->update(['uuid'=>(string) Str::uuid()]);
+    $this->actingAs($this->host, 'sanctum')->patchJson("/api/customer/game-requests/$row->uuid", ['status'=>'accepted'])
+        ->assertOk()->assertJsonPath('data.request.status', 'accepted');
+    expect(Payment::count())->toBe(0);
+});
+
+it('rechecks membership, cancellation and deadlines before a free player joins', function () {
+    $links = app(GamePlayerLinks::class);
+    $id = $this->game->uuid;
+    $token = $links->settings($this->host, $id, ['auto_approve'=>true])->getData(true)['data']['token'];
+    $join = fn () => $links->join($this->joiner, $id, $token, true);
+    $this->game->update(['community_id'=>42]);
+    expect($join)->toThrow(HttpException::class);
+    $this->game->update(['community_id'=>null, 'request_deadline'=>now()->subMinute()]);
+    expect($join)->toThrow(HttpException::class);
+    $this->game->update(['request_deadline'=>null, 'status'=>'cancelled']);
+    expect($join)->toThrow(HttpException::class)->and(GameJoinRequest::count())->toBe(0);
+});
+
+it('keeps the private link host-only, scoped to one event and replaceable', function () {
+    $links = app(GamePlayerLinks::class);
+    $id = $this->game->uuid;
+    expect(fn () => $links->settings($this->joiner, $id, ['auto_approve'=>true]))->toThrow(HttpException::class);
+    $settings = $links->settings($this->host, $id)->getData(true)['data'];
+    $token = $settings['token'];
+    expect($settings['auto_approve'])->toBeFalse()
+        ->and($links->preview($id, $token)->getData(true)['data'])->toBe(['auto_approve'=>false,'full'=>false])
+        ->and(json_encode($this->game->fresh()))->not->toContain($token);
+    $other = $this->game->replicate();
+    $other->uuid = (string)Str::uuid();
+    $other->save();
+    expect(fn () => $links->join($this->joiner, $other->uuid, $token, false))->toThrow(HttpException::class);
+    $links->settings($this->host, $id, ['reset'=>true]);
+    expect(fn () => $links->join($this->joiner, $id, $token, false))->toThrow(HttpException::class)
+        ->and(GameJoinRequest::count())->toBe(0);
+});
+
+it('requires individual approval without payment and never auto-approves earlier requests', function () {
+    $links = app(GamePlayerLinks::class);
+    $id = $this->game->uuid;
+    $token = $links->settings($this->host, $id)->getData(true)['data']['token'];
+    expect(fn () => $links->join($this->joiner, $id, $token, true))->toThrow(HttpException::class);
+    $links->join($this->joiner, $id, $token, false);
+    $links->join($this->joiner, $id, $token, false);
+    $links->settings($this->host, $id, ['auto_approve'=>true]);
+    $row = GameJoinRequest::sole();
+    expect($row->status)->toBe('pending')->and($this->service->occupied($this->game))->toBe(0)
+        ->and(fn () => $this->service->respond($this->joiner, $row, 'accepted'))->toThrow(HttpException::class);
+    $this->service->respond($this->host, $row, 'accepted');
+    expect($row->fresh()->status)->toBe('accepted')->and($this->service->occupied($this->game))->toBe(1)
+        ->and(Payment::count())->toBe(0)->and($this->service->sessions)->toBeEmpty();
+    expect(fn () => $this->service->checkout($this->joiner, $id, true))->toThrow(HttpException::class);
+});
+
+it('accepts multiple invited players for free up to capacity and blocks reuse after host removal', function () {
+    $this->game->update(['max_players'=>2]);
+    $links = app(GamePlayerLinks::class);
+    $id = $this->game->uuid;
+    $token = $links->settings($this->host, $id, ['auto_approve'=>true])->getData(true)['data']['token'];
+    expect(fn () => $links->join($this->host, $id, $token, true))->toThrow(HttpException::class);
+    $join = $links->join($this->joiner, $id, $token, true)->getData(true)['data']['request'];
+    expect($join)->toMatchArray(['status'=>'accepted','private_invite'=>true,'checkout_required'=>false,
+        'payment_status'=>'not_required','arrival_due'=>0,'online_due'=>0]);
+    $links->join(User::find(3), $id, $token, true);
+    expect($this->service->occupied($this->game))->toBe(2)->and(Payment::count())->toBe(0);
+    $this->service->respond($this->host, GameJoinRequest::first(), 'rejected');
+    expect(fn () => $links->join($this->joiner, $id, $token, true))->toThrow(HttpException::class);
+});
+
+it('protects a public checkout hold from free joins and late approvals', function () {
+    $links = app(GamePlayerLinks::class);
+    $id = $this->game->uuid;
+    $token = $links->settings($this->host, $id)->getData(true)['data']['token'];
+    $links->join($this->joiner, $id, $token, false);
+    $row = GameJoinRequest::sole();
+    $this->service->join(User::find(3), $this->game, ['non_refundable_accepted'=>true,'host_added'=>true]);
+    expect(Payment::count())->toBe(1)->and($this->service->sessions)->toHaveCount(1)
+        ->and(fn () => $links->join(User::find(3), $id, $token, false))->toThrow(HttpException::class)
+        ->and(fn () => $this->service->respond($this->host, $row, 'accepted'))->toThrow(HttpException::class)
+        ->and($row->fresh()->status)->toBe('pending');
+    $this->service->respond($this->host, $row, 'rejected');
+    expect($row->fresh()->status)->toBe('rejected')->and(Payment::count())->toBe(1);
+});
 
 it('uses ten percent for new events in both modes and accepts an explicit market override',function(){
  foreach(['full_online','deposit'] as $mode){

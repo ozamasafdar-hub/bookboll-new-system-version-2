@@ -1,5 +1,8 @@
 <script setup>
 import ChatComposer from '../components/ChatComposer.vue'
+import EventInviteLinks from '../components/EventInviteLinks.vue'
+import { appBaseUrl } from '../../lib/appBase.js'
+import { playerLinkRequest } from '../apiGames.js'
 import ChatMessageBody from '../components/ChatMessageBody.vue'
 import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -126,6 +129,45 @@ async function joinCommunityFirst() {
 // Profile-strength nudge: a weak profile gets accepted less often, so suggest completing it.
 const myStrength = computed(() => isCustomer.value ? profileStrength(customer.value) : null)
 const isHost = computed(() => isCustomer.value && game.value && customer.value.id === game.value.host_customer_id)
+const publicEventUrl = computed(() => appBaseUrl() + '/games/' + route.params.id)
+const canInvite = computed(() => isHost.value && !isCancelled.value && !requestsClosed.value &&
+  Number(game.value.payment_model_version) === 2 && !game.value.payment_summary?.manual_only)
+const privateToken = computed(() => route.hash.startsWith('#player=') ? route.hash.slice(8) : null)
+const viaLink = computed(() => !isHost.value && privateToken.value !== null)
+const privateGuest = computed(() => viaLink.value || !!myReq.value?.host_added)
+const linkInfo = ref(null)
+const linkError = ref('')
+const activeRequest = computed(() => myReq.value && !['cancelled', 'rejected'].includes(myReq.value.status))
+watch([() => route.params.id, privateToken], async ([id, token], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
+  linkInfo.value = null
+  linkError.value = ''
+  showJoin.value = false
+  if (token === null) return
+  if (!/^[a-f0-9]{64}$/.test(token)) { linkError.value = 'This private link is incomplete.'; return }
+  const result = await playerLinkRequest(id, 'check-player-link', { token })
+  if (stale) return
+  if (result?.error || typeof result?.auto_approve !== 'boolean') linkError.value = result?.error || 'This invitation is unavailable.'
+  else linkInfo.value = result
+}, { immediate: true })
+
+async function joinPrivately() {
+  const token = privateToken.value
+  const id = game.value.id
+  if (!token || !linkInfo.value || claimingInvite.value) return
+  if (!isCustomer.value && !(await ensureSignedIn())) return
+  if (token !== privateToken.value || id !== route.params.id) return
+  claimingInvite.value = true
+  try {
+    const result = await playerLinkRequest(id, 'join-by-link', { token, auto_approve: linkInfo.value.auto_approve })
+    if (id !== route.params.id || token !== privateToken.value) return
+    if (!result?.request) { linkError.value = result?.error || 'Could not join. Please try again.'; return }
+    myReq.value = result.request
+    await router.replace({ path: route.path, hash: '' })
+    await load()
+  } finally { claimingInvite.value = false }
+}
 // max_players 0 = no cap (hangouts) → always joinable.
 const isUnlimited = computed(() => game.value && !Number(game.value.max_players))
 const spotsLeft = computed(() => {
@@ -246,7 +288,7 @@ const paymentPendingCount = computed(() => requests.value.filter(r => r.status =
 
 const shared = ref(false)
 async function share() {
-  try { await navigator.clipboard.writeText(window.location.href); shared.value = true; setTimeout(() => { shared.value = false }, 2000) } catch (e) { /* clipboard blocked */ }
+  try { await navigator.clipboard.writeText(publicEventUrl.value); shared.value = true; setTimeout(() => { shared.value = false }, 2000) } catch (e) { /* clipboard blocked */ }
 }
 
 function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d]/g, '') }
@@ -308,7 +350,7 @@ const waShareUrl = computed(() => {
   const g = game.value
   const what = g?.title || g?.sport || 'this event'
   const when = g?.start_time ? ` at ${fmt12(g.start_time)}` : ''
-  return 'https://wa.me/?text=' + encodeURIComponent(`Join me at "${what}" on ${dateLabel.value}${when} — ${window.location.href}`)
+  return 'https://wa.me/?text=' + encodeURIComponent(`Join me at "${what}" on ${dateLabel.value}${when} — ${publicEventUrl.value}`)
 })
 // Directions to a publicly-visible venue/address (only when we can show the spot).
 const directionsUrl = computed(() => {
@@ -323,7 +365,7 @@ const notifyHostUrl = computed(() => {
   const num = String(g?.host_whatsapp || '').replace(/[^\d]/g, '')
   if (!num) return null
   const what = g.title || g.sport || 'your event'
-  const msg = `Hi! I just sent a request to join your event "${what}". Please open this link to view my request and accept or decline it: ${window.location.href}\n\nIf you have any questions or specific requirements about me, just let me know — happy to share more!`
+  const msg = `Hi! I just sent a request to join your event "${what}". Please open this link to view my request and accept or decline it: ${publicEventUrl.value}\n\nIf you have any questions or specific requirements about me, just let me know — happy to share more!`
   return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`
 })
 
@@ -589,7 +631,7 @@ function hostAgain() {
     <div v-if="loading" class="cmsg">Loading…</div>
     <div v-else-if="!game" class="cmsg">Game not found.</div>
     <template v-else>
-      <section v-if="route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
+      <section v-if="!viaLink && route.query.invite" class="gd-invitation"><Gift :size="24" /><div><h2>You’re on the guest list</h2><p>Your host has reserved a free place for you. Sign in or create your profile to claim it.</p><p v-if="inviteError" class="gd-err" role="alert">{{ inviteError }}</p><button class="gd-join" :disabled="claimingInvite" @click="claimInvitation">{{ claimingInvite ? 'Confirming…' : 'Claim my free place' }}</button></div></section>
       <div class="gd-grid">
         <section class="gd-top" aria-labelledby="event-name">
           <div class="gd-hero" :class="{ 'has-poster': cover }">
@@ -673,8 +715,8 @@ function hostAgain() {
             <p class="gd-desc">{{ game.description }}</p>
           </section>
 
-          <EventPaymentNotice v-if="paymentSummary" :summary="paymentSummary" detailed />
-          <div v-else class="gd-pay">
+          <EventPaymentNotice v-if="!privateGuest && paymentSummary" :summary="paymentSummary" detailed />
+          <div v-else-if="!privateGuest" class="gd-pay">
             <ShieldCheck :size="18" />
             <div v-if="stripeTickets"><b>Pay {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} online when the host accepts you.</b>
             Processed securely via the host's Stripe account — nothing to bring in cash, and if your request is declined nothing is charged.</div>
@@ -736,10 +778,16 @@ function hostAgain() {
 
         <!-- SIDEBAR -->
         <aside class="gd-side" :aria-label="isHost ? 'Host tools' : 'Event registration'">
-          <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>per person</span></template><template v-else>Free</template></div>
-          <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · balance on arrival' : 'Pay in full online' }}</div>
-          <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
-          <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
+          <template v-if="privateGuest">
+            <div class="gd-price">Private invitation</div>
+            <div class="gd-price-sub" v-if="myReq?.host_added || (linkInfo && !activeRequest && !linkError)">No payment required</div>
+          </template>
+          <template v-else>
+            <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>per person</span></template><template v-else>Free</template></div>
+            <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · balance on arrival' : 'Pay in full online' }}</div>
+            <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
+            <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
+          </template>
           <div v-if="!isCancelled" class="gd-life" :class="'st-' + lifeState">
             <span class="gd-life-chip">{{ eventStatus }}</span>
             <span v-if="lifeState === 'open' && lockLabel" class="gd-life-t"><Clock :size="13" /> Locks in {{ lockLabel }}</span>
@@ -770,6 +818,7 @@ function hostAgain() {
           </div>
           <div v-if="isCancelled" class="gd-cancelled-side"><X :size="16" /> This event was cancelled.</div>
           <div v-else-if="isHost" class="gd-tools">
+            <EventInviteLinks v-if="canInvite" :key="game.id" :game-id="game.id" />
             <div class="gd-host-buttons">
               <button class="gd-edit-event" @click="openEditEvent"><Pencil :size="15" /> Edit details</button>
               <button class="gd-again" @click="hostAgain"><RotateCcw :size="15" /> Host again</button>
@@ -788,13 +837,17 @@ function hostAgain() {
           </div>
 
           <!-- Guest registration and payment actions -->
-          <div v-else-if="myReq" class="gd-mine">
+          <div v-else-if="viaLink && activeRequest && !myReq.host_added" class="gd-mine">
+            <p>You already have a place or request for this event.</p>
+            <router-link class="gd-side-link" :to="route.path">View my registration</router-link>
+          </div>
+          <div v-else-if="myReq && (!viaLink || activeRequest)" class="gd-mine">
             <template v-if="needsSpotPayment"><p class="gd-paid-note">{{ route.query.payment === 'success' ? 'Waiting for payment confirmation. Your spot will appear as confirmed once payment is verified.' : 'Complete payment to confirm your spot.' }}</p><button class="gd-join" :disabled="checkingPayment" @click="showJoin = true">{{ route.query.payment === 'success' ? 'Resume payment if needed' : `Pay ${game.currency} ${Number(myReq.online_due || paymentSummary?.onlineDue || 0).toLocaleString()} online` }}</button><button v-if="route.query.payment === 'success'" class="gd-side-link" :disabled="checkingPayment" @click="refreshPaymentStatus">{{ checkingPayment ? 'Checking payment…' : 'Check payment status' }}</button></template>
             <div class="gd-myreq" :class="statusMeta[myReq.status]?.cls">
-              <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : statusMeta[myReq.status]?.label }}</div>
+              <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : (myReq.private_invite && myReq.status === 'pending' ? 'Waiting for host approval' : statusMeta[myReq.status]?.label) }}</div>
             </div>
             <template v-if="myReq.status === 'accepted'">
-              <p v-if="myReq.host_added" class="gd-paid-note"><Gift :size="15" /> Added by your host · no payment required</p>
+              <p v-if="myReq.host_added" class="gd-paid-note"><Gift :size="15" /> Confirmed by invitation</p>
               <p v-if="paymentSummary && myReq.payment_status === 'paid'" class="gd-paid-note"><ShieldCheck :size="13" /> Paid online: {{ game.currency }} {{ Number(myReq.amount_paid || 0).toLocaleString() }}<span v-if="Number(myReq.arrival_due) > 0"> · {{ game.currency }} {{ Number(myReq.arrival_due).toLocaleString() }} to the host on arrival.</span></p>
               <a v-if="game.host_whatsapp" :href="waLink(game.host_whatsapp)" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
@@ -814,6 +867,17 @@ function hostAgain() {
             <router-link v-else-if="myReq.status === 'rejected'" to="/games" class="gd-side-link">Find another event</router-link>
           </div>
 
+          <div v-else-if="viaLink && !memberGated" class="gd-mine">
+            <p v-if="linkError" class="gd-err" role="alert">{{ linkError }}</p>
+            <p v-else-if="!linkInfo" role="status">Checking invitation…</p>
+            <p v-else-if="linkInfo.full || !spotsLeft">All spots are taken or held. Contact the host.</p>
+            <template v-else>
+              <button class="gd-join" :disabled="claimingInvite" @click="joinPrivately">
+                <Gift :size="18" /> {{ claimingInvite ? 'Joining…' : linkInfo.auto_approve ? 'Join for free' : 'Request a free spot' }}
+              </button>
+              <p class="gd-form-hint">{{ linkInfo.auto_approve ? 'Your spot will be confirmed instantly.' : 'The host will review your request.' }} Please keep this link private.</p>
+            </template>
+          </div>
           <!-- requests closed by the host's deadline -->
           <template v-else-if="requestsClosed">
             <div class="gd-closed"><Clock :size="16" /> Requests closed{{ deadlineLabel ? ' on ' + deadlineLabel : '' }}. The host is no longer taking new requests.</div>
@@ -844,7 +908,7 @@ function hostAgain() {
           </template>
           <div v-else class="gd-full"><Users :size="16" /> This {{ isHangout ? 'hangout' : 'game' }} is full</div>
 
-          <details v-if="!isCancelled && !route.query.invite && !isHost && myReq?.status !== 'accepted'" class="gd-code-entry">
+          <details v-if="!privateGuest && !isCancelled && !route.query.invite && !isHost && myReq?.status !== 'accepted'" class="gd-code-entry">
             <summary>Have a host invitation code?</summary>
             <form @submit.prevent="claimInvitation">
               <label for="game-invitation-code">Private invitation code</label>
@@ -855,9 +919,11 @@ function hostAgain() {
           </details>
 
           <!-- Sharing and calendar actions -->
-          <div v-if="!isCancelled" class="gd-actions">
-            <button class="gd-act" @click="share"><component :is="shared ? Check : Copy" :size="15" /> {{ shared ? 'Copied!' : 'Copy link' }}</button>
-            <a class="gd-act" :href="waShareUrl" target="_blank"><Share2 :size="15" /> Share</a>
+          <div v-if="!isCancelled && (!viaLink || myAccepted)" class="gd-actions">
+            <template v-if="!canInvite && !viaLink">
+              <button class="gd-act" @click="share"><component :is="shared ? Check : Copy" :size="15" /> {{ shared ? 'Copied!' : 'Copy link' }}</button>
+              <a class="gd-act" :href="waShareUrl" target="_blank"><Share2 :size="15" /> Share</a>
+            </template>
             <a v-if="gcalUrl && (isHost || myAccepted)" class="gd-act gd-act-wide" :href="gcalUrl" target="_blank"><CalendarPlus :size="15" /> Add to calendar</a>
           </div>
           <button v-if="isHost && !isCancelled" class="gd-cancel-event" @click="showCancel = true"><X :size="15" /> Cancel event</button>
@@ -866,7 +932,7 @@ function hostAgain() {
 
       <!-- mobile-only docked join bar — mirrors the sidebar join context exactly
            (game loaded, not cancelled, not the host, no request yet, requests open, spots left) -->
-      <div v-if="!isCancelled && !isHost && !myReq && !requestsClosed && !memberGated && (spotsLeft > 0 || canWaitlist)" class="gd-dock">
+      <div v-if="!privateGuest && !isCancelled && !isHost && !myReq && !requestsClosed && !memberGated && (spotsLeft > 0 || canWaitlist)" class="gd-dock">
         <div class="gd-dock-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>/person</span></template><template v-else>Free</template></div>
         <button class="gd-dock-btn" :disabled="submitting" @click="openJoin">{{ canWaitlist ? 'Join the waitlist' : (instantJoin ? (stripeTickets ? 'Pay & join' : 'Join now') : 'Request to join') }}</button>
       </div>

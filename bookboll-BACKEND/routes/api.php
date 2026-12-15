@@ -1027,6 +1027,8 @@ Route::prefix('customer')->group(function () {
         Route::get('games/{uuid}/requests', [CustomerGameController::class, 'requests'])->name('customer.games.requests');
         Route::post('games/{uuid}/requests/accept-all', [CustomerGameController::class, 'acceptAllRequests'])->name('customer.games.requests.accept-all');
         Route::get('games/{uuid}/my-request', [CustomerGameController::class, 'myRequest'])->name('customer.games.my-request');
+        Route::post('games/{uuid}/player-link', [CustomerGameController::class, 'playerLink'])->middleware('throttle:60,1');
+        Route::post('games/{uuid}/join-by-link', [CustomerGameController::class, 'joinByLink'])->middleware('throttle:20,1');
         Route::post('games/{uuid}/claim-invitation', [CustomerGameController::class, 'claimInvitation'])->middleware('throttle:20,1');
         Route::post('games/{uuid}/participants/{participant}/invite', [CustomerGameController::class, 'inviteParticipant'])->middleware('throttle:10,1');
         Route::post('games/{uuid}/participants', [CustomerGameController::class, 'addParticipant'])->middleware('throttle:30,1');
@@ -1104,6 +1106,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('games', [CustomerGameController::class, 'index'])->name('games.index');
     Route::get('games/config', [CustomerGameController::class, 'config'])->name('games.config');
     Route::get('tournaments/{uuid}', [CustomerGameController::class, 'showTournament'])->name('tournaments.show');
+    Route::post('games/{uuid}/check-player-link', [CustomerGameController::class, 'checkPlayerLink'])->middleware('throttle:60,1');
     Route::get('games/{uuid}', [CustomerGameController::class, 'show'])->name('games.show');
     Route::get('programs', [CustomerProgramController::class, 'index'])->name('programs.index');
     Route::get('programs/{uuid}', [CustomerProgramController::class, 'show'])->name('programs.show');
