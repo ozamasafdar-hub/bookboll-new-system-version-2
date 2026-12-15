@@ -1013,6 +1013,21 @@ class BookingService
     private function bookingFitsInSchedules(iterable $schedules, string $bookingDate, string $bookingStart, string $bookingEnd): bool
     {
         try {
+            $bookingDate = Carbon::parse($bookingDate)->format('Y-m-d');
+        } catch (\Throwable $e) {
+            return false;
+        }
+        $bookingStart = $this->timeStringFromField($bookingStart);
+        $bookingEnd   = $this->timeStringFromField($bookingEnd);
+
+        if ($bookingStart === null || $bookingEnd === null) {
+            return false;
+        }
+        if ($bookingEnd === '24:00') {
+            $bookingEnd = '00:00';
+        }
+
+        try {
             $bStartAbs = Carbon::createFromFormat('Y-m-d H:i', $bookingDate . ' ' . $bookingStart);
             $bEndAbs   = Carbon::createFromFormat('Y-m-d H:i', $bookingDate . ' ' . $bookingEnd);
         } catch (\Throwable $e) {
@@ -1036,14 +1051,16 @@ class BookingService
                 continue;
             }
 
+            $endsAtMidnight = ($sEnd === '00:00' || $sEnd === '24:00' || $sEnd === '23:59');
+            $normalizedEnd  = $endsAtMidnight ? '00:00' : $sEnd;
+
             try {
                 $sStartAbs = Carbon::createFromFormat('Y-m-d H:i', $bookingDate . ' ' . $sStart);
-                $sEndAbs   = Carbon::createFromFormat('Y-m-d H:i', $bookingDate . ' ' . $sEnd);
+                $sEndAbs   = Carbon::createFromFormat('Y-m-d H:i', $bookingDate . ' ' . $normalizedEnd);
             } catch (\Throwable $e) {
                 continue;
             }
 
-            $endsAtMidnight = ($sEnd === '00:00');
             if ($sEndAbs->lte($sStartAbs)) {
                 $sEndAbs->addDay();
             }
@@ -1069,11 +1086,42 @@ class BookingService
                 if ($next['end']->gt($last['end'])) {
                     $last['end']              = $next['end'];
                     $last['ends_at_midnight'] = $next['ends_at_midnight'];
+                } elseif ($next['end']->equalTo($last['end']) && $next['ends_at_midnight']) {
+                    $last['ends_at_midnight'] = true;
                 }
             } else {
                 $merged[] = $next;
             }
             unset($last);
+        }
+
+        // Mirror ListingService::mergeAdjacentBlocks(): when a day has both a
+        // late-evening block (ending in hour 23 or at midnight) and an early
+        // post-midnight block starting at 00:00, allow bookings spanning across
+        // midnight into that continuation.
+        $midnightStart = null;
+        foreach ($merged as $block) {
+            if ($block['start']->format('H:i') === '00:00') {
+                $midnightStart = $block;
+                break;
+            }
+        }
+        if ($midnightStart !== null) {
+            foreach ($merged as $block) {
+                if ($block['start']->format('H:i') === '00:00') {
+                    continue;
+                }
+                if ($block['end']->format('H:i') === '00:00' || $block['end']->format('H') === '23') {
+                    $extendedEnd = $midnightStart['end']->copy()->addDay();
+                    if ($extendedEnd->gt($block['end'])) {
+                        $merged[] = [
+                            'start'            => $block['start']->copy(),
+                            'end'              => $extendedEnd,
+                            'ends_at_midnight' => $midnightStart['ends_at_midnight'],
+                        ];
+                    }
+                }
+            }
         }
 
         foreach ($merged as $block) {
@@ -1143,10 +1191,14 @@ class BookingService
             $errors['start_time'] = $minAdvanceError;
         }
 
-        $specialDay = $this->specialDayModel::where('date', $bookingDate)
+        $specialDay = $this->specialDayModel::with('timeBlocks')
             ->where('venue_id', $data['venue_id'])
-            ->whereNull('listing_id')
-            ->with('timeBlocks')
+            ->where(function ($q) use ($listing) {
+                $q->where('listing_id', $listing->id)->orWhereNull('listing_id');
+            })
+            ->whereDate('date', $bookingDate)
+            ->active()
+            ->orderByRaw('listing_id IS NULL')
             ->first();
 
         if ($specialDay && $specialDay->type == 'holiday') {
@@ -1168,7 +1220,14 @@ class BookingService
             // A custom-slot listing's hours ARE its slots (checked below); its
             // weekly rows do not apply.
             if ($listing->startTimeMode() !== Listing::START_TIME_CUSTOM) {
-                $listingSchedulesForDay = $listing->schedules()->where('day', $dayOfWeek)->where('is_open', true)->get();
+                $allListingDaySchedules = $listing->schedules()->where('day', $dayOfWeek)->get();
+                $inheritsVenueHours     = $allListingDaySchedules->isNotEmpty()
+                    && $allListingDaySchedules->every(fn ($s) => (bool) $s->inherit_from_location);
+
+                $listingSchedulesForDay = $inheritsVenueHours
+                    ? $venueSchedulesForDay
+                    : $allListingDaySchedules->where('is_open', true)->values();
+
                 if ($listingSchedulesForDay->isEmpty()) {
                     $errors['date'] = "Listing closed on {$dayOfWeek}s";
                 } elseif (

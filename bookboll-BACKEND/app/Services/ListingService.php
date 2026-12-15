@@ -598,12 +598,13 @@ class ListingService
         foreach ($scheduleData as $schedule) {
             if ($schedule['is_open']) {
                 Schedule::create([
-                    'is_open'    => true,
-                    'listing_id' => $listing->id,
-                    'day'        => $schedule['day'],
-                    'venue_id'   => $listing->venue_id,
-                    'end_time'   => $schedule['end_time'],
-                    'start_time' => $schedule['start_time'],
+                    'is_open'               => true,
+                    'listing_id'            => $listing->id,
+                    'day'                   => $schedule['day'],
+                    'venue_id'              => $listing->venue_id,
+                    'end_time'              => $schedule['end_time'],
+                    'start_time'            => $schedule['start_time'],
+                    'inherit_from_location' => false,
                 ]);
             }
         }
@@ -662,12 +663,13 @@ class ListingService
 
         foreach ($schedulesToCreate as $schedule) {
             Schedule::create([
-                'is_open'    => true,
-                'listing_id' => $listing->id,
-                'day'        => $schedule['day'],
-                'venue_id'   => $listing->venue_id,
-                'end_time'   => $schedule['end_time'],
-                'start_time' => $schedule['start_time'],
+                'is_open'               => true,
+                'listing_id'            => $listing->id,
+                'day'                   => $schedule['day'],
+                'venue_id'              => $listing->venue_id,
+                'end_time'              => $schedule['end_time'],
+                'start_time'            => $schedule['start_time'],
+                'inherit_from_location' => false,
             ]);
         }
     }
@@ -1294,13 +1296,18 @@ class ListingService
             ->sortBy('start_time')
             ->values();
 
-        $listingSchedules = $listing->schedules
-            ->where('day', $weekday)
-            ->where('is_open', true)
-            ->whereNotNull('start_time')
-            ->whereNotNull('end_time')
-            ->sortBy('start_time')
-            ->values();
+        $allListingDaySchedules = $listing->schedules->where('day', $weekday)->values();
+        $inheritsVenueHours     = $allListingDaySchedules->isNotEmpty()
+            && $allListingDaySchedules->every(fn ($s) => (bool) $s->inherit_from_location);
+
+        $listingSchedules = $inheritsVenueHours
+            ? $venueSchedules
+            : $allListingDaySchedules
+                ->where('is_open', true)
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->sortBy('start_time')
+                ->values();
 
         // A custom-slot listing is open exactly when its slots are: its weekly
         // rows no longer gate anything. The venue's hours still do — a court
@@ -1318,6 +1325,7 @@ class ListingService
             })
             ->whereDate('date', $date)
             ->active()
+            ->orderByRaw('listing_id IS NULL')
             ->first();
 
         $isHoliday = $specialDay?->type === 'holiday';
@@ -1491,13 +1499,18 @@ class ListingService
             ->sortBy('start_time')
             ->values();
 
-        $prevListingSchedules = $listing->schedules
-            ->where('day', $prevWeekday)
-            ->where('is_open', true)
-            ->whereNotNull('start_time')
-            ->whereNotNull('end_time')
-            ->sortBy('start_time')
-            ->values();
+        $allPrevListingSchedules = $listing->schedules->where('day', $prevWeekday)->values();
+        $prevInheritsVenueHours  = $allPrevListingSchedules->isNotEmpty()
+            && $allPrevListingSchedules->every(fn ($s) => (bool) $s->inherit_from_location);
+
+        $prevListingSchedules = $prevInheritsVenueHours && $prevVenueSchedules
+            ? $prevVenueSchedules
+            : $allPrevListingSchedules
+                ->where('is_open', true)
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->sortBy('start_time')
+                ->values();
 
         $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
 
@@ -1512,6 +1525,7 @@ class ListingService
             })
             ->whereDate('date', $prevDate)
             ->active()
+            ->orderByRaw('listing_id IS NULL')
             ->first();
 
         if ($prevSpecialDay && $prevSpecialDay->type === 'holiday') {
@@ -2092,12 +2106,17 @@ class ListingService
                     ->whereNotNull('end_time')
                     ->values();
 
-                $listingSchedules = $listing->schedules
-                    ->where('day', $weekday)
-                    ->where('is_open', true)
-                    ->whereNotNull('start_time')
-                    ->whereNotNull('end_time')
-                    ->values();
+                $allListingDaySchedules = $listing->schedules->where('day', $weekday)->values();
+                $inheritsVenueHours     = $allListingDaySchedules->isNotEmpty()
+                    && $allListingDaySchedules->every(fn ($s) => (bool) $s->inherit_from_location);
+
+                $listingSchedules = $inheritsVenueHours && $venueSchedules
+                    ? $venueSchedules
+                    : $allListingDaySchedules
+                        ->where('is_open', true)
+                        ->whereNotNull('start_time')
+                        ->whereNotNull('end_time')
+                        ->values();
 
                 $isOpenOnDay = ! $venueSchedules->isEmpty() && ! $listingSchedules->isEmpty();
 
