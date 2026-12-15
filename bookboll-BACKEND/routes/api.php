@@ -439,6 +439,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::middleware('capability:moderate_events')->group(function () {
             Route::get('moderation/events/dashboard', [EventModerationController::class, 'dashboard'])->name('moderation.events.dashboard');
             Route::post('moderation/events/{id}/flag', [EventModerationController::class, 'flag'])->name('moderation.events.flag');
+            Route::get('moderation/events/{id}/cancellation-preview', [EventModerationController::class, 'cancellationPreview'])->name('moderation.events.cancellation-preview');
             Route::post('moderation/events/{id}/remove', [EventModerationController::class, 'remove'])->name('moderation.events.remove');
             Route::post('moderation/events/{id}/restore', [EventModerationController::class, 'restore'])->name('moderation.events.restore');
 

@@ -66,6 +66,15 @@ class EventModerationService
 
     public function remove(Request $request, string $id)
     {
+        if ($request->hasAny(['scope', 'fingerprint'])) {
+            $input = $request->validate([
+                'scope' => 'required|in:event,event_and_booking',
+                'fingerprint' => 'required|string|size:64',
+                'reason' => 'required|string|max:255',
+            ]);
+            $game = app(EventCancellation::class)->confirm($request->user(), $id, $input);
+            return $this->finish($game, 'removed', true);
+        }
         $data = $request->validate([
             'reason' => 'required|string|max:5000',
         ]);
@@ -100,10 +109,18 @@ class EventModerationService
             'moderated_by'      => $moderatedBy,
         ];
         $cancelPaidEvent = $status === 'removed' && (int) $game->payment_model_version >= 2;
+        abort_if($cancelPaidEvent && $game->status !== 'cancelled' && \App\Support\AccountAdministration::isSuperAdmin($user),
+            409, 'Review the refund breakdown before cancelling this event.');
         if ($cancelPaidEvent) $patch['status'] = 'cancelled';
 
         $game->fill($patch);
         $game->save();
+        return $this->finish($game, $status, $cancelPaidEvent);
+    }
+
+    private function finish(HostedGame $game, string $status, bool $cancelPaidEvent)
+    {
+        $user = Auth::user();
         // Close joins before refunds start. A delayed processor response must not
         // reopen the event or make its host credit spendable.
         $refunds = $cancelPaidEvent

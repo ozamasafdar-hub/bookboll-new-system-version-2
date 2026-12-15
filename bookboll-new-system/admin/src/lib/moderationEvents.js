@@ -24,10 +24,14 @@ export async function flagEvent(id, reason) {
   })
 }
 
-export async function removeEvent(id, reason) {
+export function previewCancellation(id) {
+  return apiFetch('/admin/moderation/events/' + id + '/cancellation-preview')
+}
+
+export async function removeEvent(id, reason, review = {}) {
   return apiFetch(`/admin/moderation/events/${id}/remove`, {
     method: 'POST',
-    body: { reason },
+    body: { reason, ...review },
   })
 }
 

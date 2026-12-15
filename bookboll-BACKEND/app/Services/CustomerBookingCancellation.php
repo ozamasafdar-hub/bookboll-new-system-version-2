@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Models\Payment;
+use App\Models\User;
+use App\Support\AccountAdministration;
 use App\Notifications\BookingCancelledUserNotification;
 use App\Support\BookingPolicies;
 use App\Support\Money;
@@ -132,15 +134,47 @@ final class CustomerBookingCancellation
         return sendSuccess('Sent to Bookboll for review. Your booking and payment are unchanged.');
     }
 
-    private function cancelWithPlans(Request $request, array $creditPlans=[])
+    public function eventDecision(Booking $booking): array
     {
-        [$id, $created] = DB::transaction(function () use ($request,$creditPlans) {
+        $decision = $this->decision($booking);
+        $decision['blocked'] = match (true) {
+            app(BookingOnlineCollections::class)->active($booking->id) != null => 'Close the open venue payment link first.',
+            $decision['review'] || $decision['early'] === null ||
+                ($decision['groups'] && empty($decision['credit_refund']['available'])) => 'The venue refund needs a payment review first.',
+            default => null,
+        };
+        return $decision;
+    }
+
+    // Acquire the usual receipt locks before closing both records in one transaction.
+    public function cancelForEvent(Booking $booking, array $decision, User $moderator, string $reason, \Closure $closeEvent): void
+    {
+        abort_unless(AccountAdministration::isSuperAdmin($moderator), 403);
+        abort_if($decision['blocked'], 409, $decision['blocked'] ?? '');
+        $request = Request::create('/admin/moderation/events', 'POST', [
+            'booking_id' => $booking->id, 'fingerprint' => $decision['fingerprint'], 'cancel_reason' => $reason,
+        ]);
+        $request->setUserResolver(fn () => $booking->user);
+        $cancel = fn ($plans) => $this->cancelWithPlans($request, $plans, $moderator, $closeEvent);
+        if ($decision['groups']) {
+            app(PaymentRefundService::class)->withCustomerCreditPlans($booking, $decision['groups'], $cancel);
+        } else {
+            $cancel([]);
+        }
+    }
+
+    private function cancelWithPlans(Request $request, array $creditPlans=[], ?User $moderator = null, ?\Closure $closeEvent = null)
+    {
+        [$id, $created] = DB::transaction(function () use ($request,$creditPlans,$moderator,$closeEvent) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             $businesses=Payment::where('booking_id',$request->input('booking_id'))->get()
                 ->map(fn($p)=>$p->financial_context['business_id']??null)->filter()->unique()->sort();
             \App\Models\Business::whereIn('id',$businesses)->orderBy('id')->lockForUpdate()->get();
             $booking = $this->ownerBooking($request, true);
-            if (DB::table(self::TABLE)->where('booking_id', $booking->id)->exists()) return [$booking->id, false];
+            if (DB::table(self::TABLE)->where('booking_id', $booking->id)->exists()) {
+                abort_if($closeEvent !== null, 409, 'The booking has already been cancelled.');
+                return [$booking->id, false];
+            }
             $decision = $this->decision($booking);
             if ($request->filled('fingerprint')) {
                 abort_unless(hash_equals($decision['fingerprint'], $request->input('fingerprint')), 409, 'Your refund estimate changed. Review it again before cancelling.');
@@ -151,29 +185,35 @@ final class CustomerBookingCancellation
             abort_if(app(BookingOnlineCollections::class)->active($booking->id),409,'An arrival payment link is open. Ask the venue to close it before cancelling.');
             $previous = $booking->status;
             $reason = $request->input('cancel_reason');
-            $booking->update(['status' => 'cancelled', 'cancelled_by' => $request->user()->id, 'cancelled_at' => now(), 'cancel_reason' => $reason]);
-            processBookingCancellation($booking, $request->user()->id, $reason, false, $previous, $booking->payment_status, $decision);
+            if ($closeEvent) $closeEvent($booking);
+            $actor = $moderator ?? $request->user();
+            $booking->update(['status' => 'cancelled', 'cancelled_by' => $actor->id, 'cancelled_at' => now(), 'cancel_reason' => $reason]);
+            processBookingCancellation($booking, $actor->id, $reason, false, $previous, $booking->payment_status, $decision);
             $state = $decision['groups'] ? 'queued' : ($decision['review'] ? 'review' : 'none');
             if ($creditPlans) {
-                $decision['credit_issued']=app(PaymentRefundService::class)->creditCancelledBooking($booking,$creditPlans,(int)$request->user()->id);
+                $decision['credit_issued']=app(PaymentRefundService::class)->creditCancelledBooking($booking,$creditPlans,(int)$actor->id,$moderator);
                 $decision['delivery_method']='bookboll_credit';
                 $state='credited';
             }
             DB::table(self::TABLE)->insert(['booking_id' => $booking->id, 'decision' => json_encode($decision),
                 'state' => $state, 'next_attempt_at' => $state === 'queued' ? now() : null, 'created_at' => now(), 'updated_at' => now()]);
             $context = $booking->creation_context ?? [];
-            $context['customer_cancellation'] = true;
+            if ($moderator) $context['event_moderator_id'] = $moderator->id;
+            else $context['customer_cancellation'] = true;
             $booking->forceFill(['creation_context' => $context])->saveQuietly();
             return [$booking->id, true];
         });
         if ($created) {
             $booking = Booking::findOrFail($id);
-            expireOpenStripeCheckoutSessionsForBooking($booking);
+            try {
+                expireOpenStripeCheckoutSessionsForBooking($booking);
+            } catch (\Throwable $e) { report($e); }
             try {
                 app(BookingService::class)->sendBookingNotification($booking, 'cancelled');
                 $booking->user?->notify(new BookingCancelledUserNotification($booking));
             } catch (\Throwable $e) { report($e); }
         }
+        if ($moderator) return;
         $this->process($id);
         $row = DB::table(self::TABLE)->where('booking_id', $id)->first();
         $booking = Booking::with(['venue:id,name,maps_url', 'payments', 'history.user:id,name'])->findOrFail($id);

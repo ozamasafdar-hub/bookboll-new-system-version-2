@@ -29,6 +29,7 @@ import {
 } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
 import EventPaymentDetails from '../components/EventPaymentDetails.vue'
+import EventCancellationDialog from '../components/EventCancellationDialog.vue'
 import { eventMoney, eventPaymentModes, eventPaymentTerms } from '../lib/eventPayments.js'
 import { matchesCityGeo } from '../lib/geoFilter.js'
 import { fmt12, fmtRange12 } from '../lib/slots.js'
@@ -356,7 +357,23 @@ async function flagEvent(g) {
   if (await applyModeration(g, 'flagged', reason)) toast.info('Event flagged for review.')
 }
 
+const cancelling = ref(null)
+const canCancel = g => isSuperAdmin.value && Number(g.payment_model_version) === 2 && g.status !== 'cancelled'
+function cancellationDone(result, both) {
+  Object.assign(cancelling.value, result.game, { joinedCount: 0, pendingCount: 0 })
+  cancelling.value = null
+  closeDetail()
+  const message = both ? 'Event and venue booking cancelled.' : 'Event cancelled. Venue booking unchanged.'
+  const pending = Object.values(result.refunds || {}).filter(state => !['succeeded', 'not_required'].includes(state))
+  if (pending.length) toast.error(message + ' Check ' + pending.length + ' outstanding player refund(s).')
+  else toast.success(message)
+}
+
 async function removeEvent(g) {
+  if (canCancel(g)) {
+    cancelling.value = g
+    return
+  }
   const hasJoinPayments = eventPaymentTerms(g).mode !== 'legacy'
   const reason = await inputPrompt({
     title: `Remove “${titleOf(g)}”`,
@@ -428,6 +445,7 @@ async function restoreCommunity(c) {
 
 <template>
   <div class="page moderation-page">
+    <EventCancellationDialog v-if="cancelling" :event="cancelling" @close="cancelling = null" @done="cancellationDone" />
     <div class="page-header">
       <div>
         <h1 class="page-title">Event moderation</h1>
@@ -589,7 +607,7 @@ async function restoreCommunity(c) {
           <div class="mod-actions">
             <button class="mod-btn ghost" @click="openDetail(g)"><Eye :size="14" /> View details</button>
             <button v-if="g.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(g)"><Flag :size="14" /> Flag</button>
-            <button v-if="g.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(g)"><Trash2 :size="14" /> Remove</button>
+            <button v-if="g.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(g)"><Trash2 :size="14" /> {{ canCancel(g) ? 'Cancel event' : 'Remove' }}</button>
             <button v-if="canRestore(g)" class="mod-btn ok" @click="restoreEvent(g)"><RotateCcw :size="14" /> Restore</button>
           </div>
         </div>
@@ -650,7 +668,7 @@ async function restoreCommunity(c) {
 
           <div class="mod-modal-actions">
             <button v-if="detail.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(detail)"><Flag :size="14" /> Flag for review</button>
-            <button v-if="detail.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(detail)"><Trash2 :size="14" /> Remove & notify host</button>
+            <button v-if="detail.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(detail)"><Trash2 :size="14" /> {{ canCancel(detail) ? 'Cancel event' : 'Remove & notify host' }}</button>
             <button v-if="canRestore(detail)" class="mod-btn ok" @click="restoreEvent(detail)"><RotateCcw :size="14" /> Restore</button>
             <button class="mod-btn ghost" @click="closeDetail">Close</button>
           </div>

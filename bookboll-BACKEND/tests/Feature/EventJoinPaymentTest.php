@@ -230,6 +230,24 @@ it('lets only the host add free players after publication without duplicate or o
  expect(fn()=>$invites->addToPublished($this->host,$this->game->uuid,['name'=>'Extra'],(string)Str::uuid()))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });
 
+it('previews the captured player deposit separately from unpaid arrival money and ignores forfeits and returns', function () {
+    $this->game->update(['payment_mode'=>'deposit', 'payment_policy'=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,40,10)]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted'=>true]);
+    $request = GameJoinRequest::firstOrFail();
+    $preview = fn () => app(\App\Services\EventCancellation::class)->players($this->game);
+    $hold = $preview();
+    expect($hold['rows'])->toBeEmpty();
+    $request->payment->update(['status'=>'paid']);
+    $request->update(['payment_status'=>'paid', 'status'=>'accepted']);
+    $paid = $preview();
+    expect($paid['revision'])->not->toBe($hold['revision'])
+        ->and($paid['rows'][0])->toMatchArray(['refund_minor'=>4000,'arrival_minor'=>6000,'earnings_minor'=>3000]);
+    $request->update(['refund_state'=>'non_refundable']);
+    expect($preview()['rows'])->toBeEmpty();
+    $request->update(['refund_state'=>'succeeded', 'payment_status'=>'refunded']);
+    expect($preview()['rows'])->toBeEmpty();
+});
+
 it('conserves full online and deposit allocations without charging the host upfront', function () {
     $full = EventPaymentPolicy::quote('full_online', 100, 'QAR', 500, false, null, 20);
     $deposit = EventPaymentPolicy::quote('deposit', 100, 'QAR', 500, false, null, 30);

@@ -459,9 +459,15 @@ final class PaymentRefundService
     }
 
     /** Called inside the immutable customer cancellation transaction. */
-    public function creditCancelledBooking(Booking $booking, array $plans, int $actorId): array
+    public function creditCancelledBooking(Booking $booking, array $plans, int $actorId, ?\App\Models\User $moderator = null): array
     {
-        abort_unless((int)$booking->user_id===$actorId && $booking->status==='cancelled',403,'Only the booking customer can choose this refund.');
+        $authorized = $moderator
+            ? \App\Support\AccountAdministration::isSuperAdmin($moderator) && (int)$moderator->id === $actorId
+            : (int)$booking->user_id === $actorId;
+        abort_unless($authorized && $booking->status==='cancelled',403,'This cancellation is not authorized.');
+        $authority = $moderator
+            ? ['consent_basis'=>'platform_event_cancellation','authorized_by'=>$actorId,'authorized_at'=>now()->toIso8601String()]
+            : ['consented_by'=>$actorId,'consented_at'=>now()->toIso8601String()];
         $ids=collect($plans)->flatMap(fn($plan)=>$plan['payments']->modelKeys())->unique()->all();
         $payments=Payment::whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
         foreach ($plans as $plan) abort_unless($this->facts($payments->whereIn('id',$plan['payments']->modelKeys()))===$plan['facts'],409,'A refundable receipt changed.');
@@ -475,7 +481,7 @@ final class PaymentRefundService
                 'idempotency_key'=>(string)Str::uuid(),'requested_by'=>$actorId,'source_payment_id'=>$plan['source_id'],'amount_minor'=>$plan['scopedAmount'],
                 'currency'=>$plan['currency'],'reason'=>'requested_by_customer','requested_for'=>'customer','policy_version'=>2,
                 'payment_ids'=>$selected->modelKeys(),'before'=>$selected->map->getAttributes()->all(),'status'=>'submitting','delivery_method'=>'bookboll_credit',
-                'credit_context'=>$part+['consented_by'=>$actorId,'consented_at'=>now()->toIso8601String()]]);
+                'credit_context'=>$part+$authority]);
             DB::table('payments')->whereIn('id',$selected->modelKeys())->update(['payment_refund_id'=>$refund->id]);
             $this->completeCredit($refund,$part,$actorId);
         }

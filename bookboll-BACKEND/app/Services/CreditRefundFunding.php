@@ -109,7 +109,9 @@ final class CreditRefundFunding
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],
                     'reserve_policy'=>$row['reserve_policy']??null,'provider_advance_minor'=>$row['provider_advance_minor']??0,
                     'bookboll_shortfall_minor'=>$funding['bookboll_shortfall_minor']??0,
-                    'consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String(),'refund_id'=>$refund->id],
+                    'refund_id'=>$refund->id] + (($refund->credit_context['consent_basis'] ?? null) === 'platform_event_cancellation'
+                    ? ['authorized_by'=>$consentedBy,'basis'=>'platform_event_cancellation']
+                    : ['consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String()]),
             ]);
         }
     }

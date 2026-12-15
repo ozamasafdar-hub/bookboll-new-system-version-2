@@ -20,6 +20,11 @@ class EventModerationController extends Controller
         return $this->service->flag($request, $id);
     }
 
+    public function cancellationPreview(Request $request, string $id)
+    {
+        return sendSuccess('Cancellation estimate', app(\App\Services\EventCancellation::class)->preview($request->user(), $id));
+    }
+
     public function remove(Request $request, string $id)
     {
         return $this->service->remove($request, $id);
