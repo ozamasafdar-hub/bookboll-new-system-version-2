@@ -27,15 +27,30 @@ final class CustomerCreditBankRefunds
     /** Remove only validated wallet conversions from provider reversal calculations. */
     public function withoutCashouts(array $charge): array
     {
-        $rows=[]; $returned=0;
+        $rows=[]; $returned=0; $external=0;
         foreach ($charge['refunds']['data']??[] as $result) {
             if ($saved=self::matches($result)) {
+                abort_unless($saved->charge_id===($charge['id']??null),409,'Bank refund belongs to another charge.');
                 $this->record($saved,$result);
-                if (($result['status']??'')==='succeeded') $returned+=(int)$result['amount'];
-            } else $rows[]=$result;
+                // A pending card return may already be included in amount_refunded.
+                // The wallet has reserved this amount since submission.
+                if (in_array($result['status']??'pending',['succeeded','pending','requires_action'],true)) {
+                    $returned+=(int)$result['amount'];
+                }
+            } else {
+                $rows[]=$result;
+                if (($result['status']??'')==='succeeded') $external+=(int)$result['amount'];
+            }
+        }
+        $total=(int)($charge['amount_refunded']??0);
+        // An unexpanded charge cannot distinguish a wallet return from an external refund.
+        // Keep the last verified allocation until a complete charge is reconciled.
+        if ($total>$returned+$external && !empty($charge['id'])) {
+            abort_if(BankRefund::where('charge_id',$charge['id'])->whereNotIn('status',['failed','canceled'])->exists(),
+                409,'Refresh the complete refund history before reconciling this payment.');
         }
         $charge['refunds']['data']=$rows;
-        $charge['amount_refunded']=max(0,(int)($charge['amount_refunded']??0)-$returned);
+        $charge['amount_refunded']=max(min($total,$external),$total-$returned);
         return $charge;
     }
 
@@ -127,6 +142,13 @@ final class CustomerCreditBankRefunds
         foreach($charge['refunds']['data']??[] as $result) {
             if(self::matches($result)?->id!==$r->id)continue;
             $this->record($r,$result);
+            // Recover a stale membership adjustment from a prior partial charge
+            // snapshot. Rebuild from the full receipt, preserving external losses.
+            $payment=$r->credit->payment;
+            if (($result['status']??null)==='succeeded' && $payment && MembershipWalletLedger::uses($payment)
+                && !empty($payment->processor_adjustment['external_refunded_minor']) && empty($charge['disputed'])) {
+                app(MembershipWalletLedger::class)->reconcile($payment,$charge);
+            }
         }
         // An uncertain submission keeps credit reserved. Do not retry with a new key.
         return $r->fresh();

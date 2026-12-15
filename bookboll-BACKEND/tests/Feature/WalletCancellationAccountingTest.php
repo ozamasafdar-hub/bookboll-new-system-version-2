@@ -60,7 +60,7 @@ function auditMember($t, bool $disputed = false): array {
     return [Payment::findOrFail($order->fresh()->payment_id),$charge,BusinessWallet::sole()];
 }
 
-it('reserves membership funds as soon as an admin refund is submitted',function (string $status) {
+it('debits a provider once when membership credit is issued and reserves that credit on bank refund',function (string $status) {
     [$payment,$charge,$wallet]=auditMember($this);
     walletStripePayoutEvidence($wallet);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(3567);
@@ -72,11 +72,60 @@ it('reserves membership funds as soon as an admin refund is submitted',function 
     $service=app(PaymentRefundService::class);
     $preview=$service->preview($this->admin,$payment->id);
     $result=$service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider');
-    expect($result['status'])->toBe($status);
-    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
+    // The provider keeps neither the gross receipt nor a refund of its commission.
+    // AUD 35.67 cleared less AUD 42.00 leaves the 4.20 commission and 2.13 processing cost owed.
+    expect($result['status'])->toBe('succeeded')->and($result['delivery_method'])->toBe('bookboll_credit')
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
+    $credit=\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->sole();
+    expect($credit->native_amount_minor)->toBe(10000)->and($credit->amount_minor)->toBe(4200);
+    $bank=app(\App\Services\CustomerCreditBankRefunds::class)->issue($this->admin,$credit->id,10000,(string)Str::uuid(),'Membership refund');
+    expect($bank->status)->toBe($status)->and($bank->backing_minor)->toBe(4200)
+        ->and(\App\Services\CustomerCreditBankRefunds::reserved($credit,true))->toBe(10000)
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
 })->with(['pending','succeeded']);
 
-it('lets an eligible provider refund after payout and deducts the debt from later cleared earnings',function(string $source,string $delivery) {
+it('reconciles a membership card return once when the processor total arrives before the final refund status', function () {
+    [$payment,$charge,$wallet]=auditMember($this);
+    walletStripePayoutEvidence($wallet);
+    $gateway=Mockery::mock(StripeRefundGateway::class);
+    $gateway->shouldReceive('charge')->andReturnUsing(function () use (&$charge) { return $charge; });
+    $return=['id'=>'re_wallet','charge'=>$payment->charge_id,'amount'=>7000,'currency'=>'qar','status'=>'pending'];
+    $gateway->shouldReceive('create')->once()->andReturn($return);
+    app()->instance(StripeRefundGateway::class,$gateway);
+    $service=app(PaymentRefundService::class);
+    $preview=$service->preview($this->admin,$payment->id);
+    $service->refund($this->admin,$payment->id,$preview['fingerprint'],'requested_by_customer','provider');
+    $credit=\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->sole();
+    $bank=app(\App\Services\CustomerCreditBankRefunds::class);
+    $request=$bank->issue($this->admin,$credit->id,7000,(string)Str::uuid(),'Partial membership return');
+    $statement=fn()=>app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0];
+    $charge['amount_refunded']=7000;
+    $charge['refunds']['data']=[$return];
+    $ledger=app(\App\Services\MembershipWalletLedger::class);
+    $ledger->reconcile($payment,$charge);
+    expect($statement()['available_minor'])->toBe(3000)->and($payment->fresh()->processor_adjustment)->toBeNull();
+
+    $abbreviated=$charge;
+    unset($abbreviated['refunds']);
+    expect(fn()=>$ledger->reconcile($payment,$abbreviated))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($statement()['available_minor'])->toBe(3000);
+
+    // A separate external refund still removes backing, including during recovery.
+    $charge['refunds']['data'][]=['id'=>'re_external','charge'=>$payment->charge_id,'currency'=>'qar','amount'=>1000,'status'=>'succeeded'];
+    $charge['amount_refunded']=1000;
+    $ledger->reconcile($payment,$charge);
+    expect($statement()['available_minor'])->toBe(2000);
+    $charge['amount_refunded']=8000;
+    $charge['refunds']['data'][0]['status']='succeeded';
+    $payment->forceFill(['processor_adjustment'=>['loss_minor'=>8000,'external_refunded_minor'=>8000]])->saveQuietly();
+    $bank->refresh($this->admin,$request->id);
+    $bank->refresh($this->admin,$request->id);
+    expect($payment->fresh()->processor_adjustment['loss_minor'])->toBe(1000)
+        ->and($statement()['available_minor'])->toBe(2000)->and($statement()['debt_minor'])->toBe(0)
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
+});
+
+it('recovers a post-payout provider refund once even if an admin returns the credit to the card',function(string $source,bool $returnToCard) {
     [$payment,$charge,$wallet]=$source==='membership'?auditMember($this):auditReceipt($this);
     walletStripePayoutEvidence($wallet);
     $account=app(BookbollTreasury::class)->account('recorded');
@@ -84,37 +133,56 @@ it('lets an eligible provider refund after payout and deducts the debt from late
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(0);
     $gateway=Mockery::mock(StripeRefundGateway::class);
     $gateway->shouldReceive('charge')->andReturn($charge);
-    if($delivery==='online')$gateway->shouldReceive('create')->once()->andReturn(['id'=>'re_debt','charge'=>$payment->charge_id,'amount'=>10000,'currency'=>'qar','status'=>'succeeded']);
-    else $gateway->shouldNotReceive('create');
+    if ($returnToCard) {
+        $gateway->shouldReceive('create')->once()->andReturn(['id'=>'re_debt','charge'=>$payment->charge_id,
+            'amount'=>10000,'currency'=>'qar','status'=>'succeeded']);
+    } else {
+        $gateway->shouldNotReceive('create');
+    }
     app()->instance(StripeRefundGateway::class,$gateway);
     $service=app(PaymentRefundService::class);
     $preview=$service->preview($this->owner,$payment->id);
-    $result=$service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider',$delivery,true);
+    if ($returnToCard) {
+        try {
+            $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','online',true);
+            $this->fail('Provider submitted a direct bank refund.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            expect($e->getStatusCode())->toBe(403);
+        }
+        expect($payment->fresh()->status)->toBe('paid')->and($payment->fresh()->payment_refund_id)->toBeNull()
+            ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(0)
+            ->and(\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->exists())->toBeFalse();
+    }
+    $result=$service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true);
     expect($result['status'])->toBe('succeeded')
-        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-3780)
-        ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(3780);
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-4200)
+        ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(4200);
     $count=$wallet->entries()->count();
-    $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider',$delivery,true);
+    $service->refund($this->owner,$payment->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',true);
     expect($wallet->entries()->count())->toBe($count);
-    if($delivery==='bookboll_credit')expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['available_minor'])->toBe(10000);
+    expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['available_minor'])->toBe(10000);
+    if ($returnToCard) {
+        $credit=\App\Models\CustomerBookingCredit::where('payment_id',$payment->id)->sole();
+        $bank=app(\App\Services\CustomerCreditBankRefunds::class)->issue($this->admin,$credit->id,10000,(string)Str::uuid(),'Return unused credit');
+        expect($bank->status)->toBe('succeeded')->and($wallet->entries()->count())->toBe($count)
+            ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(4200);
+    }
     $wallet->update(['auto_payout'=>true,'bank_details'=>['country'=>'AU','account'=>'12345678']]);
     $clock=CarbonImmutable::parse('2027-01-01 08:00:00','UTC');
     expect($this->ledger->requestMonthEnd($wallet,$clock))->toBeNull();
     [$next]=auditReceipt($this,'AUD');
     // A new payment must clear before it can cover the debt or fund a payout.
-    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-3780);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-4200);
     walletStripePayoutEvidence($wallet);
-    expect($this->ledger->balances($wallet)['available_minor'])->toBe(4920)
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(4500)
         ->and($this->ledger->balances($wallet)['owed_minor'])->toBe(0);
-    if($delivery==='bookboll_credit'){
-        $collector=app(\App\Services\SystemFeeCollections::class);
-        expect($collector->collect($this->business->id))->toBe(3780);
-        expect($collector->collect($this->business->id))->toBe(0);
-        expect($account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe('3780');
-    }
-    expect($this->ledger->requestMonthEnd($wallet,$clock)->amount_minor)->toBe(4920)
+    $collector=app(\App\Services\SystemFeeCollections::class);
+    expect($collector->collect($this->business->id))->toBe(4200);
+    expect($collector->collect($this->business->id))->toBe(0);
+    expect((int)$account->entries()->where('type','system_fee_collection')->sum('amount_minor'))->toBe(4200);
+    expect($this->ledger->requestMonthEnd($wallet,$clock)->amount_minor)->toBe(4500)
         ->and($this->ledger->balances($wallet)['available_minor'])->toBe(0);
-})->with([['booking','online'],['membership','online'],['booking','bookboll_credit'],['membership','bookboll_credit']]);
+})->with([['booking',true],['membership',true],['booking',false],['membership',false]]);
 
 it('holds membership funds on a Stripe chargeback',function () {
     [$payment,$charge,$wallet]=auditMember($this);
@@ -210,19 +278,24 @@ it('reconciles membership refund states before and after clearing without duplic
         in_array($status,['failed','canceled']) ? [3567,$cleared?3567:0,$cleared?0:3567] : [-213,-213,0]);
 })->with([false,true])->with(['pending','unknown','succeeded','failed','canceled']);
 
-it('holds membership funds before sending Stripe a refund and keeps unknown outcomes reserved', function () {
+it('reserves the membership credit before sending Stripe a refund and keeps unknown outcomes reserved', function () {
     [$p,$charge,$wallet]=auditMember($this);walletStripePayoutEvidence($wallet);
     $gateway=Mockery::mock(StripeRefundGateway::class);
     $gateway->shouldReceive('charge')->andReturn($charge);
-    $gateway->shouldReceive('create')->once()->andReturnUsing(function () use ($wallet) {
-        expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
+    $during=null;
+    $gateway->shouldReceive('create')->once()->andReturnUsing(function () use ($wallet,&$during) {
+        $during=[$this->ledger->balances($wallet)['available_minor'],\App\Models\CustomerCreditBankRefund::sole()->status];
         throw new RuntimeException('Simulated Stripe timeout');
     });
     app()->instance(StripeRefundGateway::class,$gateway);
     $service=app(PaymentRefundService::class);$preview=$service->preview($this->admin,$p->id);
     $result=$service->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider');
-    expect($result['status'])->toBe('unknown');
-    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-213);
+    expect($result['status'])->toBe('succeeded');
+    $credit=\App\Models\CustomerBookingCredit::where('payment_id',$p->id)->sole();
+    $bank=app(\App\Services\CustomerCreditBankRefunds::class)->issue($this->admin,$credit->id,10000,(string)Str::uuid(),'Membership refund');
+    expect($during)->toBe([-633,'submitting'])->and($bank->status)->toBe('unknown')
+        ->and(\App\Services\CustomerCreditBankRefunds::reserved($credit,true))->toBe(10000)
+        ->and($this->ledger->balances($wallet)['available_minor'])->toBe(-633);
 });
 
 it('restores a won membership dispute and keeps a lost dispute deducted',function (bool $cleared,string $status) {
@@ -625,17 +698,27 @@ it('polls Bookboll-paid receipts even when no provider wallet entry exists', fun
     expect((int)app(BookbollTreasury::class)->account('recorded')->entries()->where('type','stripe_dispute_fee')->sum('amount_minor'))->toBe(-2500);
 });
 
-it('refunds a won membership dispute only after Stripe confirms it is refundable', function () {
+it('refunds a won membership dispute only after eligibility and return of the principal are verified', function () {
     [$p,$charge,$wallet]=auditMember($this);walletStripePayoutEvidence($wallet);
     $d=auditDisputeCost($charge,'won');$d['is_charge_refundable']=true;
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($charge,$d);$charge['disputed']=true;
     $g=Mockery::mock(StripeRefundGateway::class);
-    $g->shouldReceive('charge')->andReturn($charge);$g->shouldReceive('dispute')->with($d['id'],null)->twice()->andReturn($d);
-    $g->shouldReceive('create')->once()->andReturn(['id'=>'re_after_win','charge'=>$charge['id'],'currency'=>'qar','amount'=>10000,'status'=>'succeeded']);
+    $g->shouldReceive('charge')->andReturn($charge);
+    $g->shouldReceive('dispute')->with($d['id'],null)->times(4)->andReturnUsing(function () use (&$d) { return $d; });
+    $g->shouldNotReceive('create');
     app()->instance(StripeRefundGateway::class,$g);$r=app(PaymentRefundService::class);
     $preview=$r->preview($this->admin,$p->id);
+    expect($preview['credit_refund']['available'])->toBeFalse();
+    expect(fn()=>$r->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($p->fresh()->payment_refund_id)->toBeNull();
+    $d['balance_transactions'][]=['id'=>'txn_principal_return','source'=>$d['id'],'currency'=>'aud','amount'=>4200,'fee'=>0,'net'=>4200];
+    app(\App\Services\BusinessWalletProcessor::class)->reconcile($charge,$d);
+    $preview=$r->preview($this->admin,$p->id);
+    expect($preview['credit_refund']['available'])->toBeTrue();
     expect($r->refund($this->admin,$p->id,$preview['fingerprint'],'requested_by_customer','provider')['status'])->toBe('succeeded');
-    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-2713);
+    expect($this->ledger->balances($wallet)['available_minor'])->toBe(-3133)
+        ->and(\App\Models\CustomerBookingCredit::where('payment_id',$p->id)->sole()->native_amount_minor)->toBe(10000);
 });
 it('blocks refunds when current Stripe dispute evidence is not explicitly eligible', function ($status,$refundable,$matches) {
     [$p,$charge,$wallet]=auditMember($this);
