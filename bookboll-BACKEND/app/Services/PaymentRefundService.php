@@ -111,7 +111,8 @@ final class PaymentRefundService
             $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
             abort_unless($authorized === $payments->count(), 403, 'This Stripe payment includes records outside your access.');
         }
-        [$sum, $scopedAmount] = $this->chargeTotals($payments, $currency = strtoupper($charge['currency']), $bookingScope);
+        $currency = strtoupper($charge['currency']);
+        [$sum, $scopedAmount] = $this->chargeTotals($payments, $currency, $bookingScope);
         abort_unless($sum === (int)$charge['amount'], 422, 'The Stripe charge amount does not match all linked records. Review the payment before refunding.');
         if ($bookingScope) $payments = $payments->where('booking_id', $bookingScope)->values();
         if ($actor && $bookingScope) abort_unless($payments->isNotEmpty()

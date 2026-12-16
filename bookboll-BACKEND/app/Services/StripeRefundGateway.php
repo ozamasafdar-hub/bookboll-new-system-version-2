@@ -6,7 +6,7 @@ use Stripe\StripeClient;
 /** Isolated processor adapter; integration tests replace this, never move real money. */
 class StripeRefundGateway
 {
-    private function client(): StripeClient
+    protected function client(): StripeClient
     {
         abort_if(config('preview.enabled') && !\App\Support\WorkspaceStripeSandbox::enabled(), 409, 'Stripe refunds require the isolated Stripe test-mode workspace. No money will be moved.');
         app(\App\Support\PaymentReleaseGate::class)->assertReady('refunds');

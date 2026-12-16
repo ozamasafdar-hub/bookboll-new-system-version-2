@@ -59,14 +59,15 @@ final class RefundReconciliation
         $success = DB::table('refund_rechecks')->where('charge_id',$charge)->whereNull('issue')->latest('id')->first();
         $issues = [];
         if ($latest?->issue) $issues[] = $latest->issue;
-        $current = $latest && $latest->fingerprint === $this->fingerprint($charge);
+        $cards = $this->requests($charge);
+        $current = $latest && $latest->fingerprint === $this->fingerprint($charge, $cards);
         $rows = [];
         $push = function ($at, $title, $minor, $aud, $note = null) use (&$rows) {
             $rows[] = ['time'=>$at?->toIso8601String(), 'title'=>$title, 'minor'=>$minor, 'aud'=>$aud, 'note'=>$note];
         };
         $gross = $payments->sum(fn($p)=>$p->processing_cost['settlement_payment_minor'] ?? 0);
         $push($source->paid_at ?: $source->created_at, 'Online payment', $amount, $gross ?: null);
-        $credits = Credit::with(['uses','bankRefunds'])->whereIn('payment_id',$ids)->orderBy('id')->get();
+        $credits = Credit::with('uses')->whereIn('payment_id',$ids)->orderBy('id')->get();
         $uses = $credits->flatMap->uses;
         $useIds = $this->reports->authorizedQuery($actor)->whereIn('id',$uses->pluck('payment_id'))->pluck('id');
         foreach ($credits as $credit) {
@@ -97,8 +98,10 @@ final class RefundReconciliation
                 ->when(AccessScope::isGlobal($actor),fn($q)=>$q->orWhereIn('conversion->credit_use_id',$uses->pluck('id'))))
             ->get(['amount_minor','conversion'])->sum(fn($d)=>max(0,$d->amount_minor-(int)($d->conversion['collected_minor'] ?? 0)));
 
-        $cards = $this->requests($charge);
         $delivered = DB::table('refund_deliveries')->where('charge_id',$charge)->pluck('refund_id')->filter();
+        $postings = \App\Models\BookbollTreasuryEntry::whereIn('payment_id',$ids)
+            ->where('type','customer_credit_bank_refund')->get(['amount_minor','metadata'])
+            ->groupBy(fn($entry)=>$entry->metadata['credit_bank_refund_id'] ?? 0);
         $missing = $pending = $returned = $failed = 0;
         $seen = [];
         foreach ($cards as $card) {
@@ -117,7 +120,14 @@ final class RefundReconciliation
                 $label = 'Card refund pending';
             }
             $net = $card->processor['balance_transaction']['net'] ?? null;
-            $difference = $net !== null && $card instanceof BankRefund ? abs($net)-$card->backing_minor : 0;
+            $difference = 0;
+            if ($card instanceof BankRefund && $card->status === 'succeeded') {
+                if ($net === null) $issues[] = 'Card refunded. Waiting for AUD settlement evidence.';
+                elseif ($postings->get($card->id,collect())->sum('amount_minor') !== $net) {
+                    $issues[] = 'Card refund and Bookboll ledger differ. Check Stripe to reconcile.';
+                }
+                if ($net !== null) $difference = abs($net)-$card->backing_minor;
+            }
             $push($card->created_at,$label,$card->amount_minor,$net === null ? null : abs($net));
             if ($difference) $push($card->created_at,'Settlement difference',null,$difference);
         }
@@ -127,7 +137,7 @@ final class RefundReconciliation
         return [
             'currency'=>$currency, 'card_status'=>$status, 'returned_minor'=>$returned, 'provider_owed_minor'=>$debt,
             'missing_deliveries'=>$missing, 'issues'=>array_values(array_unique($issues)), 'can_check'=>$canCheck,
-            'verified'=>$current && !$issues && !$pending,
+            'verified'=>$current && !$issues && !$pending, 'pending'=>$pending>0,
             'last_verified_at'=>$success ? \Illuminate\Support\Carbon::parse($success->checked_at)->toIso8601String() : null,
             'timeline'=>collect($rows)->sortBy('time')->values()->all(),
         ];
@@ -141,9 +151,9 @@ final class RefundReconciliation
         ];
     }
 
-    private function fingerprint(string $charge): string
+    private function fingerprint(string $charge, ?array $cards = null): string
     {
-        return hash('sha256', json_encode(array_map(fn($r)=>[$r::class,$r->id,$r->stripe_refund_id,$r->amount_minor,$r->currency,$r->status], $this->requests($charge))));
+        return hash('sha256', json_encode(array_map(fn($r)=>[$r::class,$r->id,$r->stripe_refund_id,$r->amount_minor,$r->currency,$r->status], $cards ?? $this->requests($charge))));
     }
 
     private function recheck(Payment $source, $payments, string $currency, int $amount): void
@@ -171,13 +181,19 @@ final class RefundReconciliation
 
         $evidence = $this->stripe->charge($charge,$source->payment_intent_id,$account);
         $matches = RefundEvidence::matchAll($evidence,$charge,$source->payment_intent_id,$currency,$amount,$requests);
+        $settlements = [];
         foreach ($matches as $index=>$item) {
             $r = $requests[$index];
             if ($r instanceof BankRefund && $item['status'] === 'succeeded') {
                 $bt = $item['balance_transaction'] ?? null;
                 if (!is_array($bt) || strtoupper($bt['currency'] ?? '') !== 'AUD' || ($bt['net'] ?? 0) >= 0
-                    || ($bt['source'] ?? null) !== $item['id']) {
+                    || ($bt['source'] ?? null) !== $item['id'] || empty($bt['id']) || isset($settlements[$bt['id']])) {
                     throw new DomainException('A refund is missing verified AUD settlement.');
+                }
+                $settlements[$bt['id']] = true;
+                $old = $r->processor['balance_transaction'] ?? null;
+                if (is_array($old) && (($old['id'] ?? null) !== $bt['id'] || ($old['net'] ?? null) !== $bt['net'])) {
+                    throw new DomainException('The verified settlement changed. Review this return before posting.');
                 }
             }
         }

@@ -38,7 +38,8 @@ async function read(check=false) {
         <div class="track-state">
           <strong>{{data.card_status}}</strong>
           <b v-if="data.verified && !error" class="ok"><CircleCheck :size="14"/> Reconciled</b>
-          <b v-else><AlertTriangle :size="14"/> {{data.issues.length ? 'Review needed' : 'Reconciliation pending'}}</b>
+          <b v-else-if="data.issues.length || error"><AlertTriangle :size="14"/> Review needed</b>
+          <small v-else>{{data.pending ? 'Reconciliation pending' : 'Not checked'}}</small>
         </div>
         <div v-for="issue in data.issues" :key="issue" class="track-alert">{{issue}}</div>
         <small v-if="data.verified && data.missing_deliveries">Verified directly with Stripe. Some webhook records are unavailable.</small>
@@ -47,7 +48,7 @@ async function read(check=false) {
             <div>{{row.title}}<small v-if="row.note">{{row.note}}</small><small v-if="row.time">{{date(row.time)}}</small></div>
             <div class="track-money">
               <strong v-if="row.minor != null">{{money(row.minor,data.currency)}}</strong>
-              <small v-if="row.aud != null && (data.currency!=='AUD'||row.minor!==row.aud)">{{money(row.aud)}}</small>
+              <small v-if="row.aud != null && (data.currency!=='AUD'||row.minor!==row.aud)">{{row.title==='Settlement difference' && row.aud>0?'+':''}}{{money(row.aud)}}</small>
             </div>
           </li>
         </ol>

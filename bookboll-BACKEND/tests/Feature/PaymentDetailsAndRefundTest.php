@@ -257,6 +257,29 @@ it('does not expose another business connected payment or allow forged detail ID
     $this->getJson('/api/admin/payments/'.$other->id.'/details')->assertNotFound();
 });
 
+it('rechecks every refund page, replacing the partial embedded list', function () {
+    $client=Mockery::mock(\Stripe\StripeClient::class)->makePartial();
+    $charges=Mockery::mock();
+    $refunds=Mockery::mock();
+    $client->shouldReceive('getService')->with('charges')->andReturn($charges);
+    $client->shouldReceive('getService')->with('refunds')->andReturn($refunds);
+    $charges->shouldReceive('retrieve')->once()->andReturn(\Stripe\Charge::constructFrom([
+        'id'=>'ch_multiple','refunds'=>['data'=>[['id'=>'re_first']],'has_more'=>true],
+    ]));
+    $list=Mockery::mock();
+    $refunds->shouldReceive('all')->once()->andReturn($list);
+    $list->shouldReceive('autoPagingIterator')->once()->andReturn((function(){
+        for ($i=1;$i<=101;$i++) yield \Stripe\Refund::constructFrom(['id'=>'re_'.$i]);
+    })());
+    $gateway=new class($client) extends StripeRefundGateway {
+        public function __construct(private \Stripe\StripeClient $fixture) {}
+        protected function client(): \Stripe\StripeClient { return $this->fixture; }
+    };
+    $history=$gateway->charge('ch_multiple',null)['refunds'];
+    expect($history['has_more'])->toBeFalse()->and($history['data'])->toHaveCount(101)
+        ->and($history['data'][100]['id'])->toBe('re_101');
+});
+
 it('rechecks the entire charge after a timeout without initiating another refund', function () {
     $this->payment->forceFill(['payment_intent_id'=>'pi_fixture'])->saveQuietly();
     [$path,$body]=bankRefundForTest();
@@ -266,7 +289,7 @@ it('rechecks the entire charge after a timeout without initiating another refund
     $this->getJson($check)->assertOk()->assertJsonPath('data.verified',false);
     $history=&$this->gateway->data['refunds'];
     $history['has_more']=true;
-    $history['data'][0]+=['payment_intent'=>'pi_fixture','balance_transaction'=>['source'=>'re_fixture','net'=>-4000,'currency'=>'aud']];
+    $history['data'][0]+=['payment_intent'=>'pi_fixture','balance_transaction'=>['id'=>'txn_refund','source'=>'re_fixture','net'=>-4000,'currency'=>'aud']];
     $this->postJson($check)->assertOk()->assertJsonPath('data.verified',false);
     $history['has_more']=false;
     $history['data'][]=$history['data'][0];
@@ -283,6 +306,13 @@ it('rechecks the entire charge after a timeout without initiating another refund
             ->assertJsonPath('data.returned_minor',10000)->assertJsonPath('data.card_status','Card refunded');
     }
     expect($this->gateway->calls)->toBe(1)->and(creditBalanceForTest())->toBe(0);
+    $entries=DB::table('bookboll_treasury_entries')->where('type','customer_credit_bank_refund');
+    (clone $entries)->orderBy('id')->limit(1)->increment('amount_minor',1);
+    $this->getJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    $this->postJson($check)->assertOk()->assertJsonPath('data.verified',true);
+    expect((int)$entries->sum('amount_minor'))->toBe(-4000)->and($this->gateway->calls)->toBe(1);
+    $history['data'][0]['status']='pending';
+    $this->postJson($check)->assertOk()->assertJsonPath('data.verified',false)->assertJsonPath('data.card_status','Card refunded');
     foreach (['provider_admin','platform_staff'] as $role) {
         $actor=User::factory()->create(['status'=>User::ACTIVE]);
         $actor->assignRole($role);
