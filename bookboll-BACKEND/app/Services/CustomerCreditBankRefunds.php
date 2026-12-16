@@ -160,6 +160,8 @@ final class CustomerCreditBankRefunds
             && strtoupper($result['currency']??'')===$refund->currency,409,'Bank refund evidence does not match the reserved credit.');
         $status=$result['status']??'pending';
         abort_unless(in_array($status,['pending','requires_action','succeeded','failed','canceled'],true),409,'Unknown bank refund state.');
+        // Stripe can deliver refund.updated alongside charge.refunded. Retry only
+        // the local posting, always re-reading the locked row and the posted delta.
         DB::transaction(function()use($refund,$result,$status){
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             User::whereKey($refund->credit->user_id)->lockForUpdate()->firstOrFail();
@@ -185,7 +187,7 @@ final class CustomerCreditBankRefunds
                 $target=(int)$out['net']+(int)$back['net'];
             }
             $this->post($r,$target);
-        });
+        }, 3);
     }
 
     /** A bank payout may include this refund. Its entire cash movement belongs to Bookboll. */

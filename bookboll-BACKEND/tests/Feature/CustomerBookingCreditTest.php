@@ -69,6 +69,28 @@ it('displays bank refund movements from the saved refund backing and native curr
     expect(app(\App\Services\WalletDisplayConversion::class)->forEntries(collect([$entry]))[123])->toBeNull();
 });
 
+it('retries a deadlocked card return posting without issuing another refund', function () {
+    $refund=\App\Models\CustomerCreditBankRefund::create([
+        'credit_id'=>$this->credit->id,'requested_by'=>$this->user->id,'idempotency_key'=>'qa-retry',
+        'charge_id'=>'ch_credit','currency'=>'QAR','amount_minor'=>2500,'backing_minor'=>1000,
+        'status'=>'pending','reason'=>'QA concurrent delivery',
+    ]);
+    $attempts=0;
+    DB::connection()->beforeExecuting(function ($query) use (&$attempts) {
+        if (str_contains($query,'insert into "bookboll_treasury_entries"') && ++$attempts===1) {
+            throw new \PDOException('Deadlock found when trying to get lock; try restarting transaction', 40001);
+        }
+    });
+    $gateway=Mockery::mock(\App\Services\StripeRefundGateway::class);
+    $gateway->shouldNotReceive('create');
+    $service=new \App\Services\CustomerCreditBankRefunds($gateway);
+    $event=['id'=>'re_retry','charge'=>'ch_credit','amount'=>2500,'currency'=>'qar','status'=>'succeeded'];
+    $service->record($refund,$event);
+    $service->record($refund,$event);
+    expect($attempts)->toBe(2)->and($refund->fresh()->status)->toBe('succeeded')
+        ->and(DB::table('bookboll_treasury_entries')->sole()->amount_minor)->toBe(-1000);
+});
+
 function creditBooking($t,int $minor,string $currency='QAR'): Booking
 {
     $c=['operator'=>'bookboll','channel'=>'marketplace','currency'=>$currency,'total_minor'=>$minor,'net_fee_minor'=>intdiv($minor,10)];
