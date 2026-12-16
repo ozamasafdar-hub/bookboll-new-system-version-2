@@ -40,6 +40,7 @@ class BookbollBalanceController extends Controller
             $review['max_debit_minor'] = $cash === null ? null : ($review['blocked_reason'] ? 0
                 : min($balances['available_minor'], max(0, $review['remaining_minor'])));
         }
+        if (!\App\Support\CustomerWalletScope::canViewPool($r->user())) unset($balances['customer_credit_pool']);
         return sendSuccess('Bookboll balance', [
             'payout_review' => $review,
             'can_pay_out'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace') && (bool)config('bookboll_balance.wallet_payouts_enabled'), 'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
@@ -148,6 +149,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r); $d=$this->filters($r);
         $d+=$r->validate(['movement'=>'nullable|in:credit,issued,spent,returned,bank,advance']);
         $pool=in_array($d['movement']??null,['credit','issued','spent','returned','bank'],true);
+        if ($pool) abort_unless(\App\Support\CustomerWalletScope::canViewPool($r->user()), 403);
         $rows=$wallet->statement($service->account('recorded'),$pool)->filter(function ($x) use ($d) {
             if (!empty($d['movement']) && (empty($x['credit_kind']) || ($d['movement']!=='credit' && $x['credit_kind']!==$d['movement']))) return false;
             $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();

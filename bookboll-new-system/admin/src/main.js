@@ -127,7 +127,10 @@ const router = createRouter({
   ],
 })
 
+import { legacyPoolLink } from './lib/creditPool.js'
 router.beforeEach(async (to) => {
+  const poolLink = legacyPoolLink(to)
+  if (poolLink) return poolLink
   // Fetch route code while the server verifies the session. Rendering and data
   // access still wait for the normal authentication/permission guards.
   const component = to.matched.at(-1)?.components?.default

@@ -857,11 +857,20 @@ it('reconciles provider credit backing through a second provider, return and car
     $spent=$treasury->statement($this->account,true)->where('credit_kind','spent');
     expect($spent->sum('amount_minor'))->toBe(-4000)->and($spent->pluck('business_id')->unique()->values()->all())->toBe([$second->id]);
     $this->getJson('/api/admin/bookboll-balance/statement?movement=spent')->assertOk()->assertJsonPath('data.entries.total',1);
+    $pool='/api/admin/customer-wallets/pool';
+    $this->getJson($pool.'?movement=spent&search=QA-CROSS-PROVIDER')->assertOk()
+        ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.amount_minor',-4000)
+        ->assertJsonPath('data.entries.data.0.native_minor',-10000)->assertJsonPath('data.entries.data.0.provider_share_minor',3600)
+        ->assertJsonPath('data.activity_difference_minor',0)->assertJsonPath('data.difference_minor',0);
+    $this->getJson('/api/admin/customer-wallets/'.$this->customer->id)->assertOk()->assertJsonPath('data.entries.0.card_eligible_minor',0);
     DB::transaction(fn()=>$credits->cancelBooking($booking,true));
     expect($snapshot())->toBe($afterRefund);
     $credit=\App\Models\CustomerBookingCredit::sole();
     $this->postJson('/api/admin/customer-wallets/credits/'.$credit->id.'/bank-refund',['amount_minor'=>10000,
         'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Return to original card'])->assertOk()->assertJsonPath('data.status','succeeded');
+    $this->getJson($pool.'?movement=bank')->assertOk()->assertJsonPath('data.entries.total',2)
+        ->assertJsonPath('data.pool.protected_minor',0)->assertJsonPath('data.activity_difference_minor',0)->assertJsonPath('data.difference_minor',0);
+    $this->getJson($pool.'?from=2099-01-01')->assertOk()->assertJsonPath('data.entries.total',0)->assertJsonPath('data.activity_minor',0);
     expect($snapshot())->toBe([$cash+$debit-4000,$first-$debit,0,0,0])
         ->and($this->gateway->calls)->toBe(1);
 })->with(['bookboll','provider']);
@@ -1093,6 +1102,10 @@ it('credit-only policy restores failed bank refunds and reserves uncertain outco
     $body=['amount_minor'=>10000,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'Customer requests bank refund'];
     $path='/api/admin/customer-wallets/credits/'.$credit->id.'/bank-refund';
     $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status',$timeout?'unknown':'failed');
+    $this->getJson('/api/admin/customer-wallets/pool?movement=bank')->assertOk()
+        ->assertJsonPath('data.pool.protected_minor',4000)->assertJsonPath('data.pool.card_pending_minor',$timeout?4000:0)
+        ->assertJsonPath('data.entries.data.0.amount_minor',0)->assertJsonPath('data.activity_difference_minor',0)
+        ->assertJsonPath('data.difference_minor',0);
     expect(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe($timeout?0:10000)
         ->and($ledger->balances($this->account)['cash_minor'])->toBe($before)
         ->and($ledger->balances($this->account)['customer_credit_pool']['protected_minor'])->toBe(4000);

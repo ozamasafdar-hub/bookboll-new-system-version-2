@@ -74,6 +74,20 @@ it('keeps customer wallet access opt-in and Stripe refunds unavailable to staff'
     $this->postJson('/api/admin/customer-wallets/credits/1/bank-refund',[])->assertForbidden();
     $this->getJson('/api/admin/bookings/export')->assertForbidden();
 });
+it('limits global credit pool activity to unrestricted wallet administrators',function(){
+    $venue=Venue::create(['name'=>'Scoped club']);
+    foreach ([
+        platformAccount('admin',['assigned_location_ids'=>[$venue->id]]),
+        platformAccount('platform_staff',['platform_scope_all'=>true,'custom_permissions'=>['grant'=>[C::VIEW_CUSTOMER_WALLETS,C::VIEW_WALLET]]]),
+        platformAccount('admin',['platform_scope_all'=>true,'custom_permissions'=>['revoke'=>[C::VIEW_CUSTOMER_WALLETS]]]),
+    ] as $actor) {
+        $this->actingAs($actor)->getJson('/api/admin/customer-wallets/pool')->assertForbidden();
+        $this->getJson('/api/admin/bookboll-balance/statement?movement=credit')->assertForbidden();
+    }
+    $this->actingAs(platformAccount('admin',['platform_scope_all'=>true]))->getJson('/api/admin/customer-wallets/pool')
+        ->assertOk()->assertJsonPath('data.difference_minor',0);
+});
+
 it('requires export permission for query-string processing-cost downloads',function(){
     foreach (['platform_staff','platform_viewer'] as $role) {
         $actor=platformAccount($role,['platform_scope_all'=>true]);

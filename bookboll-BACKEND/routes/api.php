@@ -593,6 +593,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':customer')->group(function () {
             Route::match(['get','post'],'payments/{id}/reconciliation', [\App\Http\Controllers\Admin\CustomerWalletController::class,'reconciliation'])->whereNumber('id')->middleware('throttle:30,1');
             Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
+            Route::get('pool',[\App\Http\Controllers\Admin\CustomerWalletController::class,'pool']);
             Route::post('refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'refresh']);
             Route::post('credits/{id}/bank-refund',[\App\Http\Controllers\Admin\CustomerWalletController::class,'bankRefund'])->middleware('throttle:10,1');
             Route::post('bank-refunds/{id}/refresh',[\App\Http\Controllers\Admin\CustomerWalletController::class,'bankRefundRefresh'])->middleware('throttle:20,1');

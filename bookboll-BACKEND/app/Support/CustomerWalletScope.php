@@ -4,6 +4,12 @@ use App\Models\{CustomerBookingCredit as Credit,User};
 
 final class CustomerWalletScope
 {
+    public static function canViewPool(User $actor): bool
+    {
+        return AccessScope::isGlobal($actor) && $actor->hasCapability(Capabilities::VIEW_WALLET)
+            && \App\Services\RefundReconciliation::allowed($actor);
+    }
+
     public static function apply($query,User $actor) {
         if(AccessScope::isGlobal($actor))return $query;
         $payments=app(\App\Services\PaymentReportService::class)->authorizedQuery($actor)->select('payments.id');

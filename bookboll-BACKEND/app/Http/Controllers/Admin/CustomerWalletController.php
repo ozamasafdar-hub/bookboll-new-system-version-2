@@ -14,6 +14,18 @@ class CustomerWalletController extends Controller
         return sendSuccess('Payment reconciliation', $service->inspect($request->user(), $id, $request->isMethod('post')));
     }
 
+    public function pool(Request $request, \App\Services\CustomerCreditPoolReport $report)
+    {
+        abort_unless(\App\Support\CustomerWalletScope::canViewPool($request->user()), 403);
+        $filters = $request->validate([
+            'movement'=>'nullable|in:credit,issued,host,reserved,released,spent,returned,bank',
+            'search'=>'nullable|string|max:100', 'page'=>'nullable|integer|min:1',
+            'from'=>'nullable|date_format:Y-m-d',
+            'to'=>'nullable|date_format:Y-m-d'.($request->filled('from')?'|after_or_equal:from':''),
+        ]);
+        return sendSuccess('Credit pool', $report->show($filters, $request->user()));
+    }
+
     public function index(Request $r,CustomerBookingCredit $service)
     {
         $d=$r->validate(['search'=>'nullable|string|max:100','sort'=>'nullable|in:name,available,pending,refunds','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1','currency'=>'nullable|regex:/^[A-Z]{3}$/']);
@@ -30,7 +42,8 @@ class CustomerWalletController extends Controller
                 return $total;
             });
         $variance = null;
-        if (!$search && \App\Support\AccessScope::isGlobal($r->user()) && \App\Services\RefundReconciliation::allowed($r->user())) {
+        $canViewPool = \App\Support\CustomerWalletScope::canViewPool($r->user());
+        if (!$search && $canViewPool) {
             $ledger = $rows->sum(fn($row) => $row['available_minor'] + $row['pending_minor']
                 + $row['reserved_minor'] + $row['refund_pending_minor']);
             $variance = $service->protectedPool()['protected_minor'] - $ledger;
@@ -41,7 +54,7 @@ class CustomerWalletController extends Controller
         $value=$sort==='name'||!$sortCurrency ? 'name' : fn($row)=>collect($row['balances'])->firstWhere('currency',$sortCurrency)[$sort];
         $rows=$rows->sortBy($value,SORT_REGULAR,($d['direction']??'asc')==='desc');
         $totals=[];foreach($keys as $key)$totals[$key]=(int)$rows->sum($key);
-        return sendSuccess('Customer wallets',['pool_difference_minor'=>$variance,'currency'=>'AUD','totals'=>$totals,'currency_totals'=>$byCurrency->values(),'total'=>$rows->count(),'page'=>(int)($d['page']??1),'per_page'=>25,'data'=>$rows->forPage((int)($d['page']??1),25)->values()]);
+        return sendSuccess('Customer wallets',['can_view_pool'=>$canViewPool,'pool_difference_minor'=>$variance,'currency'=>'AUD','totals'=>$totals,'currency_totals'=>$byCurrency->values(),'total'=>$rows->count(),'page'=>(int)($d['page']??1),'per_page'=>25,'data'=>$rows->forPage((int)($d['page']??1),25)->values()]);
     }
     public function show(int $id,CustomerBookingCredit $service)
     {
@@ -54,6 +67,7 @@ class CustomerWalletController extends Controller
             $entry['bank_refund_eligible']=$source && $entry['state']==='available' && $entry['remaining_minor']>0
                 && $entry['remaining_backing_aud_minor']>0 && \App\Services\CustomerCreditBankRefunds::eligibleSource($source);
             $entry['payment_type']=$source?->payment?->source_type;
+            $entry['card_eligible_minor'] = $entry['bank_refund_eligible'] ? $entry['remaining_minor'] : 0;
             if ($source?->payment?->charge_id && \App\Services\RefundReconciliation::allowed(request()->user())) {
                 $entry['reconciliation_payment_id']=$source->payment_id;
             }

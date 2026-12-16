@@ -11,7 +11,7 @@ final class BookbollCreditStatement
 {
     public function __construct(private CustomerBookingCredit $credits) {}
 
-    public function append(Collection $rows, bool $pool): Collection
+    public function append(Collection $rows, bool $pool, bool $activity = false): Collection
     {
         $lots=Credit::with(['payment.paymentRefund','payment.booking','game','request','uses.payment.booking','bankRefunds'])->get();
         $byPayment=$lots->keyBy('payment_id');
@@ -28,8 +28,36 @@ final class BookbollCreditStatement
             $state=$credit->blocked_at?'On hold':($credit->available_at->isFuture()?'Pending release':
                 ($this->credits->banked($credit)?'Cleared':'Awaiting settlement'));
             $extra->push($this->movement($credit,null,'issued',$label,$credit->amount_minor,$credit->created_at,$state));
+            if ($activity) {
+                foreach ($credit->bankRefunds as $refund) {
+                    $failed = in_array($refund->status, ['failed','canceled'], true);
+                    $done = $refund->status === 'succeeded';
+                    $hold = $this->movement($credit,null,'bank','Card return requested',0,$refund->created_at,
+                        $done || $failed ? 'Closed' : 'Returning to card');
+                    $hold['key'] .= ':'.$refund->id.':1';
+                    $hold['original_earnings_minor'] = $refund->amount_minor;
+                    $hold['related_minor'] = $refund->backing_minor;
+                    $extra->push($hold);
+                    if ($done || $failed) {
+                        $extra->push(array_replace($hold, [
+                            'key'=>$hold['key'].':2', 'created_at'=>$refund->updated_at,
+                            'description'=>$done ? 'Returned to original card' : 'Card hold released',
+                            'state'=>$done ? 'Completed' : 'Credit restored',
+                            'amount_minor'=>$done ? -$refund->backing_minor : 0,
+                            'original_earnings_minor'=>$done ? -$refund->amount_minor : $refund->amount_minor,
+                        ]));
+                    }
+                }
+            }
             $spent=0;
             foreach ($credit->uses as $use) {
+                if ($activity) {
+                    $extra->push($this->movement($credit,$use,'reserved','Reserved at checkout',0,
+                        $use->created_at,$use->state==='reserved'?'In checkout':'Closed'));
+                    if ($use->state==='returned' && !$use->settlement_minor) {
+                        $extra->push($this->movement($credit,$use,'released','Checkout hold released',0,$use->updated_at,'Released'));
+                    }
+                }
                 // A released reservation was never a sale.
                 if (!in_array($use->state,['spent','refund_pending','returned'],true)
                     || ($use->state==='returned' && !$use->settlement_minor)) continue;
@@ -40,7 +68,13 @@ final class BookbollCreditStatement
                 if ($use->state==='returned') {
                     $extra->push($this->movement($credit,$use,'returned','Credit restored to customer',$part,
                         $use->updated_at,'Completed'));
-                } else $spent+=$part;
+                } else {
+                    $spent+=$part;
+                    if ($activity && $use->state==='refund_pending') {
+                        $extra->push($this->movement($credit,$use,'returned','Credit restoration pending',$part,
+                            $use->updated_at,'Awaiting funding'));
+                    }
+                }
             }
             // A spent loss is accounted for separately as a recovery hold.
             $card=(int)$credit->bankRefunds->whereNotIn('status',['failed','canceled'])->sum('backing_minor');
@@ -95,6 +129,9 @@ final class BookbollCreditStatement
         return [
             'credit_id'=>$credit->id,'customer_id'=>$credit->user_id,'source_payment_id'=>$credit->payment_id,
             'credit_payment_id'=>$use?->payment_id,'credit_source'=>$credit->source_type,
+            'source_reference'=>$credit->payment?->payment_id,
+            'event_id'=>$ctx['hosted_game_id'] ?? ($use ? null : $credit->game_id),
+            'operator'=>$ctx['operator'] ?? null,
             'business_id'=>($ctx['operator']??'')==='provider'?($ctx['business_id']??null):null,
             'booking_id'=>$sale?->booking_id,'booking_ref'=>$sale?->booking?->booking_id,'member_id'=>$ctx['member_id']??null,
             'provider_share_minor'=>$use && ($ctx['operator']??'')==='provider' ? $use->settlement_minor-$use->settlement_fee_minor : null,
@@ -108,7 +145,8 @@ final class BookbollCreditStatement
         $currency=$credit->native_currency ?: $credit->currency;
         $original=$use?->native_amount_minor ?? ($use?$use->amount_minor:($credit->native_amount_minor??$credit->amount_minor));
         return $this->links($credit,$use)+[
-            'key'=>'credit:'.$credit->id.':'.($use?->id??0).':'.($kind==='returned'?'2':'1').':'.$kind.':'.($amount<0?'out':'in'),
+            'key'=>'credit:'.$credit->id.':'.($use?->id??0).':'.match($kind){'reserved'=>'0','returned','released'=>'2',default=>'1'}.':'.$kind.':'.($amount<0?'out':'in'),
+            'related_minor'=>$use?->amount_minor ?? $credit->amount_minor,
             'type'=>'credit_backing','credit_kind'=>$kind,'description'=>$label,
             'payment_id'=>$sale?->id,'payment_ref'=>$sale?->payment_id,'channel'=>$sale?->financial_context['channel']??null,
             'amount_minor'=>$amount,'currency'=>'AUD','created_at'=>$date,'state'=>$state,'under_process_minor'=>0,

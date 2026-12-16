@@ -86,8 +86,15 @@ it('shares reservations across modules and releases an abandoned payment exactly
         'type'=>'full','amount'=>100,'currency'=>'AUD','financial_context'=>['operator'=>'event_host','hosted_game_id'=>1,'total_minor'=>10000,'net_fee_minor'=>1000]]);
     expect(fn()=>app(CustomerBookingCredit::class)->reserveSale($this->buyer,$event,$stale['id']))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
     expect(CreditUse::count())->toBe(1)->and($event->fresh()->amount)->toBe('100.00');
+    $report=app(\App\Services\CustomerCreditPoolReport::class);
+    $held=$report->show(['movement'=>'reserved'],$this->owner);
+    expect($held['pool']['reserved_minor'])->toBe(10000)->and($held['activity_difference_minor'])->toBe(0)
+        ->and($held['entries']->items()[0]['amount_minor'])->toBe(0);
     app(MembershipCreditPayments::class)->release($first);
     app(MembershipCreditPayments::class)->release($first);
+    $released=$report->show(['movement'=>'released'],$this->owner);
+    expect($released['pool']['reserved_minor'])->toBe(0)->and($released['entries']->total())->toBe(1)
+        ->and($released['activity_minor'])->toBe(10000)->and($released['difference_minor'])->toBe(0);
     expect(app(CustomerBookingCredit::class)->statement($this->buyer)['balances'][0]['available_minor'])->toBe(10000);
 });
 
@@ -159,6 +166,10 @@ it('preserves the source of credit-only event payments under the cancellation po
     expect($request->status)->toBe('accepted')->and($request->payment_status)->toBe('paid')
         ->and($request->payment->method)->toBe('account_credit')->and($request->payment->charge_id)->toBeNull();
     $hostCredit=Credit::where('user_id',$this->owner->id)->sole();
+    $report=app(\App\Services\CustomerCreditPoolReport::class);
+    $pool=$report->show(['movement'=>'host'],$this->owner);
+    expect($pool['pool']['protected_minor'])->toBe(9000)->and($pool['activity_difference_minor'])->toBe(0)
+        ->and($pool['difference_minor'])->toBe(0)->and($pool['entries']->total())->toBeGreaterThan(0);
     expect($hostCredit->native_amount_minor)->toBe(9000)->and($hostCredit->amount_minor)->toBe(9000)
         ->and(app(CustomerBookingCredit::class)->statement($this->owner)['balances'][0]['pending_minor'])->toBe(9000);
     expect(fn()=>$service->cancelRequest($this->owner,$request))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'Contact this player');
@@ -175,6 +186,9 @@ it('preserves the source of credit-only event payments under the cancellation po
         $this->travelBack();
     }
     expect(Credit::where('user_id',$this->buyer->id)->sole()->id)->toBe($this->credit->id);
+    $after=$report->show([], $this->owner);
+    expect($after['activity_difference_minor'])->toBe(0)->and($after['difference_minor'])->toBe(0)
+        ->and($after['activity_minor'])->toBe($returned?10000:0);
     expect($hostCredit->fresh()->revoked_at)->not->toBeNull()
         ->and(CreditUse::first()->state)->toBe($returned?'returned':'spent')
         ->and(app(CustomerBookingCredit::class)->statement($this->buyer)['balances'][0]['available_minor'])->toBe($returned?10000:0);
