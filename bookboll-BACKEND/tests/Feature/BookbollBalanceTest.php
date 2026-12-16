@@ -776,6 +776,10 @@ it('quotes the AUD debit and records only AUD principal in the transfer total fo
     expect($this->treasury->fingerprint($transfer))->toBe($this->treasury->fingerprint($transfer->fresh()));
     $this->treasury->transition($transfer, 'sent');
     $balances = $this->treasury->balances($account);
+    $path='/api/admin/bookboll-balance/transfers?mode=simulation';
+    $this->getJson($path)->assertOk()->assertJsonPath('data.sent_minor',9000);
+    $this->getJson($path.'&from=2099-01-01')->assertOk()->assertJsonPath('data.sent_minor',0);
+    $this->getJson($path.'&status=processing')->assertOk()->assertJsonPath('data.sent_minor',0);
     expect($balances['sent_minor'])->toBe(9000)->and($balances['transfer_fees_minor'])->toBe(1000)
         ->and($balances['available_minor'])->toBe(90000);
 })->with([['QAR',207,20700], ['JPY',9105,9105], ['KWD',18.351,18351]]);

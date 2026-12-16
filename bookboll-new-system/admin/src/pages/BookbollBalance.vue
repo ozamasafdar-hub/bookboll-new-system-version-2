@@ -1,5 +1,6 @@
 <script setup>
 import PayoutCheck from '../components/PayoutCheck.vue'
+import {monthRange,bankReady} from '../lib/walletPeriods.js'
 import TreasuryCreditOverview from '../components/TreasuryCreditOverview.vue'
 import TreasuryCreditDetails from '../components/TreasuryCreditDetails.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -24,9 +25,9 @@ const route=useRoute(), router=useRouter()
 const {can}=useCurrentUser()
 const statementPanel=ref(null)
 const movementOptions={advance:'Provider advances'}
-function showMovements(movement){
+function showMovements(movement,status=''){
  tab.value='statement'
- filters.value={search:'',from:'',to:'',channel:'',status:'',movement,page:1}
+ filters.value={search:'',from:'',to:'',channel:'',status,movement,page:1}
  load()
  statementPanel.value?.scrollIntoView({block:'start'})
 }
@@ -36,13 +37,37 @@ const filters=ref({search:'',from:'',to:'',channel:'',status:'',page:1})
 const selected=ref(null), transfer=ref(null), formOpen=ref(false), amount=ref(''), notes=ref(''), confirmed=ref(false), returnAmount=ref('')
 const simulation=computed(()=>mode.value==='simulation'), testing=computed(()=>mode.value!=='recorded'), balances=computed(()=>data.value?.balances||{}), rows=computed(()=>result.value?.data||[])
 const banksOpen = ref(false)
-const bankAttempted = ref(false)
+const bankAttempted = ref(false), bankFailure = ref('')
+const historyMonth=ref(''),sentTotal=ref(null)
+function selectMonth(){
+ Object.assign(filters.value,monthRange(historyMonth.value),{page:1})
+ load()
+}
+const readyToPay=computed(()=>bankAttempted.value && bankReady(data.value?.payout_review) && balances.value.available_minor>0)
+async function reviewCompany(){
+ if(testing.value)return openForm()
+ if(!readyToPay.value)await checkBank()
+ else banksOpen.value=true
+}
 async function checkBank(){
  await action(async()=>{
    const seq=++request
    loading.value=false
-   const summary=await call('',{query:{mode:'recorded',check_bank:1}})
-   if(seq===request){ data.value=summary;bankAttempted.value=true }
+   bankAttempted.value=false
+   data.value={...data.value,payout_review:null}
+   bankFailure.value=''
+   try {
+     const summary=await call('',{query:{mode:'recorded',check_bank:1}})
+     if(seq!==request)return
+     data.value=summary
+     bankAttempted.value=true
+     if(summary.payout_review?.bank_minor==null && !summary.payout_review?.blocked_reason){
+       bankAttempted.value=false
+       bankFailure.value='Bank balance unavailable. Review the payout again.'
+     }
+   } catch {
+     if(seq===request)bankFailure.value='Bank check failed. Review the payout again before continuing.'
+   }
  })
 }
 const coverageOpen=ref(false),coverage=ref(null),coverageLoading=ref(false),coverageError=ref('')
@@ -70,9 +95,10 @@ async function load(){const seq=++request;loading.value=true;try{
      summary.balances.available_minor===balances.value.available_minor &&
      Date.parse(summary.checked_at)-Date.parse(last.checked_at)<60000) summary.payout_review=last
    else bankAttempted.value=false
+   sentTotal.value=list.sent_minor ?? null
    data.value=summary;result.value=list.entries;error.value=''
  }
-}catch(e){if(seq===request)error.value=e.message}finally{if(seq===request)loading.value=false}}
+}catch(e){if(seq===request){bankAttempted.value=false;result.value=null;sentTotal.value=null;error.value=e.message}}finally{if(seq===request)loading.value=false}}
 async function action(fn){if(busy.value)return;busy.value=true;error.value='';message.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 async function startSimulation(){await action(async()=>{await call('/simulation',{method:'POST'});data.value=null;result.value=null;mode.value='simulation';tab.value='cash';selected.value=null;transfer.value=null;filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};await router.replace({query:{}});await load()})}
 async function startSandbox(id = null) {
@@ -113,6 +139,8 @@ async function transferToBank(bankId) {
   result.value = null
   filters.value = {search:'', from:'', to:'', channel:'', status:'', page:1}
   await load()
+  if (!readyToPay.value) await checkBank()
+  if (!readyToPay.value) return
   if (data.value?.bank?.saved_bank_id === bankId) openForm()
   else if (!error.value) error.value = 'The receiving bank changed. Choose the recipient again.'
 }
@@ -125,9 +153,9 @@ async function sandboxHistory() {
   data.value=null; result.value=null; filters.value={search:'',from:'',to:'',channel:'',status:'',page:1}
   await load()
 }
-function changeTab(value){if(loading.value||busy.value)return;if(value!==tab.value){filters.value.status='';filters.value.movement=''};tab.value=value;result.value=null;selected.value=null;transfer.value=null;filters.value.page=1;load()}
+function changeTab(value){if(loading.value||busy.value)return;if(value!==tab.value){historyMonth.value='';filters.value={search:'',from:'',to:'',channel:'',status:'',page:1}};tab.value=value;result.value=null;selected.value=null;transfer.value=null;filters.value.page=1;load()}
 function sortBy(field){const current=filters.value;filters.value={...current,sort:field,direction:(current.sort||'date')===field&&(current.direction||'desc')==='desc'?'asc':'desc',page:1};load()}
-function clearFilters(){filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};load()}
+function clearFilters(){historyMonth.value='';filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};load()}
 function openForm(){amount.value='';notes.value='';confirmed.value=false;transfer.value=null;formOpen.value=true}
 function close(){if(!busy.value){selected.value=null;transfer.value=null;formOpen.value=false;router.replace({query:{}})}}
 async function quote(){await action(async()=>{
@@ -213,11 +241,18 @@ onUnmounted(()=>clearInterval(timer))
  <div v-if="data?.can_simulate && (testing || route.query.diagnostics==='transfers')" class="treasury-lock"><FlaskConical :size="17"/><span>{{simulation?'Transfer simulation':testing?'Wise sandbox · test funds':'Transfer diagnostics'}}</span><button v-if="data?.can_simulate&&!testing" class="btn" @click="startSimulation" :disabled="busy"><FlaskConical :size="15"/> Open transfer simulation</button><button v-if="data?.wise_sandbox_configured&&data?.wise_sandbox_has_destination&&!testing" class="btn" @click="startSandbox()" :disabled="busy">Open transfer preview</button><button v-if="route.query.diagnostics==='transfers' && data?.wise_sandbox_configured&&!simulation" class="btn" :disabled="busy" @click="listRecipients()">Choose Wise test bank</button><button v-if="testing" class="btn" @click="recorded" :disabled="busy">Back to recorded payments</button></div>
  <p v-if="error" role="alert" class="treasury-error">{{error}}</p><p v-if="message" role="status" class="treasury-message">{{message}}</p>
  <template v-if="data">
- <WalletOverview :title="testing?'Test balance':'Available for payout'" :available="balances.available_minor" subtitle="After holds and reserves" help="Cleared Bookboll earnings after holds and transfers. Customer credit is excluded." :balances="balances" :manual="true" footer="Bookboll payouts are requested manually by a superadmin" @transactions="tab='statement';filters.status='held';filters.page=1;load()" @payouts="changeTab('transfers')">
-  <template #action><button class="btn btn-primary wallet-pay-out" :disabled="busy || balances.available_minor<=0 || (!testing && (!data.can_pay_out || !data.wise_sandbox_configured || data.payout_review?.blocked_reason || data.payout_review?.max_debit_minor===0))" @click="testing?openForm():banksOpen=true"><ArrowUpRight :size="16"/>Pay out</button></template>
+ <WalletOverview :title="testing?'Test balance':'Available for payout'" :available="balances.available_minor" :balances="balances" :testing="testing"
+   @transactions="showMovements('', 'held')" @advances="showMovements('advance')" @payouts="changeTab('transfers')">
+  <template #action>
+   <button v-if="testing || data.can_pay_out" class="btn btn-primary wallet-pay-out" :disabled="busy || loading || (!testing && !data.wise_sandbox_configured) || (testing && balances.available_minor<=0)" @click="reviewCompany">
+    <ArrowUpRight :size="16"/>{{testing?'Review test payout':readyToPay?'Pay out':'Review payout'}}
+   </button>
+  </template>
  </WalletOverview>
- <PayoutCheck v-if="!testing && data.payout_review" :review="data.payout_review" :busy="busy" :attempted="bankAttempted" :refreshable="data.wise_sandbox_configured" @refresh="checkBank"/>
- <TreasuryCreditOverview v-if="!testing && balances.statement_minor != null" :balances="balances" @filter="showMovements"/>
+ <p v-if="testing || data.can_pay_out" class="wallet-sandbox">{{simulation?'Simulation only':'Wise sandbox'}} · No real bank transfers</p>
+ <p v-if="!testing && bankFailure" class="treasury-error" role="alert">{{bankFailure}}</p>
+ <PayoutCheck v-if="!testing && data.payout_review && (bankAttempted || data.payout_review.blocked_reason)" :review="data.payout_review" :busy="busy" :attempted="bankAttempted" :refreshable="data.wise_sandbox_configured" @refresh="checkBank"/>
+ <TreasuryCreditOverview v-if="!testing && balances.statement_minor != null" :balances="balances"/>
  <div v-if="balances.negative_minor" class="treasury-error">Balance to recover: {{money(-balances.negative_minor)}}. Future cleared Bookboll income covers this before another payout. <button class="btn btn-sm" @click="showCoverage">View breakdown</button></div>
  <section class="treasury-context treasury-bank" aria-label="Bank transfer recipient">
   <Landmark :size="20" aria-hidden="true"/>
@@ -236,7 +271,12 @@ onUnmounted(()=>clearInterval(timer))
   <label>Show <select :value="filters.movement||''" @change="filters.movement=$event.target.value;filters.page=1;load()"><option value="">Bookboll transactions</option><option v-for="(label,key) in movementOptions" :key="key" :value="key">{{label}}</option></select></label>
   <span>Running balance includes pending funds. Holds and reserves reduce what you can pay out.</span>
  </div>
- <form class="treasury-filters" @submit.prevent="filters.page=1;load()"><label class="treasury-search">Search<input v-model="filters.search" placeholder="Payment, provider or booking"/></label><label>From<input v-model="filters.from" type="date"/></label><label>To<input v-model="filters.to" type="date" :min="filters.from"/></label><label v-if="tab==='statement'">Source<select v-model="filters.channel"><option value="">All sources</option><option value="marketplace">Marketplace</option><option value="site">Own website</option></select></label><label v-if="tab==='statement'">Status<select v-model="filters.status"><option value="">All transactions</option><option value="held">Under process</option><option value="Cleared for payout">Cleared for payout</option><option value="Cleared">Cleared credit</option><option value="Awaiting settlement">Awaiting settlement</option><option value="Adjusted">Adjusted</option><option value="Completed">Completed</option></select></label><label v-if="tab==='transfers'">Status<select v-model="filters.status"><option value="">All statuses</option><option v-for="(label,key) in statuses" :key="key" :value="key">{{label}}</option></select></label><button class="btn" :disabled="loading"><Search :size="15"/> Search</button><button type="button" class="btn" @click="clearFilters">Reset</button></form>
+ <div class="history-period" v-if="tab==='transfers'">
+  <label>Request month <input type="month" v-model="historyMonth" @change="selectMonth"/></label>
+  <button v-if="historyMonth" class="btn" @click="historyMonth='';selectMonth()">All months</button>
+  <span v-if="!loading && sentTotal!=null">{{testing?'Test funds sent':'Sent to bank'}} · <strong>{{money(sentTotal)}}</strong></span>
+ </div>
+ <form class="treasury-filters" @submit.prevent="filters.page=1;load()"><label class="treasury-search">Search<input v-model="filters.search" placeholder="Payment, provider or booking"/></label><label v-if="tab!=='transfers'">From<input v-model="filters.from" type="date"/></label><label v-if="tab!=='transfers'">To<input v-model="filters.to" type="date" :min="filters.from"/></label><label v-if="tab==='statement'">Source<select v-model="filters.channel"><option value="">All sources</option><option value="marketplace">Marketplace</option><option value="site">Own website</option></select></label><label v-if="tab==='statement'">Status<select v-model="filters.status"><option value="">All transactions</option><option value="held">Under process</option><option value="Cleared for payout">Cleared for payout</option><option value="Cleared">Cleared credit</option><option value="Awaiting settlement">Awaiting settlement</option><option value="Adjusted">Adjusted</option><option value="Completed">Completed</option></select></label><label v-if="tab==='transfers'">Status<select v-model="filters.status"><option value="">All statuses</option><option v-for="(label,key) in statuses" :key="key" :value="key">{{label}}</option></select></label><button class="btn" :disabled="loading"><Search :size="15"/> Search</button><button type="button" class="btn" @click="clearFilters">Reset</button></form>
  <div class="treasury-table-heading"><p>{{tab==='statement'?'Bookboll transactions':tab==='cash'?(mode==='wise_sandbox'?'Transfer preview activity':'Money in and out of the company balance'):'Transfers from Bookboll to saved recipients'}}<small>{{tab==='statement'?'':simulation?'Simulation only. The AUD 2 test fee is not a Wise quote.':''}}</small></p><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="!rows.length" @click="csv"><Download :size="14"/> Export page</button></div>
  <div class="treasury-table" :aria-busy="loading"><table><thead><tr><th><StatementSortButton field="date" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Record date" @sort="sortBy"/></th><th><StatementSortButton field="transaction" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" :label="tab==='transfers'?'Transfer':'Transaction'" @sort="sortBy"/></th><th><StatementSortButton field="status" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Status" @sort="sortBy"/></th><th class="number"><StatementSortButton field="amount" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" :label="tab==='statement'?'Movement':tab==='transfers'?'Total debit (AUD)':'Amount (AUD)'" @sort="sortBy"/></th><th v-if="tab!=='transfers'" class="number"><StatementSortButton field="balance" :sort="filters.sort||'date'" :direction="filters.direction||'desc'" label="Running balance (AUD)" @sort="sortBy"/></th><th><span class="sr-only">Details</span></th></tr></thead><tbody>
  <tr v-for="row in rows" :key="row.key||row.id" class="treasury-data-row"><td class="treasury-row-date">{{date(row.created_at)}}</td><td class="treasury-row-description"><strong>{{row.description||(simulation?'Simulated bank transfer':'Company bank transfer')}}</strong><span class="credit-reference" v-if="row.credit_kind">{{row.provider_name || (row.credit_source==='event_earnings'?'Event host':'Customer wallet')}}<template v-if="row.credit_id"> · Credit #{{row.credit_id}}</template></span><small v-if="tab==='statement'"><router-link v-if="row.payment_id && can(CAP.VIEW_PAYMENTS)" :to="{path:'/payments',query:{payment:row.payment_id}}">{{row.payment_ref||('Payment #'+row.payment_id)}} ↗</router-link><template v-for="b in row.related_bookings||[]" :key="b.id"><br><router-link :to="{path:'/bookings',query:{booking:b.id}}">{{b.booking_id}} ↗</router-link></template><template v-if="row.listing_name"><br>{{row.listing_name}}</template></small><small v-else>{{row.external_id||`Reference ${row.id}`}}</small></td><td class="treasury-row-status"><span class="treasury-status" :data-tone="walletStatusTone(row.state || row.status)">{{row.state||(tab==='transfers'?status(row):'Recorded')}}</span><small v-if="row.stripe_availability">Payment gateway (Stripe): {{row.stripe_availability.balance_status==='available'?'Cleared':row.stripe_availability.balance_status==='pending'?'Under process':'Awaiting confirmation'}}</small><small v-if="row.adjustment_status">{{row.adjustment_status}}</small></td><td class="number treasury-row-amount" :class="{positive:row.amount_minor>0}"><template v-if="tab==='transfers'">{{money(row.debit_minor)}}</template><WalletAmount v-else :minor="row.amount_minor" :quote="earningsQuote(row)" :recorded-minor="row.original_earnings_minor" signed/><small v-if="tab==='transfers'">Includes {{money(row.fee_minor)}} fee</small></td><td v-if="tab!=='transfers'" class="number treasury-row-balance" :class="{'wallet-negative':row.balance_after_minor<0}"><span class="treasury-mobile-label">Balance </span>{{money(row.balance_after_minor)}}</td><td class="treasury-row-details"><button v-if="tab==='transfers'||row.transfer_id" class="btn" :disabled="loading||busy" @click="openTransfer(row.transfer_id||row.id)">Details <ChevronRight :size="14"/></button><button v-else class="btn" :disabled="loading||busy" @click="row.type==='receipt'?router.push({query:{payment:row.payment_id}}):selected=row">Details <ChevronRight :size="14"/></button></td></tr>
@@ -304,6 +344,13 @@ onUnmounted(()=>clearInterval(timer))
  <p v-if="error" role="alert" class="treasury-error">{{error}}</p></div><footer class="modal-footer"><button class="btn" :disabled="busy" @click="close">Close</button><button v-if="!transferSimulation&&transfer.transfer.external_id" class="btn" @click="refreshTransfer" :disabled="busy">Refresh Wise status</button><button v-if="transfer.has_receipt" class="btn" @click="receipt" :disabled="busy"><Download :size="15"/> {{transferSimulation?'Test receipt':'Wise receipt'}}</button><button v-if="transfer.transfer.status==='quoted'" class="btn btn-primary" :disabled="!confirmed||busy||detailsChanged||incompleteDetails" @click="submit">Confirm payout</button></footer></section></div>
 </div></template>
 <style scoped src="./bookboll-balance.css"></style>
+<style scoped>
+.wallet-sandbox{font-size:13px;color:var(--warning-ink);margin:10px 0}
+.history-period,.history-period label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.history-period{padding:12px 16px;font-size:13px;border-bottom:1px solid var(--border)}
+.history-period span{margin-inline-start:auto}
+.history-period input{background:var(--surface);color:var(--text);border-radius:8px;border:1px solid var(--border);padding:8px;min-height:42px}
+</style>
 <style scoped>
 .treasury-statement{scroll-margin-top:85px}.movement-filter{display:flex;align-items:center;gap:14px 24px;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);color:var(--text-secondary);font-size:12px;line-height:1.5}.movement-filter label{display:flex;flex-direction:row;align-items:center;gap:10px;font-weight:600;color:var(--text)}.movement-filter select{padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;min-height:40px}.credit-reference{display:block;color:var(--text-secondary);font-size:12px;line-height:1.6;margin:4px 0;overflow-wrap:anywhere}
 @media(max-width:760px){.movement-filter{align-items:stretch;flex-direction:column;padding:14px}.movement-filter select{flex:1;min-width:0}}

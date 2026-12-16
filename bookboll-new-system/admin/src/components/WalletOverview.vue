@@ -1,24 +1,54 @@
 <script setup>
-import { computed } from 'vue'
-import { ArrowUpRight } from 'lucide-vue-next'
-import InfoTip from './InfoTip.vue'
-import { walletMoney } from '../lib/walletDirectory.js'
-const props=defineProps({title:String,available:Number,subtitle:String,help:String,balances:Object,footer:String,manual:Boolean})
-defineEmits(['transactions','payouts'])
-const money=v=>walletMoney(v??0,'AUD',100)
-const next=computed(()=>props.balances?.next_wednesday?new Date(props.balances.next_wednesday+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',timeZone:'UTC'}):'Wednesday')
+import {walletMoney as money} from '../lib/walletDirectory.js'
+import {ArrowUpRight,Clock3,Wallet,Landmark,ChevronDown} from 'lucide-vue-next'
+defineProps({title:String,available:Number,balances:Object,testing:Boolean})
+defineEmits(['transactions','payouts','advances'])
 </script>
 <template>
-<section class="wallet-overview" aria-label="Wallet balance and payouts">
- <article class="wallet-balance"><div class="metric-heading">{{title}}<InfoTip label="About available funds" :text="help" :width="290"/></div><strong :class="{'wallet-negative':available<0}">{{money(available)}}</strong><small>{{subtitle}}</small><slot name="action"/></article>
- <article class="wallet-metric"><div class="metric-heading">Under process <InfoTip label="About funds under process" text="Online payments await gateway clearing. Bookboll-credit payments process for seven days, then become available when backed by cleared funds." :width="300"/></div><strong :class="{'wallet-negative':balances.under_process_minor<0}">{{money(balances.under_process_minor)}}</strong><small>Becoming available, {{next}}: <b>{{money(balances.next_wednesday_minor)}}</b></small><small v-if="balances.stripe_transfer_minor">{{money(balances.stripe_transfer_minor)}} transfer in progress</small><small v-if="balances.availability_unconfirmed_minor">{{money(balances.availability_unconfirmed_minor)}} awaiting Stripe confirmation</small><button @click="$emit('transactions')">View transactions <ArrowUpRight :size="13"/></button></article>
- <article class="wallet-metric"><div class="metric-heading">Bank transfers <InfoTip label="About bank transfers" text="Processing transfers are reserved. Sent transfers stay deducted until any bank return is confirmed." :width="290"/></div><dl><div v-if="!manual"><dt><i class="approval"/>Awaiting approval</dt><dd>{{money(balances.payout_review_minor)}}</dd></div><div><dt><i class="processing"/>Processing</dt><dd>{{money(manual?balances.reserved_minor:balances.payout_processing_minor)}}</dd></div><div class="sent-total"><dt><i class="sent"/><span>Sent to bank<small>All payout periods</small></span></dt><dd>{{money(manual?balances.sent_minor:balances.payout_sent_minor)}}</dd></div></dl><button @click="$emit('payouts')">View payout history <ArrowUpRight :size="13"/></button></article>
- <footer><strong>{{footer}}</strong><button @click="$emit('payouts')">All payout history <ArrowUpRight :size="14"/></button></footer>
-</section>
+ <section class="wallet-overview" aria-label="Wallet balance and payouts">
+  <article class="wallet-balance">
+   <span><Wallet :size="17"/>{{title}}</span>
+   <strong>{{money(available)}}</strong>
+   <slot name="action"/>
+  </article>
+  <article>
+   <span><Clock3 :size="17"/>Under process</span>
+   <strong>{{money(balances.under_process_minor)}}</strong>
+   <details v-if="!testing">
+    <summary>View breakdown <ChevronDown :size="14"/></summary>
+    <dl><div><dt>Awaiting settlement</dt><dd>{{money(balances.under_process_minor)}}</dd></div></dl>
+    <button @click="$emit('transactions')">Pending transactions <ArrowUpRight :size="14"/></button>
+    <section class="recoveries">
+     <b>To recover from providers</b>
+     <small>Separate from pending and available funds.</small>
+     <dl>
+      <div><dt>Advanced</dt><dd>{{money(balances.advanced_minor)}}</dd></div>
+      <div><dt>Recovered</dt><dd>{{money(balances.recovered_minor)}}</dd></div>
+      <div><dt>Still owed</dt><dd>{{money(balances.provider_advances_minor)}}</dd></div>
+     </dl>
+     <button @click="$emit('advances')">View recoveries <ArrowUpRight :size="14"/></button>
+    </section>
+   </details>
+  </article>
+  <article>
+   <span><Landmark :size="17"/>In transfer</span>
+   <strong>{{money(balances.in_transfer_minor ?? balances.reserved_minor)}}</strong>
+   <button @click="$emit('payouts')">Payout history <ArrowUpRight :size="14"/></button>
+  </article>
+ </section>
 </template>
 <style scoped>
-.wallet-overview{display:grid;grid-template-columns:1.1fr 1fr 1.15fr;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:8px}
-article{padding:26px 28px;min-width:0;display:flex;flex-direction:column;align-items:flex-start;border-left:1px solid var(--border)}.wallet-balance{border-left:3px solid var(--primary)}.metric-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;width:100%;font-size:12px;color:var(--text-secondary);margin-bottom:20px;font-weight:550}article>strong{font-size:26px;letter-spacing:-.6px;font-variant-numeric:tabular-nums;line-height:1.3;margin-bottom:14px}.wallet-balance>strong{font-size:32px}small{display:block;color:var(--text-muted);font-size:11px;line-height:1.7}small b{font-weight:600}article>button{margin-top:auto;padding-top:18px}button{border:0;background:transparent;color:var(--primary);font-size:12px;display:inline-flex;gap:5px;align-items:center;cursor:pointer}dl{width:100%;margin:0 0 12px;font-size:12px}dl>div{display:flex;justify-content:space-between;gap:14px;margin-bottom:12px}dt{display:flex;gap:8px;align-items:center;color:var(--text-secondary)}dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}i{width:6px;height:6px;border-radius:50%;background:var(--warning-ink)}i.processing{background:var(--primary)}i.sent{background:var(--positive-ink)}.sent-total{padding-top:14px;border-top:1px solid var(--border)}footer{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;align-items:center;padding:16px 26px;background:var(--bg);border-top:1px solid var(--border);font-size:12px}button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-@media(max-width:1100px){.wallet-overview{grid-template-columns:1fr 1fr}.wallet-metric:last-of-type{grid-column:1/-1;border-top:1px solid var(--border);border-left:0}dl{max-width:600px}}
-@media(max-width:600px){.wallet-overview{grid-template-columns:1fr}article{padding:22px 20px;border-left:0;border-top:1px solid var(--border)}.wallet-balance{border-top:0;border-left:3px solid var(--primary)}footer{padding:16px 20px;flex-wrap:wrap}}
+.wallet-overview{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:1px;background:var(--border);border:1px solid var(--border);border-radius:14px;overflow:hidden;font-variant-numeric:tabular-nums}
+article{display:flex;flex-direction:column;gap:10px;min-width:0;background:var(--surface);padding:20px;align-items:flex-start;font-size:13px;overflow-wrap:anywhere}
+.wallet-balance{border-inline-start:3px solid var(--primary);background:color-mix(in srgb,var(--primary) 4%,var(--surface))}
+span,button,summary{display:flex;align-items:center;gap:7px;font-weight:600}
+span{color:var(--text-secondary)}span svg{color:var(--info-ink)}
+strong{font-size:clamp(20px,2vw,27px);letter-spacing:-.5px}
+button,summary{cursor:pointer;background:none;border:0;color:var(--info-ink);font-size:13px;min-height:42px;padding:0;list-style:none}
+details{width:100%}details[open] summary svg{transform:rotate(180deg)}
+dl{margin:5px 0}dl div{display:flex;justify-content:space-between;gap:6px;padding:4px 0;flex-wrap:wrap}
+dd{margin:0;font-weight:650}small{display:block;font-size:12px;margin:5px 0;color:var(--text-secondary);line-height:1.5}
+.recoveries{border-top:1px solid var(--border);padding-top:14px;margin-top:6px}
+@media(max-width:960px){.wallet-overview{grid-template-columns:1fr 1fr}.wallet-balance{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;align-items:center}.wallet-balance span{grid-column:1/-1}article{padding:14px}}
+@media(max-width:540px){.wallet-overview{grid-template-columns:1fr}.wallet-balance{display:flex;align-items:flex-start}article{gap:5px}strong{font-size:23px}}
 </style>

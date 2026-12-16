@@ -84,7 +84,10 @@ final class BookbollCreditStatement
         }
 
         $advances=BusinessWalletDebt::where('type','credit_refund_advance')->get()->keyBy('id');
-        $rows=$rows->map(function ($row) use ($byUse,$byPayment,$byCredit,$advances) {
+        $advanceKeys=$advances->keyBy('event_key');
+        $rows=$rows->map(function ($row) use ($byUse,$byPayment,$byCredit,$advances,$advanceKeys) {
+            $original=$advanceKeys->get($row['advance_key']??'');
+            unset($row['advance_key']);
             $m=$row['metadata']??[];
             [$credit,$use]=$byUse[$m['credit_use_id']??0]??[null,null];
             $type=$row['type'];
@@ -100,7 +103,14 @@ final class BookbollCreditStatement
                 } else $credit??=$byPayment->get($row['payment_id']);
                 $row['description']=$debt?($row['amount_minor']>0?'Provider repaid Bookboll':'Provider repayment reversed'):'Bookboll covered a provider shortfall';
                 $row['credit_kind']='advance';
-                $row['business_id']=$m['business_id']??null;
+                $record=$original ?? $debt;
+                $row['business_id']=$record?->business_id ?? $m['business_id'] ?? null;
+                if ($record && !$record->voided_at) {
+                    $advanced=(int)$record->amount_minor;
+                    $owed=max(0,$advanced-(int)($record->conversion['collected_minor']??0));
+                    $row['recovery']=['advanced_minor'=>$advanced,'recovered_minor'=>$advanced-$owed,
+                        'owed_minor'=>$owed,'refund_id'=>$record->conversion['refund_id']??null];
+                }
             } elseif ($use && in_array($type,['booking_credit_income','booking_credit_return','booking_credit_fx','booking_credit_fx_return'],true)) {
                 $return=str_ends_with($type,'return');
                 $row['credit_kind']=$return?'returned':'spent';

@@ -45,6 +45,15 @@ const explanation=computed(()=>{
   <dt>This movement</dt><dd>{{money(row.amount_minor)}}</dd>
   <dt>Balance after</dt><dd><b>{{money(row.balance_after_minor)}}</b></dd>
  </dl>
+ <template v-if="row.recovery">
+  <h3>Provider recovery</h3>
+  <dl>
+   <dt>Advanced</dt><dd>{{money(row.recovery.advanced_minor)}}</dd>
+   <dt>Recovered</dt><dd>{{money(row.recovery.recovered_minor)}}</dd>
+   <dt>Still owed</dt><dd>{{money(row.recovery.owed_minor)}}</dd>
+  </dl>
+  <router-link v-if="row.payment_id && can(CAP.VIEW_PAYMENTS)" :to="{path:'/payments',query:{payment:row.payment_id}}" @click="$emit('navigate')">View original refund {{row.recovery.refund_id ? '#'+row.recovery.refund_id : 'payment'}} <ArrowUpRight :size="14"/></router-link>
+ </template>
  <h3>Related records</h3>
  <nav>
   <router-link v-if="row.customer_id && can(CAP.VIEW_CUSTOMER_WALLETS)" :to="{path:'/customer-wallets',query:{customer:row.customer_id}}">Customer wallet · Credit #{{row.credit_id}} <ArrowUpRight/></router-link>

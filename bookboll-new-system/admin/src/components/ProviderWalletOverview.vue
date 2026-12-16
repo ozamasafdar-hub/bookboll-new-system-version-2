@@ -4,8 +4,8 @@ import {Wallet, CalendarClock, ChevronDown, ArrowUpRight, Clock3, Landmark, Circ
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import WalletDrawer from './WalletDrawer.vue'
 
-const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object})
-const emit=defineEmits(['processing','payouts','entry','report'])
+const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,reviewable:Boolean})
+const emit=defineEmits(['processing','payouts','entry','report','available','review'])
 const panel=ref('')
 const recoveryFilter=ref('all')
 const debts=computed(()=>props.overview?.debts||[])
@@ -23,16 +23,16 @@ const frequency=v=>v==='twice_monthly'?'Twice monthly':'Monthly'
 const ready=computed(()=>props.bank.bank_last4 && props.bank.auto_payout!==false && !schedule.value?.paused)
 const cards=computed(()=>{
   const b=props.balances
-  const next=b.next_wednesday && b.next_wednesday_minor>0
+
   return [
     {label:'Available for payout',icon:Wallet,amount:b.month_end_minor,action:'calculation',
       hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?'Next request · '+localDate(schedule.value.request_date):'Cleared funds'},
-    {label:'Processing',icon:Clock3,amount:b.under_process_minor,action:'processing',
-      hint:next?money(b.next_wednesday_minor)+' expected '+date(b.next_wednesday+'T12:00:00Z'):b.under_process_minor?'Awaiting clearance':'Nothing pending'},
-    {label:'Payout in progress',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
+    {label:'Under process',icon:Clock3,amount:b.under_process_minor,action:'processing',
+      hint:'View pending entries'},
+    {label:'In transfer',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
       hint:b.payout_processing_minor?money(b.payout_processing_minor)+' transferring':b.payout_review_minor?'Awaiting approval':'View requests'},
     {label:'Owed to Bookboll',icon:HandCoins,amount:b.owed_minor,action:'debt',hint:b.owed_minor?'Cleared earnings repay this':'View recovery history'},
-    {label:'Sent to bank',icon:CircleCheck,amount:b.payout_sent_minor,action:'sent',hint:'All payout periods'}
+
   ]
 })
 function activate(key){
@@ -52,14 +52,18 @@ function open(id){panel.value='';emit('entry',id)}
       <small>{{card.hint}}</small>
     </button>
   </div>
+  <div v-if="reviewable" class="pw-review">
+    <button class="btn btn-primary" @click="emit('review')">Review payout <ArrowUpRight :size="15"/></button>
+  </div>
   <div v-if="schedule" class="pw-schedule">
     <CalendarClock :size="19" aria-hidden="true"/>
     <div>
-      <b>{{frequency(schedule.frequency)}} · {{Number(schedule.period_start.slice(-2))}}–{{localDate(schedule.period_end,true)}}</b>
-      <small v-if="ready">Request on {{localDate(schedule.request_date,true)}} · Bookboll approves each transfer</small>
+      <b>Next payout period · {{Number(schedule.period_start.slice(-2))}}–{{localDate(schedule.period_end,true)}}</b>
+      <small v-if="ready">{{frequency(schedule.frequency)}} · Request on {{localDate(schedule.request_date,true)}}</small>
       <small v-else>{{bank.bank_last4?'Automatic requests paused':'Add a receiving bank to enable payouts'}}</small>
       <small v-if="schedule.minimum_minor">Balances below {{money(schedule.minimum_minor)}} carry forward.</small>
     </div>
+    <button class="pw-included" v-if="wallet.id!=='unsettled'" @click="emit('available')">View cleared entries <ArrowUpRight :size="15"/></button>
     <span v-if="schedule.next_frequency!==schedule.frequency">{{frequency(schedule.next_frequency)}} from {{localDate(schedule.effective_month+'-01',true)}}</span>
   </div>
   <div class="pw-toolbar">
@@ -77,6 +81,7 @@ function open(id){panel.value='';emit('entry',id)}
     <p v-if="balances.owed_minor">Future cleared earnings cover the {{money(balances.owed_minor)}} owed before a new payout.</p>
     <p v-else-if="balances.available_minor<0">A pending payout exceeds cleared funds. Bookboll will review it.</p>
     <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
+    <p>Cleared entries carry over between periods. Pending requests are deducted once.</p>
     <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}}.<template v-if="schedule"> Period closes {{localDate(schedule.period_end,true)}} ({{schedule.timezone}}).</template> New refunds or cleared sales may change this amount.</p>
     <p v-if="balances.processing_costs_pending">Waiting for final processing costs before a payout can be requested.</p>
   </div>
@@ -105,7 +110,7 @@ function open(id){panel.value='';emit('entry',id)}
 </template>
 <style scoped>
 .pw-summary{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin:10px 0 18px}
-.pw-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--border)}
+.pw-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--border)}
 .pw-summary button,.pw-debts button{color:var(--info-ink);font:inherit;cursor:pointer;border:0;background:transparent;display:flex;align-items:center;gap:6px;padding:0;text-align:start}
 .pw-cards button{background:var(--surface);padding:19px 15px;flex-direction:column;align-items:stretch;color:var(--text);gap:9px;overflow-wrap:anywhere}
 .pw-cards .calculation,.pw-cards button:hover{background:color-mix(in srgb,var(--primary) 7%,var(--surface))}
@@ -143,7 +148,10 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-debts progress::-webkit-progress-value{background:var(--positive-ink);border-radius:8px}
 .pw-debts progress::-moz-progress-bar{background:var(--positive-ink);border-radius:8px}
 .pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:5px;accent-color:var(--positive-ink);margin:8px 0 16px}
-@media(max-width:1200px){.pw-cards{grid-template-columns:repeat(4,minmax(0,1fr))}.pw-cards .calculation{grid-column:1/-1;gap:4px}.pw-cards .calculation strong{font-size:25px}}
+.pw-review{padding:0 15px 14px;background:var(--surface)}
+.pw-review .btn{background:var(--primary);color:white;min-height:42px;padding:8px 15px}
+.pw-schedule .pw-included{color:var(--info-ink);margin-inline-start:auto;min-height:42px}
+@media(max-width:1200px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:800px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pw-cards button{padding:14px 11px}.pw-toolbar button{min-height:42px}.pw-toolbar{gap:4px 14px;padding:9px 12px}}
 @media(max-width:600px){
  .pw-cards button{gap:5px;padding:12px}
@@ -154,5 +162,5 @@ function open(id){panel.value='';emit('entry',id)}
 }
 .pw-schedule{display:flex;gap:10px;align-items:center;padding:14px 18px;border-top:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.5}
 .pw-schedule svg{color:var(--info-ink);flex:none}.pw-schedule small{display:block}.pw-schedule span{font-size:12px;color:var(--info-ink);background:var(--info-bg);padding:5px 10px;border-radius:8px;margin-left:auto}
-@media(max-width:620px){.pw-schedule{display:grid;grid-template-columns:auto 1fr;padding:12px;align-items:start}.pw-schedule span{grid-column:2;margin-left:0;justify-self:start}}
+@media(max-width:620px){.pw-schedule .pw-included{grid-column:2;margin:0}.pw-schedule{display:grid;grid-template-columns:auto 1fr;padding:12px;align-items:start}.pw-schedule span{grid-column:2;margin-left:0;justify-self:start}}
 </style>

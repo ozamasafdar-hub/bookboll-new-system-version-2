@@ -658,6 +658,11 @@ it('guarantees credit after provider funds were paid out and records the shortfa
     $body=['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit','customer_agreed'=>true];
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',$body)->assertOk();
+    $this->getJson('/api/admin/bookboll-balance')->assertOk()->assertJsonPath('data.balances.advanced_minor',4000)
+        ->assertJsonPath('data.balances.recovered_minor',0)->assertJsonPath('data.balances.provider_advances_minor',4000);
+    $this->getJson('/api/admin/bookboll-balance/statement?movement=advance')->assertOk()
+        ->assertJsonPath('data.entries.data.0.recovery.owed_minor',4000)
+        ->assertJsonPath('data.entries.data.0.payment_id',$this->payment->id);
     expect($this->account->entries()->where('type','credit_refund_advance')->sum('amount_minor'))->toBe('-4000')
         ->and(\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->sum('amount_minor'))->toBe('4000')
         ->and(app(\App\Services\BookbollWallet::class)->balances($this->account)['negative_minor'])->toBe(-3600)

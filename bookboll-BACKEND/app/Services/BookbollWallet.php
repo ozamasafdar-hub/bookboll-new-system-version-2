@@ -152,11 +152,15 @@ class BookbollWallet
         $net=$cash-$reserved-$a->reserve_minor;
         $recorded=(int)$rows->sum('amount_minor')+(int)$local->sum('amount_minor');
         $sales=(int)$rows->sum('amount_minor')+(int)$local->whereIn('type',self::CREDIT_EARNINGS)->sum('amount_minor');
-        $advances=\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->whereNull('voided_at')
-            ->get(['amount_minor','conversion'])->sum(fn($d)=>max(0,$d->amount_minor-(int)($d->conversion['collected_minor']??0)));
+        $debts=\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->whereNull('voided_at')
+            ->get(['amount_minor','conversion']);
+        $advanced=(int)$debts->sum('amount_minor');
+        $advances=(int)$debts->sum(fn($d)=>max(0,$d->amount_minor-(int)($d->conversion['collected_minor']??0)));
         return [
             'cash_minor'=>$cash, 'available_minor'=>max(0,$net), 'operating_minor'=>max(0,$net),
             'sales_net_minor'=>$sales,'provider_advances_minor'=>$advances,'statement_minor'=>$recorded,
+            'advanced_minor'=>$advanced,'recovered_minor'=>$advanced-$advances,
+            'in_transfer_minor'=>$reserved-$fxReserved,
             'uncleared_minor'=>$recorded-$cash,
             'negative_minor'=>min(0,$net),
             'under_process_minor'=>max(0,(int)$rows->sum('under_process_minor')+$contractHold+$creditHold),
@@ -236,6 +240,7 @@ class BookbollWallet
             'description'=>$e->description,'created_at'=>$e->created_at,'amount_minor'=>$e->amount_minor,
             'available_minor'=>$held?0:$e->amount_minor,'under_process_minor'=>$held?$e->amount_minor:0,'state'=>$e->type==='customer_credit_bank_refund' ? match($bankRefunds[$e->metadata['credit_bank_refund_id']??0]??'unknown') { 'succeeded'=>'Completed', 'failed','canceled'=>'Failed · credit restored', default=>'Under process' } : ($held?'Under process':'Completed'),
             'type'=>$e->type,'transfer_id'=>$e->transfer_id,'channel'=>null,'currency'=>'AUD',
+            'advance_key'=>$e->type==='credit_refund_advance' ? $e->event_key : null,
             'metadata'=>$e->metadata,'stripe_availability'=>null,'handover'=>$handovers[$e->metadata['handover_lot_id']??0]??null,
             'statement_conversion'=>$conversions[$e->id]??null,
             ]);

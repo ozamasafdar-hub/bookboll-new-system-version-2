@@ -222,7 +222,8 @@ class BookbollBalanceController extends Controller
         if(!empty($d['from'])) $q->whereDate('created_at','>=',$d['from']);
         if(!empty($d['to'])) $q->whereDate('created_at','<=',$d['to']);
         if(!empty($d['search'])) $q->where(fn($q)=>$q->where('id',$d['search'])->orWhere('external_id',$d['search'])->orWhere('notes','like','%'.addcslashes($d['search'],'%_\\').'%'));
-        return sendSuccess('Company bank transfers',['entries'=>$q->orderBy(['date'=>'created_at','amount'=>'debit_minor','transaction'=>'id','balance'=>'debit_minor','status'=>'status'][$d['sort']??'date'],$d['direction']??'desc')->orderBy('id',$d['direction']??'desc')->paginate(25)]);
+        $sent=(int)(clone $q)->where('status','sent')->sum(\Illuminate\Support\Facades\DB::raw('debit_minor-fee_minor'));
+        return sendSuccess('Company bank transfers',['sent_minor'=>$sent,'entries'=>$q->orderBy(['date'=>'created_at','amount'=>'debit_minor','transaction'=>'id','balance'=>'debit_minor','status'=>'status'][$d['sort']??'date'],$d['direction']??'desc')->orderBy('id',$d['direction']??'desc')->paginate(25)]);
     }
 
     public function simulate(Request $r, BookbollTreasury $service)
