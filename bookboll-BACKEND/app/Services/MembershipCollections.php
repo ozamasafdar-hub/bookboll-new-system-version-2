@@ -368,6 +368,19 @@ class MembershipCollections
             && (int) $charge['amount_captured'] === $cash && strtoupper($charge['currency']) === $order->currency),
             409, 'Stripe payment does not match this membership fee.');
 
+        // Checkout and invoice snapshots may include the refunded total but omit
+        // the rows that identify returns of previously issued customer credit.
+        if ($cash && (!empty($charge['refunds']['has_more']) ||
+            (int)($charge['amount_refunded'] ?? 0) > collect($charge['refunds']['data'] ?? [])->sum('amount'))) {
+            $full = app(StripeRefundGateway::class)->charge($charge['id'], null);
+            abort_unless(($full['id'] ?? null) === $charge['id'] && ($full['currency'] ?? null) === $charge['currency']
+                && (int)($full['amount_captured'] ?? 0) === $cash && isset($full['amount_refunded'], $full['refunds']['data']),
+                409, 'Membership refund evidence does not match this charge.');
+            // Keep the expanded balance transaction from checkout for fee allocation.
+            $charge['refunds'] = $full['refunds'];
+            $charge['amount_refunded'] = $full['amount_refunded'];
+        }
+
         // Stripe can dispute a test or real charge before its payment webhook creates our receipt.
         // Fetch current dispute evidence before acquiring ledger locks or posting provider funds.
         $dispute = !empty($charge['disputed']) ? app(StripeWalletGateway::class)->dispute($charge['id']) : null;

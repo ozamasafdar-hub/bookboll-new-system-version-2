@@ -114,6 +114,18 @@ it('reconciles a membership card return once when the processor total arrives be
     expect(fn()=>$ledger->reconcile($payment,$abbreviated))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
     expect($statement()['available_minor'])->toBe(3000);
 
+    // A charge.refunded webhook also refreshes the membership via Checkout.
+    // Its abbreviated snapshot must not undo the verified card allocation.
+    $order=MembershipCollection::where('payment_id',$payment->id)->sole();
+    $intent=['id'=>'pi_auditmember','status'=>'succeeded','latest_charge'=>$abbreviated];
+    $before=$wallet->entries()->count();
+    foreach ([1,2] as $attempt) {
+        expect(app(MembershipCollections::class)->settle($order->fresh(),$intent))->toBe('paid');
+    }
+    expect($statement()['available_minor'])->toBe(3000)
+        ->and($statement()['refund_pending_minor'])->toBe(7000)
+        ->and($wallet->entries()->count())->toBe($before);
+
     // A separate external refund still removes backing, including during recovery.
     $charge['refunds']['data'][]=['id'=>'re_external','charge'=>$payment->charge_id,'currency'=>'qar','amount'=>1000,'status'=>'succeeded'];
     $charge['amount_refunded']=1000;
