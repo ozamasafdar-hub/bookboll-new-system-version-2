@@ -1,7 +1,7 @@
 import { equivalentLabel, entryQuote, earningsQuote } from './settlementEstimates.js'
 import { walletMoney } from './walletDirectory.js'
 
-const sameCurrencyQuote = (original, wallet, factor) => original === wallet
+const sameCurrencyQuote = (original, wallet, factor) => original && original === wallet
   ? { currency: wallet, factor: Number(factor), originalMinor: 1, audMinor: 1 } : null
 
 export function walletEntryQuote(entry, currency, factor = 100) {
@@ -17,7 +17,7 @@ export function walletEarningsQuote(row) {
   if (row.statement_conversion) return row.statement_conversion
   const meta = row.metadata || {}
   if (meta.credit_use_id) return null
-  if (meta.conversion?.amount_minor > 0 && meta.original_amount_minor > 0)
+  if (/^[A-Z]{3}$/i.test(meta.original_currency) && meta.conversion?.amount_minor > 0 && meta.original_amount_minor > 0)
     return {currency: meta.original_currency, factor: currencyFactor(meta.original_currency),
       originalMinor: meta.original_amount_minor, audMinor: meta.conversion.amount_minor}
   return earningsQuote(row) || sameCurrencyQuote(row.original_currency, row.currency, row.original_factor)
@@ -37,6 +37,8 @@ export function walletAmountLabels({minor, currency = 'AUD', factor = 100, quote
     Math.sign(Number(value)) === Math.sign(Number(minor))
   recordedMinor = directionMatches(recordedMinor) ? recordedMinor : undefined
   allocatedMinor = directionMatches(allocatedMinor) ? allocatedMinor : undefined
+  // Historical entries can have settlement amounts without checkout metadata.
+  if (quote && (!/^[A-Z]{3}$/i.test(quote.currency) || !Number.isInteger(Math.log10(quote.factor)) || quote.factor < 1 || quote.factor > 1e6)) quote = null
   const same = quote?.currency === currency
   // Same-currency records need no conversion or approximation, including net amounts.
   let original = same ? wallet : equivalentLabel(minor, quote, recordedMinor, allocatedMinor)

@@ -1,7 +1,13 @@
 <script setup>
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {ShieldCheck, CircleAlert, LockKeyhole, ArrowDownLeft, ArrowUpRight, Undo2, Users, CreditCard, ChevronDown, Search, LockOpen} from 'lucide-vue-next'
+import {ShieldCheck, CircleAlert, LockKeyhole, ArrowUpRight, ChevronDown, ChevronRight, Search} from 'lucide-vue-next'
+import WalletAmount from './WalletAmount.vue'
+import WalletMovement from './WalletMovement.vue'
+import WalletDrawer from './WalletDrawer.vue'
+import WalletTrace from './WalletTrace.vue'
+import {poolQuote} from '../lib/walletMovements.js'
+import {walletStatusTone} from '../lib/walletAmounts.js'
 import {apiFetch} from '../lib/api.js'
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import {movements} from '../lib/creditPool.js'
@@ -9,17 +15,18 @@ import RecordLinks from './RecordLinks.vue'
 
 defineEmits(['open'])
 const route=useRoute(),router=useRouter()
-const icons={issued:ArrowDownLeft,host:Users,reserved:LockKeyhole,released:LockOpen,spent:ArrowUpRight,returned:Undo2,bank:CreditCard}
+
 const buckets=[
  ['cleared_minor','Cleared'],['pending_minor','Pending release'],['reserved_minor','At checkout'],
  ['return_pending_minor','Restoring credit'],['card_pending_minor','Returning to cards']
 ]
 const filters=ref({}),data=ref(null),busy=ref(false),error=ref(''),selected=ref(null)
 const matched=computed(()=>data.value?.difference_minor===0 && data.value?.activity_difference_minor===0)
-const signed=(n,c='AUD',factor=100)=>(n>0?'+':'')+money(n,c,factor)
+
+const signed=n=>(n>0?'+':'')+money(n)
 const date=at=>new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
 function destination(row){
- if(row.credit_kind==='bank') return row.state==='Credit restored'?'Customer wallet':'Original card'
+ if(row.credit_kind==='bank') return row.state==='Credit restored'?'Customer wallet':row.amount_minor<0?'Original card':'Card refund hold'
  if(row.credit_kind==='reserved')return 'Checkout hold'
  if(row.credit_kind==='spent'){
    if(row.operator==='event_host')return 'Host credit and Bookboll fees'
@@ -90,29 +97,36 @@ defineExpose({reload})
    <template v-else>
     <div class="pool-grid pool-labels"><span>Movement</span><span>Customer</span><span>Pool change</span><span>Balance after</span></div>
     <article v-for="row in data.entries.data" :key="row.key">
-     <button class="pool-grid pool-row" :aria-expanded="selected===row.key" @click="selected=selected===row.key?null:row.key">
-      <span class="pool-type"><i><component :is="icons[row.credit_kind]" :size="17"/></i><span><b>{{row.description}}</b><small>{{date(row.created_at)}}</small></span></span>
-      <span class="pool-person">{{row.customer || 'Customer #'+row.customer_id}}<small>Credit #{{row.credit_id}} · {{row.state}}</small></span>
+     <div class="pool-grid pool-row">
+      <span class="pool-type"><WalletMovement ledger="pool" :row="row" :title="row.description"/><small>{{date(row.created_at)}}</small></span>
+      <span class="pool-person">{{row.customer || 'Customer #'+row.customer_id}}<small>Credit #{{row.credit_id}}</small><span class="pool-state" :data-tone="walletStatusTone(row.state)">{{row.state}}</span></span>
       <span class="pool-change" :class="{gain:row.amount_minor>0,loss:row.amount_minor<0}">
-       <b>{{signed(row.amount_minor)}}</b>
-       <small v-if="!row.amount_minor">{{money(row.related_minor)}} moved within pool</small>
-       <small v-else-if="row.native_minor!=null && row.native_currency!=='AUD'">{{signed(row.native_minor,row.native_currency,row.native_factor)}}</small>
+       <WalletAmount :minor="row.amount_minor" :quote="poolQuote(row)" :recorded-minor="row.native_minor" signed/>
+       <small v-if="!row.amount_minor">{{money(row.related_minor)}} within pool</small>
       </span>
       <span class="pool-running"><small>Balance after</small>{{money(row.balance_after_minor)}}</span>
-      <ChevronDown :size="16"/>
-     </button>
-     <div class="pool-trace" v-if="selected===row.key">
+      <button type="button" class="pool-open" :aria-label="'View '+row.description+' for credit #'+row.credit_id" aria-haspopup="dialog" @click="selected=row.key"><ChevronRight :size="17"/></button>
+     </div>
+     <WalletDrawer v-if="selected===row.key" :title="row.description" :subtitle="date(row.created_at)" @close="selected=null">
+      <div class="pool-movement">
+       <div><b>{{row.customer || 'Customer #'+row.customer_id}}</b><small>{{row.state}}</small></div>
+       <WalletAmount :minor="row.amount_minor" :quote="poolQuote(row)" :recorded-minor="row.native_minor" signed/>
+      </div>
+      <WalletTrace :row="row" ledger="pool"/>
+      <div class="pool-trace">
       <b>{{destination(row)}}</b>
+      <p v-if="row.amount_minor===0">{{money(row.related_minor)}} held or released within the pool</p>
       <p v-if="row.credit_kind==='host'">Host earnings stay in Bookboll credit. They cannot be returned to a card.</p>
       <p v-if="row.credit_kind==='spent' && row.provider_share_minor!=null">Provider share {{money(row.provider_share_minor)}} · Bookboll fee {{money(row.sale_fee_minor)}}</p>
       <p v-if="row.event_id">Event #{{row.event_id}}</p>
       <p v-if="row.native_minor!=null">Source amount {{money(Math.abs(row.native_minor),row.native_currency,row.native_factor)}}</p>
       <nav aria-label="Related credit records">
-       <button @click="$emit('open',row.customer_id)">Open wallet <ArrowUpRight :size="14"/></button>
+       <button @click="selected=null;$emit('open',row.customer_id)">Open wallet <ArrowUpRight :size="14"/></button>
        <RouterLink v-if="row.source_payment_id" :to="{path:'/payments',query:{payment:row.source_payment_id}}">Original payment #{{row.source_payment_id}} <ArrowUpRight :size="14"/></RouterLink>
       </nav>
       <RecordLinks v-if="row.credit_payment_id || row.booking_id || row.member_id" :member-id="row.member_id" :booking-id="row.booking_id" :payment-id="row.credit_payment_id" current="pool"/>
      </div>
+     </WalletDrawer>
     </article>
     <footer v-if="data.entries.last_page>1">
       <button class="btn" :disabled="query.page<=1" @click="apply(query.page-1)">Previous</button>
@@ -127,7 +141,7 @@ defineExpose({reload})
 <style scoped>
 .pool{container-type:inline-size;display:grid;gap:16px;color:var(--text);font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .pool section{background:var(--surface);border:1px solid var(--border);border-radius:14px;min-width:0}
-.pool-summary,.pool-total span,.pool-check b,summary,.pool-type,.pool-trace nav,footer,.pool-trace nav>*{display:flex;align-items:center;gap:9px}
+.pool-summary,.pool-total span,.pool-check b,summary,.pool-trace nav,footer,.pool-trace nav>*{display:flex;align-items:center;gap:9px}
 .pool-summary{justify-content:space-between;flex-wrap:wrap;gap:18px;padding:22px}
 .pool-total,.pool-check{display:grid;gap:6px}
 .pool-total>strong{font-size:clamp(24px,3.2vw,32px);letter-spacing:-.7px;line-height:1.25}
@@ -154,9 +168,27 @@ input,select,.btn{min-height:42px}
 .pool-grid{display:grid;align-items:center;grid-template-columns:1.7fr 1.1fr 1fr 1fr 16px;gap:16px;padding:14px 10px;text-align:start}
 .pool-labels{background:var(--bg);border-radius:8px;padding-block:10px}
 .pool-row{width:100%;font:inherit;font-size:13px;line-height:1.45;background:transparent;border:0;color:inherit;cursor:pointer}
-.pool-row:hover,.pool-row[aria-expanded=true],.pool-trace{background:color-mix(in srgb,var(--primary) 5%,var(--surface))}
+.pool-row:hover,.pool-row:focus-within,.pool-trace{background:color-mix(in srgb,var(--primary) 5%,var(--surface))}
 article+article{border-top:1px solid var(--border)}
-.pool-type i{display:grid;place-items:center;flex:none;width:34px;height:34px;background:var(--info-bg);color:var(--info-ink);border-radius:10px}
+.pool-row{position:relative;isolation:isolate}
+.pool-row>*{min-width:0}
+.pool-type :deep(.movement-info){position:relative;z-index:2}
+.pool-type>small{padding-inline-start:37px}
+.pool-open{border:0;color:var(--info-ink);background:transparent;display:grid;place-items:center;padding:0;cursor:pointer}
+.pool-open::after{content:"";position:absolute;inset:0;z-index:1}
+.pool-open:focus-visible::after{outline:2px solid var(--info-ink);outline-offset:-2px}
+.pool-state{font-size:12px;display:inline-block;margin-top:4px;font-weight:600}
+.pool-state[data-tone=warning]{color:var(--warning-ink)}
+.pool-state[data-tone=success]{color:var(--positive-ink)}
+.pool-state[data-tone=danger]{color:var(--danger-ink)}
+.pool-change{font-weight:650}
+.pool-movement{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;overflow-wrap:anywhere}
+.pool-movement small{display:block;font-size:13px;color:var(--text-secondary);margin-top:5px}
+.pool-movement .wallet-amount{font-size:20px;font-weight:700;align-items:flex-end}
+.pool-trace{border-radius:12px;line-height:1.55}
+.pool-trace nav{display:flex;gap:10px}
+.pool-trace nav>*{display:inline-flex;align-items:center;gap:5px}
+.pool-trace nav button{color:var(--info-ink);font-weight:650}
 .pool-change,.pool-running,.pool-labels span:nth-child(n+3){text-align:end}
 .pool-running small{display:none}
 .loss{color:var(--danger-ink)}
@@ -172,7 +204,7 @@ footer{margin-top:12px;justify-content:space-between}
  .pool-row{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-areas:"type change" "person balance";padding:14px 3px;gap:10px;position:relative}
  .pool-type{grid-area:type;align-items:flex-start}.pool-change{grid-area:change}.pool-person{grid-area:person;padding-inline-start:24px}
  .pool-running{grid-area:balance}.pool-running small{display:block;margin:0}
- .pool-row>svg{position:absolute;bottom:25px;inset-inline-start:3px}
- .pool small{font-size:12px}.pool-type i{width:24px;height:24px;border-radius:6px}
+ .pool-open{position:absolute;inset:0;width:100%;height:100%}.pool-open svg{position:absolute;bottom:25px;inset-inline-start:3px}
+ .pool small{font-size:12px}.pool-type>small{padding-inline-start:0}.pool-row .pool-type{grid-column:1/-1}.pool-row{grid-template-areas:"type type" "person change" "person balance"}
 }
 </style>
