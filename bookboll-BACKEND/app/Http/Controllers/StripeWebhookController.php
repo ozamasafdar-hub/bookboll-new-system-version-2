@@ -39,6 +39,15 @@ class StripeWebhookController extends Controller
 
         try {
             $this->stripeService->handleWebhookEvent($event);
+            if (in_array($event->type, ['charge.refunded','refund.created','refund.updated','refund.failed'], true)) {
+                $object = $event->data->object;
+                $charge = $event->type === 'charge.refunded';
+                \Illuminate\Support\Facades\DB::table('refund_deliveries')->insertOrIgnore([
+                    'event_id' => $event->id, 'event_type' => $event->type,
+                    'charge_id' => $charge ? $object->id : $object->charge,
+                    'refund_id' => $charge ? null : $object->id, 'received_at' => now(),
+                ]);
+            }
         } catch (\Throwable $e) {
             Log::error('Stripe webhook handler failed', [
                 'type'  => $event->type,

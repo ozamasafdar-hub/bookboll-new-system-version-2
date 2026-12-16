@@ -257,6 +257,40 @@ it('does not expose another business connected payment or allow forged detail ID
     $this->getJson('/api/admin/payments/'.$other->id.'/details')->assertNotFound();
 });
 
+it('rechecks the entire charge after a timeout without initiating another refund', function () {
+    $this->payment->forceFill(['payment_intent_id'=>'pi_fixture'])->saveQuietly();
+    [$path,$body]=bankRefundForTest();
+    $this->gateway->timeout=true;
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','unknown');
+    $check='/api/admin/customer-wallets/payments/'.$this->payment->id.'/reconciliation';
+    $this->getJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    $history=&$this->gateway->data['refunds'];
+    $history['has_more']=true;
+    $history['data'][0]+=['payment_intent'=>'pi_fixture','balance_transaction'=>['source'=>'re_fixture','net'=>-4000,'currency'=>'aud']];
+    $this->postJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    $history['has_more']=false;
+    $history['data'][]=$history['data'][0];
+    $this->postJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    array_pop($history['data']);
+    $history['data'][0]['amount']--;
+    $this->postJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    expect(\App\Models\CustomerCreditBankRefund::sole()->status)->toBe('unknown');
+    $history['data'][0]['amount']++;
+    foreach (['super_admin','admin'] as $role) {
+        $actor=User::factory()->create(['status'=>User::ACTIVE]);
+        $actor->assignRole($role);
+        $this->actingAs($actor)->postJson($check)->assertOk()->assertJsonPath('data.verified',true)
+            ->assertJsonPath('data.returned_minor',10000)->assertJsonPath('data.card_status','Card refunded');
+    }
+    expect($this->gateway->calls)->toBe(1)->and(creditBalanceForTest())->toBe(0);
+    foreach (['provider_admin','platform_staff'] as $role) {
+        $actor=User::factory()->create(['status'=>User::ACTIVE]);
+        $actor->assignRole($role);
+        $this->actingAs($actor)->getJson($check)->assertForbidden();
+        $this->postJson($check)->assertForbidden();
+    }
+});
+
 it('keeps issued credit separate from pending and failed bank conversion', function () {
     [$path,$body]=bankRefundForTest();
     $this->gateway->resultStatus='pending';

@@ -25,11 +25,12 @@ class StripeRefundGateway
         }
         abort_unless($chargeId, 422, 'Stripe has no captured charge for this payment.');
         $charge = $client->charges->retrieve($chargeId, ['expand'=>['refunds.data.balance_transaction','refunds.data.failure_balance_transaction']], $options)->toArray();
-        if (!empty($charge['refunds']['has_more'])) {
+        if (!isset($charge['refunds']['data']) || !empty($charge['refunds']['has_more'])) {
             $charge['refunds']['data'] = [];
             foreach ($client->refunds->all(['charge' => $chargeId, 'limit' => 100, 'expand'=>['data.balance_transaction','data.failure_balance_transaction']], $options)->autoPagingIterator() as $refund) {
                 $charge['refunds']['data'][] = $refund->toArray();
             }
+            $charge['refunds']['has_more'] = false;
         }
         return $charge;
     }

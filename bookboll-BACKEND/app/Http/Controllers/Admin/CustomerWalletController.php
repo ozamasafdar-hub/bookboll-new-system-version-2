@@ -9,6 +9,11 @@ use Illuminate\Support\Facades\DB;
 
 class CustomerWalletController extends Controller
 {
+    public function reconciliation(Request $request, int $id, \App\Services\RefundReconciliation $service)
+    {
+        return sendSuccess('Payment reconciliation', $service->inspect($request->user(), $id, $request->isMethod('post')));
+    }
+
     public function index(Request $r,CustomerBookingCredit $service)
     {
         $d=$r->validate(['search'=>'nullable|string|max:100','sort'=>'nullable|in:name,available,pending,refunds','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1','currency'=>'nullable|regex:/^[A-Z]{3}$/']);
@@ -24,13 +29,19 @@ class CustomerWalletController extends Controller
                 foreach($keys as $key) $total[$key]=(int)$balances->sum($key);
                 return $total;
             });
+        $variance = null;
+        if (!$search && \App\Support\AccessScope::isGlobal($r->user()) && \App\Services\RefundReconciliation::allowed($r->user())) {
+            $ledger = $rows->sum(fn($row) => $row['available_minor'] + $row['pending_minor']
+                + $row['reserved_minor'] + $row['refund_pending_minor']);
+            $variance = $service->protectedPool()['protected_minor'] - $ledger;
+        }
         $currency=$d['currency']??null;
         if($currency) $rows=$rows->filter(fn($row)=>in_array($currency,array_column($row['balances'],'currency'),true));
         $sortCurrency=$currency?:($byCurrency->count()===1?$byCurrency->keys()->first():null);
         $value=$sort==='name'||!$sortCurrency ? 'name' : fn($row)=>collect($row['balances'])->firstWhere('currency',$sortCurrency)[$sort];
         $rows=$rows->sortBy($value,SORT_REGULAR,($d['direction']??'asc')==='desc');
         $totals=[];foreach($keys as $key)$totals[$key]=(int)$rows->sum($key);
-        return sendSuccess('Customer wallets',['currency'=>'AUD','totals'=>$totals,'currency_totals'=>$byCurrency->values(),'total'=>$rows->count(),'page'=>(int)($d['page']??1),'per_page'=>25,'data'=>$rows->forPage((int)($d['page']??1),25)->values()]);
+        return sendSuccess('Customer wallets',['pool_difference_minor'=>$variance,'currency'=>'AUD','totals'=>$totals,'currency_totals'=>$byCurrency->values(),'total'=>$rows->count(),'page'=>(int)($d['page']??1),'per_page'=>25,'data'=>$rows->forPage((int)($d['page']??1),25)->values()]);
     }
     public function show(int $id,CustomerBookingCredit $service)
     {
@@ -43,6 +54,9 @@ class CustomerWalletController extends Controller
             $entry['bank_refund_eligible']=$source && $entry['state']==='available' && $entry['remaining_minor']>0
                 && $entry['remaining_backing_aud_minor']>0 && \App\Services\CustomerCreditBankRefunds::eligibleSource($source);
             $entry['payment_type']=$source?->payment?->source_type;
+            if ($source?->payment?->charge_id && \App\Services\RefundReconciliation::allowed(request()->user())) {
+                $entry['reconciliation_payment_id']=$source->payment_id;
+            }
             if ($entry['bank_refund_eligible']) $entry['refund_fee_payer']=$source->payment->paymentRefund->feePayer();
             if($entry['source_type']==='refund_credit')$entry['refund_consent']=['recorded_by'=>$meta['consented_by']??null,'recorded_at'=>$meta['consented_at']??null];
         }

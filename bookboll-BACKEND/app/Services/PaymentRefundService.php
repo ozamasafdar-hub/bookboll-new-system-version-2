@@ -111,7 +111,18 @@ final class PaymentRefundService
             $authorized = $this->report->authorizedQuery($actor)->whereIn('id', $payments->modelKeys())->count();
             abort_unless($authorized === $payments->count(), 403, 'This Stripe payment includes records outside your access.');
         }
-        $currency = strtoupper($charge['currency']);
+        [$sum, $scopedAmount] = $this->chargeTotals($payments, $currency = strtoupper($charge['currency']), $bookingScope);
+        abort_unless($sum === (int)$charge['amount'], 422, 'The Stripe charge amount does not match all linked records. Review the payment before refunding.');
+        if ($bookingScope) $payments = $payments->where('booking_id', $bookingScope)->values();
+        if ($actor && $bookingScope) abort_unless($payments->isNotEmpty()
+            && $this->report->authorizedQuery($actor)->whereIn('id',$payments->modelKeys())->count()===$payments->count(),403,'This booking is outside your refund access.');
+        $facts = $this->facts($payments);
+        $fingerprint = hash('sha256', json_encode([$charge['id'], $account, $charge['amount'], $charge['amount_refunded'] ?? 0, $facts]));
+        return compact('charge','account','payments','currency','fingerprint','facts','scopedAmount');
+    }
+
+    public function chargeTotals($payments, string $currency, ?int $bookingScope = null): array
+    {
         $sum = 0;
         $scopedAmount = 0;
         foreach ($payments->groupBy(fn ($p) => $p->booking_id ? 'b'.$p->booking_id : ($p->subscription_id ? 's'.$p->subscription_id : 'p'.$p->id)) as $group) {
@@ -125,13 +136,7 @@ final class PaymentRefundService
                 if ($bookingScope && (int) $booking?->id === $bookingScope) $scopedAmount += $minor;
             }
         }
-        abort_unless($sum === (int)$charge['amount'], 422, 'The Stripe charge amount does not match all linked records. Review the payment before refunding.');
-        if ($bookingScope) $payments = $payments->where('booking_id', $bookingScope)->values();
-        if ($actor && $bookingScope) abort_unless($payments->isNotEmpty()
-            && $this->report->authorizedQuery($actor)->whereIn('id',$payments->modelKeys())->count()===$payments->count(),403,'This booking is outside your refund access.');
-        $facts = $this->facts($payments);
-        $fingerprint = hash('sha256', json_encode([$charge['id'], $account, $charge['amount'], $charge['amount_refunded'] ?? 0, $facts]));
-        return compact('charge','account','payments','currency','fingerprint','facts','scopedAmount');
+        return [$sum, $scopedAmount];
     }
 
     public function preview($actor, int $id, ?int $bookingScope = null): array

@@ -1,6 +1,7 @@
 <script setup>
 const currencyFactor=c=>10**new Intl.NumberFormat(undefined,{style:"currency",currency:c||"AUD"}).resolvedOptions().maximumFractionDigits
 import RefundMethodChoice from './RefundMethodChoice.vue'
+import RefundTimeline from './RefundTimeline.vue'
 import RefundAttribution from './RefundAttribution.vue'
 import PaymentCostBreakdown from './PaymentCostBreakdown.vue'
 import PromotionBreakdown from './PromotionBreakdown.vue'
@@ -79,9 +80,9 @@ const facts = computed(() => [
   ['Payment for', paymentPurpose(display.value.source ? display.value : current.value)],
   ['Payment origin', display.value.sales_origin && display.value.sales_origin!=='mixed' ? labelFor(salesOrigins,display.value.sales_origin) : display.value.channel === 'mixed' ? 'Multiple sources' : labelFor(channelOptions, display.value.channel || current.value.channel)],
 ])
-async function load(row = active.value, original = false) {
+async function load(row = active.value, original = false, keepHistory = false) {
   const id = ++request
-  active.value = row; data.value = null; error.value = ''; loading.value = true
+  active.value = row; if (!keepHistory) data.value = null; error.value = ''; loading.value = true
   refundOpen.value = false; refundPreview.value = null; refundError.value = ''
   collection.value = null; collectionError.value = ''
   try {
@@ -187,6 +188,7 @@ onBeforeUnmount(() => { request++ })
           </div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
+        <RefundTimeline v-if="data?.reconciliation_payment_id && !refundOpen" :key="data.reconciliation_payment_id" :payment-id="data.reconciliation_payment_id" @checked="load(active,false,true); emit('changed')"/>
         <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
           <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
           <p v-if="refund.delivery_method==='bookboll_credit'">{{money(refund.credit_amount_minor/currencyFactor(refund.credit_currency),refund.credit_currency)}} credited instantly to the customer’s Bookboll wallet.</p><p v-else-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>

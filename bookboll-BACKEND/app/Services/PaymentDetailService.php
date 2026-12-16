@@ -206,6 +206,7 @@ final class PaymentDetailService
             'online_group'=>$shared && $shared['kind'] === 'online' ? array_intersect_key($shared, array_flip(['amount','currency','booking_count','scoped'])) : null,
             'connected_transactions'=>array_values(array_filter($rows, fn ($r) => (string)$r['id'] !== (string)$current['id'])),
             'refund_source_payment_id'=>$refundSource->id,
+            'reconciliation_payment_id'=>$source->method === 'online' && $source->charge_id && RefundReconciliation::allowed($actor) ? $source->id : null,
             'refund_review'=>\Illuminate\Support\Facades\DB::table('payment_refund_reviews')->where('payment_id',$source->id)->first(['status','reason','created_at']),
             'provider_offline_refunds_only'=>AccessScope::isProviderScoped($actor),
             'provider_refund_review_allowed'=>PaymentRefundAccess::canRefund($actor)
