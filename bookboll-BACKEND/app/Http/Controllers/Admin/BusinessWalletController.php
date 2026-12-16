@@ -56,6 +56,9 @@ class BusinessWalletController extends Controller
         abort_if($selected && !$businesses->contains('id',$selected),404);
         $businessIds = $selected ? [$selected] : $businesses->modelKeys();
         $wallets = BusinessWallet::whereIn('business_id', $businessIds)->orderBy('currency')->get();
+        $owned = BusinessSupport::session() ? collect() : $businesses
+            ->filter(fn ($business) => BusinessOwnership::owns($r->user(), $business))->keyBy('id');
+        $recipient = static fn ($bank) => array_intersect_key($bank ?? [], ['bank_name'=>true,'holder'=>true]);
         $directory = $admin && !$selected && $r->boolean('directory')
             ? app(\App\Services\BusinessWalletDirectory::class)->summaries($wallets) : null;
         $settling = \App\Models\Payment::whereIn('financial_context->business_id', $businessIds)
@@ -77,9 +80,12 @@ class BusinessWalletController extends Controller
             'businesses' => $businesses->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'currency' => $b->country?->currency?->code ?: 'QAR',
                 'bank_last4' => substr($b->wallet_bank_profile['bank']['iban'] ?? $b->wallet_bank_profile['bank']['account'] ?? '', -4),
                 'bank_country' => $b->wallet_bank_profile['bank']['country'] ?? null, 'auto_payout' => $b->wallet_bank_profile['auto_payout'] ?? true,
-                'can_edit_bank' => ! BusinessSupport::session() && BusinessOwnership::owns($r->user(), $b)]),
+                'can_edit_bank' => $owned->has($b->id),
+                'recipient' => $owned->has($b->id) ? $recipient($b->wallet_bank_profile['bank'] ?? []) : null]),
             'pending_debts' => $debts->map(fn ($d) => ['id'=>$d->id, 'business_id'=>$d->business_id, 'booking_id'=>$d->booking_id, 'member_id'=>$receiptMembers->get($receiptIds->get($d->id)), 'receipt_id'=>$receiptMembers->has($receiptIds->get($d->id)) ? $receiptIds->get($d->id) : null, 'booking_ref'=>$d->type==='membership_fee'?'Offline membership collection':$d->booking?->booking_id, 'currency'=>$d->currency, 'amount_minor'=>$d->amount_minor, 'minor_factor'=>Money::factor($d->currency), 'created_at'=>$d->created_at]),
-            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(), $directory?->get($w->id) ?? ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w)], ['minor_factor' => Money::factor($w->currency)])),
+            'wallets' => $wallets->map(fn ($w) => array_merge($w->toArray(),
+                ['recipient'=>$owned->has($w->business_id) ? $recipient($w->bank_details) : null],
+                $directory?->get($w->id) ?? ['basis'=>$w->entries()->where('metadata->settlement_version', 2)->exists() ? 'stripe_settlement' : 'original_records', 'balances' => $ledger->balances($w)], ['minor_factor' => Money::factor($w->currency)])),
             'pending_payouts' => $admin ? BusinessWalletPayout::with('wiseTransfer')->whereIn('wallet_id', $wallets->modelKeys())
                 ->where(fn($q)=>$q->where('status','pending')->orWhereHas('wiseTransfer',fn($q)=>$q->whereIn('status',['return_pending','needs_review','cancellation_pending'])->whereNull('resolved_at')))
                 ->oldest('id')->get()->map(function ($p) use ($wallets, $businesses) {

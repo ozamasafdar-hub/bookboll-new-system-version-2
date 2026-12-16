@@ -87,6 +87,39 @@ it('discovers only masked external AUD sandbox recipients before configuration i
     expect(BookbollTreasuryTransfer::count())->toBe(0);
 });
 
+it('links an existing company AUD recipient only after a masked review and a fresh identity check', function ($scenario) {
+    config(['bookboll_balance.sandbox_token'=>'test','bookboll_balance.sandbox_profile_id'=>1,'bookboll_balance.sandbox_balance_id'=>2]);
+    $recipient=['id'=>45,'profileId'=>1,'currency'=>'AUD','country'=>'AU','active'=>true,'isInternal'=>false,
+        'name'=>['fullName'=>'QA Company'],'details'=>['bsbCode'=>'062000','accountNumber'=>'12345678','bankName'=>'QA bank']];
+    $next=match($scenario){
+        'inactive'=>['active'=>false], 'profile'=>['profileId'=>8], 'internal'=>['isInternal'=>true],
+        'same tail'=>['details'=>['accountNumber'=>'99995678']], 'routing'=>['details'=>['bsbCode'=>'062001']],
+        'holder'=>['name'=>['fullName'=>'Changed']], default=>[],
+    };
+    Http::fake(['*/accounts/45'=>Http::sequence()->push($recipient)->push(array_replace_recursive($recipient,$next))->push($recipient)]);
+    $url='/api/admin/bookboll-balance';
+    $review=$this->getJson("$url/sandbox-recipients?recipient_id=45")->assertOk()->assertJsonPath('data.last4','5678');
+    expect($review->getContent())->not->toContain('12345678')->not->toContain('062000');
+    $body=['recipient_id'=>45,'review'=>$review->json('data.review')];
+    $this->postJson("$url/payout-banks",$body)->assertUnprocessable();
+    $body['confirmed']=true;
+    if(in_array($scenario,['valid','existing'])){
+        if ($scenario==='existing') {
+            $existing=$this->postJson("$url/payout-banks",['holder'=>'QA Company','routing'=>'062000','account'=>'12345678','bank_name'=>'QA bank'])->assertOk();
+        }
+        $saved=$this->postJson("$url/payout-banks",$body)->assertOk()->assertJsonPath('data.banks.0.linked',true);
+        if (isset($existing)) $saved->assertJsonPath('data.default_id',$existing->json('data.default_id'));
+        expect($saved->getContent())->not->toContain('12345678')->not->toContain('062000');
+        $this->postJson("$url/payout-banks",$body)->assertUnprocessable();
+        $this->getJson("$url/payout-banks")->assertJsonCount(1,'data.banks');
+    } else {
+        $this->postJson("$url/payout-banks",$body)->assertConflict();
+        $this->getJson("$url/payout-banks")->assertJsonCount(0,'data.banks');
+    }
+    Http::assertNotSent(fn ($r)=>$r->method()==='POST');
+    expect(BookbollTreasuryTransfer::count())->toBe(0);
+})->with(['valid','existing','inactive','profile','internal','same tail','routing','holder']);
+
 it('disables sandbox recipient discovery outside preview and rejects invalid pagination', function () {
     $this->getJson('/api/admin/bookboll-balance/sandbox-recipients?seek=-1')->assertUnprocessable();
     config(['preview.workspace'=>false]);

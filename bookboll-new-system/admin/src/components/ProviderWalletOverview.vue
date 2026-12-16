@@ -4,7 +4,7 @@ import {Wallet, CalendarClock, ChevronDown, ArrowUpRight, Clock3, Landmark, Circ
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import WalletDrawer from './WalletDrawer.vue'
 
-const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,reviewable:Boolean})
+const props=defineProps({wallet:Object,balances:Object,overview:Object,bank:Object,reviewable:Boolean,needsAttention:Boolean})
 const emit=defineEmits(['processing','payouts','entry','report','available','review'])
 const panel=ref('')
 const recoveryFilter=ref('all')
@@ -29,8 +29,8 @@ const cards=computed(()=>{
       hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?'Next request · '+localDate(schedule.value.request_date):'Cleared funds'},
     {label:'Under process',icon:Clock3,amount:b.under_process_minor,action:'processing',
       hint:'View pending entries'},
-    {label:'In transfer',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
-      hint:b.payout_processing_minor?money(b.payout_processing_minor)+' transferring':b.payout_review_minor?'Awaiting approval':'View requests'},
+    {label:props.needsAttention || b.available_minor<0 && b.awaiting_payout_minor>0?'Payout on hold':'In transfer',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
+      hint:props.needsAttention || b.available_minor<0 && b.awaiting_payout_minor>0?'Needs attention · View requests':b.payout_processing_minor?money(b.payout_processing_minor)+' transferring':b.payout_review_minor?'Awaiting approval':'View requests'},
     {label:'Owed to Bookboll',icon:HandCoins,amount:b.owed_minor,action:'debt',hint:b.owed_minor?'Cleared earnings repay this':'View recovery history'},
 
   ]

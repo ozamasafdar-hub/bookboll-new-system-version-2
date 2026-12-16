@@ -24,7 +24,7 @@ class BookbollTreasury
     private function bankSummary(array $bank): array
     {
         return [
-            'id'=>$bank['id'], 'holder'=>$bank['holder'], 'bank_name'=>$bank['bank_name'],
+            'id'=>$bank['id'], 'holder'=>$bank['holder'], 'bank_name'=>$bank['bank_name'], 'linked'=>$bank['linked'] ?? false,
             'country'=>$bank['country'] ?? (isset($bank['routing']) ? 'AU' : null), 'currency'=>$bank['currency'] ?? 'AUD',
             'last4'=>$bank['last4'] ?? substr($bank['account'], -4),
         ];
@@ -43,7 +43,26 @@ class BookbollTreasury
         return DB::transaction(function () use ($account, $input) {
             $account = BookbollTreasuryAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
             $banks = $account->payout_banks ?? [];
-            if (isset($input['type'])) {
+            if (isset($input['recipient_id'])) {
+                $input = $this->wise->companyRecipient((int)$input['recipient_id'], $input['review']);
+                foreach ($banks as $index => $bank) {
+                    $sameAccount = ($bank['routing'] ?? null) === $input['routing'] && ($bank['account'] ?? null) === $input['account'];
+                    if ($sameAccount && empty($bank['sandbox_recipient_id'])) {
+                        abort_unless(trim($bank['holder']) === $input['holder'], 409, 'Check the account holder on the saved bank before linking.');
+                        $linked = $input + ['id'=>$bank['id']];
+                        $banks[$index] = $linked;
+                        $account->payout_banks = $banks;
+                        if (($account->bank['id'] ?? null) === $bank['id']) $this->useBank($account, $linked);
+                        $account->save();
+                        return $this->bankSummary($linked);
+                    }
+                    abort_if((($bank['sandbox_profile_id'] ?? null) === $input['sandbox_profile_id']
+                        && ($bank['sandbox_recipient_id'] ?? null) === $input['sandbox_recipient_id'])
+                        || ($bank['identity'] ?? null) === $input['identity']
+                        || $sameAccount,
+                        422, 'This recipient is already saved. Choose it from Saved banks.');
+                }
+            } elseif (isset($input['type'])) {
                 $input = $this->wise->registerInternationalBank($input);
                 foreach ($banks as $bank) {
                     abort_if(($bank['identity'] ?? null) === $input['identity'], 422, 'This bank account has already been saved.');
@@ -372,6 +391,7 @@ class BookbollTreasury
                     abort_if($this->balances($t->account)['negative_minor']<0,409,'The payout balance changed. Review this transfer.');
                 }
                 $connection=$this->verifiedConnection($t->bank_snapshot);
+                abort_unless($connection['bank'] === $t->bank_snapshot, 409, 'The approved recipient changed. Funding is on hold.');
                 app(PayoutReconciliation::class)->requireCoverage($connection['available_minor']);
                 $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
                 return true;

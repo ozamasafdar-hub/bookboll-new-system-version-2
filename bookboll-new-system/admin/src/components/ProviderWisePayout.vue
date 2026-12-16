@@ -46,12 +46,12 @@ onUnmounted(() => clearInterval(timer))
     <p v-if="!current && !resolved">Review the saved bank account, payout amount and Wise transfer fee before approving.</p>
     <template v-if="current">
       <dl v-if="current.status==='returned'" class="wise-amounts"><div><dt>Original payout</dt><dd>{{money(current.debit_minor)}}</dd></div><div class="recipient-amount"><dt>Credited to wallet</dt><dd>{{money(current.returned_minor)}}</dd></div><div><dt>Not returned by Wise</dt><dd>{{money(current.unreturned_minor)}}</dd></div></dl>
-      <dl v-else-if="!resolved" class="wise-amounts"><div><dt>Wallet amount</dt><dd>{{ money(current.debit_minor) }}</dd></div><div><dt>Quoted Wise fee</dt><dd>{{ money(current.fee_minor) }}</dd></div><div class="recipient-amount"><dt>Bank amount</dt><dd>{{ money(current.target_minor) }}</dd></div></dl>
+      <dl v-else-if="!resolved" class="wise-amounts"><div><dt>Wallet debit</dt><dd>{{ money(current.debit_minor) }}</dd></div><div><dt>Quoted Wise fee</dt><dd>{{ money(current.fee_minor) }}</dd></div><div class="recipient-amount"><dt>Recipient gets</dt><dd>{{ money(current.target_minor) }}</dd></div></dl>
       <p v-if="current.status==='returned'">The confirmed return has been credited to this wallet. The original payout stays in its history. No replacement is sent automatically.</p>
       <p v-else-if="resolved">The reservation is released. No money was sent from this request. This period will not be retried automatically.</p>
       <p v-else-if="current.status==='return_pending'">This payout was stopped or returned. Its funds remain reserved or deducted until Wise confirms the return. Refresh checks the transfer and its balance statement.</p>
       <p v-else-if="current.status==='cancellation_pending'">Wise has not confirmed cancellation yet. The money remains reserved.</p>
-      <p v-else-if="!current.submitted_at">The transfer fee is included in the wallet amount and deducted from the provider’s payout. This AUD transfer has no currency conversion.</p>
+      <p v-else-if="!current.submitted_at">The fee comes out of the wallet debit. The recipient gets AUD.</p>
       <p v-else-if="!current.sent_at">The payout is reserved while Wise processes the transfer. Its status will update here automatically.</p>
       <p v-else>Wise has sent the transfer. The receipt is available in payout history. Your bank may take additional time to credit the account.</p>
       <p v-if="current.external_id" class="transfer-ref">Wise transfer #{{ current.external_id }} <span v-if="current.synced_at">· Checked {{ new Date(current.synced_at).toLocaleString() }}</span></p>

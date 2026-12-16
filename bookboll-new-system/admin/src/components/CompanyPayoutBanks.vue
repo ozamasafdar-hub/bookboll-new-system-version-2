@@ -1,10 +1,49 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Check, Landmark, Plus, X } from 'lucide-vue-next'
+import PayoutRecipient from './PayoutRecipient.vue'
+import { Check, Landmark, Plus, X, Link2, ArrowLeft, ShieldCheck } from 'lucide-vue-next'
 import { dialogFocus as vDialogFocus } from '../lib/dialogFocus.js'
 
-const props = defineProps({ request: { type: Function, required: true }, sandbox: Boolean, wallet: Boolean })
+const props = defineProps({ request: { type: Function, required: true }, sandbox: Boolean, wallet: Boolean, canTransfer: Boolean })
 const emit = defineEmits(['close', 'changed', 'transfer'])
+const directory=ref(null), nextPage=ref(null), candidate=ref(null), ownership=ref(false)
+const browsing=ref(false)
+async function wiseRequest(query, accept) {
+  if (busy.value) return
+  busy.value=true
+  error.value=''
+  notice.value=''
+  try { accept(await props.request('/sandbox-recipients',{query})) }
+  catch(e) { error.value=e.message }
+  finally { busy.value=false }
+}
+function browse(more=false) {
+  browsing.value=true
+  candidate.value=null
+  ownership.value=false
+  return wiseRequest(more ? {seek:nextPage.value} : {}, page=>{
+    directory.value=[...(more ? directory.value : []), ...page.recipients]
+    nextPage.value=page.next
+  })
+}
+function inspect(bank) {
+  ownership.value=false
+  return wiseRequest({recipient_id:bank.id}, result=>{candidate.value=result})
+}
+async function linkRecipient() {
+  if(!candidate.value || !ownership.value || busy.value)return
+  const {id,review}=candidate.value
+  await refresh('',{method:'POST',body:{recipient_id:id,review,confirmed:true}},'Wise recipient linked.')
+  ownership.value=false
+  candidate.value=null
+  if(!error.value){ browsing.value=false;directory.value=null }
+}
+function backToBanks(){
+  if(busy.value)return
+  if(candidate.value){candidate.value=null;ownership.value=false}
+  else {browsing.value=false;cancelAdd()}
+  error.value=''
+}
 const banks = ref(null)
 const defaultId = ref(null)
 const adding = ref(false)
@@ -18,6 +57,7 @@ const countries = ref([])
 const bankCountry = ref('')
 const currency = ref('')
 const useLocalBsb = ref(true)
+const supportedCountries = computed(()=>props.sandbox ? countries.value : countries.value.filter(c=>c.code==='AU'))
 const domestic = computed(() => currency.value === 'AUD' && useLocalBsb.value)
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' })
 const routes = ref([])
@@ -92,7 +132,7 @@ async function refresh(path = '', options, successMessage = '') {
     const result = await props.request('/payout-banks' + path, options)
     banks.value = result.banks
     defaultId.value = result.default_id
-    adding.value = !result.banks.length
+    adding.value = false
     if (successMessage) {
       form.value = emptyBank()
       currency.value = ''; bankCountry.value = ''
@@ -122,7 +162,7 @@ function selectBank(bank) {
   refresh('/' + bank.id + '/default', { method: 'PUT' }, bank.bank_name + ' is now the default payout bank.')
 }
 async function prepare(bank) {
-  if (busy.value) return
+  if (busy.value || !props.sandbox || !props.canTransfer) return
   busy.value = true
   error.value = ''
   notice.value = ''
@@ -157,27 +197,53 @@ onMounted(async () => {
   <div class="modal-backdrop" @click.self="close">
     <section class="modal company-banks" v-dialog-focus="close" role="dialog" aria-modal="true" aria-labelledby="company-banks-title">
       <header class="modal-header">
-        <div><h2 id="company-banks-title">Payout recipients</h2><p>Start with the country where the bank account is held.</p></div>
+        <div><h2 id="company-banks-title">Payout recipients</h2><p>Bookboll balance · {{sandbox?'Wise sandbox':'Company banks'}}</p></div>
         <button class="btn" type="button" aria-label="Close payout bank settings" :disabled="busy" @click="close"><X :size="18"/></button>
       </header>
       <div class="modal-body">
         <p v-if="error" role="alert">{{error}} <button v-if="!banks" type="button" class="btn" @click="refresh()">Retry</button></p>
         <p v-if="notice" role="status">{{notice}}</p>
         <p v-if="!banks && busy" role="status">Loading payout banks…</p>
-        <ul v-if="banks?.length">
-          <li v-for="bank in banks" :key="bank.id">
-            <Landmark :size="19" aria-hidden="true"/>
-            <div><strong>{{bank.bank_name}}</strong><small>{{bank.holder}} · {{bank.currency}}<template v-if="bank.last4"> · ending {{bank.last4}}</template></small></div>
-            <button v-if="sandbox" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">{{wallet ? "Pay out" : "Test transfer"}}</button>
-            <span v-if="bank.id===defaultId" class="selected"><Check :size="14"/> Default</span>
-            <button v-else type="button" class="btn" :disabled="busy" :aria-label="'Make '+bank.bank_name+' ending '+bank.last4+' the default'" @click="selectBank(bank)">Make default</button>
-            <button type="button" class="btn" :disabled="busy" :aria-label="'Remove account ending '+bank.last4" @click="remove(bank)">Remove</button>
-          </li>
-        </ul>
-        <button v-if="banks && !adding" type="button" class="btn btn-primary" :disabled="busy" @click="adding=true;notice=''"><Plus :size="16"/> Add bank account</button>
+        <button v-if="browsing || adding" type="button" class="btn recipient-back" :disabled="busy" @click="backToBanks"><ArrowLeft :size="15"/> {{candidate?'Wise recipients':'Payout recipients'}}</button>
+        <template v-if="banks && !adding && !browsing">
+          <h3>{{banks.length?'Saved banks':'Choose a payout destination'}}</h3>
+          <article class="saved-recipient" v-for="bank in banks" :key="bank.id">
+            <PayoutRecipient :bank="bank" :label="bank.linked?'Linked from Wise':''">
+              <span v-if="bank.id===defaultId" class="selected"><Check :size="14"/> Default</span>
+            </PayoutRecipient>
+            <div class="recipient-actions">
+              <button v-if="sandbox && canTransfer" type="button" class="btn btn-primary" :disabled="busy" @click="prepare(bank)">{{wallet?'Review payout':'Test transfer'}}</button>
+              <button v-if="bank.id!==defaultId" type="button" class="btn" :disabled="busy" @click="selectBank(bank)">Make default</button>
+              <button type="button" class="btn remove-bank" :disabled="busy" :aria-label="'Remove account ending '+bank.last4" @click="remove(bank)">Remove</button>
+            </div>
+          </article>
+          <button v-if="sandbox" type="button" class="btn recipient-option" :disabled="busy" @click="browse()">
+            <Link2 :size="19"/><span>Link a Wise recipient<small>{{directory===null?'Australian accounts · Wise not checked yet':'Check Wise again for eligible AUD accounts'}}</small></span>
+          </button>
+          <button type="button" class="btn recipient-option" :disabled="busy" @click="adding=true;notice='';error=''">
+            <Plus :size="19"/><span>Add bank account<small>Enter the receiving bank details</small></span>
+          </button>
+        </template>
+        <template v-if="browsing && !candidate">
+          <h3>Wise recipients · AUD</h3>
+          <p v-if="busy" role="status">Checking Wise…</p>
+          <button v-if="error" type="button" class="btn" :disabled="busy" @click="browse()">Check again</button>
+          <p v-if="!busy && !error && !directory?.length">{{nextPage?'No eligible recipients on this page.':'No eligible external AUD accounts found.'}}</p>
+          <PayoutRecipient v-for="item in directory" :key="item.id" :bank="item">
+            <button type="button" class="btn" :disabled="busy" @click="inspect(item)">Review</button>
+          </PayoutRecipient>
+          <button v-if="nextPage" type="button" class="btn" :disabled="busy" @click="browse(true)">Load more</button>
+        </template>
+        <template v-if="candidate">
+          <h3>Confirm recipient</h3>
+          <PayoutRecipient :bank="candidate" label="Wise sandbox"/>
+          <label class="recipient-check"><input type="checkbox" v-model="ownership"/>I confirm this account is for Bookboll company payouts.</label>
+          <small>{{banks.length?'Your default bank stays the same.':'This becomes the default bank.'}} Linking sends no money.</small>
+          <button type="button" class="btn btn-primary" :disabled="!ownership || busy" @click="linkRecipient"><ShieldCheck :size="17"/> Link recipient</button>
+        </template>
         <form v-if="adding" @submit.prevent="save" autocomplete="off">
           <h3>{{banks?.length?'Add another bank':'Add your first payout bank'}}</h3>
-          <label>Bank account country<select v-model="bankCountry" required @change="changeCountry"><option value="" disabled>Select bank account country</option><option v-for="country in countries" :key="country.code" :value="country.code">{{country.name}}</option></select></label>
+          <label>Bank account country<select v-model="bankCountry" required @change="changeCountry"><option value="" disabled>Select bank account country</option><option v-for="country in supportedCountries" :key="country.code" :value="country.code">{{country.name}}</option></select></label>
           <p v-if="currency" class="bank-currency"><Landmark :size="17"/><span>Receiving currency <strong>{{currency}} · {{currencyNames.of(currency)}}</strong></span></p>
           <template v-if="bankCountry && currency">
           <label v-if="currency === 'AUD' && sandbox">Bank details<select v-model="useLocalBsb" @change="changeCurrency"><option :value="true">Australian bank · BSB</option><option :value="false">Choose another Wise bank route</option></select></label>
@@ -203,7 +269,7 @@ onMounted(async () => {
           </template>
           <small v-if="!banks?.length">Your first bank account becomes the default.</small>
           <div class="bank-actions"><button class="btn btn-primary" :disabled="busy || gettingFields || (!domestic && (!routeType || !!routeError))">{{busy?'Saving…':'Save bank account'}}</button>
-            <button v-if="banks?.length" type="button" class="btn" :disabled="busy" @click="cancelAdd">Cancel</button></div>
+            <button type="button" class="btn" :disabled="busy" @click="cancelAdd">Cancel</button></div>
           </template>
         </form>
       </div>
@@ -220,10 +286,17 @@ onMounted(async () => {
 .bank-currency strong { display:block;color:var(--text);margin-top:3px; }
 .company-banks h3,.company-banks p { margin:0; }
 .company-banks .numbers { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-.company-banks ul { list-style:none; padding:0; margin:0; }
-.company-banks li { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--border); }
-.company-banks li div { flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }
-.company-banks small { display:block; color:var(--text-secondary); }
+.company-banks .recipient-option{width:100%;justify-content:flex-start;text-align:start;white-space:normal;padding:14px;line-height:1.5;color:var(--info-ink);gap:12px}
+.company-banks .recipient-back{justify-self:start;border:0;padding-inline:0;color:var(--info-ink)}
+.company-banks .recipient-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.company-banks .remove-bank{color:var(--danger-ink);margin-inline-start:auto}
+.company-banks .recipient-check{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}
+.company-banks .recipient-check input{width:18px;height:18px;flex:none;margin-top:2px}
+.company-banks small{display:block;color:var(--text-secondary);font-weight:400}
+.company-banks .modal-body>*{min-width:0}
+.company-banks .btn{min-height:42px}
+.company-banks .modal-header p{font-size:13px;color:var(--text-secondary)}
+.company-banks .modal-body{grid-template-columns:minmax(0,1fr)}
 .company-banks .selected,.bank-actions { display:flex; align-items:center; gap:6px; }
 .company-banks .selected,.company-banks [role=status] { color:var(--positive-ink); }
 .company-banks [role=alert] { color:var(--danger-ink); }

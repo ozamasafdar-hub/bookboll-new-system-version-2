@@ -86,6 +86,21 @@ class BookbollBalanceController extends Controller
     public function addPayoutBank(Request $r, BookbollTreasury $service)
     {
         $this->authorizeActor($r);
+        if ($r->has('recipient_id')) {
+            $data = $r->validate(['recipient_id'=>'required|integer|min:1','review'=>'required|string|size:64','confirmed'=>'accepted']);
+        } else {
+            $data = $this->validateNewBank($r);
+        }
+        $account = $service->account('recorded');
+        \Illuminate\Support\Facades\DB::transaction(function () use ($r, $service, $account, $data) {
+            $bank = $service->addPayoutBank($account, $data);
+            AccountAdministration::audit($r, isset($data['recipient_id']) ? 'treasury.bank_linked' : 'treasury.bank_added', 'treasury', $account->id, ['bank_id'=>$bank['id']]);
+        });
+        return sendSuccess('Company payout bank saved', $service->payoutBanks($account->refresh()));
+    }
+
+    private function validateNewBank(Request $r): array
+    {
         $data = $r->filled('currency') ? $r->validate([
             'bank_name'=>'required|string|max:150', 'currency'=>['required','regex:/^[A-Z]{3}$/D'],
             'type'=>'required|string|max:60', 'fields'=>'required|array|max:80', 'fields.*'=>'nullable|string|max:512',
@@ -101,12 +116,7 @@ class BookbollBalanceController extends Controller
             abort_unless($country && strtoupper((string)$country->currency?->code)===($data['currency']??'AUD'),422,'The receiving currency must match the selected bank account country.');
             abort_if(!$r->filled('currency') && $country->iso2!=='AU',422,'Australian bank details require an Australian bank account.');
         }
-        $account = $service->account('recorded');
-        \Illuminate\Support\Facades\DB::transaction(function () use ($r, $service, $account, $data) {
-            $bank = $service->addPayoutBank($account, $data);
-            AccountAdministration::audit($r, 'treasury.bank_added', 'treasury', $account->id, ['bank_id'=>$bank['id']]);
-        });
-        return sendSuccess('Company payout bank saved', $service->payoutBanks($account->refresh()));
+        return $data;
     }
 
     public function removePayoutBank(Request $r, string $bank, BookbollTreasury $service)
@@ -134,7 +144,8 @@ class BookbollBalanceController extends Controller
     public function sandboxRecipients(Request $r, WiseTreasuryGateway $wise)
     {
         $this->authorizeActor($r);
-        $d=$r->validate(['seek'=>'nullable|integer|min:1']);
+        $d=$r->validate(['seek'=>'nullable|integer|min:1','recipient_id'=>'sometimes|required|integer|min:1|prohibits:seek']);
+        if (isset($d['recipient_id'])) return sendSuccess('Verified Wise recipient', $wise->companyRecipient((int)$d['recipient_id']));
         return sendSuccess('Sandbox recipient setup', $wise->sandboxRecipients(isset($d['seek']) ? (int)$d['seek'] : null));
     }
 

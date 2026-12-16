@@ -351,6 +351,7 @@ it('stores encrypted bank details for owners only and logs only masked details',
     expect($w->fresh()->bank_details['account'])->toBe('123456789')->and(DB::table('business_wallets')->value('bank_details'))->not->toContain('123456789');
     $payload = $this->getJson('/api/admin/business-wallets')->assertOk()->getContent();
     expect($payload)->not->toContain('123456789')->not->toContain('021000021');
+    expect(json_decode($payload,true)['data']['wallets'][0]['recipient'])->toEqual(['holder'=>'QA Business','bank_name'=>'QA bank']);
     $co = User::factory()->create(['status' => 'active']);
     $co->assignRole('provider_admin');
     BusinessMembership::create(['business_id' => $this->business->id, 'user_id' => $co->id, 'role' => 'owner', 'scope' => 'all', 'status' => 'active']);

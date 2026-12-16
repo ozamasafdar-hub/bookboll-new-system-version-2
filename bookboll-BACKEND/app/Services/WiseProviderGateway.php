@@ -33,6 +33,15 @@ class WiseProviderGateway extends WiseTreasuryGateway
     {
         $this->guard($t);
         if (!$t->recipient_id) {
+            // A prior recipient is reusable only for the same wallet and full bank snapshot.
+            $previous = ProviderWiseTransfer::where('profile_id', $t->profile_id)
+                ->whereNotNull('recipient_id')->whereHas('payout', fn ($q) => $q->where('wallet_id', $t->payout->wallet_id))
+                ->latest('id')->first();
+            if ($previous && $previous->bank_snapshot === $t->bank_snapshot) {
+                $t->update(['recipient_id'=>$previous->recipient_id]);
+            }
+        }
+        if (!$t->recipient_id) {
             $b = $t->bank_snapshot;
             $r = $this->request('POST', 'accounts', ['currency'=>'AUD', 'type'=>'australian', 'profile'=>$t->profile_id,
                 'accountHolderName'=>$b['holder'], 'ownedByCustomer'=>false,
@@ -47,6 +56,11 @@ class WiseProviderGateway extends WiseTreasuryGateway
     public function verifyRecipient(ProviderWiseTransfer $t): void
     {
         $this->guard($t);
+        $company = \App\Models\BookbollTreasuryAccount::where('mode','recorded')->first();
+        abort_if($t->recipient_id === (int)config('bookboll_balance.sandbox_recipient_id')
+            || collect($company?->payout_banks)->contains(fn ($bank) =>
+                ($bank['sandbox_profile_id'] ?? null) === $t->profile_id && ($bank['sandbox_recipient_id'] ?? null) === $t->recipient_id),
+            409, 'This recipient is reserved for company payouts.');
         $r = $this->request('GET', 'accounts/'.$t->recipient_id); $b = $t->bank_snapshot;
         abort_unless((int)($r['id'] ?? 0) === $t->recipient_id && (int)($r['profileId'] ?? 0) === $t->profile_id
             && ($r['currency'] ?? '') === 'AUD' && ($r['active'] ?? false) && !($r['isInternal'] ?? true)

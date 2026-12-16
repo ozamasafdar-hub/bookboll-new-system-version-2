@@ -104,6 +104,9 @@ class ProviderWisePayouts
                 $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
                 abort_if($t->cancel_requested_at || $t->resolved_at,409,'This transfer is being cancelled and cannot be funded.');
                 if ($t->funding_attempted_at || $t->sent_at) return false;
+                abort_unless($t->bank_snapshot === $t->payout->bank_snapshot && $t->debit_minor === $t->payout->amount_minor,
+                    409, 'The approved payout changed. Funding is on hold.');
+                $this->wise->verifyRecipient($t);
                 // The submitted transfer already counts in poolReservations().
                 $this->payable($t->payout, $this->wise->cash());
                 $t->update(['funding_attempted_at'=>now()]);

@@ -52,6 +52,35 @@ beforeEach(function () {
 
 function providerQuote() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/quote')->assertOk()->json('data.wise'); }
 function providerSubmit($q) { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/submit',['confirmed'=>true,'fingerprint'=>$q['fingerprint']]); }
+it('reuses and verifies a previous recipient only for a matching wallet and bank snapshot', function () {
+    providerQuote();
+    $this->payout->update(['status'=>'cancelled']);
+    $this->payout=$this->wallet->payouts()->create(['cycle'=>now()->format('Y-m'), 'amount_minor'=>10000,'bank_snapshot'=>$this->bank,'sandbox_only'=>true]);
+    providerQuote();
+    $sent=collect(Http::recorded())->map(fn ($pair)=>$pair[0]);
+    expect($sent->filter(fn ($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/accounts'))->count())->toBe(1)
+        ->and($sent->filter(fn ($r)=>str_ends_with($r->url(),'/accounts/3'))->count())->toBe(2);
+});
+
+it('excludes provider recipients from company linking and blocks a provider from checking the company directory', function () {
+    providerQuote();
+    $url='/api/admin/bookboll-balance/sandbox-recipients?recipient_id=3';
+    $this->getJson($url)->assertConflict();
+    $this->actingAs($this->owner);
+    $this->getJson($url)->assertForbidden();
+    $this->postJson('/api/admin/bookboll-balance/payout-banks',['recipient_id'=>3])->assertForbidden();
+});
+
+it('blocks a changed recipient on a retry before funding a submitted transfer', function () {
+    $q=providerQuote();
+    $this->createFails=true;
+    providerSubmit($q)->assertStatus(502);
+    $this->createFails=false;
+    $this->recipientChanged=true;
+    providerSubmit($q)->assertConflict();
+    Http::assertNotSent(fn ($request)=>str_ends_with($request->url(),'/payments'));
+});
+
 function providerRefresh() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/refresh'); }
 function providerReturnStatement(int $returned=9800): array {
     return ['query'=>['currency'=>'AUD','accountId'=>2], 'transactions'=>[
@@ -239,7 +268,12 @@ it('checks the full provider debit without reserving a quote or counting the fee
 
 it('submits once and records one payout only after Wise reports sent', function () {
     $q=providerQuote(); providerSubmit($q)->assertOk(); providerSubmit($q)->assertOk();
-    Http::assertSentCount(8); // Check shared cash at reservation and again before funding.
+    // Recheck the recipient before funding. A repeat click must never create or fund twice.
+    Http::assertSentCount(9);
+    $sent=collect(Http::recorded())->map(fn ($pair) => $pair[0]);
+    expect($sent->filter(fn ($r)=>$r->method()==='POST' && str_ends_with($r->url(),'/transfers'))->count())->toBe(1)
+        ->and($sent->filter(fn ($r)=>str_ends_with($r->url(),'/payments'))->count())->toBe(1)
+        ->and($sent->filter(fn ($r)=>str_ends_with($r->url(),'/accounts/3'))->count())->toBe(3);
     expect($this->payout->fresh()->status)->toBe('pending');
     providerRefresh()->assertOk()->assertJsonPath('data.wise.status','processing');
     $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertOk(); providerRefresh()->assertOk();

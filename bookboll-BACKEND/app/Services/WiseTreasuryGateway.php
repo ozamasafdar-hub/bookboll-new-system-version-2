@@ -79,10 +79,35 @@ class WiseTreasuryGateway
         return ['profile_id'=>$query['profileId'], 'recipients'=>collect($r['content'])->filter(fn($a)=>
             isset($a['id']) && !in_array((int)$a['id'], $providerRecipients, true) &&
             ($a['profileId'] ?? null) === $query['profileId'] && ($a['currency'] ?? '') === 'AUD'
-            && ($a['active'] ?? false) && !($a['isInternal'] ?? true))->map(fn($a)=>[
+            && ($a['country'] ?? 'AU') === 'AU' && ($a['active'] ?? false) && !($a['isInternal'] ?? true))->map(fn($a)=>[
                 'id'=>$a['id'],'holder'=>data_get($a,'name.fullName'), 'currency'=>'AUD',
+                'country'=>$a['country'] ?? 'AU', 'bank_name'=>data_get($a,'details.bankName') ?: 'Australian bank',
                 'last4'=>substr((string)data_get($a,'details.accountNumber',''),-4),
             ])->values()->all(), 'next'=>$r['seekPositionForNext'] ?? null];
+    }
+
+    /** Only expose a masked preview. The directory response alone cannot authorize a link. */
+    public function companyRecipient(int $id, ?string $review = null): array
+    {
+        abort_unless($this->configured() && config('preview.workspace'), 423, 'Connect Wise sandbox first.');
+        $profile = (int)config('bookboll_balance.sandbox_profile_id');
+        abort_if($this->providerRecipients($profile, [$id]), 409, 'This recipient is reserved for provider payouts.');
+        $r = $this->request('GET', "accounts/$id");
+        $number = (string)data_get($r, 'details.accountNumber');
+        $routing = str_replace('-', '', (string)(data_get($r, 'details.bsbCode') ?? data_get($r, 'details.abartn')));
+        $holder = trim((string)data_get($r, 'name.fullName'));
+        abort_unless(($r['id'] ?? null) === $id && ($r['profileId'] ?? null) === $profile
+            && ($r['active'] ?? false) === true && ($r['isInternal'] ?? true) === false
+            && ($r['currency'] ?? '') === 'AUD' && ($r['country'] ?? 'AU') === 'AU'
+            && preg_match('/^[0-9]{6}$/D', $routing) && preg_match('/^[0-9]{5,10}$/D', $number) && $holder !== '',
+            409, 'Wise could not verify this external Australian account. Choose another recipient.');
+        $summary = ['holder'=>$holder, 'bank_name'=>trim((string)data_get($r,'details.bankName')) ?: 'Australian bank',
+            'country'=>'AU', 'currency'=>'AUD', 'last4'=>substr($number,-4)];
+        $proof = hash_hmac('sha256', json_encode([$profile,$id,$summary,$routing,$number,$r['hash'] ?? null], JSON_THROW_ON_ERROR), config('app.key'));
+        if ($review === null) return $summary + ['id'=>$id,'review'=>$proof];
+        abort_unless(hash_equals($proof, $review), 409, 'The recipient changed. Check the account again.');
+        return $summary + ['account'=>$number,'routing'=>$routing,'sandbox_profile_id'=>$profile,'sandbox_recipient_id'=>$id,
+            'linked'=>true,'identity'=>$this->recipientIdentity($r)];
     }
 
     private function providerRecipients(int $profileId, array $recipientIds): array
@@ -250,13 +275,17 @@ class WiseTreasuryGateway
         $balanceId = (int)config('bookboll_balance.sandbox_balance_id');
         $recipientId = $selectedRecipient ?? (int)config('bookboll_balance.sandbox_recipient_id');
         abort_unless($this->configured() && $recipientId > 0, 409, 'Connect Wise sandbox and select an AUD test bank.');
-        abort_if(!$savedBank && $this->providerRecipients($profile, [$recipientId]) !== [], 409,
+        abort_if($this->providerRecipients($profile, [$recipientId]) !== [], 409,
             'This bank is used for provider payouts. Select a company test bank.');
         $available = $this->sandboxCash($profile, $balanceId);
         $recipient = $this->request('GET',"accounts/$recipientId");
         abort_unless(($recipient['id'] ?? null) === $recipientId && ($recipient['profileId'] ?? null) === $profile
             && ($recipient['currency'] ?? '') === ($savedBank['currency'] ?? 'AUD') && ($recipient['active'] ?? false) && !($recipient['isInternal'] ?? true),409,'Wise requires an active external recipient in the selected currency.');
         $number = (string)data_get($recipient,'details.accountNumber','');
+        if ($savedBank['linked'] ?? false) {
+            abort_unless(($recipient['country'] ?? 'AU') === 'AU' && ($recipient['active'] ?? false) === true
+                && ($recipient['isInternal'] ?? true) === false, 409, 'The linked bank is no longer eligible.');
+        }
         if (isset($savedBank['identity'])) {
             abort_unless($savedBank['sandbox_profile_id'] === $profile && $savedBank['sandbox_recipient_id'] === $recipientId
                 && hash_equals($savedBank['identity'], $this->recipientIdentity($recipient)), 409, 'The saved Wise recipient changed. Add and review the recipient again.');
