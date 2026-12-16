@@ -38,7 +38,7 @@ export function movement(row, ledger) {
     return ['reversal','Credit returned','The sale was reversed to restore customer credit.']
   if(type==='booking_credit_income'||type==='event_credit_income'||kind==='credit_payment'||credit==='spent')
     return ['spent','Credit sale','The customer paid with protected credit. This wallet records its share of the sale.']
-  if(type==='customer_credit_bank_refund'||credit==='bank')
+  if(type==='card_settlement_difference'||type==='customer_credit_bank_refund'||credit==='bank')
     return ['refund','Card refund','This is the settlement adjustment for a refund to the original payment method.']
   if(type==='event_credit_forfeited')return ['fee','Retained payment','This event payment was retained under the cancellation rules.']
   if(kind==='refund_reversed'||type==='refund_failed'||type==='processor_recovery')
@@ -68,6 +68,15 @@ export function effect(row,ledger) {
   if(row.amount_minor==null)return 'Amount pending confirmation.'
   if(Number(row.amount_minor)===0)return 'No change to the '+name+'.'
   return (row.amount_minor<0?'Reduces':'Increases')+' the '+name+'.'
+}
+
+// A sale settles at checkout rates. The pool releases the original backing.
+export function poolExchange(row) {
+  if(row.credit_kind!=='spent' || !Number.isSafeInteger(row.sale_minor) || row.sale_minor<=0 ||
+     !Number.isSafeInteger(row.amount_minor) || row.amount_minor>=0)return null
+  const delta=row.sale_minor+row.amount_minor
+  if(!delta)return null
+  return {label:delta>0?'Bookboll covers':'Bookboll receives',minor:Math.abs(delta)}
 }
 
 export function traceAmounts(row) {

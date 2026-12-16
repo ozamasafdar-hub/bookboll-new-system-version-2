@@ -15,6 +15,12 @@ const route=useRoute()
 const poolView=computed(()=>route.query.tab==='pool')
 const poolPanel=ref(null)
 const bankRefund=ref(null),bankAmount=ref(''),bankReason=ref(''),bankError=ref(''),bankKey=ref('')
+function customerEscape(event){
+  // Let the expanded movement tooltip consume the first Escape.
+  if(event.target.closest?.('.movement-info[aria-expanded="true"]'))return
+  event.stopPropagation()
+  if(!review.value && !bankRefund.value)detail.value=null
+}
 function startBankRefund(entry){bankRefund.value=entry;const digits=new Intl.NumberFormat('en',{style:'currency',currency:entry.currency}).resolvedOptions().maximumFractionDigits;bankAmount.value=(entry.remaining_minor/10**digits).toFixed(digits);bankReason.value='Customer requested bank refund';bankError.value='';bankKey.value=crypto.randomUUID()}
 async function issueBankRefund(){
  if(busy.value || !canRefund.value || !bankRefund.value?.bank_refund_eligible)return
@@ -101,7 +107,7 @@ onBeforeUnmount(()=>{request++;clearTimeout(searchTimer)})
    <footer v-if="data?.total>25"><button class="btn btn-secondary" :disabled="page===1||loading" @click="page--;load()">Previous</button><span>Page {{ page }} of {{ Math.ceil(data.total/25) }}</span><button class="btn btn-secondary" :disabled="page*25>=data.total||loading" @click="page++;load()">Next</button></footer>
   </section>
   </template>
-  <Teleport to="body"><div v-if="detail" class="cw-backdrop" @click.self="!review && !bankRefund && (detail=null)"><section v-dialog-focus class="cw-drawer" role="dialog" aria-modal="true" aria-labelledby="cw-title" @keydown.esc.stop="!review && !bankRefund && (detail=null)"><header><div><small>Customer wallet</small><h2 id="cw-title">{{ detail.customer.name }}</h2><p>{{ detail.customer.email }}</p></div><button class="btn btn-secondary cw-close" aria-label="Close customer wallet" :disabled="busy || !!bankRefund || !!review" @click="detail=null"><X :size="20" /></button></header><div class="cw-body">
+  <Teleport to="body"><div v-if="detail" class="cw-backdrop" @click.self="!review && !bankRefund && (detail=null)"><section v-dialog-focus class="cw-drawer" role="dialog" aria-modal="true" aria-labelledby="cw-title" @keydown.esc="customerEscape"><header><div><small>Customer wallet</small><h2 id="cw-title">{{ detail.customer.name }}</h2><p>{{ detail.customer.email }}</p></div><button class="btn btn-secondary cw-close" aria-label="Close customer wallet" :disabled="busy || !!bankRefund || !!review" @click="detail=null"><X :size="20" /></button></header><div class="cw-body">
     <section v-for="item in detail.balances" :key="item.currency" class="cw-customer-balance">
      <div class="cw-total"><Wallet :size="22" /><span>Available credit</span><strong>{{money(item.available_minor,item.currency)}}</strong></div>
      <dl class="cw-balances"><div v-for="card in cards.slice(1)" :key="card.key"><dt>{{card.label}}</dt><dd>{{money(item[card.key],item.currency)}}</dd></div>

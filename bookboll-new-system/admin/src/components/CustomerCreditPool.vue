@@ -6,7 +6,7 @@ import WalletAmount from './WalletAmount.vue'
 import WalletMovement from './WalletMovement.vue'
 import WalletDrawer from './WalletDrawer.vue'
 import WalletTrace from './WalletTrace.vue'
-import {poolQuote} from '../lib/walletMovements.js'
+import {poolQuote,poolExchange} from '../lib/walletMovements.js'
 import {walletStatusTone} from '../lib/walletAmounts.js'
 import {apiFetch} from '../lib/api.js'
 import {walletMoney as money} from '../lib/walletDirectory.js'
@@ -105,7 +105,7 @@ defineExpose({reload})
        <small v-if="!row.amount_minor">{{money(row.related_minor)}} within pool</small>
       </span>
       <span class="pool-running"><small>Balance after</small>{{money(row.balance_after_minor)}}</span>
-      <button type="button" class="pool-open" :aria-label="'View '+row.description+' for credit #'+row.credit_id" aria-haspopup="dialog" @click="selected=row.key"><ChevronRight :size="17"/></button>
+      <button type="button" class="pool-open" :aria-label="'View '+row.description+' for credit #'+row.credit_id+', '+signed(row.amount_minor)+', '+date(row.created_at)" aria-haspopup="dialog" @click="selected=row.key"><ChevronRight :size="17"/></button>
      </div>
      <WalletDrawer v-if="selected===row.key" :title="row.description" :subtitle="date(row.created_at)" @close="selected=null">
       <div class="pool-movement">
@@ -118,6 +118,7 @@ defineExpose({reload})
       <p v-if="row.amount_minor===0">{{money(row.related_minor)}} held or released within the pool</p>
       <p v-if="row.credit_kind==='host'">Host earnings stay in Bookboll credit. They cannot be returned to a card.</p>
       <p v-if="row.credit_kind==='spent' && row.provider_share_minor!=null">Provider share {{money(row.provider_share_minor)}} · Bookboll fee {{money(row.sale_fee_minor)}}</p>
+      <p v-if="poolExchange(row)">Checkout total {{money(row.sale_minor)}} · {{poolExchange(row).label}} the {{money(poolExchange(row).minor)}} exchange difference.</p>
       <p v-if="row.event_id">Event #{{row.event_id}}</p>
       <p v-if="row.native_minor!=null">Source amount {{money(Math.abs(row.native_minor),row.native_currency,row.native_factor)}}</p>
       <nav aria-label="Related credit records">

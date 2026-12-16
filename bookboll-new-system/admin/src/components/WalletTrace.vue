@@ -19,6 +19,7 @@ const reference=computed(()=>props.row.payment_ref || props.row.payment?.payment
    <dt>Change</dt><dd :class="{gain:trace.delta>0,loss:trace.delta<0}">{{trace.delta>0?'+':''}}{{money(trace.delta)}}</dd>
    <dt>After</dt><dd :class="{loss:trace.after<0}">{{money(trace.after)}}</dd>
   </dl>
+  <p v-if="trace && ledger==='provider'" class="order-note">Balances follow posting order. Transaction dates can differ.</p>
   <footer v-if="reference || row.credit_id || row.id">
    <span v-if="reference">{{reference}}</span>
    <span v-if="row.credit_id">Credit #{{row.credit_id}}</span>
@@ -30,7 +31,7 @@ const reference=computed(()=>props.row.payment_ref || props.row.payment?.payment
 <style scoped>
 .movement-trace{padding:15px 16px;border:1px solid var(--border);background:var(--bg);border-radius:12px;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
-header span,footer{color:var(--text-secondary);font-size:12px}
+header span,footer,.order-note{color:var(--text-secondary);font-size:12px}
 p{line-height:1.55;margin:7px 0 0}
 .movement-trace dl,footer{border-top:1px solid var(--border);padding-top:12px;margin:12px 0 0}
 .movement-trace dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px}

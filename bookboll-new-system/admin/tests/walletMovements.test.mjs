@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {movement, effect, poolQuote, traceAmounts} from '../src/lib/walletMovements.js'
+import {movement, effect, poolQuote, poolExchange, traceAmounts} from '../src/lib/walletMovements.js'
 import {walletAmountLabels,walletEarningsQuote} from '../src/lib/walletAmounts.js'
 
 test('incomplete historical conversions show the recorded wallet amount alone',()=>{
@@ -24,6 +24,16 @@ test('a protected credit purchase shows opposite movements for pool and seller',
   assert.match(labels.secondary,/^-AUD\s40\.00/)
   assert.equal(poolQuote({...row,native_minor:10000}),null)
 })
+test('checkout differences belong to Bookboll and never change the recorded pool movement',()=>{
+  const use={credit_kind:'spent',amount_minor:-170,sale_minor:171,balance_after_minor:58097}
+  assert.deepEqual(poolExchange(use),{label:'Bookboll covers',minor:1})
+  assert.deepEqual(poolExchange({...use,sale_minor:167}),{label:'Bookboll receives',minor:3})
+  for(const sale_minor of [170,null,0,undefined])assert.equal(poolExchange({...use,sale_minor}),null)
+  assert.equal(poolExchange({...use,credit_kind:'reserved'}),null)
+  assert.equal(traceAmounts(use).delta,-170)
+  assert.equal(movement({type:'card_settlement_difference'},'company')[1],'Card refund')
+})
+
 test('holds keep the balance flat and a card return changes it only on settlement',()=>{
   const hold={amount_minor:0,credit_kind:'bank',native_currency:'QAR',native_minor:5000,balance_after_minor:10000}
   assert.equal(poolQuote(hold),null)
