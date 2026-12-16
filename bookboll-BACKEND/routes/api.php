@@ -822,6 +822,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::post('payments/mark-booking-paid', [PaymentController::class, 'markBookingAsPaid'])->name('payments.mark-booking-paid');
             Route::get('payments/dashboard', [PaymentController::class, 'dashboard'])->name('payments.dashboard');
             Route::get('payments/release-checks', [\App\Http\Controllers\Admin\PaymentReleaseController::class, 'show']);
+            Route::match(['get','post'],'payments/member-receipts/{id}/review', \App\Http\Controllers\Admin\MemberReceiptReviewController::class)
+                ->whereNumber('id')->middleware('throttle:30,1');
             Route::get('payments/{id}/details', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'show'])->whereNumber('id');
             Route::get('payments/{id}/processing-cost', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'processingCost'])->whereNumber('id');
             Route::post('payments/{id}/fee-report', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'feeReport'])->whereNumber('id')->middleware('throttle:6,1');

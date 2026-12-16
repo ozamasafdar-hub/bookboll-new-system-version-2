@@ -11,6 +11,18 @@ async function render(props) {
   const app = createSSRApp(Overview,{platform:false,available:true,summary:[],...props})
   return renderToString(app)
 }
+test('isolates historical charges while keeping recorded net and fees visible for both roles',async()=>{
+  const summary=[{currency:'QAR',collected_sales:100,platform_fees:14,commission_fees:10,system_fees:4,
+    current_sales_net:88,current_provider_sales_net:90,sales_net_revenue:84,provider_sales_net_revenue:86}]
+  for(const platform of [true,false]){
+    const [cards,history]=(await render({platform,summary})).replaceAll('\u00a0',' ').split('<details')
+    assert.ok(cards.includes('QAR 10.00') && cards.includes(platform?'QAR 88.00':'QAR 90.00'))
+    assert.doesNotMatch(cards,/System fees|QAR 14\.00/)
+    assert.ok(history.includes('QAR 14.00') && history.includes('QAR 4.00'))
+    assert.ok(history.includes(platform?'QAR 84.00':'QAR 86.00'))
+  }
+})
+
 test('each dashboard shows four named cards with accessible help and no disclosures',async()=>{
   for (const platform of [false,true]) {
     const html=await render({platform})

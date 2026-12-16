@@ -116,7 +116,8 @@ final class PaymentReportService
             });
             return $this->withProcessorIdentity($actor, $rows);
         }, $request->boolean('refresh'));
-        array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor));
+        $creditReferences = [];
+        array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor, $creditReferences));
         $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
@@ -146,6 +147,10 @@ final class PaymentReportService
         foreach ($rows as &$row) {
             if ($feeView && !in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) continue;
             $row = $groups->decorate($row);
+            if ($row['method'] === 'account_credit' && $row['source'] === 'subscription') {
+                $refs = $creditReferences[\App\Support\PaymentReference::sourceId($row)] ?? [];
+                if ($refs) $row['membership_receipts'] = implode(' ', $refs);
+            }
             $row['can_request_refund'] = $mayRefund
                 && $row['method'] === 'online' && $row['status'] === 'paid'
                 && empty($row['refund_status'])

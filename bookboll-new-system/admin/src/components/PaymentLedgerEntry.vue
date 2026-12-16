@@ -1,5 +1,5 @@
 <script setup>
-import { Eye, ArrowUpRight } from 'lucide-vue-next'
+import { Eye, ArrowUpRight, CircleAlert, Clock3 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { paymentCreationTime, paymentTitle, memberLocation, salesOrigins, shortPaymentRef, channelOptions, methodOptions, statusOptions, labelFor, money } from '../lib/paymentReport.js'
 import { feeMethod, feeStatuses } from '../lib/paymentFilterControls.js'
@@ -36,11 +36,22 @@ function details() {
 </script>
 <template><tr class="pay-statement-row">
  <td v-if="selectable" class="pay-select-cell"><input type="checkbox" :checked="checked" :disabled="!!p.member_receipt_id" :indeterminate="partial" :aria-label="'Select payment '+reference" @change="emit('select',$event.target.checked)"/></td>
- <td class="ps-reference"><button class="pay-link ps-title" @click="details">{{title}}</button><small>{{reference}}</small><small v-if="paymentCreationTime(p.created_at)">Created <time :datetime="p.created_at">{{paymentCreationTime(p.created_at)}}</time></small><small v-else>Creation time unavailable</small><small v-if="p.payment_date && p.payment_date !== p.created_at?.slice(0,10)">Payment date · {{p.payment_date}}</small></td>
+ <td class="ps-reference"><button class="pay-link ps-title" @click="details">{{title}}</button><small>{{reference}}</small><small v-if="p.membership_receipts">{{p.membership_receipts}}</small><small v-if="paymentCreationTime(p.created_at)">Created <time :datetime="p.created_at">{{paymentCreationTime(p.created_at)}}</time></small><small v-else>Creation time unavailable</small><small v-if="p.payment_date && p.payment_date !== p.created_at?.slice(0,10)">Payment date · {{p.payment_date}}</small></td>
  <td class="ps-customer"><b>{{p.customer_name||'Business charge'}}</b><small>{{p.membership_name||p.listing_name||p.venue_name}}</small><router-link v-if="member" class="pay-link ps-booking" :to="member">View member #{{p.member_id}}</router-link><small v-else-if="p.subscription_id">Subscription #{{p.subscription_id}}</small><button v-else-if="p.booking_count>1" class="pay-link ps-booking" @click="details">View {{p.booking_count}} bookings</button><button v-else-if="booking.booking_id&&booking.can_view_booking!==false" class="pay-link ps-booking" @click="emit('booking',booking,false)">{{booking.booking_ref||'View booking'}}</button></td>
  <td class="ps-method">{{feeRegister && p.fee_method===feeMethod.value ? feeMethod.label : p.method==='mixed' ? 'Multiple methods' : labelFor(methodOptions,p.method)}}<small>{{p.sales_origin==='mixed'?'Multiple origins':p.sales_origin?labelFor(salesOrigins,p.sales_origin):labelFor(channelOptions,p.channel)}}</small></td>
  <td class="pay-number ps-amount"><b>{{p.is_adjustment?'—':money(p.amount,p.currency)}}</b><small v-if="feeRegister && p.fee_rate!=null">{{Number(p.fee_rate)}}% {{p.fee_posting?'system fee':'agreed fee'}}</small><small v-if="p.partial">Filtered amount</small><small v-else-if="p.scoped">Business records</small><small v-if="p.status==='partially_paid'">{{money(p.pending_amount,p.currency)}} pending</small></td>
- <td v-if="showNet" class="pay-number ps-net" :data-net-label="provider?'Your net earnings':'Bookboll net earnings'"><b>{{net==null?'Needs review':money(net,p.currency)}}</b><small v-if="walletEstimate && walletEstimate.currency!==p.currency">≈ {{money(walletEstimate.amount,walletEstimate.currency)}} wallet</small><small v-if="netPending">{{money(netPending,p.currency)}} pending</small><small v-else-if="costsPending">Processing fee pending</small><small v-else>After fees &amp; refunds</small></td>
+ <td v-if="showNet" class="pay-number ps-net" :data-net-label="provider?'Your net earnings':'Bookboll net earnings'"><template v-if="net==null">
+   <button type="button" class="review-payment" @click="details">
+    <Clock3 v-if="costsPending && !p.review_reason" :size="15"/><CircleAlert v-else :size="15"/>
+    {{costsPending && !p.review_reason ? 'Awaiting processor' : 'Review'}}
+   </button>
+   <small class="review-reason">{{p.review_reason || (costsPending ? 'Processing fee pending' : 'Check payment allocation')}}</small>
+ </template><template v-else><b>{{money(net,p.currency)}}</b><small v-if="walletEstimate && walletEstimate.currency!==p.currency">≈ {{money(walletEstimate.amount,walletEstimate.currency)}} wallet</small><small v-if="netPending">{{money(netPending,p.currency)}} pending</small><small v-else-if="costsPending">Processing fee pending</small><small v-else>After fees &amp; refunds</small></template></td>
  <td class="ps-status"><span class="pay-status" :class="'pay-status-'+statusColor">{{status}}</span><small v-if="p.refund_status&&p.refund_status!=='succeeded'">{{['pending','requires_action'].includes(p.refund_status)?'Refund pending':'Refund needs review'}}</small></td>
  <td class="ps-details"><button type="button" class="pay-row-action" :class="feeRegister?'pay-row-fee':'pay-row-view'" :aria-label="(feeRegister?'View payment ':'View details for payment ')+reference" :title="feeRegister?'View payment':'View details'" @click="details"><ArrowUpRight v-if="feeRegister" :size="18" aria-hidden="true"/><Eye v-else :size="18" aria-hidden="true"/></button></td>
 </tr></template>
+<style>
+.pay-statement-row .review-payment {display:inline-flex;align-items:center;gap:6px;padding:0 10px;min-height:40px;font:inherit;font-weight:600;cursor:pointer;background:var(--warning-bg);color:var(--warning-ink);border:1px solid var(--warning-border);border-radius:8px}
+.pay-statement-row .review-payment:hover {border-color:currentColor}
+.pay-statement-row .ps-net .review-reason {white-space:normal;max-width:24ch;margin-inline-start:auto;line-height:1.4;overflow-wrap:anywhere}
+</style>

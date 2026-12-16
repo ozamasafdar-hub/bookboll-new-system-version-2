@@ -36,7 +36,7 @@ export function paymentPurpose(row) {
 export function paymentTitle(row) {
   const purpose = paymentPurpose(row)
   if (row.allocation_type==='offline_fee' || row.allocation_type==='offline_membership_fee') return purpose + ' · System fee'
-  if (row.member_receipt_id) return 'Membership · Offline payment'
+  if (row.member_receipt_id) return row.method === 'account_credit' ? 'Membership · Bookboll credit' : 'Membership · Offline payment'
   if (row.provider_payment) return purpose + ' · ' + row.title
   if (['online_group', 'remaining_group', 'receipt_group'].includes(row.row_kind)) {
     const children = row.bookings?.flatMap(booking => booking.allocations) || []

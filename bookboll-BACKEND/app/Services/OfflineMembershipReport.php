@@ -13,7 +13,7 @@ use App\Support\Money;
 /** Project the original receipts into the ledger without posting another payment or wallet movement. */
 final class OfflineMembershipReport
 {
-    public function rows(User $actor): array
+    public function rows(User $actor, array &$creditReferences = []): array
     {
         if (!$actor->hasAnyCapability(['view_subscriptions','manage_subscriptions'])) return [];
         $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor);
@@ -36,13 +36,27 @@ final class OfflineMembershipReport
         $debts = BusinessWalletDebt::whereIn('event_key', $receipts->map(fn ($r) => 'member-offline:'.$r->id))
             ->get(['event_key','business_id','wallet_entry_id','voided_at'])->keyBy('event_key');
         $businesses = \App\Models\Business::whereIn('id',$debts->pluck('business_id')->merge($receipts->map(fn($r)=>$r->financial_context['business_id'] ?? null))->filter()->unique())->get()->keyBy('id');
+        // A credit checkout already has a payment. One or several period receipts
+        // point to that same tender. Keep their MR numbers as search aliases only.
+        $references = $receipts->where('method', 'account_credit')->pluck('reference')->filter()->unique();
+        $sources = \App\Models\Payment::where('method', 'account_credit')->where('source_type', 'membership')
+            ->whereIn('payment_id', $references)->get(['id','payment_id','financial_context'])->keyBy('payment_id');
         $rows = [];
         foreach ($receipts as $receipt) {
             $program = $listings[$receipt->program_id];
             $debt = $debts->get('member-offline:'.$receipt->id);
             $context=$receipt->financial_context ?? [];
-            $verified = array_key_exists('business_id',$context) || $debt !== null;
-            $owner = array_key_exists('business_id',$context) ? $context['business_id'] : $debt?->business_id;
+            $isCredit = $receipt->method === 'account_credit';
+            if ($isCredit) {
+                $source = $sources->get($receipt->reference);
+                if ($source && (int)($source->financial_context['member_id'] ?? 0) === (int)$receipt->member_id) {
+                    $creditReferences[$source->id][] = 'MR-'.str_pad((string)$receipt->id, 6, '0', STR_PAD_LEFT);
+                    continue;
+                }
+            }
+            $correction = $context['report_owner'] ?? [];
+            $verified = !$isCredit && (array_key_exists('business_id',$context) || $debt !== null || array_key_exists('business_id',$correction));
+            $owner = array_key_exists('business_id',$context) ? $context['business_id'] : ($debt?->business_id ?? $correction['business_id'] ?? null);
             if (!$platform && (!$verified || (int)$owner !== (int)$businessId)) continue;
             $business=$owner ? $businesses->get($owner) : null;
             $key = 'member-receipt:'.$receipt->id;
@@ -55,9 +69,9 @@ final class OfflineMembershipReport
                 'member_id'=>$receipt->member_id, 'program_id'=>(string)$program->id, 'membership_name'=>$program->name,
                 'customer_name'=>$receipt->member_name, 'customer_email'=>$receipt->member_email, 'listing_name'=>$program->name,
                 'venue_id'=>$program->venue_id ? (string)$program->venue_id : null, 'venue_name'=>$program->venue?->name,
-                'business_id'=>$owner, 'business_name'=>$context['business_name'] ?? $business?->name, 'operator'=>$verified ? ($owner ? 'provider' : 'bookboll') : 'unknown',
+                'business_id'=>$owner, 'business_name'=>$context['business_name'] ?? $business?->name ?? $correction['business_name'] ?? null, 'operator'=>$verified ? ($owner ? 'provider' : 'bookboll') : 'unknown',
                 'method'=>match($receipt->method) {'bank_transfer'=>'wire_transfer','card_terminal'=>'card',default=>$receipt->method},
-                'status'=>$receipt->voided_at ? 'voided' : 'paid', 'collection_kind'=>'direct', 'source'=>'subscription',
+                'status'=>$receipt->voided_at ? 'voided' : 'paid', 'collection_kind'=>$isCredit ? 'other' : 'direct', 'source'=>'subscription',
                 'type'=>'full', 'channel'=>'admin', 'sales_origin'=>'dashboard_unspecified', 'currency'=>$receipt->currency,
                 'fee_rate'=>$receipt->platform_fee_rate, 'fee_source'=>$receipt->platform_fee_source,
                 'source_receipt_ids'=>[], 'wallet_charge'=>false, 'can_collect'=>false, 'bulk_match'=>false,
@@ -65,13 +79,13 @@ final class OfflineMembershipReport
             ];
             if (!$verified) {
                 $rows[]=$base+['id'=>$key.':review','category'=>'unclassified','recipient_kind'=>'unknown','recipient_label'=>'Needs review',
-                    'allocation_type'=>'offline_membership_collection','amount'=>Money::toMajor($gross,$receipt->currency),
-                    'review_reason'=>'This historical offline receipt has no saved financial owner. Review it before including it in earnings.'];
+                    'allocation_type'=>$isCredit ? 'membership_credit' : 'offline_membership_collection','amount'=>Money::toMajor($gross,$receipt->currency),
+                    'review_reason'=>$isCredit ? 'Credit payment not linked. Check the membership payment history.' : 'Original seller missing. Review the membership contract.'];
                 continue;
             }
             $rows[] = $base + ['id'=>$key.':collection', 'category'=>$owner ? 'provider_manual' : 'owned_onsite',
                 'allocation_type'=>'offline_membership_collection','recipient_kind'=>$owner ? 'provider' : 'bookboll',
-                'recipient_label'=>$business?->name ?? 'Bookboll', 'amount'=>Money::toMajor($gross - $fee, $receipt->currency)];
+                'recipient_label'=>$business?->name ?? $correction['business_name'] ?? 'Bookboll', 'amount'=>Money::toMajor($gross - $fee, $receipt->currency)];
             if ($fee > 0) {
                 $rows[] = $base + ['id'=>$key.':fee', 'category'=>'provider_membership_fee', 'recipient_kind'=>'bookboll',
                     'allocation_type'=>'offline_membership_fee', 'recipient_label'=>'Bookboll', 'amount'=>Money::toMajor($fee, $receipt->currency),

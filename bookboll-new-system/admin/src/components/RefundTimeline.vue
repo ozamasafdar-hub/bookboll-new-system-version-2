@@ -39,9 +39,11 @@ async function read(check=false) {
           <strong>{{data.card_status}}</strong>
           <b v-if="data.verified && !error" class="ok"><CircleCheck :size="14"/> Reconciled</b>
           <b v-else-if="data.issues.length || error"><AlertTriangle :size="14"/> Review needed</b>
-          <small v-else>{{data.pending ? 'Reconciliation pending' : 'Not checked'}}</small>
+          <b v-else-if="data.missing_update"><AlertTriangle :size="14"/> Refund update missing</b>
+          <small v-else>{{data.pending ? 'Waiting for Stripe' : 'Not checked'}}</small>
         </div>
         <div v-for="issue in data.issues" :key="issue" class="track-alert">{{issue}}</div>
+        <small v-if="data.missing_update && !data.issues.length">{{data.can_check ? 'Check Stripe to confirm the refund status.' : 'Ask a platform admin to check Stripe.'}} A missing update does not mean the refund failed.</small>
         <small v-if="data.verified && data.missing_deliveries">Verified directly with Stripe. Some webhook records are unavailable.</small>
         <ol>
           <li v-for="(row,i) in data.timeline" :key="i">
@@ -54,7 +56,7 @@ async function read(check=false) {
         </ol>
         <div v-if="data.provider_owed_minor" class="track-alert">Provider owes Bookboll <strong>{{money(data.provider_owed_minor)}}</strong></div>
         <div class="track-foot">
-          <div><small>{{data.last_verified_at ? 'Last verified '+date(data.last_verified_at) : 'No successful check yet'}}</small>
+          <div><small>{{data.last_checked_at ? 'Last checked '+date(data.last_checked_at) : 'Not checked yet'}}</small>
           <small v-if="data.can_check">Updates records only. No new refund.</small></div>
           <button v-if="data.can_check" class="btn" type="button" :disabled="busy" @click="read(true)"><RefreshCw :size="14"/> Check Stripe</button>
         </div>

@@ -87,6 +87,7 @@ final class PaymentReportFilter
         if ($search !== '') {
             if (preg_match('/^member\\s*#?\\s*([1-9]\\d*)$/iD', $search, $member)) return (string) ($row['member_id'] ?? '') === $member[1];
             $haystack = implode(' ', array_map(fn ($key) => (string) ($row[$key] ?? ''), ['display_reference','source_payment_reference','payment_id','checkout_reference','checkout_payment_reference','booking_ref','booking_id','customer_name','customer_email','venue_name','listing_name','membership_name','member_id','charge_id','payment_intent_id','business_name','recipient_label','created_by_name']));
+            if (isset($row['membership_receipts'])) $haystack .= ' '.$row['membership_receipts'];
             $position = function_exists('mb_stripos') ? mb_stripos($haystack, $search) : stripos($haystack, $search);
             if ($position === false) return false;
         }

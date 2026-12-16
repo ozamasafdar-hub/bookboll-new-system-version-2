@@ -150,7 +150,7 @@ final class PaymentReportGroups
             yield [
                 'id'=>$key, 'row_kind'=>$kind.'_group', 'kind'=>$kind,
                 'payment_id'=>$first['checkout_payment_reference'] ?? $first['payment_id'],'checkout_reference'=>$first['checkout_reference'] ?? null,
-                'display_reference'=>$first['display_reference'],
+                'display_reference'=>$first['display_reference'], 'membership_receipts'=>$unique('membership_receipts',null),
                 'title'=>$kind === 'online' ? ($unique('type','full') === 'deposit' ? 'Online deposit' : 'Online payment') : ($kind === 'remaining' ? 'Remaining payment' : ($first['method'] === 'online' ? 'Online payment' : 'Customer payment')),
                 'method'=>$kind === 'online' ? 'online' : $unique('method','mixed'), 'currency'=>$first['currency'],
                 'amount'=>Money::toMajor($minor,$first['currency']), 'paid_amount'=>Money::toMajor($paid,$first['currency']),

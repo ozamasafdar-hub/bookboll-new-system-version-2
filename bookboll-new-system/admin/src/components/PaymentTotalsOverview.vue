@@ -6,20 +6,29 @@ import { money } from '../lib/paymentReport.js'
 
 const props = defineProps({ platform:Boolean, summary:{ type:Array, required:true }, loading:Boolean, available:Boolean, analyticsLink:Boolean })
 defineEmits(['analytics'])
-const rows = computed(() => props.available && !props.loading ? props.summary : [])
+const rows = computed(() => props.available && !props.loading ? props.summary.map(row => {
+  const recordedNet = props.platform ? row.sales_net_revenue : row.provider_sales_net_revenue
+  const currentNet = props.platform ? row.current_sales_net : row.current_provider_sales_net
+  const historical = Number(row.system_fees || 0)
+  return { ...row, recordedNet, historical,
+    currentFees: row.commission_fees ?? (row.platform_fees == null ? null : row.platform_fees - historical),
+    currentNet: currentNet ?? (recordedNet == null ? null : Number(recordedNet) + historical),
+  }
+}) : [])
+const history = computed(() => rows.value.filter(row => row.historical))
 const state = computed(() => props.loading ? 'Updating totals…' : !props.available ? 'Totals unavailable.' : !rows.value.length ? 'No payments match these filters.' : '')
 const metrics = computed(() => [
   { key:'collected_sales', title:'Total Sales', icon:Banknote, tone:'sales',
     parts:[['booking_sales','Bookings'],['membership_sales','Memberships'],['event_sales','Events',true],['other_sales','Other sales',true]],
     tip:'Customer payments collected in the selected period, after recorded refunds. Each payment counts once. Unpaid balances are excluded.' },
-  { key:'platform_fees', title:'Bookboll Fees', icon:ReceiptText, tone:'fees',
-    parts:[['commission_fees','Platform fees'],['system_fees','System fees']],
-    tip:'All assessed Bookboll fees on these records, including booking and membership commissions, deposits kept as fees, event fees, offline system fees and retained refund fees.' },
+  { key:'currentFees', title:'Bookboll Fees', icon:ReceiptText, tone:'fees',
+    parts:[['currentFees','Platform fees']],
+    tip:'Commissions, event fees and retained fees. Older offline charges appear in the historical breakdown.' },
   { key:props.platform ? 'bank_charges' : 'provider_bank_charges', title:'Bank Charges', icon:Landmark, tone:'bank',
     parts:[[props.platform?'gateway_fees':'provider_gateway_fees','Payment gateway fees'],[props.platform?'cancellation_charges':'provider_cancellation_charges','Cancellation charges']],
     tip:'Stripe online payment gateway fees '+(props.platform ? 'across the selected payments' : 'charged to your business')+', including recorded processing and conversion fees. Cancellation charges are the confirmed processing costs retained on fully refunded payments. Each cost is counted once in its recorded currency.' },
-  { key:props.platform ? 'sales_net_revenue' : 'provider_sales_net_revenue', title:'Your Revenue', icon:Wallet, tone:'revenue',
-    parts:[['collected_sales','Sales'],['platform_fees','Bookboll fees',false,true],['event_host_credits','Host booking credit',true,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
+  { key:'currentNet', title:'Your Revenue', icon:Wallet, tone:'revenue',
+    parts:[['collected_sales','Sales'],['currentFees','Bookboll fees',false,true],['event_host_credits','Host booking credit',true,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
     tip:'Total Sales minus Bookboll Fees, host booking credit and Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view. Host credit belongs to the customer and cannot be withdrawn.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
 ].map(metric => ({ ...metric, rows: rankedRows(metric.key) })))
 function rankedRows(key) {
@@ -60,10 +69,23 @@ function qualification(row, metric) {
         <button v-if="analyticsLink && ['sales','revenue'].includes(metric.tone)" type="button" class="pt-analytics" @click="$emit('analytics')"><ChartNoAxesCombined :size="15"/> View payment analytics <ArrowUpRight :size="14"/></button>
       </article>
     </div>
+    <details v-if="history.length" class="pt-history">
+      <summary>Historical offline fees · excluded above</summary>
+      <p>These charges are included in the original records and exports.</p>
+      <dl v-for="row in history" :key="row.currency" class="pt-breakdown">
+        <div><dt>Offline fees</dt><dd>{{money(row.historical,row.currency)}}</dd></div>
+        <div><dt>Total fees with offline charges</dt><dd>{{money(row.platform_fees,row.currency)}}</dd></div>
+        <div><dt>Revenue after offline charges</dt><dd>{{row.recordedNet == null ? '—' : money(row.recordedNet,row.currency)}}</dd></div>
+      </dl>
+    </details>
   </section>
 </template>
 
 <style scoped>
+.pt-history {margin-top:10px;border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:0 14px;color:var(--text);font-size:13px}
+.pt-history summary {cursor:pointer;padding:13px 0;font-weight:600}
+.pt-history p {margin:0;color:var(--text-secondary)}
+.pt-history dl {padding-bottom:12px;max-width:34rem}
 .pt-overview { container-type:inline-size; min-width:0; }
 .pt-state { margin:0 0 10px; font-size:13px; }
 .pt-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }

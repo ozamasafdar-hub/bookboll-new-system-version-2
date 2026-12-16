@@ -158,6 +158,9 @@ final class PaymentReportTotals
             $amounts['provider_bank_charges'] = $amounts['provider_processing_fees'] ?? 0;
             $amounts['sales_net_revenue'] = $afterFees - $amounts['bank_charges'];
             $amounts['provider_sales_net_revenue'] = $afterFees - $amounts['provider_bank_charges'];
+            // Keep the recorded totals intact for historical statements and exports.
+            $amounts['current_sales_net'] = $amounts['sales_net_revenue'] + $amounts['system_fees'];
+            $amounts['current_provider_sales_net'] = $amounts['provider_sales_net_revenue'] + $amounts['system_fees'];
             $summary=['currency' => $currency] + array_map(fn ($minor) => Money::toMajor($minor, $currency), $amounts);
             if (isset($amounts['fee_records'])) $summary['fee_records'] = $amounts['fee_records'];
             $summary['bank_charges_incomplete'] = !empty($this->incompleteBankCosts[$currency]);

@@ -57,6 +57,17 @@ it('settles full and split membership credit without inventing a gateway charge 
         ->and(CreditUse::first()->booking_id)->toBeNull();
     $tender=Payment::findOrFail($order->terms['credit']['payment_id']);
     expect($tender->charge_id)->toBeNull()->and($tender->processing_cost)->toBeNull();
+    \Spatie\Permission\Models\Role::findOrCreate('super_admin','web');
+    $actor=User::factory()->create(['status'=>'active']);$actor->assignRole('super_admin');
+    $receipt=ProviderMemberPayment::where('method','account_credit')->sole();
+    $this->actingAs($actor)->withHeader('from','admin-web');
+    $this->getJson('/api/admin/payments/member-receipts/'.$receipt->id.'/review')
+        ->assertOk()->assertJsonPath('data.state','resolved')->assertJsonPath('data.reference',$tender->payment_id);
+    $report='/api/admin/payments/dashboard?report_version=2&group_by=stripe&presentation=receipts';
+    $this->getJson($report.'&search=MR-'.str_pad($receipt->id,6,'0',STR_PAD_LEFT))
+        ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.summary.0.collected_sales',$creditMinor/100)
+        ->assertJsonPath('data.review_count',0)->assertJsonPath('data.payments.data.0.membership_receipts','MR-'.str_pad($receipt->id,6,'0',STR_PAD_LEFT));
+    $this->getJson($report)->assertOk()->assertJsonPath('data.summary.0.membership_sales',100);
     expect((int)ProviderMemberPayment::sum('platform_fee_minor'))->toBe($dashboard?(int)round($cash*.05):1000);
     $entry=BusinessWalletEntry::where('metadata->credit_payment_id',$tender->id)->sole();
     expect($entry->available_at->diffInDays(now(),true))->toBeGreaterThan(6);

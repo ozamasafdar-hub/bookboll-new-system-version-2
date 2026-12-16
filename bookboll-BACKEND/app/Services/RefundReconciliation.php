@@ -131,12 +131,13 @@ final class RefundReconciliation
             $push($card->created_at,$label,$card->amount_minor,$net === null ? null : abs($net));
             if ($difference) $push($card->created_at,'Settlement difference',null,$difference);
         }
-        if ($missing && !$current) $issues[] = 'Missing refund delivery evidence. Check Stripe to verify.';
+        $missingUpdate = $missing > 0 && !$current;
         $status = $pending ? 'Card refund pending' : ($returned ? ($returned === $amount ? 'Card refunded' : 'Partially refunded to card')
             : ($failed ? 'Card refund unsuccessful' : 'No card returns'));
         return [
             'currency'=>$currency, 'card_status'=>$status, 'returned_minor'=>$returned, 'provider_owed_minor'=>$debt,
             'missing_deliveries'=>$missing, 'issues'=>array_values(array_unique($issues)), 'can_check'=>$canCheck,
+            'missing_update'=>$missingUpdate, 'last_checked_at'=>$latest ? \Illuminate\Support\Carbon::parse($latest->checked_at)->toIso8601String() : null,
             'verified'=>$current && !$issues && !$pending, 'pending'=>$pending>0,
             'last_verified_at'=>$success ? \Illuminate\Support\Carbon::parse($success->checked_at)->toIso8601String() : null,
             'timeline'=>collect($rows)->sortBy('time')->values()->all(),

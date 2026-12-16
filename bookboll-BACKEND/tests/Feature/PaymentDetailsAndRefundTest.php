@@ -287,6 +287,7 @@ it('rechecks the entire charge after a timeout without initiating another refund
     $this->postJson($path,$body)->assertOk()->assertJsonPath('data.status','unknown');
     $check='/api/admin/customer-wallets/payments/'.$this->payment->id.'/reconciliation';
     $this->getJson($check)->assertOk()->assertJsonPath('data.verified',false);
+    $this->getJson($check)->assertJsonPath('data.missing_update',true)->assertJsonPath('data.last_checked_at',null);
     $history=&$this->gateway->data['refunds'];
     $history['has_more']=true;
     $history['data'][0]+=['payment_intent'=>'pi_fixture','balance_transaction'=>['id'=>'txn_refund','source'=>'re_fixture','net'=>-4000,'currency'=>'aud']];
@@ -303,6 +304,7 @@ it('rechecks the entire charge after a timeout without initiating another refund
         $actor=User::factory()->create(['status'=>User::ACTIVE]);
         $actor->assignRole($role);
         $this->actingAs($actor)->postJson($check)->assertOk()->assertJsonPath('data.verified',true)
+            ->assertJsonPath('data.missing_update',false)->assertJsonStructure(['data'=>['last_checked_at']])
             ->assertJsonPath('data.returned_minor',10000)->assertJsonPath('data.card_status','Card refunded');
     }
     expect($this->gateway->calls)->toBe(1)->and(creditBalanceForTest())->toBe(0);

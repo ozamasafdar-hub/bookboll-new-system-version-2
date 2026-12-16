@@ -16,6 +16,21 @@ const group = { id:'online:test',row_kind:'online_group',kind:'online',title:'On
   can_request_refund:true,bookings:[] }
 const render = props => renderToString(createSSRApp(Entry,{canCollect:()=>false,...props}))
 
+test('separates paid status, review instructions and waiting for processor evidence',async()=>{
+  const row = {id:44,member_receipt_id:44,method:'account_credit',currency:'QAR',amount:4,status:'paid'}
+  const html=await render({payment:{...row,review_reason:'Credit payment not linked.'}})
+  assert.match(html,/Membership · Bookboll credit/)
+  assert.match(html,/Review/)
+  assert.match(html,/Credit payment not linked/)
+  assert.match(html,/pay-status-paid/)
+  assert.doesNotMatch(html,/After fees/)
+  const waiting=await render({payment:{...group,bookboll_processing_pending:true}})
+  assert.match(waiting,/Awaiting processor/)
+  const classified=await render({payment:{...group,bookboll_net_amount:0,membership_receipts:'MR-002939'}})
+  assert.match(classified,/MR-002939/)
+  assert.doesNotMatch(classified,/review-payment/)
+})
+
 test('selection checkboxes render only with explicit superadmin selection permission', async () => {
   const denied=await render({payment:group,selectable:false})
   assert.doesNotMatch(denied,/type="checkbox"/)

@@ -156,6 +156,35 @@ it('opens the exact offline receipt and downloads a scoped PDF after a retried p
     $this->actingAs($stranger)->getJson($path.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
     $this->getJson('/api/admin/offline-membership-receipts')->assertOk()->assertJsonCount(0,'data.data');
 });
+it('requires a historic contract and audited confirmation to classify an orphan receipt once',function(){
+    $member=manualMember($this);
+    $contract=\App\Support\MembershipContractOwner::capture($member);
+    $this->postJson('/api/admin/provider-members/'.$member->id.'/payments',[
+        'request_id'=>(string)Str::uuid(),'amount'=>100,'paid_on'=>now()->toDateString(),'method'=>'bank_transfer'
+    ])->assertOk();
+    $receipt=ProviderMemberPayment::sole();
+    $receipt->update(['financial_context'=>null]);
+    $path='/api/admin/payments/member-receipts/'.$receipt->id.'/review';
+    $this->getJson($path)->assertForbidden();
+    $admin=User::factory()->create(['status'=>'active']);$admin->assignRole('super_admin');
+    $this->actingAs($admin);
+    $receipt->update(['created_at'=>now()->subDay()]);
+    $this->getJson($path)->assertOk()->assertJsonPath('data.state','open');
+    $receipt->update(['created_at'=>now()]);
+    $proposal=$this->getJson($path)->assertOk()->assertJsonPath('data.state','action')
+        ->assertJsonPath('data.business_id',$this->business->id)->assertJsonPath('data.net',100)->json('data');
+    $body=['proof'=>$proposal['proof'],'reason'=>'Checked original signed agreement'];
+    $this->postJson($path,['proof'=>$body['proof']])->assertUnprocessable();
+    $this->postJson($path,['proof'=>str_repeat('a',64)]+$body)->assertConflict();
+    $this->postJson($path,$body)->assertOk()->assertJsonPath('data.state','resolved');
+    $this->postJson($path,$body)->assertConflict();
+    expect($receipt->fresh()->financial_context['report_owner']['reviewed_by'])->toBe($admin->id);
+    $this->assertDatabaseCount('payments',0);
+    $this->assertDatabaseCount('business_wallet_debts',0);
+    $this->getJson('/api/admin/payments/dashboard?report_version=2&group_by=stripe&presentation=receipts&search=MR-'.str_pad($receipt->id,6,'0',STR_PAD_LEFT))
+        ->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.summary.0.collected_sales',100);
+});
+
 it('reports offline collections once and links assessed system fees back to their receipt',function(){
     $m=manualMember($this);
     $path='/api/admin/provider-members/'.$m->id.'/payments';
@@ -175,7 +204,8 @@ it('reports offline collections once and links assessed system fees back to thei
     $this->actingAs($admin)->getJson($report.'&presentation=receipts&amount_min=100')->assertOk()
         ->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',100)
         ->assertJsonPath('data.payments.data.0.member_receipt_id',$receipt->id)->assertJsonPath('data.summary.0.platform_fees',4)
-        ->assertJsonPath('data.summary.0.bookboll_received',0);
+        ->assertJsonPath('data.summary.0.bookboll_received',0)
+        ->assertJsonPath('data.summary.0.current_sales_net',100)->assertJsonPath('data.summary.0.sales_net_revenue',96);
     $fees=$report.'&presentation=fees&allocation_type=offline_membership_fee';
     $this->getJson($fees)->assertOk()->assertJsonPath('data.payments.total',1)->assertJsonPath('data.payments.data.0.amount',4)
         ->assertJsonPath('data.payments.data.0.fee_posting','awaiting_conversion');

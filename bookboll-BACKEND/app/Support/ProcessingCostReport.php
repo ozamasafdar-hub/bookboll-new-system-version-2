@@ -30,7 +30,9 @@ final class ProcessingCostReport
             $disputeCosts = $p['dispute_costs'] ?? [];
             if (is_string($disputeCosts)) $disputeCosts = json_decode($disputeCosts, true) ?: [];
             $cost['dispute_amount_minor'] = (int) collect($disputeCosts)->sum('original_amount_minor');
-            if (($cost['status'] ?? '') === 'confirmed') $cost['amount_minor'] += $cost['dispute_amount_minor'];
+            if (($cost['status'] ?? '') === 'confirmed' && isset($cost['amount_minor']) && ctype_digit((string)$cost['amount_minor'])) {
+                $cost['amount_minor'] += $cost['dispute_amount_minor'];
+            }
             $eligible = array_keys(array_filter($rows, fn ($r) => (string) ($r['source_payment_id'] ?? $r['id']) === (string) $p['id']
                 && $r['row_kind'] !== 'receipt' && ! in_array($r['category'], ['unclassified', 'cancelled_uncollected'], true)));
             if (!$eligible) {

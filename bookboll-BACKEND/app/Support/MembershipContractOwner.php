@@ -20,8 +20,8 @@ class MembershipContractOwner
         $snapshot=self::snapshot($member);
         return FinancialContract::firstOrCreate(['subject_type'=>'member','subject_id'=>$member->id],['venue_id'=>$member->program?->venue_id,'original_business_id'=>$snapshot['business_id'],'original_operator'=>$snapshot['operator'],'snapshot'=>$snapshot,'created_at'=>now()]);
     }
-    public static function effective(FinancialContract $contract): array {
-        $assignment=$contract->assignments()->where('effective_at','<=',now())->latest('version')->first();
+    public static function effective(FinancialContract $contract, ?\DateTimeInterface $at = null): array {
+        $assignment=$contract->assignments()->where('effective_at','<=',$at ?? now())->latest('version')->first();
         if (!$assignment) return $contract->snapshot+['contract_id'=>$contract->id,'ownership_version'=>1];
         $financial=$assignment->terms['financial_snapshot']??$contract->snapshot;
         // A service obligation handover does not by itself sell old receivables.
