@@ -216,6 +216,27 @@ it('quotes the saved provider bank and shows fee within the wallet debit', funct
     expect($this->ledger->balances($this->wallet)['awaiting_payout_minor'])->toBe(10000);
 });
 
+it('checks the full provider debit without reserving a quote or counting the fee twice', function () {
+    $this->cash = 10000;
+    $q = providerQuote();
+    $url = '/api/admin/business-payouts/'.$this->payout->id;
+    $this->getJson($url)->assertOk()->assertJsonPath('data.can_pay', true)
+        ->assertJsonPath('data.payout_review.remaining_minor', 0)
+        ->assertJsonPath('data.payout_review.debit_minor', 10000);
+    $this->cash--;
+    $this->getJson($url)->assertOk()->assertJsonPath('data.can_pay', false)
+        ->assertJsonPath('data.payout_review.remaining_minor', -1);
+    providerSubmit($q)->assertConflict();
+    expect(ProviderWiseTransfer::sole()->submitted_at)->toBeNull();
+    $this->cash++;
+    providerSubmit($q)->assertOk();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.payout_review', null);
+    $this->getJson('/api/admin/bookboll-balance?check_bank=1')->assertOk()
+        ->assertJsonPath('data.payout_review.provider_held_minor', 10000)
+        ->assertJsonPath('data.payout_review.remaining_minor', 0);
+    $this->actingAs($this->owner)->getJson($url.'/wise')->assertJsonMissingPath('data.payout_review');
+});
+
 it('submits once and records one payout only after Wise reports sent', function () {
     $q=providerQuote(); providerSubmit($q)->assertOk(); providerSubmit($q)->assertOk();
     Http::assertSentCount(8); // Check shared cash at reservation and again before funding.

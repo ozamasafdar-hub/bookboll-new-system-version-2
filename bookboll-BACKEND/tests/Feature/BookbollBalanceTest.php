@@ -20,6 +20,17 @@ beforeEach(function () {
     Http::fake([]);
 });
 
+it('shows a ledger-only check until a verified bank balance is available', function () {
+    $this->getJson('/api/admin/bookboll-balance')->assertOk()
+        ->assertJsonPath('data.payout_review.bank_minor', null)
+        ->assertJsonPath('data.payout_review.max_debit_minor', null);
+    Http::assertNothingSent();
+    $checks = app(\App\Services\PayoutReconciliation::class);
+    $balances = ['customer_credit_pool'=>['protected_minor'=>4000]];
+    expect($checks->requireCoverage(5000, 1000, 409, $balances)['remaining_minor'])->toBe(0)
+        ->and(fn() => $checks->requireCoverage(5000, 1001, 409, $balances))->toThrow(HttpException::class);
+});
+
 function treasuryPayment(array $cost = [], array $context = [], array $attributes = []): Payment {
     return Payment::withoutEvents(fn()=>Payment::forceCreate($attributes + ['user_id'=>test()->actor->id,'payment_id'=>'QA-TREASURY-'.uniqid(),
         'charge_id'=>'ch_'.uniqid(),'type'=>'full','method'=>'online','status'=>'paid','amount'=>100,'currency'=>'QAR','date'=>now(),'paid_at'=>now(),
@@ -779,6 +790,9 @@ it('uses recorded Bookboll earnings for preview manual payouts and rechecks rese
     $service->shouldReceive('refreshRecordedEvidence')->times(4);
     $one=$service->quote($a,10000,$this->actor->id,'Recorded wallet sandbox test');
     $two=$service->quote($a,10000,$this->actor->id,'Second reviewed request');
+    $review = $one->quote['payout_review'];
+    expect($review['debit_minor'])->toBe(10150)
+        ->and($review['remaining_minor'])->toBe($review['bank_minor'] - 10150);
     $sent=$service->submit($one,$service->fingerprint($one));$service->submit($one,$service->fingerprint($one));
     expect($service->balances($a)['reserved_minor'])->toBe(10150)->and($service->balances($a)['available_minor'])->toBe(19550);
     expect($a->entries()->count())->toBe(0);

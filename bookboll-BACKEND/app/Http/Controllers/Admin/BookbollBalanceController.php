@@ -31,12 +31,22 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r); $this->filters($r);
         $a = $service->account($r->input('mode','recorded'));
         $rows = collect();
+        $balances = $service->balances($a);
+        $review = null;
+        if ($a->mode === 'recorded' && AccountAdministration::isSuperAdmin($r->user())) {
+            $checks = app(\App\Services\PayoutReconciliation::class);
+            $cash = $r->boolean('check_bank') ? $checks->sandboxCash() : null;
+            $review = $checks->review($cash, 0, $balances);
+            $review['max_debit_minor'] = $cash === null ? null : ($review['blocked_reason'] ? 0
+                : min($balances['available_minor'], max(0, $review['remaining_minor'])));
+        }
         return sendSuccess('Bookboll balance', [
+            'payout_review' => $review,
             'can_pay_out'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace') && (bool)config('bookboll_balance.wallet_payouts_enabled'), 'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
             'can_simulate'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace'), 'wise_sandbox_configured'=>app(WiseTreasuryGateway::class)->configured(),
             'wise_sandbox_has_destination'=>(bool) config('bookboll_balance.sandbox_recipient_id')
                 || ((bool) config('preview.workspace') && BookbollTreasuryAccount::where('mode','wise_sandbox')->whereNotNull('bank')->exists()),
-            'balances'=>$service->balances($a) + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
+            'balances'=>$balances + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
                 'pending_evidence_count'=>$rows->where('state','Awaiting Stripe evidence')->count(), 'review_count'=>$rows->where('state','Refund / adjustment review')->count(),
                 'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::whereNull('voided_at')->whereNull('conversion->collected_at')->count() : 0],
             'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
@@ -251,6 +261,7 @@ class BookbollBalanceController extends Controller
     private function transferData(BookbollTreasuryTransfer $t, BookbollTreasury $service): array
     {
         return ['transfer'=>$t,'bank'=>$t->bank_snapshot,'mode'=>$t->account->mode,'fingerprint'=>$service->fingerprint($t),
+            'payout_review'=>AccountAdministration::isSuperAdmin(request()->user()) ? ($t->quote['payout_review'] ?? null) : null,
             'reported_target_minor'=>$t->quote['wise_reported_target_minor'] ?? null,
             'target_factor'=>\App\Support\Money::factor($t->target_currency),
             'transfer_fields'=>$t->status === 'quoted' ? ($t->quote['transfer_fields'] ?? []) : [],

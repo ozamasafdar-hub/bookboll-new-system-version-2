@@ -1178,6 +1178,16 @@ it('credit-only policy charges actual bank refund FX to Bookboll and recognizes 
     $deposit=(int)DB::table('bookboll_wise_deposits')->value('id');
     expect($service->bankMovement($this->account,$deposit,$bt))->toBe(-1005);
     $service->bankMovement($this->account,$deposit,$bt);
+    $checks = app(\App\Services\PayoutReconciliation::class);
+    expect($checks->requireCoverage(4000, 1000)['remaining_minor'])->toBe(0);
+    $posting = $this->account->entries()->where('type','customer_credit_bank_refund')->firstOrFail();
+    $posting->increment('amount_minor');
+    expect($checks->review(100000)['unmatched_returns'])->toBe(1)
+        ->and($checks->review(100000)['review_payment_id'])->toEqual($this->payment->id)
+        ->and(fn() => $checks->requireCoverage(100000, 1000))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
+        ->and(fn() => app(\App\Services\CustomerBookingCredit::class)->assertPayoutBacking())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $posting->decrement('amount_minor');
+    expect($checks->unmatchedReturns())->toBe(0);
     $this->gateway->data['refunds']['data'][0]['balance_transaction']=$bt['id'];
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
     expect($ledger->balances($this->account)['cash_minor'])->toBe($before-5)

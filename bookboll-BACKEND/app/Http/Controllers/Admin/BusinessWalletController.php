@@ -321,14 +321,30 @@ class BusinessWalletController extends Controller
         $w = $this->wallet($r, $p->wallet_id);
         abort_unless(PaymentRefundAccess::allows($r->user()) && ! BusinessSupport::session(), 403);
 
-        return sendSuccess('Review payout', ['payout' => $p->toArray(), 'bank' => $p->bank_snapshot,
+        $super = AccountAdministration::isSuperAdmin($r->user());
+        $wise = $super && app(ProviderWisePayouts::class)->eligible($p);
+        $pending = !$p->wiseTransfer?->submitted_at && $p->status === 'pending';
+        $canPay = $pending && $p->amount_minor > 0 && $ledger->balances($w)['available_minor'] >= 0
+            && $ledger->pendingProcessingCosts($w) === 0;
+        $review = null;
+        if ($pending) {
+            $checks = app(\App\Services\PayoutReconciliation::class);
+            $balances = app(\App\Services\CustomerBookingCredit::class)->payoutBalances();
+            $cash = $wise ? $checks->sandboxCash() : null;
+            $review = $checks->review($cash, $w->currency === 'AUD' ? $p->amount_minor : 0, $balances);
+            if (!$canPay) $review['blocked_reason'] = 'Check the provider balance and pending fees before paying out.';
+            if ($wise && $cash === null) $review['blocked_reason'] = 'Bank balance unavailable. Refresh before approving.';
+            $canPay = !$review['blocked_reason'];
+        }
+        return sendSuccess('Review payout', ['payout' => $p->withoutRelations()->toArray(), 'bank' => $p->bank_snapshot,
+            'payout_review' => $super ? $review : null,
             'replacement_id'=>BusinessWalletPayout::where('replacement_of',$p->id)->value('id'),
             'can_replace'=>$r->user()->hasRole('super_admin') && in_array($p->status,['cancelled','returned'],true)
                 && (!$p->wiseTransfer?->submitted_at || $p->wiseTransfer?->resolved_at)
                 && !BusinessWalletPayout::where('replacement_of',$p->id)->exists(),
             'wise'=>app(ProviderWisePayouts::class)->view($p->wiseTransfer),
-            'can_use_wise'=> $r->user()->hasRole('super_admin') && app(ProviderWisePayouts::class)->eligible($p),
-            'can_pay' => !$p->wiseTransfer?->submitted_at && $p->status === 'pending' && $ledger->balances($w)['available_minor'] >= 0 && $ledger->pendingProcessingCosts($w) === 0,
+            'can_use_wise'=> $wise,
+            'can_pay' => $canPay,
             'fingerprint' => hash('sha256', json_encode([$p->id, $p->amount_minor, $p->bank_snapshot, $p->status]))]);
     }
 

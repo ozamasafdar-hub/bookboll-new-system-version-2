@@ -279,6 +279,17 @@ class VerifyWalletAccountingPreview extends Command
         $this->same($activity()+$view['backing']['refund_pending_minor'],$start,'Activity plus card hold matches original backing');
         $this->same($pool(),$opening,'Card and checkout reservations preserve the pool');
         $this->same(BookbollTreasury::poolReservations(),$reservations,'Both holds excluded from payouts');
+        $checks = app(\App\Services\PayoutReconciliation::class);
+        $review = $checks->review($reservations + 500, 500);
+        $this->same($review['credit_minor'], $opening, 'Credit protected in payout review');
+        $this->same($review['remaining_minor'], 0, 'Exact payout leaves every hold intact');
+        $this->same($checks->review($reservations + 500, 501)['remaining_minor'], -1, 'One cent shortfall visible');
+        try {
+            $checks->requireCoverage($reservations + 500, 501);
+            throw new \RuntimeException('Underfunded payout passed review');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->same($e->getStatusCode(), 409, 'Underfunded payout blocked');
+        }
         $failed=array_replace($pending->processor,['status'=>'failed']);
         $bank->record($pending,$failed);
         $bank->record($pending,$failed);

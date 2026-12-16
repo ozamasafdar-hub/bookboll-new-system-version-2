@@ -147,6 +147,11 @@ class BookbollTreasury
 
     public static function poolReservations(?int $except = null): int
     {
+        return self::reservations(null, $except)['total_minor'];
+    }
+
+    public static function reservations(?array $creditPool = null, ?int $except = null): array
+    {
         $company = BookbollTreasuryTransfer::whereHas('account',fn($q)=>$q->whereIn('mode',['recorded','wise_sandbox']))
             ->whereIn('status',['reserved','processing','bounced_back','needs_review'])
             ->whereNotIn('id',BookbollTreasuryEntry::where('type','bank_transfer')->whereNotNull('transfer_id')->select('transfer_id'));
@@ -156,8 +161,15 @@ class BookbollTreasury
             ->whereNull('sent_at')->whereNull('resolved_at');
         // Both transfer routes draw from one bank balance. Preserve the entire
         // customer obligation, including checkout and unsettled card returns.
-        return (int)$company->sum('debit_minor')+(int)$provider->sum('debit_minor')
-            + app(CustomerBookingCredit::class)->protectedPool()['protected_minor'];
+        $companyHeld = (int)$company->sum('debit_minor');
+        $providerHeld = (int)$provider->sum('debit_minor');
+        $credit = ($creditPool ?? app(CustomerBookingCredit::class)->protectedPool())['protected_minor'];
+        return [
+            'company_held_minor' => $companyHeld,
+            'provider_held_minor' => $providerHeld,
+            'credit_minor' => $credit,
+            'total_minor' => $companyHeld + $providerHeld + $credit,
+        ];
     }
 
     private function savedBank(string $id, bool $register = false): array
@@ -268,8 +280,12 @@ class BookbollTreasury
             ? ['quote_id'=>'SIM-'.$key, 'debit_minor'=>$amount+200, 'fee_minor'=>200, 'target_minor'=>$amount,
                 'target_currency'=>'AUD', 'exchange_rate'=>1, 'expires_at'=>now()->addMinutes(10), 'quote'=>['source'=>'simulation', 'fee_note'=>'AUD 2 is a test fee, not a Wise quote.']]
             : $this->wise->quote($amount, $a->bank['recipient_id'], $a->bank['currency'], isset($a->bank['wise_route']));
-        if (isset($connection)) abort_unless($quote['debit_minor'] <= $connection['available_minor']-self::poolReservations(),422,'Insufficient funds after protecting customer credit and pending transfers.');
-        abort_unless($quote['debit_minor'] <= $this->balances($a)['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
+        $balances = $this->balances($a);
+        if (isset($connection)) {
+            $quote['quote']['payout_review'] = app(PayoutReconciliation::class)
+                ->requireCoverage($connection['available_minor'], $quote['debit_minor'], 422, $balances);
+        }
+        abort_unless($quote['debit_minor'] <= $balances['available_minor'], 422, 'The amount plus transfer fee exceeds the available balance.');
         if (in_array($a->mode, ['wise_sandbox','recorded'], true) && isset($a->bank['wise_route'])) {
             $quote['quote']['transfer_fields'] = $this->wise->transferRequirements($a->bank['recipient_id'], $quote['quote_id'], $key, []);
             $quote['quote']['transfer_details'] = [];
@@ -327,10 +343,11 @@ class BookbollTreasury
             }
             abort_if($t->expires_at->isPast(), 409, 'This quote expired. Review a new quote.');
             abort_unless($t->bank_snapshot === $a->bank, 409, 'The destination changed. Review a new quote.');
-            abort_unless($this->balances($a)['available_minor'] >= $t->debit_minor, 409, 'The available balance changed. Review a smaller transfer.');
+            $balances = $this->balances($a);
+            abort_unless($balances['available_minor'] >= $t->debit_minor, 409, 'The available balance changed. Review a smaller transfer.');
             if ($a->mode !== 'simulation') {
                 $connection = $this->verifiedConnection($t->bank_snapshot);
-                abort_unless($connection['available_minor'] - self::poolReservations($t->id) >= $t->debit_minor,409,'Insufficient funds after protecting customer credit and pending transfers. Review a smaller payout.');
+                app(PayoutReconciliation::class)->requireCoverage($connection['available_minor'], $t->debit_minor, 409, $balances);
             }
             $this->setState($t,'processing');
             return $t;
@@ -355,7 +372,7 @@ class BookbollTreasury
                     abort_if($this->balances($t->account)['negative_minor']<0,409,'The payout balance changed. Review this transfer.');
                 }
                 $connection=$this->verifiedConnection($t->bank_snapshot);
-                abort_unless($connection['available_minor']>=self::poolReservations(),409,'This payout would use protected customer funds.');
+                app(PayoutReconciliation::class)->requireCoverage($connection['available_minor']);
                 $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
                 return true;
             });

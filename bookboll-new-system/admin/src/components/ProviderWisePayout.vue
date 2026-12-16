@@ -2,12 +2,16 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { walletMoney } from '../lib/walletDirectory.js'
 import { apiFetch } from '../lib/api.js'
-const props = defineProps({ payout: Object, transfer: Object, canSend: Boolean })
+const props = defineProps({ payout: Object, transfer: Object, canSend: Boolean, blocked: Boolean })
 const emit = defineEmits(['updated'])
 const current = ref(props.transfer), busy = ref(false), error = ref(''), confirmed = ref(false)
 const cancelReason = ref('')
 const cancelConfirmed = ref(false)
-watch(() => props.transfer, value => { current.value = value })
+watch(() => props.transfer, value => {
+  if (value?.fingerprint !== current.value?.fingerprint) confirmed.value = false
+  current.value = value
+})
+watch(() => props.blocked, () => { confirmed.value = false })
 const money = walletMoney
 const expired = computed(() => !current.value?.expires_at || new Date(current.value.expires_at) <= new Date())
 const state = computed(() => props.payout.status === 'cancelled' ? 'Request cancelled' : ({ quoted: 'Ready for approval', awaiting_funding: 'Waiting for funding', processing: 'Processing with Wise', sent: 'Sent by Wise', needs_review: 'Needs attention in Wise', cancellation_pending:'Cancellation requested', return_pending:'Waiting for returned funds', returned:'Returned to wallet', cancelled:'Cancelled before funding' })[current.value?.status] || 'Review the transfer')
@@ -56,10 +60,10 @@ onUnmounted(() => clearInterval(timer))
       <small v-if="current.return_checked_at">Return checked against Wise records: {{new Date(current.return_checked_at).toLocaleString()}}</small>
     </template>
     <p v-if="error" role="alert" class="wise-attention">{{ error }}</p>
-    <label v-if="canSend && payout.status==='pending' && current && !current.submitted_at && !expired" class="wise-confirm"><input v-model="confirmed" type="checkbox"/> I approve this payout to the saved bank account, including the {{ money(current.fee_minor) }} transfer fee.</label>
+    <label v-if="canSend && payout.status==='pending' && current && !current.submitted_at && !expired" class="wise-confirm"><input :disabled="blocked" v-model="confirmed" type="checkbox"/> I approve this payout to the saved bank account, including the {{ money(current.fee_minor) }} transfer fee.</label>
     <div class="wise-actions">
       <button v-if="canSend && !current?.submitted_at && payout.status==='pending'" type="button" class="btn" :disabled="busy" @click="action('quote')">{{ current ? 'Refresh quote' : 'Get Wise quote' }}</button>
-      <button v-if="canSend && payout.status==='pending' && current && !current.submitted_at" type="button" class="btn btn-primary" :disabled="busy || !confirmed || expired" @click="action('submit')">Approve payout</button>
+      <button v-if="canSend && payout.status==='pending' && current && !current.submitted_at" type="button" class="btn btn-primary" :disabled="busy || blocked || !confirmed || expired" @click="action('submit')">Approve payout</button>
       <button v-if="canSend && current?.submitted_at && !current.external_id && !resolved && !current.cancel_requested_at" type="button" class="btn" :disabled="busy" @click="action('submit')">Recover same transfer</button>
       <button v-if="canSend && current?.external_id" type="button" class="btn" :disabled="busy" @click="action('refresh')">Refresh Wise status</button>
       <a v-if="canSend && current?.url" class="btn" :href="current.url" target="_blank" rel="noopener noreferrer">Open in Wise ↗</a>

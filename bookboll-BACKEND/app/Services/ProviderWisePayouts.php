@@ -32,9 +32,11 @@ class ProviderWisePayouts
         return BusinessWalletPayout::whereKey($id)->lockForUpdate()->firstOrFail();
     }
 
-    private function payable(BusinessWalletPayout $p): void
+    private function payable(BusinessWalletPayout $p, ?int $bankCash = null, int $debit = 0): void
     {
-        app(CustomerBookingCredit::class)->assertPayoutBacking();
+        $credit = app(CustomerBookingCredit::class);
+        if ($bankCash === null) $credit->assertPayoutBacking();
+        else app(PayoutReconciliation::class)->requireCoverage($bankCash, $debit, 409, $credit->payoutBalances());
         abort_unless($p->status === 'pending' && $p->amount_minor > 0, 409, 'This payout is no longer pending.');
         abort_if($this->ledger->balances($p->wallet)['available_minor'] < 0 || $this->ledger->pendingProcessingCosts($p->wallet) > 0,
             409, 'Refunds, charges or unsettled fees reduced the available balance. Cancel and recalculate this request before sending.');
@@ -81,11 +83,10 @@ class ProviderWisePayouts
                 $t = ProviderWiseTransfer::whereKey($t->id)->lockForUpdate()->firstOrFail();
                 if ($t->submitted_at) return;
                 abort_unless(hash_equals($this->fingerprint($t), $fingerprint), 409, 'The quote changed. Review it again.');
-                $this->payable($p);
                 abort_unless($t->bank_snapshot === $p->bank_snapshot && $t->debit_minor === $p->amount_minor, 409, 'This payout changed after review.');
                 abort_unless($t->expires_at?->isFuture(), 409, 'The quote expired. Get a new Wise quote.');
                 $cash = $this->wise->cash();
-                abort_unless($cash - BookbollTreasury::poolReservations() >= $t->debit_minor, 409, 'The Wise balance is insufficient after protecting customer credit and pending transfers.');
+                $this->payable($p, $cash, $t->debit_minor);
                 if (!$pool->entries()->exists()) $pool->entries()->create(['event_key'=>'wise-sandbox-opening', 'type'=>'opening', 'amount_minor'=>$cash,
                     'description'=>'Wise sandbox pool opening balance — test funds only', 'metadata'=>['balance_id'=>$t->balance_id]]);
                 abort_unless(app(BookbollTreasury::class)->balances($pool)['available_minor'] >= $t->debit_minor, 409, 'The funds are reserved for other transfers.');
@@ -104,8 +105,7 @@ class ProviderWisePayouts
                 abort_if($t->cancel_requested_at || $t->resolved_at,409,'This transfer is being cancelled and cannot be funded.');
                 if ($t->funding_attempted_at || $t->sent_at) return false;
                 // The submitted transfer already counts in poolReservations().
-                $this->payable($t->payout);
-                abort_unless($this->wise->cash()>=BookbollTreasury::poolReservations(),409,'This payout would use protected customer funds.');
+                $this->payable($t->payout, $this->wise->cash());
                 $t->update(['funding_attempted_at'=>now()]);
                 return true;
             });

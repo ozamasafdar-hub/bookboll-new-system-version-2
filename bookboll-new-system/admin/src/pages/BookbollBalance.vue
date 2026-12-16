@@ -1,4 +1,5 @@
 <script setup>
+import PayoutCheck from '../components/PayoutCheck.vue'
 import TreasuryCreditOverview from '../components/TreasuryCreditOverview.vue'
 import TreasuryCreditDetails from '../components/TreasuryCreditDetails.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -35,6 +36,15 @@ const filters=ref({search:'',from:'',to:'',channel:'',status:'',page:1})
 const selected=ref(null), transfer=ref(null), formOpen=ref(false), amount=ref(''), notes=ref(''), confirmed=ref(false), returnAmount=ref('')
 const simulation=computed(()=>mode.value==='simulation'), testing=computed(()=>mode.value!=='recorded'), balances=computed(()=>data.value?.balances||{}), rows=computed(()=>result.value?.data||[])
 const banksOpen = ref(false)
+const bankAttempted = ref(false)
+async function checkBank(){
+ await action(async()=>{
+   const seq=++request
+   loading.value=false
+   const summary=await call('',{query:{mode:'recorded',check_bank:1}})
+   if(seq===request){ data.value=summary;bankAttempted.value=true }
+ })
+}
 const coverageOpen=ref(false),coverage=ref(null),coverageLoading=ref(false),coverageError=ref('')
 const coverageRows=computed(()=>coverage.value?.entries||[])
 async function showCoverage(){coverageOpen.value=true;coverageLoading.value=true;coverageError.value='';try{coverage.value=await call('/coverage')}catch(e){coverageError.value=e.message}finally{coverageLoading.value=false}}
@@ -52,7 +62,16 @@ async function call(path,opts){const r=await apiFetch('/admin/bookboll-balance'+
 let request=0
 async function load(){const seq=++request;loading.value=true;try{
  const [summary,list]=await Promise.all([call('',{query:{mode:mode.value}}),call('/'+(tab.value==='cash'?'activity':tab.value),{query:{...filters.value,mode:mode.value}})])
- if(seq===request){data.value=summary;result.value=list.entries;error.value=''}
+ if(seq===request){
+   // Keep a recent bank snapshot only while the underlying ledger is unchanged.
+   const last=data.value?.payout_review, next=summary.payout_review
+   if(last && next && bankAttempted.value && !next.blocked_reason &&
+     ['credit_minor','company_held_minor','provider_held_minor'].every(key=>last[key]===next[key]) &&
+     summary.balances.available_minor===balances.value.available_minor &&
+     Date.parse(summary.checked_at)-Date.parse(last.checked_at)<60000) summary.payout_review=last
+   else bankAttempted.value=false
+   data.value=summary;result.value=list.entries;error.value=''
+ }
 }catch(e){if(seq===request)error.value=e.message}finally{if(seq===request)loading.value=false}}
 async function action(fn){if(busy.value)return;busy.value=true;error.value='';message.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 async function startSimulation(){await action(async()=>{await call('/simulation',{method:'POST'});data.value=null;result.value=null;mode.value='simulation';tab.value='cash';selected.value=null;transfer.value=null;filters.value={search:'',from:'',to:'',channel:'',status:'',page:1};await router.replace({query:{}});await load()})}
@@ -195,8 +214,9 @@ onUnmounted(()=>clearInterval(timer))
  <p v-if="error" role="alert" class="treasury-error">{{error}}</p><p v-if="message" role="status" class="treasury-message">{{message}}</p>
  <template v-if="data">
  <WalletOverview :title="testing?'Test balance':'Available for payout'" :available="balances.available_minor" subtitle="After holds and reserves" help="Cleared Bookboll earnings after holds and transfers. Customer credit is excluded." :balances="balances" :manual="true" footer="Bookboll payouts are requested manually by a superadmin" @transactions="tab='statement';filters.status='held';filters.page=1;load()" @payouts="changeTab('transfers')">
-  <template #action><button class="btn btn-primary wallet-pay-out" :disabled="busy || balances.available_minor<=0 || (!testing && (!data.can_pay_out || !data.wise_sandbox_configured))" @click="testing?openForm():banksOpen=true"><ArrowUpRight :size="16"/>Pay out</button></template>
+  <template #action><button class="btn btn-primary wallet-pay-out" :disabled="busy || balances.available_minor<=0 || (!testing && (!data.can_pay_out || !data.wise_sandbox_configured || data.payout_review?.blocked_reason || data.payout_review?.max_debit_minor===0))" @click="testing?openForm():banksOpen=true"><ArrowUpRight :size="16"/>Pay out</button></template>
  </WalletOverview>
+ <PayoutCheck v-if="!testing && data.payout_review" :review="data.payout_review" :busy="busy" :attempted="bankAttempted" :refreshable="data.wise_sandbox_configured" @refresh="checkBank"/>
  <TreasuryCreditOverview v-if="!testing && balances.customer_credit_pool?.protected_minor != null" :balances="balances" @filter="showMovements"/>
  <div v-if="balances.negative_minor" class="treasury-error">Balance to recover: {{money(-balances.negative_minor)}}. Future cleared Bookboll income covers this before another payout. <button class="btn btn-sm" @click="showCoverage">View breakdown</button></div>
  <section class="treasury-context treasury-bank" aria-label="Bank transfer recipient">
@@ -273,7 +293,7 @@ onUnmounted(()=>clearInterval(timer))
  <select v-if="field.valuesAllowed?.length" :value="answer(field)" @change="editAnswer(field,$event.target.value);field.refreshRequirementsOnChange && applyDetails()"><option value="">Select…</option><option v-for="item in field.valuesAllowed" :key="item.key" :value="item.key">{{item.name}}</option></select>
  <input v-else :value="answer(field)" :maxlength="field.maxLength || 512" :placeholder="field.example || ''" @input="editAnswer(field,$event.target.value)" @change="field.refreshRequirementsOnChange && applyDetails()"/></label>
  <button type="button" class="btn" :disabled="busy || !detailsChanged" @click="applyDetails">Apply transfer details</button></details>
- <template v-if="transfer.transfer.status==='quoted'"><p class="treasury-explanation">Quote expires {{date(transfer.transfer.expires_at)}}. The reviewed destination is saved with this transfer.</p><label class="treasury-check"><input type="checkbox" v-model="confirmed"/> I have checked the destination, amount and fee. Railway preview uses Wise sandbox funds.</label></template>
+ <template v-if="transfer.transfer.status==='quoted'"><PayoutCheck v-if="transfer.payout_review" :review="transfer.payout_review"/><p class="treasury-explanation">Quote expires {{date(transfer.transfer.expires_at)}}. The reviewed destination is saved with this transfer.</p><label class="treasury-check"><input type="checkbox" v-model="confirmed"/> I have checked the destination, amount and fee. Railway preview uses Wise sandbox funds.</label></template>
  <ol v-else class="treasury-history"><li v-for="(event,i) in transfer.transfer.history" :key="i"><CircleCheck :size="14"/><span>{{status(event,transferSimulation)}}</span><time>{{date(event.at)}}</time></li></ol>
  <p v-if="transfer.transfer.status==='sent'" class="treasury-explanation">“Sent” does not confirm receipt by the destination bank. {{transferSimulation?'The test receipt is not proof of payment.':'Verify receipt separately against the bank statement.'}}</p>
  <p v-if="['needs_review','bounced_back'].includes(transfer.transfer.status)" role="status" class="treasury-explanation">This transfer needs attention. Money stays reserved or deducted until Wise confirms the return in its balance records.</p><p v-if="transfer.return_error" class="treasury-explanation">{{transfer.return_error}}</p><p v-if="transfer.transfer.status==='refunded'" class="treasury-explanation">The confirmed return has been added to this balance. Any amount not returned remains deducted. The original transfer stays in the history.</p><p v-if="transfer.transfer.status==='cancelled'" class="treasury-explanation">This transfer is cancelled. No money was sent and any reservation is released.</p><p v-if="transfer.cancel_requested_at" class="treasury-explanation">Cancellation requested {{date(transfer.cancel_requested_at)}} · {{transfer.cancel_reason}}</p>

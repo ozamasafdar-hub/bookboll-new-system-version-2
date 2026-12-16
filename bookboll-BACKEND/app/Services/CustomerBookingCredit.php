@@ -374,10 +374,18 @@ class CustomerBookingCredit
      * to other customers cannot cover a spent-credit source reversal. */
     public function assertPayoutBacking(): void
     {
-        if (!Credit::exists()) return;
-        $account=BookbollTreasuryAccount::where('mode','recorded')->first();
-        abort_unless($account && app(BookbollWallet::class)->balances($account)['negative_minor']>=0,
+        abort_if(app(PayoutReconciliation::class)->unmatchedReturns() > 0, 409,
+            'Check customer card refunds against the Bookboll ledger before paying out.');
+        $balances = $this->payoutBalances();
+        abort_unless(empty($balances['missing_account']) && ($balances['negative_minor'] ?? 0) >= 0,
             409,'Customer credit backing has a shortfall. Recover or fund it before sending payouts.');
+    }
+
+    public function payoutBalances(): ?array
+    {
+        if (!Credit::exists()) return null;
+        $account = BookbollTreasuryAccount::where('mode', 'recorded')->first();
+        return $account ? app(BookbollWallet::class)->balances($account) : ['missing_account' => true];
     }
 
     /** AUD backing belongs to the credit ledger, including holds and host earnings.
