@@ -863,6 +863,15 @@ it('reconciles provider credit backing through a second provider, return and car
     expect($spent->sum('amount_minor'))->toBe(-4000)->and($spent->pluck('business_id')->unique()->values()->all())->toBe([$second->id]);
     $this->getJson('/api/admin/bookboll-balance/statement?movement=spent')->assertOk()->assertJsonPath('data.entries.total',1);
     $pool='/api/admin/customer-wallets/pool';
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$this->payment->id)->assertOk()
+        ->assertJsonPath('data.entry.refund_evidence.delivery_method','bookboll_credit')
+        ->assertJsonPath('data.entry.refund_evidence.card_minor',0);
+    foreach (['Payment #'.$this->payment->id,'Credit #'.$spent->first()['credit_id']] as $term) {
+        $this->getJson('/api/admin/customer-wallets?search='.urlencode($term))->assertOk()
+            ->assertJsonPath('data.data.0.id',$this->customer->id);
+        $this->getJson($pool.'?movement=spent&search='.urlencode($term))->assertOk()
+            ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.difference_minor',0);
+    }
     $this->getJson($pool.'?movement=spent&search=QA-CROSS-PROVIDER')->assertOk()
         ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.amount_minor',-4000)
         ->assertJsonPath('data.entries.data.0.native_minor',-10000)->assertJsonPath('data.entries.data.0.provider_share_minor',3600)
@@ -1093,6 +1102,8 @@ it('credit-only policy converts unused credit to card once without a second prov
     $this->postJson($path,$body)->assertOk();
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$this->payment->id)->assertOk()
+        ->assertJsonPath('data.entry.refund_evidence.card_minor',2500);
     expect($this->gateway->calls)->toBe(1)->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(7500)
         ->and($ledger->balances($this->account)['cash_minor'])->toBe($company);

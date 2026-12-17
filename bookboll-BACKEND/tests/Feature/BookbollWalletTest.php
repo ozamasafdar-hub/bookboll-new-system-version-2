@@ -98,6 +98,27 @@ it('keeps partial and full refund losses and original processing costs with thei
     $p->forceFill(['processor_adjustment'=>['loss_minor'=>0]])->saveQuietly();
     expect($this->wallet->balances($this->account)['cash_minor'])->toBe($basis-$cost);
 })->with([['provider','provider'],['provider','bookboll'],['bookboll','bookboll']]);
+it('separates the refund outcome from clearing and processing fees',function($source,$product){
+    $p=bwPayment($this,'bookboll','bookboll',$source);
+    $refund=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,'idempotency_key'=>uniqid(),'amount_minor'=>10000,'currency'=>'AUD','status'=>'succeeded','requested_for'=>'bookboll','policy_version'=>4,'reason'=>'requested_by_customer','payment_ids'=>[$p->id],'delivery_method'=>'online','before'=>[]]);
+    $p->forceFill(['status'=>'refunded','payment_refund_id'=>$refund->id])->saveQuietly();
+    $this->getJson('/api/admin/bookboll-balance/earnings/'.$p->id)->assertOk()
+        ->assertJsonPath('data.entry.product',$product)->assertJsonPath('data.entry.refund_status','Fully refunded')
+        ->assertJsonPath('data.entry.refund_evidence.delivery_method','online')
+        ->assertJsonPath('data.entry.amount_minor',-300)->assertJsonPath('data.entry.adjustment_minor',-10000);
+    $other=bwPayment($this,'bookboll','bookboll',$source);
+    $other->forceFill(['charge_id'=>$p->charge_id])->saveQuietly();
+    $this->getJson('/api/admin/bookboll-balance/statement?status=Partially%20refunded')->assertOk()
+        ->assertJsonPath('data.entries.data.0.refund_payment_ids',[$p->id])
+        ->assertJsonPath('data.entries.data.0.refund_status','Partially refunded');
+    $refund->update(['status'=>'pending']);
+    expect($this->wallet->receipt($p->fresh())['refund_status'])->toBe('Refund pending');
+    $p->forceFill(['status'=>'paid','payment_refund_id'=>null,'processor_adjustment'=>['loss_minor'=>500,'state'=>'refunded']])->saveQuietly();
+    expect($this->wallet->receipt($p->fresh())['refund_status'])->toBe('Partially refunded');
+    $p->forceFill(['processor_adjustment'=>['loss_minor'=>500,'state'=>'refunded','dispute_id'=>'test']])->saveQuietly();
+    expect($this->wallet->receipt($p->fresh())['refund_status'])->toBeNull();
+})->with([['booking','Booking'],['membership','Membership'],['event_join','Event']]);
+
 it('holds pending internal refunds immediately and restores only failed refunds',function(){
     $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);
     $refund=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,'idempotency_key'=>uniqid(),'amount_minor'=>10000,'currency'=>'AUD','status'=>'pending','requested_for'=>'provider','policy_version'=>2,'reason'=>'requested_by_customer','payment_ids'=>[$p->id],'before'=>[]]);

@@ -177,10 +177,15 @@ class BusinessWalletController extends Controller
         }
         if (!empty($d['entry_id'])) $q->whereKey($d['entry_id']);
         if (!empty($d['payment_id'])) $q->where(fn($q)=>$q->where('payment_id', $d['payment_id'])->orWhere('metadata->credit_payment_id',$d['payment_id']));
-        if ($search = trim($d['search'] ?? '')) {
-            $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
-            $q->where(function ($q) use ($like) {
-                $q->where('description', 'like', $like)
+        $search = trim($d['search'] ?? '');
+        if ($search !== '') {
+            $like = \App\Support\WalletSearch::like($search);
+            $paymentId = \App\Support\WalletSearch::paymentId($search);
+            $q->where(function ($q) use ($like, $paymentId) {
+                if ($paymentId) {
+                    $q->where('payment_id', $paymentId)->orWhere('metadata->credit_payment_id', $paymentId);
+                }
+                $q->orWhere('description', 'like', $like)
                     ->orWhereHas('booking', fn ($b) => $b->where('booking_id', 'like', $like))
                     ->orWhereHas('payment', fn ($p) => $p->where('payment_id', 'like', $like))
                     ->orWhereHas('booking.listing', fn ($l) => $l->where('name', 'like', $like))

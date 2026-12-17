@@ -48,6 +48,10 @@ final class CustomerCreditPoolReport
             $date = $row['created_at']->toDateString();
             if ((!empty($filters['from']) && $date < $filters['from']) || (!empty($filters['to']) && $date > $filters['to'])) return false;
             if ($search === '') return true;
+            if ($id = \App\Support\WalletSearch::creditId($search)) return (int)$row['credit_id'] === $id;
+            if ($id = \App\Support\WalletSearch::paymentId($search)) {
+                if (in_array($id, [$row['source_payment_id'] ?? null, $row['credit_payment_id'] ?? null, $row['payment_id'] ?? null], true)) return true;
+            }
             $keys = ['description','customer','credit_id','payment_ref','source_reference','source_payment_id',
                 'credit_payment_id','booking_ref','provider_name','member_id','event_id'];
             return str_contains(mb_strtolower(implode(' ',array_map(fn($k)=>$row[$k] ?? '',$keys))),$search);

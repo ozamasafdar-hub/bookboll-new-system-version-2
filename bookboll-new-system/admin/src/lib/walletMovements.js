@@ -1,5 +1,25 @@
 // The same event has different effects on the protected pool and on a seller's wallet.
 // Describe the recorded entry, without recalculating any balance from the filtered rows.
+export function refundTitle(row) {
+  if(!row.refund_status) return row.description
+  const item=row.allocation_payment_ids?.length>1 ? row.description : row.product || 'Payment'
+  if(row.refund_status==='Refund pending')return item+' refund pending'
+  return item+(row.refund_status==='Partially refunded'?' partially refunded':' refunded')
+}
+
+export function refundReason(row) {
+  if(row.refund_status==='Refund pending')return 'The refund is still being processed. The wallet impact can change.'
+  if(row.allocation_payment_ids?.length>1)return 'This checkout combines several receipts. Open the individual payments for their refund details.'
+  if(row.amount_minor==null)return 'The final cost is awaiting settlement details.'
+  if(row.fee_payer==='provider' && row.stripe_fee_minor>0)return 'Processing fee paid by the provider'
+  if(row.bookboll_processing_minor>0){
+    if(row.amount_minor===-row.bookboll_processing_minor && !row.fx_adjustment_minor && row.refund_status==='Fully refunded')
+      return 'Only the Stripe processing fee remains. Bookboll covers it.'
+    return 'Processing fee paid by Bookboll'
+  }
+  return row.refund_status==='Partially refunded'?'The refund reduced Bookboll’s share of this payment.':'The original payment was refunded.'
+}
+
 export function movement(row, ledger) {
   const {type, kind, credit_kind:credit}=row
   const positive=Number(row.amount_minor)>0
@@ -49,6 +69,7 @@ export function movement(row, ledger) {
   if(kind==='payout'||type==='bank_transfer'||type==='payout')return ['payout','Payout','Funds left the wallet for the receiving bank.']
   if(kind==='payment'||type==='online_payment')return ['sale','Sale','The customer paid online. The provider received the sale amount after applicable fees.']
   if(type==='receipt'){
+    if(row.refund_status)return ['refund',row.refund_status,refundReason(row)]
     if(row.amount_minor==null)return ['sale','Sale','The final share depends on settlement details.']
     if(row.adjustment_status||row.amount_minor<0)return ['adjustment','Adjusted sale','This is Bookboll’s share after payment adjustments. See the original payment and costs in Details.']
     if(row.ownership==='Bookboll fee')return ['fee','Platform fee','The customer paid online. This is the platform commission after applicable costs.']

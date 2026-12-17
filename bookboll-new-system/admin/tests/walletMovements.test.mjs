@@ -1,7 +1,20 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {movement, effect, poolQuote, poolExchange, traceAmounts} from '../src/lib/walletMovements.js'
+import {movement, effect, poolQuote, poolExchange, traceAmounts, refundTitle, refundReason} from '../src/lib/walletMovements.js'
 import {walletAmountLabels,walletEarningsQuote} from '../src/lib/walletAmounts.js'
+
+test('refund labels distinguish customer payouts from disputes, holds and fee costs',()=>{
+  const row={type:'receipt',refund_status:'Fully refunded',amount_minor:-54,bookboll_processing_minor:54,fee_payer:'bookboll'}
+  for(const product of ['Booking','Membership','Event']){
+    assert.equal(refundTitle({...row,product}),product+' refunded')
+    assert.equal(movement({...row,product},'company')[0],'refund')
+  }
+  assert.match(refundReason(row),/Only the Stripe/)
+  assert.match(refundReason({...row,fee_payer:'provider',stripe_fee_minor:54}),/provider/)
+  assert.match(refundReason({...row,refund_status:'Refund pending'}),/being processed/)
+  assert.equal(refundTitle({...row,product:'Booking',refund_status:'Partially refunded'}),'Booking partially refunded')
+  assert.equal(refundTitle({description:'Dispute fee'}),'Dispute fee')
+})
 
 test('incomplete historical conversions show the recorded wallet amount alone',()=>{
   assert.equal(walletEarningsQuote({type:'system_fee_collection'}),null)

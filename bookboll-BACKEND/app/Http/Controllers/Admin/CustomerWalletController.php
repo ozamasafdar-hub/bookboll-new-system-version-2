@@ -30,7 +30,20 @@ class CustomerWalletController extends Controller
     {
         $d=$r->validate(['search'=>'nullable|string|max:100','sort'=>'nullable|in:name,available,pending,refunds','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1','currency'=>'nullable|regex:/^[A-Z]{3}$/']);
         $q=User::whereIn('id',\App\Support\CustomerWalletScope::apply(Credit::query(),request()->user())->select('user_id'))->select(['id','name','email']);
-        if($search=trim($d['search']??''))$q->where(fn($q)=>$q->where('name','like','%'.$search.'%')->orWhere('email','like','%'.$search.'%'));
+        $search = trim($d['search'] ?? '');
+        if ($search !== '') {
+            $like = \App\Support\WalletSearch::like($search);
+            $paymentId = \App\Support\WalletSearch::paymentId($search);
+            $creditId = \App\Support\WalletSearch::creditId($search);
+            $sources = \App\Support\CustomerWalletScope::apply(Credit::query(), $r->user())
+                ->where(function ($sources) use ($like, $paymentId, $creditId) {
+                    $sources->whereHas('payment', fn($payment) => $payment->where('payment_id', 'like', $like));
+                    if ($paymentId) $sources->orWhere('payment_id', $paymentId);
+                    if ($creditId) $sources->orWhere('id', $creditId);
+                });
+            $q->where(fn($user) => $user->where('name', 'like', $like)->orWhere('email', 'like', $like)
+                ->orWhereIn('id', $sources->select('user_id')));
+        }
         $rows=$q->get()->map(function($u)use($service){$s=$service->statement($u,request()->user());return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->email]+$s['backing']+['balances'=>$s['balances'],'receipt_count'=>count($s['entries'])];});
         $sort=['name'=>'name','available'=>'available_minor','pending'=>'pending_minor','refunds'=>'refund_pending_minor'][$d['sort']??'name'];
         // Sum the same statement balances customers see, before pagination. Never combine currencies.
@@ -43,7 +56,7 @@ class CustomerWalletController extends Controller
             });
         $variance = null;
         $canViewPool = \App\Support\CustomerWalletScope::canViewPool($r->user());
-        if (!$search && $canViewPool) {
+        if ($search === '' && $canViewPool) {
             $ledger = $rows->sum(fn($row) => $row['available_minor'] + $row['pending_minor']
                 + $row['reserved_minor'] + $row['refund_pending_minor']);
             $variance = $service->protectedPool()['protected_minor'] - $ledger;

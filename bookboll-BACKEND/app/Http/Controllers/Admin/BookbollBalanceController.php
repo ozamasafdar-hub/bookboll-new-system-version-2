@@ -162,11 +162,11 @@ class BookbollBalanceController extends Controller
 
         // Statement links fall back to "Payment #123" when there is no public reference.
         // Compare the full ID, including other allocations of the same checkout.
-        if (preg_match('/^(?:payment\s*#?\s*|#\s*|pay-)?0*([0-9]+)$/iu', $term, $match)) {
+        if ($paymentId = \App\Support\WalletSearch::paymentId($term)) {
             $ids = [$row['payment_id'] ?? null, $row['source_payment_id'] ?? null, $row['credit_payment_id'] ?? null,
                 ...($row['allocation_payment_ids'] ?? [])];
             foreach ($ids as $id) {
-                if ((string) $id === $match[1]) return true;
+                if ((int) $id === $paymentId) return true;
             }
         }
 
@@ -187,7 +187,7 @@ class BookbollBalanceController extends Controller
             return $this->matchesPaymentSearch($x, $d['search'] ?? null)
                 && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
                 && (empty($d['channel']) || $x['channel'] === $d['channel'])
-                && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : $x['state']===$d['status']));
+                && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : ($x['state']===$d['status'] || ($x['refund_status']??null)===$d['status'])));
         })->values();
         $sort=['date'=>'created_at','amount'=>'amount_minor','transaction'=>'description','balance'=>'balance_after_minor','status'=>'state'][$d['sort']??'date'];
         $direction=$d['direction']??'desc';
@@ -236,7 +236,22 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r);
         $payment = $service->query()->find($id);
         abort_unless($payment, 404, 'This payment has no settlement record in Bookboll balance. Its original record is still available in Payments.');
-        return sendSuccess('Bookboll earnings detail', ['entry'=>app(BookbollWallet::class)->receipt($payment)+['records'=>app(\App\Services\TransactionRecords::class)->payment($r->user(),$payment)]]);
+        $entry = app(BookbollWallet::class)->receipt($payment);
+        if ($entry['refund_status'] && $entry['refund_status'] !== 'Refund pending') {
+            $evidence = \App\Support\ReceiptRefundEvidence::forPayment($payment);
+            if (($evidence['delivery_method'] ?? null) === 'bookboll_credit') {
+                $credit = \App\Models\CustomerBookingCredit::where('payment_id', $payment->id)
+                    ->where('source_type', 'refund_credit')->first();
+                if ($credit && ($credit->native_currency ?: $credit->currency) === $payment->currency) {
+                    // Card returns are a subsequent use of this credit, never a second sale reversal.
+                    $returns = $credit->bankRefunds()->get(['status','amount_minor']);
+                    $evidence['card_minor'] = (int)$returns->where('status','succeeded')->sum('amount_minor');
+                    $evidence['pending_card_minor'] = (int)$returns->whereNotIn('status',['succeeded','failed','canceled','cancelled'])->sum('amount_minor');
+                }
+            }
+            $entry['refund_evidence'] = $evidence;
+        }
+        return sendSuccess('Bookboll earnings detail', ['entry'=>$entry+['records'=>app(\App\Services\TransactionRecords::class)->payment($r->user(),$payment)]]);
     }
 
     public function earningLink(Request $r, int $id, BookbollEarnings $service)

@@ -56,7 +56,19 @@ class BookbollWallet
         if (!$released) $state['released_at']=null;
         $spendable = $net === null ? 0 : $net - $heldFx;
         $available = $released ? $spendable : min(0,$spendable);
+        $refundStatus = null;
+        if ($activeRefund) {
+            $refundStatus = $refund->status === 'succeeded' ? 'Fully refunded' : 'Refund pending';
+        } elseif (!$refund && $loss && ($p->processor_adjustment['state'] ?? '') === 'refunded' && empty($p->processor_adjustment['dispute_id'])) {
+            $refundStatus = $loss >= $original ? 'Fully refunded' : 'Partially refunded';
+        }
+        $product = match ($p->source_type) {
+            'membership' => 'Membership',
+            'event_join', 'hosted_game' => 'Event',
+            default => 'Booking',
+        };
         return array_replace($row,[
+            'refund_status'=>$refundStatus, 'product'=>$product,
             'key'=>'payment:'.$p->id, 'type'=>'receipt', 'income_minor'=>$confirmed?$basis:null,
             'description'=>$p->source_type === 'hosted_game' ? 'Events fee' : $row['description'],
             'adjustment_minor'=>-$reversed, 'amount_minor'=>$net, 'available_minor'=>$available,
@@ -213,6 +225,11 @@ class BookbollWallet
             if($parts->count()>1){
                 foreach(array_keys($row) as $field) if(str_ends_with($field,'_minor')) $row[$field]=$parts->contains(fn($r)=>($r[$field]??null)===null)?null:(int)$parts->sum($field);
                 $row['description']=count($row['related_bookings'])>1?'Online payment · '.count($row['related_bookings']).' bookings':'Online payment';
+                $refunds=$parts->pluck('refund_status')->filter();
+                $row['refund_payment_ids']=$parts->filter(fn($item)=>!empty($item['refund_status']))->pluck('payment_id')->values()->all();
+                $row['refund_status']=$refunds->contains('Refund pending') ? 'Refund pending'
+                    : ($refunds->isEmpty() ? null : ($refunds->filter(fn($status)=>$status==='Fully refunded')->count()===$parts->count() ? 'Fully refunded' : 'Partially refunded'));
+                if ($parts->pluck('product')->unique()->count()>1) $row['product']='Payment';
                 // These allocations share one captured charge. Refund state must
                 // never replace the charge's independently verified clearing state.
                 $row['state']=$parts->contains(fn($r)=>$r['amount_minor']===null)?'Awaiting Stripe evidence':($row['stripe_availability']['status']??'Under process');

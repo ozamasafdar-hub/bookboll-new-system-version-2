@@ -296,6 +296,10 @@ it('searches the full wallet with booking context and combined filters', functio
         ->and($result['booking'])->not->toHaveKey('financial_context');
     $this->getJson($base.'?booking_id='.$b->id)->assertOk()->assertJsonPath('data.entries.total', 2);
     $this->getJson($base.'?search=QA%20listing')->assertOk()->assertJsonPath('data.entries.total', 2);
+    foreach (['Payment #'.$p->id, sprintf('PAY-%06d',$p->id)] as $term) {
+        $this->getJson($base.'?statement=1&search='.urlencode($term))->assertOk()
+            ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.payment_id',$p->id);
+    }
     $this->getJson($base.'?search=%25')->assertOk()->assertJsonPath('data.entries.total', 0);
     $this->getJson($base.'?booking_id=999999')->assertOk()->assertJsonPath('data.entries.total', 0);
     $this->getJson($base.'?from=2026-12-01&to=2026-11-01')->assertUnprocessable();
