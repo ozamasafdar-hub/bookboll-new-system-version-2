@@ -10,12 +10,11 @@ use Illuminate\Support\Facades\DB;
 /** Read-only statement projection. The underlying accounting ledger stays append-only. */
 class BusinessWalletStatement
 {
-    public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries, ?array &$summary = null)
+    private function statementKey(): string
     {
-        app(FinancialHandoverAccounting::class)->synchronize($wallet->business_id);
         // A payment and its deductions are one wallet credit. Processing hold
         // transfers net to zero and must never look like extra payments/refunds.
-        $key = "CASE
+        return "CASE
             WHEN type IN ('credit_refund_advance','advance_repayment') THEN REPLACE(event_key,':repayment','')
             WHEN payment_id IS NOT NULL AND type IN ('online_payment','platform_fee','processing_fee') THEN CONCAT('payment:',COALESCE((SELECT CONCAT(currency,':',COALESCE(NULLIF(charge_id,''),NULLIF(payment_intent_id,''),CONCAT('id:',id))) FROM payments WHERE payments.id=business_wallet_entries.payment_id),payment_id))
             WHEN JSON_EXTRACT(metadata,'$.membership_reversal')=true AND JSON_EXTRACT(metadata,'$.refund_id') IS NOT NULL AND type IN ('refund','retained_fee') THEN CONCAT('membership-refund:',JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.refund_id')),IF(amount_minor>0,':reversed',':original'))
@@ -25,6 +24,21 @@ class BusinessWalletStatement
                     OR (type='retained_fee' AND amount_minor>0),':reversed',':original'))
             WHEN event_key LIKE 'refund:%' THEN CONCAT(SUBSTRING_INDEX(event_key,':',2),IF(event_key LIKE '%:release',':release',':original'))
             ELSE CONCAT('entry:',id) END";
+    }
+
+    public function paymentIdsForEntry(BusinessWalletEntry $entry): array
+    {
+        $key = $this->statementKey();
+        $entries = DB::table('business_wallet_entries')->where('wallet_id', $entry->wallet_id);
+        $selected = (clone $entries)->where('id', $entry->id)->selectRaw($key);
+        return $entries->whereNotNull('payment_id')->whereIn(DB::raw("($key)"), $selected)
+            ->distinct()->pluck('payment_id')->all();
+    }
+
+    public function paginate(BusinessWallet $wallet, array $filters, $matchingEntries, ?array &$summary = null)
+    {
+        app(FinancialHandoverAccounting::class)->synchronize($wallet->business_id);
+        $key = $this->statementKey();
         $base = DB::table('business_wallet_entries')->where('wallet_id', $wallet->id)->select('*')->selectRaw("$key AS statement_key");
         $groups = DB::query()->fromSub(clone $base, 'ledger')->selectRaw("statement_key, MIN(id) AS first_id,
             COALESCE(MIN(CASE WHEN type = 'online_payment' THEN id END), MAX(CASE WHEN type IN ('refund','refund_failed') THEN id END), MIN(id)) AS entry_id,

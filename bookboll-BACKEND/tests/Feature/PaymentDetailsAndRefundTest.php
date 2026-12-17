@@ -1104,6 +1104,15 @@ it('credit-only policy converts unused credit to card once without a second prov
     app(\App\Services\BusinessWalletProcessor::class)->reconcile($this->gateway->data);
     $this->getJson('/api/admin/bookboll-balance/earnings/'.$this->payment->id)->assertOk()
         ->assertJsonPath('data.entry.refund_evidence.card_minor',2500);
+    $entry=$this->wallet->entries()->where('type','refund')->firstOrFail();
+    foreach (['/api/admin/payments/'.$this->payment->id.'/details',
+        '/api/admin/business-wallets/'.$this->wallet->id.'/entries/'.$entry->id.'/records'] as $url) {
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.refund_breakdown.card_minor',2500)
+            ->assertJsonPath('data.refund_breakdown.remaining_minor',7500)
+            ->assertJsonPath('data.refund_breakdown.total_minor',10000)
+            ->assertJsonMissingPath('data.refund_breakdown.user_id');
+    }
     expect($this->gateway->calls)->toBe(1)->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(7500)
         ->and($ledger->balances($this->account)['cash_minor'])->toBe($company);
@@ -1149,6 +1158,14 @@ it('credit-only policy refunds one pooled booking and leaves the other paid',fun
     $body=['fingerprint'=>$preview['fingerprint'],'reason'=>'requested_by_customer','booking_id'=>$this->booking->id,'cancel_booking_ids'=>[$this->booking->id]];
     $before=(int)$this->wallet->entries()->sum('amount_minor');
     $this->postJson($path.'/refund',$body)->assertOk();$this->postJson($path.'/refund',$body)->assertOk();
+    $entry=$this->wallet->entries()->where('type','online_payment')->where('payment_id',$other->id)->firstOrFail();
+    foreach ([$path.'/details','/api/admin/business-wallets/'.$this->wallet->id.'/entries/'.$entry->id.'/records'] as $url) {
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.refund_breakdown.original_minor',10000)
+            ->assertJsonPath('data.refund_breakdown.total_minor',5000)
+            ->assertJsonPath('data.refund_breakdown.remaining_minor',5000)
+            ->assertJsonPath('data.refund_breakdown.card_minor',0);
+    }
     expect((int)$this->wallet->entries()->sum('amount_minor'))->toBe($before-2000)
         ->and((int)$this->wallet->entries()->where('type','retained_fee')->sum('amount_minor'))->toBe(-200)
         ->and($other->fresh()->status)->toBe('paid')->and($second->fresh()->status)->toBe('confirmed')

@@ -7,6 +7,22 @@ import { renderToString } from 'vue/server-renderer'
 const server = await createServer({ server:{ middlewareMode:true, hmr:false }, appType:'custom' })
 after(() => server.close())
 const { default: Receipt } = await server.ssrLoadModule('/src/components/RefundReceipt.vue')
+const { default: CreditSource } = await server.ssrLoadModule('/src/components/CreditSourceSummary.vue')
+async function credit(entry) {
+  const html = await renderToString(createSSRApp(CreditSource,{ entry, money:n=>String(n/100) }))
+  return html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ')
+}
+test('customer sources show card returns, spending and unspent credit in checkout currency', async () => {
+  const result = await credit({source_type:'refund_credit',currency:'CAD',amount_minor:10000,
+    remaining_minor:5500, bank_refunds:[{status:'succeeded',amount_minor:2500}],
+    uses:[{state:'spent',amount_minor:2000}], bank_refund_eligible:true,card_eligible_minor:5500})
+  assert.match(result,/Returned to card CAD 25.00 Remaining credit CAD 55.00 Credit spent CAD 20.00 Total refunded CAD 100.00 Eligible for card refund now 55/)
+})
+test('host earnings do not show a card refund or a refund total', async () => {
+  const result = await credit({source_type:'event_earnings',currency:'QAR',amount_minor:5000,remaining_minor:5000})
+  assert.doesNotMatch(result,/Returned to card|Total refunded|Eligible for card/)
+  assert.match(result,/Unused credit 50/)
+})
 async function receipt(evidence, status = 'Fully refunded') {
   const row = { original_minor:10000, original_currency:'QAR', original_factor:100,
     refund_status:status, refund_evidence:evidence, amount_minor:0 }

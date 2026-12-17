@@ -185,7 +185,11 @@ final class PaymentDetailService
             $contact = $booking->id === $selected->booking_id ? $customer : $records->booking($actor, $booking);
             if ($contact) $contacts[$booking->user_id] = $contact;
         }
+        $receipts = $related->filter(fn ($p) => $p->id === $source->id || (!$preferProviderShare && $shared
+            && ($source->charge_id ? $p->charge_id === $source->charge_id
+                : ($source->payment_intent_id && $p->payment_intent_id === $source->payment_intent_id))));
         return ['booking_contacts'=>array_values($contacts), 'records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
+            'refund_breakdown'=>\App\Support\ReceiptRefundEvidence::summary($receipts),
             'event_payment'=>$this->eventPayment($actor, $source),
             'booking_credit'=>$selected->method==='account_credit' ? [
                 'currency'=>$selected->currency,'amount_minor'=>Money::toMinor($selected->amount,$selected->currency),'settlement_aud_minor'=>$selected->financial_context['credit_aud_minor']??0,

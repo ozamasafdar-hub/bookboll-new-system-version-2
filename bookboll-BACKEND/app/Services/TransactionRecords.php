@@ -149,7 +149,15 @@ final class TransactionRecords
         if ($entry->payment_id) {
             $p = app(PaymentReportService::class)->authorizedQuery($actor)->find($entry->metadata['credit_payment_id'] ?? $entry->payment_id);
 
-            return $p ? $this->payment($actor, $p) : [];
+            if (!$p) return [];
+            $records = $this->payment($actor, $p);
+            if (in_array($entry->type, ['online_payment','refund','retained_fee','fee_reversal'], true)) {
+                $ids = app(BusinessWalletStatement::class)->paymentIdsForEntry($entry);
+                $receipts = app(PaymentReportService::class)->authorizedQuery($actor)
+                    ->whereKey($ids)->with('paymentRefund')->get();
+                $records['refund_breakdown'] = \App\Support\ReceiptRefundEvidence::summary($receipts);
+            }
+            return $records;
         }
         if ($id = $entry->metadata['member_payment_id'] ?? null) {
             $receipt = ProviderMemberPayment::find($id);

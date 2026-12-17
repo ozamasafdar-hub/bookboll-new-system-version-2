@@ -2,10 +2,55 @@
 namespace App\Support;
 
 use App\Models\Payment;
+use App\Models\CustomerBookingCredit as Credit;
+use App\Services\CustomerBookingCredit;
+use Illuminate\Support\Collection;
 
 /** Read-only customer refund evidence; dispute losses are not customer refunds. */
 final class ReceiptRefundEvidence
 {
+    /** Use only the refund lot for this payer and receipt, never their other credit or a host's earnings. */
+    public static function breakdown(Payment $payment): ?array
+    {
+        $evidence = self::forPayment($payment);
+        if (!$evidence) return null;
+        $total = Money::toMinor($evidence['amount'], $payment->currency);
+        $evidence['total_minor'] = $total;
+        if ($evidence['delivery_method'] === 'online') {
+            return $evidence + ['card_minor'=>$total, 'remaining_minor'=>0];
+        }
+        if ($evidence['delivery_method'] !== 'bookboll_credit') return $evidence;
+        $credit = Credit::where('payment_id', $payment->id)->where('source_type', 'refund_credit')
+            ->where('refund_id', $payment->payment_refund_id)->where('user_id', $payment->user_id)
+            ->with(['uses', 'bankRefunds'])->first();
+        if (!$credit || ($credit->native_currency ?: $credit->currency) !== $payment->currency
+            || ($credit->native_amount_minor ?? $credit->amount_minor) !== $total) return $evidence;
+        $credit->setRelation('payment', $payment);
+        $evidence += app(CustomerBookingCredit::class)->nativeBreakdown($credit);
+        $evidence['remaining_minor'] = max(0, $evidence['remaining_minor']);
+        $evidence['on_hold'] = (bool) $credit->blocked_at;
+        return $evidence;
+    }
+
+    /** Only aggregate authorized receipts in the selected payment or wallet movement. */
+    public static function summary(Collection $receipts): ?array
+    {
+        $receipts = $receipts->unique('id')->where('method', 'online')
+            ->whereIn('type', ['full','remaining','deposit','commission']);
+        if ($receipts->pluck('currency')->unique()->count() !== 1) return null;
+        $parts = $receipts->map(fn ($payment) => self::breakdown($payment))->filter();
+        if ($parts->isEmpty()) return null;
+        $currency = $receipts->first()->currency;
+        $result = ['currency'=>$currency, 'factor'=>Money::factor($currency),
+            'original_minor'=>$receipts->sum(fn ($p) => Money::toMinor($p->amount,$currency)),
+            'total_minor'=>$parts->sum('total_minor'), 'on_hold'=>$parts->contains('on_hold',true)];
+        if ($parts->contains(fn ($part) => !isset($part['remaining_minor'], $part['card_minor']))) return $result;
+        foreach (['card_minor','remaining_minor','pending_card_minor','spent_minor','reserved_minor','restoring_minor','reversed_minor'] as $key) {
+            $result[$key] = $parts->sum($key);
+        }
+        return $result;
+    }
+
     public static function forPayment(Payment $payment): ?array
     {
         $refund = $payment->paymentRefund;

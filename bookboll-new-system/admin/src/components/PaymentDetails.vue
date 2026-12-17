@@ -14,6 +14,7 @@ import RecordLinks from './RecordLinks.vue'
 import ProviderPaymentSummary from './ProviderPaymentSummary.vue'
 import StripeProcessingCost from './StripeProcessingCost.vue'
 import CheckoutPaymentBreakdown from './CheckoutPaymentBreakdown.vue'
+import RefundBreakdown from './RefundBreakdown.vue'
 import EventReceiptBreakdown from './EventReceiptBreakdown.vue'
 import PaymentReviewPanel from './PaymentReviewPanel.vue'
 import { paymentCreationTime, money, shortPaymentRef, salesOrigins, paymentTitle, paymentPurpose, memberLocation, channelOptions, methodOptions, statusOptions, labelFor } from '../lib/paymentReport.js'
@@ -188,10 +189,13 @@ onBeforeUnmount(() => { request++ })
           </div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
+        <RefundBreakdown v-if="!loading && !error && data?.refund_breakdown && !refundOpen" :summary="data.refund_breakdown"/>
         <RefundTimeline v-if="data?.reconciliation_payment_id && !refundOpen" :key="data.reconciliation_payment_id" :payment-id="data.reconciliation_payment_id" @checked="load(active,false,true); emit('changed')"/>
         <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
-          <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
-          <p v-if="refund.delivery_method==='bookboll_credit'">{{money(refund.credit_amount_minor/currencyFactor(refund.credit_currency),refund.credit_currency)}} credited instantly to the customer’s Bookboll wallet.</p><p v-else-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>
+          <template v-if="!data.refund_breakdown || refund.status!=='succeeded'">
+            <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
+            <p v-if="refund.delivery_method==='bookboll_credit'">{{money(refund.credit_amount_minor/currencyFactor(refund.credit_currency),refund.credit_currency)}} credited instantly to the customer’s Bookboll wallet.</p><p v-else-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>
+          </template>
           <ReceiptDocumentActions v-if="refund.status==='succeeded' && sourceId" :path="'/admin/payments/'+sourceId+'/refund'" title="Refund receipt"/>
           <details class="pay-refund-context"><summary>Refund details</summary><RefundAttribution :refund="refund" :fee-payer="data?.processing_cost?.payer"/></details>
           <div v-if="refund.delivery_method!=='bookboll_credit'" class="pay-refund-links"><a v-if="receiptUrl" class="btn pay-stripe-receipt" :href="receiptUrl" target="_blank" rel="noopener noreferrer"><ReceiptText :size="16"/> Stripe refund receipt <ArrowUpRight :size="14"/></a><span v-else class="pay-muted-action">{{refund.status==='succeeded'?'Stripe receipt is not available for this record.':'Receipt available after Stripe confirmation.'}}</span><button v-if="canRefund&&data.can_refresh_refund" class="btn" :disabled="refundBusy||reviewBusy" @click="refreshRefund"><RefreshCw :size="14"/> Check status</button></div>
