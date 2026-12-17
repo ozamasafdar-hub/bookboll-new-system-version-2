@@ -155,6 +155,26 @@ class BookbollBalanceController extends Controller
         return sendSuccess('Wise sandbox account status', $wise->sandboxAccountStatus());
     }
 
+    private function matchesPaymentSearch(array $row, ?string $search): bool
+    {
+        $term = trim((string) $search);
+        if ($term === '') return true;
+
+        // Statement links fall back to "Payment #123" when there is no public reference.
+        // Compare the full ID, including other allocations of the same checkout.
+        if (preg_match('/^(?:payment\s*#?\s*|#\s*|pay-)?0*([0-9]+)$/iu', $term, $match)) {
+            $ids = [$row['payment_id'] ?? null, $row['source_payment_id'] ?? null, $row['credit_payment_id'] ?? null,
+                ...($row['allocation_payment_ids'] ?? [])];
+            foreach ($ids as $id) {
+                if ((string) $id === $match[1]) return true;
+            }
+        }
+
+        $fields = ['description', 'payment_ref', 'booking_ref', 'listing_name', 'venue_name', 'provider_name', 'checkout_search'];
+        $text = implode(' ', array_map(fn($key) => $row[$key] ?? '', $fields));
+        return str_contains(mb_strtolower($text), mb_strtolower($term));
+    }
+
     public function statement(Request $r, BookbollTreasury $service, BookbollWallet $wallet)
     {
         $this->authorizeActor($r); $d=$this->filters($r);
@@ -164,7 +184,7 @@ class BookbollBalanceController extends Controller
         $rows=$wallet->statement($service->account('recorded'),$pool)->filter(function ($x) use ($d) {
             if (!empty($d['movement']) && (empty($x['credit_kind']) || ($d['movement']!=='credit' && $x['credit_kind']!==$d['movement']))) return false;
             $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();
-            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',array_map(fn($key)=>$x[$key]??'', ['description','payment_ref','booking_ref','listing_name','venue_name','checkout_search']))),mb_strtolower($d['search'])))
+            return $this->matchesPaymentSearch($x, $d['search'] ?? null)
                 && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
                 && (empty($d['channel']) || $x['channel'] === $d['channel'])
                 && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : $x['state']===$d['status']));
@@ -190,7 +210,7 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r); $d = $this->filters($r);
         $rows = $service->rows()->filter(function ($x) use ($d) {
             $date = $x['created_at']->toDateString();
-            return (empty($d['search']) || str_contains(mb_strtolower(implode(' ',[$x['payment_ref'],$x['booking_ref'],$x['listing_name'],$x['venue_name']])),mb_strtolower($d['search'])))
+            return $this->matchesPaymentSearch($x, $d['search'] ?? null)
                 && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
                 && (empty($d['channel']) || $x['channel'] === $d['channel']);
         })->values();

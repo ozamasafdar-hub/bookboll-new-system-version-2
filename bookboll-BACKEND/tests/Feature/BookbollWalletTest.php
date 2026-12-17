@@ -184,6 +184,28 @@ it('keeps a shared charge clearing status separate from a refunded booking',func
         ->and($cleared['state'])->toBe('Cleared for payout')->and($cleared['adjustment_status'])->toBe('Partially refunded / reversed');
 });
 
+it('finds displayed payment labels, numeric IDs and checkout allocations without changing balances',function(){
+    $p=bwPayment($this);
+    $other=bwPayment($this);
+    $part=bwPayment($this);
+    $part->forceFill(['charge_id'=>$p->charge_id])->saveQuietly();
+    $this->account->entries()->create(['type'=>'stripe_dispute_fee','event_key'=>'lookup-fee','payment_id'=>$p->id,
+        'amount_minor'=>-300,'description'=>'Stripe dispute fee']);
+    $path='/api/admin/bookboll-balance/statement';
+    $search=fn($q)=>$this->getJson($path.'?'.http_build_query(['search'=>$q,'sort'=>'transaction']))->assertOk()->json('data.entries.data');
+    $all=collect($search(''));
+    $expected=$all->where('payment_id',$p->id);
+    expect($expected)->toHaveCount(2);
+    foreach (["Payment #$p->id", "  pAYment  # $p->id ", "#$p->id", 'PAY-'.str_pad($p->id,6,'0',STR_PAD_LEFT)] as $query) {
+        expect(array_column($search($query),'balance_after_minor','key'))->toBe($expected->pluck('balance_after_minor','key')->all());
+    }
+    expect(array_column($search((string)$p->id),'key'))->toContain(...$expected->pluck('key')->all());
+    expect(array_column($search("Payment #$part->id"),'payment_id'))->toBe([$p->id]);
+    expect(array_column($search($other->payment_id),'payment_id'))->toBe([$other->id]);
+    expect($search("Payment #{$p->id}999999"))->toBeEmpty();
+    $this->getJson($path.'?search='.urlencode("Payment #$p->id").'&channel=site')->assertOk()->assertJsonPath('data.entries.total',0);
+});
+
 it('sorts company wallet by record date rather than future paid dates and preserves ledger balances across sorting',function(){
     $old=bwPayment($this);$new=bwPayment($this,'bookboll','bookboll');
     $old->forceFill(['created_at'=>now()->subDays(2),'paid_at'=>now()->addMonth()])->saveQuietly();
