@@ -105,6 +105,8 @@ it('separates the refund outcome from clearing and processing fees',function($so
     $this->getJson('/api/admin/bookboll-balance/earnings/'.$p->id)->assertOk()
         ->assertJsonPath('data.entry.product',$product)->assertJsonPath('data.entry.refund_status','Fully refunded')
         ->assertJsonPath('data.entry.refund_evidence.delivery_method','online')
+        ->assertJsonPath('data.entry.refund_evidence.card_minor',10000)
+        ->assertJsonPath('data.entry.refund_evidence.remaining_minor',0)
         ->assertJsonPath('data.entry.amount_minor',-300)->assertJsonPath('data.entry.adjustment_minor',-10000);
     $other=bwPayment($this,'bookboll','bookboll',$source);
     $other->forceFill(['charge_id'=>$p->charge_id])->saveQuietly();
@@ -118,6 +120,33 @@ it('separates the refund outcome from clearing and processing fees',function($so
     $p->forceFill(['processor_adjustment'=>['loss_minor'=>500,'state'=>'refunded','dispute_id'=>'test']])->saveQuietly();
     expect($this->wallet->receipt($p->fresh())['refund_status'])->toBeNull();
 })->with([['booking','Booking'],['membership','Membership'],['event_join','Event']]);
+
+it('shows only the unused refund credit from this receipt alongside its card returns',function($source){
+    $p=bwPayment($this,'bookboll','bookboll',$source);
+    $refund=PaymentRefund::create(['source_payment_id'=>$p->id,'requested_by'=>$this->actor->id,'charge_id'=>$p->charge_id,
+        'idempotency_key'=>uniqid(),'amount_minor'=>10000,'currency'=>'AUD','status'=>'succeeded','requested_for'=>'bookboll',
+        'policy_version'=>4,'reason'=>'requested_by_customer','payment_ids'=>[$p->id],'delivery_method'=>'bookboll_credit','before'=>[]]);
+    $p->forceFill(['status'=>'refunded','payment_refund_id'=>$refund->id])->saveQuietly();
+    $route='/api/admin/bookboll-balance/earnings/'.$p->id;
+    $this->getJson($route)->assertOk()->assertJsonMissingPath('data.entry.refund_evidence.remaining_minor');
+    $credit=\App\Models\CustomerBookingCredit::create(['source_type'=>'refund_credit','user_id'=>$p->user_id,
+        'payment_id'=>$p->id,'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>10000,'available_at'=>now()]);
+    foreach (['succeeded'=>2500,'pending'=>500,'failed'=>1000,'canceled'=>1000] as $status=>$amount) {
+        $credit->bankRefunds()->create(['requested_by'=>$p->user_id,'idempotency_key'=>uniqid(),'charge_id'=>$p->charge_id,
+            'amount_minor'=>$amount,'currency'=>'AUD','backing_minor'=>$amount,'status'=>$status,'reason'=>'Test return']);
+    }
+    foreach (['spent'=>2000,'reserved'=>300,'refund_pending'=>200,'returned'=>400] as $state=>$amount) {
+        $credit->uses()->create(['payment_id'=>bwPayment($this)->id,'state'=>$state,'amount_minor'=>$amount,'fee_minor'=>0]);
+    }
+    $this->getJson($route)->assertOk()->assertJsonPath('data.entry.amount_minor',-300)
+        ->assertJsonPath('data.entry.refund_evidence.amount',100)
+        ->assertJsonPath('data.entry.refund_evidence.card_minor',2500)
+        ->assertJsonPath('data.entry.refund_evidence.pending_card_minor',500)
+        ->assertJsonPath('data.entry.refund_evidence.remaining_minor',4500)
+        ->assertJsonPath('data.entry.refund_evidence.spent_minor',2000)
+        ->assertJsonPath('data.entry.refund_evidence.reserved_minor',300)
+        ->assertJsonPath('data.entry.refund_evidence.restoring_minor',200);
+})->with(['booking','membership','event_join']);
 
 it('holds pending internal refunds immediately and restores only failed refunds',function(){
     $p=bwPayment($this,'bookboll','bookboll');bwClear($this,[$p]);

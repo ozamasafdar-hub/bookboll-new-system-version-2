@@ -1,6 +1,6 @@
 <script setup>
 import {computed} from 'vue'
-import {Undo2} from 'lucide-vue-next'
+import {CreditCard, Wallet, Undo2} from 'lucide-vue-next'
 import {walletMoney} from '../lib/walletDirectory.js'
 import {walletStatusTone,walletEarningsQuote} from '../lib/walletAmounts.js'
 import WalletAmount from './WalletAmount.vue'
@@ -12,15 +12,15 @@ const quote=computed(()=>walletEarningsQuote(props.row))
 const native=minor=>walletMoney(minor,props.row.original_currency,props.row.original_factor)
 const pending=computed(()=>props.row.refund_status==='Refund pending')
 const payer=computed(()=>({bookboll:'Bookboll',provider:'Provider'}[props.row.fee_payer] || 'Unconfirmed'))
-const destination=computed(()=>{
-  const e=evidence.value
-  if(!e)return 'Check payment history'
-  if(e.delivery_method==='online')return 'Original payment method'
-  if(e.delivery_method!=='bookboll_credit')return 'Check payment history'
-  if(e.card_minor>0 && e.card_minor===Math.round(e.amount*props.row.original_factor))return 'Bookboll credit → original card'
-  if(e.card_minor>0 || e.pending_card_minor>0)return 'Bookboll credit → card return below'
-  return 'Bookboll credit'
-})
+const total=computed(()=>evidence.value?.amount == null ? null : Math.round(evidence.value.amount*props.row.original_factor))
+const detailAmount=minor=>minor==null?'Unverified':native(minor)
+const adjustments=computed(()=>[
+  ['Card return pending',evidence.value?.pending_card_minor],
+  ['Credit spent',evidence.value?.spent_minor],
+  ['Held at checkout',evidence.value?.reserved_minor],
+  ['Credit being restored',evidence.value?.restoring_minor],
+  ['Credit reversed',evidence.value?.reversed_minor],
+].filter(([,amount])=>amount>0))
 </script>
 
 <template>
@@ -28,15 +28,20 @@ const destination=computed(()=>{
   <span class="treasury-status" :data-tone="walletStatusTone(row.refund_status)"><Undo2 :size="15" aria-hidden="true"/>{{row.refund_status}}</span>
   <p>{{refundReason(row)}}</p>
   <small v-if="row.balance_after_minor==null">{{row.payment_ref || 'Payment #'+row.payment_id}}</small>
-  <dl>
+  <dl class="customer-refund">
    <dt>Original payment</dt><dd>{{native(row.original_minor)}}</dd>
    <template v-if="!pending">
-    <dt>Customer refunded</dt><dd>{{evidence ? native(Math.round(evidence.amount * row.original_factor)) : 'Unverified'}}</dd>
-    <dt>Refund destination</dt><dd>{{destination}}</dd>
-    <template v-if="evidence?.card_minor>0"><dt>Returned to card</dt><dd>{{native(evidence.card_minor)}}</dd></template>
-    <template v-if="evidence?.pending_card_minor>0"><dt>Card return pending</dt><dd>{{native(evidence.pending_card_minor)}}</dd></template>
+    <dt class="destination"><CreditCard :size="16" aria-hidden="true"/>Returned to card</dt>
+    <dd>{{detailAmount(evidence?.card_minor)}}</dd>
+    <dt class="destination"><Wallet :size="16" aria-hidden="true"/>Remaining credit</dt>
+    <dd>{{detailAmount(evidence?.remaining_minor)}}<small v-if="evidence?.on_hold && evidence.remaining_minor>0">On hold</small></dd>
+    <template v-for="[label,amount] in adjustments" :key="label">
+     <dt>{{label}}</dt><dd>{{native(amount)}}</dd>
+    </template>
+    <dt class="net">Total refunded</dt><dd class="net">{{detailAmount(total)}}</dd>
    </template>
   </dl>
+  <small v-if="!pending && evidence?.remaining_minor==null">Check payment history to confirm the refund breakdown.</small>
   <h3>Bookboll balance</h3>
   <dl>
    <dt>{{row.ownership==='Bookboll fee'?'Original commission':'Original income'}}</dt>
@@ -62,4 +67,8 @@ const destination=computed(()=>{
 .refund-summary dd{margin:0;text-align:end;font-variant-numeric:tabular-nums;font-weight:600;overflow-wrap:anywhere}
 .refund-summary small{display:block;color:var(--text-secondary);font-size:12px;font-weight:450}
 .refund-summary .net{font-size:15px;font-weight:700;color:var(--text);border-top:1px solid var(--border);padding-top:13px}
+.refund-summary .customer-refund{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);margin-top:12px}
+.customer-refund .destination{display:flex;align-items:center;gap:7px;color:var(--text)}
+.destination svg{flex:none;color:var(--text-secondary)}
+.customer-refund + small{margin-top:8px}
 </style>

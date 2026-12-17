@@ -121,6 +121,28 @@ class CustomerBookingCredit
             && ($p->processing_cost['settlement_currency']??'')==='AUD' && $credit->currency==='AUD' && $credit->amount_minor>0 && $this->banked($credit);
     }
 
+    /** One credit in its checkout currency. Keep signed remainders for statement debt. */
+    public function nativeBreakdown(Credit $credit, ?\Illuminate\Support\Collection $cards = null): array
+    {
+        $amount = $credit->native_amount_minor ?? $credit->amount_minor;
+        $loss = $this->nativeLoss($credit);
+        $cards ??= $credit->bankRefunds->whereNotIn('status', ['failed', 'canceled']);
+        $returned = (int) $cards->where('status', 'succeeded')->sum('amount_minor');
+        $pending = (int) $cards->sum('amount_minor') - $returned;
+        $uses = ['spent'=>0, 'reserved'=>0, 'refund_pending'=>0];
+        foreach ($credit->uses as $use) {
+            if (isset($uses[$use->state])) {
+                $uses[$use->state] += $use->native_amount_minor ?? $use->amount_minor;
+            }
+        }
+        return [
+            'card_minor'=>$returned, 'pending_card_minor'=>$pending,
+            'spent_minor'=>$uses['spent'], 'reserved_minor'=>$uses['reserved'],
+            'restoring_minor'=>$uses['refund_pending'], 'reversed_minor'=>$loss,
+            'remaining_minor'=>$amount - $loss - $returned - $pending - array_sum($uses),
+        ];
+    }
+
     public function statement(User $user, ?User $scopeActor=null): array
     {
         $credits=Credit::where('user_id',$user->id)->when($scopeActor,fn($q)=>\App\Support\CustomerWalletScope::apply($q,$scopeActor))->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
@@ -136,17 +158,18 @@ class CustomerBookingCredit
             $backing['refund_pending_minor']+=(int)$inFlight->sum('backing_minor');
             $nativeCurrency=$c->native_currency ?: $c->currency;
             $nativeAmount=$c->native_amount_minor ?? $c->amount_minor;
-            $nativeLoss=$this->nativeLoss($c);
-            $remaining=$nativeAmount-$nativeLoss-(int)$returns->sum('amount_minor')-(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $native=$this->nativeBreakdown($c, $returns);
+            $nativeLoss=$native['reversed_minor'];
+            $remaining=$native['remaining_minor'];
             $key=($this->ready($c) && $this->banked($c)) || $audRemaining<0 ? 'available_minor':'pending_minor';
             $backing[$key]+=$audRemaining;
             foreach(['reserved','spent','refund_pending'] as $state) $backing[$state.'_minor']+=(int)$c->uses->where('state',$state)->sum('amount_minor');
             $balance=&$balances[$nativeCurrency];
             if (!$balance) $balance=['currency'=>$nativeCurrency,'factor'=>Money::factor($nativeCurrency),'available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0];
             $balance[$this->ready($c) || $remaining<0 ? 'available_minor':'pending_minor'] += $remaining;
-            $balance['reserved_minor']+=(int)$c->uses->where('state','reserved')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
-            $balance['spent_minor']+=(int)$c->uses->where('state','spent')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
-            $balance['refund_pending_minor']+=(int)$inFlight->sum('amount_minor')+(int)$c->uses->where('state','refund_pending')->sum(fn($u)=>$u->native_amount_minor ?? $u->amount_minor);
+            $balance['reserved_minor']+=$native['reserved_minor'];
+            $balance['spent_minor']+=$native['spent_minor'];
+            $balance['refund_pending_minor']+=$native['pending_card_minor']+$native['restoring_minor'];
             $entries[]=['id'=>$c->id,'event_id'=>$c->game_id,'source_type'=>$c->source_type,'refund_id'=>$c->refund_id,
                 'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
                 'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),

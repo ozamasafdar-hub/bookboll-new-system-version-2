@@ -239,14 +239,19 @@ class BookbollBalanceController extends Controller
         $entry = app(BookbollWallet::class)->receipt($payment);
         if ($entry['refund_status'] && $entry['refund_status'] !== 'Refund pending') {
             $evidence = \App\Support\ReceiptRefundEvidence::forPayment($payment);
-            if (($evidence['delivery_method'] ?? null) === 'bookboll_credit') {
+            if (($evidence['delivery_method'] ?? null) === 'online') {
+                $evidence['card_minor'] = \App\Support\Money::toMinor($evidence['amount'], $payment->currency);
+                $evidence['remaining_minor'] = 0;
+            } elseif (($evidence['delivery_method'] ?? null) === 'bookboll_credit') {
                 $credit = \App\Models\CustomerBookingCredit::where('payment_id', $payment->id)
-                    ->where('source_type', 'refund_credit')->first();
-                if ($credit && ($credit->native_currency ?: $credit->currency) === $payment->currency) {
-                    // Card returns are a subsequent use of this credit, never a second sale reversal.
-                    $returns = $credit->bankRefunds()->get(['status','amount_minor']);
-                    $evidence['card_minor'] = (int)$returns->where('status','succeeded')->sum('amount_minor');
-                    $evidence['pending_card_minor'] = (int)$returns->whereNotIn('status',['succeeded','failed','canceled','cancelled'])->sum('amount_minor');
+                    ->where('source_type', 'refund_credit')->where('refund_id', $payment->payment_refund_id)
+                    ->where('user_id', $payment->user_id)->with(['uses', 'bankRefunds'])->first();
+                if ($credit && ($credit->native_currency ?: $credit->currency) === $payment->currency
+                    && ($credit->native_amount_minor ?? $credit->amount_minor) === \App\Support\Money::toMinor($evidence['amount'], $payment->currency)) {
+                    $credit->setRelation('payment', $payment);
+                    $evidence += app(\App\Services\CustomerBookingCredit::class)->nativeBreakdown($credit);
+                    $evidence['remaining_minor'] = max(0, $evidence['remaining_minor']);
+                    $evidence['on_hold'] = (bool) $credit->blocked_at;
                 }
             }
             $entry['refund_evidence'] = $evidence;
