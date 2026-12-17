@@ -83,7 +83,7 @@ defineExpose({reload})
    </details>
   </section>
   <section class="pool-statement">
-   <h2>Pool activity <small v-if="data">{{data.entries.total}} records</small></h2>
+   <h2>Pool activity <small v-if="data">{{data.entries.total}} {{data.entries.total===1?'record':'records'}}</small></h2>
    <form @submit.prevent="apply()">
     <label>Search<input type="search" v-model.trim="filters.search" maxlength="100" placeholder="Customer, payment or booking"/></label>
     <label>Movement<select v-model="filters.movement"><option v-for="(name,key) in movements" :key="key" :value="key">{{name}}</option></select></label>
