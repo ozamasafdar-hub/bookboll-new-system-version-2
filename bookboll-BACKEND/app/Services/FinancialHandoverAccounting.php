@@ -13,7 +13,13 @@ final class FinancialHandoverAccounting
     /** First query in a financial transaction: no snapshot may precede this common row lock. */
     public function lockPayoutOwner(): void
     {
-        if(!BookbollTreasuryAccount::where('mode','recorded')->lockForUpdate()->first()) app(BookbollTreasury::class)->account('recorded');
+        // A locking read on an absent mode can give both first-time writers
+        // gap locks. Acquire the unique key atomically, including on first use.
+        // Query builder avoids changing timestamps or balances on a match.
+        DB::table('bookboll_treasury_accounts')->upsert([
+            'mode'=>'recorded', 'currency'=>'AUD', 'created_at'=>now(), 'updated_at'=>now(),
+        ], ['mode'], ['mode']);
+        BookbollTreasuryAccount::where('mode', 'recorded')->lockForUpdate()->firstOrFail();
     }
 
     public function preview(VenueFinancialHandover $proposal): array

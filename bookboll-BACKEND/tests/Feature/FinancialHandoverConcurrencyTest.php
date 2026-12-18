@@ -9,6 +9,7 @@ use Symfony\Component\Process\Process;
 beforeEach(function(){
     if(DB::connection()->getDriverName()!=='mysql'||!in_array(DB::connection()->getDatabaseName(),['bookboll_test','bookboll_fee_details_test'],true))$this->markTestSkipped('Requires disposable MariaDB for real process contention.');
     config(['business_wallet.financial_handovers_enabled'=>true,'preview.enabled'=>false]);
+    $this->hadTreasury = DB::table('bookboll_treasury_accounts')->where('mode','recorded')->exists();
     $this->owners=[];$this->users=[];
     foreach(['source','target'] as $name){$u=User::factory()->create(['status'=>'active']);$this->users[]=$u->id;$this->owners[$name]=Business::create(['name'=>'QA race '.$name,'username'=>'race-'.Str::lower(Str::random(12)),'owner_id'=>$u->id,'status'=>'active']);}
     $command=new VerifyFinancialHandoverPreview;
@@ -21,6 +22,10 @@ beforeEach(function(){
 });
 afterEach(function(){
     if(!isset($this->proposal))return;
+    // These tests commit data for subprocesses to see. Remove their bank proof
+    // as well as the wallet rows so later payout checks start with a clean ledger.
+    DB::table('stripe_wallet_payouts')->where('payout_id','po_race_'.$this->payment->id)->delete();
+    DB::table('stripe_wallet_charges')->where('charge_id',$this->payment->charge_id)->delete();
     $p=$this->proposal;
     DB::table('financial_handover_lots')->where('handover_id',$p->id)->delete();
     DB::table('financial_contract_assignments')->where('contract_id',$p->candidate['contracts'][0]['contract_id'])->delete();
@@ -28,6 +33,7 @@ afterEach(function(){
     DB::table('venue_financial_handovers')->where('id',$p->id)->delete();DB::table('venue_business_transfers')->where('id',$p->venue_transfer_id)->delete();
     $wallets=[$this->source->id,$this->target->id];
     DB::table('business_wallet_payouts')->whereIn('wallet_id',$wallets)->delete();DB::table('business_wallet_entries')->whereIn('wallet_id',$wallets)->delete();DB::table('business_wallets')->whereIn('id',$wallets)->delete();
+    if (!$this->hadTreasury) DB::table('bookboll_treasury_accounts')->where('mode','recorded')->delete();
     Payment::withoutEvents(fn()=>Payment::whereKey($this->payment->id)->delete());
     Business::whereIn('id',array_map(fn($b)=>$b->id,$this->owners))->delete();User::whereIn('id',$this->users)->delete();
 });
