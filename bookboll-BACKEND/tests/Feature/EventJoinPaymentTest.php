@@ -51,7 +51,12 @@ beforeEach(function () {
     DB::purge('sqlite');
     $this->events = Model::getEventDispatcher();
     Model::unsetEventDispatcher();
-    Schema::create('bookboll_treasury_accounts',function(Blueprint $t){$t->id();$t->string('mode');});
+    Schema::create('bookboll_treasury_accounts', function (Blueprint $t) {
+        $t->id();
+        $t->string('mode')->unique();
+        $t->string('currency', 3)->default('AUD');
+        $t->timestamps();
+    });
     DB::table('bookboll_treasury_accounts')->insert(['mode'=>'recorded']);
     Schema::create('users', function (Blueprint $t) { $t->id(); $t->string('uuid'); $t->string('name'); $t->string('email')->nullable(); $t->string('phone')->nullable(); });
     Schema::create('venues', function (Blueprint $t) { $t->id(); $t->string('timezone_override')->nullable(); });
