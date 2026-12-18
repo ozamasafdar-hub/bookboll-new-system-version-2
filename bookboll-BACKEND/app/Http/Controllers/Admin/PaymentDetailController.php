@@ -54,8 +54,16 @@ class PaymentDetailController extends Controller
         $request->validate(['row_id'=>'nullable|string|max:100', 'share'=>'nullable|in:provider']);
         return sendSuccess('Payment details', $details->details($request->user(), $id, $request->input('row_id'), $request->input('share') === 'provider'));
     }
+    private function requireReceiptScope(Request $request): void
+    {
+        // Never silently turn an amount-specific request into a full receipt refund.
+        abort_if($request->hasAny(['amount','amount_minor','refund_amount','refund_amount_minor']), 422,
+            'Custom refund amounts are unavailable. Select a whole receipt or one booking from a shared payment.');
+    }
+
     public function preview(Request $request, int $id, PaymentRefundService $refunds)
     {
+        $this->requireReceiptScope($request);
         $data=$request->validate(['booking_id'=>'nullable|integer|min:1']);
         return sendSuccess('Review refund selection', $refunds->preview($request->user(), $id,isset($data['booking_id'])?(int)$data['booking_id']:null));
     }
@@ -98,6 +106,7 @@ class PaymentDetailController extends Controller
     }
     public function refund(Request $request, int $id, PaymentRefundService $refunds)
     {
+        $this->requireReceiptScope($request);
         $data = $request->validate(['fee_payer'=>'nullable|in:provider,bookboll','fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'nullable|in:provider,bookboll,customer',
             'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean',
             'booking_id'=>'nullable|integer|min:1','cancel_booking_ids'=>'nullable|array','cancel_booking_ids.*'=>'integer|min:1|distinct']);

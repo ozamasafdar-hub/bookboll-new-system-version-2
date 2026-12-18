@@ -1494,3 +1494,14 @@ it('credit-only policy charges actual bank refund FX to Bookboll and recognizes 
         ->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
         ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(7500);
 });
+
+it('rejects unsupported amounts before quoting or executing a full refund', function () {
+    $path = '/api/admin/payments/'.$this->payment->id;
+    $fingerprint = refundPreviewForTest();
+    foreach (['amount','amount_minor','refund_amount','refund_amount_minor'] as $field) {
+        $this->getJson($path.'/refund-preview?'.$field.'=42')->assertStatus(422);
+        $this->postJson($path.'/refund',[$field=>42,'fingerprint'=>$fingerprint,
+            'reason'=>'requested_by_customer','delivery_method'=>'bookboll_credit'])->assertStatus(422);
+    }
+    expect($this->payment->fresh()->status)->toBe('paid')->and($this->payment->fresh()->payment_refund_id)->toBeNull();
+});

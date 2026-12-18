@@ -213,7 +213,7 @@ async function exportRows(detail = 'payments') {
         .flatMap(p=>p?.sale_contributions||[]).map(s=>[s.reference,s])).values()]
       const contributions = Object.fromEntries(Object.keys(saleFields).map(key=>['sale_'+key,sales.map(s=>key==='reference'?s.reference:s.currency+' '+((s[key] || 0)/s.factor).toFixed(Math.log10(s.factor))).join(' / ')]))
       const taxes = [...new Map([row,row.anchor,...parts,...(row.bookings||[]).flatMap(b=>b.allocations||[])]
-        .filter(p=>p?.tax && ['paid','refunded'].includes(p.status)).map(p=>[p.source_payment_id ?? p.id,p.tax])).values()]
+        .filter(p=>p?.tax && ['paid','refunded'].includes(p.status)).map(p=>[p.id,p.tax])).values()]
       const totalTax = fn => taxes.length ? (taxes.reduce((sum,t)=>sum+fn(t),0)/taxes[0].factor).toFixed(Math.log10(taxes[0].factor)) : ''
       return { ...row, ...contributions, tax_base: totalTax(t=>t.net_minor), tax_collected: totalTax(t=>t.tax_minor),
         tax_returned: totalTax(t=>t.returned_minor), tax_net: totalTax(t=>t.tax_minor-t.returned_minor), method:row.fee_method === feeMethod.value ? feeMethod.label : labelFor(methodOptions,row.method),

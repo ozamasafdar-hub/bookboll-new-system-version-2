@@ -953,7 +953,9 @@ it('includes historical aliases in direct collections with consistent filter, ro
 it('keeps January partial refunds on the December payment in both outcome charts and registers', function () {
     $booking = reportFixtureBooking($this->externalVenue, $this->provider);
     $payment = reportFixturePayment($booking, 'full', 100, 'online', 'paid');
-    $payment->forceFill(['paid_at'=>'2026-12-21 12:00:00', 'date'=>'2026-12-21', 'charge_id'=>'ch_december_partial'])->saveQuietly();
+    $tax = \App\Support\CheckoutTax::line(10000, ['pricing'=>'inclusive', 'components'=>[['name'=>'VAT','rate_bps'=>500]]]);
+    $payment->forceFill(['financial_context'=>['tax'=>$tax]+($payment->financial_context ?? []),
+        'paid_at'=>'2026-12-21 12:00:00', 'date'=>'2026-12-21', 'charge_id'=>'ch_december_partial'])->saveQuietly();
     foreach (['platform'=>700, 'venue'=>9300] as $bucket=>$minor) {
         $payment->ownedAllocations()->create(['bucket'=>$bucket, 'amount_minor'=>$minor, 'currency'=>'QAR',
             'fee_rate'=>7, 'basis'=>'provider_booking_quote']);
@@ -968,6 +970,9 @@ it('keeps January partial refunds on the December payment in both outcome charts
         $january = $base.'&from_date=2027-01-01&to_date=2027-01-31';
         $record = $this->getJson('/api/admin/payments/dashboard'.$december)->assertOk()->assertJsonPath('data.payments.total', 1)
             ->assertJsonPath('data.payments.data.0.amount', 100)->assertJsonPath('data.payments.data.0.status', 'partially_refunded')
+            ->assertJsonPath('data.summary.0.provider_tax_collected', 4.76)
+            ->assertJsonPath('data.summary.0.provider_tax_returned', 1.19)
+            ->assertJsonPath('data.summary.0.provider_tax_net', 3.57)
             ->assertJsonPath('data.payments.data.0.refunded_amount', 25)->json('data.payments.data.0');
         $parts = $record['allocations'] ?? array_merge(...array_column($record['bookings'], 'allocations'));
         expect(collect($parts)->where('status','paid')->sum('amount'))->toEqual(75)
@@ -978,6 +983,7 @@ it('keeps January partial refunds on the December payment in both outcome charts
             ->assertJsonPath('data.customer_payment_outcomes.QAR.outcomes.refunded.count', 1)->json('data.analytics');
         foreach (['timeline'=>'2026-12-21', 'methods'=>'online'] as $group=>$key) {
             $bucket = collect($analytics[$group])->firstWhere('key', $key)['summary'][0];
+            expect($bucket['provider_tax_net'])->toEqual(3.57)->and($bucket['provider_tax_returned'])->toEqual(1.19);
             expect($bucket['collected_sales'])->toEqual(75)->and($bucket['customer_refunded'])->toEqual(25)
                 ->and($bucket['customer_pending'])->toEqual(0);
         }

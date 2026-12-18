@@ -434,6 +434,7 @@ final class PaymentReportService
         // attribute, financial audit snapshot and both nested allocations on
         // every expanded row can exhaust memory when serializing full history.
         // The classifier and refund preflight still use complete source facts.
+        $reversalRow = !empty($row['processor_reversal']);
         $row = array_intersect_key($row, array_flip([
             'processing_cost','missing_gateway_cost','wallet_exchange',
             'id','payment_id','source_payment_id','amount','currency','method','status','type',
@@ -443,7 +444,7 @@ final class PaymentReportService
         ]));
         // A sale may also have a separate commission allocation.
         if (isset($context['tax']) && $row['recipient_kind'] === 'provider' && $row['row_kind'] === 'allocation'
-            && ($tax = \App\Support\SaleTax::payment($payment, $context))) $row['tax'] = $tax;
+            && ($tax = \App\Support\SaleTax::payment($payment, $context, $reversalRow))) $row['tax'] = $tax;
         if ($details) $row['notes'] = $payment->notes;
         $row['method'] = \App\Support\PaymentReportFilter::method($row['method'] ?? '');
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [

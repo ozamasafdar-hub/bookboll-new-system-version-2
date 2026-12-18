@@ -51,7 +51,7 @@ final class SaleTax
         else $components[$key]['amount_minor'] += $part['amount_minor'];
     }
 
-    public static function payment(object $payment, ?array $context = null): ?array
+    public static function payment(object $payment, ?array $context = null, ?bool $reversalRow = null): ?array
     {
         $context ??= $payment->financial_context ?? [];
         $snapshot = $context['tax'] ?? ($payment->booking_id ? ($payment->booking?->financial_context['tax'] ?? null) : null);
@@ -68,7 +68,15 @@ final class SaleTax
             $result['returned_minor'] = $result['tax_minor'];
         } elseif (($adjustment['state'] ?? '') === 'refunded' && empty($adjustment['dispute_id'])) {
             $loss = min($amount, max(0, (int)($adjustment['loss_minor'] ?? 0)));
-            $result['returned_minor'] = self::slice($snapshot, $payment->currency, $loss, $offset)['tax_minor'];
+            $returned = self::slice($snapshot, $payment->currency, $loss, $offset);
+            $result['returned_minor'] = $returned['tax_minor'];
+            // ProcessorReversalRows separates the returned amount from the balance.
+            // Keep whole-receipt displays intact and give each allocation only its slice.
+            if ($reversalRow !== null && $payment->status === 'paid' && ($adjustment['provider_loss_minor'] ?? 0) > 0) {
+                if (!$reversalRow) return self::slice($snapshot, $payment->currency, $amount - $loss, $offset + $loss);
+                $returned['returned_minor'] = $returned['tax_minor'];
+                return $returned;
+            }
         } elseif ($payment->status === 'refunded' && empty($adjustment['dispute_id'])) {
             $result['returned_minor'] = $result['tax_minor'];
         }
