@@ -157,7 +157,9 @@ it('writes every deleted row to a CSV first, since the delete is permanent', fun
     $path = storage_path('app/testing-loyalty-purge.csv');
     @unlink($path);
 
-    $this->artisan("loyalty:purge-non-marketplace-points --apply --export={$path}")->assertSuccessful();
+    $this->artisan('loyalty:purge-non-marketplace-points', [
+        '--apply' => true, '--export' => $path,
+    ])->assertSuccessful();
 
     expect(file_exists($path))->toBeTrue();
 

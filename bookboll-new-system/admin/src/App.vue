@@ -31,6 +31,7 @@ const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
 const isSiteEditor = computed(() => route.path === '/brand')
+const showFloatingHelp = computed(() => !isSiteEditor.value && route.path !== '/provider-rewards')
 const railCollapsed = ref(false)
 let navigationOpener
 watch(isSiteEditor, editing => { railCollapsed.value = editing }, { immediate: true })
@@ -358,10 +359,10 @@ const initials = computed(() => {
       <main class="content">
         <PublishNag v-if="!isSiteEditor" />
         <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
-        <AppDownloadCard v-if="!isSiteEditor" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
+        <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
       </main>
       <!-- Floating setup guide (providers): one step at a time, bottom-right -->
-      <SetupCoach v-show="!isSiteEditor && !sidebarOpen && !appCardVisible" />
+      <SetupCoach v-show="showFloatingHelp && !sidebarOpen && !appCardVisible" />
     </div>
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>

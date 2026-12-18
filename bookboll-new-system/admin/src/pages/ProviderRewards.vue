@@ -28,7 +28,8 @@ onBeforeUnmount(clearDirty)
 async function request(url, options) {
   const result = await apiFetch(url, options)
   if (!result.success) {
-    error.value = Object.values(result.errors || {}).flat()[0] || result.message || 'Try again.'
+    error.value = result.status === 403 ? 'Rewards are available to owners of active businesses.'
+      : Object.values(result.errors || {}).flat()[0] || result.message || 'Try again.'
     return null
   }
   return result.data
@@ -44,7 +45,10 @@ async function load(code) {
   error.value = ''
   try {
     const data = await request(path, { query: code ? { currency: code } : {} })
-    if (!data) return
+    if (!data) {
+      if (changed.value) markDirty()
+      return
+    }
     program.value = data
     rules.value = { ...data.rules }
     points.value = data.rules.redeem_points * 2
