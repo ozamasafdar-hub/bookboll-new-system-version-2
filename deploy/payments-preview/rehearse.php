@@ -87,6 +87,42 @@ $source=['identity'=>$gate->identity(),'environment'=>app()->environment(),'time
  'batch'=>'preview-check','policy_version'=>'bookboll-payments-pooled-aud-v2','as_of'=>gmdate('c'),'cutoff'=>'2026-11-04','cohort'=>[]];
 $inventory=$r->plan($source)['inventory'];note('inventory='.json_encode($inventory));
 note('original ledger='.json_encode(App\Support\StoredPaymentAllocationCheck::inspect()));
+if(App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts']){ $checked=0;
+        $invalid = 0;
+        $groups = DB::table('payment_allocations')->select('payment_id')
+            ->selectRaw('SUM(amount_minor) AS allocated_minor, MIN(currency) AS min_currency, MAX(currency) AS max_currency, COUNT(*) AS allocation_count, COUNT(DISTINCT bucket) AS bucket_count')
+            ->selectRaw("SUM(CASE WHEN bucket NOT IN ('platform','venue') OR amount_minor < 0 THEN 1 ELSE 0 END) AS invalid_rows")
+            ->selectRaw("SUM(CASE WHEN bucket = 'platform' THEN amount_minor ELSE 0 END) AS platform_minor")
+            ->groupBy('payment_id');
+        DB::query()->fromSub($groups, 'a')->leftJoin('payments as p','p.id','=','a.payment_id')
+            ->leftJoin('bookings as b','b.id','=','p.booking_id')
+            ->select('a.*','p.id as receipt_id','p.amount','p.currency','p.source_type','p.method')
+            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference')
+            ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(b.creation_context, '$.channel')) AS creator_channel")
+            ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.channel')) AS payment_channel")
+            ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid) {
+                foreach ($rows as $row) {
+                    $checked++;
+                    $manual = $row->creator_channel === 'admin' || $row->payment_channel === 'admin';
+                    $onlineMembership = $row->source_type === 'membership' && $row->method === 'online';
+                    $feeValid = match (true) {
+                        $onlineMembership => (new ReflectionMethod(App\Support\StoredPaymentAllocationCheck::class,'membershipReceipts'))->invoke(null,$row),
+                        $row->payment_channel === 'dashboard' && $row->method === 'online' => (new ReflectionMethod(App\Support\StoredPaymentAllocationCheck::class,'dashboardCollection'))->invoke(null,$row),
+                        default => !$manual || (int)$row->platform_minor === 0,
+                    };
+                    $valid = $row->receipt_id && $row->currency && $row->amount >= 0
+                        && (int) $row->invalid_rows === 0 && (int) $row->allocation_count === (int) $row->bucket_count
+                        && $row->min_currency === $row->currency && $row->max_currency === $row->currency
+                        && (int) $row->allocated_minor === App\Support\Money::toMinor($row->amount, $row->currency)
+                        && $feeValid;
+                    if (!$valid && ++$invalid<=10) {
+ $ctx=json_decode($row->financial_context??'[]',true);
+ $m=DB::table('membership_collections')->where('payment_id',$row->receipt_id)->first();
+ note('check='.json_encode([$row->receipt_id,$row->source_type,$row->payment_channel,$row->creator_channel,$row->method,$feeValid,$row->allocated_minor,$row->platform_minor,$m?->amount_minor,isset($m->terms),$ctx['net_fee_minor']??null]));
+ }
+                }
+            });
+}
 $key=openssl_pkey_new(['private_key_bits'=>2048,'private_key_type'=>OPENSSL_KEYTYPE_RSA]);
 $pub=dirname($socket).'/demo.pem';file_put_contents($pub,openssl_pkey_get_details($key)['key']);
 config(['payment_release.public_key_file'=>$pub]);

@@ -457,6 +457,8 @@ it('shares one online checkout per period and prevents duplicate cash collection
         ->assertJsonPath('data.payments.0.collection_origin.customer_id',null);
     expect(ProviderMember::count())->toBe(1)->and(ProviderMemberPayment::sole()->method)->toBe('stripe');
     expect(\App\Support\StoredPaymentAllocationCheck::inspect())->toBe(['checked_receipts'=>1,'invalid_receipts'=>0]);
+    $order->update(['terms'=>null]);
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(0);
     $receipt = ProviderMemberPayment::sole();
     $receipt->update(['platform_fee_minor' => $receipt->platform_fee_minor + 1]);
     expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(1);

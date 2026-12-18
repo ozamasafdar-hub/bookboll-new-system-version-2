@@ -28,7 +28,7 @@ final class StoredPaymentAllocationCheck
                     $onlineMembership = $row->source_type === 'membership' && $row->method === 'online';
                     $feeValid = match (true) {
                         $onlineMembership => self::membershipReceipts($row),
-                        $row->payment_channel === 'dashboard' => self::dashboardCollection($row),
+                        $row->payment_channel === 'dashboard' && $row->method === 'online' => self::dashboardCollection($row),
                         default => !$manual || (int)$row->platform_minor === 0,
                     };
                     $valid = $row->receipt_id && $row->currency && $row->amount >= 0
@@ -66,7 +66,10 @@ final class StoredPaymentAllocationCheck
         $order = $orders->first();
         if (!$order->member_id || !$order->stripe_charge || $order->stripe_charge !== $row->processor_charge
             || $order->currency !== $row->currency) return false;
-        $terms = json_decode($order->terms, true, 512, JSON_THROW_ON_ERROR);
+        // Earlier single-period receipts predate the nullable terms snapshot.
+        // They still need the matching charge, full cash amount and exact receipt fee.
+        $terms = $order->terms === null ? [] : json_decode($order->terms, true);
+        if (!is_array($terms)) return false;
         $credit = (int)($terms['credit']['native_minor'] ?? 0);
         $gross = (int)$order->amount_minor;
         if ($credit < 0 || $gross <= $credit || $gross - $credit !== (int)$row->allocated_minor) return false;
