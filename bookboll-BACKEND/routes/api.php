@@ -963,6 +963,8 @@ Route::prefix('customer')->group(function () {
         Route::post('preferences', [UserController::class, 'updatePreferences'])->name('customer.updatePreferences');
         Route::get('profile', [UserController::class, 'getCustomerProfile'])->name('customer.profile');
         Route::get('loyalty', [LoyaltyPointController::class, 'customerLoyalty'])->name('customer.loyalty');
+        Route::get('provider-rewards', [\App\Services\ProviderRewards::class, 'accounts']);
+        Route::post('provider-rewards/quote', [\App\Services\ProviderRewards::class, 'preview'])->middleware('throttle:60,1');
         // A priced offer, not a purchase: it debits nothing and reserves
         // nothing. Rate-limited because it re-prices an order on every call.
         Route::post('loyalty/checkout-quote', [LoyaltyPointController::class, 'checkoutQuote'])

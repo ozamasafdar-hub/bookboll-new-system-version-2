@@ -21,6 +21,7 @@ import {
 // listing/program/event read is restricted to that owner. null = the normal
 // platform site (no scoping). Set once at app start by resolveBrand().
 let brandOwnerId = null
+export const isProviderSite = () => !!brandOwnerId
 export function setBrandScope(ownerUserId) { brandOwnerId = ownerUserId || null; _brandLocIds = null }
 let _brandLocIds = null
 const INTERVAL_LABEL = { weekly: 'week', biweekly: '2 wks', monthly: 'month', quarterly: 'quarter', yearly: 'year' }
@@ -179,9 +180,9 @@ export function confirmMembershipCardSetup(memberId, requestId, cancelled) {
   })
 }
 
-export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted, promocode = null, creditQuoteId = null, useCreditForRenewals = false) {
+export function purchaseMembership(id, requestId, planId, startTrial, fingerprint, paymentOption, accepted, promocode = null, creditQuoteId = null, useCreditForRenewals = false, providerReward = null) {
   return apiFetch(`/marketplace/programs/${encodeURIComponent(id)}/purchase`, {
-    method: 'POST', body: { request_id: requestId, credit_quote_id:creditQuoteId, use_credit_for_renewals:useCreditForRenewals, plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), ...(promocode ? { promocode } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
+    method: 'POST', body: { request_id: requestId, credit_quote_id:creditQuoteId, use_credit_for_renewals:useCreditForRenewals, ...(providerReward ? { provider_reward: providerReward } : {}), plan_id: planId, start_trial: startTrial, ...(paymentOption ? { payment_option: paymentOption } : {}), ...(promocode ? { promocode } : {}), accepted_terms: accepted === true, terms_fingerprint: fingerprint, brand_owner: brandOwnerId ? String(brandOwnerId) : null },
   })
 }
 

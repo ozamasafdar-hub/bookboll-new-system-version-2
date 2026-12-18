@@ -22,6 +22,7 @@ class MembershipCollectionController extends Controller
     public function purchase(Request $request, string $uuid)
     {
         $data = $request->validate(['request_id' => 'required|uuid', 'brand_owner' => 'nullable|string|max:100', 'plan_id' => 'nullable|integer|min:1',
+            'provider_reward'=>'nullable|string|size:64',
             'credit_quote_id'=>'nullable|uuid', 'use_credit_for_renewals'=>'sometimes|boolean', 'payment_option' => 'nullable|in:monthly,upfront', 'promocode'=>'nullable|string|max:100', 'start_trial' => 'sometimes|boolean', 'accepted_terms' => 'sometimes|boolean', 'terms_fingerprint' => 'nullable|string|size:64']);
         $program = ClassProgram::where('uuid', $uuid)->firstOrFail();
 

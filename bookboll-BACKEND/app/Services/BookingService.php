@@ -2153,6 +2153,7 @@ class BookingService
             'gift_card_balance_used' => 'nullable|numeric|min:0',
             'use_booking_credit'    => 'nullable|boolean',
             'booking_credit_quote_id' => 'nullable|uuid',
+            'provider_reward' => 'nullable|string|size:64',
             // Rewards proof. The storefront sends the opaque quote id and the
             // integer points it was quoted — never a discount it computed
             // itself, which the server would have to trust.
@@ -2360,6 +2361,20 @@ class BookingService
 
         $platformPromo = $promotion['platform_discount'];
 
+        $proof = $formData['provider_reward'] ?? null;
+        $currency = CommissionPolicy::currencyFor($listing);
+        $provider = ($formData['surface'] ?? 'marketplace') === 'marketplace'
+            && $formData['payment_method'] === 'online_payment'
+            ? app(ProviderRewards::class)->quote($user, $listing, $currency, Money::toMinor($combinedSubtotal - $totalDiscount, $currency), true)
+            : null;
+        if ($proof && (!$provider || !$provider['points_used'] || $promocode || $totalDiscount || $giftCardBalanceUsed
+            || !hash_equals($provider['proof'], $proof))) {
+            return ['errors'=>['provider_reward'=>['Review your provider points and the latest price before paying.']]];
+        }
+        if ($provider && !empty($formData['loyalty_quote_id'])) {
+            return ['errors'=>['loyalty_quote_id'=>['This checkout uses provider rewards. Refresh your points.']]];
+        }
+
         // Rewards, applied where BOTH payment entry points pass. The discount
         // is whatever the server quoted, never what the client asked for.
         $formData['_remaining_promo_fee'] = $promotion['fee'];
@@ -2384,8 +2399,15 @@ class BookingService
         $rewardParts = \App\Support\BookingPromotion::distribute($rewards['discount'], $feeWeights, CommissionPolicy::currencyFor($listing));
         if (abs(array_sum($rewardParts) - $rewards['discount']) > 0.001) return ['errors' => ['loyalty_quote_id' => ['Refresh your rewards quote for these slots.']]];
         $discountParts = array_map(fn ($i) => $promoParts[$i] + $rewardParts[$i], array_keys($weights));
+        // A provider discount reduces each slot's price BEFORE commission. Never
+        // add it back as a platform-funded loyalty or promo adjustment.
+        if ($proof) {
+            $totalDiscount = Money::toMajor($provider['discount_minor'], $currency);
+            $discountParts = \App\Support\BookingPromotion::distribute($totalDiscount, $weights, $currency);
+        }
 
         return [
+            'providerReward' => $provider,
             'platformPromoDiscount' => $platformPromo,
             'platformPromoDiscounts' => $platformParts,
             'listing'             => $listing,
@@ -2539,6 +2561,16 @@ class BookingService
                 $createdBookings->push($booking);
             }
 
+            if ($provider = $preparedCheckout['providerReward'] ?? null) {
+                $items = [];
+                foreach ($createdBookings as $booking) {
+                    $items[$booking->id] = Money::toMinor($booking->total_price, $provider['currency']);
+                    $booking->forceFill(['loyalty_points_earned'=>0, 'loyalty_policy'=>[
+                        'eligible'=>false, 'provider_rule_id'=>$provider['rule_id'],
+                    ]])->saveQuietly();
+                }
+                app(ProviderRewards::class)->record($provider, $items, !empty($formData['provider_reward']));
+            }
             $checkoutReference = \App\Support\CheckoutReference::stamp($createdBookings);
             if ($promocode && $totalDiscount > 0) {
                 foreach ($createdBookings as $booking) $booking->update(['promotion_snapshot' => array_merge($booking->promotion_snapshot ?? [],
@@ -2820,7 +2852,7 @@ class BookingService
         $booking = $this->bookingModel::with(['user', 'venue', 'listing', 'payments', 'addOns', 'resourcesAllocated', 'promocode'])
             ->findOrFail($bookingId);
 
-        if (($booking->promocode_id || $booking->loyalty_quote_id) && $request->hasAny(['total_price','subtotal','discount_amount','remove_promocode','venue_id','listing_id','date','start_time','end_time','payment_method','selected_add_ons','add_ons','user_id'])) {
+        if (($booking->promocode_id || $booking->loyalty_quote_id || isset($booking->loyalty_policy['provider_rule_id'])) && $request->hasAny(['total_price','subtotal','discount_amount','remove_promocode','venue_id','listing_id','date','start_time','end_time','payment_method','selected_add_ons','add_ons','user_id'])) {
             return sendError('This booking has a saved promo or rewards allocation. Cancel and rebook to change its price or session; collected payments must use payment review or refund.', [], 422);
         }
 

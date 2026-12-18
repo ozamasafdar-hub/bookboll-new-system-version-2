@@ -17,6 +17,7 @@ function checkout(t) {
   const calls=[], purchases=[], scope=vue.effectScope(), props=vue.reactive({programId:'program',planId:null,packageTerms:null,hasTrial:false,checkingMemberships:false})
   const base={fingerprint:'regular',interval:'monthly',currency:'QAR',regular_amount:100,first_amount:100,amount_due_today:100,offer_cycles:0,automatic:true}
   const modules={vue:{...vue,onBeforeUnmount:()=>{}},'vue-router':{useRouter:()=>({push:()=>{}})},
+    './ProviderPoints.vue':{default:{}},
     '../../lib/bookingPolicies.js':{useBookingPolicies:()=>({policies:vue.ref({}),failed:vue.ref(false),reload:()=>{}})},
     '../../lib/customerSession.js':{isCustomer:vue.ref(true)},'../../lib/authGate.js':{ensureSignedIn:async()=>true},
     '../../lib/membershipBilling.js':billing,'./TermPaymentDates.vue':{default:{}},'./BookingCredit.vue':{default:{}},'lucide-vue-next':{CreditCard:{},Wallet:{}},
@@ -41,4 +42,17 @@ test('submits the selected credit quote and future-credit preference alongside e
   s.checked.value=true;s.useCredit.value=true;s.creditQuote.value='credit-quote';s.creditAmount.value=100;s.futureCredit.value=true
   await s.submit();assert.equal(purchases.length,1)
   assert.equal(purchases[0][8],'credit-quote');assert.equal(purchases[0][9],true)
+})
+
+test('provider points revise the first charge and need fresh consent', async t=>{
+  const {state:s,purchases}=checkout(t);await tick()
+  s.checked.value=true
+  s.providerSelection.value={amount:5, proof:'signed-quote'}
+  await tick()
+  assert.equal(s.checked.value,false)
+  assert.equal(s.netDue.value,95)
+  assert.equal(s.quote.value.regular_amount,100)
+  s.checked.value=true
+  await s.submit()
+  assert.equal(purchases[0][10],'signed-quote')
 })

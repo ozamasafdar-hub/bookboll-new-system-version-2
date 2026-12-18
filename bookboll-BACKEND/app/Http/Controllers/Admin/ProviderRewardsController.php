@@ -41,20 +41,25 @@ final class ProviderRewardsController extends Controller
             $scope = ['business_id' => $business->id, 'currency' => $currency];
             $latest = DB::table('provider_reward_rules')->where($scope)->orderByDesc('revision')->first();
             $revision = $latest?->revision ?? 0;
+            $published = (bool) $latest?->published;
             $rules = $latest ? json_decode($latest->rules, true, 512, JSON_THROW_ON_ERROR) : ProviderRewardRules::DEFAULTS;
             if ($write) {
-                $request->validate(['revision' => 'required|integer|min:0', 'rules' => 'required|array']);
+                $request->validate(['revision' => 'required|integer|min:0', 'rules' => 'required|array', 'published' => 'sometimes|boolean']);
                 $next = ProviderRewardRules::validated($request->input('rules'));
                 abort_if((int) $request->revision !== $revision, 409, 'Rules changed. Reload before saving.');
-                if (!$latest || $next != $rules) {
+                $publish = $request->boolean('published');
+                abort_if($published && !$request->has('published'), 409, 'Refresh before editing a live program.');
+                if (!$latest || $next != $rules || $publish !== $published) {
+                    $published = $publish;
                     $rules = $next;
                     DB::table('provider_reward_rules')->insert($scope + [
                         'revision' => ++$revision, 'rules' => json_encode($rules, JSON_THROW_ON_ERROR),
-                        'created_by' => $request->user()->id, 'created_at' => now(),
+                        'created_by' => $request->user()->id, 'created_at' => now(), 'published' => $published,
                     ]);
                 }
             }
-            return sendSuccess('Provider reward draft', [
+            return sendSuccess('Provider rewards', [
+                'published' => $published,
                 'business' => $business->name, 'currencies' => $currencies, 'currency' => $currency,
                 'factor' => Money::factor($currency), 'revision' => $revision, 'rules' => $rules,
             ]);

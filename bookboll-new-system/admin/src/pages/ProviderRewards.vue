@@ -61,9 +61,10 @@ async function submit(event) {
   busy.value = true
   error.value = ''
   try {
-    if (event.submitter?.value === 'save') {
+    if (['save','publish','pause'].includes(event.submitter?.value)) {
       const data = await request(path, { method: 'PUT', body: {
         currency: currency.value, revision: program.value.revision, rules: rules.value,
+        published: event.submitter.value === 'publish',
       } })
       if (!data) return
       program.value = data
@@ -91,7 +92,7 @@ onMounted(() => load())
     <div v-if="error" role="alert">{{ error }} <button type="button" @click="load(currency)">Reload</button></div>
     <p v-if="!program && busy" role="status">Loading rules…</p>
     <form v-if="program" @submit.prevent="submit" :aria-busy="busy">
-      <p class="notice"><Gift :size="19" /> Draft only. Points stay with your business. Saving won’t change checkout yet.</p>
+      <p class="notice"><Gift :size="19" /> {{ program.published ? 'Live at checkout. Updates apply to new sales.' : 'Rewards are off. Publish to start awarding points.' }} Points stay with your business.</p>
       <fieldset :disabled="busy">
         <section>
           <h2>Where customers earn and spend</h2>
@@ -131,9 +132,11 @@ onMounted(() => load())
         </aside>
       </fieldset>
       <footer>
-        <span role="status"><Check v-if="saved" :size="16" />{{ saved ? 'Draft saved' : changed ? 'Unsaved changes' : program.revision ? 'Saved draft' : 'Suggested rules' }}</span>
+        <span role="status"><Check v-if="saved" :size="16" />{{ changed ? 'Unsaved changes' : program.published ? 'Live' : program.revision ? 'Draft saved' : 'Suggested rules' }}</span>
         <button v-if="changed" type="button" class="btn" :disabled="busy" @click="load(currency)"><RotateCcw :size="15" /> Reset</button>
-        <button type="submit" value="save" class="btn btn-primary" :disabled="busy || (!changed && !!program.revision)"><Save :size="16" /> Save draft</button>
+        <button v-if="!program.published" type="submit" value="save" class="btn" :disabled="busy || (!changed && !!program.revision)"><Save :size="16" /> Save draft</button>
+        <button v-else type="submit" value="pause" class="btn" :disabled="busy || changed">Pause rewards</button>
+        <button type="submit" value="publish" class="btn btn-primary" :disabled="busy || (program.published && !changed)"><Gift :size="16" /> {{ program.published ? 'Update live rules' : 'Publish rewards' }}</button>
       </footer>
     </form>
   </div>

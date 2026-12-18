@@ -210,7 +210,7 @@ class AutomaticMembershipBilling
         $contract = $this->sync($contract, $subscription, $observed);
         abort_unless($invoice['id'] === $invoiceId && strtoupper($invoice['currency']) === $contract->currency, 409, 'Subscription invoice currency mismatch.');
         if (($invoice['status'] ?? '') === 'void' && ($invoice['billing_reason'] ?? '') === 'subscription_create'
-            && (!empty($contract->terms['promotion_snapshot']) || MembershipCreditPayments::amount($contract)>0) && !MembershipCollection::where('contract_id',$contract->id)->whereNotNull('payment_id')->exists()) {
+            && (!empty($contract->terms['promotion_snapshot']) || !empty($contract->terms['provider_reward']) || MembershipCreditPayments::amount($contract)>0) && !MembershipCollection::where('contract_id',$contract->id)->whereNotNull('payment_id')->exists()) {
             // Cancellation alone can leave a payable invoice: release only after Stripe confirms it is void.
             $contract->update(['status'=>'expired']);
             \App\Support\MembershipPromotion::releaseExpired($contract);
@@ -285,6 +285,11 @@ class AutomaticMembershipBilling
                 'amount_minor' => $sum, 'status' => $paid ? 'settling' : ($invoice['status']==='draft'?'open':'invoice_due'),
             ]);
             abort_unless((int)$order->contract_id === $contract->id && (int)$order->amount_minor === $sum, 409, 'Subscription invoice amount changed.');
+            if (($invoice['billing_reason'] ?? null) === 'subscription_create') {
+                DB::table('provider_reward_sales')->where('kind', 'memberships')->where('source_id', $contract->id)
+                    ->where('business_id', $order->business_id)->where('net_minor', $sum)
+                    ->update(['items'=>json_encode([$order->id=>$sum])]);
+            }
             if (!$paid && $invoice['status'] === 'open' && in_array($contract->billing_state['status'], ['past_due','unpaid','incomplete'], true)
                 && ($contract->billing_state['latest_invoice'] ?? '') === $invoice['id']) {
                 if ($url = $this->hostedInvoice($invoice)) {

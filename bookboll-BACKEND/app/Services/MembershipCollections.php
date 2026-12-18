@@ -56,6 +56,20 @@ class MembershipCollections
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
+            $proof = $consent['provider_reward'] ?? null;
+            $provider = !$brand && !$quote['start_trial']
+                ? app(ProviderRewards::class)->quote($customer, $program, $quote['currency'], Money::toMinor($quote['first_amount'], $quote['currency']), true)
+                : null;
+            if ($proof) {
+                MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
+                abort_unless($provider && !empty($consent['accepted_terms'])
+                    && !isset($quote['promotion_snapshot']) && !isset($quote['package_months']) && empty($quote['offer_cycles'])
+                    && $quote['first_amount'] == $quote['regular_amount'], 422, 'Points require a standard membership checkout.');
+                $quote['fingerprint'] = hash('sha256', $quote['fingerprint'].'|'.$proof);
+                $quote['first_amount'] = $quote['amount_due_today'] = Money::toMajor($provider['fee_base_minor'], $quote['currency']);
+                if ($quote['automatic']) $quote['offer_cycles'] = 1;
+                $terms['provider_reward'] = $proof;
+            }
             if (!empty($consent['accepted_terms'])) {
                 $terms['sale_quote'] = $quote;
                 $terms['accepted_at'] = now()->toIso8601String();
@@ -76,6 +90,7 @@ class MembershipCollections
                 $stale = !$this->openTermsMatch($open, $quote, $channel, isset($terms['sale_quote']));
                 return $open;
             }
+            abort_if($proof && (!$provider['points_used'] || !hash_equals($provider['proof'], $proof)), 409, 'Your points changed. Refresh the membership price.');
             abort_if((clone $previous)->where('status', 'subscribed')->whereNotIn('billing_state->status', ['canceled', 'incomplete_expired'])->exists(),
                 409, 'This automatic membership already exists. Manage it in My memberships.');
             if ($quote['start_trial']) {
@@ -92,6 +107,7 @@ class MembershipCollections
                 'You have a pass for this membership. Check your access dates and remaining visits in My memberships.');
             abort_if($member?->effectiveStatus() === 'active' && isset($last->terms['sale_quote']['package_months']), 409, 'Your package is already active. Check My memberships for its end date.');
             if ($member && $member->billing_interval !== 'once' && $member->effectiveStatus() === 'active') {
+                abort_if($proof, 422, 'Points apply to a new membership only.');
                 abort_if(isset($quote['promotion_snapshot']),422,'Promo codes apply to a new enrolment, not an existing renewal.');
                 $member = $this->dues->sync($member);
                 $due = $this->dues->firstDue($this->dues->summary($member));
@@ -104,6 +120,10 @@ class MembershipCollections
             $order = $this->order($program, $quote['first_amount'], $quote['currency'], $quote['interval'],
                 ['customer_id' => $customer->id, 'channel' => $channel, 'reference' => $reference, 'plan_id' => $planId, 'plan_name' => $plan?->name, 'terms' => $terms, 'title' => $plan ? Str::limit($program->name.' · '.$plan->name, 255, '') : $program->name]);
             \App\Support\MembershipPromotion::reserve($order);
+            if ($provider) {
+                abort_unless((int)$order->business_id === $provider['business_id'], 409, 'Membership provider changed.');
+                app(ProviderRewards::class)->record($provider, [$order->id=>$order->amount_minor], (bool)$proof);
+            }
             return $order;
         };
         for ($attempt = 0; $attempt < 3; ++$attempt) {
@@ -418,7 +438,7 @@ class MembershipCollections
                     $end = $access['term_ends_on'] ?? PrepaidMembershipAccess::endOn($start, $packageMonths ? 'months' : ($order->terms['duration_unit'] ?? null), $duration, $zone);
                     $member = ProviderMember::create(['program_id' => $order->program_id, 'name' => $customer->name, 'email' => $customer->email,
                         'plan_id' => $order->plan_id, 'plan_name' => $order->plan_name, 'starts_on' => $start, 'ends_on' => $end, 'access_terms'=>$access, 'status' => 'active', 'created_by' => $customer->id,
-                        'agreed_fee' => $promotion ? $order->terms['sale_quote']['regular_amount'] : $amount, 'currency' => $order->currency,
+                        'agreed_fee' => ($promotion || isset($order->terms['provider_reward'])) ? $order->terms['sale_quote']['regular_amount'] : $amount, 'currency' => $order->currency,
                         'package_terms' => $packageMonths ? \Illuminate\Support\Arr::only($order->terms['sale_quote'], ['package_months','payment_option','package_cancel','package_total','first_amount','first_charge_on']) +
                             ['package_ends_on' => Carbon::parse($end,$zone)->addDay()->toDateString()] : null,
                         'billing_interval' => in_array($order->interval, ['weekly', 'monthly', 'yearly'], true) ? $order->interval : 'once']);
@@ -431,7 +451,7 @@ class MembershipCollections
                     $member = $this->dues->sync($member);
                     $order->member_id = $member->id;
                     $order->charge_id = $member->charges()->where('period_start', $start)->firstOrFail()->id;
-                    if ($promotion) $member->charges()->whereKey($order->charge_id)->update(['amount'=>$amount]);
+                    if ($promotion || isset($order->terms['provider_reward'])) $member->charges()->whereKey($order->charge_id)->update(['amount'=>$amount]);
                 }
                 $allocations=$order->terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$order->amount_minor]];
                 $allocated=0; $allocatedFee=0; $allocatedCredit=0; $allocatedCreditFee=0;

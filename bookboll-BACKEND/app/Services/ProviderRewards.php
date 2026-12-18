@@ -1,0 +1,174 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\{Booking, Business, ClassProgram, Listing, MembershipCollection, Payment, User};
+use App\Support\{BookingPromotion, CommissionPolicy, MembershipListingPolicy, Money, StripeMinimumCharge};
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/** Each checkout records its rule and the point lots it holds. Receipts determine
+ * earnings, so replaying a webhook cannot issue points twice. No cash ledger entries. */
+final class ProviderRewards
+{
+    public function accounts(Request $request)
+    {
+        $user = $request->user();
+        $accounts = DB::table('provider_reward_sales as s')->join('businesses as b', 'b.id', 's.business_id')
+            ->where('s.user_id', $user->id)->distinct()->get(['s.business_id', 's.currency', 'b.name']);
+        foreach ($accounts as $account) {
+            $account->points = array_sum($this->available($user, $account->business_id, $account->currency));
+        }
+        return sendSuccess('Provider points', ['accounts' => $accounts]);
+    }
+
+    public function preview(Request $request)
+    {
+        $data = $request->validate(['kind'=>'required|in:bookings,memberships', 'subject'=>'required|string|max:80',
+            'currency'=>'required|string|size:3', 'subtotal_minor'=>'required|integer|min:1|max:1000000000']);
+        $item = $data['kind'] === 'bookings'
+            ? Listing::findOrFail($data['subject'])
+            : ClassProgram::where('uuid', $data['subject'])->firstOrFail();
+        $offer = $this->quote($request->user(), $item, $data['currency'], $data['subtotal_minor']);
+        return sendSuccess('Rewards', ['offer' => $offer ? array_intersect_key($offer, array_flip([
+            'business', 'available', 'discount_minor', 'points_used', 'points_earned', 'earn_without', 'proof',
+        ])) : null]);
+    }
+
+    public function quote(User $user, Listing|ClassProgram $item, string $currency, int $subtotal, bool $lock = false): ?array
+    {
+        if ($subtotal <= 0 || $subtotal > 1000000000) return null;
+        $booking = $item instanceof Listing;
+        $kind = $booking ? 'bookings' : 'memberships';
+        $business = $booking
+            ? (BookingPromotion::bookbollOwned($item) ? null : CommissionPolicy::businessFor($item))
+            : MembershipListingPolicy::business($item);
+        if (!$business || $business->status !== Business::STATUS_ACTIVE) return null;
+        $row = DB::table('provider_reward_rules')->where('business_id', $business->id)->where('currency', $currency)
+            ->orderByDesc('revision')->when($lock, fn ($q) => $q->sharedLock())->first();
+        if (!$row?->published) return null;
+        $rules = json_decode($row->rules, true, 512, JSON_THROW_ON_ERROR);
+        if (!$rules[$kind]) return null;
+        if ($lock) {
+            throw_unless(DB::transactionLevel() > 0, \LogicException::class);
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+        }
+        $lots = $this->available($user, $business->id, $currency, $lock);
+        $points = array_sum($lots);
+        $offer = ProviderRewardRules::example($rules, $currency, $subtotal, min(1000000000, $points));
+        // Always leave a chargeable amount for memberships and Stripe checkouts.
+        $minimum = max(1, Money::toMinor(StripeMinimumCharge::floorFor($currency) ?? 0, $currency));
+        if ($offer['fee_base_minor'] < $minimum) {
+            $blocks = intdiv(max(0, $subtotal - $minimum), $rules['discount_units'] * Money::factor($currency));
+            $offer = ProviderRewardRules::example($rules, $currency, $subtotal, $blocks * $rules['redeem_points']);
+        }
+        $proof = hash_hmac('sha256', json_encode([$user->id, $kind, $item->id, $row->id, $currency, $subtotal,
+            $offer['points_used'], $offer['discount_minor']]), config('app.key'));
+        return $offer + [
+            'earn_without'=>ProviderRewardRules::example($rules, $currency, $subtotal, 0)['points_earned'],
+            'business'=>$business->name, 'business_id'=>$business->id, 'rule_id'=>$row->id, 'currency'=>$currency,
+            'kind'=>$kind, 'available'=>$points, 'proof'=>$proof, 'lots'=>$lots, 'user_id'=>$user->id,
+        ];
+    }
+
+    public function record(array $offer, array $items, bool $redeem): void
+    {
+        $used = $redeem ? $offer['points_used'] : 0;
+        $needed = $used;
+        $lots = [];
+        foreach ($offer['lots'] as $id => $remaining) {
+            if (!$needed) break;
+            $lots[$id] = min($needed, $remaining);
+            $needed -= $lots[$id];
+        }
+        abort_if($needed || ($redeem && array_sum($items) !== $offer['fee_base_minor']), 409, 'Refresh your points and try again.');
+        DB::table('provider_reward_sales')->insert([
+            'rule_id'=>$offer['rule_id'], 'user_id'=>$offer['user_id'], 'business_id'=>$offer['business_id'],
+            'currency'=>$offer['currency'], 'kind'=>$offer['kind'], 'source_id'=>array_key_first($items),
+            'items'=>json_encode($items, JSON_THROW_ON_ERROR), 'net_minor'=>array_sum($items),
+            'discount_minor'=>$redeem ? $offer['discount_minor'] : 0, 'points_used'=>$used,
+            'lots'=>json_encode($lots, JSON_THROW_ON_ERROR), 'created_at'=>now(),
+        ]);
+    }
+
+    /** Resolve the current state from the same payment records as the wallet.
+     * A pending sale holds its lots but never earns. Cancelled items release their
+     * share of the hold back to the original lots, retaining their expiry dates. */
+    public function available(User $user, int $business, string $currency, bool $lock = false): array
+    {
+        $sales = DB::table('provider_reward_sales as s')->join('provider_reward_rules as r', 's.rule_id', 'r.id')
+            ->where(['s.user_id'=>$user->id, 's.business_id'=>$business, 's.currency'=>$currency])
+            ->orderBy('s.id')->when($lock, fn ($q) => $q->lockForUpdate())->get(['s.*', 'r.rules']);
+        if ($sales->isEmpty()) return [];
+        $ids = ['bookings'=>[], 'memberships'=>[]];
+        foreach ($sales as $sale) {
+            $sale->items = json_decode($sale->items, true);
+            array_push($ids[$sale->kind], ...array_keys($sale->items));
+        }
+        $bookings = Booking::where('user_id', $user->id)->whereIn('id', $ids['bookings'])
+            ->with('payments')->get()->keyBy('id');
+        $orders = MembershipCollection::where('customer_id', $user->id)->where('business_id', $business)
+            ->whereIn('id', $ids['memberships'])->get()->keyBy('id');
+        $payments = Payment::whereIn('id', $orders->flatMap(fn ($m) => [$m->payment_id, $m->terms['credit']['payment_id'] ?? null])->filter())
+            ->get()->keyBy('id');
+        $earned = $expiry = $spent = [];
+        foreach ($sales as $sale) {
+            $paid = $returned = 0;
+            $when = null;
+            foreach ($sale->items as $id => $net) {
+                if ($sale->kind === 'bookings') {
+                    $b = $bookings->get($id);
+                    if (!$b) continue;
+                    if (in_array($b->status, ['cancelled','expired'], true) || $b->payment_status === 'refunded') {
+                        $returned += $net;
+                        continue;
+                    }
+                    $receipts = $b->payments;
+                } else {
+                    $m = $orders->get($id);
+                    if (!$m) continue;
+                    if ($m->status === 'expired') { $returned += $net; continue; }
+                    if (!$m->payment_id) continue;
+                    $receipts = $payments->only([$m->payment_id, $m->terms['credit']['payment_id'] ?? null]);
+                }
+                $received = $reversed = 0;
+                foreach ($receipts as $p) {
+                    if ($p->currency !== $currency || !in_array($p->status, ['paid','refunded'], true)) continue;
+                    $amount = Money::toMinor($p->amount, $currency);
+                    $received += $amount;
+                    $reversed += $p->status === 'refunded' ? $amount : min($amount, max(0, (int) ($p->processor_adjustment['loss_minor'] ?? 0)));
+                    $when = max($when, $p->paid_at ?? $p->created_at);
+                }
+                $returned += min($net, $reversed);
+                if ($sale->kind !== 'bookings' || $b->payment_status === 'fully_paid' || $received >= $net) {
+                    $paid += max(0, min($net, $received) - $reversed);
+                }
+            }
+            $rules = json_decode($sale->rules, true);
+            $earned[$sale->id] = ProviderRewardRules::example($rules, $currency, $paid, 0)['points_earned'];
+            $expiry[$sale->id] = $rules['expiry_months']
+                ? Carbon::parse($when ?? $sale->created_at)->addMonthsNoOverflow($rules['expiry_months'])->timestamp : PHP_INT_MAX;
+            $held = $sale->points_used - intdiv($sale->points_used * $returned, max(1, $sale->net_minor));
+            foreach (json_decode($sale->lots, true) as $lot => $points) {
+                $spent[$lot] = ($spent[$lot] ?? 0) + min($points, $held);
+                $held -= min($points, $held);
+            }
+        }
+        // Refunding the source after spending cannot create a second discount.
+        $lots = [];
+        $debt = 0;
+        asort($expiry);
+        foreach ($expiry as $id => $end) {
+            $left = $earned[$id] - ($spent[$id] ?? 0);
+            if ($left < 0) $debt -= $left;
+            elseif ($left && $end > now()->timestamp) $lots[$id] = $left;
+        }
+        foreach ($lots as $id => $left) {
+            if (!$debt) break;
+            $lots[$id] -= min($debt, $left);
+            $debt -= min($debt, $left);
+        }
+        return array_filter($lots);
+    }
+}
