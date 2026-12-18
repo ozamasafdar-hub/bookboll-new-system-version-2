@@ -32,7 +32,8 @@ test('Exhausted credits distinguish card returns, spending and reversals', () =>
   const spent = { ...used,uses:[{ state:'spent',amount_minor:10000 }] }
   assert.equal(creditInfo(spent).label,'Spent')
   assert.equal(creditInfo({ ...used,bank_refunds:[{status:'succeeded',amount_minor:10000}] }).label,'Returned to card')
-  assert.equal(creditInfo({ ...used,state:'adjusted',reversed_minor:10000 }).label,'Adjusted')
+  assert.equal(creditInfo({ ...used,state:'adjusted',reversed_minor:10000 }).label,'Reversed')
+  assert.equal(creditInfo({ ...refund,state:'adjusted',reversed_minor:2000,remaining_minor:8000 }).label,'Adjusted')
   assert.equal(creditInfo({ ...used,uses:[{state:'refund_pending',amount_minor:10000}] }).label,'Returning to wallet')
 })
 test('Unresolved decisions are held, first in the list and never spendable', () => {

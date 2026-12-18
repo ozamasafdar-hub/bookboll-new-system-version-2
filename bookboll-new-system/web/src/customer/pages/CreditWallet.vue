@@ -165,7 +165,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
                 <strong>{{ isHost(entry) ? 'Host earnings' : 'Payment refund' }}</strong>
                 <span class="context">{{ isHost(entry) ? entry.title : entry.payment_id ? paymentRef(entry.payment_id) : 'Credit #' + entry.id }}</span>
               </span>
-              <span class="value"><strong>{{ money(entry.amount_minor) }}</strong>
+              <span class="value"><strong :class="{ reversed:entry.info.reversed }">{{ money(entry.amount_minor) }}</strong>
                 <small v-if="!entry.info.held && entry.remaining_minor > 0 && entry.remaining_minor < entry.amount_minor">{{ money(entry.remaining_minor) }} left</small>
               </span>
               <span class="meta"><span :class="['state',entry.info.tone]">{{ entry.info.label }}</span>{{ date(entry.created_at) }}</span>
@@ -277,6 +277,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 .entry[open] .context { white-space:normal; overflow-wrap:anywhere }
 .value { text-align:end; align-self:start; max-width:16ch }
 .value strong { font-size:15px }
+.value .reversed { color:var(--text-muted); text-decoration:line-through }
 .meta { grid-column:2/4; display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px; font-size:12px; color:var(--text-muted) }
 .state { padding:3px 8px; border-radius:6px; font-weight:600 }
 .state.neutral { background:var(--bg); color:var(--text-secondary) }

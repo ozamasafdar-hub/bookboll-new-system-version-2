@@ -38,6 +38,7 @@ export function creditInfo(entry) {
   const locked = sum(uses.filter(u => u.state === 'reserved'))
   const restoring = sum(uses.filter(u => u.state === 'refund_pending'))
   const decision = entry.decision_state || entry.state
+  const reversed = entry.reversed_minor > 0 && entry.reversed_minor === entry.amount_minor
   const held = ['awaiting_decision','card_requested','needs_review'].includes(decision)
   const pending = held || ['pending','on_hold'].includes(entry.state) || Boolean(returning || restoring || locked)
   const available = !held && ['adjusted', 'available'].includes(entry.state) && Number(entry.remaining_minor) > 0
@@ -48,6 +49,7 @@ export function creditInfo(entry) {
     if (returning) return ['Returning to card','warning']
     if (restoring) return ['Returning to wallet','warning']
     if (locked) return ['In checkout','warning']
+    if (reversed) return ['Reversed','neutral']
     if (entry.state === 'adjusted') return ['Adjusted','neutral']
     if (entry.state === 'pending') return ['Pending','warning']
     if (Number(entry.remaining_minor) > 0) return ['Available','success']
@@ -57,7 +59,7 @@ export function creditInfo(entry) {
     return ['Closed','neutral']
   }
   const [label,tone] = status()
-  return { returned, returning, spent, locked, restoring, held, pending, available, label, tone }
+  return { returned, returning, spent, locked, restoring, held, pending, available, reversed, label, tone }
 }
 
 export function walletFilters(rows) {
