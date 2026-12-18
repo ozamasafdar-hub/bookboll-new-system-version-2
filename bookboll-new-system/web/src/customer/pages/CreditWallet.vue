@@ -212,7 +212,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
               <p v-else-if="entry.decision_state==='card_processing'">Waiting for confirmation from Stripe. Your refund is protected.</p>
               <p v-else-if="entry.decision_state==='card_returned'">Stripe confirmed your refund. Your bank may take a few days to show it.</p>
               <div v-else-if="entry.decision_state==='card_failed'">
-                <p>Your bank return didn’t complete. Your refund is still reserved.</p>
+                <p>The card refund didn’t go through. Your money is still reserved.</p>
                 <button v-if="entry.retry_return_id" class="personal-button primary" :disabled="!!retrying" @click="retryCard(entry)">
                   <RotateCcw :size="16"/>{{ retrying===entry.id ? 'Checking with Stripe…' : 'Retry original card' }}
                 </button>
@@ -328,6 +328,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 .disclose { grid-column:4; grid-row:1/3; color:var(--text-muted) }
 .entry[open] .disclose { transform:rotate(180deg) }
 .expanded { margin:0 var(--pad) 12px; font-size:13px }
+.expanded .personal-button.primary { padding:0 16px; min-height:44px; gap:8px }
 .expanded dl { padding:14px 16px; background:var(--canvas); border:1px solid var(--border); border-radius:12px }
 .expanded dl>div+div { margin-top:8px }
 .expanded dl>div:last-child { border-top:1px solid var(--border); padding-top:10px; font-weight:650 }

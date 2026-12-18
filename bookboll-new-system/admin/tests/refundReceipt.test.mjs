@@ -18,6 +18,12 @@ test('customer sources show card returns, spending and unspent credit in checkou
     uses:[{state:'spent',amount_minor:2000}], bank_refund_eligible:true,card_eligible_minor:5500})
   assert.match(result,/Returned to card CAD 25.00 Remaining credit CAD 55.00 Credit spent CAD 20.00 Total refunded CAD 100.00 Eligible for card refund now 55/)
 })
+test('a failed card refund stays reserved and cannot be spent or converted again by an admin', async () => {
+  const result = await credit({source_type:'refund_credit',decision_state:'card_failed',currency:'QAR',
+    amount_minor:1000,remaining_minor:1000,bank_refunds:[{status:'failed',amount_minor:1000}]})
+  assert.match(result,/Remaining credit QAR 0.00 Reserved for refund QAR 10.00 Total approved QAR 10.00/)
+  assert.doesNotMatch(result,/Eligible for card/)
+})
 test('host earnings do not show a card refund or a refund total', async () => {
   const result = await credit({source_type:'event_earnings',currency:'QAR',amount_minor:5000,remaining_minor:5000})
   assert.doesNotMatch(result,/Returned to card|Total refunded|Eligible for card/)

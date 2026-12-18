@@ -6,10 +6,12 @@ const props = defineProps({entry:Object, money:Function})
 const amounts = computed(()=>sourceAmounts(props.entry))
 const summary = computed(()=>{
   const e=props.entry, a=amounts.value
+  const held=e.decision_state && e.decision_state!=='credit_accepted'
   return {
     currency:e.currency, factor:10**new Intl.NumberFormat(undefined,{style:'currency',currency:e.currency}).resolvedOptions().maximumFractionDigits,
     original_minor:e.original_currency===e.currency ? e.original_minor : null,
-    total_minor:e.amount_minor, card_minor:a.returned, remaining_minor:e.remaining_minor,
+    total_minor:e.amount_minor, card_minor:a.returned, remaining_minor:held?0:e.remaining_minor,
+    decision_minor:held?e.remaining_minor:0,
     pending_card_minor:a.cardPending, spent_minor:a.used, reserved_minor:a.checkout,
     restoring_minor:a.restoredSoon, reversed_minor:e.reversed_minor, on_hold:e.state==='on_hold',
   }
@@ -29,7 +31,7 @@ const lines = computed(()=>{
 <template>
   <template v-if="entry.source_type==='refund_credit'">
     <RefundBreakdown :summary="summary"/>
-    <div class="eligible">Eligible for card refund now <strong>{{money(amounts.eligible,entry.currency)}}</strong></div>
+    <div v-if="!entry.decision_state" class="eligible">Eligible for card refund now <strong>{{money(amounts.eligible,entry.currency)}}</strong></div>
   </template>
   <dl v-else class="source-summary">
     <div v-for="[label,value] in lines" :key="label"><dt>{{label}}</dt><dd>{{money(value,entry.currency)}}</dd></div>

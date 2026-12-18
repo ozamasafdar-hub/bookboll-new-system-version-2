@@ -28,6 +28,10 @@ final class ReceiptRefundEvidence
         $credit->setRelation('payment', $payment);
         $evidence += app(CustomerBookingCredit::class)->nativeBreakdown($credit);
         $evidence['remaining_minor'] = max(0, $evidence['remaining_minor']);
+        if (!in_array(\App\Services\RefundDecisions::state($credit),[null,'credit_accepted'],true)) {
+            $evidence['decision_minor']=$evidence['remaining_minor'];
+            $evidence['remaining_minor']=0;
+        }
         $evidence['on_hold'] = (bool) $credit->blocked_at;
         return $evidence;
     }
@@ -48,6 +52,7 @@ final class ReceiptRefundEvidence
         foreach (['card_minor','remaining_minor','pending_card_minor','spent_minor','reserved_minor','restoring_minor','reversed_minor'] as $key) {
             $result[$key] = $parts->sum($key);
         }
+        if ($held=$parts->sum('decision_minor')) $result['decision_minor']=$held;
         return $result;
     }
 

@@ -10,6 +10,7 @@ const props = defineProps({
 })
 const money = minor => minor == null ? 'Unverified' : walletMoney(minor, props.summary.currency, props.summary.factor)
 const adjustments = computed(() => [
+  ['Reserved for refund', props.summary.decision_minor],
   ['Card return pending', props.summary.pending_card_minor],
   ['Credit spent', props.summary.spent_minor],
   ['Held at checkout', props.summary.reserved_minor],
@@ -33,7 +34,7 @@ const adjustments = computed(() => [
         <template v-for="[label,amount] in adjustments" :key="label">
           <dt>{{label}}</dt><dd>{{money(amount)}}</dd>
         </template>
-        <dt class="total">Total refunded</dt><dd class="total">{{ money(summary.total_minor) }}</dd>
+        <dt class="total">{{ summary.decision_minor || (summary.pending_card_minor > 0 && summary.pending_card_minor === summary.total_minor) ? 'Total approved' : 'Total refunded' }}</dt><dd class="total">{{ money(summary.total_minor) }}</dd>
       </template>
     </dl>
     <small v-if="!pending && summary.remaining_minor==null">Check payment history to confirm the refund breakdown.</small>

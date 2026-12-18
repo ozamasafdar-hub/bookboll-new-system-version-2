@@ -23,6 +23,10 @@ export function sourceAmounts(entry) {
 }
 
 export function sourceStatus(entry) {
+  if (entry.state==='card_failed') return 'Card refund failed'
+  if (entry.state==='card_requested') return 'Card refund requested'
+  if (entry.state==='awaiting_decision') return 'Awaiting choice'
+  if (entry.state==='needs_review') return 'Needs review'
   if (entry.remaining_minor > 0) return entry.state.replaceAll('_',' ')
   const {cardPending,restoredSoon,checkout,returned,used} = sourceAmounts(entry)
   if (cardPending) return 'Returning to card'

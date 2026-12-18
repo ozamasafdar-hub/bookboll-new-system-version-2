@@ -1114,6 +1114,11 @@ it('delivers card choices once and restores the reserve on late failure before a
     $first=$lot->bankRefunds()->sole();
     expect($first->status)->toBe('pending')->and($pool()['protected_minor'])->toBe(4000)
         ->and($pool()['unverified_reserves'])->toBe(0)->and($pool()['card_pending_minor'])->toBe(4000);
+    $chargeEvent = \Stripe\Event::constructFrom(['type'=>'charge.refunded','data'=>['object'=>$this->gateway->data]]);
+    expect(app(PaymentRefundService::class)->webhook($chargeEvent))->toBeTrue();
+    $this->gateway->data['refunds']['data'][]=['id'=>'re_external','status'=>'failed'];
+    expect(app(PaymentRefundService::class)->webhook($chargeEvent))->toBeFalse();
+    array_pop($this->gateway->data['refunds']['data']);
     $worker->run();
     $webhook=function($state){
         $this->gateway->data['refunds']['data'][0]['status']=$state;
@@ -1131,6 +1136,8 @@ it('delivers card choices once and restores the reserve on late failure before a
     $worker->run();
     expect($first->fresh()->status)->toBe('failed')->and($pool()['protected_minor'])->toBe(4000)
         ->and($pool()['unverified_reserves'])->toBe(0)->and($this->gateway->calls)->toBe(1);
+    $summary=\App\Support\ReceiptRefundEvidence::summary(collect([$this->payment->fresh()]));
+    expect($summary['remaining_minor'])->toBe(0)->and($summary['decision_minor'])->toBe(10000);
     $url='/api/customer/booking-credits/card-returns/'.$first->id.'/retry';
     $this->actingAs($this->owner)->postJson($url,['confirmed'=>true])->assertNotFound();
     $this->actingAs($this->customer)->postJson($url,[])->assertUnprocessable();

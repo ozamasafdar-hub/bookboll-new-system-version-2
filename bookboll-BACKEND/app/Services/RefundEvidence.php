@@ -32,13 +32,15 @@ final class RefundEvidence
             $index = array_key_first($candidates);
             $request = $requests[$index];
             $status = $item['status'] ?? '';
+            $bounced = $request instanceof \App\Models\CustomerCreditBankRefund && $request->status==='succeeded'
+                && in_array($status,['failed','canceled'],true);
             if (isset($matches[$index]) || ($request->stripe_refund_id && $request->stripe_refund_id !== $ref)
                 || ($key && $key !== $request->idempotency_key) || ($item['charge'] ?? null) !== $id
                 || ($item['payment_intent'] ?? null) !== $intent || $request->charge_id !== $id
                 || strtoupper($item['currency'] ?? '') !== $currency || $request->currency !== $currency
                 || ($item['amount'] ?? null) !== (int)$request->amount_minor || $request->amount_minor <= 0
                 || !in_array($status, ['pending','requires_action','succeeded','failed','canceled'], true)
-                || (in_array($request->status, ['succeeded','failed','canceled'], true) && $status !== $request->status)) {
+                || (!$bounced && in_array($request->status, ['succeeded','failed','canceled'], true) && $status !== $request->status)) {
                 throw new DomainException('A refund differs from its original request. Review the amount, currency and status.');
             }
             if ($status === 'succeeded') $paid += $item['amount'];

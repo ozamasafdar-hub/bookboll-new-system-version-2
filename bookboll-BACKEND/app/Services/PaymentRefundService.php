@@ -551,15 +551,20 @@ final class PaymentRefundService
         app(StripeReversalMovements::class)->reconcile($evidence);
     }
 
-    public function webhook(\Stripe\Event $event): void
+    /** True only when the charge event is entirely a return of already reversed wallet funds. */
+    public function webhook(\Stripe\Event $event): bool
     {
         $object = $event->data->object;
         $chargeId = $event->type === 'charge.refunded' ? $object->id : $object->charge;
-        if (!$chargeId) return;
+        if (!$chargeId) return false;
         $refunds = PaymentRefund::where('charge_id', $chargeId)->where('stripe_account_id', $event->account ?? null)->get();
-        if ($refunds->isEmpty()) return;
+        if ($refunds->isEmpty()) return false;
         $charge = $this->gateway->charge($chargeId, null, $event->account ?? null);
-        if (empty($event->account)) app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
+        $clean = empty($event->account) ? app(CustomerCreditBankRefunds::class)->withoutCashouts($charge) : $charge;
         foreach ($refunds as $refund) $this->sync($refund, $charge);
+        return $event->type==='charge.refunded' && empty($event->account)
+            && !empty($charge['refunds']['data']) && empty($clean['refunds']['data'])
+            && empty($clean['amount_refunded']) && empty($charge['disputed'])
+            && $refunds->every(fn($r)=>$r->delivery_method==='bookboll_credit' && $r->status==='succeeded');
     }
 }

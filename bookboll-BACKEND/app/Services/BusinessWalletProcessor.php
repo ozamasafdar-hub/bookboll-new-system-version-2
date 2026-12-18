@@ -44,7 +44,7 @@ class BusinessWalletProcessor
         DB::transaction(function () use ($charge, $dispute) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             $this->reconcilePrincipal($charge, $dispute);
-        });
+        }, 3);
         app(StripeDisputeFees::class)->reconcile($charge, $dispute);
         app(StripeReversalMovements::class)->reconcile($charge, $dispute);
         foreach (Payment::where('charge_id', $charge['id'])->whereNotNull('booking_id')->with('booking')->get()->filter(fn($p)=>$before->get($p->id)!==json_encode([$p->status,$p->processor_adjustment]))->unique('booking_id') as $p) {

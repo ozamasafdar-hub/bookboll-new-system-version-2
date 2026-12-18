@@ -172,9 +172,11 @@ class StripeService
         }
         // Financial reversals must run even when a membership handler claims the event.
         if (in_array($event->type, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed'], true)) {
-            app(PaymentRefundService::class)->webhook($event);
+            $walletReturn = app(PaymentRefundService::class)->webhook($event);
             app(BusinessWalletProcessor::class)->webhook($event);
-            if ($event->type !== 'charge.refunded') return;
+            // Do not refresh an already settled order while holding membership
+            // locks and then reacquire the treasury lock for the same return.
+            if ($walletReturn || $event->type !== 'charge.refunded') return;
         }
         if (str_starts_with($event->type, 'charge.dispute.')) {
             app(BusinessWalletProcessor::class)->webhook($event);

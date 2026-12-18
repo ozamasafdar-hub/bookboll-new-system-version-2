@@ -67,14 +67,18 @@ final class RefundReconciliation
         };
         $gross = $payments->sum(fn($p)=>$p->processing_cost['settlement_payment_minor'] ?? 0);
         $push($source->paid_at ?: $source->created_at, 'Online payment', $amount, $gross ?: null);
-        $credits = Credit::with('uses')->whereIn('payment_id',$ids)->orderBy('id')->get();
+        $credits = Credit::with(['uses','payment.paymentRefund'])->whereIn('payment_id',$ids)->orderBy('id')->get();
         $uses = $credits->flatMap->uses;
         $useIds = $this->reports->authorizedQuery($actor)->whereIn('id',$uses->pluck('payment_id'))->pluck('id');
         foreach ($credits as $credit) {
             $host = $credit->source_type === 'event_earnings';
-            $push($credit->created_at, $host ? 'Host earnings' : 'Customer credit issued',
+            $decision = RefundDecisions::state($credit);
+            $push($credit->created_at, $host ? 'Host earnings' : ($decision ? 'Customer refund reserved' : 'Customer credit issued'),
                 $credit->native_amount_minor ?? $credit->amount_minor, $credit->amount_minor,
                 $host ? 'Credit only' : null);
+            if ($decision && ($when=$credit->payment?->paymentRefund?->credit_context['decision']['decided_at']??null)) {
+                $push(\Illuminate\Support\Carbon::parse($when),$decision==='credit_accepted'?'Customer accepted credit':'Customer chose original card',null,null);
+            }
             if ($credit->blocked_at) $issues[] = 'Credit on hold. '.($credit->blocked_reason ?: 'Review the customer wallet.');
             if ($credit->revoked_at) $push($credit->revoked_at,'Credit revoked',null,null);
             foreach ($credit->uses as $use) {
