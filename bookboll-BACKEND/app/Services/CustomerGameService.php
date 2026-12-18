@@ -455,6 +455,7 @@ class CustomerGameService
             ->whereNotNull('winner')->where('winner', '!=', '')->limit(80)->get();
 
         return sendSuccess('Notification feed', [
+            'refundRequests' => app(RefundDecisions::class)->pending($user),
             'dueMatches'   => $this->dueTournamentMatches($user)->getData(true)['data']['due'] ?? [],
             'hostedGames'  => $hosted->map(fn ($g) => $this->mapNotificationGame($g))->values()->all(),
             'hostRequests' => $hostRequests->map(fn ($r) => $this->mapNotificationRequest($r))->values()->all(),

@@ -14,6 +14,7 @@
 import { ref } from 'vue'
 import { loadNotificationFeed } from './apiGames.js'
 import { myCommunities, loadPendingMembers } from './community.js'
+import { walletMoney } from '../lib/myWallet.js'
 
 const SEEN_KEY = 'bb_game_notif_seen'
 
@@ -36,7 +37,9 @@ function gameLabel(game) { return game?.title || game?.sport || (game?.game_type
  * Recompute the feed for the signed-in customer. Resilient: if the games tables
  * aren't there yet it simply yields an empty feed (no errors).
  */
+let generation = 0
 export async function loadNotifications(customerId) {
+  const current = ++generation
   if (!customerId) { notifications.value = []; unreadCount.value = 0; return }
   const seen = readSeen()
   const items = []
@@ -45,6 +48,14 @@ export async function loadNotifications(customerId) {
   // Pull moderation fields too (with a pre-migration fallback) so we can also tell
   // the host when Bookboll has taken one of their events down.
   const feed = await loadNotificationFeed(customerId)
+  for (const refund of feed?.refundRequests || []) {
+    const id = 'refund_' + refund.id
+    items.push({
+      id, reqId:id, kind:'refund', status:'awaiting_decision', ts:refund.opened_at,
+      text:'Choose how to receive your ' + walletMoney(refund.amount_minor,refund.currency) + ' refund.',
+      link:'/my-credit-wallet?refund=' + refund.id, unread:seen[id] !== 'awaiting_decision',
+    })
+  }
   const mine = { error: !feed, data: feed?.hostedGames || [] }
   const today = new Date(); const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const TODAY = ymd(today); const TMRW = ymd(new Date(today.getTime() + 864e5))
@@ -202,6 +213,7 @@ export async function loadNotifications(customerId) {
   }
 
   items.sort((a, b) => new Date(b.ts || 0) - new Date(a.ts || 0))
+  if (current !== generation) return
   notifications.value = items
   unreadCount.value = items.filter(i => i.unread).length
 }
@@ -215,4 +227,4 @@ export function markAllSeen() {
   unreadCount.value = 0
 }
 
-export function clearNotifications() { notifications.value = []; unreadCount.value = 0 }
+export function clearNotifications() { generation++; notifications.value = []; unreadCount.value = 0 }

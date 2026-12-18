@@ -219,8 +219,19 @@ class VerifyCustomerWalletPreview extends Command
                     $this->same($statement()['decision_minor'],10000,'Unselected QAR refund is held separately');
                     $destination = $deposit ? 'card' : 'credit';
                     $decisions = app(\App\Services\RefundDecisions::class);
-                    $choice = $decisions->choose($player,$lot->refund_id,$destination);
-                    $this->same($decisions->choose($player,$lot->refund_id,$destination),$choice,'Choice replay is idempotent');
+                    $controller = app(\App\Http\Controllers\CustomerBookingCreditController::class);
+                    $request = \Illuminate\Http\Request::create('/api/customer/booking-credits/refunds/'.$lot->refund_id.'/choice','POST',[
+                        'currency'=>'QAR','amount_minor'=>10000,'destination'=>$destination,'confirmed'=>true,
+                    ]);
+                    $request->setUserResolver(fn()=>$player);
+                    $wallet = fn()=>$controller->index($request,app(CustomerBookingCredit::class))->getData(true)['data'];
+                    $this->same($wallet()['refund_requests'][0]['id']??null,(int)$lot->refund_id,'Wallet offers the approved refund');
+                    $this->same($decisions->pending($host),[],'Host cannot see player refund choices');
+                    $submit=fn()=>$controller->decide($request,$decisions,$lot->refund_id)->getData(true)['data'];
+                    $choice=$submit();
+                    $this->same($choice['state'],$deposit?'card_requested':'credit_accepted','Customer refund destination recorded');
+                    $this->same($submit(),$choice,'Choice replay is idempotent');
+                    $this->same($wallet()['refund_requests'],[],'Confirmed choice removed from wallet requests');
                     $this->same($statement()['available_minor']-$prior,$deposit?0:10000,'Only accepted credit is spendable');
                     $this->same(CustomerCreditBankRefunds::eligibleSource($lot->fresh()),false,'No second card refund');
                     $this->same(BookbollTreasury::poolReservations(),$held['total_minor'],'Destination change keeps full backing');

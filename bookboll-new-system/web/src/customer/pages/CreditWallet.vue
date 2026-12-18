@@ -6,6 +6,8 @@ import {
   RotateCcw, Trophy, CreditCard, Check, Copy, ShieldCheck
 } from 'lucide-vue-next'
 import PersonalPage from '../components/PersonalPage.vue'
+import WalletRefundRequests from '../components/WalletRefundRequests.vue'
+import { loadNotifications } from '../notifications.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { apiFetch } from '../../lib/api.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
@@ -14,6 +16,7 @@ import { isHost, movements, paymentRef, walletFilters, walletMoney, walletRows }
 
 useSeo({ title: 'My wallet', path: '/my-credit-wallet', noindex: true })
 const balances = ref([]), entries = ref([]), loading = ref(false), error = ref('')
+const requests = ref([])
 const currency = ref(''), filter = ref('all'), limit = ref(15)
 const copyResult = ref(null)
 let request = 0, copyTimer
@@ -81,6 +84,7 @@ async function load() {
     if (!result.success) throw new Error(result.message || 'Unable to load your wallet.')
     balances.value = result.data.balances
     entries.value = result.data.entries
+    requests.value = result.data.refund_requests || []
     if (!balances.value.some(b => b.currency === currency.value)) {
       const initial = balances.value.find(b => b.decision_minor > 0) || balances.value.find(b => b.available_minor > 0) || balances.value[0]
       currency.value = initial?.currency || ''
@@ -88,7 +92,15 @@ async function load() {
   } catch (e) { if (current === request) error.value = e.message || 'Unable to load your wallet.' }
   finally { if (current === request) loading.value = false }
 }
+function choiceSaved(result) {
+  requests.value = requests.value.filter(item => item.id !== result.id)
+  currency.value = result.currency
+  filter.value = 'all'
+  load()
+  loadNotifications(customer.value?.id)
+}
 watch(() => customer.value?.id, () => {
+  requests.value = []
   balances.value = []; entries.value = []; currency.value = ''; filter.value = 'all'; copyResult.value = null
   load()
 }, { immediate: true })
@@ -109,6 +121,8 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
       <button class="personal-button primary" @click="ensureSignedIn()">Sign in</button>
     </section>
     <div v-else class="mw" :aria-busy="loading">
+      <WalletRefundRequests :key="customer.id" :requests="requests" :loading="loading" :target="String($route.query.refund || '')"
+        @saved="choiceSaved" @reload="load"/>
       <div v-if="error" class="notice" role="alert">
         <CircleAlert :size="19"/><div><strong>Couldn’t refresh your wallet</strong>
           <p>{{ balances.length ? 'The amounts below may be out of date.' : error }}</p></div>
@@ -208,7 +222,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
           <details>
             <summary><CircleHelp :size="18"/>Refund help<ChevronRight :size="16"/></summary>
             <p>Open a refund to see its status and copy the payment reference. Include it when contacting support.</p>
-            <p>Only eligible, unused refund credit can go back to the original card. A confirmed choice to keep credit is final.</p>
+            <p>Choose a destination above for new refund requests. Accepted credit stays in your wallet. For older unused refund credit, contact Bookboll to check eligibility.</p>
             <a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact Bookboll on Instagram <ArrowUpRight :size="15"/></a>
           </details>
         </aside>

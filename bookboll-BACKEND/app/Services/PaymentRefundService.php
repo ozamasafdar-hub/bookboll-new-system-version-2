@@ -169,6 +169,7 @@ final class PaymentRefundService
             }
         }
         return ['credit_refund'=>$funding->preview($plan['payments']), 'fee_options'=>$choices,
+            'customer_choice'=>(bool)config('refund_decisions.enabled'),
             'platform_fee_aud_minor'=>(int)$plan['payments']->sum(fn($p)=>$p->processing_cost['settlement_bookboll_fee_minor']??0),
             'eligible'=>$eligible,'booking_scope'=>$bookingScope,'bookings'=>$bookings,
             'selected_booking_ids'=>$plan['payments']->pluck('booking_id')->filter()->unique()->values()->all(),

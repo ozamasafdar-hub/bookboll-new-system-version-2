@@ -78,6 +78,7 @@ final class CustomerBookingCancellation
             $decision['credit_refund']=app(CreditRefundFunding::class)->preview($receipts->whereIn('type',['full','remaining'])->values());
             // Customers receive their amount/availability, not another party's wallet information.
             $decision['credit_refund']=array_intersect_key($decision['credit_refund'],array_flip(['available','currency','amount_minor','native_balances','review_required','customer_reason']));
+            if (config('refund_decisions.enabled')) $decision['credit_refund']['customer_choice']=true;
         }
         return $decision;
     }
@@ -106,7 +107,9 @@ final class CustomerBookingCancellation
     public function cancel(Request $request)
     {
         {
-            abort_if($request->input('delivery_method')==='online',403,'Refunds are issued as Bookboll credit. Contact Bookboll from your wallet for a bank refund.');
+            abort_if($request->input('delivery_method')==='online',403,config('refund_decisions.enabled')
+                ? 'Choose your refund destination in My wallet after approval.'
+                : 'Refunds are issued as Bookboll credit. Contact Bookboll from your wallet for a bank refund.');
             $booking=$this->ownerBooking($request,false);
             if (!DB::table(self::TABLE)->where('booking_id',$booking->id)->exists()) {
                 $decision=$this->decision($booking);

@@ -3,14 +3,14 @@ import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { notifications, unreadCount, loadNotifications, markAllSeen } from '../../customer/notifications.js'
-import { Bell, Trophy, Users, Check, X as XIcon, Inbox, AlertTriangle } from 'lucide-vue-next'
+import { Bell, Trophy, Users, Check, X as XIcon, Inbox, AlertTriangle, Wallet } from 'lucide-vue-next'
 
 const route = useRoute()
 defineProps({ labeled: Boolean })
 const open = ref(false)
 let timer = null
 
-async function refresh() { if (isCustomer.value) await loadNotifications(customer.value.id) }
+async function refresh() { await loadNotifications(customer.value?.id) }
 
 function toggle() {
   open.value = !open.value
@@ -63,7 +63,8 @@ function ago(ts) {
 
       <router-link v-for="n in notifications" :key="n.id" :to="n.link" class="nb-item" :class="{ unread: n.unread }" @click="close">
         <span class="nb-ico" :class="n.kind === 'mod' ? 'warn' : (n.kind === 'host' ? 'host' : (n.status === 'accepted' ? 'good' : 'muted'))">
-          <AlertTriangle v-if="n.kind === 'mod'" :size="15" />
+          <Wallet v-if="n.kind === 'refund'" :size="15" />
+          <AlertTriangle v-else-if="n.kind === 'mod'" :size="15" />
           <Users v-else-if="n.kind === 'host'" :size="15" />
           <Check v-else-if="n.status === 'accepted'" :size="15" />
           <XIcon v-else :size="15" />

@@ -42,17 +42,42 @@ final class RefundDecisions
         return $refund->credit_context['decision']['state'] ?? 'needs_review';
     }
 
-    /** Internal transition only. A card choice stays reserved until processor settlement. */
-    public function choose(User $payer, int $refundId, string $destination): array
+    /** One prompt per approved charge or scoped refund, including multi-receipt checkouts. */
+    public function pending(User $payer): array
+    {
+        $lots = Credit::where('user_id', $payer->id)->where('source_type', 'refund_credit')
+            ->whereNotNull('refund_id')->where('metadata->decision_required', true)
+            ->whereNull('blocked_at')->whereNull('revoked_at')
+            ->get(['refund_id','payment_id'])->groupBy('refund_id');
+        if ($lots->isEmpty()) return [];
+        $ids = $lots->keys();
+        return PaymentRefund::whereIn('id', $ids)->where('status', 'succeeded')
+            ->where('delivery_method', 'bookboll_credit')
+            ->where('credit_context->decision->state', 'awaiting_decision')
+            ->latest('id')->get(['id','payment_ids','credit_context','currency','amount_minor'])
+            ->filter(fn ($r) => ($r->credit_context['decision']['payer_id'] ?? null) === $payer->id
+                && $lots[$r->id]->pluck('payment_id')->sort()->values()->all() === collect($r->payment_ids)->sort()->values()->all())
+            ->map(fn ($r) => [
+                'id'=>$r->id, 'amount_minor'=>(int)$r->amount_minor, 'currency'=>$r->currency,
+                'payment_ids'=>$r->payment_ids, 'opened_at'=>$r->credit_context['decision']['opened_at'],
+            ])->values()->all();
+    }
+
+    /** A card choice stays reserved until processor settlement. */
+    public function choose(User $payer, int $refundId, string $destination, ?array $reviewed = null): array
     {
         abort_unless(in_array($destination, ['credit','card'], true), 422, 'Choose credit or the original card.');
-        return DB::transaction(function () use ($payer, $refundId, $destination) {
+        return DB::transaction(function () use ($payer, $refundId, $destination, $reviewed) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             User::whereKey($payer->id)->lockForUpdate()->firstOrFail();
             $refund = PaymentRefund::lockForUpdate()->findOrFail($refundId);
             $context = $refund->credit_context;
             $decision = $context['decision'] ?? null;
             abort_unless($decision && $decision['payer_id'] === $payer->id, 403, 'Only the original payer can choose.');
+            abort_unless($refund->currency === $decision['currency'] && (int)$refund->amount_minor === $decision['amount_minor']
+                && (!$reviewed || ($reviewed['currency'] === $decision['currency']
+                    && (int)$reviewed['amount_minor'] === $decision['amount_minor'])),
+                409, 'The refund amount has changed. Refresh your wallet before choosing.');
             $state = $destination === 'credit' ? 'credit_accepted' : 'card_requested';
             if ($decision['state'] === $state) return $decision;
             abort_unless($decision['state'] === 'awaiting_decision' && $refund->status === 'succeeded'

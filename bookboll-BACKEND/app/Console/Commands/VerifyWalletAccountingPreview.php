@@ -24,6 +24,9 @@ class VerifyWalletAccountingPreview extends Command
             return self::FAILURE;
         }
         Http::preventStrayRequests();
+        // Exercise the legacy conversion path before the separate decision cases.
+        $originalPolicy = config('refund_decisions.enabled');
+        config(['refund_decisions.enabled'=>false]);
         $level = DB::transactionLevel();
         DB::beginTransaction();
         try {
@@ -214,7 +217,7 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($result->fresh()->status,'succeeded','Platform admin can return unused credit');
             $this->same($fake->calls,2,'One card return per sale');
             $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Card return preserves the seller reversal');
-            // Future decision policy is enabled only inside this rollback fixture.
+            // New refund choices preserve the same seller reversal and protected pool.
             $previousPolicy=config('refund_decisions.enabled');
             try {
                 config(['refund_decisions.enabled'=>true]);
@@ -228,7 +231,10 @@ class VerifyWalletAccountingPreview extends Command
                 $this->same(BookbollTreasury::poolReservations()-$start,4200,'Membership decision protected in AUD');
                 $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Seller share reversed at approval');
                 $this->same($credits->statement($sale->user)['balances'][0]['decision_minor'],10000,'Membership decision held in QAR');
-                app(\App\Services\RefundDecisions::class)->choose($sale->user,$lot->refund_id,'credit');
+                $decisions=app(\App\Services\RefundDecisions::class);
+                $this->same($decisions->pending($sale->user)[0]['id']??null,(int)$lot->refund_id,'Membership appears in the payer wallet');
+                $decisions->choose($sale->user,$lot->refund_id,'credit');
+                $this->same($decisions->pending($sale->user),[],'Accepted membership no longer prompts');
                 $this->same(BookbollTreasury::poolReservations()-$start,4200,'Membership acceptance preserves reserve');
                 $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Acceptance leaves seller debit unchanged');
                 $this->same($fake->calls,2,'Reserve and accept require no Stripe calls');
@@ -242,6 +248,7 @@ class VerifyWalletAccountingPreview extends Command
             $this->error('Wallet accounting verification failed: '.$e->getMessage());
             return self::FAILURE;
         } finally {
+            config(['refund_decisions.enabled'=>$originalPolicy]);
             while (DB::transactionLevel()>$level) DB::rollBack();
         }
     }

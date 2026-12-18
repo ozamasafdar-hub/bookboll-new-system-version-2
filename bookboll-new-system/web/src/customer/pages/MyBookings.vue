@@ -37,6 +37,7 @@ const estimate = ref(null)
 const reason = ref('')
 const cancelError = ref('')
 const notice = ref('')
+const walletNotice = ref(false)
 const refundMethod=ref('bookboll_credit'), refundAgreed=ref(true)
 const creditReviewSent=ref(false), creditReviewBusy=ref(false)
 async function requestCreditReview() {
@@ -81,7 +82,9 @@ async function confirmCancellation() {
     await router.push({ path:'/terms', query:{ cancellation:'late' }, hash:'#refunds' })
     return
   }
-  notice.value = result.cancellation.state === 'credited' ? `Booking cancelled. ${creditMoney(result.cancellation.credit_issued.amount_minor, result.cancellation.credit_issued.currency)} is available in your Bookboll wallet.`
+  walletNotice.value = result.cancellation.state === 'credited' && !!result.cancellation.credit_refund?.customer_choice
+  notice.value = walletNotice.value ? 'Booking cancelled. Choose where to receive your refund in My wallet.'
+    : result.cancellation.state === 'credited' ? `Booking cancelled. ${creditMoney(result.cancellation.credit_issued.amount_minor, result.cancellation.credit_issued.currency)} is available in your Bookboll wallet.`
     : result.cancellation.state === 'refunded' ? 'Booking cancelled. Your refund has been issued to the original payment method.'
     : result.cancellation.state === 'review' ? 'Booking cancelled. Your payment needs review. Contact Bookboll with your booking reference.'
     : result.cancellation.state === 'none' ? 'Booking cancelled. No online refund is due.'
@@ -127,7 +130,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
 <template>
   <PersonalPage title="My bookings" description="Your upcoming visits, booking details and past reservations.">
     <template #actions><router-link to="/facilities" class="personal-button primary">Find a venue</router-link></template>
-    <p v-if="notice" class="booking-notice" role="status">{{ notice }}</p>
+    <p v-if="notice" class="booking-notice" role="status">{{ notice }} <RouterLink v-if="walletNotice" to="/my-credit-wallet">Open my wallet</RouterLink></p>
     <dialog ref="dialog" class="cancel-dialog" aria-labelledby="cancel-heading" @cancel="cancelling && $event.preventDefault()" @close="selected = null">
       <header class="cancel-header"><div><h2 id="cancel-heading">{{ estimate?.state && estimate.state !== 'preview' ? 'Cancellation details' : 'Cancel booking?' }}</h2><p v-if="selected">{{ selected.listingName }}</p><small v-if="selected" data-no-translate>{{ selected.bookingRef }}</small></div><button type="button" class="cancel-close" aria-label="Close cancellation" :disabled="!!cancelling" @click="dialog.close()"><X :size="20"/></button></header>
       <p v-if="!estimate && !cancelError" role="status">Checking the refund for this booking…</p>
@@ -136,10 +139,12 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <p v-if="estimate.early === false" class="cancel-warning">The {{ estimate.hours }}-hour refundable window has closed. You can still cancel. You will receive no refund.</p>
         <p v-if="estimate.deposit_paid" class="cancel-warning">Your online deposit is non-refundable when you cancel.</p>
         <p v-if="estimate.review || estimate.state === 'review'">A payment needs review. Contact Bookboll with the booking reference above.</p>
-        <RefundMethodChoice v-if="estimate.state==='preview'&&Number(estimate.refund_amount)>0&&!estimate.review" v-model="refundMethod" v-model:agreed="refundAgreed" :credit="estimate.credit_refund" :amount="refundMoney(estimate.refund_amount)" :busy="!!cancelling"/>
-        <dl v-else><div><dt>{{estimate.state==='credited'?'Refunded as Bookboll credit':'Online refund'}}</dt><dd>{{refundMoney(estimate.refund_amount)}}</dd></div></dl>
+        <p v-if="estimate.state==='preview' && estimate.credit_refund?.customer_choice && estimate.credit_refund.available">After cancellation, choose Bookboll credit or your original card in My wallet.</p>
+        <RefundMethodChoice v-else-if="estimate.state==='preview'&&Number(estimate.refund_amount)>0&&!estimate.review" v-model="refundMethod" v-model:agreed="refundAgreed" :credit="estimate.credit_refund" :amount="refundMoney(estimate.refund_amount)" :busy="!!cancelling"/>
+        <dl v-else><div><dt>{{estimate.state==='credited' && !estimate.credit_refund?.customer_choice?'Refunded as Bookboll credit':'Online refund'}}</dt><dd>{{refundMoney(estimate.refund_amount)}}</dd></div></dl>
         <div v-if="estimate.state==='preview'&&estimate.credit_refund?.review_required" class="booking-notice"><p v-if="creditReviewSent" role="status">Sent to Bookboll for review. Your booking and payment are unchanged.</p><button v-else type="button" class="personal-button primary" :disabled="creditReviewBusy||!!cancelling" @click="requestCreditReview">{{creditReviewBusy?'Sending…':'Request credit refund review'}}</button></div>
-        <p v-if="estimate.state==='credited'">{{creditMoney(estimate.credit_issued.amount_minor, estimate.credit_issued.currency)}} was credited to your Bookboll wallet.</p>
+        <p v-if="estimate.state==='credited' && estimate.credit_refund?.customer_choice"><RouterLink to="/my-credit-wallet" @click="dialog.close()">View refund in My wallet</RouterLink></p>
+        <p v-else-if="estimate.state==='credited'">{{creditMoney(estimate.credit_issued.amount_minor, estimate.credit_issued.currency)}} was credited to your Bookboll wallet.</p>
         <p v-if="Number(estimate.booking_credit_refund_amount) > 0"><strong>{{creditMoney(estimate.booking_credit_refund_minor, estimate.booking_credit_currency)}} credit returned.</strong> The exact credit spent returns to your wallet. If funds need to be recovered, it stays pending until funded.</p>
         <p v-if="estimate.state === 'refunded' && Number(estimate.refund_amount) > 0">Your refund was issued to the original payment method.</p>
         <p v-if="['queued','processing'].includes(estimate.state)">Your refund is being processed.</p>
@@ -147,7 +152,7 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
         <label v-if="estimate.state === 'preview'">Reason (optional)<textarea v-model="reason" maxlength="255" rows="2" /></label>
       </template>
       <p v-if="cancelError" role="alert">{{ cancelError }}</p>
-      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :class="{'credit-confirm':refundMethod==='bookboll_credit'}" :disabled="!!cancelling||(refundMethod==='bookboll_credit'&&!refundAgreed)" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : Number(estimate.refund_amount)>0?'Cancel & receive credit':'Confirm cancellation' }}</button></footer>
+      <footer><button type="button" class="personal-button" :disabled="!!cancelling" @click="dialog.close()">{{ estimate?.state === 'preview' ? 'Keep booking' : 'Close' }}</button><button v-if="estimate?.state === 'preview'" class="personal-button cancel-confirm" :class="{'credit-confirm':refundMethod==='bookboll_credit'}" :disabled="!!cancelling||(refundMethod==='bookboll_credit'&&!refundAgreed)" @click="confirmCancellation">{{ cancelling ? 'Cancelling…' : estimate.credit_refund?.customer_choice?'Confirm cancellation':Number(estimate.refund_amount)>0?'Cancel & receive credit':'Confirm cancellation' }}</button></footer>
     </dialog>
     <div v-if="!signedIn" class="personal-empty"><CalendarCheck :size="32" /><h2>Your bookings belong here</h2><p>Sign in to view and manage your reservations.</p><router-link to="/account" class="personal-button primary">Sign in</router-link></div>
     <div v-else-if="loading" class="personal-empty" role="status">Loading your bookings…</div>

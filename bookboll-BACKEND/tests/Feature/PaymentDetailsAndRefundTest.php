@@ -1129,6 +1129,43 @@ it('protects a refund choice through acceptance or card selection without anothe
         'amount_minor'=>10000,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'No manual conversion allowed'])->assertStatus(422);
 })->with(['credit','card']);
 
+it('offers the original payer one confirmed refund choice with replay protection',function(string $destination){
+    config(['refund_decisions.enabled'=>true]);
+    fundedCreditRefundFixture($this,true);
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',[
+        'fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider',
+        'delivery_method'=>'bookboll_credit',
+    ])->assertOk();
+    $lot=\App\Models\CustomerBookingCredit::sole();
+    $wallet='/api/customer/booking-credits';
+    $url=$wallet.'/refunds/'.$lot->refund_id.'/choice';
+    $body=['amount_minor'=>10000,'currency'=>'QAR','destination'=>$destination,'confirmed'=>true];
+    $this->actingAs($this->owner)->getJson($wallet)->assertOk()->assertJsonCount(0,'data.refund_requests');
+    $this->postJson($url,$body)->assertForbidden();
+    $this->actingAs($this->customer)->getJson($wallet)->assertOk()
+        ->assertJsonCount(1,'data.refund_requests')->assertJsonPath('data.refund_requests.0.amount_minor',10000)
+        ->assertJsonPath('data.refund_requests.0.payment_ids.0',$this->payment->id);
+    $this->getJson('/api/customer/notifications/feed')->assertOk()->assertJsonPath('data.refundRequests.0.id',$lot->refund_id);
+    $this->postJson($url,['confirmed'=>false]+$body)->assertUnprocessable();
+    $this->postJson($url,['destination'=>'cash']+$body)->assertUnprocessable();
+    $this->postJson($url,['amount_minor'=>5000]+$body)->assertStatus(409);
+    $this->postJson($url,['currency'=>'AUD']+$body)->assertStatus(409);
+    $lot->update(['blocked_at'=>now()]);
+    $this->getJson($wallet)->assertOk()->assertJsonCount(0,'data.refund_requests');
+    $this->postJson($url,$body)->assertStatus(409);
+    $lot->update(['blocked_at'=>null]);
+    config(['refund_decisions.enabled'=>false]);
+    $state=$destination==='credit'?'credit_accepted':'card_requested';
+    $result=$this->postJson($url,$body)->assertOk()->assertJsonPath('data.state',$state)->json('data');
+    $this->postJson($url,$body)->assertOk()->assertJsonPath('data',$result);
+    $this->postJson($url,['destination'=>$destination==='credit'?'card':'credit']+$body)->assertStatus(409);
+    $this->getJson($wallet)->assertOk()->assertJsonCount(0,'data.refund_requests')
+        ->assertJsonPath('data.entries.0.decision_state',$state)
+        ->assertJsonPath('data.balances.0.available_minor',$destination==='credit'?10000:0);
+    $this->getJson('/api/customer/notifications/feed')->assertOk()->assertJsonCount(0,'data.refundRequests');
+    expect(app(\App\Services\CustomerBookingCredit::class)->protectedPool()['protected_minor'])->toBe(4000);
+})->with(['credit','card']);
+
 it('blocks payouts when an approved decision loses its reserve',function(){
     config(['refund_decisions.enabled'=>true]);
     fundedCreditRefundFixture($this);
