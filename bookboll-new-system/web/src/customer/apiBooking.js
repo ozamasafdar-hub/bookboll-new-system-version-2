@@ -202,6 +202,7 @@ function bookingPayload({ listing, location, selectionByDate, addons, players, c
     phone: customer?.phone || undefined,
     promocode: payment?.promocode || null,
     use_booking_credit:surface === 'marketplace' && payment?.use_booking_credit === true,
+    ...(payment?.tax_fingerprint ? { tax_fingerprint: payment.tax_fingerprint } : {}),
     ...(payment?.provider_reward ? { provider_reward:payment.provider_reward } : {}),
     booking_credit_quote_id:surface === 'marketplace' && payment?.use_booking_credit ? payment.booking_credit_quote_id : null,
     // The server must verify the storefront and resolve commission from the
@@ -209,6 +210,14 @@ function bookingPayload({ listing, location, selectionByDate, addons, players, c
     surface: surface === 'site' ? 'site' : 'marketplace',
     ...(surface === 'marketplace' ? redemptionFields(payment?.rewards) : {}),
   }
+}
+
+export async function quoteBookingTax(options) {
+  const body = bookingPayload(options)
+  if (body.error) return body
+  const res = await apiFetch('/customer/bookings/tax-quote', { method: 'POST', body })
+  if (!res.success) return { error: res.message || 'Could not check the total.' }
+  return res.data
 }
 
 export async function createCustomerBookingsMulti({

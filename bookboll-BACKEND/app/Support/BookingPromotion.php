@@ -41,7 +41,7 @@ final class BookingPromotion
             'funding_name' => $bookboll ? 'Bookboll' : (\App\Models\Business::find($owner['business_id'])?->name ?: 'Provider'),
             'owner' => $owner, 'currency' => $currency, 'original_minor' => Money::toMinor($booking->subtotal, $currency),
             'discount_minor' => $discount, 'discount' => Money::toMajor($discount, $currency), 'customer_minor' => $net,
-            'fee_basis_minor' => $systemFee ? (int) ($booking->financial_context['offline_fee_basis_minor'] ?? $booking->financial_context['total_minor'] ?? $net) : $net + Money::toMinor((float) $booking->platform_promo_discount + (float) $booking->loyalty_discount, $currency),
+            'fee_basis_minor' => $booking->payment_breakdown['tax']['net_minor'] ?? ($systemFee ? (int) ($booking->financial_context['offline_fee_basis_minor'] ?? $booking->financial_context['total_minor'] ?? $net) : $net + Money::toMinor((float) $booking->platform_promo_discount + (float) $booking->loyalty_discount, $currency)),
             'fee_rate' => $owned ? 0 : (float) ($systemFee ? $booking->financial_context['offline_fee_rate'] : $booking->commission_effective_pct), 'fee_minor' => $fee,
             'fee_type' => $systemFee ? 'system_fee' : 'platform_fee',
             'bookboll_minor' => $owned ? $net : $fee, 'provider_minor' => $owned ? 0 : $net - $fee,

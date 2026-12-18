@@ -51,7 +51,8 @@ final class MembershipPromotion
         $held = DB::table('membership_promotion_reservations as r')->join('membership_collections as c','c.id','=','r.collection_id')
             ->where('r.promocode_id',$promo->id)->where('r.user_id',$customer->id)->where('r.status','held')
             ->where('c.id',$reusable)
-            ->where('c.channel',$channel)->where('c.terms->sale_quote->fingerprint',$fingerprint)->exists();
+            ->where('c.channel',$channel)->where(fn ($q) => $q->where('c.terms->sale_quote->fingerprint',$fingerprint)
+                ->orWhere('c.terms->sale_quote->pre_tax_fingerprint',$fingerprint))->exists();
         if ($held) {
             $check->used_count = max(0,(int)$check->used_count-1);
             $uses = $check->used_by_users ?? [];

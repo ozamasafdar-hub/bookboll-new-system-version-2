@@ -38,8 +38,9 @@ class MembershipCollectionController extends Controller
         $plan = empty($data['plan_id']) ? null : ProviderMemberPlan::where('program_id', $program->id)
             ->where('public_sale', true)->where('active', true)->findOrFail($data['plan_id']);
         $quote = MembershipBillingQuote::for($program, $plan, $request->boolean('start_trial'), $data['payment_option'] ?? null);
-        return sendSuccess('Membership terms', \App\Support\MembershipPromotion::quote($program,$quote,$request->user('sanctum') ?: $request->user(),$data['promocode'] ?? null,
-            !empty($data['brand_owner']) ? 'provider_site' : 'marketplace'));
+        $quote = \App\Support\MembershipPromotion::quote($program,$quote,$request->user('sanctum') ?: $request->user(),$data['promocode'] ?? null,
+            !empty($data['brand_owner']) ? 'provider_site' : 'marketplace');
+        return sendSuccess('Membership terms', \App\Support\CheckoutTax::membership($program, $quote));
     }
 
     private function member(Request $request, int $id): ProviderMember

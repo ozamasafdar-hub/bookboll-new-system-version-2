@@ -918,6 +918,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::get('bookings/reviewable', [ReviewController::class, 'reviewableBookings'])->name('bookings.reviewable');
         Route::post('bookings/validate', [BookingController::class, 'validateBooking'])->name('bookings.validate');
         Route::post('bookings/confirm', [BookingController::class, 'confirmBooking'])->name('bookings.confirmBooking');
+        Route::post('bookings/tax-quote', \App\Http\Controllers\BookingTaxQuoteController::class)->middleware('throttle:60,1');
         Route::post('bookings/create', [BookingController::class, 'createCustomerBooking'])->name('customer.bookings.create');
         Route::get('bookings/upcoming', [BookingController::class, 'upcoming'])->name('bookings.upcoming');
         Route::get('bookings/recent', [BookingController::class, 'recent'])->name('bookings.recent');

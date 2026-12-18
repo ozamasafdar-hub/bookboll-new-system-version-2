@@ -275,6 +275,10 @@ class AutomaticMembershipBilling
                 ? ['business_id'=>$contract->business_id,'platform_fee'=>$contract->terms['platform_fee'] ?? null]
                 : \App\Support\MembershipContractOwner::effective(\App\Support\MembershipContractOwner::capture($member));
             $invoiceTerms = \Illuminate\Support\Arr::only($contract->terms ?? [], $initialPromotion ? ['platform_fee','promotion_snapshot','contract_owner'] : ['platform_fee','contract_owner']);
+            if ($tax = $contract->terms['sale_quote']['tax'] ?? null) {
+                $invoiceTerms['tax'] = $sum === $tax['first']['total_minor'] ? $tax['first'] : $tax['regular'];
+                abort_unless($sum === $invoiceTerms['tax']['total_minor'], 409, 'Invoice does not match the agreed tax-inclusive price.');
+            }
             // Existing invoice orders keep their captured owner; only new invoices use a reviewed assignment.
             $invoiceTerms['contract_owner'] = $owner;
             if ($initialCredit) $invoiceTerms['credit']=$initialCredit;

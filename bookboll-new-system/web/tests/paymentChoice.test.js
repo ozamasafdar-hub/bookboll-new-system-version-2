@@ -24,7 +24,15 @@ for (const node of parseJs(compiled, { sourceType: 'module' }).program.body.slic
 const componentFactory = new Function('imports', 'window', setupSource)
 const options = { online_payment_enabled: true, deposit_enabled: true, deposit_percentage: 20, cash_on_arrival: true }
 
-function checkout(t, paymentOptions = options, {site = false, providerHasPayout = false, mobile = true} = {}) {
+async function confirmAfterQuote(state) {
+  await vue.nextTick()
+  if (state.taxBusy.value) await new Promise(resolve => {
+    const stop = vue.watch(state.taxBusy, busy => { if (!busy) { stop(); resolve() } })
+  })
+  return state.confirm()
+}
+
+function checkout(t, paymentOptions = options, {site = false, providerHasPayout = false, mobile = true, tax = null} = {}) {
   const calls = []
   const scope = vue.effectScope()
   t.after(() => scope.stop())
@@ -46,6 +54,7 @@ function checkout(t, paymentOptions = options, {site = false, providerHasPayout 
     '../../lib/slots.js': slots,
     '../../lib/money.js': money,
     '../../customer/apiBooking.js': {
+      quoteBookingTax: async () => ({ tax }),
       holdToken: () => 'test', PAY_MAP: { online: 'online_payment', deposit: 'deposit_remaining_on_arrival', cash: 'cash_on_arrival' },
       createCustomerBookingsMulti: async input => { calls.push(input); return { redirect: true } },
     },
@@ -82,7 +91,7 @@ test('checkout starts blank and blocks confirmation and promo requests until a c
   assert.equal(state.payMethod.value, '')
   assert.equal(state.paySplit.value, null)
   assert.equal(state.confirmLabel.value, 'Continue')
-  await state.confirm()
+  await confirmAfterQuote(state)
   await vue.nextTick()
   assert.match(state.paymentError.value, /choose a payment method/i)
   assert.equal(focused(), true)
@@ -98,7 +107,7 @@ test('a single available payment method is automatic and retains the simple chec
   assert.equal(state.payMethod.value, 'cash')
   assert.equal(state.paymentError.value, '')
   assert.equal(state.confirmLabel.value, 'Confirm booking')
-  await state.confirm()
+  await confirmAfterQuote(state)
   assert.equal(calls[0].payment.method, 'cash')
 })
 
@@ -184,9 +193,9 @@ test('listing checkout applies points only to online payment and blocks expired 
   s.rewardsControl.value={validate:()=>true}
   assert.equal(s.chargeNow.value,5)
   assert.equal(s.paySplit.value.arrival,100)
-  await s.confirm();assert.equal(calls[0].payment.rewards.quoteId,'confirmed')
+  await confirmAfterQuote(s);assert.equal(calls[0].payment.rewards.quoteId,'confirmed')
   s.rewardsControl.value={validate:()=>false}
-  await s.confirm();assert.equal(calls.length,1)
+  await confirmAfterQuote(s);assert.equal(calls.length,1)
   assert.match(s.err.value,/refreshed points/)
 })
 
@@ -214,7 +223,7 @@ test('own-site checkout honors the server deposit quote when site cash is disabl
     // beside the Pay button is the number Stripe takes. The own-site deposit is
     // now Bookboll's commission, so the floored version under-quoted the fee.
     assert.equal(state.paySplit.value.online,13.88)
-    await state.confirm()
+    await confirmAfterQuote(state)
     assert.equal(calls[0].surface,'site')
     assert.equal(calls[0].payment.method,'deposit')
   }
@@ -228,11 +237,11 @@ test('own-site checkout honors server online availability and offers explicitly 
   assert.deepEqual(disconnected.state.plan.value.methods,['deposit','cash'])
   assert.deepEqual(connected.state.plan.value.methods,['online','deposit','cash'])
   assert.equal(connected.state.payMethod.value,'')
-  await connected.state.confirm()
+  await confirmAfterQuote(connected.state)
   assert.deepEqual(connected.calls,[])
   connected.state.payMethod.value = 'online'
   await vue.nextTick()
-  await connected.state.confirm()
+  await confirmAfterQuote(connected.state)
   assert.equal(connected.calls[0].payment.method,'online')
 })
 
@@ -250,7 +259,7 @@ test('own-site checkout uses its fixed deposit per slot without borrowing the ma
   assert.equal(state.plan.value.depositAmount,35)
   assert.equal(state.paySplit.value.online,70)
   assert.equal(state.paySplit.value.arrival,state.payableTotal.value-70)
-  await state.confirm()
+  await confirmAfterQuote(state)
   assert.equal(calls[0].surface,'site'); assert.equal(calls[0].payment.method,'deposit')
   if(providerHasPayout){
    state.payMethod.value='online'; await vue.nextTick()
@@ -268,7 +277,7 @@ test('missing and unusable own-site settings cannot book or acquire holds', asyn
     assert.equal(state.payMethod.value,'')
     assert.equal(state.confirmLabel.value,'Booking unavailable')
     assert.match(state.paymentError.value,/contact the venue/i)
-    await state.confirm()
+    await confirmAfterQuote(state)
     await state.goCheckout()
     const selection = JSON.stringify(state.selectedByDate.value)
     await state.toggleSlot({available:true,start_time:'12:00',end_time:'13:00',price:125})
@@ -283,7 +292,7 @@ test('configured own-site cash reaches booking creation and all other listings r
   await vue.nextTick()
   assert.deepEqual(state.plan.value.methods,['cash'])
   assert.equal(state.payMethod.value,'cash')
-  await state.confirm()
+  await confirmAfterQuote(state)
   assert.equal(calls[0].siteCashEnabled,true)
   await adapter.createCustomerBookingsMulti({...request,...calls[0]})
   assert.equal(adapter.requests.at(-1).path,'/customer/bookings/create')
@@ -318,4 +327,17 @@ test('checkout adds the individually bounded deposits for a mixed-price booking'
   await vue.nextTick()
   assert.equal(state.paySplit.value.online, 71)
   assert.equal(state.paySplit.value.arrival, 59)
+})
+
+test('uses the server total and sends the reviewed tax fingerprint for checkout', async t => {
+  const tax = { total_minor: 13125, added_minor: 625, online_minor: 13125, fingerprint: 'reviewed' }
+  const {state, calls} = checkout(t, options, { tax })
+  await vue.nextTick()
+  state.payMethod.value = 'online'
+  await vue.nextTick()
+  await state.confirm()
+  assert.equal(calls.length, 0)
+  await confirmAfterQuote(state)
+  assert.equal(state.chargeNow.value, 131.25)
+  assert.equal(calls[0].payment.tax_fingerprint, 'reviewed')
 })

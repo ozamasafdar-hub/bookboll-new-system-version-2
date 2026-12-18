@@ -1684,7 +1684,9 @@ class PaymentService
             $giftCardBalanceUsed = $prepared['giftCardBalanceUsed'];
             $listing             = $prepared['listing'];
 
-            $totalPrice = round($combinedSubtotal - $totalDiscount - $giftCardBalanceUsed, 2);
+            $totalPrice = isset($prepared['tax'])
+                ? \App\Support\Money::toMajor($prepared['tax']['total_minor'], $prepared['tax']['currency']) - $giftCardBalanceUsed
+                : round($combinedSubtotal - $totalDiscount - $giftCardBalanceUsed, 2);
             if ($totalPrice < 0) {
                 $totalPrice = 0;
             }

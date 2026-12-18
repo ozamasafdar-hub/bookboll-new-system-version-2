@@ -17,6 +17,7 @@ function checkout(t) {
   const calls=[], purchases=[], scope=vue.effectScope(), props=vue.reactive({programId:'program',planId:null,packageTerms:null,hasTrial:false,checkingMemberships:false})
   const base={fingerprint:'regular',interval:'monthly',currency:'QAR',regular_amount:100,first_amount:100,amount_due_today:100,offer_cycles:0,automatic:true}
   const modules={vue:{...vue,onBeforeUnmount:()=>{}},'vue-router':{useRouter:()=>({push:()=>{}})},
+    './CheckoutTax.vue':{default:{}},
     './ProviderPoints.vue':{default:{}},
     '../../lib/bookingPolicies.js':{useBookingPolicies:()=>({policies:vue.ref({}),failed:vue.ref(false),reload:()=>{}})},
     '../../lib/customerSession.js':{isCustomer:vue.ref(true)},'../../lib/authGate.js':{ensureSignedIn:async()=>true},
@@ -55,4 +56,17 @@ test('provider points revise the first charge and need fresh consent', async t=>
   s.checked.value=true
   await s.submit()
   assert.equal(purchases[0][10],'signed-quote')
+})
+
+test('points lower exclusive tax and extract included tax only once', async t => {
+  const {state:s}=checkout(t); await tick()
+  s.quote.value = { ...s.quote.value, amount_due_today:105, first_amount:105, regular_amount:105,
+    tax:{ factor:100, first:{price_minor:10000, rate_bps:500, pricing:'exclusive', total_minor:10500} } }
+  s.providerSelection.value={amount:10, proof:'taxed'}
+  assert.equal(s.firstTax.value.added_minor,450)
+  assert.equal(s.netDue.value,94.5)
+  s.quote.value = { ...s.quote.value, tax:{factor:100,first:{price_minor:10500, rate_bps:500, pricing:'inclusive', total_minor:10500}} }
+  s.providerSelection.value={amount:21, proof:'included'}
+  assert.equal(s.firstTax.value.included_minor,400)
+  assert.equal(s.netDue.value,84)
 })

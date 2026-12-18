@@ -87,7 +87,7 @@ function save() {
       <h2><ReceiptText :size="20" /> Tax groups</h2>
       <button v-if="settings" class="btn btn-primary" :disabled="busy || stale" @click="edit()"><Plus :size="16" />Add group</button>
     </header>
-    <p class="hint"><Info :size="16" />These settings don’t change checkout prices yet.</p>
+    <p class="hint"><Info :size="16" />Active tax rates apply to new booking and membership checkouts.</p>
     <p v-if="notice" role="status" class="success"><Check :size="16" />{{ notice }}</p>
     <div v-if="error && !draft" role="alert">{{ error }} <button class="link" @click="request('GET', assigning ? '/assignments' : '')">Reload</button></div>
     <p v-if="busy && (!settings || (assigning && !settings.assignments))" role="status">Loading tax settings…</p>

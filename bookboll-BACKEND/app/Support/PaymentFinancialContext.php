@@ -50,6 +50,7 @@ final class PaymentFinancialContext
             'fee_rate' => PaymentReportRules::channel($booking->getAttributes()) === 'admin' ? 0 : $booking->commission_effective_pct,
             'fee_type' => $booking->commission_fee_type,
             'fee_source' => $booking->commission_rate_source,
+            ...(isset($booking->payment_breakdown['tax']) ? ['tax' => $booking->payment_breakdown['tax'], 'fee_basis_minor' => $booking->payment_breakdown['tax']['net_minor']] : []),
             'fee_minor' => $booking->commission_fee_minor,
             'net_fee_minor' => $booking->commission_fee_minor === null ? null : max(0,
                 (int) $booking->commission_fee_minor - Money::toMinor((float) ($booking->loyalty_discount ?? 0) + (float) ($booking->platform_promo_discount ?? 0), $booking->commission_currency)),

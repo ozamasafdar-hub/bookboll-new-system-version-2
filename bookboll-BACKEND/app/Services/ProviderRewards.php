@@ -100,9 +100,10 @@ final class ProviderRewards
         }
         $program = ClassProgram::find($order->program_id);
         if (!$program) return;
-        $offer = $this->quote($customer, $program, $order->currency, $order->amount_minor, true);
+        $price = $order->terms['tax']['price_minor'] ?? $order->amount_minor;
+        $offer = $this->quote($customer, $program, $order->currency, $price, true);
         if ($offer && $offer['business_id'] === (int)$order->business_id) {
-            $this->record($offer, [$order->id=>$order->amount_minor], false);
+            $this->record($offer, [$order->id=>$price], false);
         }
     }
 

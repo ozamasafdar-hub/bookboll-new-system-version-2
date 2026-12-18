@@ -12,10 +12,11 @@ import { facilityPath } from '../../lib/cityPages.js'
 import { hostDraft, saveHostDraft } from '../../customer/hostDraft.js'
 import { loadListing } from '../../customer/data.js'
 import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
-import { loadDayAvailability, buildDaySlots, dayScheduleInfo, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
+import { loadDayAvailability, buildDaySlots, dayScheduleInfo, quoteBookingTax, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
 import { validatePromo } from '../../lib/promocodes.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
 import ProviderPoints from '../components/ProviderPoints.vue'
+import CheckoutTax from '../components/CheckoutTax.vue'
 import BookingCredit from '../components/BookingCredit.vue'
 import { clearCustomerLoyaltyCache } from '../../lib/customerSession.js'
 import { isWhiteLabel } from '../../lib/brand.js'
@@ -368,8 +369,14 @@ const paymentError = computed(() => bookingUnavailable.value ? unavailableMessag
 // A fixed deposit is charged once per booking, and the server books one slot per booking.
 const bookingCount = computed(() => fullQuote.value.totalSlots || 1)
 // cur is the VENUE's currency, so the deposit rounds to the same minor unit the server bills in.
+const tax = ref(null), taxBusy = ref(false), taxError = ref(''), taxRetry = ref(0)
 const paySplit = computed(() => {
   if (!paymentSelected.value) return null
+  if (tax.value) {
+    const { total_minor, online_minor } = tax.value
+    const online = toMajor(online_minor, cur.value)
+    return { method: payMethod.value, online, deposit: online, total: toMajor(total_minor, cur.value), arrival: toMajor(total_minor - online_minor, cur.value) }
+  }
   const funded = Number(promo.value?.platformFunded) || 0
   const split = paymentSplit(payMethod.value, payableTotal.value + funded, plan.value.depositPct, plan.value.depositAmount, bookingCount.value, cur.value, plan.value.depositFloorPct)
   if (payMethod.value === 'deposit' && promo.value?.depositDue != null) return { ...split, online: promo.value.depositDue, deposit: promo.value.depositDue, arrival: Math.max(0, payableTotal.value - promo.value.depositDue), total: payableTotal.value }
@@ -432,7 +439,8 @@ const rewardAmount = computed(() => providerSelection.value?.amount || rewardSel
 const useBookingCredit = ref(false)
 const bookingCreditAmount = ref(0)
 const bookingCreditQuote = ref(null)
-const beforeCredit = computed(() => Math.max(0,(paySplit.value?.online ?? 0) - (payMethod.value === 'deposit' && providerSelection.value ? 0 : rewardAmount.value)))
+const customerTotal = computed(() => tax.value ? toMajor(tax.value.total_minor, cur.value) : payableTotal.value - rewardAmount.value)
+const beforeCredit = computed(() => tax.value ? paySplit.value?.online || 0 : Math.max(0,(paySplit.value?.online ?? 0) - (payMethod.value === 'deposit' && providerSelection.value ? 0 : rewardAmount.value)))
 
 // Match the server's largest-remainder distribution before rounding each slot's deposit.
 function discountedSlots(prices, discount, currency) {
@@ -722,8 +730,40 @@ function stepAddon(a, d) {
 }
 function openMaps() { if (data.value?.mapsUrl) { trackStorefrontEvent('FindLocation', { kind: 'venue' }); window.open(data.value.mapsUrl, '_blank', 'noopener') } }
 
+// Reprice only when the sale changes. Credit is a payment method, never a discount.
+function checkoutOptions() {
+  return {
+    listing: l.value, location: loc.value, selectionByDate: selectedByDate.value,
+    addons: selectedAddons.value, players: players.value, surface: surface.value,
+    payment: { method: payMethod.value, promocode: promo.value?.code?.code || null,
+      rewards: rewardSelection.value, provider_reward: providerSelection.value?.proof },
+  }
+}
+watch(() => step.value === 2 && !success.value && !selectMode.value && paymentSelected.value && isCustomer.value
+  ? JSON.stringify([taxRetry.value, l.value.id, selectedByDate.value, selectedAddons.value, players.value, surface.value, checkoutOptions().payment]) : '',
+  (key, _, cleanup) => {
+    tax.value = null
+    taxBusy.value = !!key
+    taxError.value = ''
+    if (!key) return
+    let current = true
+    const timer = setTimeout(async () => {
+      try {
+        const result = await quoteBookingTax(checkoutOptions())
+        if (!current) return
+        tax.value = result.tax || null
+        taxError.value = result.error || ''
+      } catch {
+        if (current) taxError.value = 'Could not check the total.'
+      } finally {
+        if (current) taxBusy.value = false
+      }
+    }, 180)
+    cleanup(() => { current = false; clearTimeout(timer) })
+  }, { immediate: true })
+
 async function confirm() {
-  if (saving.value) return
+  if (saving.value || taxBusy.value || taxError.value) return
   err.value = ''
   if (!requirePaymentMethod()) return
   if (rewardSelection.value && !rewardsControl.value?.validate()) { err.value = 'Review your refreshed points discount before confirming.'; return }
@@ -748,15 +788,18 @@ async function confirm() {
   if (!base) { err.value = 'Please sign in to complete your booking.'; saving.value = false; return }
   let cust = base
   cust = { ...cust, phone: phone.value.trim() }   // book with the entered number (validated above)
-  const appliedPromo = promo.value   // capture before the form resets
   const discount = promoDiscount.value
-  const snap = { perDay: fullQuote.value.perDay, gross: fullQuote.value.total, discount, total: payableTotal.value - rewardAmount.value, loyaltyDiscount: rewardAmount.value, paidOnline: chargeNow.value, arrival: paySplit.value.arrival, method: payMethod.value }
+  const snap = { perDay: fullQuote.value.perDay, gross: fullQuote.value.total, discount, total: customerTotal.value, loyaltyDiscount: rewardAmount.value, paidOnline: chargeNow.value, arrival: paySplit.value.arrival, method: payMethod.value }
   // The promo CODE (not the client-side discount) goes to the server — Laravel
   // re-validates it and applies the discount itself, so the charged amount always
   // matches what it computed, and usage_count is incremented there.
-  const res = await createCustomerBookingsMulti({ listing: l.value, location: loc.value, selectionByDate: selectedByDate.value, addons: selectedAddons.value, players: players.value, customer: cust, payment: { method: payMethod.value, depositPct: plan.value.depositPct, depositAmount: plan.value.depositAmount, promocode: appliedPromo?.code?.code || null, rewards: rewardSelection.value, provider_reward: providerSelection.value?.proof, use_booking_credit:useBookingCredit.value, booking_credit_quote_id:bookingCreditQuote.value }, surface: surface.value, siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled })
+  const options = checkoutOptions()
+  const res = await createCustomerBookingsMulti({ ...options, customer: cust,
+    payment: { ...options.payment, tax_fingerprint: tax.value?.fingerprint, use_booking_credit: useBookingCredit.value,
+      booking_credit_quote_id: bookingCreditQuote.value },
+    siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled })
   saving.value = false
-  if (res.error) { err.value = res.error; loadDay(); return }   // e.g. "just taken" → refresh grid
+  if (res.error) { err.value = res.error; taxRetry.value++; loadDay(); return }   // e.g. "just taken" → refresh grid
   if (res.redirect) return
   stopHoldTimer(); holdActive.value = false; holdExpiresAt.value = 0   // booked → holds released server-side
   clearCheckoutSession()   // checkout complete → dismiss the resume card
@@ -1099,7 +1142,10 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <div v-if="fullQuote.addonsTotal > 0" class="ld-bk-row"><span>Add-ons</span><span>{{ cur }} {{ Number(fullQuote.addonsTotal).toLocaleString() }}</span></div>
               <div v-if="promoDiscount > 0" class="ld-bk-row ld-bk-save"><span>Promo {{ promo.code.code }}</span><span>− {{ cur }} {{ Number(promoDiscount).toLocaleString() }}</span></div>
               <div v-if="rewardAmount" class="ld-bk-row ld-bk-save"><span>Rewards points</span><span>− {{ cur }} {{ rewardAmount.toLocaleString() }}</span></div>
-              <div class="ld-bk-row ld-bk-total"><span>Total</span><strong>{{ cur }} {{ Number(payableTotal - rewardAmount).toLocaleString() }}</strong></div>
+              <CheckoutTax :tax="tax" :currency="cur" />
+              <div v-if="taxBusy" role="status" class="ld-bk-row">Checking total…</div>
+              <div v-else-if="taxError" role="alert" class="ld-err">{{ taxError }} <button type="button" @click="taxRetry++">Retry</button></div>
+              <div v-else class="ld-bk-row ld-bk-total"><span>Total</span><strong>{{ cur }} {{ Number(customerTotal).toLocaleString() }}</strong></div>
             </div>
 
             <!-- Promo code -->
@@ -1123,7 +1169,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <BookingCredit v-if="!isWhiteLabel && paySplit?.online > 0" checkout v-model="useBookingCredit" :currency="cur" :due-now="beforeCredit" @amount="bookingCreditAmount = $event" @quote="bookingCreditQuote = $event" />
             <div v-if="useBookingCredit && bookingCreditAmount > 0" class="ld-plan-row"><span>Paid with booking credit</span><strong>{{ cur }} {{ Number(bookingCreditAmount).toLocaleString() }}</strong></div>
             <div class="ld-sum-h">Payment plan</div>
-            <div v-if="paySplit" class="ld-plan">
+            <div v-if="paySplit && !taxBusy && !taxError" class="ld-plan">
               <template v-if="paySplit.method === 'deposit'">
                 <div class="ld-plan-row now">
                   <div class="ld-plan-info">
@@ -1160,10 +1206,10 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               </template>
             </div>
 
-            <p v-else-if="!bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
+            <p v-else-if="!paymentSelected && !bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
             <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
             <div v-if="err" class="ld-err">{{ err }}</div>
-            <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable" @click="confirm">{{ confirmLabel }}</button>
+            <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>
             <button type="button" class="ld-map-btn" @click="step = 1"><ArrowLeft :size="16" /> Back to selection</button>
           </aside>

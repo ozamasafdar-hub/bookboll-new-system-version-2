@@ -6,6 +6,7 @@ import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
+import CheckoutTax from './CheckoutTax.vue'
 import BookingCredit from './BookingCredit.vue'
 import ProviderPoints from './ProviderPoints.vue'
 import { CreditCard, Wallet } from 'lucide-vue-next'
@@ -54,14 +55,25 @@ const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy =
 const trialTerms = computed(() => trialDisclosure(quote.value))
 const automatic = computed(() => quote.value?.automatic && !expires.value)
 const providerSelection = ref(null)
-const netDue = computed(() => Math.max(0, Number(quote.value?.amount_due_today || 0) - (providerSelection.value?.amount || 0)))
+// Preview only. The API independently validates the reward proof and reprices the order.
+const firstTax = computed(() => {
+  const first = quote.value?.tax?.first
+  if (!first || !providerSelection.value) return first
+  const price = Math.max(0, first.price_minor - Math.round(providerSelection.value.amount * quote.value.tax.factor))
+  const included = first.pricing === 'inclusive'
+  const amount = Math.round(price * first.rate_bps / (10000 + (included ? first.rate_bps : 0)))
+  return { included_minor: included ? amount : 0, added_minor: included ? 0 : amount, total_minor: price + (included ? 0 : amount) }
+})
+const netDue = computed(() => firstTax.value && Number(quote.value.amount_due_today) > 0
+  ? firstTax.value.total_minor / quote.value.tax.factor
+  : Math.max(0, Number(quote.value?.amount_due_today || 0) - (providerSelection.value?.amount || 0)))
 const rows = computed(() => {
   if (!quote.value) return []
   const schedule = { ...quote.value }
   if (providerSelection.value) {
     schedule.first_amount = netDue.value
     schedule.offer_cycles = 1
-    if (schedule.minimum_total != null) schedule.minimum_total = Math.max(0, schedule.minimum_total - providerSelection.value.amount)
+    if (schedule.minimum_total != null) schedule.minimum_total = Math.max(0, schedule.minimum_total - (Number(quote.value.amount_due_today) - netDue.value))
   }
   return paymentSchedule(schedule, startTrial.value)
 })
@@ -172,7 +184,7 @@ async function submit() {
     <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
     <p v-else-if="quote?.sales_closed" role="status">Enrolment has closed for this programme.</p>
     <template v-else-if="quote">
-      <ProviderPoints v-if="!startTrial && !packageQuote && !appliedPromo && !Number(quote.offer_cycles) && Number(quote.first_amount) === Number(quote.regular_amount) && Number(quote.amount_due_today) === Number(quote.first_amount)" v-model="providerSelection" :key="quote.fingerprint" kind="memberships" :subject="programId" :currency="quote.currency" :total="Number(quote.amount_due_today)" :busy="busy" />
+      <ProviderPoints v-if="!startTrial && !packageQuote && !appliedPromo && !Number(quote.offer_cycles) && Number(quote.first_amount) === Number(quote.regular_amount) && Number(quote.amount_due_today) === Number(quote.first_amount)" v-model="providerSelection" :key="quote.fingerprint" kind="memberships" :subject="programId" :currency="quote.currency" :total="quote.tax ? quote.tax.first.price_minor / quote.tax.factor : Number(quote.amount_due_today)" :busy="busy" />
       <div v-if="providerSelection">Points discount today · −{{ billingMoney(providerSelection.amount, quote.currency) }}</div>
       <div class="due-today"><span>Due today</span><strong>{{ due }}</strong></div>
       <section v-if="trialTerms" class="trial-summary" aria-label="Free trial terms">
@@ -184,6 +196,7 @@ async function submit() {
         <p v-if="policyFailed">Current trial notices could not be loaded. <button type="button" @click="reloadPolicies">Retry</button></p>
         <RouterLink to="/terms#memberships">Membership terms</RouterLink>
       </section>
+      <CheckoutTax v-if="netDue > 0" :tax="firstTax" :currency="quote.currency" />
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
       </dl>

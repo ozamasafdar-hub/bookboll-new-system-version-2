@@ -2153,6 +2153,7 @@ class BookingService
             'gift_card_balance_used' => 'nullable|numeric|min:0',
             'use_booking_credit'    => 'nullable|boolean',
             'booking_credit_quote_id' => 'nullable|uuid',
+            'tax_fingerprint' => 'nullable|string|size:64',
             'provider_reward' => 'nullable|string|size:64',
             // Rewards proof. The storefront sends the opaque quote id and the
             // integer points it was quoted — never a discount it computed
@@ -2278,7 +2279,7 @@ class BookingService
         return null;
     }
 
-    public function prepareCustomerCheckout(array $formData, User $user): array
+    public function prepareCustomerCheckout(array $formData, User $user, bool $previewTax = false): array
     {
         $listing      = $this->listingModel::with('pricingGroups')->findOrFail($formData['listing_id']);
         $quoteService = app(CustomerBookingQuoteService::class);
@@ -2406,7 +2407,32 @@ class BookingService
             $discountParts = \App\Support\BookingPromotion::distribute($totalDiscount, $weights, $currency);
         }
 
+        $tax = \App\Support\CheckoutTax::booking($listing, $quote['slots'], $discountParts, $formData['add_ons'] ?? [], $currency);
+        if ($tax) {
+            $online = 0;
+            $method = $formData['payment_method'];
+            $surface = $formData['surface'] ?? 'marketplace';
+            foreach ($tax['slots'] as $index => $slotTax) {
+                $funded = ($rewardParts[$index] ?? 0) + ($platformParts[$index] ?? 0);
+                $feeBase = Money::toMajor($slotTax['net_minor'], $currency);
+                if ($funded > \App\Support\BookingPromotion::fee($listing, $feeBase, $surface, $method)) {
+                    return ['errors' => ['promocode' => ['This discount exceeds the available commission after tax.']]];
+                }
+                $price = Money::toMajor($slotTax['total_minor'], $currency);
+                $due = $method === 'deposit_remaining_on_arrival'
+                    ? max(0, \App\Support\BookingPromotion::deposit($listing, $price + $funded, $surface) - $funded)
+                    : ($method === 'online_payment' ? $price : 0);
+                $online += Money::toMinor($due, $currency);
+            }
+            $tax['online_minor'] = $online;
+            $tax['fingerprint'] = hash('sha256', $tax['fingerprint'].'|'.$method.'|'.$online);
+        }
+        if (!$previewTax && ($formData['tax_fingerprint'] ?? null) !== ($tax['fingerprint'] ?? null)) {
+            return ['errors' => ['tax_fingerprint' => ['Tax or price changed. Refresh checkout to review the total.']]];
+        }
+
         return [
+            'tax' => $tax,
             'providerReward' => $provider,
             'platformPromoDiscount' => $platformPromo,
             'platformPromoDiscounts' => $platformParts,
@@ -2518,6 +2544,7 @@ class BookingService
                 $isFirst = $slotIndex === 0;
 
                 $slotFormData            = $formData;
+                $slotFormData['_tax']    = $preparedCheckout['tax']['slots'][$slotIndex] ?? null;
                 $slotFormData['date']    = $slot['date'];
                 $slotFormData['add_ons'] = $isFirst ? ($formData['add_ons'] ?? []) : [];
 
@@ -2564,7 +2591,7 @@ class BookingService
             if ($provider = $preparedCheckout['providerReward'] ?? null) {
                 $items = [];
                 foreach ($createdBookings as $booking) {
-                    $items[$booking->id] = Money::toMinor($booking->total_price, $provider['currency']);
+                    $items[$booking->id] = $booking->payment_breakdown['tax']['price_minor'] ?? Money::toMinor($booking->total_price, $provider['currency']);
                     $booking->forceFill(['loyalty_points_earned'=>0, 'loyalty_policy'=>[
                         'eligible'=>false, 'provider_rule_id'=>$provider['rule_id'],
                     ]])->saveQuietly();
@@ -3903,10 +3930,11 @@ class BookingService
 
         $currency = CommissionPolicy::currencyFor($listing);
 
+        $feeBase = isset($formData['_tax']) ? Money::toMajor($formData['_tax']['net_minor'], $currency) : $totalPrice;
         $quote = CommissionPolicy::quote(
             $listing,
             $channel,
-            Money::toMinor($totalPrice, $currency),
+            Money::toMinor($feeBase, $currency),
             $currency,
             ($formData['payment_method'] ?? '') === 'deposit_remaining_on_arrival' ? 'deposit' : 'online'
         );
@@ -3918,7 +3946,7 @@ class BookingService
             'commission_rate_source'   => $quote['rate_source'],
             'commission_fee_type'      => $quote['fee_type'],
             'commission_plan_eligible' => $quote['plan_eligible'],
-            'commission_fee_minor' => $fee = Money::toMinor(\App\Support\BookingPromotion::fee($listing, $totalPrice, $channel, $formData['payment_method'] ?? 'online_payment'), $currency),
+            'commission_fee_minor' => $fee = Money::toMinor(\App\Support\BookingPromotion::fee($listing, $feeBase, $channel, $formData['payment_method'] ?? 'online_payment'), $currency),
             'merchant_share_minor' => max(0, Money::toMinor($totalPrice, $currency) - $fee),
             'commission_currency'      => $quote['currency'],
         ];
@@ -3944,7 +3972,9 @@ class BookingService
             $startTimeCarbon = Carbon::parse($startTime);
             $endTimeCarbon   = Carbon::parse($endTime);
 
-            $totalPrice = round($subtotal - $discount - $giftCardAmount, 2);
+            $tax = $formData['_tax'] ?? null;
+            $totalPrice = $tax ? Money::toMajor($tax['total_minor'], CommissionPolicy::currencyFor($listing)) - $giftCardAmount
+                : round($subtotal - $discount - $giftCardAmount, 2);
 
             if ($totalPrice < 0) {
                 $totalPrice = 0;
@@ -4022,6 +4052,7 @@ class BookingService
                 'full_payment_received' => $paymentStatus == BookingPaymentStatus::FULLY_PAID,
                 'is_free'               => $isPaymentSkipped,
                 'payment_breakdown'     => [
+                    ...($tax ? ['tax' => $tax] : []),
                     'deposit_amount'   => $isDepositBooking ? $depositAmount : 0,
                     'deposit_method'   => $isDepositBooking ? PaymentMethod::ONLINE : null,
                     'remaining_amount' => $isDepositBooking ? $remainingAmount : 0,

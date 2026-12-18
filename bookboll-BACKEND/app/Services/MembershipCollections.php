@@ -47,18 +47,19 @@ class MembershipCollections
             $terms = $program->listing_details ?? [];
             $quote = MembershipBillingQuote::for($program, $plan, (bool) ($consent['start_trial'] ?? false), $consent['payment_option'] ?? null);
             $quote = \App\Support\MembershipPromotion::quote($program,$quote,$customer,$consent['promocode'] ?? null,$channel,true);
+            $quote = \App\Support\CheckoutTax::membership($program, $quote);
             abort_if($quote['sales_closed'] ?? false, 409, 'Online enrolment for these membership dates has closed.');
             if ($plan && PrepaidMembershipAccess::type($terms, $program->billing_interval)) {
                 unset($terms['session_count'], $terms['duration_unit'], $terms['duration_count']);
             }
             if (isset($quote['package_months']) && $terms['package_payments'] === 'both' && count($quote['available_payment_options'] ?? ['monthly','upfront']) > 1) abort_unless(isset($consent['payment_option']), 422, 'Choose monthly instalments or a single upfront payment.');
-            if (isset($quote['promotion_snapshot']) || isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months']) || isset($quote['access_type']) || (!$plan && ($terms['promotion'] ?? '') === 'trial')) {
+            if (isset($quote['tax']) || isset($quote['promotion_snapshot']) || isset($terms['billing_mode']) || isset($consent['terms_fingerprint']) || $quote['automatic'] || isset($quote['package_months']) || isset($quote['access_type']) || (!$plan && ($terms['promotion'] ?? '') === 'trial')) {
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
             $proof = $consent['provider_reward'] ?? null;
             $provider = !$quote['start_trial']
-                ? app(ProviderRewards::class)->quote($customer, $program, $quote['currency'], Money::toMinor($quote['first_amount'], $quote['currency']), true)
+                ? app(ProviderRewards::class)->quote($customer, $program, $quote['currency'], $quote['tax']['first']['price_minor'] ?? Money::toMinor($quote['first_amount'], $quote['currency']), true)
                 : null;
             if ($proof) {
                 MembershipBillingQuote::verify($quote, $consent['terms_fingerprint'] ?? null, (bool) ($consent['accepted_terms'] ?? false));
@@ -66,16 +67,13 @@ class MembershipCollections
                     && !isset($quote['promotion_snapshot']) && !isset($quote['package_months']) && empty($quote['offer_cycles'])
                     && $quote['first_amount'] == $quote['regular_amount'], 422, 'Points require a standard membership checkout.');
                 $quote['fingerprint'] = hash('sha256', $quote['fingerprint'].'|'.$proof);
-                $quote['first_amount'] = $quote['amount_due_today'] = Money::toMajor($provider['fee_base_minor'], $quote['currency']);
-                if (isset($quote['minimum_total'])) {
-                    $minimum = Money::toMinor($quote['minimum_total'], $quote['currency']);
-                    $quote['minimum_total'] = Money::toMajor(max(0, $minimum - $provider['discount_minor']), $quote['currency']);
-                }
+                $quote = \App\Support\CheckoutTax::redeem($quote, $provider['fee_base_minor']);
                 if ($quote['automatic']) $quote['offer_cycles'] = 1;
                 $terms['provider_reward'] = $proof;
             }
             if (!empty($consent['accepted_terms'])) {
                 $terms['sale_quote'] = $quote;
+                if (isset($quote['tax'])) $terms['tax'] = $quote['tax']['first'];
                 $terms['accepted_at'] = now()->toIso8601String();
                 $terms['stripe_terms_version'] = 1;
                 $terms['use_credit_for_renewals'] = !empty($consent['use_credit_for_renewals']) && (!empty($quote['automatic']) || ($quote['payment_option']??'')==='monthly');
@@ -126,7 +124,7 @@ class MembershipCollections
             \App\Support\MembershipPromotion::reserve($order);
             if ($provider) {
                 abort_unless((int)$order->business_id === $provider['business_id'], 409, 'Membership provider changed.');
-                app(ProviderRewards::class)->record($provider, [$order->id=>$order->amount_minor], (bool)$proof);
+                app(ProviderRewards::class)->record($provider, [$order->id => $quote['tax']['first']['price_minor'] ?? $order->amount_minor], (bool)$proof);
             }
             return $order;
         };
@@ -436,7 +434,7 @@ class MembershipCollections
             $promotion = $order->terms['promotion_snapshot'] ?? null;
             if ($promotion) abort_unless((int)$promotion['customer_minor'] === $order->amount_minor && $promotion['currency'] === $order->currency,409,'The membership discount does not match its payment.');
             $collectionFee = !empty($order->terms['collection_fee']);
-            $totalFee = !$order->business_id && !$collectionFee ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->amount_minor, $feeTerms['rate']));
+            $totalFee = !$order->business_id && !$collectionFee ? 0 : ($promotion ? (int)$promotion['fee_minor'] : Money::percentOf($order->terms['tax']['net_minor'] ?? $order->amount_minor, $feeTerms['rate']));
             $creditFee=(int)($credit?->financial_context['net_fee_minor']??0);
             $fee=$collectionFee?Money::percentOf($cash,$feeTerms['rate']):$totalFee-$creditFee;
             if (! $order->payment_id) {
@@ -510,6 +508,7 @@ class MembershipCollections
                         'member_id' => $member->id, 'program_id' => $order->program_id, 'wallet_version' => 2, 'channel' => $order->channel === 'provider_site' ? 'site' : $order->channel,
                         'fee_rate' => $feeTerms['rate'], 'fee_source' => $feeTerms['source'], 'net_fee_minor' => $fee, 'fee_minor' => $fee, 'total_minor' => $cash, 'currency' => $order->currency,
                         ...($creditId?['booking_credit_tender_id'=>$creditId]:[]),
+                        ...(isset($order->terms['tax']) ? ['tax' => $order->terms['tax'], 'fee_basis_minor' => $order->terms['tax']['net_minor']] : []),
                         ...($promotion ? ['promotion_snapshot'=>$promotion] : [])]]));
                 \App\Support\MembershipPromotion::redeem($order,$cash?$payment->id:$creditId);
                 $payment->ownedAllocations()->delete();

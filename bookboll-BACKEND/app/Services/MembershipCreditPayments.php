@@ -33,13 +33,14 @@ final class MembershipCreditPayments
             abort_if($order->terms['sale_quote']['start_trial']??false,422,'Credit is applied when a membership payment becomes due, not when a free trial starts.');
             $feeTerms=$order->terms['platform_fee']??['rate'=>10];
             $collection=!empty($order->terms['collection_fee']);
-            $fee=!$order->business_id && !$collection?0:(int)($order->terms['promotion_snapshot']['fee_minor']??Money::percentOf($order->amount_minor,$feeTerms['rate']));
+            $fee=!$order->business_id && !$collection?0:(int)($order->terms['promotion_snapshot']['fee_minor']??Money::percentOf($order->terms['tax']['net_minor'] ?? $order->amount_minor,$feeTerms['rate']));
             $payment=Payment::withoutEvents(fn()=>Payment::create([
                 'payment_id'=>'MEM-CASH-'.$order->reference,'source_type'=>'membership','type'=>'full','method'=>'online','status'=>'pending',
                 'user_id'=>$customer->id,'amount'=>Money::toMajor($order->amount_minor,$order->currency),'currency'=>$order->currency,'date'=>now(),
                 'financial_context'=>['operator'=>$order->business_id?'provider':'bookboll','business_id'=>$order->business_id,'wallet_version'=>2,
                     'channel'=>$order->channel,'member_id'=>$order->member_id,'program_id'=>$order->program_id,'membership_reference'=>$order->reference,
                     'membership_title'=>$order->title,'currency'=>$order->currency,'net_fee_minor'=>$fee,'total_minor'=>$order->amount_minor,
+                    ...(isset($order->terms['tax']) ? ['tax' => $order->terms['tax'], 'fee_basis_minor' => $order->terms['tax']['net_minor']] : []),
                     'online_collection_fee'=>$collection,'collection_fee'=>$collection]]));
             $tender=app(CustomerBookingCredit::class)->reserveSale($customer,$payment,$quoteId);
             $cash=self::cash($order)-Money::toMinor($tender->amount,$order->currency);

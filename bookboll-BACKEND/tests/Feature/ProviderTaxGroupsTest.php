@@ -2,6 +2,7 @@
 
 use App\Models\{User, Business, BusinessMembership};
 use App\Support\Capabilities;
+use App\Support\CheckoutTax;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Role;
@@ -181,4 +182,51 @@ it('honours provider-operated standalone programs and excludes Bookboll and tran
     $this->getJson($this->url.'/assignments')->assertOk()->assertJsonCount(0, 'data.assignments.venues')
         ->assertJsonCount(0, 'data.assignments.listings')->assertJsonCount(0, 'data.assignments.addons')
         ->assertJsonCount(1, 'data.assignments.memberships')->assertJsonPath('data.assignments.memberships.0.id', $own->id);
+});
+
+it('splits rounded tax exactly, including large charges and fractional components', function () {
+    $group = ['id'=>1] + $this->group;
+    $included = CheckoutTax::line(106500, $group);
+    expect($included['net_minor'])->toBe(100000)
+        ->and(array_column($included['components'], 'amount_minor'))->toBe([5250,1250])
+        ->and($included['total_minor'])->toBe(106500);
+    $added = CheckoutTax::line(100, ['pricing'=>'exclusive'] + $group);
+    expect($added['total_minor'])->toBe(107)
+        ->and(array_sum(array_column($added['components'], 'amount_minor')))->toBe(7)
+        ->and(CheckoutTax::line(0, $group)['included_minor'])->toBe(0);
+});
+
+it('taxes discounted slots and honours a non-taxable extra on the first slot', function () {
+    $targets = taxCatalog(taxActor());
+    $listing = \App\Models\Listing::findOrFail($targets['listings']);
+    $addon = DB::table('add_on_listing')->where('id',$targets['addons'])->value('add_on_id');
+    $quote = fn () => CheckoutTax::booking($listing, [['subtotal'=>105],['subtotal'=>100]], [21,20], [$addon], 'QAR');
+    expect($quote())->toBeNull();
+    $create = ['effective_from'=>'2020-01-01', 'pricing'=>'exclusive'] + $this->group;
+    $id = $this->postJson($this->url.'/groups',$create)->assertOk()->json('data.groups.0.id');
+    $this->putJson($this->url, ['revision'=>1,'default_group_id'=>$id])->assertOk();
+    $old = $quote();
+    $this->putJson($this->url.'/assignments', ['type'=>'addons','id'=>$targets['addons'],'mode'=>'none','revision'=>2])->assertOk();
+    $tax = $quote();
+    expect($tax['fingerprint'])->not->toBe($old['fingerprint'])
+        ->and($tax['slots'][0]['lines'][1]['discount_minor'])->toBe(100)
+        ->and($tax['net_minor'])->toBe(16400)
+        ->and($tax['added_minor'])->toBe(1040)
+        ->and($tax['total_minor'])->toBe(17440);
+});
+
+it('recalculates membership tax after points without changing the renewal price', function () {
+    $targets = taxCatalog(taxActor());
+    $program = \App\Models\ClassProgram::findOrFail($targets['memberships']);
+    $create = ['effective_from'=>'2020-01-01','pricing'=>'exclusive'] + $this->group;
+    $id = $this->postJson($this->url.'/groups',$create)->assertOk()->json('data.groups.0.id');
+    $this->putJson($this->url, ['revision'=>1,'default_group_id'=>$id])->assertOk();
+    $quote = CheckoutTax::membership($program, ['first_amount'=>100,'regular_amount'=>100,'automatic'=>true,
+        'amount_due_today'=>100, 'currency'=>'QAR','minimum_total'=>300,'commitment_months'=>3,'fingerprint'=>'before']);
+    $redeemed = CheckoutTax::redeem($quote, 8000);
+    expect($quote['first_amount'])->toBe(106.5)
+        ->and($redeemed['amount_due_today'])->toBe(85.2)
+        ->and($redeemed['tax']['first']['net_minor'])->toBe(8000)
+        ->and($redeemed['minimum_total'])->toBe(298.2)
+        ->and($redeemed['regular_amount'])->toBe(106.5);
 });
