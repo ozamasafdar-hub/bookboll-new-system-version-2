@@ -1,4 +1,4 @@
-# Docker's official ECR mirror avoids Docker Hub authentication outages.
+# Use the official ECR mirror for Node and Composer and Docker Hub for PHP.
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS frontend
 ARG VITE_TEST_META_PIXEL
 ENV VITE_TEST_META_PIXEL=${VITE_TEST_META_PIXEL} VITE_TRACKING_ENV=test
@@ -12,7 +12,7 @@ ENV VITE_PREVIEW_HOSTS=bookboll-marketplace-preview.up.railway.app
 ENV VITE_WEB_URL=https://bookboll-marketplace-preview.up.railway.app VITE_BUSINESS_URL=https://bookboll-business-preview.up.railway.app VITE_ADMIN_URL=https://bookboll-admin-preview.up.railway.app
 RUN npm run build
 
-FROM public.ecr.aws/docker/library/php:8.4-fpm-bookworm
+FROM docker.io/library/php:8.4-fpm-bookworm
 ENV FRONTEND_URL=https://bookboll-marketplace-preview.up.railway.app
 RUN apt-get update && apt-get install -y --no-install-recommends nginx mariadb-client unzip git libzip-dev libicu-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev libonig-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
