@@ -33,9 +33,4 @@ COPY deploy/payments-preview/start.sh /usr/local/bin/start-preview
 RUN chmod +x /usr/local/bin/start-preview \
     && printf 'memory_limit=512M\nmax_execution_time=120\nupload_max_filesize=25M\npost_max_size=30M\nopcache.enable=1\nopcache.memory_consumption=128\nopcache.max_accelerated_files=20000\nopcache.validate_timestamps=0\n' > /usr/local/etc/php/conf.d/preview.ini
 EXPOSE 8080
-COPY --from=docker.io/stripe/stripe-cli:latest /bin/stripe /usr/local/bin/stripe
-RUN stripe version
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mariadb-server && rm -rf /var/lib/apt/lists/*
-COPY deploy/payments-preview/rehearse.* /opt/
-RUN sed -i 's/\r$//' /opt/rehearse.sh && bash -n /opt/rehearse.sh && php -l /opt/rehearse.php
 CMD ["/usr/local/bin/start-preview"]
