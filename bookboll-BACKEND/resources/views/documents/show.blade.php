@@ -55,6 +55,7 @@ body{font:12px/1.4 'DejaVu Sans',sans-serif;background:white}main{margin:0;paddi
 <tr><td>Excluding tax</td><td>{{ $format($tax['net_minor']) }}</td></tr>
 @foreach($tax['components'] as $component)
 <tr><td>{{ $component['name'] }} · {{ $component['rate_bps']/100 }}%
+@if(!empty($component['before_discount']))<small>Before discounts</small>@endif
 @if(!empty($component['registration_number']))<small>Tax ID · {{ $component['registration_number'] }}</small>@endif
 </td><td>{{ $format($component['amount_minor']) }}</td></tr>
 @endforeach

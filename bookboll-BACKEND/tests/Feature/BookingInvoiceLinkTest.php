@@ -305,3 +305,17 @@ it('delivers a lightweight message with linked invoice and payment facts', funct
         ->toContain('Invoice number: INV_2026_00030')
         ->toContain('View or download your invoice');
 });
+
+it('separates exclusive tax from rewards on existing invoice links without rewriting the issued invoice', function () {
+    $booking = invoiceLinkBooking(User::factory()->create(), 'fully_paid');
+    $line = \App\Support\CheckoutTax::line(8000, ['pricing'=>'exclusive','components'=>[['name'=>'Tax','rate_bps'=>500]]]);
+    $booking->forceFill(['currency'=>'QAR','payment_breakdown'=>['tax'=>$line+['lines'=>[$line+['discount_minor'=>2000]]]]])->save();
+    $invoice = invoiceFor($booking, 'invoices/test.pdf');
+    $doc = new \App\Models\CustomerDocument(['kind'=>'invoice','source_id'=>$invoice->id,
+        'snapshot'=>['total'=>'QAR 84.00','items'=>[['Court','QAR 100.00'],['Provider rewards','QAR -16.00']]]]);
+    $data = app(\App\Services\CustomerDocuments::class)->display($doc);
+    expect($data['tax']['tax_minor'])->toBe(400)
+        ->and($data['items'][1])->toBe(['Provider rewards','QAR -20.00'])
+        ->and($data['items'][2])->toBe(['Tax added','QAR 4.00'])
+        ->and($doc->snapshot['items'][1][1])->toBe('QAR -16.00');
+});

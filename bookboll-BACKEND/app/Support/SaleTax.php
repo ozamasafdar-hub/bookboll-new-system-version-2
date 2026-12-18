@@ -12,6 +12,7 @@ final class SaleTax
         $components = [];
         foreach ($snapshot['lines'] ?? [$snapshot] as $line) {
             foreach ($line['components'] ?? [] as $c) {
+                if (($line['discount_basis'] ?? '') === 'before' && $line['basis_minor'] > $line['price_minor']) $c['before_discount'] = true;
                 $c['registration_number'] = $line['registration_number'] ?? null;
                 self::merge($components, $c);
             }
@@ -45,7 +46,7 @@ final class SaleTax
 
     private static function merge(array &$components, array $part): void
     {
-        $key = json_encode([$part['name'], $part['rate_bps'], $part['registration_number']]);
+        $key = json_encode([$part['name'], $part['rate_bps'], $part['registration_number'], $part['before_discount'] ?? false]);
         if (!isset($components[$key])) $components[$key] = $part;
         else $components[$key]['amount_minor'] += $part['amount_minor'];
     }
@@ -61,8 +62,12 @@ final class SaleTax
         $result = self::slice($snapshot, $payment->currency, $amount, $offset);
         if (!$result) return null;
         $adjustment = $payment->processor_adjustment ?? [];
-        if (($adjustment['state'] ?? '') === 'refunded' && empty($adjustment['dispute_id'])) {
-            $loss = min($amount, max(0, (int)($adjustment['loss_minor'] ?? $amount)));
+        // An approved in-app refund reverses the selected receipt once.
+        // A later card delivery can have zero additional processor loss.
+        if (($payment->paymentRefund->status ?? null) === 'succeeded') {
+            $result['returned_minor'] = $result['tax_minor'];
+        } elseif (($adjustment['state'] ?? '') === 'refunded' && empty($adjustment['dispute_id'])) {
+            $loss = min($amount, max(0, (int)($adjustment['loss_minor'] ?? 0)));
             $result['returned_minor'] = self::slice($snapshot, $payment->currency, $loss, $offset)['tax_minor'];
         } elseif ($payment->status === 'refunded' && empty($adjustment['dispute_id'])) {
             $result['returned_minor'] = $result['tax_minor'];

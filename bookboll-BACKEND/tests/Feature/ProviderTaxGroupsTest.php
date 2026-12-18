@@ -259,6 +259,8 @@ it('shows the original tax on signed documents and counts only the selected refu
     $refunded = clone $payment;
     $refunded->id = 52;
     $refunded->status = 'refunded';
+    $refunded->paymentRefund = (object)['status'=>'succeeded'];
+    $refunded->processor_adjustment = ['state'=>'refunded','loss_minor'=>0];
     $tax = SaleTax::receipts([$payment, $refunded, $payment]);
     expect($tax['tax_minor'])->toBe(1000)->and($tax['returned_minor'])->toBe(500)->and($tax['net_minor'])->toBe(20000);
     $payment->processor_adjustment = ['state'=>'refunded','loss_minor'=>2100];

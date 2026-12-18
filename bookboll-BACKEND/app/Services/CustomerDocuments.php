@@ -165,7 +165,7 @@ final class CustomerDocuments
         }
         if ($refund) {
             $details['Original payment']=$ref;
-            $details['Returned to']=$refund->delivery_method==='bookboll_credit' ? 'Bookboll credit' : 'Original payment method';
+            $details += $this->destination($refund);
         }
         $subject = $ctx['event_title'] ?? $ctx['membership_title'] ?? $b?->listing?->name
             ?? $p->subscription?->program?->name ?? $ctx['listing_name'] ?? ($member?'Membership':'Event admission');
@@ -223,6 +223,19 @@ final class CustomerDocuments
         return null;
     }
 
+    private function destination(PaymentRefund $refund): array
+    {
+        return match (\App\Support\PaymentActionEvidence::refund($refund)['decision_state']) {
+            'awaiting_decision' => ['Refund method'=>'Choose in My Wallet'],
+            'credit_accepted' => ['Returned to'=>'Bookboll credit'],
+            'card_returned' => ['Returned to'=>'Original payment method'],
+            'card_and_credit' => ['Returned to'=>'Original payment method and Bookboll credit'],
+            'card_requested','card_processing' => ['Refund status'=>'Card refund in progress'],
+            'card_failed','needs_review' => ['Refund status'=>'Check My Wallet'],
+            default => ['Returned to'=>$refund->delivery_method === 'bookboll_credit' ? 'Bookboll credit' : 'Original payment method'],
+        };
+    }
+
     private function receiptTax(Payment $payment, ?PaymentRefund $refund): ?array
     {
         if (!$refund) return SaleTax::payment($payment);
@@ -235,6 +248,10 @@ final class CustomerDocuments
     public function display(CustomerDocument $doc): array
     {
         $data = $doc->snapshot;
+        if ($doc->kind === 'refund' && ($refund = PaymentRefund::find($doc->source_id)) && isset($refund->credit_context['decision'])) {
+            unset($data['details']['Returned to'], $data['details']['Refund method'], $data['details']['Refund status']);
+            $data['details'] += $this->destination($refund);
+        }
         if (isset($data['tax']) || isset($data['legacy'])) return $data;
         $tax = null;
         if ($doc->kind === 'invoice') {
@@ -246,7 +263,27 @@ final class CustomerDocuments
             $payment = Payment::find($doc->kind === 'refund' ? $refund?->source_payment_id : $doc->source_id);
             if ($payment) $tax = $this->receiptTax($payment, $refund);
         }
-        if ($tax && ($data['total'] ?? '') === $this->minor($tax['total_minor'],$tax['currency'])) $data['tax'] = $tax;
+        if (!$tax || ($data['total'] ?? '') !== $this->minor($tax['total_minor'],$tax['currency'])) return $data;
+        $data['tax'] = $tax;
+        if ($doc->kind === 'invoice' && !empty($snapshot['added_minor']) && !empty($data['items'])) {
+            // Older invoices netted discounts and exclusive tax into one line.
+            $discount = array_sum(array_column($snapshot['lines'] ?? [], 'discount_minor'));
+            $added = $snapshot['added_minor'];
+            $index = array_key_last($data['items']);
+            [$label,$value] = $data['items'][$index];
+            $match = in_array($label,['Provider rewards','Discount','Adjustment'],true)
+                && $value === $this->minor($added-$discount,$tax['currency']);
+            if ($match || $added === $discount) {
+                if ($match) array_pop($data['items']);
+                if ($discount) $data['items'][] = [$label === 'Provider rewards' ? $label : 'Discount',$this->minor(-$discount,$tax['currency'])];
+                $data['items'][] = ['Tax added',$this->minor($added,$tax['currency'])];
+            }
+        }
+        if ($doc->kind === 'payment' && isset($data['details']['Original price']) && ($sale = RewardSettlement::forPayment($payment))
+            && !empty($sale['added_tax']) && $data['details']['Original price'] === $this->minor($sale['original']+$sale['added_tax'],$tax['currency'])) {
+            $data['details']['Original price'] = $this->minor($sale['original'],$tax['currency']);
+            $data['details']['Tax added'] = $this->minor($sale['added_tax'],$tax['currency']);
+        }
         return $data;
     }
 
