@@ -67,6 +67,10 @@ class MembershipCollections
                     && $quote['first_amount'] == $quote['regular_amount'], 422, 'Points require a standard membership checkout.');
                 $quote['fingerprint'] = hash('sha256', $quote['fingerprint'].'|'.$proof);
                 $quote['first_amount'] = $quote['amount_due_today'] = Money::toMajor($provider['fee_base_minor'], $quote['currency']);
+                if (isset($quote['minimum_total'])) {
+                    $minimum = Money::toMinor($quote['minimum_total'], $quote['currency']);
+                    $quote['minimum_total'] = Money::toMajor(max(0, $minimum - $provider['discount_minor']), $quote['currency']);
+                }
                 if ($quote['automatic']) $quote['offer_cycles'] = 1;
                 $terms['provider_reward'] = $proof;
             }

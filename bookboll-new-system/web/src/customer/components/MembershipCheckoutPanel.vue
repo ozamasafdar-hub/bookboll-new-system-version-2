@@ -53,10 +53,19 @@ const prepaid = computed(() => !startTrial.value && prepaidAccess(quote.value))
 const expires = computed(() => startTrial.value && quote.value?.trial_policy === 'expires')
 const cardTrial = computed(() => startTrial.value && quote.value?.trial_policy === 'auto_charge')
 const trialTerms = computed(() => trialDisclosure(quote.value))
-const rows = computed(() => quote.value ? paymentSchedule(quote.value, startTrial.value) : [])
 const automatic = computed(() => quote.value?.automatic && !expires.value)
 const providerSelection = ref(null)
 const netDue = computed(() => Math.max(0, Number(quote.value?.amount_due_today || 0) - (providerSelection.value?.amount || 0)))
+const rows = computed(() => {
+  if (!quote.value) return []
+  const schedule = { ...quote.value }
+  if (providerSelection.value) {
+    schedule.first_amount = netDue.value
+    schedule.offer_cycles = 1
+    if (schedule.minimum_total != null) schedule.minimum_total = Math.max(0, schedule.minimum_total - providerSelection.value.amount)
+  }
+  return paymentSchedule(schedule, startTrial.value)
+})
 const due = computed(() => quote.value && billingMoney(netDue.value, quote.value.currency))
 watch(providerSelection, () => {
   checked.value = false

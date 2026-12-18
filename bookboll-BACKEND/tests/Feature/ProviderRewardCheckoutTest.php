@@ -4,7 +4,7 @@ use App\Models\{Business, Listing, User, Venue};
 use App\Services\{BookingService, ProviderRewards, ProviderRewardRules};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use App\Models\{ClassProgram, MembershipCollection, Payment};
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -72,4 +72,28 @@ it('releases cancelled holds, invalidates stale quotes and retains existing poin
     $this->putJson('/api/admin/provider-rewards', array_replace($this->rules, ['revision'=>1,'published'=>false]))->assertOk();
     expect(($this->offer)())->toBeNull()
         ->and(array_sum($this->rewards->available($this->buyer, $this->venue->business_id, 'QAR')))->toBe(100);
+});
+
+it('counts a card-only membership receipt once and releases a void first invoice', function () {
+    $this->rules['rules']['memberships'] = true;
+    $this->rules['revision'] = 1;
+    $this->putJson('/api/admin/provider-rewards', $this->rules)->assertOk();
+    $sale = ($this->sale)(2);
+    $sale->payments()->update(['status'=>'paid']);
+    $sale->update(['payment_status'=>'fully_paid']);
+    $program = ClassProgram::create(['name'=>'Club', 'venue_id'=>$this->venue->id, 'owner_user_id'=>$this->venue->owner_user_id,
+        'status'=>'active', 'currency'=>'QAR', 'monthly_price'=>100, 'is_draft'=>false, 'billing_interval'=>'monthly']);
+    $offer = $this->rewards->quote($this->buyer, $program, 'QAR', 10000, true);
+    $order = MembershipCollection::create(['reference'=>(string)Str::uuid(), 'customer_id'=>$this->buyer->id,
+        'channel'=>'marketplace', 'business_id'=>$this->venue->business_id, 'program_id'=>$program->id,
+        'title'=>'Club', 'currency'=>'QAR', 'amount_minor'=>9500, 'interval'=>'monthly', 'status'=>'open', 'terms'=>[]]);
+    $this->rewards->record($offer, [$order->id=>9500], true);
+    expect(($this->offer)()['available'])->toBe(0);
+    $order->update(['status'=>'void']);
+    expect(($this->offer)()['available'])->toBe(100);
+    $receipt = Payment::forceCreate(['payment_id'=>'MEM-'.$order->id, 'source_type'=>'membership', 'date'=>now(),
+        'user_id'=>$this->buyer->id,'amount'=>95,'currency'=>'QAR','type'=>'full','method'=>'online','status'=>'paid']);
+    $order->update(['status'=>'paid', 'payment_id'=>$receipt->id]);
+    expect(($this->offer)()['available'])->toBe(95)
+        ->and(($this->offer)()['available'])->toBe(95);
 });

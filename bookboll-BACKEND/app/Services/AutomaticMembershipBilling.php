@@ -260,6 +260,9 @@ class AutomaticMembershipBilling
             abort_unless(!empty($invoice['billing_reason']) && $sum === ($initialPromotion ? (int)$promotion['customer_minor'] : Money::toMinor($contract->terms['sale_quote']['regular_amount'],$contract->currency)),
                 409,'This invoice does not match the accepted first-payment discount.');
         }
+        if (isset($contract->terms['provider_reward']) && ($invoice['billing_reason'] ?? null) === 'subscription_create') {
+            abort_unless($sum === (int) $contract->amount_minor, 409, 'The first invoice does not match the accepted points discount.');
+        }
         $order = DB::transaction(function () use ($contract, $invoice, $period, $sum, $paid, $initialPromotion, $initialCredit) {
             $contract = MembershipCollection::whereKey($contract->id)->lockForUpdate()->firstOrFail();
             $member = ProviderMember::whereKey($contract->member_id)->lockForUpdate()->firstOrFail();

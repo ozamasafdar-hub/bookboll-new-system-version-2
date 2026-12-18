@@ -78,6 +78,7 @@ watch([countryId, signedIn, () => customer.value?.id], load, { immediate: true }
         <span>{{ item.name }} · {{ item.currency }}</span><strong>{{ n(item.points) }} pts</strong>
       </div>
     </section>
+    <h2 v-if="providers.length" class="country-label">Bookboll country points</h2>
     <div v-if="!countryId" class="rewards-notice"><Globe2 :size="20" />Choose a country to explore its rewards.</div>
     <div v-else-if="loading" class="rewards-loading" role="status">Loading rewards for {{ countryName }}…</div>
     <template v-else>
@@ -102,6 +103,7 @@ watch([countryId, signedIn, () => customer.value?.id], load, { immediate: true }
 </template>
 
 <style scoped>
+.country-label { margin-bottom:12px; font-size:18px; }
 .provider-balances { padding:18px; border:1px solid var(--border); border-radius:16px; margin-bottom:20px; }
 .provider-balances h2 { font-size:18px; margin:0; }
 .provider-balances p { font-size:14px; color:var(--muted); }

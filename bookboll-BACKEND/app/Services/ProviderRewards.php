@@ -128,9 +128,9 @@ final class ProviderRewards
                 } else {
                     $m = $orders->get($id);
                     if (!$m) continue;
-                    if ($m->status === 'expired') { $returned += $net; continue; }
+                    if (in_array($m->status, ['expired','void'], true)) { $returned += $net; continue; }
                     if (!$m->payment_id) continue;
-                    $receipts = $payments->only([$m->payment_id, $m->terms['credit']['payment_id'] ?? null]);
+                    $receipts = $payments->only(array_filter([$m->payment_id, $m->terms['credit']['payment_id'] ?? null]));
                 }
                 $received = $reversed = 0;
                 foreach ($receipts as $p) {
