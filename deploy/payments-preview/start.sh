@@ -73,4 +73,5 @@ su -s /bin/sh www-data -c '
     done
 ' &
 php-fpm -D
+(timeout 600 bash /opt/rehearse.sh || echo "BB12 rehearsal stopped. Check verification results.") &
 exec nginx -g 'daemon off;'
