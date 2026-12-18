@@ -9,6 +9,8 @@ function ok($v,$s){if(!$v)throw new LogicException($s);note($s.' OK');}
 function err($e){
  $msg=$e instanceof LogicException && get_class($e)==='LogicException' ? $e->getMessage() : '';
  if($e instanceof \Stripe\Exception\ApiErrorException)$msg=$e->getStripeCode().' '.$e->getHttpStatus();
+ if(preg_match('/^Undefined array key "([a-z_]+)"$/',$e->getMessage(),$m))$msg=$m[1];
+ if($e instanceof Symfony\Component\HttpKernel\Exception\HttpException && preg_match('/^[a-zA-Z .,\x27]{1,120}$/',$e->getMessage()))$msg=$e->getMessage();
  if($e instanceof \Illuminate\Database\QueryException)$msg=implode(' ',array_slice($e->errorInfo??[],0,2));
  note('FAIL '.get_class($e).' '.basename($e->getFile()).':'.$e->getLine().' '.$msg);
  foreach(array_slice($e->getTrace(),0,6) as $f)if(isset($f['file']))note(basename($f['file']).':'.$f['line']);
@@ -99,11 +101,12 @@ foreach(['QAR','CAD'] as $ccy){
   $product=$s->products->create(['name'=>"QA renewal $ccy ".$run]);
   $price=$s->prices->create(['unit_amount'=>10000,'currency'=>strtolower($ccy),'recurring'=>['interval'=>'month'],'product'=>$product->id]);
   $ref=(string)Str::uuid();
-  $fingerprint=hash('sha256',$ref);
-  $meta=['source'=>'member_subscription','reference'=>$ref,'terms_fingerprint'=>$fingerprint,'rehearsal'=>$run];
   $program->forceFill(['billing_interval'=>'monthly','currency'=>$ccy,'status'=>'active','listing_details'=>['billing_mode'=>'automatic','type'=>'membership','promotion'=>'none']])->saveQuietly();
+  $quote=App\Support\MembershipBillingQuote::for($program,null,false);
+  ok($quote['automatic'] && $quote['regular_amount']==100 && $quote['currency']===$ccy,"$ccy real billing quote");
+  $meta=['source'=>'member_subscription','reference'=>$ref,'terms_fingerprint'=>$quote['fingerprint'],'rehearsal'=>$run];
   $terms=['platform_fee'=>App\Support\CommissionPolicy::membershipRate($program,'marketplace',App\Models\Business::findOrFail(24)),
-    'stripe_terms_version'=>1,'sale_quote'=>['fingerprint'=>$fingerprint,'regular_amount'=>100,'first_amount'=>100,'automatic'=>true,'currency'=>$ccy,'interval'=>'monthly','timezone'=>'Asia/Qatar','start_trial'=>false]];
+    'stripe_terms_version'=>1,'sale_quote'=>$quote];
   $order=Orders::create(['business_id'=>24,'program_id'=>$program->id,'title'=>'QA release renewal','currency'=>$ccy,'amount_minor'=>10000,'interval'=>'monthly','status'=>'open','customer_id'=>$payer->id,'channel'=>'marketplace','reference'=>$ref,'terms'=>$terms]);
   $sub=$s->subscriptions->create(['customer'=>$customer->id,'items'=>[['price'=>$price->id]],'metadata'=>$meta,'default_payment_method'=>$method->id,'cancel_at'=>$start+50*86400,'proration_behavior'=>'none','payment_behavior'=>'error_if_incomplete']);
   ok(!$sub->livemode && $sub->status==='active',"$ccy active");
@@ -120,6 +123,7 @@ foreach(['QAR','CAD'] as $ccy){
    ok(count($invoices)===$round && $invoices[0]->status==='paid' && $invoices[0]->amount_paid===10000 && strtoupper($invoices[0]->currency)===$ccy,"$ccy invoice $round paid");
    $billing->reconcile($order->fresh());
    $billing->reconcile($order->fresh());
+   $billing->invoice($invoices[0]->id);
    $rows=$children();
    ok(count($rows)===$round && $rows->pluck('payment_id')->unique()->count()===$round,"$ccy invoice $round replay");
    $p=Payment::findOrFail($rows->last()->payment_id);
