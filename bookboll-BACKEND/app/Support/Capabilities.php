@@ -71,6 +71,7 @@ class Capabilities
     public const CONFIGURE_REWARDS = 'configure_rewards';
     public const ADJUST_POINTS = 'adjust_points';
     public const PAUSE_REWARDS = 'pause_rewards';
+    public const MANAGE_TAXES = 'manage_taxes';
     public const EXPORT_REWARDS = 'export_rewards';
     public const EXPORT_BOOKINGS      = 'export_bookings';
     public const EXPORT_PAYMENTS      = 'export_payments';
@@ -82,7 +83,7 @@ class Capabilities
     public static function all(): array
     {
         return [
-            self::VIEW_REWARDS,self::VIEW_POINTS,self::CONFIGURE_REWARDS,self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,
+            self::MANAGE_TAXES,self::VIEW_REWARDS,self::VIEW_POINTS,self::CONFIGURE_REWARDS,self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,
             self::VIEW_ANALYTICS,self::VIEW_PAYMENTS,self::VIEW_CUSTOMERS,self::VIEW_EVENTS,self::REFUND_CREDIT,self::REFUND_STRIPE,self::VIEW_CUSTOMER_WALLETS,self::MANAGE_CREDIT_HOLDS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS,
             self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::MANAGE_BOOKINGS,
             self::VIEW_SUBSCRIPTIONS, self::MANAGE_SUBSCRIPTIONS, self::MANAGE_CUSTOMERS,
@@ -171,7 +172,7 @@ class Capabilities
     /** @return string[] */
     public static function ownerCaps(): array
     {
-        return array_merge(self::managerCaps(), self::exports(), [self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,self::VIEW_WALLET,self::WITHDRAW_FUNDS,self::MANAGE_PAYOUTS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
+        return array_merge(self::managerCaps(), self::exports(), [self::MANAGE_TAXES,self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,self::VIEW_WALLET,self::WITHDRAW_FUNDS,self::MANAGE_PAYOUTS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
     }
 
     /**
@@ -231,7 +232,7 @@ class Capabilities
 
     public static function adminCaps(): array
     {
-        return array_values(array_diff(self::all(), [self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG]));
+        return array_values(array_diff(self::all(), [self::MANAGE_TAXES,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG]));
     }
 
     /** Hard role ceilings also apply to legacy stored grants. */
@@ -242,11 +243,11 @@ class Capabilities
             if ($role==='provider_admin') return self::ownerCaps();
             if ($role==='facility_admin') return array_values(array_diff(self::ownerCaps(),[self::MANAGE_PAYOUTS]));
             $base=$role==='provider_supervisor' ? [...self::supervisorCaps(), self::CONFIGURE_REWARDS] : (self::roleMap()[$role]??[]);
-            return array_merge($base,self::exports(),[self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
+            return array_merge($base,self::exports(),[self::MANAGE_TAXES,self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
         }
         if ($role==='data_room') return [self::VIEW_ANALYTICS];
         if ($role==='platform_viewer') return array_merge(self::roleMap()[$role],[self::VIEW_ANALYTICS,self::VIEW_WALLET,self::VIEW_CUSTOMER_WALLETS]);
-        if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
+        if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::MANAGE_TAXES,self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
         if ($role==='country_admin') return self::roleMap()[$role];
         return $role==='admin' ? self::adminCaps() : self::all();
     }

@@ -32,6 +32,7 @@ class ProviderSettingsService
             'notifications' => $this->notifications($user),
             // Said plainly, so the dashboard can show a read-only field rather
             // than an editable one that silently refuses.
+            'can_manage_taxes' => \App\Support\ProviderTaxAccess::businessId($user) !== null,
             'can_edit_business' => (bool) $this->ownedBusiness($user),
         ]);
     }

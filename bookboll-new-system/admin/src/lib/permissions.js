@@ -44,6 +44,7 @@ export const CAP = {
   CONFIGURE_REWARDS: 'configure_rewards',
   ADJUST_POINTS: 'adjust_points',
   PAUSE_REWARDS: 'pause_rewards',
+  MANAGE_TAXES: 'manage_taxes',
   EXPORT_REWARDS: 'export_rewards',
   MANAGE_PROMOCODES:    'manage_promocodes',    // Promotions
   MANAGE_WEBSITE:       'manage_website',       // My Website (site + tracking)
@@ -101,7 +102,7 @@ const MANAGER_CAPS = [
   ...SUPERVISOR_CAPS, CAP.CONFIGURE_REWARDS,
   CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.VIEW_ANALYTICS,
 ]
-const OWNER_CAPS = [CAP.EXPORT_REWARDS, CAP.PAUSE_REWARDS, CAP.ADJUST_POINTS, ...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
+const OWNER_CAPS = [CAP.MANAGE_TAXES, CAP.EXPORT_REWARDS, CAP.PAUSE_REWARDS, CAP.ADJUST_POINTS, ...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
 
 // Country Admin = super-equivalent BUT scoped to their countries, so they do NOT hold
 // the GLOBAL Bookboll-HQ content caps (one marketplace site/blog/catalog for everyone)
@@ -118,8 +119,8 @@ const ROLE_CAPS = {
   // ── Platform (Bookboll) ──
   super_admin:    ALL,
   // Spatie seed role used by admin@bookboll.com — same as super_admin in the shell.
-  admin:          ALL.filter(c => ![CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
-  country_admin:  ALL.filter(c => ![CAP.REFUND_STRIPE,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  admin:          ALL.filter(c => ![CAP.MANAGE_TAXES,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  country_admin:  ALL.filter(c => ![CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
   // Full platform powers (per the matrix), scoped to assigned venues/countries.
   // Owner-business website/blog/team/payouts and audit logs are NOT included;
   // event moderation + exports are granted per-person.
@@ -179,11 +180,11 @@ export function roleCeiling(role) {
     if (['provider_viewer','guard'].includes(role)) return [...VIEWER_CAPS,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS]
     if (role==='provider_admin') return [...OWNER_CAPS]
     if (role==='facility_admin') return OWNER_CAPS.filter(c=>c!==CAP.MANAGE_PAYOUTS)
-    return [...ROLE_CAPS[role],...(role==='provider_supervisor'?[CAP.CONFIGURE_REWARDS]:[]),...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
+    return [...ROLE_CAPS[role],CAP.MANAGE_TAXES,...(role==='provider_supervisor'?[CAP.CONFIGURE_REWARDS]:[]),...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
   }
   if(role==='data_room') return [CAP.VIEW_ANALYTICS]
   if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
-  if(role==='platform_staff') return ALL.filter(c=>![CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
+  if(role==='platform_staff') return ALL.filter(c=>![CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
   return ['admin','country_admin'].includes(role) ? ROLE_CAPS[role] : ALL
 }
 export const PLATFORM_DEPS = {
@@ -277,6 +278,7 @@ export const CAP_INFO = {
   [CAP.MANAGE_LISTINGS]:      { label: 'Manage venues & programs', group: 'Catalog',   side: 'both' },
   [CAP.VIEW_REWARDS]: { label: 'View loyalty programme', group: 'Loyalty rewards', side: 'provider' },
   [CAP.VIEW_POINTS]: { label: 'View customer points', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.MANAGE_TAXES]: { label: 'Manage tax groups (whole business)', group: 'Business settings', side: 'provider' },
   [CAP.CONFIGURE_REWARDS]: { label: 'Configure rewards', group: 'Loyalty rewards', side: 'provider' },
   [CAP.ADJUST_POINTS]: { label: 'Adjust points', group: 'Loyalty rewards', side: 'provider' },
   [CAP.PAUSE_REWARDS]: { label: 'Pause rewards', group: 'Loyalty rewards', side: 'provider' },

@@ -15,6 +15,7 @@ export const EMPTY_SETTINGS = {
   account: { name: '', phone: '', email: '', email_editable: false },
   notifications: { preferences: {}, available: [], always_on: [], not_offered: [] },
   can_edit_business: false,
+  can_manage_taxes: false,
 }
 
 /** Validation errors keyed by field, so the dashboard can show them in place. */
@@ -60,6 +61,7 @@ function normalizeSettings(data) {
       always_on: Array.isArray(notifications.always_on) ? notifications.always_on : [],
       not_offered: Array.isArray(notifications.not_offered) ? notifications.not_offered : [],
     },
+    can_manage_taxes: data?.can_manage_taxes === true,
     can_edit_business: data?.can_edit_business === true,
   }
 }

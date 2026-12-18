@@ -1,4 +1,6 @@
 <script setup>
+import { ReceiptText } from 'lucide-vue-next'
+import ProviderTaxSettings from '../components/ProviderTaxSettings.vue'
 import { ref, computed, onMounted } from 'vue'
 import { Settings as SettingsIcon, Bell, Shield, DollarSign, Globe as Globe2, Mail, Building2, User, FileText, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
 import { pushToast } from '../lib/toast.js'
@@ -208,6 +210,7 @@ async function doKeepPlan() {
 }
 
 const providerTab = ref('profile')
+const canManageTaxes = ref(false)
 const providerForm = ref({ business_name: '', description: '', phone: '', full_name: '', account_phone: '', email: '' })
 const saving = ref(false)
 const saved = ref(false)
@@ -231,6 +234,7 @@ const providerSaveHint = computed(() => {
 })
 
 function applyProviderSettings(settings) {
+  canManageTaxes.value = settings.can_manage_taxes
   canEditBusiness.value = settings.can_edit_business
   providerForm.value = {
     business_name: settings.business?.name || '',
@@ -456,10 +460,11 @@ async function changePassword() {
 
       <FeatureSearch />
 
-      <div class="grid" style="grid-template-columns: 240px 1fr;">
+      <div class="grid provider-settings">
         <div class="card" style="padding: 12px;">
           <div class="set-nav">
             <button type="button" class="set-item" :class="{active: providerTab==='profile'}" @click="providerTab='profile'"><Building2 :size="16" />Business Profile</button>
+            <button v-if="canManageTaxes" type="button" class="set-item" :class="{active: providerTab==='taxes'}" @click="providerTab='taxes'"><ReceiptText :size="16" />Taxes</button>
             <button type="button" class="set-item" :class="{active: providerTab==='account'}" @click="providerTab='account'"><User :size="16" />My Account</button>
             <button type="button" class="set-item" :class="{active: providerTab==='notifications'}" @click="providerTab='notifications'"><Bell :size="16" />Notifications</button>
             <button type="button" class="set-item" :class="{active: providerTab==='security'}" @click="providerTab='security'"><Shield :size="16" />Security</button>
@@ -467,7 +472,8 @@ async function changePassword() {
           </div>
         </div>
 
-        <div class="card" style="padding: 28px;">
+        <div class="card provider-content">
+          <ProviderTaxSettings v-if="providerTab==='taxes' && canManageTaxes" />
           <p v-if="providerLoading" class="muted" role="status">Loading your settings…</p>
 
           <!-- An API without these endpoints keeps the old read-only behaviour
@@ -615,6 +621,14 @@ async function changePassword() {
 </template>
 
 <style scoped>
+.provider-settings { grid-template-columns: 240px minmax(0,1fr); align-items: start; }
+.provider-content { min-width: 0; padding: 28px; }
+@media (max-width: 900px) {
+  .provider-settings { grid-template-columns: minmax(0,1fr); }
+  .provider-settings .set-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px,100%),1fr)); gap: 4px; }
+  .provider-settings .set-item { padding: 10px 6px; white-space: normal; text-align: start; font-size: 13px; gap: 6px; min-height: 44px; }
+  .provider-content { padding: 16px; }
+}
 h3 { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
 .muted { color: var(--text-muted); font-size: 13px; margin-bottom: 16px; }
 .plan-box { border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }

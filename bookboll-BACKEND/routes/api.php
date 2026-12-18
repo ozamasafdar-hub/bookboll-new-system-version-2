@@ -53,6 +53,7 @@ use App\Http\Controllers\MobileAppAdoptionController;
 use App\Http\Controllers\OwnSiteReviewController;
 use App\Http\Controllers\PromocodeController;
 use App\Http\Controllers\ProviderSettingsController;
+use App\Http\Controllers\ProviderTaxController;
 use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\OAuthBrokerController;
 use App\Http\Controllers\ReviewController;
@@ -169,6 +170,13 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
     Route::get('admin/mobile-app/adoption-report', [MobileAppAdoptionController::class, 'report'])
         ->name('admin.mobile-app.adoption-report');
 
+    Route::prefix('business/settings/taxes')->controller(ProviderTaxController::class)->group(function () {
+        Route::get('/', 'show');
+        Route::put('/', 'preferences');
+        Route::post('groups', 'save');
+        Route::put('groups/{group}', 'save')->whereNumber('group');
+        Route::delete('groups/{group}', 'remove')->whereNumber('group');
+    });
     Route::get('business/settings', [ProviderSettingsController::class, 'show'])->name('business.settings.show');
     Route::put('business/settings/profile', [ProviderSettingsController::class, 'updateBusiness'])->name('business.settings.profile');
     Route::put('business/settings/account', [ProviderSettingsController::class, 'updateAccount'])->name('business.settings.account');
