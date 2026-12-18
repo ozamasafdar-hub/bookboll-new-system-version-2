@@ -89,7 +89,7 @@ export function defaultBanners({ platform = true, brandName = '' } = {}) {
     return normalizeBanners([{
       heading: 'Play more. Hangout. Near you.',
       subheading: 'Book courts, join games and find classes in {city}.',
-      audience: 'out', action: 'signin', button_text: 'Sign in to earn rewards',
+      audience: 'out', action: 'signin', button_text: 'Sign in to Bookboll',
     }, recruitmentBanner()])
   }
   // An EXACT copy of the provider site's default hero (BusinessHome): brand

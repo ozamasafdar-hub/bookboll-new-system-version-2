@@ -24,6 +24,9 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
+            // Match the database default even before Eloquent reloads this
+            // instance. Access checks read the in-memory user in actingAs().
+            'status' => \App\Models\User::ACTIVE,
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),

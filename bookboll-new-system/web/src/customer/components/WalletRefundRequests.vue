@@ -13,8 +13,8 @@ const offers = computed(() => expanded.value ? props.requests : props.requests.s
 const amount = item => walletMoney(item.amount_minor,item.currency)
 const reference = item => item.payment_ids.map(paymentRef).join(', ')
 const options = [
-  { key:'credit', icon:Wallet, title:'Bookboll credit', text:'Spend immediately on Bookboll. You can’t return this credit to a card later.' },
-  { key:'card', icon:CreditCard, title:'Original card', text:'Request a refund to the card you paid with. The money stays reserved until the refund is processed.' }
+  { key:'credit', icon:Wallet, title:'Bookboll credit', text:'Spend on Bookboll. You can’t move this credit back to a card.' },
+  { key:'card', icon:CreditCard, title:'Original card', text:'Send the refund to the card you paid with.' }
 ]
 let openedTarget
 async function review(item) {

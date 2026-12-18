@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\{CustomerBookingCredit as Credit, User};
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 
 /** Read-only reconciliation. Filters apply to activity only, never to the protected total. */
 final class CustomerCreditPoolReport
@@ -11,6 +12,17 @@ final class CustomerCreditPoolReport
     public function __construct(private CustomerBookingCredit $credits, private BookbollCreditStatement $statement) {}
 
     public function show(array $filters, User $actor): array
+    {
+        // A card webhook can settle between reading the pool and summing its
+        // activity. Compare all three views at the same committed point in time.
+        if (DB::transactionLevel() > 0) return $this->snapshot($filters, $actor);
+        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+            DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        return DB::transaction(fn () => $this->snapshot($filters, $actor));
+    }
+
+    private function snapshot(array $filters, User $actor): array
     {
         $pool = $this->credits->protectedPool();
         $customers = User::whereIn('id', Credit::select('user_id'))->get(['id','name'])->keyBy('id');

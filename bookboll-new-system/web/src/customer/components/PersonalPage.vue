@@ -20,10 +20,14 @@ async function revealCurrentPage() {
 onMounted(revealCurrentPage)
 watch(() => route.path, revealCurrentPage)
 watch(navigationBar, revealCurrentPage)
+const current = computed(() => {
+  const path = route.path.replace(/^\/ar(?=\/)/, '')
+  return path === '/my-credit-wallet' ? '/my-wallet' : path
+})
 const links = computed(() => [
   { to: '/my-bookings', label: 'Bookings' },
   { to: '/my-memberships', label: 'Memberships' },
-  ...(!isWhiteLabel.value ? [{ to: '/my-credit-wallet', label: 'Wallet' }] : []),
+  ...(!isWhiteLabel.value ? [{ to: '/my-wallet', label: 'Wallet' }] : []),
   ...(brandShows('events') ? [{ to: '/my-games', label: 'Events' }] : []),
   ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: 'Communities' }, { to: `/u/${customer.value?.id}`, label: 'My profile' }] : []),
   ...(!isWhiteLabel.value ? [{ to:'/my-documents', label:'Documents' }] : []),
@@ -37,7 +41,7 @@ const links = computed(() => [
       <div class="personal-actions"><button v-if="download?.available.value" type="button" class="personal-button" @click="download.open()"><Smartphone :size="17" />Get the app</button><slot name="actions" /></div>
     </header>
     <nav v-if="navigation && isCustomer" ref="navigationBar" class="personal-nav" aria-label="My account pages">
-      <router-link v-for="link in links" :key="link.to" :to="link.to" :class="{ selected: route.path.replace(/^\/ar(?=\/)/, '') === link.to }">{{ link.label }}</router-link>
+      <router-link v-for="link in links" :key="link.to" :to="link.to" :class="{ selected: current === link.to }" :aria-current="current === link.to ? 'page' : undefined">{{ link.label }}</router-link>
     </nav>
     <slot />
   </div>
