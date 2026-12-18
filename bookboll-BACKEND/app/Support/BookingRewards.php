@@ -10,7 +10,7 @@ final class BookingRewards
     public static function snapshot(Booking $booking): void
     {
         $country = LoyaltyCountry::countryForVenue(Venue::find($booking->venue_id));
-        $program = $country ? LoyaltyCountry::program($country) : null;
+        $program = $country && !config('loyalty.stop_marketplace_earning') ? LoyaltyCountry::program($country) : null;
         $eligible = $program && $booking->user_id
             && ($booking->creation_context['channel'] ?? BookingProvenance::originChannel($booking)) === 'marketplace'
             && $booking->record_purpose === BookingPurpose::SALE

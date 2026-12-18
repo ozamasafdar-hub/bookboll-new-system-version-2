@@ -2,7 +2,7 @@
 import CommunityCard from '../components/CommunityCard.vue'
 import { popularCommunities } from '../../lib/communityPresentation.js'
 import { ref, computed, watch, onMounted } from 'vue'
-import { selectedCity, selectedCountry, isCustomer, customer, loadCustomerLoyalty } from '../../lib/customerSession.js'
+import { selectedCity, selectedCountry, isCustomer } from '../../lib/customerSession.js'
 import { loadFacilities, loadPrograms } from '../../customer/data.js'
 import { loadGames, gamesEnabled } from '../../customer/apiGames.js'
 import { brandShows, isWhiteLabel, activeBrand, platformBrand, isBrandPreview } from '../../lib/brand.js'
@@ -33,17 +33,11 @@ const heroBanners = computed(() => {
   const src = isWhiteLabel.value ? (activeBrand.value?.banners || []) : (platformBrand.value?.banners || [])
   return visibleBanners(src.length || isWhiteLabel.value ? src : defaultBanners({ platform: true }), { signedIn: isCustomer.value, countryId: selectedCountry.value?.id, cityId: selectedCity.value?.id })
 })
-// A system "loyalty" slide is shown FIRST for signed-in apex customers (rewards = platform-only).
-const customerFirstName = computed(() => (customer.value?.full_name || '').split(' ')[0] || '')
-const loyaltySlide = computed(() => (isCustomer.value && loyalty.value && !isWhiteLabel.value) ? { id: '__loyalty', kind: 'loyalty' } : null)
-const slides = computed(() => loyaltySlide.value ? [loyaltySlide.value, ...heroBanners.value] : heroBanners.value)
-
 const showAllFaqs = ref(false)
 const facilities = ref([])
 const programs = ref([])
 const games = ref([])
 const communities = ref([])
-const loyalty = ref(null)
 const loading = ref(true)
 const venueCategories = computed(() => [
   { key: 'all', label: 'All Venues', count: facilities.value.length, photos: sampleListingPhotos(facilities.value), to: '/facilities' },
@@ -59,15 +53,6 @@ const popularCities = ref([])
 // or the provider's own on their white-label site.
 const blogPosts = ref([])
 let loadId = 0
-let loyaltyLoadId = 0
-async function refreshLoyalty() {
-  const current = ++loyaltyLoadId
-  const countryId = selectedCountry.value?.id
-  const customerId = customer.value?.id
-  loyalty.value = null
-  const result = isCustomer.value ? await loadCustomerLoyalty(countryId) : null
-  if (current === loyaltyLoadId && countryId === selectedCountry.value?.id && customerId === customer.value?.id) loyalty.value = result
-}
 async function load() {
   if (isWhiteLabel.value) return
   const current = ++loadId
@@ -79,7 +64,6 @@ async function load() {
   ])
   if (current !== loadId) return
   facilities.value = f; programs.value = p; games.value = g; communities.value = popularCommunities(cm)
-  await refreshLoyalty()
   if (current === loadId) loading.value = false
 }
 onMounted(async () => {
@@ -110,7 +94,7 @@ const cityMemberships = computed(() => {
 // Marketplace FAQ — apex only (a provider's white-label site must not carry Bookboll
 // marketplace answers; those pages are noindex anyway). Every answer is product-accurate:
 // payment options vary per venue, the deposit is PART of the listed price (never a fee on
-// top), free trials are once per business, rewards are a marketplace-only mechanic,
+// top), free trials are once per business, rewards depend on the business,
 // hosted-event money goes to the HOST, and cancellation terms sit with the venue/host.
 const faqs = computed(() => {
   if (isWhiteLabel.value) return []
@@ -126,12 +110,12 @@ const faqs = computed(() => {
     { q: 'Does Bookboll add booking fees for customers?',
       a: 'No. You pay the venue\'s listed price — Bookboll doesn\'t add service or booking fees on top at checkout.' },
     { q: 'How do I join an academy?', a: 'Open the membership listing to see its price, choose your plan and pay online.' },
-    { q: 'What are Bookboll Rewards points?',
-      a: 'Visit My Rewards to see the program for your selected country, your confirmed points and the earning rules. Rates and ranks can differ by country. The rewards page also explains redemption availability; venue-booking redemption is not available yet.' },
+    { q: 'How do rewards work?',
+      a: 'Earn points on eligible bookings and memberships. Open My rewards to see what you can save with each business.' },
     { q: 'Can I play even if I don\'t have a group?',
       a: 'Yes. Browse player-hosted games, hangouts and tournaments near you. Some events are instant join — your spot is confirmed the moment you join — while others need the host to approve your request first; each event page says which. You can also host your own game at any bookable venue.' },
     { q: 'How do I pay for a hosted game or tournament?',
-      a: 'The event shows either full online payment or a deposit online with the rest paid to the host on arrival. Leave at least 48 hours before play to receive a full online payment back as Bookboll credit. Deposits are non-refundable if you leave. If the event is cancelled, all online payments return as credit.' },
+      a: 'The event shows either full online payment or a deposit online with the rest paid to the host on arrival. Leave at least 48 hours before play to receive a full online payment back as Bookboll credit. Deposits are non-refundable if you leave. If the event is cancelled, check My wallet for your refund, including deposits.' },
     { q: 'Who manages academy memberships?', a: 'Pay online and manage your plan in My memberships. Your academy records attendance.' },
     { q: 'Can I cancel or change a booking?',
       a: 'Cancellation and refund terms are agreed between you and the venue or host, so they aren\'t the same everywhere. Check the listing and our Terms page, and contact the venue directly if your plans change.' },
@@ -154,7 +138,6 @@ useSeo(() => {
     ].filter(Boolean),
   }
 })
-watch(() => customer.value?.id, refreshLoyalty)
 </script>
 
 <template>
@@ -163,17 +146,11 @@ watch(() => customer.value?.id, refreshLoyalty)
   <BusinessHome v-if="isWhiteLabel" />
   <div v-else class="home">
     <h1 class="home-page-title">Book venues, join events and discover communities{{ selectedCity?.name ? ` in ${selectedCity.name}` : ' near you' }}</h1>
-    <!-- Customizable hero slideshow (super admin → marketplace; provider → their site).
-         Filtered by audience (signed-in / signed-out / everyone) + geo (country/city).
-         A system "loyalty" slide is prepended FIRST for signed-in apex customers
-         (rewards are a platform mechanic, not shown on white-label sites). When there
-         are no slides at all, the default welcome hero below shows instead. -->
-    <HeroSlideshow v-if="slides.length" :banners="slides" :city="selectedCity?.name"
-      :loyalty="loyalty" :customer-name="customerFirstName" />
+    <HeroSlideshow v-if="heroBanners.length" :banners="heroBanners" :city="selectedCity?.name" />
 
     <section v-else class="welcome" aria-label="Welcome to Bookboll">
       <div><h2>More ways to play{{ selectedCity?.name ? ` in ${selectedCity.name}` : ' near you' }}.</h2><p>Book courts, join games and find your next class.</p></div>
-      <router-link v-if="!isCustomer" to="/account" class="welcome-cta"><Sparkles :size="16" /> Sign in to earn rewards</router-link>
+      <router-link v-if="!isCustomer" to="/account" class="welcome-cta"><Sparkles :size="16" /> Sign in to Bookboll</router-link>
     </section>
 
     <div v-if="loading" class="home-loading">Loading what's near you…</div>

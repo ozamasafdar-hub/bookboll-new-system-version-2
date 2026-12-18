@@ -11,20 +11,12 @@ import { businessHomeUrl } from '../../lib/crossApp.js'
 import { sanitizeHtml } from '../../lib/blog.js'
 import { selectedCountry, customer, isCustomer } from '../../lib/customerSession.js'
 import { activeBrand, platformBrand } from '../../lib/brand.js'
-import { Shield, Star, Flame, Crown, ArrowRight } from 'lucide-vue-next'
+import { ArrowRight } from 'lucide-vue-next'
 
 const props = defineProps({
   banners: { type: Array, default: () => [] },
   city: { type: String, default: '' },
-  loyalty: { type: Object, default: null },     // system loyalty slide data (signed-in apex)
-  customerName: { type: String, default: '' },
 })
-
-const TIER_ICON = {
-  Bronze: Shield, Silver: Star, Gold: Flame, Platinum: Crown,
-  Rookie: Shield, Legend: Flame, GOAT: Crown,
-}
-function tierIcon(n) { return TIER_ICON[n] || Shield }
 
 const idx = ref(0)
 const cur = computed(() => props.banners[idx.value] || props.banners[0] || null)
@@ -66,23 +58,7 @@ const btnStyle = computed(() => {
 
 <template>
   <div v-if="cur" class="hs" @mouseenter="stop" @mouseleave="start" @focusin="stop" @focusout="start">
-    <!-- System loyalty slide (signed-in apex customers) -->
-    <div v-if="cur.kind === 'loyalty' && loyalty" class="hs-loy" :style="{ '--tbg': loyalty.tier.bg }">
-      <div class="hs-loy-badge" :style="{ color: loyalty.tier.color }"><component :is="tierIcon(loyalty.tier.name)" :size="30" /></div>
-      <div class="hs-loy-info">
-        <div class="hs-loy-hi">Hey {{ customerName || 'there' }}!</div>
-        <div class="hs-loy-rank">You're a <strong>{{ loyalty.tier.name }}</strong></div>
-        <div class="hs-loy-points">{{ loyalty.points.toLocaleString() }} points · {{ loyalty.lifetime.toLocaleString() }} earned all-time</div>
-        <div v-if="loyalty.next" class="hs-loy-progress">
-          <div class="hs-loy-bar"><div class="hs-loy-fill" :style="{ width: loyalty.progress + '%' }"></div></div>
-          <div class="hs-loy-next">{{ (loyalty.next.threshold - loyalty.lifetime).toLocaleString() }} points to {{ loyalty.next.name }}</div>
-        </div>
-        <div v-else class="hs-loy-next"><Crown :size="14" /> You've reached the top rank!</div>
-      </div>
-      <router-link to="/rewards" class="hs-loy-link">My Rewards <ArrowRight :size="15" /></router-link>
-    </div>
-    <!-- Normal banner slide -->
-    <div v-else class="hs-slide" :class="{ 'hs-img': !!cur.image, 'hs-plain': !cur.image && !cur.bg, 'hs-center': cur.layout === 'center' }" :style="slideStyle">
+    <div class="hs-slide" :class="{ 'hs-img': !!cur.image, 'hs-plain': !cur.image && !cur.bg, 'hs-center': cur.layout === 'center' }" :style="slideStyle">
       <div v-if="cur.image" class="hs-scrim"></div>
       <div class="hs-content">
         <div class="hs-lead">
@@ -144,32 +120,10 @@ const btnStyle = computed(() => {
 .hs-brandmono { width: 72px; height: 72px; border-radius: 18px; background: rgba(255,255,255,.16); color: #fff; font-size: 26px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .hs-btn:hover { opacity: .94; }
 
-/* System loyalty slide */
-.hs-loy { position: relative; min-height: 168px; overflow: hidden; display: flex; align-items: center; gap: 18px; background: linear-gradient(135deg, #0f172a, #1e293b); color: #fff; padding: 22px 60px; }
-.hs-loy::after { content: ''; position: absolute; inset-inline-end: -40px; top: -40px; width: 180px; height: 180px; background: var(--tbg); opacity: .15; border-radius: 50%; }
-.hs-loy-badge { width: 70px; height: 70px; border-radius: 20px; background: var(--tbg); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 6px 20px rgba(0,0,0,.3); z-index: 1; }
-.hs-loy-info { flex: 1; min-width: 0; z-index: 1; }
-.hs-loy-hi { font-size: 14px; opacity: .85; }
-.hs-loy-rank { font-size: 22px; font-weight: 800; margin: 2px 0; }
-.hs-loy-rank strong { color: #fbbf24; }
-.hs-loy-points { font-size: 13px; opacity: .8; }
-.hs-loy-progress { margin-top: 10px; max-width: 360px; }
-.hs-loy-bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.15); overflow: hidden; }
-.hs-loy-fill { height: 100%; background: linear-gradient(90deg, #fbbf24, #f59e0b); border-radius: 999px; }
-.hs-loy-next { font-size: 12px; opacity: .85; margin-top: 6px; display: inline-flex; align-items: center; gap: 5px; }
-.hs-loy-link { display: inline-flex; align-items: center; gap: 5px; color: #fff; text-decoration: none; font-weight: 700; font-size: 13.5px; background: rgba(255,255,255,.12); padding: 9px 16px; border-radius: 999px; flex-shrink: 0; z-index: 1; white-space: nowrap; }
-.hs-loy-link:hover { background: rgba(255,255,255,.2); }
 @media (max-width: 560px) {
   /* badge + rank on row 1 (info fills the width so "You're a Rookie" stays on one
      line), then "My Rewards" on its own full-width row — it was crushing the info
      column into an ugly 3-line wrap. */
-  .hs-loy { padding: 18px 18px 34px; gap: 14px; flex-wrap: wrap; align-items: center; min-height: 0; }
-  .hs-loy-badge { width: 54px; height: 54px; border-radius: 15px; }
-  .hs-loy-hi { font-size: 13px; }
-  .hs-loy-rank { font-size: 19px; }
-  .hs-loy-points { font-size: 12px; }
-  .hs-loy-progress { max-width: none; margin-top: 8px; }
-  .hs-loy-link { flex: 0 0 100%; justify-content: center; margin-top: 2px; font-size: 14px; }
 }
 
 .hs-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 50%; border: none; background: rgba(255,255,255,.85); color: #0f172a; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 2; }

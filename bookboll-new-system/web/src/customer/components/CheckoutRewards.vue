@@ -65,17 +65,15 @@ watch(scope,load,{immediate:true,flush:'sync'})
 onBeforeUnmount(() => { generation++; clearTimeout(expiryTimer) })
 </script>
 <template>
-  <section v-if="active && isCustomer" class="checkout-rewards" aria-label="Use Bookboll rewards">
-    <div class="cr-head"><Gift :size="20" /><div><h3>Use your rewards</h3><p v-if="balance !== null">{{ n(balance) }} points available in this country</p></div></div>
+  <section v-if="active && isCustomer && (quote || (balance > 0 && retryable))" class="checkout-rewards" aria-label="Use Bookboll rewards">
+    <div class="cr-head"><Gift :size="20" /><div><h3>Previous Bookboll points</h3><p v-if="balance !== null">{{ n(balance) }} pts available</p></div></div>
     <p v-if="loading" role="status">Checking your points…</p>
     <template v-else-if="quote">
-      <p>Your eligible points discount: <strong>{{ currency }} {{ n(quote.amount) }}</strong> using {{ n(quote.points) }} points.</p>
+      <p>Save <strong>{{ currency }} {{ n(quote.amount) }}</strong> on this payment.</p>
       <button type="button" class="cr-apply" :class="{applied:modelValue}" :aria-pressed="!!modelValue" @click="toggle"><Check v-if="modelValue" :size="16" />{{ modelValue ? 'Points applied · Remove' : `Use ${n(quote.points)} points` }}</button>
-      <small>Bookboll funds this discount, so it cannot exceed our eligible fee for this checkout ({{ currency }} {{ n(quote.share) }}). Your available points and country limits may reduce it further. The facility or host keeps their share.</small>
     </template>
     <p v-else>{{ message }}</p>
-    <small v-if="!quote">Rewards come from Bookboll's fee, not the facility's earnings. Each eligible checkout shows how much your points can save before you pay.</small>
-    <div class="cr-links"><button v-if="retryable" type="button" @click="load"><RotateCcw :size="13" /> Check again</button><router-link to="/rewards" target="_blank" rel="noopener">How rewards work</router-link></div>
+    <div class="cr-links"><button v-if="retryable" type="button" @click="load"><RotateCcw :size="13" /> Check again</button><router-link to="/rewards" target="_blank" rel="noopener">My rewards</router-link></div>
   </section>
 </template>
 <style scoped>

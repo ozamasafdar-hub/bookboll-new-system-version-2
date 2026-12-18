@@ -139,11 +139,11 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
       <button class="personal-button primary" @click="ensureSignedIn()">Sign in</button>
     </section>
     <div v-else class="mw" :aria-busy="loading">
-      <router-link v-if="!isWhiteLabel" class="wallet-rewards" to="/my-wallet/rewards">
-        <Trophy :size="21" aria-hidden="true" /><span>My rewards<small>Provider points and discounts</small></span><ChevronRight :size="18" />
-      </router-link>
       <WalletRefundRequests :key="customer.id" :requests="requests" :loading="loading" :target="String($route.query.refund || '')"
         @saved="choiceSaved" @reload="load"/>
+      <router-link v-if="!isWhiteLabel" class="wallet-rewards" to="/my-wallet/rewards">
+        <Trophy :size="21" aria-hidden="true" /><span>My rewards<small>Points and discounts by business</small></span><ChevronRight :size="18" />
+      </router-link>
       <div v-if="error" class="notice" role="alert">
         <CircleAlert :size="19"/><div><strong>Couldn’t refresh your wallet</strong>
           <p>{{ balances.length ? 'The amounts below may be out of date.' : error }}</p></div>
@@ -255,8 +255,8 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
           </details>
           <details>
             <summary><CircleHelp :size="18"/>Refund help<ChevronRight :size="16"/></summary>
-            <p>Open a refund to see its status and copy the payment reference. Include it when contacting support.</p>
-            <p>Choose a destination above for new refund requests. Accepted credit stays in your wallet. For older unused refund credit, contact Bookboll to check eligibility.</p>
+            <p>Choose where to receive eligible refunds above. Once accepted, credit stays in your wallet.</p>
+            <p>For older unused credit, send support the reference from your refund.</p>
             <a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact Bookboll on Instagram <ArrowUpRight :size="15"/></a>
           </details>
         </aside>
@@ -268,7 +268,9 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 <style scoped>
 .wallet-rewards { display:flex; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--border); border-radius:14px; background:color-mix(in srgb,#f59e0b 8%,transparent); color:inherit; font-weight:700; margin-bottom:14px; }
 .wallet-rewards span { flex:1 }
-.wallet-rewards small { display:block; font-weight:400; margin-top:3px; color:var(--muted); }
+.wallet-rewards > svg:first-child { color:var(--warning-ink,var(--text)); }
+.wallet-rewards:focus-visible { outline:3px solid var(--brand-ink); outline-offset:3px; }
+.wallet-rewards small { display:block; font-weight:400; margin-top:3px; color:var(--text-muted); }
 .wallet-rewards:hover { border-color:currentColor }
 .wallet-page :deep(.personal-header) { align-items:center; margin-bottom:16px }
 .mw { font-variant-numeric:tabular-nums; line-height:1.45; font-size:14px; color:var(--text) }

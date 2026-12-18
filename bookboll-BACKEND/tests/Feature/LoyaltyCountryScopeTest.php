@@ -173,3 +173,17 @@ it('reads the customer from the token and ignores any id in the request', functi
 
     expect($res->json('data.balance'))->toBe(10);
 });
+
+it('lists only the signed-in customer’s previous countries without mixing points with provider rewards', function () {
+    $u = User::factory()->create();
+    award(User::factory()->create(), 300, PAKISTAN);
+    award($u, 100, QATAR);
+    award($u, 50, QATAR);
+    config(['loyalty.stop_marketplace_earning' => true]);
+    $this->actingAs($u)->getJson('/api/customer/provider-rewards')->assertOk()
+        ->assertJsonCount(0, 'data.accounts')
+        ->assertJsonCount(1, 'data.previous_countries')
+        ->assertJsonPath('data.previous_countries.0.id', QATAR);
+    $this->getJson('/api/customer/loyalty?country_id='.QATAR)->assertOk()
+        ->assertJsonPath('data.balance', 150);
+});

@@ -42,7 +42,12 @@ final class ProviderRewards
                 ->orderByDesc('revision')->value('published');
             $account->factor = Money::factor($account->currency);
         }
-        return sendSuccess('Provider points', ['accounts' => $accounts]);
+        // Show the archive only to customers with personal history. Balances
+        // still come from the country ledger on demand, including lot expiry.
+        $countries = isset($filter['business_id']) ? [] : DB::table('loyalty_points as p')
+            ->join('countries as c', 'p.country_id', 'c.id')
+            ->where('p.user_id', $user->id)->distinct()->orderBy('c.name')->get(['c.id', 'c.name']);
+        return sendSuccess('Provider points', ['accounts' => $accounts, 'previous_countries' => $countries]);
     }
 
     public function preview(Request $request)

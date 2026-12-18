@@ -385,3 +385,15 @@ it('rejects retired plan-specific fee fields instead of pretending to save them'
     }
     expect(app(MarketSettings::class)->websiteRate())->toBe(10.0);
 });
+
+it('retires marketplace earning on new sales without changing an existing booking promise', function () {
+    LoyaltyProgram::create(array_merge(LoyaltyProgram::defaults(), ['earn_rate' => 3]));
+    config(['loyalty.stop_marketplace_earning' => false]);
+    $old = rewardsBooking($this);
+    config(['loyalty.stop_marketplace_earning' => true]);
+    $new = rewardsBooking($this);
+    expect($new->loyalty_points_earned)->toBe(0)
+        ->and($old->fresh()->loyalty_points_earned)->toBe(300);
+    $old->user->addLoyaltyPoints(300, $old->id);
+    expect($old->user->loyaltyPoints()->sum('points'))->toEqual(300);
+});

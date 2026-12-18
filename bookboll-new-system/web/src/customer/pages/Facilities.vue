@@ -32,7 +32,7 @@ const faqs = computed(() => {
     { q: 'Can I cancel or reschedule a venue booking?',
       a: 'Cancellation and refund terms are set by each venue, not by Bookboll — check the listing and our Terms page, and contact the venue directly if your plans change.' },
     { q: 'Do venue bookings earn rewards?',
-      a: 'Yes — bookings on the Bookboll marketplace earn Bookboll Rewards points, which you can redeem at checkout for money off future venue bookings where redemption is available.' },
+      a: 'Participating businesses offer points on eligible bookings. Checkout shows your discount before you pay.' },
     { q: 'Will I get a booking confirmation?',
       a: 'Your confirmation appears in your account instantly. Depending on the venue\'s settings and your notification preferences, updates can also arrive by email, SMS or WhatsApp — you can manage your preferences from your account.' },
   ]
