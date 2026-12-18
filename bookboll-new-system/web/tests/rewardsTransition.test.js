@@ -11,6 +11,7 @@ test('provider accounts lead and old country history stays optional', () => {
   assert.match(rewards,/loadCustomerRewards\(id\)/)
   assert.doesNotMatch(rewards,/loyalty-config|rewards-ladder|earning multiplier/)
   assert.doesNotMatch(page('pages/CustomerHome')+page('components/HeroSlideshow'),/loyaltySlide|loadCustomerLoyalty|hs-loy/)
+  assert.doesNotMatch(page('pages/CityVenues')+page('pages/Terms'),/marketplace earn rewards points|redemption stays capped/)
   assert.match(page('components/CheckoutRewards'),/quote \|\| \(balance > 0 && retryable\)/)
 })
 test('refund decisions come before rewards and remain separate from points', () => {

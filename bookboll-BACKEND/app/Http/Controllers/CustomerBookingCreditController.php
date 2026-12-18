@@ -33,7 +33,8 @@ class CustomerBookingCreditController extends Controller
         $request->validate(['confirmed'=>'required|accepted','destination'=>'sometimes|in:credit,card',
             'amount_minor'=>'required_if:destination,credit|integer|min:1','currency'=>'required_if:destination,credit|string|size:3']);
         $prior = \App\Models\CustomerCreditBankRefund::whereKey($attempt)
-            ->where('requested_by',$request->user()->id)
+            ->where(fn($q)=>$q->where('requested_by',$request->user()->id)
+                ->orWhere('reason',\App\Services\RefundCardDelivery::DEADLINE_REASON))
             ->whereHas('credit',fn($q)=>$q->where('user_id',$request->user()->id))->firstOrFail();
         abort_unless(in_array($prior->status,['failed','canceled'],true),409,'This return cannot be retried.');
         if ($request->input('destination')==='credit') {

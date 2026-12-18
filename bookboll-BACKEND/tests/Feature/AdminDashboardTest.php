@@ -82,6 +82,7 @@ function placeBooking(Listing $court, float $price, string $status = 'confirmed'
  ---------------------------------------------------------------------------*/
 
 it('is reachable only by a super admin', function () {
+    $this->withoutVite();
     $customer = User::factory()->create(['status' => User::ACTIVE]);
     $customer->assignRole('customer');
 

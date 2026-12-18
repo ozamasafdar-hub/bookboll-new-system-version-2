@@ -1092,7 +1092,38 @@ it('denies provider refunds and lets admins assign fees independently of the req
 })->with([['provider',4000,400],['bookboll',3400,-200]]);
 
 
-function prepareCardDelivery($t): \App\Models\CustomerBookingCredit {
+it('honours only recorded card deadlines, with reserves intact and no duplicate delivery', function ($scenario) {
+    $this->freezeTime();
+    config(['refund_decisions.fallback_days'=>$scenario==='legacy' ? 0 : 7]);
+    $lot=prepareCardDelivery($this, false);
+    config(['refund_decisions.fallback_days'=>7]);
+    $worker=app(\App\Services\RefundCardDelivery::class);
+    $decisions=app(\App\Services\RefundDecisions::class);
+    $due=$decisions->pending($this->customer)[0]['auto_card_at'];
+    expect($due)->toBe($scenario==='legacy' ? null : now()->timestamp + 7*86400);
+    $this->travel(6)->days();
+    $worker->run();
+    expect($lot->bankRefunds()->count())->toBe(0);
+    if ($scenario==='chosen') $decisions->choose($this->customer,$lot->refund_id,'credit');
+    if ($scenario==='held') $lot->update(['blocked_at'=>now()]);
+    $this->travel(1)->day();
+    $this->gateway->resultStatus='pending';
+    $worker->run();
+    $worker->run();
+    $decision=$lot->fresh()->payment->paymentRefund->credit_context['decision'];
+    expect(app(\App\Services\CustomerBookingCredit::class)->protectedPool()['protected_minor'])->toBe(4000);
+    if ($scenario !== 'due') {
+        expect($decision['state'])->toBe($scenario==='chosen' ? 'credit_accepted' : 'awaiting_decision')
+            ->and($lot->bankRefunds()->count())->toBe(0);
+        return;
+    }
+    expect($decision['state'])->toBe('card_requested')->and($decision['decided_by'])->toBeNull()
+        ->and($decision['decision_source'])->toBe('deadline')
+        ->and($lot->bankRefunds()->sole()->reason)->toBe(\App\Services\RefundCardDelivery::DEADLINE_REASON)
+        ->and($lot->bankRefunds()->sole()->status)->toBe('pending');
+})->with(['legacy','held','chosen','due']);
+
+function prepareCardDelivery($t, bool $choose=true): \App\Models\CustomerBookingCredit {
     config(['refund_decisions.enabled'=>true,'refund_decisions.deliver_cards'=>true]);
     fundedCreditRefundFixture($t,true);
     $t->postJson('/api/admin/payments/'.$t->payment->id.'/refund',[
@@ -1100,9 +1131,24 @@ function prepareCardDelivery($t): \App\Models\CustomerBookingCredit {
         'requested_for'=>'provider','delivery_method'=>'bookboll_credit',
     ])->assertOk();
     $lot=\App\Models\CustomerBookingCredit::sole();
-    app(\App\Services\RefundDecisions::class)->choose($t->customer,$lot->refund_id,'card');
+    if ($choose) app(\App\Services\RefundDecisions::class)->choose($t->customer,$lot->refund_id,'card');
     return $lot;
 }
+
+it('lets only the payer recover a failed deadline return and never backdates consent',function(){
+    config(['refund_decisions.fallback_days'=>7]);
+    $lot=prepareCardDelivery($this,false);
+    $this->travel(8)->days();
+    $this->gateway->resultStatus='failed';
+    app(\App\Services\RefundCardDelivery::class)->run();
+    $first=$lot->bankRefunds()->sole();
+    $url='/api/customer/booking-credits/card-returns/'.$first->id.'/retry';
+    $body=['confirmed'=>true,'destination'=>'credit','amount_minor'=>10000,'currency'=>'QAR'];
+    $this->actingAs($this->owner)->postJson($url,$body)->assertNotFound();
+    $this->actingAs($this->customer)->postJson($url,$body)->assertOk();
+    expect(\App\Services\RefundDecisions::state($lot->fresh()))->toBe('credit_accepted')
+        ->and($this->gateway->calls)->toBe(1);
+});
 
 it('delivers card choices once and restores the reserve on late failure before explicit credit acceptance',function(){
     $lot=prepareCardDelivery($this);

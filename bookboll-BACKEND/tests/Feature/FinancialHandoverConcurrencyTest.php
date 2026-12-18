@@ -32,9 +32,17 @@ afterEach(function(){
     Business::whereIn('id',array_map(fn($b)=>$b->id,$this->owners))->delete();User::whereIn('id',$this->users)->delete();
 });
 function contendHandover($t,array $actions):array{
-    $start=(string)(microtime(true)+1);$jobs=array_map(fn($action)=>new Process([PHP_BINARY,base_path('tests/Support/handover-concurrency-worker.php'),(string)$t->proposal->id,$action,$start],base_path(),timeout:20),$actions);
+    $start=(string)(microtime(true)+1);$jobs=array_map(fn($action)=>new Process([PHP_BINARY,'-d','display_errors=stderr',base_path('tests/Support/handover-concurrency-worker.php'),(string)$t->proposal->id,$action,$start],base_path(),timeout:20),$actions);
     foreach($jobs as $job)$job->start();$results=[];
-    foreach($jobs as $job){$job->wait();expect($job->getExitCode())->toBe(0,$job->getErrorOutput().$job->getOutput());$results[]=json_decode($job->getOutput(),true,512,JSON_THROW_ON_ERROR);}
+    foreach ($jobs as $job) {
+        $job->wait();
+        $output = $job->getOutput();
+        $diagnostics = $job->getErrorOutput().$output;
+        expect($job->getExitCode())->toBe(0, $diagnostics);
+        $result = json_decode($output, true);
+        expect($result['result'] ?? null)->toBeIn(['completed','blocked'], $diagnostics);
+        $results[] = $result;
+    }
     return $results;
 }
 it('cannot reserve a provider payout and transfer the same cleared share concurrently',function($actions){

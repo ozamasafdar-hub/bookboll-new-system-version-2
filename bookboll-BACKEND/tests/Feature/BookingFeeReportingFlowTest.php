@@ -986,3 +986,13 @@ it('exposes timed payment status only for selected unpaid bookings and clears it
     \App\Services\BookingPaymentDeadlines::attachStatus([$a=$a->fresh()]);
     expect($a->getRelation('timedPaymentState'))->toBe([]);
 });
+
+it('rejects a below-minimum amount before issuing single or shared links',function(){
+    $a=shareableArrival($this);
+    $this->actingAs($this->owner);
+    $this->postJson('/api/admin/bookings/shared-payment-link',['booking_ids'=>[$a->id],'amount'=>1.99])->assertStatus(422);
+    $this->postJson('/api/admin/bookings/dashboard-payment-link',['booking_id'=>$a->id,'amount'=>1.99])->assertStatus(422);
+    expect(\App\Models\BookingOnlineCollection::count())->toBe(0)
+        ->and(\App\Models\BookingPaymentLink::count())->toBe(0)
+        ->and($this->stripeTransport->sessions)->toBeEmpty();
+});

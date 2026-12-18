@@ -21,6 +21,7 @@ use Stripe\HttpClient\ClientInterface;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    config(['services.stripe.secret'=>'sk_test_mock_deposit','cashier.secret'=>'sk_test_mock_deposit']);
     Notification::fake();
 
     $this->owner    = User::factory()->create();

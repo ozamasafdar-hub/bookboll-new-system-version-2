@@ -84,6 +84,7 @@ function holdSlot(Listing $listing, array $attributes = []): SlotLock
  ---------------------------------------------------------------------------*/
 
 it('is reachable only by a super admin', function () {
+    $this->withoutVite();
     $customer = User::factory()->create(['status' => User::ACTIVE]);
     $customer->assignRole('customer');
 

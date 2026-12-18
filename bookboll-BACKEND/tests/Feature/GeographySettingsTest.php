@@ -44,17 +44,20 @@ it('resets only the four global transaction rates once and preserves subsequent 
     $db = \Illuminate\Support\Facades\DB::class;
     $db::table('settings')->where('key','global_transaction_fee_defaults_20261210')->delete();
     $original = ['facility'=>17,'program'=>20,'site'=>0,'booking_offline'=>3,'event'=>6,'module_classes'=>false];
-    saveMarket('global',0,array_replace(MarketSettings::DEFAULTS, $original))->assertOk();
+    // Seed the historical format directly. The current editor rejects retired fees.
+    \App\Models\MarketSetting::updateOrCreate(['scope'=>'global','scope_id'=>0],
+        ['values'=>array_replace(MarketSettings::DEFAULTS, $original)]);
     saveMarket('country',$this->country->id,marketValues(['program'=>0,'site'=>7]))->assertOk();
-    saveMarket('city',$this->city->id,marketValues(['booking_offline'=>2]))->assertOk();
+    \App\Models\MarketSetting::updateOrCreate(['scope'=>'city','scope_id'=>$this->city->id],
+        ['values'=>['booking_offline'=>2]]);
     $this->listing->forceFill(['commission_rate'=>12])->save();
     $rollout = require database_path('migrations/2026_12_10_000002_set_global_transaction_fee_defaults.php');
     $rollout->up();
     app(MarketSettings::class)->clear();
-    $global = app(MarketSettings::class)->config()['effective'];
+    $global = \App\Models\MarketSetting::where('scope','global')->firstOrFail()->values;
     expect(\Illuminate\Support\Arr::only($global, array_keys($original)))->toEqual(['facility'=>10,'program'=>10,'site'=>10,'booking_offline'=>4,'event'=>6,'module_classes'=>false]);
     $local = app(MarketSettings::class)->config($this->country->id,$this->city)['effective'];
-    expect((float)$local['program'])->toBe(0.0)->and((float)$local['site'])->toBe(7.0)->and((float)$local['booking_offline'])->toBe(2.0)
+    expect((float)$local['program'])->toBe(0.0)->and((float)$local['site'])->toBe(7.0)->and((float)\App\Models\MarketSetting::where('scope','city')->firstOrFail()->values['booking_offline'])->toBe(2.0)
         ->and((float)$this->listing->fresh()->commission_rate)->toBe(12.0);
     $audit = json_decode($db::table('settings')->where('key','global_transaction_fee_defaults_20261210')->value('value'), true);
     expect($audit['previous'])->toEqual(\Illuminate\Support\Arr::only($original,['facility','program','site','booking_offline']));
@@ -65,17 +68,17 @@ it('resets only the four global transaction rates once and preserves subsequent 
     expect(app(MarketSettings::class)->config()['effective']['program'])->toEqual(12.5);
 });
 
-it('inherits online and offline booking and membership fees independently by geography', function () {
+it('inherits online fees by geography and never charges a new offline fee', function () {
     $this->getJson('/api/admin/geography/settings/global/0')->assertOk()
         ->assertJsonPath('data.settings.effective.facility', 10)->assertJsonPath('data.settings.effective.site', 10)
-        ->assertJsonPath('data.settings.effective.program', 10)->assertJsonPath('data.settings.effective.booking_offline', 4);
-    saveMarket('country', $this->country->id, marketValues(['facility' => 18, 'site' => 12,'program'=>7.5,'booking_offline'=>3]))->assertOk();
-    saveMarket('city', $this->city->id, marketValues(['site' => 0,'booking_offline'=>0]))->assertOk();
+        ->assertJsonPath('data.settings.effective.program', 10)->assertJsonMissingPath('data.settings.effective.booking_offline');
+    saveMarket('country', $this->country->id, marketValues(['facility' => 18, 'site' => 12,'program'=>7.5]))->assertOk();
+    saveMarket('city', $this->city->id, marketValues(['site' => 0]))->assertOk();
     $membership = (new \App\Models\ClassProgram())->setRelation('venue',$this->venue);
     expect(CommissionPolicy::membershipRate($membership,'marketplace'))->toBe(['rate'=>7.5,'source'=>'country'])
         ->and(CommissionPolicy::membershipRate($membership,'dashboard'))->toBe(['rate'=>0.0,'source'=>'city'])
-        ->and(CommissionPolicy::membershipRate($membership,'offline'))->toBe(['rate'=>0.0,'source'=>'city'])
-        ->and(CommissionPolicy::resolve($this->listing,'offline'))->toBe(['rate'=>0.0,'source'=>'city']);
+        ->and(CommissionPolicy::membershipRate($membership,'offline'))->toBe(['rate'=>0.0,'source'=>'no_fee'])
+        ->and(CommissionPolicy::resolve($this->listing,'offline'))->toBe(['rate'=>0.0,'source'=>'no_fee']);
     $this->getJson('/api/admin/geography/settings/city/'.$this->city->id)->assertOk()
         ->assertJsonPath('data.settings.effective.facility', 18)->assertJsonPath('data.settings.effective.site', 0)
         ->assertJsonPath('data.settings.sources.facility', 'country')->assertJsonPath('data.settings.sources.site', 'city');
@@ -292,7 +295,7 @@ it('rejects malformed and out-of-range rates atomically', function () {
 });
 
 it('blocks providers and country admins from global settings and other jurisdictions', function () {
-    $staff = User::factory()->create(['country_id' => $this->country->id]);
+    $staff = User::factory()->create(['assigned_country_ids' => [$this->country->id]]);
     $staff->assignRole('country_admin');
     $this->actingAs($staff);
     saveMarket('country', $this->country->id, marketValues(['facility' => 8]))->assertOk();

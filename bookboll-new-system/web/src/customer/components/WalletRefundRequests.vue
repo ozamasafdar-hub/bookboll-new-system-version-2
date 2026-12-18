@@ -12,13 +12,16 @@ const receipt = ref(null), expanded = ref(false)
 const offers = computed(() => expanded.value ? props.requests : props.requests.slice(0,2))
 const amount = item => walletMoney(item.amount_minor,item.currency)
 const reference = item => item.payment_ids.map(paymentRef).join(', ')
+const deadline = item => new Date(item.auto_card_at * 1000).toLocaleString(undefined, {
+  month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'
+})
 const options = [
   { key:'credit', icon:Wallet, title:'Bookboll credit', text:'Spend on Bookboll. You can’t move this credit back to a card.' },
   { key:'card', icon:CreditCard, title:'Original card', text:'Send the refund to the card you paid with.' }
 ]
 let openedTarget
 async function review(item) {
-  if (busy.value || dialog.value?.open) return
+  if (item.deadline_passed || busy.value || dialog.value?.open) return
   selected.value = ''; error.value = ''; receipt.value = null; reviewed.value = item
   await nextTick()
   dialog.value?.showModal()
@@ -60,9 +63,13 @@ function refresh() {
   <section v-if="requests.length" class="requests" aria-labelledby="refund-prompt">
     <h2 id="refund-prompt"><RotateCcw :size="19"/> {{ requests.length===1 ? 'Your refund is ready' : requests.length+' refunds ready' }}</h2>
     <p>Choose Bookboll credit or your original card.</p>
-    <button v-for="item in offers" :key="item.id" class="offer" :disabled="loading || busy" @click="review(item)">
-      <span><strong>{{ amount(item) }}</strong><small>{{ reference(item) }}</small></span>
-      <b>Choose <ChevronRight :size="16"/></b>
+    <button v-for="item in offers" :key="item.id" class="offer" :disabled="item.deadline_passed || loading || busy" @click="review(item)">
+      <span><strong>{{ amount(item) }}</strong><small>{{ reference(item) }}</small>
+        <small v-if="item.deadline_passed">Due back to your original card</small>
+        <small v-else-if="item.auto_card_at">If unanswered, back to card on {{ deadline(item) }}</small>
+      </span>
+      <Clock3 v-if="item.deadline_passed" :size="18"/>
+      <b v-else>Choose <ChevronRight :size="16"/></b>
     </button>
     <button v-if="!expanded && requests.length>2" class="link" @click="expanded=true">Show all {{ requests.length }} refunds</button>
   </section>
@@ -77,6 +84,7 @@ function refresh() {
       <header><h2 id="refund-title">Choose your refund</h2><button type="button" aria-label="Close" :disabled="busy" @click="dialog.close()"><X :size="20"/></button></header>
       <strong class="sum">{{ amount(reviewed) }}</strong>
       <p class="reference">{{ reference(reviewed) }}</p>
+      <p v-if="reviewed.auto_card_at" class="reference">If you don’t choose by {{ deadline(reviewed) }}, we’ll refund your original card.</p>
       <fieldset :disabled="busy || !!error">
         <legend>Where should this refund go?</legend>
         <label v-for="option in options" :key="option.key" :class="{selected:selected===option.key}">

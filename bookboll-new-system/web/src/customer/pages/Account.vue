@@ -259,7 +259,7 @@ function signOut() { customerSignOut(); router.push('/') }
 
     <!-- Signed out -->
     <template v-else>
-      <div class="acc-hero"><Sparkles :size="30" /><h1>Welcome to {{ isWhiteLabel ? activeBrand.name : 'Bookboll' }}</h1><p>{{ isWhiteLabel ? 'Sign in with your Bookboll account to book and manage your reservations.' : 'Sign in with Google or email to earn rewards, host games and track your join requests.' }}</p></div>
+      <div class="acc-hero"><Sparkles :size="30" /><h1>Welcome to {{ isWhiteLabel ? activeBrand.name : 'Bookboll' }}</h1><p>{{ isWhiteLabel ? 'Sign in with your Bookboll account to book and manage your reservations.' : 'Sign in to manage bookings, events and your wallet.' }}</p></div>
       <div class="acc-card">
         <button class="acc-btn" @click="openGate">Sign in / Create account</button>
         <p class="acc-fine">One Bookboll account works everywhere.</p>

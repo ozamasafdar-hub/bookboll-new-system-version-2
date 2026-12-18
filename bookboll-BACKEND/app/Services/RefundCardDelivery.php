@@ -9,6 +9,8 @@ use Illuminate\Support\Str;
 /** Each receipt has its own backed amount. A delivery never reverses the sale again. */
 final class RefundCardDelivery
 {
+    public const DEADLINE_REASON = 'Automatic card refund after choice deadline';
+
     public function __construct(private StripeRefundGateway $gateway, private CustomerCreditBankRefunds $bank) {}
 
     public static function status(Credit $credit): string
@@ -44,7 +46,12 @@ final class RefundCardDelivery
             && CustomerCreditBankRefunds::originalPayment($credit)
             && $refund->charge_id === $payment->charge_id && !$refund->stripe_account_id
             && $payment->status === 'refunded' && $credit->currency === 'AUD'
-            && ($decision['payer_id'] ?? null) == $credit->user_id && ($decision['decided_by'] ?? null) == $credit->user_id
+            && ($decision['payer_id'] ?? null) == $credit->user_id && (
+                ($decision['decided_by'] ?? null) == $credit->user_id
+                || (($decision['decision_source'] ?? null) === 'deadline' && !isset($decision['decided_by'])
+                    && RefundDecisions::expired($decision) && $refund->requested_by > 0
+                    && strtotime($decision['decided_at'] ?? '') >= $decision['auto_card_at'])
+            )
             && $decision['currency'] === $credit->native_currency && $decision['amount_minor'] === (int)$refund->amount_minor
             && $credit->amount_minor > 0 && $credit->native_amount_minor > 0
             && $credit->amount_minor === ($row['aud_minor'] ?? null)
@@ -54,6 +61,7 @@ final class RefundCardDelivery
     public function run(): void
     {
         if (!config('refund_decisions.deliver_cards')) return;
+        app(RefundDecisions::class)->queueExpired();
         // The decision is the durable queue. Failed returns require an explicit retry.
         Credit::where('metadata->decision_required', true)
             ->whereHas('payment.paymentRefund', fn($q) => $q->where('credit_context->decision->state','card_requested'))
@@ -110,16 +118,19 @@ final class RefundCardDelivery
                     && !$c->blocked_at && !$c->revoked_at && !$c->uses()->exists()
                     && empty($c->payment->processor_adjustment['loss_minor']) && empty($c->payment->processor_adjustment['dispute_id']),
                     409,'This refund is on hold for review.');
+                $expired = ($refund->credit_context['decision']['decision_source'] ?? null) === 'deadline';
                 $last = $c->bankRefunds()->latest('id')->lockForUpdate()->first();
                 if (RefundDecisions::state($c)==='credit_accepted') {
                     abort_unless($acceptCredit && $last && $retry?->is($last),409,'Already accepted as credit.');
                     return $last;
                 }
+                $validRequester = $last && ($last->requested_by == $c->user_id ||
+                    ($expired && $last->reason === self::DEADLINE_REASON && $last->requested_by == $refund->requested_by));
                 if ($retry) {
                     $ref=$retry->stripe_refund_id ?: ($retry->processor['previous_failed_refund']??null);
                     $prior = collect($charge['refunds']['data'])->firstWhere('id',$ref);
                     abort_unless($ref && $last && $retry->is($last) && in_array($last->status,['failed','canceled'],true)
-                        && $prior && $prior['status']===$last->status && $last->requested_by==$c->user_id
+                        && $prior && $prior['status']===$last->status && $validRequester
                         && ($acceptCredit || ($last->status==='canceled' && $c->bankRefunds()->count()<3)),
                         409,'Refresh your wallet to see the latest refund status.');
                 } elseif ($last) {
@@ -127,7 +138,7 @@ final class RefundCardDelivery
                     // Outside Stripe's guaranteed key retention window we only reconcile.
                     abort_unless($last->created_at->gt(now()->subHours(23)) && $last->amount_minor===$c->native_amount_minor
                         && $last->charge_id===$charge['id'] && $last->backing_minor===$c->amount_minor
-                        && $last->requested_by==$c->user_id,409,'Verify this submission in Stripe before retrying.');
+                        && $validRequester,409,'Verify this submission in Stripe before retrying.');
                 }
                 $known = PaymentRefund::where('charge_id',$charge['id'])->where('delivery_method','online')
                     ->whereNotIn('status',['failed','canceled'])->get();
@@ -157,10 +168,12 @@ final class RefundCardDelivery
                     return $last;
                 }
                 if ($last && !$retry) return $last;
-                $row = ReturnToCard::create(['credit_id'=>$c->id,'requested_by'=>$c->user_id,
+                // Preserve the original refund initiator on a timeout. Retries are payer actions.
+                $automatic = $expired && !$retry;
+                $row = ReturnToCard::create(['credit_id'=>$c->id,'requested_by'=>$automatic ? $refund->requested_by : $c->user_id,
                     'idempotency_key'=>'wallet-return-'.Str::uuid(),'charge_id'=>$charge['id'],
                     'currency'=>$c->native_currency,'amount_minor'=>$c->native_amount_minor,'backing_minor'=>$c->amount_minor,
-                    'status'=>'submitting','reason'=>'Original card chosen by payer']);
+                    'status'=>'submitting','reason'=>$automatic ? self::DEADLINE_REASON : 'Original card chosen by payer']);
                 $this->bank->reserveDelivery($row);
                 return $row;
             },3);
@@ -168,7 +181,7 @@ final class RefundCardDelivery
             if (!$attempt->stripe_refund_id && in_array($attempt->status,['submitting','unknown'],true)) {
                 try {
                     $charge['refund_amount']=$attempt->amount_minor;
-                    $result=$this->gateway->create($charge,'requested_by_customer',$attempt->idempotency_key,null);
+                    $result=$this->gateway->create($charge,$attempt->reason === self::DEADLINE_REASON ? '' : 'requested_by_customer',$attempt->idempotency_key,null);
                     $this->bank->record($attempt,$result);
                 } catch (\Throwable $e) {
                     ReturnToCard::whereKey($attempt->id)->where('status','submitting')->update(['status'=>'unknown']);

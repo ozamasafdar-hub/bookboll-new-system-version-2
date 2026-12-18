@@ -39,6 +39,7 @@ class StripeRefundGateway
     {
         $params = ['charge'=>$charge['id'], 'amount'=>$charge['refund_amount'] ?? $charge['amount'], 'reason'=>$reason,
             'metadata'=>['bookboll_refund_key'=>$key], 'expand'=>['balance_transaction','failure_balance_transaction']];
+        if ($reason === '') unset($params['reason']);
         // Destination charges must reverse the provider transfer as well as the fee.
         if (!empty($charge['transfer_data']['destination'])) $params['reverse_transfer'] = true;
         if (!empty($charge['application_fee'])) $params['refund_application_fee'] = true;

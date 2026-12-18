@@ -77,7 +77,7 @@ const faqs = computed(() => {
     { q: `Can I host a game or tournament in ${c}?`, a: `Yes — you can host a pickup game, social hangout or tournament at these venues and let players join instantly or after your approval. Head to Events to get started.` },
     { q: `How do I join games other people are hosting in ${c}?`, a: `Browse player-hosted games and tournaments under Events. Some are instant join, others need the host to approve your request — and the price is paid to the host, on arrival or online when the host has enabled online tickets.` },
     { q: `How do I find ${w} near me in ${c}?`, a: `Share your location on the venues page and results are sorted nearest first. You can also browse the list below and check each venue's address before booking.` },
-    { q: `Do bookings in ${c} earn rewards points?`, a: `Yes — bookings on the Bookboll marketplace earn rewards points you can redeem at checkout for money off future venue bookings where redemption is available.` },
+    { q: `Can I earn points in ${c}?`, a: `Look for the gift icon on eligible listings. Spend your points with the same business.` },
   ]
 })
 

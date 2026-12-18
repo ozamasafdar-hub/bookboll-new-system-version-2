@@ -31,6 +31,11 @@ final class RefundDecisions
             'currency'=>$refund->currency, 'amount_minor'=>(int)$refund->amount_minor,
             'backing_minor'=>(int)$funding['amount_minor'],
         ];
+        $days = config('refund_decisions.fallback_days');
+        if ($days >= 7 && $days <= 90 && config('refund_decisions.deliver_cards')
+            && $refund->charge_id && !$refund->stripe_account_id && $refund->requested_by > 0) {
+            $context['decision']['auto_card_at'] = strtotime($context['decision']['opened_at']) + $days * 86400;
+        }
         $refund->credit_context = $context;
     }
 
@@ -61,14 +66,50 @@ final class RefundDecisions
             ->map(fn ($r) => [
                 'id'=>$r->id, 'amount_minor'=>(int)$r->amount_minor, 'currency'=>$r->currency,
                 'payment_ids'=>$r->payment_ids, 'opened_at'=>$r->credit_context['decision']['opened_at'],
+                'deadline_passed'=>self::expired($r->credit_context['decision']),
+                'auto_card_at'=>$r->credit_context['decision']['auto_card_at'] ?? null,
             ])->values()->all();
+    }
+
+    public static function expired(array $decision): bool
+    {
+        $at = $decision['auto_card_at'] ?? null;
+        $start = strtotime($decision['opened_at'] ?? '');
+        return is_int($at) && $start && $at >= $start + 7 * 86400
+            && $at <= $start + 90 * 86400 && now()->timestamp >= $at;
+    }
+
+    public function queueExpired(): void
+    {
+        if (!config('refund_decisions.deliver_cards')) return;
+        PaymentRefund::where('status','succeeded')->where('delivery_method','bookboll_credit')
+            ->where('credit_context->decision->state','awaiting_decision')
+            ->whereNotNull('credit_context->decision->auto_card_at')
+            ->where('credit_context->decision->auto_card_at','<=',now()->timestamp)
+            ->chunkById(50, function ($refunds) {
+                foreach ($refunds as $refund) {
+                    try {
+                        $decision = $refund->credit_context['decision'];
+                        $payer = User::findOrFail($decision['payer_id']);
+                        $this->resolve($payer, $refund->id, 'card', null, true);
+                    } catch (\Throwable $e) {
+                        // A held refund must stay reserved without delaying other deliveries.
+                        report($e);
+                    }
+                }
+            });
     }
 
     /** A card choice stays reserved until processor settlement. */
     public function choose(User $payer, int $refundId, string $destination, ?array $reviewed = null): array
     {
+        return $this->resolve($payer, $refundId, $destination, $reviewed, false);
+    }
+
+    private function resolve(User $payer, int $refundId, string $destination, ?array $reviewed, bool $automatic): array
+    {
         abort_unless(in_array($destination, ['credit','card'], true), 422, 'Choose credit or the original card.');
-        return DB::transaction(function () use ($payer, $refundId, $destination, $reviewed) {
+        return DB::transaction(function () use ($payer, $refundId, $destination, $reviewed, $automatic) {
             app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             User::whereKey($payer->id)->lockForUpdate()->firstOrFail();
             $refund = PaymentRefund::lockForUpdate()->findOrFail($refundId);
@@ -83,6 +124,12 @@ final class RefundDecisions
             if ($decision['state'] === $state) return $decision;
             abort_unless($decision['state'] === 'awaiting_decision' && $refund->status === 'succeeded'
                 && $refund->delivery_method === 'bookboll_credit', 409, 'This refund is no longer awaiting a choice.');
+            if ($automatic) {
+                abort_unless($destination === 'card' && self::expired($decision) && $refund->requested_by > 0
+                    && !$refund->stripe_account_id, 409, 'Automatic refund needs review.');
+            } else {
+                abort_if($destination === 'credit' && self::expired($decision), 409, 'The deadline passed. Your refund is due back to your card.');
+            }
             $lots = Credit::where('refund_id', $refund->id)->orderBy('id')->lockForUpdate()->with('payment')->get();
             abort_unless($lots->isNotEmpty() && $lots->sum('amount_minor') === $decision['backing_minor']
                 && $lots->sum('native_amount_minor') === $decision['amount_minor']
@@ -90,6 +137,7 @@ final class RefundDecisions
                 409, 'Refund funding needs review.');
             $funding = collect($context['rows'])->keyBy('payment_id');
             foreach ($lots as $lot) {
+                if ($automatic) abort_unless(CustomerCreditBankRefunds::originalPayment($lot), 409, 'Original payment needs review.');
                 $p = $lot->payment;
                 $row = $funding->get($lot->payment_id);
                 abort_unless($p && $p->payment_refund_id == $refund->id && $p->user_id == $payer->id
@@ -102,7 +150,8 @@ final class RefundDecisions
                     && !$lot->uses()->exists() && !$lot->bankRefunds()->exists(), 409, 'The refund is on hold for review.');
             }
             $decision['state'] = $state;
-            $decision['decided_by'] = $payer->id;
+            $decision['decided_by'] = $automatic ? null : $payer->id;
+            $decision['decision_source'] = $automatic ? 'deadline' : 'payer';
             $decision['decided_at'] = now()->toIso8601String();
             $context['decision'] = $decision;
             $refund->update(['credit_context'=>$context]);
