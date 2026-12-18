@@ -1,4 +1,5 @@
 <script setup>
+import RewardHint from '../components/RewardHint.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { membershipAudienceLabel, membershipCategoryLabel } from '../../lib/membershipCategories.js'
@@ -102,6 +103,7 @@ useSeo(() => ({ title: program.value?.name || 'Membership listing', description:
       <article>
         <p class="academy-kicker">{{ membershipCategoryLabel(program.category) }}<template v-if="program.sport_category"> · {{ program.sport_category }}</template></p>
         <h1>{{ program.name }}</h1>
+        <RewardHint :subject="program.id" kind="memberships" detail />
         <p v-if="data.location" class="academy-location"><MapPin :size="17"/> {{ data.location.name }}</p>
         <section v-if="program.description"><h2>About this programme</h2><p class="academy-description">{{ program.description }}</p></section>
         <section v-if="classSchedule.length || datedSessions.length || termDates">

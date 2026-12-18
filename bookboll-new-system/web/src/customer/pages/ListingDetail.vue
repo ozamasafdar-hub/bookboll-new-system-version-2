@@ -1,4 +1,5 @@
 <script setup>
+import RewardHint from '../components/RewardHint.vue'
 import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 import { toMinor, toMajor, percentOf } from '../../lib/money.js'
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
@@ -773,6 +774,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
       <header v-if="!success && (step === 1 || selectMode)" class="listing-heading">
         <span v-if="l.sport_category" class="ld-tag">{{ l.sport_category }}</span>
         <h1>{{ l.name }}</h1>
+        <RewardHint v-if="!selectMode" :subject="l.id" kind="bookings" detail />
         <router-link v-if="loc" class="listing-venue-link" :to="{ path: facilityPath(loc.id, loc.name), query: { from: browseReturnPath(route.query.from) } }"><MapPin :size="16" /><span>{{ loc.name }}</span><ArrowRight :size="15" /></router-link>
       </header>
 

@@ -8,6 +8,8 @@ use App\Models\HostedGame;
 use App\Models\Listing;
 use App\Services\CategoryPopularityService;
 use App\Support\CommissionPolicy;
+use App\Support\MembershipListingPolicy;
+use Illuminate\Support\Facades\DB;
 use App\Services\BookingWalletService;
 use App\Models\LoyaltyProgram;
 use App\Models\Post;
@@ -57,6 +59,49 @@ class MarketplaceCatalogService
             $request->query(),
             (string) $request->header('from'),
         ]);
+    }
+
+    public function rewardDirectory()
+    {
+        // A newer paused revision supersedes every older published revision.
+        $rules = DB::table('provider_reward_rules as r')->join('businesses as b', 'b.id', 'r.business_id')
+            ->where('b.status', Business::STATUS_ACTIVE)->where('r.published', true)
+            ->whereNotExists(fn ($q) => $q->from('provider_reward_rules as newer')
+                ->whereColumn('newer.business_id', 'r.business_id')->whereColumn('newer.currency', 'r.currency')
+                ->whereColumn('newer.revision', '>', 'r.revision'))
+            ->orderBy('b.name')->get(['r.business_id', 'r.currency', 'b.name', 'r.rules']);
+        if ($rules->isEmpty()) return sendSuccess('Provider programmes', ['programmes'=>[]]);
+        $directory = [];
+        foreach ($rules as $row) {
+            $directory[$row->business_id.'-'.$row->currency] = [
+                'business_id'=>$row->business_id, 'currency'=>$row->currency, 'name'=>$row->name,
+                'rules'=>json_decode($row->rules, true), 'services'=>[],
+            ];
+        }
+        $scope = ['cityIds'=>null, 'countryId'=>null, 'whiteLabel'=>false];
+        $ids = $rules->pluck('business_id');
+        $venues = $this->venueQuery($scope)->whereIn('business_id', $ids)
+            ->where(fn ($q) => $q->whereNull('operator_type')->orWhere('operator_type', 'provider'))->get()->keyBy('id');
+        foreach ($this->listingQuery($scope, true)->whereIn('venue_id', $venues->keys())->get() as $listing) {
+            $venue = $venues[$listing->venue_id];
+            $listing->setRelation('venue', $venue);
+            $key = $venue->business_id.'-'.CommissionPolicy::currencyFor($listing);
+            if (empty($directory[$key]['rules']['bookings']) || \App\Support\BookingPromotion::bookbollOwned($listing)) continue;
+            if (!$listing->online_payment && empty($listing->payment_options['online_payment_enabled'])) continue;
+            $directory[$key]['services'][] = ['id'=>$listing->id, 'name'=>$listing->name, 'kind'=>'bookings',
+                'venue_id'=>$venue->id, 'venue'=>$venue->name];
+        }
+        $programmes = ClassProgram::with(['venue','listingSubscriptions'])->where('status', 'active')->where('show_on_marketplace', true)
+            ->where(fn ($q) => $q->whereNull('eligibility_status')->orWhere('eligibility_status', '!=', 'paused'))
+            ->where(fn ($q) => $q->whereIn('operating_business_id', $ids)->orWhereIn('venue_id', $venues->keys()))->get();
+        foreach ($programmes as $program) {
+            if ($program->call_to_subscribe || !MembershipListingPolicy::visible($program)) continue;
+            $key = MembershipListingPolicy::business($program)?->id.'-'.$program->currency;
+            if (empty($directory[$key]['rules']['memberships'])) continue;
+            $directory[$key]['services'][] = ['id'=>$program->uuid, 'name'=>$program->name, 'kind'=>'memberships',
+                'venue_id'=>$program->venue_id, 'venue'=>$program->venue?->name];
+        }
+        return sendSuccess('Provider programmes', ['programmes'=>array_values(array_filter($directory, fn ($r) => $r['services']))]);
     }
 
     public function listings(Request $request)

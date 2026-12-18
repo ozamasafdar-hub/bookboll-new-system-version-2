@@ -1,4 +1,6 @@
 <script setup>
+import { useBookingRewards } from '../providerRewards.js'
+const rewardLabel = useBookingRewards()
 import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 import RefundMethodChoice from '../components/RefundMethodChoice.vue'
 import { ref, onMounted, watch, computed } from 'vue'
@@ -167,7 +169,9 @@ function statusIcon(b) { return ['cancelled','canceled'].includes(b.booking_stat
       <div v-else class="booking-list" aria-live="polite">
         <article v-for="b in shown" :key="b.id" class="booking-row">
           <div class="booking-date" aria-hidden="true"><span>{{ datePart(b.booking_date, 'month') }}</span><strong>{{ datePart(b.booking_date, 'day') }}</strong></div>
-          <div class="booking-info"><div class="booking-heading"><h2>{{ b.listingName }}</h2><span class="booking-status" :class="b.booking_status"><component :is="statusIcon(b)" :size="14" />{{ statusLabel[b.booking_status] || b.booking_status }}</span></div><p v-if="b.locationName"><MapPin :size="14" /><span>{{ b.locationName }}</span></p><p><Clock :size="14" /><span>{{ fmtDate(b.booking_date) }}{{ b.booking_date ? `, ${b.booking_date.slice(0,4)}` : '' }} · {{ fmtTime(b.start_time) }}<template v-if="b.end_time">–{{ fmtTime(b.end_time) }}</template></span></p><small>Reference <span data-no-translate>{{ b.bookingRef }}</span></small></div>
+          <div class="booking-info"><div class="booking-heading"><h2>{{ b.listingName }}</h2><span class="booking-status" :class="b.booking_status"><component :is="statusIcon(b)" :size="14" />{{ statusLabel[b.booking_status] || b.booking_status }}</span></div><p v-if="b.locationName"><MapPin :size="14" /><span>{{ b.locationName }}</span></p><p><Clock :size="14" /><span>{{ fmtDate(b.booking_date) }}{{ b.booking_date ? `, ${b.booking_date.slice(0,4)}` : '' }} · {{ fmtTime(b.start_time) }}<template v-if="b.end_time">–{{ fmtTime(b.end_time) }}</template></span></p><small>Reference <span data-no-translate>{{ b.bookingRef }}</span></small>
+            <p v-if="rewardLabel(b.id)"><router-link to="/my-wallet/rewards">{{ rewardLabel(b.id) }} →</router-link></p>
+          </div>
           <div class="booking-payment"><strong>{{ b.currency || cur }} {{ Number(b.total).toLocaleString() }}</strong><span :class="'payment-' + b.payment_status">{{ payLabel[b.payment_status] || b.payment_status }}</span><small v-if="b.payment_status === 'partial' && !['cancelled', 'canceled', 'refunded'].includes(b.booking_status)">{{ b.due != null ? `${b.currency || cur} ${Number(b.due).toLocaleString()} due on arrival` : 'Balance due on arrival' }}</small><button v-if="canCancel(b)" :disabled="cancelling === b.id" @click="reviewCancellation(b)"><X :size="14" />{{ cancelling === b.id ? 'Cancelling…' : 'Cancel booking' }}</button><button v-else-if="b.customerCancellation" @click="reviewCancellation(b)">Cancellation details</button></div>
         </article>
       </div>

@@ -1,4 +1,5 @@
 <script setup>
+import RewardHint from '../components/RewardHint.vue'
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { selectedCountry } from '../../lib/customerSession.js'
@@ -98,7 +99,9 @@ function openMaps() { if (data.value?.mapsUrl) window.open(data.value.mapsUrl, '
     <div v-else-if="!data" class="venue-message">Venue not found. <router-link to="/facilities">Browse all venues</router-link></div>
     <template v-else>
       <header class="venue-header">
-        <div><span class="venue-label"><Building2 :size="15" /> Venue</span><h1>{{ data.location.name }}</h1><p v-if="data.location.address"><MapPin :size="16" />{{ data.location.address }}</p></div>
+        <div><span class="venue-label"><Building2 :size="15" /> Venue</span><h1>{{ data.location.name }}</h1>
+          <RewardHint :subject="data.location.id" kind="venue" />
+          <p v-if="data.location.address"><MapPin :size="16" />{{ data.location.address }}</p></div>
         <div class="venue-header-actions"><button v-if="data.listings.length" class="venue-book" @click="showListings">View listings <ChevronRight :size="16" /></button><button v-if="data.mapsUrl" class="venue-directions" @click="openMaps"><Navigation :size="16" /> Get directions</button></div>
       </header>
       <div v-if="gallery.length" class="venue-gallery" :class="{ 'venue-gallery-multi': gallery.length > 1 }">

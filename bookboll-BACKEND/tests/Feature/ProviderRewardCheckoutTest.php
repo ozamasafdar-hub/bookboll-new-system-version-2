@@ -37,6 +37,28 @@ beforeEach(function () {
     };
 });
 
+it('advertises only current rewards on public eligible listings', function () {
+    $url = '/api/marketplace/provider-rewards';
+    $this->listing->forceFill(['show_on_customer'=>true,'show_on_marketplace'=>true,'approval_status'=>'approved'])->save();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.programmes.0.services.0.id', $this->listing->id);
+    $this->listing->forceFill(['show_on_marketplace'=>false])->save();
+    $this->getJson($url)->assertOk()->assertJsonCount(0,'data.programmes');
+    $this->listing->forceFill(['show_on_marketplace'=>true])->save();
+    $this->putJson('/api/admin/provider-rewards', array_replace($this->rules, ['revision'=>1,'published'=>false]))->assertOk();
+    $this->getJson($url)->assertOk()->assertJsonCount(0,'data.programmes');
+});
+
+it('shows only the buyer their pending and earned checkout points', function () {
+    $booking = ($this->sale)(2);
+    $url = '/api/customer/provider-rewards?booking_activity=1';
+    $this->getJson($url)->assertOk()->assertJsonCount(0,'data.entries');
+    $this->actingAs($this->buyer)->getJson($url)->assertOk()->assertJsonPath("data.entries.$booking->id.pending",100);
+    $booking->payments()->update(['status'=>'paid']);
+    $booking->update(['payment_status'=>'fully_paid']);
+    $this->getJson($url)->assertOk()->assertJsonPath("data.entries.$booking->id.earned",100)
+        ->assertJsonPath("data.entries.$booking->id.pending",0);
+});
+
 it('issues once on payment, holds points during checkout and charges commission on the net sale', function () {
     $sale = ($this->sale)(2);
     expect(($this->offer)()['available'])->toBe(0);

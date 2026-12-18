@@ -21,6 +21,19 @@ final class ProviderRewards
             ->when(isset($filter['currency']), fn ($q) => $q->where('s.currency', $filter['currency']))
             ->orderBy('b.name')->orderBy('s.currency')
             ->where('s.user_id', $user->id)->distinct()->get(['s.business_id', 's.currency', 'b.name']);
+        if ($request->boolean('booking_activity')) {
+            $entries = [];
+            foreach ($accounts as $account) {
+                $history = $this->project($user, $account->business_id, $account->currency, false, true)['history'];
+                foreach ($history as $row) {
+                    // One award per checkout. Show it once on the lead booking.
+                    if ($row['kind'] === 'bookings' && ($row['earned'] || $row['pending'])) {
+                        $entries[$row['reference']] = ['earned'=>$row['earned'], 'pending'=>$row['pending']];
+                    }
+                }
+            }
+            return sendSuccess('Booking rewards', ['entries'=>$entries]);
+        }
         foreach ($accounts as $account) {
             $summary = $this->statement($user, $account->business_id, $account->currency, (int)($filter['page'] ?? 1));
             foreach ($summary as $key => $value) $account->$key = $value;
@@ -114,7 +127,7 @@ final class ProviderRewards
         $result = $this->project($user, $business, $currency, false, true);
         $rows = array_reverse($result['history']);
         $totals = [];
-        foreach (['earned','used','held','restored','expired'] as $metric) {
+        foreach (['earned','used','held','restored','expired','pending'] as $metric) {
             $totals[$metric] = array_sum(array_column($rows, $metric));
         }
         return $totals + [
@@ -186,6 +199,7 @@ final class ProviderRewards
                     'date'=>Carbon::parse($sale->created_at)->toIso8601String(),
                     'state'=>$returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid')),
                     'paid_minor'=>$paid, 'discount_minor'=>$sale->discount_minor,
+                    'pending'=>$pending ? max(0, ProviderRewardRules::example($rules, $currency, $sale->net_minor - $returned, 0)['points_earned'] - $earned[$sale->id]) : 0,
                     'earned'=>$earned[$sale->id], 'used'=>$pending ? 0 : $held, 'held'=>$pending ? $held : 0,
                     'restored'=>$sale->points_used - $held, 'expired'=>0,
                 ];

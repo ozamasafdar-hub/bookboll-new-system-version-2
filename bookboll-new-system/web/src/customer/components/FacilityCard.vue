@@ -1,4 +1,5 @@
 <script setup>
+import RewardHint from './RewardHint.vue'
 import { computed } from 'vue'
 import { Building2, MapPin, ChevronRight, Check } from 'lucide-vue-next'
 import { userCoords } from '../../lib/customerSession.js'
@@ -63,6 +64,7 @@ const rootBind = computed(() => props.selectable
         </div>
       </template>
 
+      <RewardHint v-if="!selectable" :subject="isLocation ? facility.locationId || facility.id : facility.id" :kind="isLocation ? 'venue' : 'bookings'" />
       <!-- Price footer -->
       <div class="fc-price">
         <template v-if="hasPrice">

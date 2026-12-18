@@ -7,6 +7,7 @@ import {
 } from 'lucide-vue-next'
 import PersonalPage from '../components/PersonalPage.vue'
 import WalletRefundRequests from '../components/WalletRefundRequests.vue'
+import { isWhiteLabel } from '../../lib/brand.js'
 import { loadNotifications } from '../notifications.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { apiFetch } from '../../lib/api.js'
@@ -138,6 +139,9 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
       <button class="personal-button primary" @click="ensureSignedIn()">Sign in</button>
     </section>
     <div v-else class="mw" :aria-busy="loading">
+      <router-link v-if="!isWhiteLabel" class="wallet-rewards" to="/my-wallet/rewards">
+        <Trophy :size="21" aria-hidden="true" /><span>My rewards<small>Provider points and discounts</small></span><ChevronRight :size="18" />
+      </router-link>
       <WalletRefundRequests :key="customer.id" :requests="requests" :loading="loading" :target="String($route.query.refund || '')"
         @saved="choiceSaved" @reload="load"/>
       <div v-if="error" class="notice" role="alert">
@@ -262,6 +266,10 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 </template>
 
 <style scoped>
+.wallet-rewards { display:flex; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--border); border-radius:14px; background:color-mix(in srgb,#f59e0b 8%,transparent); color:inherit; font-weight:700; margin-bottom:14px; }
+.wallet-rewards span { flex:1 }
+.wallet-rewards small { display:block; font-weight:400; margin-top:3px; color:var(--muted); }
+.wallet-rewards:hover { border-color:currentColor }
 .wallet-page :deep(.personal-header) { align-items:center; margin-bottom:16px }
 .mw { font-variant-numeric:tabular-nums; line-height:1.45; font-size:14px; color:var(--text) }
 .mw :is(h2,h3,p,dl,dd,ul) { margin:0 }

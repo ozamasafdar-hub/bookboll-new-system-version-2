@@ -15,6 +15,7 @@ async function thankYou(query, responses) {
     onMounted: fn => { mount = fn }, useRoute: () => ({ query }), useRouter: () => ({}), useSeo: () => {},
     selectedCountry: { value: { currency_code: 'PKR' } }, isWhiteLabel: { value: false },
     endCheckoutSession: async () => {},
+    useBookingRewards: () => () => '',
     loadBookingsByIds: async ids => { loaded = ids; return [] },
     apiFetch: async path => { calls.push(['verify', path]); return responses.shift() || { success: false } },
     trackBookingConversion: async (event, data) => { calls.push([event, data]) },

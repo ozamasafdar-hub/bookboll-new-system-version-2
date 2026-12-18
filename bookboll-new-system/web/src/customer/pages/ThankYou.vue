@@ -7,6 +7,7 @@
   countdown are still running until we clear them here.
 -->
 <script setup>
+import { useBookingRewards } from '../providerRewards.js'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { selectedCountry, isCustomer, customer } from '../../lib/customerSession.js'
@@ -27,6 +28,7 @@ useSeo({ title: 'Booking status', description: 'Check your booking and payment s
 const route = useRoute()
 const router = useRouter()
 const bookings = ref([])
+const rewardLabel = useBookingRewards(() => bookings.value.length > 0)
 const loading = ref(true)
 const verifiedPayment = ref(false)
 const confirmed = computed(() => bookings.value.length > 0 && bookings.value.every(b => ['confirmed', 'completed'].includes(b.booking_status)))
@@ -98,6 +100,7 @@ onMounted(async () => {
 
       <div v-if="bookings.length" class="ty-list">
         <div v-for="b in bookings" :key="b.id" class="ty-card">
+          <router-link v-if="rewardLabel(b.id)" to="/my-wallet/rewards">{{ rewardLabel(b.id) }} →</router-link>
           <div class="ty-card-top">
             <div>
               <div class="ty-name">{{ b.listingName }}</div>

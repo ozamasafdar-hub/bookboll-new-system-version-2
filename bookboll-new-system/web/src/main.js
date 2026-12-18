@@ -113,6 +113,8 @@ const router = createRouter({
     { path: '/blog/:slug', redirect: (to) => `/post/${to.params.slug}` },
     { path: '/ar/blog/:slug', redirect: (to) => `/ar/post/${to.params.slug}` },
     customer('/rewards', Rewards),
+    customer('/my-wallet/rewards', Rewards),
+    customer('/my-wallet', CreditWallet),
     customer('/account', Account),
     customer('/my-credit-wallet', CreditWallet),
     customer('/my-documents', () => import('./customer/pages/MyDocuments.vue')),
@@ -217,7 +219,7 @@ router.beforeEach(async (to) => {
     if (Object.entries(providerPreviewQuery).some(([key, value]) => to.query[key] !== value)) {
       return { path: to.path, query: { ...to.query, ...providerPreviewQuery }, hash: to.hash }
     }
-    const blocked = ['/search', '/rewards', '/u/', '/messages', '/my-games', '/communities', '/my-communities']
+    const blocked = ['/search', '/rewards', '/my-wallet/rewards', '/u/', '/messages', '/my-games', '/communities', '/my-communities']
     if (blocked.some(p => barePath === p || barePath.startsWith(p))) return '/'
     const mod = moduleForPath(barePath)
     if (mod && !brandShows(mod) && !isScopedEmbed()) return '/'
