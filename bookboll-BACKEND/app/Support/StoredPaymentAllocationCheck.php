@@ -18,7 +18,7 @@ final class StoredPaymentAllocationCheck
         DB::query()->fromSub($groups, 'a')->leftJoin('payments as p','p.id','=','a.payment_id')
             ->leftJoin('bookings as b','b.id','=','p.booking_id')
             ->select('a.*','p.id as receipt_id','p.amount','p.currency','p.source_type','p.method')
-            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference')
+            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference', 'p.status', 'p.user_id', 'p.payment_intent_id')
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(b.creation_context, '$.channel')) AS creator_channel")
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.channel')) AS payment_channel")
             ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid) {
@@ -61,18 +61,31 @@ final class StoredPaymentAllocationCheck
     /** Verify all linked Stripe and credit receipts by period, including split tender. */
     private static function membershipReceipts(object $row): bool
     {
-        $orders = DB::table('membership_collections')->where('payment_id', $row->receipt_id)->get();
+        $context = json_decode($row->financial_context ?? '[]', true);
+        $creditId = $context['booking_credit_tender_id'] ?? null;
+        $creditOnly = (int)$row->allocated_minor === 0;
+        if ($creditOnly && (!$creditId || $row->status !== 'cancelled' || $row->processor_charge
+            || $row->payment_intent_id || (int)$row->platform_minor !== 0)) return false;
+        $orders = DB::table('membership_collections')->where('payment_id', $creditOnly ? $creditId : $row->receipt_id)->get();
         if (count($orders) !== 1) return false;
         $order = $orders->first();
-        if (!$order->member_id || !$order->stripe_charge || $order->stripe_charge !== $row->processor_charge
+        if (!$order->member_id || (!$creditOnly && !$order->stripe_charge) || $order->stripe_charge !== $row->processor_charge
             || $order->currency !== $row->currency) return false;
         // Earlier single-period receipts predate the nullable terms snapshot.
-        // They still need the matching charge, full cash amount and exact receipt fee.
         $terms = $order->terms === null ? [] : json_decode($order->terms, true);
         if (!is_array($terms)) return false;
         $credit = (int)($terms['credit']['native_minor'] ?? 0);
         $gross = (int)$order->amount_minor;
-        if ($credit < 0 || $gross <= $credit || $gross - $credit !== (int)$row->allocated_minor) return false;
+        if ($gross <= 0 || $credit < 0 || $gross - $credit !== (int)$row->allocated_minor) return false;
+        $tender = null;
+        if ($credit || $creditId) {
+            if (!$credit || !$creditId || ($terms['credit']['payment_id'] ?? null) !== $creditId
+                || ($terms['credit']['cash_payment_id'] ?? null) !== $row->receipt_id) return false;
+            $tender = DB::table('payments')->where('id', $creditId)->where('method','account_credit')
+                ->where('source_type','membership')->where('user_id',$row->user_id)->where('currency',$row->currency)->first();
+            if (!$tender || Money::toMinor($tender->amount, $row->currency) !== $credit
+                || !in_array($tender->status, ['paid','refunded'], true)) return false;
+        }
 
         $periods = $terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$gross]];
         $expected = [];
@@ -101,6 +114,7 @@ final class StoredPaymentAllocationCheck
                 if ($receipt->reference !== $order->stripe_charge || $receipt->platform_fee_minor === null || $receipt->platform_fee_minor < 0) return false;
                 $fee += (int)$receipt->platform_fee_minor;
             }
+            if ($method === 'account_credit' && (!$tender || $receipt->reference !== $tender->payment_id)) return false;
             unset($expected[$id][$method]);
         }
         return !array_filter($expected) && $fee === (int)$row->platform_minor;

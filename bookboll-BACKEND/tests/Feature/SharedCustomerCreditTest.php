@@ -56,6 +56,11 @@ it('settles full and split membership credit without inventing a gateway charge 
         ->and(CreditUse::where('state','spent')->count())->toBe(1)
         ->and(CreditUse::first()->booking_id)->toBeNull();
     $tender=Payment::findOrFail($order->terms['credit']['payment_id']);
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(0);
+    $creditReceipt = ProviderMemberPayment::where('method','account_credit')->sole();
+    $creditReceipt->increment('amount', 0.01);
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(1);
+    $creditReceipt->decrement('amount', 0.01);
     expect($tender->charge_id)->toBeNull()->and($tender->processing_cost)->toBeNull();
     \Spatie\Permission\Models\Role::findOrCreate('super_admin','web');
     $actor=User::factory()->create(['status'=>'active']);$actor->assignRole('super_admin');

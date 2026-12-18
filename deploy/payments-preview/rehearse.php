@@ -97,7 +97,7 @@ if(App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts']){ $ch
         DB::query()->fromSub($groups, 'a')->leftJoin('payments as p','p.id','=','a.payment_id')
             ->leftJoin('bookings as b','b.id','=','p.booking_id')
             ->select('a.*','p.id as receipt_id','p.amount','p.currency','p.source_type','p.method')
-            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference')
+            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference', 'p.status', 'p.user_id', 'p.payment_intent_id')
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(b.creation_context, '$.channel')) AS creator_channel")
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.channel')) AS payment_channel")
             ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid) {
@@ -118,7 +118,7 @@ if(App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts']){ $ch
                     if (!$valid && ++$invalid<=10) {
  $ctx=json_decode($row->financial_context??'[]',true);
  $m=DB::table('membership_collections')->where('payment_id',$row->receipt_id)->first();
- note('check='.json_encode([$row->receipt_id,$row->source_type,$row->payment_channel,$row->creator_channel,$row->method,$feeValid,$row->allocated_minor,$row->platform_minor,$m?->amount_minor,isset($m->terms),$ctx['net_fee_minor']??null]));
+ note('check='.json_encode([$row->receipt_id,$row->source_type,$row->payment_channel,$row->creator_channel,$row->method,$feeValid,$row->allocated_minor,$row->platform_minor,$m?->amount_minor,isset($m->terms),$ctx['net_fee_minor']??null,$row->status,isset($ctx['booking_credit_tender_id']),isset($row->processor_charge)]));
  }
                 }
             });
