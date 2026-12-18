@@ -11,6 +11,7 @@ function money(minor) {
   <div v-if="tax && (tax.included_minor || tax.added_minor)" class="checkout-tax">
     <div v-if="tax.included_minor"><span>Tax included</span><span>{{ money(tax.included_minor) }}</span></div>
     <div v-if="tax.added_minor"><span>Tax added</span><span>+ {{ money(tax.added_minor) }}</span></div>
+    <small v-if="tax.discount_basis === 'before' && tax.basis_minor !== tax.price_minor">Includes tax calculated before discounts.</small>
   </div>
 </template>
 

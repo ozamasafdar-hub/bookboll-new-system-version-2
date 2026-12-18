@@ -203,15 +203,20 @@ async function exportRows(detail = 'payments') {
     const statementColumns = [['display_reference','Payment reference'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['method','Payment method'],['currency','Currency'],['amount','Amount'],['bookboll_net_amount','Bookboll net earnings'],['bookboll_pending_amount','Bookboll pending earnings'],['status','Status'],['allocation_detail','Matching allocations'],['booking_refs','Bookings'],['partial','Part of payment']]
     const columns = exportAllocations ? allocationColumns : platform.value ? statementColumns : [['display_reference','Payment reference'],['payment_id','Internal payment reference'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['title','Payment'],['method','Method'],['currency','Currency'],['amount','Customer payment'],['fee_amount','Bookboll fee'],['processing_amount','Confirmed gateway fee'],['processing_pending','Gateway fees awaiting confirmation'],['net_amount','Your net earnings'],['pending_amount','Your amount to collect'],['status','Status']]
     columns.splice(1, 0, ['purpose_label','Payment for'], ['origin_label','Payment origin'], ['collection_label','Collection'], ['refund_origin_label','Refund origin'], ['listing_name','Listing'], ['membership_name','Membership'], ['member_id','Member ID'], ['context_label','Payment description'])
-    const saleFields = {reference:'Discounted sale reference', original:'Original price', promo:'Promotion',discount:'Provider rewards',net:'Discounted total',credit:'Wallet contribution',card:'Card contribution',offline:'Offline contribution',returned:'Returned on sale'}
+    const saleFields = {reference:'Discounted sale reference', original:'Original price', promo:'Promotion',discount:'Provider rewards',added_tax:'Added tax',net:'Discounted total',credit:'Wallet contribution',card:'Card contribution',offline:'Offline contribution',returned:'Returned on sale'}
     columns.push(...Object.entries(saleFields).map(([key,label])=>['sale_'+key,label+' (per sale)']))
+    if (!props.feeRegister) columns.push(['tax_base','Excluding tax'],['tax_collected','Provider tax collected'],['tax_returned','Provider tax refunded'],['tax_net','Net provider tax'])
     const exportData = collected.map(row => {
       const parts = row.allocations?.length ? row.allocations : entryAllocations(row)
       const labels = (key, options) => [...new Set(parts.map(p => p[key]).filter(Boolean))].map(value => labelFor(options, value)).join(' / ')
       const sales = [...new Map([row,row.anchor,...parts,...(row.bookings||[]).flatMap(b=>b.allocations||[])]
         .flatMap(p=>p?.sale_contributions||[]).map(s=>[s.reference,s])).values()]
-      const contributions = Object.fromEntries(Object.keys(saleFields).map(key=>['sale_'+key,sales.map(s=>key==='reference'?s.reference:s.currency+' '+(s[key]/s.factor).toFixed(Math.log10(s.factor))).join(' / ')]))
-      return { ...row, ...contributions, method:row.fee_method === feeMethod.value ? feeMethod.label : labelFor(methodOptions,row.method),
+      const contributions = Object.fromEntries(Object.keys(saleFields).map(key=>['sale_'+key,sales.map(s=>key==='reference'?s.reference:s.currency+' '+((s[key] || 0)/s.factor).toFixed(Math.log10(s.factor))).join(' / ')]))
+      const taxes = [...new Map([row,row.anchor,...parts,...(row.bookings||[]).flatMap(b=>b.allocations||[])]
+        .filter(p=>p?.tax && ['paid','refunded'].includes(p.status)).map(p=>[p.source_payment_id ?? p.id,p.tax])).values()]
+      const totalTax = fn => taxes.length ? (taxes.reduce((sum,t)=>sum+fn(t),0)/taxes[0].factor).toFixed(Math.log10(taxes[0].factor)) : ''
+      return { ...row, ...contributions, tax_base: totalTax(t=>t.net_minor), tax_collected: totalTax(t=>t.tax_minor),
+        tax_returned: totalTax(t=>t.returned_minor), tax_net: totalTax(t=>t.tax_minor-t.returned_minor), method:row.fee_method === feeMethod.value ? feeMethod.label : labelFor(methodOptions,row.method),
         status:row.fee_status ? labelFor([...statusOptions,...feeStatuses],row.fee_status) : row.status, purpose_label: paymentPurpose(row), context_label: paymentTitle(row),
         collection_label: labels('collection_kind', choices.value.collection_kind), origin_label: labels('sales_origin', choices.value.sales_origin),
         refund_origin_label: labels('refund_for', choices.value.refund_for),

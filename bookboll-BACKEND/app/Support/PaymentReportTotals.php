@@ -35,6 +35,12 @@ final class PaymentReportTotals
             'owned_unallocated', 'owned_unallocated_pending',
         ], 0);
         $s = &$this->currencies[$currency];
+        if (isset($row['tax']) && in_array($row['status'], ['paid','refunded'], true)) {
+            $s += ['provider_tax_collected'=>0, 'provider_tax_returned'=>0, 'provider_tax_net'=>0];
+            $s['provider_tax_collected'] += $row['tax']['tax_minor'];
+            $s['provider_tax_returned'] += $row['tax']['returned_minor'];
+            $s['provider_tax_net'] = $s['provider_tax_collected'] - $s['provider_tax_returned'];
+        }
         // The fee register supplies the posting status after resolving wallet deductions.
         if (isset($row['fee_status'])) {
             $s += ['fee_records'=>0, 'earned_fees'=>0, 'pending_fees'=>0];

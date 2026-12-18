@@ -16,10 +16,12 @@ h1{font-weight:600;font-size:19px;margin:24px 0 2px}h2{font-size:12px;letter-spa
 table{width:100%;border-collapse:collapse;table-layout:fixed}td{padding:10px 0;border-bottom:1px solid #e8edf3;vertical-align:top;overflow-wrap:anywhere}td:last-child{text-align:right;font-weight:600;padding-left:10px}td:first-child{width:48%;color:#53647c}
 nav{margin-top:24px;display:flex;gap:10px}a{display:block;flex:1;text-decoration:none;text-align:center;border-radius:10px;font-weight:bold;color:white;background:#1956d6;padding:13px 8px}a:focus-visible{outline:3px solid #0d9488}a:hover{background:#1043b4}
 footer{text-align:center;padding:16px 4px}section,header{overflow-wrap:anywhere}
+.tax{page-break-inside:avoid}.tax tr:last-child td{font-weight:bold;color:inherit}.tax small{display:block;overflow-wrap:anywhere}
 @if($pdf)
-body{font:12px/1.4 'DejaVu Sans',sans-serif;background:white}main{margin:0;padding:0}article{padding:12px;border:0}tr{page-break-inside:avoid}td{padding:7px 0}
+body{font:12px/1.4 'DejaVu Sans',sans-serif;background:white}main{margin:0;padding:0}article{padding:12px;border:0}tr{page-break-inside:avoid}td{padding:4px 0;word-wrap:break-word}section{padding:8px 0}h1,h2{margin-top:12px}header{padding-bottom:10px}
 @else
 @media(max-width:540px){main{margin:14px auto;padding:0 10px}article{padding:20px 16px}body{font-size:14px}.amount{font-size:28px}.right{float:none;display:block;margin-top:4px}td:first-child{width:43%}}
+@media screen and (prefers-color-scheme:dark){body{background:#0e1726;color:#eef4ff}article{background:#172539;border-color:#344761}header b{color:#91baff}td,header{border-color:#344761}.right,.sub,footer,h2,td:first-child{color:#b7c9df}.notice{background:#392d1c;color:#ffda91}}
 @media print{nav,footer{display:none}body{background:white}main{margin:0}article{border:none}}
 @endif
 </style></head><body>
@@ -41,6 +43,24 @@ body{font:12px/1.4 'DejaVu Sans',sans-serif;background:white}main{margin:0;paddi
 @foreach($d['items'] as [$label,$value])<tr><td>{{ $label }}</td><td>{{ $value }}</td></tr>@endforeach
 <tr><td>Total</td><td>{{ $d['total'] }}</td></tr>
 </table>
+@endif
+@if(!empty($d['tax']))
+@php
+    $tax = $d['tax'];
+    $format = static fn($minor) => $tax['currency'].' '.number_format($minor/$tax['factor'], \App\Support\Money::exponent($tax['currency']));
+@endphp
+<div class="tax">
+<h2>{{ $doc->kind === 'refund' ? 'Tax returned' : 'Tax breakdown' }}</h2>
+<table>
+<tr><td>Excluding tax</td><td>{{ $format($tax['net_minor']) }}</td></tr>
+@foreach($tax['components'] as $component)
+<tr><td>{{ $component['name'] }} · {{ $component['rate_bps']/100 }}%
+@if(!empty($component['registration_number']))<small>Tax ID · {{ $component['registration_number'] }}</small>@endif
+</td><td>{{ $format($component['amount_minor']) }}</td></tr>
+@endforeach
+<tr><td>Including tax</td><td>{{ $format($tax['total_minor']) }}</td></tr>
+</table>
+</div>
 @endif
 @if($d['details'])
 <h2>Details</h2><table>

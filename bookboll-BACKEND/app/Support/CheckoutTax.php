@@ -13,11 +13,12 @@ final class CheckoutTax
     {
         $rows = DB::table('provider_tax_groups')->where('business_id', $business)
             ->where('active', true)->where('effective_from', '<=', today()->toDateString())
-            ->get(['id', 'name', 'pricing', 'components']);
+            ->get(['id', 'name', 'pricing', 'discount_basis', 'registration_number', 'components']);
         $groups = [];
         foreach ($rows as $g) {
             $groups[(int) $g->id] = [
                 'id' => (int) $g->id, 'name' => $g->name, 'pricing' => $g->pricing,
+                'registration_number' => $g->registration_number, 'discount_basis' => $g->discount_basis,
                 'components' => json_decode($g->components, true, flags: JSON_THROW_ON_ERROR),
             ];
         }
@@ -42,13 +43,16 @@ final class CheckoutTax
         return $groups[$default] ?? null;
     }
 
-    public static function line(int $amount, ?array $group): array
+    public static function line(int $amount, ?array $group, int $discount = 0): array
     {
         $rates = array_column($group['components'] ?? [], 'rate_bps');
         $rate = array_sum($rates);
         $included = ($group['pricing'] ?? null) === 'inclusive';
         $denominator = 10000 + ($included ? $rate : 0);
-        $tax = intdiv($amount * $rate + intdiv($denominator, 2), $denominator);
+        $before = ($group['discount_basis'] ?? 'after') === 'before';
+        $base = $amount + ($before ? $discount : 0);
+        $tax = intdiv($base * $rate + intdiv($denominator, 2), $denominator);
+        abort_if($included && $tax > $amount, 422, 'This discount exceeds the price excluding tax. Choose a smaller discount.');
         // Allocate the rounded total by weight. A component can exceed its basis
         // point count in cents, so distribute just the remainder after whole units.
         $components = [];
@@ -59,7 +63,9 @@ final class CheckoutTax
             }
         }
         return [
+            ...($before ? ['discount_basis'=>'before', 'basis_minor'=>$base] : []),
             'group_id' => $group['id'] ?? null, 'name' => $group['name'] ?? null, 'rate_bps' => $rate,
+            ...(!empty($group['registration_number']) ? ['registration_number'=>$group['registration_number']] : []),
             'pricing' => $group['pricing'] ?? null, 'components' => $components,
             'price_minor' => $amount, 'net_minor' => $amount - ($included ? $tax : 0),
             'included_minor' => $included ? $tax : 0, 'added_minor' => $included ? 0 : $tax,
@@ -98,7 +104,7 @@ final class CheckoutTax
             $lines = [];
             foreach ($items as $i => $item) {
                 $lines[] = ['addon_id' => $item['id'], 'discount_minor' => $shares[$i]]
-                    + self::line($item['price'] - $shares[$i], $item['group']);
+                    + self::line($item['price'] - $shares[$i], $item['group'], $shares[$i]);
             }
             $priced[] = self::totals($lines) + ['lines' => $lines];
         }
@@ -113,6 +119,9 @@ final class CheckoutTax
         foreach (['price_minor','net_minor','included_minor','added_minor','total_minor'] as $key) {
             $result[$key] = array_sum(array_column($items, $key));
         }
+        if (collect($items)->contains(fn($item) => ($item['discount_basis'] ?? '') === 'before' && ($item['discount_minor'] ?? 1) > 0)) {
+            $result['discount_basis'] = 'before';
+        }
         return $result;
     }
 
@@ -126,7 +135,9 @@ final class CheckoutTax
         }
         if (!($group = self::inherited($business->id, $groups, $path))) return $quote;
         $currency = $quote['currency'];
-        $first = self::line(Money::toMinor($quote['first_amount'], $currency), $group);
+        $firstPrice = Money::toMinor($quote['first_amount'], $currency);
+        $discount = max(0, Money::toMinor($quote['regular_amount'], $currency) - $firstPrice);
+        $first = self::line($firstPrice, $group, $discount);
         $regular = self::line(Money::toMinor($quote['regular_amount'], $currency), $group);
         $quote['tax'] = ['first' => $first, 'regular' => $regular, 'factor' => Money::factor($currency)];
         $quote['first_amount'] = Money::toMajor($first['total_minor'], $currency);
@@ -161,9 +172,9 @@ final class CheckoutTax
         $before = Money::toMinor($quote['first_amount'], $currency);
         if (isset($quote['tax'])) {
             $original = $quote['tax']['first'];
-            $group = ['id' => $original['group_id'], 'name' => $original['name'], 'pricing' => $original['pricing'],
+            $group = ['discount_basis'=>$original['discount_basis'] ?? 'after', 'registration_number'=>$original['registration_number'] ?? null, 'id' => $original['group_id'], 'name' => $original['name'], 'pricing' => $original['pricing'],
                 'components' => array_map(fn ($c) => ['name' => $c['name'], 'rate_bps' => $c['rate_bps']], $original['components'])];
-            $quote['tax']['first'] = self::line($price, $group);
+            $quote['tax']['first'] = self::line($price, $group, max(0, $original['price_minor'] - $price));
             $price = $quote['tax']['first']['total_minor'];
         }
         $quote['first_amount'] = $quote['amount_due_today'] = Money::toMajor($price, $currency);

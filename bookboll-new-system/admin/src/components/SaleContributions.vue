@@ -1,7 +1,7 @@
 <script setup>
 import { Gift } from 'lucide-vue-next'
 defineProps({ sale:Object })
-const labels={original:'Original price',promo:'Promotion',discount:'Provider rewards',net:'Discounted sale',credit:'Bookboll credit',card:'Card',offline:'Offline',returned:'Refunded'}
+const labels={original:'Original price',promo:'Promotion',discount:'Provider rewards',added_tax:'Tax added',net:'Discounted sale',credit:'Bookboll credit',card:'Card',offline:'Offline',returned:'Refunded'}
 </script>
 <template>
   <details v-if="sale" class="sale-split">

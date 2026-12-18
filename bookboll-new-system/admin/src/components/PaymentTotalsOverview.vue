@@ -15,6 +15,7 @@ const rows = computed(() => props.available && !props.loading ? props.summary.ma
     currentNet: currentNet ?? (recordedNet == null ? null : Number(recordedNet) + historical),
   }
 }) : [])
+const taxed = computed(() => rows.value.filter(row => row.provider_tax_collected != null))
 const history = computed(() => rows.value.filter(row => row.historical))
 const state = computed(() => props.loading ? 'Updating totals…' : !props.available ? 'Totals unavailable.' : !rows.value.length ? 'No payments match these filters.' : '')
 const metrics = computed(() => [
@@ -69,6 +70,15 @@ function qualification(row, metric) {
         <button v-if="analyticsLink && ['sales','revenue'].includes(metric.tone)" type="button" class="pt-analytics" @click="$emit('analytics')"><ChartNoAxesCombined :size="15"/> View payment analytics <ArrowUpRight :size="14"/></button>
       </article>
     </div>
+    <details v-if="taxed.length" class="pt-history pt-tax">
+      <summary><ReceiptText :size="16" aria-hidden="true" /> Provider tax by currency</summary>
+      <p>Included in sales. Refunds reduce tax on the original payment.</p>
+      <dl v-for="row in taxed" :key="row.currency" class="pt-breakdown">
+        <div><dt>Tax collected</dt><dd>{{money(row.provider_tax_collected,row.currency)}}</dd></div>
+        <div><dt>Tax refunded</dt><dd>{{money(row.provider_tax_returned,row.currency)}}</dd></div>
+        <div><dt>Net tax</dt><dd>{{money(row.provider_tax_net,row.currency)}}</dd></div>
+      </dl>
+    </details>
     <details v-if="history.length" class="pt-history">
       <summary>Historical offline fees · excluded above</summary>
       <p>These charges are included in the original records and exports.</p>
@@ -82,6 +92,7 @@ function qualification(row, metric) {
 </template>
 
 <style scoped>
+.pt-tax svg{vertical-align:middle;margin-inline:4px;color:var(--primary)}
 .pt-history {margin-top:10px;border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:0 14px;color:var(--text);font-size:13px}
 .pt-history summary {cursor:pointer;padding:13px 0;font-weight:600}
 .pt-history p {margin:0;color:var(--text-secondary)}

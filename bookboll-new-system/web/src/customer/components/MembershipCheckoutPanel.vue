@@ -61,8 +61,9 @@ const firstTax = computed(() => {
   if (!first || !providerSelection.value) return first
   const price = Math.max(0, first.price_minor - Math.round(providerSelection.value.amount * quote.value.tax.factor))
   const included = first.pricing === 'inclusive'
-  const amount = Math.round(price * first.rate_bps / (10000 + (included ? first.rate_bps : 0)))
-  return { included_minor: included ? amount : 0, added_minor: included ? 0 : amount, total_minor: price + (included ? 0 : amount) }
+  const base = first.discount_basis === 'before' ? first.price_minor : price
+  const amount = Math.round(base * first.rate_bps / (10000 + (included ? first.rate_bps : 0)))
+  return { discount_basis:first.discount_basis, basis_minor:base, price_minor:price, included_minor: included ? amount : 0, added_minor: included ? 0 : amount, total_minor: price + (included ? 0 : amount) }
 })
 const netDue = computed(() => firstTax.value && Number(quote.value.amount_due_today) > 0
   ? firstTax.value.total_minor / quote.value.tax.factor

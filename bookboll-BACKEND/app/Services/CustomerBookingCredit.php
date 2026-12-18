@@ -278,6 +278,7 @@ class CustomerBookingCredit
             $context=$p->financial_context??[];
             // Dashboard collection commission applies only to newly collected cash.
             if (!empty($context['online_collection_fee'])) $creditFee=0;
+            if (isset($context['tax'])) $context['tax_offset_minor'] = $p->type === 'remaining' ? $context['tax']['total_minor'] - $gross : 0;
             $creditContext=array_merge($context,['total_minor'=>$take,'net_fee_minor'=>$creditFee,'booking_credit'=>true,'processing_fee_policy'=>null,
                 'credit_aud_minor'=>$aud,'credit_quote_id'=>$quote->id,'credit_rate'=>json_decode($quote->rate,true)]);
             if ($p->type==='deposit') $creditContext['deposit_minor']=$take;
@@ -313,6 +314,7 @@ class CustomerBookingCredit
             abort_unless($left===0,409,'Booking credit changed. Please try again.');
             $context['total_minor']=$gross-$take; $context['net_fee_minor']=$fee-$creditFee;
             $context['booking_credit_tender_id']=$tender->id;
+            if (isset($context['tax_offset_minor'])) $context['tax_offset_minor'] += $take;
             if ($p->source_type==='event_join') {
                 $creditContext['host_credit_minor']=$take-$creditFee;
                 $creditContext['platform_fee_minor']=$creditFee;

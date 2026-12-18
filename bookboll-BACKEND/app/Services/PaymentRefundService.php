@@ -168,7 +168,7 @@ final class PaymentRefundService
                 $choices[$payer] = $funding->preview($plan['payments'], false, true, $payer==='provider', $payer);
             }
         }
-        return ['credit_refund'=>$funding->preview($plan['payments']), 'fee_options'=>$choices,
+        return ['tax'=>\App\Support\SaleTax::receipts($plan['payments']), 'credit_refund'=>$funding->preview($plan['payments']), 'fee_options'=>$choices,
             'customer_choice'=>(bool)config('refund_decisions.enabled'),
             'platform_fee_aud_minor'=>(int)$plan['payments']->sum(fn($p)=>$p->processing_cost['settlement_bookboll_fee_minor']??0),
             'eligible'=>$eligible,'booking_scope'=>$bookingScope,'bookings'=>$bookings,

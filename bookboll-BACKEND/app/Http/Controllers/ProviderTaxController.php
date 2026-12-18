@@ -59,6 +59,7 @@ class ProviderTaxController extends Controller
                 'name' => 'required|string|max:80',
                 'registration_number' => 'nullable|string|max:64',
                 'pricing' => 'required|in:inclusive,exclusive',
+                'discount_basis' => 'sometimes|required|in:before,after',
                 'effective_from' => 'required|date_format:Y-m-d',
                 'active' => 'required|boolean',
                 'components' => 'required|array|list|min:1|max:10',
@@ -139,7 +140,7 @@ class ProviderTaxController extends Controller
                     'created_at' => $settings->created_at ?? now(), 'updated_at' => now(),
                 ]);
             }
-            $rows = $groups->orderBy('name')->get(['id', 'name', 'pricing', 'registration_number', 'components', 'active', 'effective_from']);
+            $rows = $groups->orderBy('name')->get(['id', 'name', 'pricing', 'discount_basis', 'registration_number', 'components', 'active', 'effective_from']);
             foreach ($rows as $row) {
                 $row->components = json_decode($row->components, true, flags: JSON_THROW_ON_ERROR);
                 $row->active = (bool) $row->active;

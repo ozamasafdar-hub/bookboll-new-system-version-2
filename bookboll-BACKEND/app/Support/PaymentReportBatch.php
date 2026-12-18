@@ -167,6 +167,9 @@ final class PaymentReportBatch
             'recipient_kind','recipient_label','fee_rate','fee_type','fee_source','row_kind','source_receipt_ids',
             'review_reason','review_decision_id','bulk_correction_id','snapshot_recorded','payment_date','allocation_id','receipt_amount','allocation_basis',
         ]));
+        // A sale may also have a separate commission allocation.
+        if (isset($context['tax']) && $row['recipient_kind'] === 'provider' && $row['row_kind'] === 'allocation'
+            && ($tax = \App\Support\SaleTax::payment($payment, $context))) $row['tax'] = $tax;
         if ($details) $row['notes'] = $payment->notes;
         $row['method'] = \App\Support\PaymentReportFilter::method($row['method'] ?? '');
         $row['collection_kind'] = \App\Support\PaymentReportFilter::collectionKind($row + [

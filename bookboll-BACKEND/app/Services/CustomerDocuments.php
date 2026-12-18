@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking, CustomerDocument, Invoice, MembershipCollection, Payment, PaymentRefund, ProviderMember, ProviderMemberPayment};
-use App\Support\{BookingDate, BookingPaymentSync, Money};
+use App\Support\{BookingDate, BookingPaymentSync, Money, SaleTax};
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\{DB, Storage};
 use Illuminate\Support\Str;
@@ -64,8 +64,12 @@ final class CustomerDocuments
                 $extras[] = [$extra->name ?: 'Add-on',$this->minor($price,$currency)];
             }
             $items = [[$b->listing?->name ?: 'Booking',$this->minor($subtotal,$currency)],...$extras];
-            $difference = $total - Money::toMinor($b->subtotal ?? $b->total_price,$currency);
+            $snapshot = $b->payment_breakdown['tax'] ?? $b->financial_context['tax'] ?? null;
+            $tax = ($snapshot['total_minor'] ?? null) === $total ? SaleTax::slice($snapshot, $currency, $total) : null;
+            $added = $tax ? $snapshot['added_minor'] : 0;
+            $difference = $total - $added - Money::toMinor($b->subtotal ?? $b->total_price,$currency);
             if ($difference) $items[] = [$difference < 0 ? (isset($b->loyalty_policy['provider_rule_id']) ? 'Provider rewards' : 'Discount') : 'Adjustment',$this->minor($difference,$currency)];
+            if ($added) $items[] = ['Tax added',$this->minor($added,$currency)];
             $paid = Money::toMinor(BookingPaymentSync::collected($b),$currency);
             $payments = $b->payments()->whereIn('type',BookingPaymentSync::CUSTOMER_TYPES)
                 ->whereIn('status',['paid','refunded'])->orderBy('id')->get()->map(fn($p)=>[
@@ -81,6 +85,7 @@ final class CustomerDocuments
                 'email'=>$b->user?->email,'business'=>$b->financial_context['business_name'] ?? $b->venue?->name,
                 'subject'=>$b->listing?->name,'booking'=>$b->booking_id,
                 'status'=>$b->status,'payment_status'=>$b->payment_status,
+                ...($tax ? ['tax'=>$tax] : []),
                 'items'=>$items,'payments'=>$payments,'total'=>$this->minor($total,$currency),
                 'details'=>['Venue'=>$b->venue?->name,'Booking'=>$b->booking_id,
                     'Date'=>BookingDate::labelOrUnknown($b->date),'Time'=>BookingDate::rangeOrUnknown($b->start_time,$b->end_time),
@@ -138,7 +143,7 @@ final class CustomerDocuments
             'Time'=>$b ? BookingDate::rangeOrUnknown($b->start_time,$b->end_time) : null,
             'Payment method'=>$this->method($p->method)];
         if ($sale = RewardSettlement::forPayment($p)) {
-            foreach (['original'=>'Original price','promo'=>'Promotion','discount'=>'Provider rewards','net'=>'Discounted sale','credit'=>'Bookboll credit','card'=>'Card payment'] as $key=>$label) {
+            foreach (['original'=>'Original price','promo'=>'Promotion','discount'=>'Provider rewards','added_tax'=>'Tax added','net'=>'Discounted sale','credit'=>'Bookboll credit','card'=>'Card payment'] as $key=>$label) {
                 if ($sale[$key]) $details[$label]=$this->minor($sale[$key],$currency);
             }
         }
@@ -164,7 +169,9 @@ final class CustomerDocuments
         }
         $subject = $ctx['event_title'] ?? $ctx['membership_title'] ?? $b?->listing?->name
             ?? $p->subscription?->program?->name ?? $ctx['listing_name'] ?? ($member?'Membership':'Event admission');
+        $tax = $this->receiptTax($p, $refund);
         return $this->record($kind,$id,$owner,$refund?'REF-'.$id:$ref,[
+            ...($tax ? ['tax'=>$tax] : []),
             'title'=>$refund?'Refund receipt':($member?'Membership receipt':($b?'Booking receipt':'Event receipt')),
             'subject'=>$subject,'name'=>$user?->name ?? $ctx['member_name'] ?? null,
             'email'=>$user?->email ?? $ctx['member_email'] ?? null,
@@ -182,7 +189,14 @@ final class CustomerDocuments
         $order = $r->collection_reference ? MembershipCollection::where('reference',$r->collection_reference)
             ->where('member_id',$member->id)->first() : null;
         $discount = $order ? (int)DB::table('provider_reward_sales')->where('kind','memberships')->where('source_id',$order->id)->value('discount_minor') : 0;
+        $tax = null;
+        if (isset($order->terms['tax'])) {
+            $offset = ProviderMemberPayment::where('member_id',$r->member_id)->where('collection_reference',$r->collection_reference)
+                ->where('id','<',$r->id)->sum('amount');
+            $tax = SaleTax::slice($order->terms['tax'], $member->currency, Money::toMinor($r->amount,$member->currency), Money::toMinor($offset,$member->currency));
+        }
         return $this->record('member',$r->id,$order?->customer_id,'MEM-'.$r->id,[
+            ...($tax ? ['tax'=>$tax] : []),
             'title'=>'Membership receipt','date'=>substr((string)$r->paid_on,0,10),
             'business'=>$member->program?->venue?->name,'subject'=>$member->program?->name,
             'name'=>$member->name,'email'=>$member->email,'total'=>$this->amount($r->amount,$member->currency),
@@ -209,6 +223,33 @@ final class CustomerDocuments
         return null;
     }
 
+    private function receiptTax(Payment $payment, ?PaymentRefund $refund): ?array
+    {
+        if (!$refund) return SaleTax::payment($payment);
+        $payments = Payment::whereIn('id', $refund->payment_ids ?: [$payment->id])->with('booking')->get();
+        $tax = SaleTax::receipts($payments);
+        return $tax && $tax['total_minor'] === (int)$refund->amount_minor && $tax['currency'] === $refund->currency ? $tax : null;
+    }
+
+    // Existing links keep their issued amounts. Supplement only from matching recorded checkout facts.
+    public function display(CustomerDocument $doc): array
+    {
+        $data = $doc->snapshot;
+        if (isset($data['tax']) || isset($data['legacy'])) return $data;
+        $tax = null;
+        if ($doc->kind === 'invoice') {
+            $booking = Invoice::find($doc->source_id)?->booking;
+            $snapshot = $booking?->payment_breakdown['tax'] ?? null;
+            if ($snapshot && $booking->currency) $tax = SaleTax::slice($snapshot, $booking->currency, $snapshot['total_minor']);
+        } elseif (in_array($doc->kind, ['payment','refund'], true)) {
+            $refund = $doc->kind === 'refund' ? PaymentRefund::find($doc->source_id) : null;
+            $payment = Payment::find($doc->kind === 'refund' ? $refund?->source_payment_id : $doc->source_id);
+            if ($payment) $tax = $this->receiptTax($payment, $refund);
+        }
+        if ($tax && ($data['total'] ?? '') === $this->minor($tax['total_minor'],$tax['currency'])) $data['tax'] = $tax;
+        return $data;
+    }
+
     public function bytes(CustomerDocument $doc): string
     {
         if (isset($doc->snapshot['legacy'])) {
@@ -216,7 +257,7 @@ final class CustomerDocuments
             abort_unless($this->legacyExists($invoice) && $invoice->path===$doc->snapshot['legacy'],404);
             return Storage::disk('public')->get($invoice->path);
         }
-        return Pdf::loadView('documents.show',['doc'=>$doc,'d'=>$doc->snapshot,'notice'=>$this->status($doc),'pdf'=>true])->output();
+        return Pdf::loadView('documents.show',['doc'=>$doc,'d'=>$this->display($doc),'notice'=>$this->status($doc),'pdf'=>true])->output();
     }
 
     public function download(CustomerDocument $doc)

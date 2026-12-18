@@ -3,6 +3,7 @@
 use App\Models\{User, Business, BusinessMembership};
 use App\Support\Capabilities;
 use App\Support\CheckoutTax;
+use App\Support\SaleTax;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Role;
@@ -229,4 +230,65 @@ it('recalculates membership tax after points without changing the renewal price'
         ->and($redeemed['tax']['first']['net_minor'])->toBe(8000)
         ->and($redeemed['minimum_total'])->toBe(298.2)
         ->and($redeemed['regular_amount'])->toBe(106.5);
+});
+
+it('reconciles each tax component across split tenders, returns and zero decimal currencies', function () {
+    $snapshot = CheckoutTax::line(1001, ['id'=>3,'name'=>'Sales tax','pricing'=>'exclusive','registration_number'=>'R-38',
+        'components'=>[['name'=>'State','rate_bps'=>325],['name'=>'Local','rate_bps'=>175]]]);
+    $gross = $snapshot['total_minor'];
+    expect($gross)->toBe(1051);
+    foreach ([1, 10, 100, 503, 1001, 1050] as $split) {
+        $first = SaleTax::slice($snapshot,'JPY',$split);
+        $last = SaleTax::slice($snapshot,'JPY',$gross-$split,$split);
+        expect($first['factor'])->toBe(1)
+            ->and($first['tax_minor']+$last['tax_minor'])->toBe(50)
+            ->and($first['net_minor']+$last['net_minor'])->toBe(1001);
+        foreach ($snapshot['components'] as $i=>$part) {
+            expect($first['components'][$i]['amount_minor']+$last['components'][$i]['amount_minor'])->toBe($part['amount_minor']);
+        }
+    }
+    expect(SaleTax::slice(null,'JPY',100))->toBeNull()
+        ->and(SaleTax::slice($snapshot,'JPY',1052))->toBeNull();
+});
+
+it('shows the original tax on signed documents and counts only the selected refunded receipt', function () {
+    $snapshot = CheckoutTax::line(10500, ['id'=>3,'name'=>'VAT','pricing'=>'inclusive','registration_number'=>'VAT-38',
+        'components'=>[['name'=>'VAT','rate_bps'=>500]]]);
+    $payment = (object)['id'=>51,'amount'=>105,'currency'=>'QAR','status'=>'paid','type'=>'full',
+        'financial_context'=>['tax'=>['lines'=>[$snapshot]]+$snapshot]];
+    $refunded = clone $payment;
+    $refunded->id = 52;
+    $refunded->status = 'refunded';
+    $tax = SaleTax::receipts([$payment, $refunded, $payment]);
+    expect($tax['tax_minor'])->toBe(1000)->and($tax['returned_minor'])->toBe(500)->and($tax['net_minor'])->toBe(20000);
+    $payment->processor_adjustment = ['state'=>'refunded','loss_minor'=>2100];
+    expect(SaleTax::payment($payment)['returned_minor'])->toBe(100);
+    $payment->processor_adjustment = ['state'=>'pending','loss_minor'=>2100];
+    expect(SaleTax::payment($payment)['returned_minor'])->toBe(0);
+    $doc = new \App\Models\CustomerDocument;
+    $doc->forceFill(['kind'=>'refund','reference'=>'REF-1','snapshot'=>['date'=>'2026-12-19','title'=>'Refund receipt',
+        'subject'=>'Membership','details'=>[],'total'=>'QAR 105.00','tax'=>SaleTax::payment($refunded)]]);
+    $html = view('documents.show',['doc'=>$doc,'d'=>$doc->snapshot,'notice'=>null,'pdf'=>true])->render();
+    expect($html)->toContain('Tax returned','VAT-38','QAR 100.00','QAR 5.00','QAR 105.00');
+});
+
+it('keeps the original tax when a group opts into tax before discounts', function () {
+    $targets = taxCatalog(taxActor());
+    $program = \App\Models\ClassProgram::findOrFail($targets['memberships']);
+    $create = ['effective_from'=>'2020-01-01','pricing'=>'exclusive','discount_basis'=>'before'] + $this->group;
+    $this->postJson($this->url.'/groups', ['discount_basis'=>'invalid']+$create)->assertStatus(422);
+    $id = $this->postJson($this->url.'/groups',$create)->assertOk()->assertJsonPath('data.groups.0.discount_basis','before')->json('data.groups.0.id');
+    $this->putJson($this->url, ['revision'=>1,'default_group_id'=>$id])->assertOk();
+    $quote = CheckoutTax::membership($program, ['first_amount'=>100,'regular_amount'=>100,'automatic'=>true,
+        'amount_due_today'=>100, 'currency'=>'QAR','fingerprint'=>'before']);
+    $redeemed = CheckoutTax::redeem($quote,8000);
+    expect($redeemed['amount_due_today'])->toBe(86.5)
+        ->and($redeemed['tax']['first']['net_minor'])->toBe(8000)
+        ->and($redeemed['tax']['first']['added_minor'])->toBe(650)
+        ->and($redeemed['tax']['first']['registration_number'])->toBe('AB-123');
+    $inclusive = ['pricing'=>'inclusive','components'=>[['name'=>'VAT','rate_bps'=>500]]] + $create;
+    $result = CheckoutTax::line(8500,$inclusive,2000);
+    expect($result['included_minor'])->toBe(500)->and($result['net_minor'])->toBe(8000)
+        ->and($result['total_minor'])->toBe(8500);
+    expect(fn()=>CheckoutTax::line(100,$inclusive,10400))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });

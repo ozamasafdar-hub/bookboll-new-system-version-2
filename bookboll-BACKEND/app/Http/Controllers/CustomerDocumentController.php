@@ -21,7 +21,7 @@ class CustomerDocumentController extends Controller
         }
         $nonce = bin2hex(random_bytes(16));
         $response = $format==='pdf' ? $this->docs->download($doc) : response()->view('documents.show',[
-            'doc'=>$doc,'d'=>$doc->snapshot,'notice'=>$this->docs->status($doc),'pdf'=>false,'nonce'=>$nonce,
+            'doc'=>$doc,'d'=>$this->docs->display($doc),'notice'=>$this->docs->status($doc),'pdf'=>false,'nonce'=>$nonce,
         ]);
         return $response->withHeaders(['Cache-Control'=>'private, no-store','Referrer-Policy'=>'no-referrer',
             'X-Robots-Tag'=>'noindex, nofollow, noarchive','X-Frame-Options'=>'DENY',

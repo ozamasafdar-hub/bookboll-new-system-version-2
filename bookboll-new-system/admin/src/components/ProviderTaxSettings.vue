@@ -30,8 +30,9 @@ const sum = parts => parts.reduce((total, part) => total + part.rate_bps, 0)
 const rate = computed(() => draft.value?.components.reduce((total, part) => total + Math.round(Number(part.percent) * 100), 0) || 0)
 const example = computed(() => {
   const included = draft.value.pricing === 'inclusive'
-  const tax = included ? Math.round(10000 * rate.value / (10000 + rate.value)) : rate.value
-  const total = included ? 10000 : 10000 + tax
+  const base = draft.value.discount_basis === 'before' ? 10000 : 8000
+  const tax = Math.round(base * rate.value / (10000 + (included ? rate.value : 0)))
+  const total = included ? 8000 : 8000 + tax
   return [total - tax, tax, total].map(n => (n / 100).toFixed(2))
 })
 
@@ -62,7 +63,7 @@ function edit(group) {
   draft.value = group ? {
     ...group, components: group.components.map(c => ({ name: c.name, percent: c.rate_bps / 100 })),
   } : {
-    name: '', pricing: 'inclusive', registration_number: '', effective_from: localDate(),
+    name: '', discount_basis: 'after', pricing: 'inclusive', registration_number: '', effective_from: localDate(),
     active: true, components: [{ name: '', percent: '' }],
   }
   nextTick(() => dialog.value.showModal())
@@ -115,7 +116,7 @@ function save() {
             <button class="link" :aria-label="'Edit ' + g.name" :disabled="busy || stale" @click="edit(g)"><Pencil :size="15" />Edit</button>
           </div>
           <div class="row">
-            <strong>{{ sum(g.components) / 100 }}% · {{ g.pricing === 'inclusive' ? 'Included in price' : 'Added to price' }}</strong>
+            <strong>{{ sum(g.components) / 100 }}% · {{ g.pricing === 'inclusive' ? 'Included in price' : 'Added to price' }} · {{g.discount_basis === 'before' ? 'Before discounts' : 'After discounts'}}</strong>
             <span v-if="!g.active" class="badge paused"><CirclePause :size="14" />Paused</span>
             <span v-else-if="g.effective_from > settings.today" class="badge"><CalendarDays :size="14" />From {{ g.effective_from }}</span>
             <span v-else class="badge success"><Check :size="14" />Active</span>
@@ -151,9 +152,18 @@ function save() {
               </label>
             </div>
           </fieldset>
+          <fieldset>
+            <legend>Calculate tax</legend>
+            <div class="modes">
+              <label v-for="(title, mode) in {after:'After discounts', before:'Before discounts'}" :key="mode">
+                <input v-model="draft.discount_basis" type="radio" name="discount_basis" :value="mode" />{{ title }}
+              </label>
+            </div>
+            <small>Applies to promotions and loyalty rewards.</small>
+          </fieldset>
           <div v-if="rate > 10000 || rate < 0" role="alert">Combined tax must be between 0 and 100%.</div>
           <div v-else class="example" aria-live="polite">
-            <strong><ReceiptText :size="16" />Example for a price of 100</strong>
+            <strong><ReceiptText :size="16" />100 price · 20 discount</strong>
             <div class="row">Before tax<span>{{ example[0] }}</span></div>
             <div class="row">Tax ({{ rate / 100 }}%)<span>{{ example[1] }}</span></div>
             <div class="row total">Customer pays<span>{{ example[2] }}</span></div>

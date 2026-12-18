@@ -1,4 +1,5 @@
 <script setup>
+import PaymentTax from './PaymentTax.vue'
 import SaleContributions from '../components/SaleContributions.vue'
 const currencyFactor=c=>10**new Intl.NumberFormat(undefined,{style:"currency",currency:c||"AUD"}).resolvedOptions().maximumFractionDigits
 import RefundMethodChoice from './RefundMethodChoice.vue'
@@ -197,6 +198,7 @@ onBeforeUnmount(() => { request++ })
           </div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
+        <PaymentTax v-if="!loading && !error && !refundOpen" :tax="data?.tax"/>
         <SaleContributions :sale="!loading && !error && !refundOpen && data?.records?.reward_sale || undefined"/>
         <strong v-if="!loading && !error && data?.refund_breakdown && data.checkout_payment?.bookings?.length>1 && !refundOpen">Refunds across this checkout</strong>
         <RefundBreakdown v-if="!loading && !error && data?.refund_breakdown && !refundOpen" :summary="data.refund_breakdown"/>
@@ -258,6 +260,7 @@ onBeforeUnmount(() => { request++ })
               <p v-else-if="refundBusy&&!refundPreview" role="status">Checking the payment and refund options…</p>
               <template v-if="refundPreview">
                 <label v-if="refundPreview.bookings?.length>1" class="refund-selection">Refund for<select v-model="refundBookingId" :disabled="refundBusy" @change="loadRefundSelection"><option value="">Entire checkout · {{refundPreview.bookings.length}} bookings</option><option v-for="b in refundPreview.bookings" :key="b.id" :value="b.id" :disabled="!b.refundable">{{b.reference}} · {{money(b.amount,refundPreview.currency)}}{{b.refundable?'':' · already refunded'}}</option></select></label>
+                <PaymentTax :tax="refundPreview.tax" refund/>
                 <p v-if="refundPreview.selection_reason" class="pay-notice">{{refundPreview.selection_reason}}</p>
                 <p v-if="refundPreview.customer_choice" class="pay-notice">{{ funding?.available ? 'The customer will choose Bookboll credit or their original card in My wallet.' : funding?.reason || 'Review refund funding before approving.' }}</p>
                 <RefundMethodChoice v-else v-model="refundMethod" v-model:agreed="customerAgreed" :credit="funding" :amount="money(refundPreview.amount,refundPreview.currency)" :busy="refundBusy" staff/>
