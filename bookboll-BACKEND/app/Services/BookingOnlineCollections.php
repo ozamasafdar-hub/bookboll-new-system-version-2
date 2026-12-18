@@ -90,7 +90,7 @@ class BookingOnlineCollections
             'status'=>$status,'payment_id'=>$c->payment_id,'currency'=>$c->currency,'total_amount'=>Money::toMajor($c->amount_minor,$c->currency),
             'checkout_total_amount'=>Money::toMajor($c->booking_payment_link_id ? BookingOnlineCollection::where('booking_payment_link_id',$c->booking_payment_link_id)->sum('amount_minor') : $c->amount_minor,$c->currency),
             'fee_rate'=>$c->fee_rate,'fee_amount'=>Money::toMajor($c->fee_minor,$c->currency),'online_payment_available'=>true,
-            'remaining_amount'=>Money::toMajor(max(0,$c->outstanding_minor-$c->amount_minor),$c->currency)];
+            'remaining_amount'=>Money::toMajor(max(0,$c->outstanding_minor-$c->amount_minor-($c->context['reward_minor']??0)),$c->currency)];
     }
 
     public function close($actor, int $bookingId): void
@@ -125,7 +125,13 @@ class BookingOnlineCollections
             && $b->status !== 'cancelled',409,'This online collection needs review; the booking or payment changed.');
         $p = Payment::whereKey($c->source_payment_id)->lockForUpdate()->firstOrFail();
         abort_unless(in_array($p->status,['pending','unpaid'],true) && Money::toMinor($p->amount,$c->currency) === $c->outstanding_minor,409,'The arrival balance changed. This received payment needs review.');
-        $remaining = max(0,$c->outstanding_minor-$c->amount_minor);
+        $reward = (int)($c->context['reward_minor'] ?? 0);
+        $remaining = max(0,$c->outstanding_minor-$c->amount_minor-$reward);
+        if ($reward) {
+            $discount = Money::toMajor($reward,$c->currency);
+            $b->forceFill(['total_price'=>(float)$b->total_price-$discount,
+                'discount_amount'=>(float)$b->discount_amount+$discount]);
+        }
         $increase = max(0,$c->amount_minor-$c->outstanding_minor);
         if ($increase) {
             $subtotal=(float)$b->subtotal+Money::toMajor($increase,$c->currency);
@@ -140,7 +146,7 @@ class BookingOnlineCollections
         $allocations = \App\Support\OwnedVenueAllocation::plan($p->getAttributes(),$p->financial_context ?? []);
         if ($allocations) $p->ownedAllocations()->createMany($allocations);
         $context = array_merge($c->context['financial_context'] ?? [],['channel'=>'dashboard','collection_fee'=>true,
-            'collection_id'=>$c->id,'fee_rate'=>$c->fee_rate,'fee_source'=>$c->fee_source,'fee_type'=>'percentage',
+            'collection_id'=>$c->id,'provider_reward_minor'=>$reward,'fee_rate'=>$c->fee_rate,'fee_source'=>$c->fee_source,'fee_type'=>'percentage',
             'fee_minor'=>$c->fee_minor,'net_fee_minor'=>$c->fee_minor,'total_minor'=>$c->amount_minor,'currency'=>$c->currency,
             'processing_fee_policy'=>StripeProcessingFees::POLICY]);
         unset($context['deposit_minor'],$context['connect_destination']);

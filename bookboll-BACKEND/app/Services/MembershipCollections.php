@@ -57,7 +57,7 @@ class MembershipCollections
             }
             if ($quote['start_trial']) abort_unless($quote['automatic'] && $quote['trial_policy'] === 'auto_charge', 422, 'Use the free trial sign-up for this plan.');
             $proof = $consent['provider_reward'] ?? null;
-            $provider = !$brand && !$quote['start_trial']
+            $provider = !$quote['start_trial']
                 ? app(ProviderRewards::class)->quote($customer, $program, $quote['currency'], Money::toMinor($quote['first_amount'], $quote['currency']), true)
                 : null;
             if ($proof) {
@@ -298,7 +298,17 @@ class MembershipCollections
     public function link(MembershipCollection $order): string
     {
         if($order->terms['durable_link'] ?? false) {
-            return DB::transaction(fn()=>$this->checkoutLink(MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail()),3);
+            // Commit a rejected checkout's expiry and released holds before reporting the error.
+            $result = DB::transaction(function () use ($order) {
+                try {
+                    return $this->checkoutLink(MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail());
+                } catch (InvalidRequestException|HttpException $e) {
+                    if (MembershipCollection::find($order->id)?->status !== 'expired') throw $e;
+                    return $e;
+                }
+            },3);
+            if ($result instanceof \Throwable) throw $result;
+            return $result;
         }
         return $this->checkoutLink($order);
     }
@@ -360,7 +370,7 @@ class MembershipCollections
                     $current=MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
                     // A card-to-credit switch may retire this session while Stripe is queried.
                     if ($current->session_id!==$session['id'] || !in_array($current->status,['open','expired'],true)) return;
-                    if($current->status==='open' && ($current->terms['durable_link'] ?? false) && !$current->expires_at && !MembershipCreditPayments::amount($current)) {
+                    if($current->status==='open' && ($current->terms['durable_link'] ?? false) && !$current->expires_at && !MembershipCreditPayments::amount($current) && empty($current->terms['link_reward'])) {
                         $current->update(['terms'=>array_merge($current->terms,['session_expired'=>true])]);
                     } else {
                         $current->update(['status'=>'expired']);
@@ -431,6 +441,7 @@ class MembershipCollections
             $fee=$collectionFee?Money::percentOf($cash,$feeTerms['rate']):$totalFee-$creditFee;
             if (! $order->payment_id) {
                 $customer = $order->customer_id ? User::findOrFail($order->customer_id) : null;
+                if ($customer && $order->member_id) app(ProviderRewards::class)->earnRenewal($order, $customer);
                 $member = $order->member_id ? ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail() : null;
                 $amount = Money::toMajor($order->amount_minor, $order->currency);
                 if (! $member) {
@@ -460,6 +471,13 @@ class MembershipCollections
                 $allocations=$order->terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$order->amount_minor]];
                 $allocated=0; $allocatedFee=0; $allocatedCredit=0; $allocatedCreditFee=0;
                 foreach($allocations as $index=>$allocation) {
+                    // Only reduce the period debt once the discounted receipt settles.
+                    if (!empty($allocation['reward_minor'])) {
+                        $period = $member->charges()->whereKey($allocation['charge_id'])->lockForUpdate()->firstOrFail();
+                        $newAmount = Money::toMinor($period->amount,$order->currency) - $allocation['reward_minor'];
+                        abort_if($newAmount < $allocation['amount_minor'],409,'The membership balance changed. Review this payment.');
+                        $period->update(['amount'=>Money::toMajor($newAmount,$order->currency)]);
+                    }
                     $allocated+=$allocation['amount_minor'];
                     $creditThrough=intdiv($creditMinor*$allocated,$order->amount_minor);
                     $creditPart=$creditThrough-$allocatedCredit;

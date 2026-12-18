@@ -404,6 +404,38 @@ it('ignores retired offline collection rates even from older dashboards', functi
     expect(BusinessWalletDebt::count())->toBe(0);
 });
 
+it('applies signed membership link points before collection fees and reduces dues only on settlement',function(){
+    $this->program->venue->forceFill(['business_id'=>$this->business->id,'operator_type'=>'provider','currency_override'=>'QAR'])->save();
+    \Illuminate\Support\Facades\DB::table('provider_reward_rules')->insert([
+        'business_id'=>$this->business->id,'currency'=>'QAR','revision'=>1,'published'=>true,
+        'created_by'=>$this->owner->id,'created_at'=>now(),
+        'rules'=>json_encode(array_replace(\App\Services\ProviderRewardRules::DEFAULTS,['memberships'=>true,'discount_units'=>20])),
+    ]);
+    $member=membershipMember($this);
+    $member->update(['email'=>$this->buyer->email]);
+    $charge=$member->charges()->sole();
+    $rewards=app(\App\Services\ProviderRewards::class);
+    $first=MembershipCollection::create(['reference'=>(string)Str::uuid(),'customer_id'=>$this->buyer->id,
+        'channel'=>'marketplace','business_id'=>$this->business->id,'program_id'=>$this->program->id,
+        'title'=>'Club','currency'=>'QAR','amount_minor'=>10000,'interval'=>'monthly','status'=>'paid','terms'=>[]]);
+    $payment=\App\Models\Payment::forceCreate(['payment_id'=>'MEM-'.$first->id,'source_type'=>'membership','date'=>now(),
+        'user_id'=>$this->buyer->id,'amount'=>100,'currency'=>'QAR','type'=>'full','method'=>'online','status'=>'paid']);
+    $first->update(['payment_id'=>$payment->id]);
+    $rewards->record($rewards->quote($this->buyer,$this->program,'QAR',10000,true),[$first->id=>10000],false);
+    $service=app(\App\Services\MembershipCollections::class);
+    $order=$service->periodOrder($member,$charge->id,$this->owner->id);
+    $offer=$rewards->periodOffer($order,$this->buyer);
+    expect($offer['discount_minor'])->toBe(2000);
+    membershipOpen($this);
+    $path='/api/membership-payment/'.$order->reference.'/checkout';
+    $this->actingAs($this->buyer,'sanctum')->postJson($path,['provider_reward'=>$offer['proof']])->assertOk();
+    expect($order->refresh()->amount_minor)->toBe(8000)->and($charge->fresh()->amount)->toEqual(100);
+    $this->gateway->shouldReceive('retrieve')->andReturn(membershipSession($order));
+    $service->refresh($order);
+    expect($charge->fresh()->amount)->toEqual(80)->and($member->payments()->sole()->platform_fee_minor)->toBe(400)
+        ->and($rewards->statement($this->buyer,$this->business->id,'QAR')['points'])->toBe(80);
+});
+
 it('shares one online checkout per period and prevents duplicate cash collection', function () {
     $member = membershipMember($this);
     $charge = $member->charges()->sole();
@@ -531,6 +563,11 @@ it('offers a paid plan after trial expiry on each storefront without charging or
 })->with(['marketplace', 'provider_site']);
 
 it('renews the exact oldest instalment on each storefront at its remaining agreed price and settles the wallet once', function ($channel) {
+    \Illuminate\Support\Facades\DB::table('provider_reward_rules')->insert([
+        'business_id'=>$this->business->id,'currency'=>'QAR','revision'=>1,'published'=>true,
+        'created_by'=>$this->owner->id,'created_at'=>now(),
+        'rules'=>json_encode(array_replace(\App\Services\ProviderRewardRules::DEFAULTS,['memberships'=>true])),
+    ]);
     $plan = ProviderMemberPlan::create(['program_id' => $this->program->id, 'name' => 'Weekly training', 'amount' => 80,
         'currency' => 'QAR', 'interval' => 'weekly', 'public_sale' => true, 'active' => true, 'created_by' => $this->owner->id]);
     $this->gateway->shouldReceive('create')->twice()->andReturnUsing(fn ($order) => [
@@ -575,6 +612,8 @@ it('renews the exact oldest instalment on each storefront at its remaining agree
     $paid = true;
     $service->refresh($renewal);
     $service->refresh($renewal);
+    $statement=app(\App\Services\ProviderRewards::class)->statement($this->buyer,$this->business->id,'QAR');
+    expect($statement['points'])->toBe(150)->and($statement['used'])->toBe(0)->and($statement['entries'])->toHaveCount(2);
     $renewal->refresh();
     expect(ProviderMember::count())->toBe(1)->and($renewal->amount_minor)->toBe(7000)
         ->and((int) $renewal->member_id)->toBe($member->id)->and($renewal->channel)->toBe($channel)

@@ -133,23 +133,69 @@ class BookingPaymentLinks
                 'amount'=>Money::toMajor($c->amount_minor,$c->currency)];})->values()])->header('Cache-Control','no-store');
     }
 
+    public function rewardPreview(string $token, User $customer): ?array
+    {
+        $link = $this->find($token);
+        if ($link->status !== 'offered') return null;
+        $rows = BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->get();
+        $bookings = Booking::with('listing.venue')->whereIn('id',$rows->pluck('booking_id'))->get()->keyBy('id');
+        return $this->rewardOffer($link, $rows, $bookings, $customer, false);
+    }
+
+    private function rewardOffer($link, $rows, $bookings, User $customer, bool $lock): ?array
+    {
+        if (!$rows->count() || $customer->status !== User::ACTIVE || $customer->email === 'walkin@bookboll.local') return null;
+        $provider = null;
+        $discountable = true;
+        foreach ($rows as $row) {
+            $booking = $bookings->get($row->booking_id);
+            if (!$booking?->listing || !empty($booking->loyalty_policy['provider_rule_id'])
+                || (!$link->requires_account && (int)$booking->user_id !== $customer->id)
+                || ($link->claimed_by && (int)$link->claimed_by !== $customer->id)
+                || \App\Support\BookingPromotion::bookbollOwned($booking->listing)) return null;
+            $business = \App\Support\CommissionPolicy::businessFor($booking->listing);
+            if (!$business || ($provider && $provider !== $business->id)
+                || (int)($row->context['financial_context']['business_id'] ?? $business->id) !== $business->id) return null;
+            $provider = $business->id;
+            if ($booking->discount_amount > 0 || $row->amount_minor > $row->outstanding_minor) $discountable = false;
+        }
+        $offer = app(ProviderRewards::class)->quote($customer, $booking->listing, $row->currency, $rows->sum('amount_minor'), $lock);
+        if (!$offer) return null;
+        if (!$discountable || $offer['fee_base_minor'] < $rows->count()) $offer['points_used'] = 0;
+        $offer['kind'] = 'booking_link';
+        $offer['proof'] = hash_hmac('sha256', 'link:'.$link->id, $offer['proof']);
+        return $offer;
+    }
+
     public function checkout(Request $r) {
         $link=$this->find((string)$r->input('token'));
         $actor=Auth::guard('sanctum')->user();
-        $collections=$this->prepareCheckout($link,$actor);
+        $r->validate(['provider_reward'=>'nullable|string|size:64']);
+        $collections=$this->prepareCheckout($link,$actor,$r->input('provider_reward'));
         $link->refresh();
         if($link->status==='paid') return sendSuccess('Already paid',['paid'=>true]);
         if(!$link->session_id) {
             $urls=app(StripeService::class)->checkoutReturnUrls();
             $first=$collections->first();
-            $session=(new \Stripe\StripeClient(config('services.stripe.secret')))->checkout->sessions->create([
+            try {
+                $session=(new \Stripe\StripeClient(config('services.stripe.secret')))->checkout->sessions->create([
                 'mode'=>'payment','success_url'=>$urls['success_url'],'cancel_url'=>$urls['cancel_url'],
                 'expires_at'=>$first->expires_at->timestamp,
                 'metadata'=>['source'=>self::SOURCE,'booking_payment_link_id'=>$link->id,'booking_id'=>$first->booking_id,
                     'user_id'=>$first->context['user_id'],'payment_type'=>'remaining'],
                 'line_items'=>$collections->map(fn($c)=>['quantity'=>1,'price_data'=>['currency'=>strtolower($c->currency),'unit_amount'=>$c->amount_minor,
                     'product_data'=>['name'=>'Booking '.$c->context['reference'].' · online collection']]])->all(),
-            ],['idempotency_key'=>'booking-payment-link-'.$link->id]);
+                ],['idempotency_key'=>'booking-payment-link-'.$link->id]);
+            } catch (\Stripe\Exception\InvalidRequestException $e) {
+                // A definite rejection has no chargeable session. Keep ambiguous transport failures retryable.
+                DB::transaction(function () use ($link) {
+                    $row=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
+                    if ($row->status !== 'creating' || $row->session_id) return;
+                    $row->update(['status'=>'closed']);
+                    BookingOnlineCollection::whereIn('id',$row->collection_ids)->where('status','creating')->update(['status'=>'closed']);
+                });
+                throw $e;
+            }
             DB::transaction(function()use($link,$session,$collections){
                 $row=BookingPaymentLink::whereKey($link->id)->lockForUpdate()->firstOrFail();
                 $row->update(['session_id'=>$session->id,'checkout_url'=>$session->url,'status'=>$row->status==='paid'?'paid':'open']);
@@ -162,8 +208,8 @@ class BookingPaymentLinks
         return sendSuccess('Continue to payment',['checkout_url'=>$link->checkout_url])->header('Cache-Control','no-store');
     }
 
-    public function prepareCheckout(BookingPaymentLink $link, ?User $customer) {
-        return DB::transaction(function()use($link,$customer){
+    public function prepareCheckout(BookingPaymentLink $link, ?User $customer, ?string $proof = null) {
+        return DB::transaction(function()use($link,$customer,$proof){
             // Always lock bookings before links/collections; matches collection/refund paths.
             $ids=BookingOnlineCollection::whereIn('id',$link->collection_ids)->pluck('booking_id');
             $bookings=Booking::whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -176,6 +222,11 @@ class BookingPaymentLinks
             }
             $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->lockForUpdate()->get();
             if($link->status==='paid') return $rows;
+            if ($link->status !== 'offered') {
+                $accepted = $rows->first()->context['reward_proof'] ?? null;
+                abort_if(($accepted && $customer?->id !== (int)$rows->first()->context['user_id'])
+                    || ($proof && $accepted !== $proof),409,'This checkout has changed. Refresh your payment link.');
+            }
             foreach($rows as $c) {
                 $b=$bookings[$c->booking_id];$p=Payment::whereKey($c->source_payment_id)->lockForUpdate()->firstOrFail();
                 abort_unless(!in_array($b->status,['cancelled','refunded']) && in_array($c->status,['offered','creating','open'])
@@ -203,7 +254,24 @@ class BookingPaymentLinks
                 abort_unless($c->expires_at->isFuture(),410,'This checkout has expired. Ask the venue for a new link.');
             }
             if($link->requires_account && !$link->claimed_by) $link->update(['claimed_by'=>$customer->id]);
-            if($link->status==='offered') $link->update(['status'=>'creating']);
+            if($link->status==='offered') {
+                $offer = $customer ? $this->rewardOffer($link,$rows,$bookings,$customer,true) : null;
+                abort_if($proof && (!$offer || !$offer['points_used'] || !hash_equals($offer['proof'],$proof)),409,'Review your provider points and try again.');
+                if ($offer) {
+                    $items = $rows->pluck('amount_minor','id')->all();
+                    if ($proof) {
+                        $items = self::allocateTotal($offer['fee_base_minor'],$items);
+                        foreach ($rows as $row) {
+                            $amount = $items[$row->id];
+                            $row->update(['context'=>array_merge($row->context, [
+                                'reward_minor'=>$row->amount_minor-$amount,'reward_proof'=>$proof,
+                            ]), 'amount_minor'=>$amount, 'fee_minor'=>Money::percentOf($amount,$row->fee_rate)]);
+                        }
+                    }
+                    app(ProviderRewards::class)->record($offer,$items,(bool)$proof);
+                }
+                $link->update(['status'=>'creating']);
+            }
             return $rows;
         },3);
     }

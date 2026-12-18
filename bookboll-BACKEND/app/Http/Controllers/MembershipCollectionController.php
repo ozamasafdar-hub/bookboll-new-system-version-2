@@ -132,20 +132,30 @@ class MembershipCollectionController extends Controller
 
     public function paymentCheckout(Request $request,string $reference)
     {
-        $data=$request->validate(['credit_quote_id'=>'nullable|uuid']);
+        $data=$request->validate(['credit_quote_id'=>'nullable|uuid','provider_reward'=>'nullable|string|size:64']);
         $order=MembershipCollection::where('reference',$reference)->where('channel','dashboard')->firstOrFail();
         $this->collections->expireDue($order);
         $this->collections->refresh($order);
         abort_unless($order->fresh()->status==='open',409,'This payment link is already paid or closed. Refresh to see its status.');
-        if (!empty($data['credit_quote_id'])) {
-            $customer=$request->user('sanctum') ?: $request->user();
-            abort_unless($customer,401,'Sign in to use your Bookboll credit.');
+        $order->refresh();
+        $customer=$request->user('sanctum') ?: $request->user();
+        $rewards=app(\App\Services\ProviderRewards::class);
+        $points=$customer && $rewards->periodOffer($order,$customer);
+        if (!empty($data['credit_quote_id']) || !empty($data['provider_reward']) || $points || isset($order->terms['link_reward'])) {
+            abort_unless($customer,401,'Sign in to use your credit or points.');
             DB::transaction(function()use($order,$customer,$data){
                 $order=MembershipCollection::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                abort_unless($order->status==='open' && (!$order->expires_at || $order->expires_at->isFuture()),409,'This payment link has closed.');
                 $member=ProviderMember::whereKey($order->member_id)->lockForUpdate()->firstOrFail();
                 abort_if($order->customer_id && (int)$order->customer_id!==(int)$customer->id,403,'Sign in with the account linked to this membership.');
                 abort_if($member->email && strcasecmp(trim($member->email),trim($customer->email))!==0,403,'Use the account matching this membership, or ask your provider to update its contact details.');
-                if (empty($order->terms['credit']) && $order->session_id) {
+                $proof=$data['provider_reward']??null;
+                $existing=$order->terms['link_reward']??null;
+                $rewards=app(\App\Services\ProviderRewards::class);
+                $offer=$existing ? null : $rewards->periodOffer($order,$customer,true);
+                abort_if($proof && ($existing ? $existing['proof']!==$proof : (!$offer || !$offer['points_used'] || !hash_equals($offer['proof'],$proof))),
+                    409,'Your points changed. Refresh this payment link.');
+                if (empty($order->terms['credit']) && $order->session_id && ((!$existing && $proof) || !empty($data['credit_quote_id']))) {
                     $gateway=app(MembershipCheckoutGateway::class);
                     $session=$gateway->retrieve($order->session_id);
                     if (($session['status']??'')==='open' && ($session['payment_status']??'')==='unpaid') $gateway->expire($order->session_id);
@@ -158,7 +168,25 @@ class MembershipCollectionController extends Controller
                     $order->update(['session_id'=>null,'url'=>null,'terms'=>$terms]);
                 }
                 $order->update(['customer_id'=>$customer->id]);
-                app(\App\Services\MembershipCreditPayments::class)->reserve($order,$customer,$data['credit_quote_id']);
+                if ($offer) {
+                    $terms=$order->terms;
+                    $terms['link_reward']=['proof'=>$proof,'original_minor'=>$order->amount_minor,
+                        'discount_minor'=>$proof?$offer['discount_minor']:0];
+                    $amount=$order->amount_minor;
+                    if ($proof) {
+                        $amount=$offer['fee_base_minor'];
+                        $allocations=$terms['allocations']??[['charge_id'=>$order->charge_id,'amount_minor'=>$order->amount_minor]];
+                        $parts=\App\Services\BookingPaymentLinks::allocateTotal($amount,array_column($allocations,'amount_minor'));
+                        foreach ($allocations as $index=>$part) {
+                            $allocations[$index]['reward_minor']=$part['amount_minor']-$parts[$index];
+                            $allocations[$index]['amount_minor']=$parts[$index];
+                        }
+                        $terms['allocations']=$allocations;
+                    }
+                    $order->update(['terms'=>$terms,'amount_minor'=>$amount]);
+                    $rewards->record($offer,[$order->id=>$amount],(bool)$proof);
+                }
+                if (!empty($data['credit_quote_id'])) app(\App\Services\MembershipCreditPayments::class)->reserve($order,$customer,$data['credit_quote_id']);
             },3);
         }
         $url=$this->collections->link($order->fresh());

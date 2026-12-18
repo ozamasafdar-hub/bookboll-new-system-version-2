@@ -7,6 +7,9 @@ import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { useSeo } from '../../lib/seo.js'
 import BookingCredit from '../components/BookingCredit.vue'
+import ProviderPoints from '../components/ProviderPoints.vue'
+const reward=ref(null)
+const due=computed(()=>Math.max(0,details.value.amount-(reward.value?.amount||0)))
 useSeo({ title:'Membership payment', noindex:true, path:'/pay-membership' })
 const route=useRoute(),router=useRouter()
 const reference=new URLSearchParams(route.hash.slice(1)).get('reference') || window.history.state?.membershipPaymentReference || ''
@@ -25,7 +28,7 @@ async function pay(){
   if(busy.value || (selected.value&&!quote.value))return
   busy.value=true;error.value=''
   try{
-    const r=await apiFetch(`/membership-payment/${encodeURIComponent(reference)}/checkout`,{method:'POST',body:{credit_quote_id:selected.value?quote.value:null}})
+    const r=await apiFetch(`/membership-payment/${encodeURIComponent(reference)}/checkout`,{method:'POST',body:{provider_reward:reward.value?.proof,credit_quote_id:selected.value?quote.value:null}})
     if(!r.success){if(r.status===409)await load();throw Error(r.message||'Could not start your payment.')}
     if(r.data.status==='paid'){details.value.status='paid';return}
     if(r.data.url==='/my-memberships'){await router.push('/my-memberships');return}
@@ -43,14 +46,15 @@ async function pay(){
       <div v-if="paid" class="mp-result"><CheckCircle2 :size="32"/><h2>Thank you</h2><p>Your membership payment has been recorded.</p><router-link to="/my-memberships">View my memberships <ArrowRight :size="16"/></router-link></div>
       <template v-else-if="open">
         <div class="mp-content">
-          <div class="mp-total"><div><span>Amount to pay</span><small>{{details.periods?.length||1}} {{details.periods?.length>1?'periods':'period'}}</small></div><strong>{{money(details.amount)}}</strong></div>
+          <ProviderPoints v-if="isCustomer" v-model="reward" kind="membership_link" :subject="reference" :total="details.amount" :currency="details.currency" :busy="busy" />
+          <div class="mp-total" aria-live="polite"><div><span>{{reward?'Discounted total':'Amount to pay'}}</span><small>{{details.periods?.length||1}} {{details.periods?.length>1?'periods':'period'}}</small></div><strong>{{money(due)}}</strong></div>
           <details v-if="details.periods?.length" class="mp-periods"><summary><CalendarDays :size="17"/>View payment periods</summary><article v-for="(p,i) in details.periods" :key="i"><span>{{p.start}} – {{p.end}}</span><b>{{money(p.amount)}}</b></article></details>
           <p v-if="details.expires_at" class="mp-expiry"><Clock3 :size="16"/>Pay before {{new Date(details.expires_at).toLocaleString()}}</p>
-          <BookingCredit v-if="isCustomer" checkout purpose="membership" :currency="details.currency" :due-now="details.amount" v-model="selected" @quote="quote=$event" @amount="credit=$event"/>
-          <button v-else type="button" class="mp-credit-login" @click="ensureSignedIn()"><Wallet :size="20"/><span>Have Bookboll credit?<small>Sign in to use your balance</small></span><ArrowRight :size="18"/></button>
-          <div v-if="selected" class="mp-split"><span>Bookboll credit <b>{{money(credit)}}</b></span><span>Pay by card <b>{{money(Math.max(0,details.amount-credit))}}</b></span></div>
+          <BookingCredit v-if="isCustomer" checkout purpose="membership" :currency="details.currency" :due-now="due" v-model="selected" @quote="quote=$event" @amount="credit=$event"/>
+          <button v-else type="button" class="mp-credit-login" @click="ensureSignedIn()"><Wallet :size="20"/><span>Have credit or points?<small>Sign in to see your balance</small></span><ArrowRight :size="18"/></button>
+          <div v-if="selected" class="mp-split"><span>Bookboll credit <b>{{money(credit)}}</b></span><span>Pay by card <b>{{money(Math.max(0,due-credit))}}</b></span></div>
         </div>
-        <footer><button type="button" :disabled="busy || (selected&&!quote)" @click="pay"><CreditCard :size="18"/>{{busy?'Confirming…':selected && credit>=details.amount?'Pay with credit':'Continue to payment'}}<ArrowRight :size="18"/></button><p>This pays the selected periods. No automatic card renewal is added.</p></footer>
+        <footer><button type="button" :disabled="busy || (selected&&!quote)" @click="pay"><CreditCard :size="18"/>{{busy?'Confirming…':selected && credit>=due?'Pay with credit':'Continue to payment'}}<ArrowRight :size="18"/></button><p>This pays the selected periods. No automatic card renewal is added.</p></footer>
       </template>
       <div v-else class="mp-result"><Clock3 :size="30"/><h2>This link is closed</h2><p>Ask your provider for a new payment link.</p></div>
     </template>

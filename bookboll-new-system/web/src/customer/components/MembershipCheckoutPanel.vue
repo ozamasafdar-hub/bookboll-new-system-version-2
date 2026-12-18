@@ -8,7 +8,6 @@ import { availablePackageOptions, billingDate, billingMoney, billingTime, comple
 import TermPaymentDates from './TermPaymentDates.vue'
 import BookingCredit from './BookingCredit.vue'
 import ProviderPoints from './ProviderPoints.vue'
-import { isProviderSite } from '../data.js'
 import { CreditCard, Wallet } from 'lucide-vue-next'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
@@ -173,7 +172,7 @@ async function submit() {
     <div v-else-if="quoteError" class="checkout-error" role="alert">{{ quoteError }} <button type="button" @click="refreshQuote">Try again</button></div>
     <p v-else-if="quote?.sales_closed" role="status">Enrolment has closed for this programme.</p>
     <template v-else-if="quote">
-      <ProviderPoints v-if="!isProviderSite() && !startTrial && !packageQuote && !appliedPromo && !Number(quote.offer_cycles) && Number(quote.first_amount) === Number(quote.regular_amount) && Number(quote.amount_due_today) === Number(quote.first_amount)" v-model="providerSelection" :key="quote.fingerprint" kind="memberships" :subject="programId" :currency="quote.currency" :total="Number(quote.amount_due_today)" :busy="busy" />
+      <ProviderPoints v-if="!startTrial && !packageQuote && !appliedPromo && !Number(quote.offer_cycles) && Number(quote.first_amount) === Number(quote.regular_amount) && Number(quote.amount_due_today) === Number(quote.first_amount)" v-model="providerSelection" :key="quote.fingerprint" kind="memberships" :subject="programId" :currency="quote.currency" :total="Number(quote.amount_due_today)" :busy="busy" />
       <div v-if="providerSelection">Points discount today · −{{ billingMoney(providerSelection.amount, quote.currency) }}</div>
       <div class="due-today"><span>Due today</span><strong>{{ due }}</strong></div>
       <section v-if="trialTerms" class="trial-summary" aria-label="Free trial terms">

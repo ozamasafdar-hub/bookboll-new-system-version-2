@@ -47,15 +47,58 @@ final class ProviderRewards
 
     public function preview(Request $request)
     {
-        $data = $request->validate(['kind'=>'required|in:bookings,memberships', 'subject'=>'required|string|max:80',
+        $data = $request->validate(['kind'=>'required|in:bookings,memberships,booking_link,membership_link', 'subject'=>'required|string|max:80',
             'currency'=>'required|string|size:3', 'subtotal_minor'=>'required|integer|min:1|max:1000000000']);
-        $item = $data['kind'] === 'bookings'
-            ? Listing::findOrFail($data['subject'])
-            : ClassProgram::where('uuid', $data['subject'])->firstOrFail();
-        $offer = $this->quote($request->user(), $item, $data['currency'], $data['subtotal_minor']);
+        $offer = match ($data['kind']) {
+            'booking_link' => app(BookingPaymentLinks::class)->rewardPreview($data['subject'], $request->user()),
+            'membership_link' => $this->periodOffer(MembershipCollection::where('reference',$data['subject'])
+                ->where('channel','dashboard')->where('status','open')->firstOrFail(), $request->user()),
+            default => $this->quote($request->user(), $data['kind'] === 'bookings'
+                ? Listing::findOrFail($data['subject'])
+                : ClassProgram::where('uuid', $data['subject'])->firstOrFail(), $data['currency'], $data['subtotal_minor']),
+        };
+        if ($offer && ($offer['currency'] !== $data['currency'] ||
+            $offer['fee_base_minor'] + $offer['discount_minor'] !== (int)$data['subtotal_minor'])) $offer = null;
         return sendSuccess('Rewards', ['offer' => $offer ? array_intersect_key($offer, array_flip([
             'business', 'available', 'discount_minor', 'points_used', 'points_earned', 'earn_without', 'proof',
         ])) : null]);
+    }
+
+    public function periodOffer(MembershipCollection $order, User $customer, bool $lock = false): ?array
+    {
+        if (!$order->business_id || !$order->member_id || !$order->amount_minor
+            || ($order->customer_id && (int)$order->customer_id !== $customer->id)
+            || ($order->expires_at && $order->expires_at->isPast())
+            || isset($order->terms['link_reward']) || isset($order->terms['credit'])) return null;
+        if ($order->channel === 'dashboard' && !$order->customer_id) {
+            $email = \App\Models\ProviderMember::find($order->member_id)?->email;
+            if (!$email || strcasecmp(trim($email), trim((string)$customer->email)) !== 0) return null;
+        }
+        $program = ClassProgram::find($order->program_id);
+        if (!$program) return null;
+        $offer = $this->quote($customer, $program, $order->currency, $order->amount_minor, $lock);
+        if (!$offer || $offer['business_id'] !== (int)$order->business_id) return null;
+        $offer['proof'] = hash_hmac('sha256', $order->reference, $offer['proof']);
+        return $offer;
+    }
+
+    /** Automatic invoices and customer renewals can earn, never silently spend. */
+    public function earnRenewal(MembershipCollection $order, User $customer): void
+    {
+        if ($order->channel === 'dashboard' || !$order->member_id || !$order->business_id) return;
+        $source = ['kind'=>'memberships','source_id'=>$order->id];
+        if (DB::table('provider_reward_sales')->where($source)->exists()) return;
+        if ($order->contract_id) {
+            $items = DB::table('provider_reward_sales')->where('kind','memberships')
+                ->where('source_id',$order->contract_id)->value('items');
+            if ($items && isset(json_decode($items, true)[$order->id])) return;
+        }
+        $program = ClassProgram::find($order->program_id);
+        if (!$program) return;
+        $offer = $this->quote($customer, $program, $order->currency, $order->amount_minor, true);
+        if ($offer && $offer['business_id'] === (int)$order->business_id) {
+            $this->record($offer, [$order->id=>$order->amount_minor], false);
+        }
     }
 
     public function quote(User $user, Listing|ClassProgram $item, string $currency, int $subtotal, bool $lock = false): ?array
@@ -143,7 +186,7 @@ final class ProviderRewards
             ->where(['s.user_id'=>$user->id, 's.business_id'=>$business, 's.currency'=>$currency])
             ->orderBy('s.id')->when($lock, fn ($q) => $q->lockForUpdate())->get(['s.*', 'r.rules']);
         if ($sales->isEmpty()) return ['lots'=>[], 'history'=>[], 'next'=>null, 'debt'=>0];
-        $ids = ['bookings'=>[], 'memberships'=>[]];
+        $ids = ['bookings'=>[], 'memberships'=>[], 'booking_link'=>[]];
         foreach ($sales as $sale) {
             $sale->items = json_decode($sale->items, true);
             array_push($ids[$sale->kind], ...array_keys($sale->items));
@@ -152,14 +195,24 @@ final class ProviderRewards
             ->with('payments')->get()->keyBy('id');
         $orders = MembershipCollection::where('customer_id', $user->id)->where('business_id', $business)
             ->whereIn('id', $ids['memberships'])->get()->keyBy('id');
-        $payments = Payment::whereIn('id', $orders->flatMap(fn ($m) => [$m->payment_id, $m->terms['credit']['payment_id'] ?? null])->filter())
+        $linked = \App\Models\BookingOnlineCollection::whereIn('id', $ids['booking_link'])->get()->keyBy('id');
+        $payments = Payment::whereIn('id', $orders->flatMap(fn ($m) => [$m->payment_id, $m->terms['credit']['payment_id'] ?? null])
+            ->concat($linked->pluck('payment_id'))->filter())
             ->get()->keyBy('id');
         $earned = $expiry = $spent = $history = [];
         foreach ($sales as $sale) {
             $paid = $returned = 0;
             $when = null;
             foreach ($sale->items as $id => $net) {
-                if ($sale->kind === 'bookings') {
+                if ($sale->kind === 'booking_link') {
+                    $collection = $linked->get($id);
+                    if (!$collection || in_array($collection->status, ['closed','expired','cancelled'], true)) {
+                        $returned += $net;
+                        continue;
+                    }
+                    if (!$collection->payment_id) continue;
+                    $receipts = $payments->only([$collection->payment_id]);
+                } elseif ($sale->kind === 'bookings') {
                     $b = $bookings->get($id);
                     if (!$b) continue;
                     if (in_array($b->status, ['cancelled','expired'], true) || $b->payment_status === 'refunded') {
@@ -195,7 +248,8 @@ final class ProviderRewards
             if ($details) {
                 $pending = $paid + $returned < $sale->net_minor;
                 $history[$sale->id] = [
-                    'id'=>$sale->id, 'kind'=>$sale->kind, 'reference'=>$sale->source_id,
+                    'id'=>$sale->id, 'kind'=>$sale->kind === 'booking_link' ? 'bookings' : $sale->kind,
+                    'reference'=>$sale->kind === 'booking_link' ? $linked->get($sale->source_id)?->booking_id : $sale->source_id,
                     'date'=>Carbon::parse($sale->created_at)->toIso8601String(),
                     'state'=>$returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid')),
                     'paid_minor'=>$paid, 'discount_minor'=>$sale->discount_minor,

@@ -234,6 +234,69 @@ it('rolls back a new batch if its payment-link amount is invalid',function(){
     expect(Booking::count())->toBe($before);
 });
 
+it('charges the shared link fee only on the discounted receipt and releases expired points', function (bool $expire) {
+    $this->actingAs($this->owner)->putJson('/api/admin/provider-rewards',[
+        'currency'=>'QAR','revision'=>0,'published'=>true,
+        'rules'=>array_replace(\App\Services\ProviderRewardRules::DEFAULTS,['discount_units'=>20]),
+    ])->assertOk();
+    $first=shareableArrival($this);
+    $token=sharedLinkToken($this,[$first->id]);
+    $path='/api/customer/booking-payment-links/checkout';
+    $this->actingAs($this->customer,'sanctum')->postJson($path,['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue();
+    $second=shareableArrival($this,$this->customer,'21:00');
+    $token=sharedLinkToken($this,[$second->id]);
+    $offer=app(\App\Services\BookingPaymentLinks::class)->rewardPreview($token,$this->customer);
+    expect($offer['discount_minor'])->toBe(2000);
+    $this->actingAs($this->customer,'sanctum')->postJson($path,['token'=>$token,'provider_reward'=>str_repeat('a',64)])->assertConflict();
+    $this->postJson($path,['token'=>$token,'provider_reward'=>$offer['proof']])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $balance=fn()=>app(\App\Services\ProviderRewards::class)->statement($this->customer,$this->business->id,'QAR');
+    expect($balance()['held'])->toBe(100);
+    if ($expire) {
+        app(\App\Services\BookingPaymentLinks::class)->expireSession($session);
+        expect($balance()['points'])->toBe(100)->and($second->fresh()->total_price)->toEqual(100);
+        return;
+    }
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue($result['error']??'');
+    $receipt=$second->payments()->where('status','paid')->sole();
+    expect($receipt->amount)->toEqual(80)->and($receipt->financial_context['net_fee_minor'])->toBe(400)
+        ->and($second->fresh()->total_price)->toEqual(80)->and($balance()['points'])->toBe(80);
+})->with([true,false]);
+
+it('prices multiple slots and deposits after provider points on either online surface',function($surface,$method){
+    $this->actingAs($this->owner)->putJson('/api/admin/provider-rewards',[
+        'currency'=>'QAR','revision'=>0,'published'=>true,
+        'rules'=>array_replace(\App\Services\ProviderRewardRules::DEFAULTS,['discount_units'=>20]),
+    ])->assertOk();
+    $this->listing->update(['commission_rate'=>10,'payment_options'=>array_merge($this->listing->payment_options,['online_deposit_pct'=>20])]);
+    $first=shareableArrival($this);
+    $token=sharedLinkToken($this,[$first->id]);
+    $this->actingAs($this->customer,'sanctum')->postJson('/api/customer/booking-payment-links/checkout',['token'=>$token])->assertOk();
+    $session=array_key_last($this->stripeTransport->sessions);
+    $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
+    expect($result['processed'])->toBeTrue();
+    $offer=app(\App\Services\ProviderRewards::class)->quote($this->customer,$this->listing,'QAR',20000);
+    $this->actingAs($this->customer)->postJson('/api/customer/payments/create-checkout-session',[
+        'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,'surface'=>$surface,'payment_method'=>$method,
+        'provider_reward'=>$offer['proof'],'slots'=>[
+            ['date'=>$this->date,'start_time'=>'20:00','end_time'=>'21:00','quantity'=>1],
+            ['date'=>$this->date,'start_time'=>'21:00','end_time'=>'22:00','quantity'=>1],
+        ],
+    ])->assertOk()->assertJsonPath('success',true);
+    $slots=Booking::where('id','<>',$first->id)->get();
+    expect($slots)->toHaveCount(2);
+    foreach ($slots as $slot) {
+        expect($slot->total_price)->toEqual(90)->and($slot->discount_amount)->toEqual(10);
+        $rate=\App\Support\CommissionPolicy::resolve($this->listing,$surface)['rate'];
+        expect((int)$slot->commission_fee_minor)->toBe((int)round(9000*$rate/100));
+        if ($method==='deposit_remaining_on_arrival') expect($slot->payments()->sum('amount'))->toEqual(90);
+    }
+})->with(['marketplace','site'])->with(['online_payment','deposit_remaining_on_arrival']);
+
 it('offers one combined walk-in link without sending messages and requires account ownership before one pooled checkout',function(){
     $walkin=User::factory()->create(['email'=>'walkin@bookboll.local']);$walkin->assignRole('customer');
     $a=shareableArrival($this,$walkin);$b=shareableArrival($this,$walkin,'21:00');

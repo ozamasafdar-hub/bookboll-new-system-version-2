@@ -202,7 +202,7 @@ function bookingPayload({ listing, location, selectionByDate, addons, players, c
     phone: customer?.phone || undefined,
     promocode: payment?.promocode || null,
     use_booking_credit:surface === 'marketplace' && payment?.use_booking_credit === true,
-    ...(surface === 'marketplace' && payment?.provider_reward ? { provider_reward:payment.provider_reward } : {}),
+    ...(payment?.provider_reward ? { provider_reward:payment.provider_reward } : {}),
     booking_credit_quote_id:surface === 'marketplace' && payment?.use_booking_credit ? payment.booking_credit_quote_id : null,
     // The server must verify the storefront and resolve commission from the
     // merchant's plan at booking time. Never accept a client-supplied fee rate.

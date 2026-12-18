@@ -374,10 +374,12 @@ const paySplit = computed(() => {
   const split = paymentSplit(payMethod.value, payableTotal.value + funded, plan.value.depositPct, plan.value.depositAmount, bookingCount.value, cur.value, plan.value.depositFloorPct)
   if (payMethod.value === 'deposit' && promo.value?.depositDue != null) return { ...split, online: promo.value.depositDue, deposit: promo.value.depositDue, arrival: Math.max(0, payableTotal.value - promo.value.depositDue), total: payableTotal.value }
   if (payMethod.value === 'deposit' && !promo.value) {
-    const due = slotSubtotals.value.reduce((sum, price) => sum + paymentSplit('deposit', price,
+    const prices = discountedSlots(slotSubtotals.value, providerSelection.value?.amount, cur.value)
+    const due = prices.reduce((sum, price) => sum + paymentSplit('deposit', price,
       plan.value.depositPct, plan.value.depositAmount, 1, cur.value, plan.value.depositFloorPct).online, 0)
     const online = toMajor(toMinor(due, cur.value), cur.value)
-    return { ...split, online, deposit: online, arrival: toMajor(toMinor(payableTotal.value - online, cur.value), cur.value) }
+    const total = payableTotal.value - (providerSelection.value?.amount || 0)
+    return { ...split, total, online, deposit: online, arrival: toMajor(toMinor(total - online, cur.value), cur.value) }
   }
   if (payMethod.value === 'cash') return { ...split, total: payableTotal.value, arrival: payableTotal.value }
   return { ...split, online: Math.max(0, split.online - funded), deposit: Math.max(0, split.deposit - funded), total: payableTotal.value }
@@ -430,7 +432,21 @@ const rewardAmount = computed(() => providerSelection.value?.amount || rewardSel
 const useBookingCredit = ref(false)
 const bookingCreditAmount = ref(0)
 const bookingCreditQuote = ref(null)
-const beforeCredit = computed(() => Math.max(0,(paySplit.value?.online ?? 0) - rewardAmount.value))
+const beforeCredit = computed(() => Math.max(0,(paySplit.value?.online ?? 0) - (payMethod.value === 'deposit' && providerSelection.value ? 0 : rewardAmount.value)))
+
+// Match the server's largest-remainder distribution before rounding each slot's deposit.
+function discountedSlots(prices, discount, currency) {
+  if (!discount) return prices
+  const weights = prices.map(p => toMinor(p, currency))
+  const sum = weights.reduce((a,b) => a+b, 0)
+  const amount = toMinor(discount, currency)
+  if (!sum) return prices
+  const parts = weights.map(w => Math.floor(amount*w/sum))
+  const extra = amount - parts.reduce((a,b) => a+b, 0)
+  const order = weights.map((w,i) => ({i, rem:amount*w%sum})).sort((a,b) => b.rem-a.rem)
+  for (const {i} of order.slice(0,extra)) parts[i]++
+  return weights.map((w,i) => toMajor(w-parts[i],currency))
+}
 const chargeNow = computed(() => Math.max(0,beforeCredit.value - (useBookingCredit.value ? bookingCreditAmount.value : 0)))
 
 const hoursLabel = computed(() => durationLabel(fullQuote.value.totalMinutes))
@@ -1101,7 +1117,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <div v-if="promoError" class="ld-promo-err">{{ promoError }}</div>
             </div>
 
-            <ProviderPoints v-if="!isWhiteLabel && payMethod === 'online'" v-model="providerSelection" @active="providerStatus" kind="bookings" :subject="String(l.id)" :currency="cur" :total="payableTotal" :disabled="!!promo" :busy="saving" />
+            <ProviderPoints v-if="['online','deposit'].includes(payMethod)" v-model="providerSelection" @active="providerStatus" kind="bookings" :subject="String(l.id)" :currency="cur" :total="payableTotal" :disabled="!!promo" :busy="saving" />
             <CheckoutRewards v-if="!isWhiteLabel && !providerActive" ref="rewardsControl" v-model="rewardSelection" kind="listing" :country-id="rewardsCountryId" :currency="cur" :checkout="rewardsCheckout" :total="payableTotal" :due-now="paySplit?.online || 0" />
 
             <BookingCredit v-if="!isWhiteLabel && paySplit?.online > 0" checkout v-model="useBookingCredit" :currency="cur" :due-now="beforeCredit" @amount="bookingCreditAmount = $event" @quote="bookingCreditQuote = $event" />

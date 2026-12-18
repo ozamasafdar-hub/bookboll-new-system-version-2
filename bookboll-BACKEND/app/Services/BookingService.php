@@ -2363,8 +2363,8 @@ class BookingService
 
         $proof = $formData['provider_reward'] ?? null;
         $currency = CommissionPolicy::currencyFor($listing);
-        $provider = ($formData['surface'] ?? 'marketplace') === 'marketplace'
-            && $formData['payment_method'] === 'online_payment'
+        $provider = in_array($formData['surface'] ?? 'marketplace', ['marketplace','site'], true)
+            && in_array($formData['payment_method'], ['online_payment','deposit_remaining_on_arrival'], true)
             ? app(ProviderRewards::class)->quote($user, $listing, $currency, Money::toMinor($combinedSubtotal - $totalDiscount, $currency), true)
             : null;
         if ($proof && (!$provider || !$provider['points_used'] || $promocode || $totalDiscount || $giftCardBalanceUsed
