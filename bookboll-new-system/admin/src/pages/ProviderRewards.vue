@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CalendarCheck, Check, Gift, GraduationCap, ReceiptText, RotateCcw, Save, Sparkles } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
+import ProviderRewardActivity from '../components/ProviderRewardActivity.vue'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
 
 const path = '/admin/provider-rewards'
 const program = ref(null), rules = ref(null), example = ref(null)
+const activity = ref(false)
 const busy = ref(false), error = ref(''), saved = ref(false)
 const spend = ref(100), points = ref(200)
 const currency = computed(() => program.value?.currency)
@@ -91,7 +93,12 @@ onMounted(() => load())
     </header>
     <div v-if="error" role="alert">{{ error }} <button type="button" @click="load(currency)">Reload</button></div>
     <p v-if="!program && busy" role="status">Loading rules…</p>
-    <form v-if="program" @submit.prevent="submit" :aria-busy="busy">
+    <nav v-if="program" class="reward-nav" aria-label="Loyalty rewards">
+      <button type="button" :aria-pressed="!activity" @click="activity=false"><Gift :size="17"/> Reward rules</button>
+      <button type="button" :aria-pressed="activity" @click="activity=true"><ReceiptText :size="17"/> Activity</button>
+    </nav>
+    <ProviderRewardActivity v-if="program && activity" :key="currency" :currency="currency" :factor="program.factor"/>
+    <form v-if="program" v-show="!activity" @submit.prevent="submit" :aria-busy="busy">
       <p class="notice"><Gift :size="19" /> {{ program.published ? 'Live at checkout. Updates apply to new sales.' : 'Rewards are off. Publish to start awarding points.' }} Points stay with your business.</p>
       <fieldset :disabled="busy">
         <section>
@@ -143,6 +150,9 @@ onMounted(() => load())
 </template>
 
 <style scoped>
+.reward-nav { margin:16px 0; display:flex; border-bottom:1px solid var(--border); gap:12px; }
+.reward-nav button { background:transparent; color:var(--muted); font:inherit; font-weight:600; border:0; border-bottom:3px solid transparent; cursor:pointer; min-height:46px; padding:0 8px; display:flex; gap:7px; align-items:center; }
+.reward-nav button[aria-pressed=true] { border-color:var(--primary); color:var(--primary-ink); }
 .rewards{max-width:1020px;margin-inline:auto;color:var(--text)}
 .rewards header,.rewards footer,.rewards h2,.notice,.services label,.rewards dt,.rewards footer span,.rewards [role=alert]{display:flex;align-items:center;gap:9px}
 .rewards header,.rewards [role=alert]{justify-content:space-between}

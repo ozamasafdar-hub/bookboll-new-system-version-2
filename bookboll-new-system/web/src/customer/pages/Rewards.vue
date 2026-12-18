@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { isCustomer, customer, selectedCountry, loadCustomerRewards } from '../../lib/customerSession.js'
 import { apiFetch, getCustomerToken } from '../../lib/api.js'
+import RewardStatement from '../../../../shared/RewardStatement.vue'
 import { verifiedRewardRules, rewardExample } from '../../lib/countryRewards.js'
 import { Trophy, Sparkles, Shield, Star, Flame, Crown, ArrowRight, Globe2, Info, Check, RotateCcw } from 'lucide-vue-next'
 
@@ -21,14 +22,32 @@ const showAll = ref(false)
 const exampleAmount = ref(100)
 const signedIn = computed(() => isCustomer.value && !!getCustomerToken())
 const providers = ref([])
-watch(() => signedIn.value && customer.value?.id, async (id, _, invalidate) => {
+const loadingPoints = ref(false), pointsError = ref(false), reloadPoints = ref(0)
+watch([() => signedIn.value && customer.value?.id, reloadPoints], async ([id], _, invalidate) => {
   let stale = false
   invalidate(() => { stale = true })
   providers.value = []
+  pointsError.value = false
+  loadingPoints.value = !!id
   if (!id) return
   const result = await apiFetch('/customer/provider-rewards').catch(() => null)
-  if (!stale && result?.success) providers.value = result.data.accounts
+  if (stale) return
+  loadingPoints.value = false
+  if (result?.success) providers.value = result.data.accounts
+  else pointsError.value = true
 }, { immediate: true })
+async function older(item) {
+  if (item.busy) return
+  item.busy = true
+  item.error = ''
+  const page = (item.page || 1) + 1
+  const res = await apiFetch('/customer/provider-rewards', {query:{business_id:item.business_id,currency:item.currency,page}}).catch(() => null)
+  item.busy = false
+  const next = res?.data?.accounts?.[0]
+  if (!next) { item.error = 'Couldn’t load older activity. Try again.'; return }
+  const entries = [...new Map([...item.entries,...next.entries].map(row => [row.id,row])).values()]
+  Object.assign(item,next,{entries,page})
+}
 const ledger = computed(() => loy.value?.ledger || [])
 const shownLedger = computed(() => showAll.value ? ledger.value : ledger.value.slice(0,5))
 const tier = computed(() => loy.value?.ranksConfigured ? loy.value.tier : null)
@@ -71,12 +90,19 @@ watch([countryId, signedIn, () => customer.value?.id], load, { immediate: true }
 <template>
   <div class="rewards">
     <header class="rewards-head"><div><span class="rewards-heading-icon"><Trophy :size="24" /></span><h1>My Rewards</h1><p>Your points, your progress and how it all works.</p></div><div class="rewards-country"><label for="rewards-country"><Globe2 :size="15" /> Rewards country</label><select id="rewards-country" v-model="countryId"><option value="" disabled>Choose a country</option><option v-if="selected && !countries.length" :value="selected.id">{{ selected.name }}</option><option v-for="c in countries" :key="c.id" :value="c.id">{{ c.name }}{{ c.currency_code ? ` (${c.currency_code})` : '' }}</option></select><small>Defaults to your website country. Each country has its own rewards.</small><span v-if="countriesError" role="alert">{{ countriesError }} <button @click="loadCountries">Retry</button></span></div></header>
-    <section v-if="providers.length" class="provider-balances">
-      <h2>Provider points</h2>
-      <p>Use points with the same business and currency at eligible checkouts.</p>
-      <div v-for="item in providers" :key="item.business_id+'-'+item.currency">
-        <span>{{ item.name }} · {{ item.currency }}</span><strong>{{ n(item.points) }} pts</strong>
-      </div>
+    <section v-if="signedIn" class="provider-balances">
+      <h2><Sparkles :size="19" /> Provider points</h2>
+      <p v-if="loadingPoints" role="status">Loading points…</p>
+      <p v-else-if="pointsError" role="alert">Couldn’t load your points. <button type="button" @click="reloadPoints++">Retry</button></p>
+      <p v-else-if="!providers.length">Earn points on eligible bookings and memberships. Look for rewards at checkout.</p>
+      <p v-else>Use points with the same business and currency. Open a balance to see activity.</p>
+      <details v-for="item in providers" :key="item.business_id+'-'+item.currency">
+        <summary>
+          <span><strong>{{ item.name }}</strong><small>{{ item.currency }} · {{ item.published ? 'Available points' : 'Rewards paused' }}</small></span>
+          <b>{{ n(item.points) }} pts</b><ArrowRight :size="17" />
+        </summary>
+        <RewardStatement :account="item" :currency="item.currency" :factor="item.factor" :busy="item.busy" :error="item.error" @more="older(item)" />
+      </details>
     </section>
     <h2 v-if="providers.length" class="country-label">Bookboll country points</h2>
     <div v-if="!countryId" class="rewards-notice"><Globe2 :size="20" />Choose a country to explore its rewards.</div>
@@ -107,7 +133,15 @@ watch([countryId, signedIn, () => customer.value?.id], load, { immediate: true }
 .provider-balances { padding:18px; border:1px solid var(--border); border-radius:16px; margin-bottom:20px; }
 .provider-balances h2 { font-size:18px; margin:0; }
 .provider-balances p { font-size:14px; color:var(--muted); }
-.provider-balances div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:12px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.rewards .provider-balances h2 { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+.provider-balances details { border-top:1px solid var(--border); margin-top:12px; }
+.provider-balances summary { display:flex; gap:10px; align-items:center; min-height:60px; padding:10px 0; cursor:pointer; overflow-wrap:anywhere; }
+.provider-balances summary::-webkit-details-marker { display:none }
+.provider-balances summary span { flex:1; min-width:0; }
+.provider-balances summary small { display:block; color:var(--muted); margin-top:3px; }
+.provider-balances summary b { font-size:17px; font-variant-numeric:tabular-nums; max-width:42%; }
+.provider-balances details[open] summary svg { transform:rotate(90deg); }
+.provider-balances button { background:none; border:none; color:inherit; text-decoration:underline; cursor:pointer; min-height:44px; }
 .rewards{max-width:1060px;margin:0 auto;padding:12px 0 30px;color:var(--text)}.rewards h1,.rewards h2,.rewards h3,.rewards p{margin:0}.rewards-head{display:flex;align-items:flex-start;justify-content:space-between;gap:40px;margin-bottom:28px}.rewards-heading-icon{display:inline-flex;vertical-align:middle;color:var(--warning-ink);margin-right:10px}.rewards h1{display:inline;font-size:30px;letter-spacing:-.7px}.rewards-head p{font-size:14px;color:var(--text-muted);margin-top:8px}.rewards-country{width:280px;flex-shrink:0}.rewards-country label{display:flex;gap:6px;align-items:center;font-size:13px;font-weight:700;margin-bottom:8px}.rewards-country select{width:100%;min-height:44px;padding:10px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:9px;font:inherit;font-size:14px}.rewards-country small{display:block;font-size:11px;color:var(--text-muted);line-height:1.5;margin-top:7px}.rewards-overview{display:grid;grid-template-columns:1fr 1fr;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:28px;margin-bottom:30px;gap:30px}.rewards-balance>span{font-size:13px;color:var(--text-muted)}.rewards-balance>strong{display:block;font-size:40px;line-height:1.3;margin:7px 0;color:var(--text);letter-spacing:-1px}.rewards-balance strong small{font-size:16px;font-weight:500;letter-spacing:0}.rewards-balance p{font-size:12px;color:var(--text-muted)}.rewards-rank{display:flex;gap:16px;border-left:1px solid var(--border);padding-left:30px;align-items:center}.rewards-rank>div{flex:1}.rewards-rank h2{font-size:23px}.rewards-rank p,.rewards-rank div>span{font-size:12px;color:var(--text-muted)}.rewards-badge{width:60px;height:60px;display:grid;place-items:center;border-radius:15px;flex-shrink:0}.rewards-progress{height:6px;background:var(--border);border-radius:10px;overflow:hidden;margin-top:13px}.rewards-progress i{display:block;height:100%;background:var(--brand)}.rewards-notice{display:flex;gap:14px;align-items:flex-start;padding:22px;border:1px solid var(--info-border);background:var(--info-bg);border-radius:12px;margin-bottom:26px}.rewards-notice>svg{color:var(--info-ink);flex-shrink:0}.rewards-notice h2{font-size:17px}.rewards-notice p{color:var(--text-muted);font-size:14px;line-height:1.6;margin-top:4px}.rewards-notice>div,.rewards-notice>p{flex:1}.rewards-notice a,.rewards-notice button,.rewards-activity button,.rewards-country button{display:inline-flex;gap:6px;align-items:center;border:0;background:transparent;color:var(--brand-ink);font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none}.rewards-guide-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.rewards h2{font-size:21px;letter-spacing:-.3px}.rewards-guide-title>span{background:var(--success-bg);color:var(--success-ink);border-radius:5px;font-size:11px;padding:4px 8px;white-space:nowrap}.rewards-guide-title>span.paused{background:var(--warning-bg);color:var(--warning-ink)}.rewards-guide{display:grid;grid-template-columns:1fr 1fr;gap:20px}.rewards-guide section{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:24px}.rewards-step{display:grid;place-items:center;width:36px;height:36px;background:var(--brand-tint);border-radius:10px;color:var(--brand-ink);margin-bottom:14px}.rewards h3{font-size:18px}.rewards-guide p{font-size:13px;line-height:1.65;color:var(--text-muted);margin-top:10px;max-width:60ch}.rewards-guide .rewards-rate{font-size:22px;font-weight:750;color:var(--text);letter-spacing:-.5px;margin-top:14px}.rewards-example{padding:16px;background:var(--canvas);border:1px solid var(--border);border-radius:9px;margin-top:18px}.rewards-example label{font-size:12px;color:var(--text-muted)}.rewards-example>div{display:flex;align-items:center;gap:12px;margin-top:10px}.rewards-example input{min-width:0;width:100px;min-height:42px;padding:8px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);border-radius:6px;font:inherit;font-size:16px}.rewards-example strong{font-size:16px;color:var(--brand-ink)}.rewards-example small{display:block;margin-top:8px;font-size:11px;color:var(--text-muted)}.rewards-guide .rewards-note{font-size:12px}.rewards dl{margin:18px 0}.rewards dl>div{display:flex;justify-content:space-between;gap:18px;padding:10px 0;border-bottom:1px solid var(--border);font-size:12px}.rewards dt{color:var(--text-muted);flex:1}.rewards dd{margin:0;text-align:end;font-weight:600;max-width:58%}.rewards-redemption-note{display:flex;gap:9px;padding:13px;border-radius:8px;background:var(--warning-bg);color:var(--warning-ink)}.rewards-redemption-note svg{flex-shrink:0;margin-top:2px}.rewards-redemption-note p{margin:0;font-size:12px;color:var(--warning-ink)}.rewards-redemption-note strong{display:block;margin-bottom:4px}.rewards-ladder,.rewards-activity{margin-top:30px}.rewards-ladder>p{font-size:13px;color:var(--text-muted);margin-top:6px}.rewards-ladder ol{padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}.rewards-ladder li{padding:15px;display:flex;align-items:center;gap:12px;border:1px solid var(--border);background:var(--surface);border-radius:10px}.rewards-ladder li.current{border-color:var(--brand-ink)}.rewards-ladder li>span{width:40px;height:40px;display:grid;place-items:center;border-radius:10px;flex-shrink:0}.rewards-ladder li>div{flex:1}.rewards-ladder h3{font-size:14px}.rewards-ladder h3 small{font-size:10px;color:var(--brand-ink);font-weight:600;margin-left:5px}.rewards-ladder p{font-size:12px;color:var(--text-muted);margin-top:4px}.rewards-ladder li>svg{color:var(--success-ink)}.rewards-activity>div{display:flex;align-items:center;justify-content:space-between}.rewards-activity ul{padding:0;list-style:none;margin-top:16px;border-top:1px solid var(--border)}.rewards-activity li{display:flex;gap:20px;justify-content:space-between;padding:16px 0;border-bottom:1px solid var(--border)}.rewards-activity li strong{font-size:14px;font-weight:600}.rewards-activity li span{display:block;font-size:12px;color:var(--text-muted);margin-top:4px}.rewards-activity b{font-size:14px;color:var(--success-ink)}.rewards-activity b.debit{color:var(--text-muted)}.rewards-empty,.rewards-unconfigured{font-size:14px;line-height:1.6;color:var(--text-muted);padding:22px 0}.rewards-loading{padding:35px;text-align:center;color:var(--text-muted)}.rewards :is(select,input,button,a):focus-visible{outline:3px solid var(--brand-ink);outline-offset:3px}
 @media(max-width:700px){.rewards{padding-top:0}.rewards-head{flex-direction:column;gap:20px}.rewards-country{width:100%}.rewards h1{font-size:26px}.rewards-overview{grid-template-columns:1fr;padding:22px;gap:20px}.rewards-rank{border-left:0;border-top:1px solid var(--border);padding:20px 0 0}.rewards-guide{grid-template-columns:1fr}.rewards-guide section{padding:20px}.rewards-guide-title{align-items:flex-start}.rewards-guide-title h2{font-size:19px}.rewards-notice{flex-wrap:wrap;padding:18px}.rewards-notice>div{flex-basis:75%}.rewards-notice>a,.rewards-notice>button{margin-left:36px}.rewards-ladder ol{grid-template-columns:1fr}.rewards-example input{width:90px}.rewards-example strong{font-size:15px}}
 </style>

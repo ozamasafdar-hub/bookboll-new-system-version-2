@@ -77,4 +77,32 @@ final class ProviderRewardsController extends Controller
             ProviderRewardRules::validated($data['rules']), $currency, $data['subtotal_minor'], $data['points']
         ));
     }
+
+    public function activity(Request $request, \App\Services\ProviderRewards $rewards)
+    {
+        [$business, , $currency] = $this->context($request);
+        $data = $request->validate([
+            'customer'=>'sometimes|integer|min:1', 'page'=>'sometimes|integer|min:1|max:100000',
+            'search'=>'nullable|string|max:80',
+        ]);
+        // Always derive the business from the authenticated owner, including direct links.
+        $accounts = \App\Models\User::query()->whereIn('id', DB::table('provider_reward_sales')
+            ->where(['business_id'=>$business->id,'currency'=>$currency])->select('user_id'));
+        if (isset($data['customer'])) {
+            $user = $accounts->findOrFail($data['customer']);
+            return sendSuccess('Points activity', $rewards->statement($user, $business->id, $currency, (int)($data['page'] ?? 1)));
+        }
+        $search = trim($data['search'] ?? '');
+        if ($search !== '') {
+            $accounts->where(fn ($q) => $q->where('name', 'like', '%'.$search.'%')
+                ->when(ctype_digit($search), fn ($q) => $q->orWhere('id', (int)$search)));
+        }
+        $page = $accounts->orderBy('name')->orderBy('id')->simplePaginate(10, ['id','name']);
+        $rows = $page->getCollection()->map(function ($user) use ($rewards, $business, $currency) {
+            $summary = $rewards->statement($user, $business->id, $currency);
+            unset($summary['entries'], $summary['has_more']);
+            return ['id'=>$user->id, 'name'=>$user->name] + $summary;
+        });
+        return sendSuccess('Reward accounts', ['accounts'=>$rows, 'has_more'=>$page->hasMorePages()]);
+    }
 }

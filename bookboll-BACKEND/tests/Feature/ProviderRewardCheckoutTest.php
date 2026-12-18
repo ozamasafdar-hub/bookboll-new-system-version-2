@@ -23,6 +23,7 @@ beforeEach(function () {
     $this->rewards = app(ProviderRewards::class);
     $this->rules = ['currency'=>'QAR', 'rules'=>ProviderRewardRules::DEFAULTS, 'revision'=>0, 'published'=>true];
     $this->actingAs($owner)->putJson('/api/admin/provider-rewards', $this->rules)->assertOk();
+    $this->owner = $owner;
     $this->offer = fn () => $this->rewards->quote($this->buyer, $this->listing, 'QAR', 10000, true);
     $this->sale = function (int $day, bool $use = false) {
         $offer = ($this->offer)();
@@ -96,4 +97,40 @@ it('counts a card-only membership receipt once and releases a void first invoice
     $order->update(['status'=>'paid', 'payment_id'=>$receipt->id]);
     expect(($this->offer)()['available'])->toBe(95)
         ->and(($this->offer)()['available'])->toBe(95);
+});
+
+it('explains holds, refunds and expiry using the same points as checkout', function () {
+    $read = fn () => $this->rewards->statement($this->buyer, $this->venue->business_id, 'QAR');
+    $sale = ($this->sale)(2);
+    $sale->payments()->update(['status'=>'paid']);
+    $sale->update(['payment_status'=>'fully_paid']);
+    expect($read()['next_expiry']['points'])->toBe(100);
+    $next = ($this->sale)(3, true);
+    expect($read())->toMatchArray(['held'=>100,'used'=>0,'points'=>0,'next_expiry'=>null]);
+    $next->payments()->update(['status'=>'paid']);
+    $next->update(['payment_status'=>'fully_paid']);
+    expect($read())->toMatchArray(['held'=>0,'used'=>100,'points'=>95,'earned'=>195]);
+    $next->payments()->update(['processor_adjustment'=>json_encode(['loss_minor'=>4750])]);
+    expect($read())->toMatchArray(['restored'=>50,'used'=>50,'points'=>97,'earned'=>147]);
+    expect($read()['entries'][0]['state'])->toBe('adjusted');
+    $next->payments()->update(['status'=>'refunded']);
+    expect($read())->toMatchArray(['restored'=>100,'used'=>0,'points'=>100]);
+    expect($read()['entries'][0]['state'])->toBe('reversed');
+    $this->travel(13)->months();
+    expect($read())->toMatchArray(['expired'=>100,'points'=>0,'next_expiry'=>null]);
+});
+
+it('limits reward activity to the buyer or the actual owner and currency', function () {
+    ($this->sale)(2);
+    $url = '/api/admin/provider-rewards/activity?currency=QAR';
+    $this->getJson($url)->assertOk()->assertJsonPath('data.accounts.0.id',$this->buyer->id)
+        ->assertJsonMissingPath('data.accounts.0.email');
+    $this->getJson($url.'&customer='.$this->buyer->id)->assertOk()->assertJsonPath('data.entries.0.state','pending');
+    $this->getJson($url.'&customer='.$this->owner->id)->assertNotFound();
+    $this->getJson($url.'&business_id=123')->assertStatus(422);
+    $this->getJson('/api/admin/provider-rewards/activity?currency=USD')->assertStatus(422);
+    $this->actingAs($this->buyer)->getJson($url)->assertForbidden();
+    $this->getJson('/api/customer/provider-rewards')->assertOk()->assertJsonPath('data.accounts.0.entries.0.state','pending');
+    $this->actingAs(User::factory()->create())->getJson('/api/customer/provider-rewards?business_id='.$this->venue->business_id)
+        ->assertOk()->assertJsonCount(0,'data.accounts');
 });

@@ -15,10 +15,19 @@ final class ProviderRewards
     public function accounts(Request $request)
     {
         $user = $request->user();
+        $filter = $request->validate(['business_id'=>'sometimes|integer|min:1', 'currency'=>'sometimes|string|size:3', 'page'=>'sometimes|integer|min:1|max:100000']);
         $accounts = DB::table('provider_reward_sales as s')->join('businesses as b', 'b.id', 's.business_id')
+            ->when(isset($filter['business_id']), fn ($q) => $q->where('s.business_id', $filter['business_id']))
+            ->when(isset($filter['currency']), fn ($q) => $q->where('s.currency', $filter['currency']))
+            ->orderBy('b.name')->orderBy('s.currency')
             ->where('s.user_id', $user->id)->distinct()->get(['s.business_id', 's.currency', 'b.name']);
         foreach ($accounts as $account) {
-            $account->points = array_sum($this->available($user, $account->business_id, $account->currency));
+            $summary = $this->statement($user, $account->business_id, $account->currency, (int)($filter['page'] ?? 1));
+            foreach ($summary as $key => $value) $account->$key = $value;
+            $account->published = (bool) DB::table('provider_reward_rules')
+                ->where(['business_id'=>$account->business_id, 'currency'=>$account->currency])
+                ->orderByDesc('revision')->value('published');
+            $account->factor = Money::factor($account->currency);
         }
         return sendSuccess('Provider points', ['accounts' => $accounts]);
     }
@@ -97,10 +106,30 @@ final class ProviderRewards
      * share of the hold back to the original lots, retaining their expiry dates. */
     public function available(User $user, int $business, string $currency, bool $lock = false): array
     {
+        return $this->project($user, $business, $currency, $lock)['lots'];
+    }
+
+    public function statement(User $user, int $business, string $currency, int $page = 1): array
+    {
+        $result = $this->project($user, $business, $currency, false, true);
+        $rows = array_reverse($result['history']);
+        $totals = [];
+        foreach (['earned','used','held','restored','expired'] as $metric) {
+            $totals[$metric] = array_sum(array_column($rows, $metric));
+        }
+        return $totals + [
+            'points'=>array_sum($result['lots']), 'next_expiry'=>$result['next'],
+            'offset'=>$result['debt'], 'entries'=>array_slice($rows, ($page - 1) * 10, 10),
+            'has_more'=>count($rows) > $page * 10,
+        ];
+    }
+
+    private function project(User $user, int $business, string $currency, bool $lock, bool $details = false): array
+    {
         $sales = DB::table('provider_reward_sales as s')->join('provider_reward_rules as r', 's.rule_id', 'r.id')
             ->where(['s.user_id'=>$user->id, 's.business_id'=>$business, 's.currency'=>$currency])
             ->orderBy('s.id')->when($lock, fn ($q) => $q->lockForUpdate())->get(['s.*', 'r.rules']);
-        if ($sales->isEmpty()) return [];
+        if ($sales->isEmpty()) return ['lots'=>[], 'history'=>[], 'next'=>null, 'debt'=>0];
         $ids = ['bookings'=>[], 'memberships'=>[]];
         foreach ($sales as $sale) {
             $sale->items = json_decode($sale->items, true);
@@ -112,7 +141,7 @@ final class ProviderRewards
             ->whereIn('id', $ids['memberships'])->get()->keyBy('id');
         $payments = Payment::whereIn('id', $orders->flatMap(fn ($m) => [$m->payment_id, $m->terms['credit']['payment_id'] ?? null])->filter())
             ->get()->keyBy('id');
-        $earned = $expiry = $spent = [];
+        $earned = $expiry = $spent = $history = [];
         foreach ($sales as $sale) {
             $paid = $returned = 0;
             $when = null;
@@ -150,6 +179,17 @@ final class ProviderRewards
             $expiry[$sale->id] = $rules['expiry_months']
                 ? Carbon::parse($when ?? $sale->created_at)->addMonthsNoOverflow($rules['expiry_months'])->timestamp : PHP_INT_MAX;
             $held = $sale->points_used - intdiv($sale->points_used * $returned, max(1, $sale->net_minor));
+            if ($details) {
+                $pending = $paid + $returned < $sale->net_minor;
+                $history[$sale->id] = [
+                    'id'=>$sale->id, 'kind'=>$sale->kind, 'reference'=>$sale->source_id,
+                    'date'=>Carbon::parse($sale->created_at)->toIso8601String(),
+                    'state'=>$returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid')),
+                    'paid_minor'=>$paid, 'discount_minor'=>$sale->discount_minor,
+                    'earned'=>$earned[$sale->id], 'used'=>$pending ? 0 : $held, 'held'=>$pending ? $held : 0,
+                    'restored'=>$sale->points_used - $held, 'expired'=>0,
+                ];
+            }
             foreach (json_decode($sale->lots, true) as $lot => $points) {
                 $spent[$lot] = ($spent[$lot] ?? 0) + min($points, $held);
                 $held -= min($points, $held);
@@ -163,12 +203,26 @@ final class ProviderRewards
             $left = $earned[$id] - ($spent[$id] ?? 0);
             if ($left < 0) $debt -= $left;
             elseif ($left && $end > now()->timestamp) $lots[$id] = $left;
+            elseif ($details && $left) $history[$id]['expired'] = $left;
         }
         foreach ($lots as $id => $left) {
             if (!$debt) break;
             $lots[$id] -= min($debt, $left);
             $debt -= min($debt, $left);
         }
-        return array_filter($lots);
+        $lots = array_filter($lots);
+        $next = null;
+        if ($details && $lots) {
+            $end = $expiry[array_key_first($lots)];
+            if ($end !== PHP_INT_MAX) {
+                $count = 0;
+                foreach ($lots as $id => $points) {
+                    if ($expiry[$id] !== $end) break;
+                    $count += $points;
+                }
+                $next = ['points'=>$count, 'date'=>Carbon::createFromTimestampUTC($end)->toIso8601String()];
+            }
+        }
+        return compact('lots', 'history', 'next', 'debt');
     }
 }
