@@ -20,6 +20,23 @@ final class ReceiptRefundEvidence
             return $evidence + ['card_minor'=>$total, 'remaining_minor'=>0];
         }
         if ($evidence['delivery_method'] !== 'bookboll_credit') return $evidence;
+        if (!empty($payment->financial_context['partial_refund'])) {
+            $lots = Credit::where('payment_id',$payment->id)->where('source_type','refund_credit')
+                ->where('portion','>',0)->where('user_id',$payment->user_id)->with(['refund','uses','bankRefunds'])->get();
+            if ($lots->sum('native_amount_minor') !== $total) return $evidence;
+            $parts = [];
+            foreach ($lots as $lot) {
+                $lot->setRelation('payment',$payment);
+                if (!$lot->linkedRefund()) return $evidence;
+                $part = app(CustomerBookingCredit::class)->nativeBreakdown($lot);
+                if (\App\Services\RefundDecisions::state($lot) !== 'credit_accepted') {
+                    $part['decision_minor'] = $part['remaining_minor'];
+                    $part['remaining_minor'] = 0;
+                }
+                foreach ($part as $key=>$value) if (str_ends_with($key,'_minor')) $parts[$key]=($parts[$key]??0)+$value;
+            }
+            return $evidence + $parts + ['on_hold'=>$lots->contains(fn($lot)=>(bool)$lot->blocked_at)];
+        }
         $credit = Credit::where('payment_id', $payment->id)->where('source_type', 'refund_credit')
             ->where('refund_id', $payment->payment_refund_id)->where('user_id', $payment->user_id)
             ->with(['uses', 'bankRefunds'])->first();
@@ -59,6 +76,10 @@ final class ReceiptRefundEvidence
     public static function forPayment(Payment $payment): ?array
     {
         $refund = $payment->paymentRefund;
+        if ($minor = $payment->financial_context['partial_refund']['loss_minor'] ?? 0) {
+            return ['payment_id'=>$payment->id,'amount'=>Money::toMajor($minor,$payment->currency),
+                'currency'=>$payment->currency,'delivery_method'=>'bookboll_credit'];
+        }
         $minor = null;
         if ($refund?->status === 'succeeded') {
             $receipts = Payment::whereIn('id', $refund->payment_ids ?? [])->where('method','online')

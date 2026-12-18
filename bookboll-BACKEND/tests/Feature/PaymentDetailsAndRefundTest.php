@@ -1505,3 +1505,43 @@ it('rejects unsupported amounts before quoting or executing a full refund', func
     }
     expect($this->payment->fresh()->status)->toBe('paid')->and($this->payment->fresh()->payment_refund_id)->toBeNull();
 });
+
+it('reserves custom portions once and reconciles original tax and card or credit decisions', function () {
+    config(['refund_decisions.enabled'=>true,'refund_decisions.deliver_cards'=>true]);
+    fundedCreditRefundFixture($this,true);
+    $tax = ['total_minor'=>10000,'net_minor'=>9524,'tax_minor'=>476,
+        'components'=>[['name'=>'VAT','rate_bps'=>500,'amount_minor'=>476]]];
+    $this->payment->forceFill(['financial_context'=>$this->payment->financial_context + ['tax'=>$tax]])->saveQuietly();
+    $path = '/api/admin/payments/'.$this->payment->id;
+    $quote = fn($amount)=>$this->getJson($path.'/refund-preview?partial_minor='.$amount);
+    $body = ['fee_payer'=>'bookboll','reason'=>'requested_by_customer','requested_for'=>'provider'];
+    $full = refundPreviewForTest();
+    $quote(0)->assertStatus(422);
+    $quote(10001)->assertStatus(422);
+    $quoted = $quote(3333)->assertOk()->json('data');
+    $first = $body + ['partial_minor'=>3333,'fingerprint'=>$quoted['fingerprint']];
+    $this->postJson($path.'/refund',array_replace($first,['partial_minor'=>2222]))->assertStatus(409);
+    $this->postJson($path.'/refund',$first)->assertOk();
+    $this->postJson($path.'/refund',$first)->assertOk();
+    $this->postJson($path.'/refund',$body + ['fingerprint'=>$full])->assertStatus(409);
+    $this->postJson($path.'/refund',array_replace($first,['fee_payer'=>'provider']))->assertStatus(409);
+    $quote(6668)->assertStatus(422);
+    $firstLot = \App\Models\CustomerBookingCredit::sole();
+    $decisions = app(\App\Services\RefundDecisions::class);
+    $decisions->choose($this->customer,$firstLot->refund_id,'card');
+    expect(\App\Services\RefundCardDelivery::authorized($firstLot->fresh()))->toBeTrue();
+    $second = $quote(6667)->assertOk()->json('data');
+    expect($quoted['tax']['tax_minor'] + $second['tax']['tax_minor'])->toBe(476);
+    $this->postJson($path.'/refund',$body + ['partial_minor'=>6667,'fingerprint'=>$second['fingerprint']])->assertOk();
+    $decisions->choose($this->customer,\App\Models\CustomerBookingCredit::latest('id')->first()->refund_id,'credit');
+    $pool = app(\App\Services\CustomerBookingCredit::class)->protectedPool();
+    $p = $this->payment->fresh();
+    $detail = \App\Support\ReceiptRefundEvidence::breakdown($p);
+    expect($pool['unverified_reserves'])->toBe(0)->and($pool['protected_minor'])->toBe(4000)
+        ->and($detail['remaining_minor'])->toBe(6667)->and($detail['total_minor'])->toBe(10000)
+        ->and($p->financial_context['partial_refund']['provider_debit_minor'])->toBe(3400)
+        ->and($p->financial_context['partial_refund']['bookboll_minor'])->toBe(600)
+        ->and(\App\Support\SaleTax::payment($p)['returned_minor'])->toBe(476)
+        ->and(\App\Models\PaymentRefund::count())->toBe(2);
+    $quote(1)->assertStatus(422);
+});

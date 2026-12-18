@@ -3,13 +3,14 @@ namespace App\Services;
 
 use App\Models\{BookbollTreasuryAccount, BusinessWallet, CustomerBookingCredit as Credit, Payment, PaymentRefund, User};
 use App\Support\Money;
+use App\Support\RefundPortion;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** Reserve verified receipt ownership for customer credit. Clearing still gates payouts. */
 final class CreditRefundFunding
 {
-    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true, bool $retainPlatformFee = false, ?string $feePayer = null): array
+    public function preview(Collection $payments, bool $eventCancellation = false, bool $allowProcessingAdvance = true, bool $retainPlatformFee = false, ?string $feePayer = null, ?array $portion = null): array
     {
         $result = ['available'=>false, 'currency'=>'AUD', 'amount_minor'=>0, 'provider_minor'=>0,
             'bookboll_minor'=>0, 'host_minor'=>0, 'original_processing_minor'=>0, 'rows'=>[],
@@ -29,7 +30,8 @@ final class CreditRefundFunding
                     && in_array($c['payer']??'', ['bookboll','provider'],true),409,'This receipt needs verified AUD settlement before credit can be offered.');
                 abort_unless(app(BookbollEarnings::class)->query()->whereKey($p->id)->exists(),409,'The original Bookboll allocation must be reconciled before a credit refund.');
                 $companyRow=app(BookbollWallet::class)->receipt($p);
-                abort_unless($companyRow['amount_minor']!==null && !$companyRow['reversal_minor']
+                abort_unless($companyRow['amount_minor']!==null && $companyRow['reversal_minor'] === ($portion ? ($ctx['partial_refund']['bookboll_minor'] ?? 0) : 0)
+                    && ($portion || empty($ctx['partial_refund']))
                     && ($ctx['operator']!=='event_host' || $c['payer']==='bookboll'),409,'The original allocation and fee payer need verified settlement before a credit refund.');
                 abort_if(DB::table('financial_handover_lots')->where('payment_id',$p->id)->exists(),409,'This receipt has a financial handover and needs platform review.');
                 $gross=(int)$c['settlement_payment_minor']; $fee=(int)$c['settlement_bookboll_fee_minor'];
@@ -44,6 +46,12 @@ final class CreditRefundFunding
                 }
                 abort_unless($ctx['operator']!=='provider' || $business>0,409,'The original financial owner needs review.');
                 $processing = (int)$c['settlement_fee_minor'];
+                if ($portion) {
+                    $gross = RefundPortion::slice($portion, $gross);
+                    $fee = RefundPortion::slice($portion, $fee);
+                    $processing = RefundPortion::slice($portion, $processing);
+                    abort_unless($gross > 0 && $fee <= $gross, 422, 'Choose a larger refund so it can be settled in AUD.');
+                }
                 $provider = $business ? ($retainPlatformFee ? $gross : $gross-$fee) : 0;
                 // Refund only the original net sale from the seller when Bookboll absorbs both fees.
                 if ($business && $feePayer === 'bookboll' && $c['payer'] === 'provider') {
@@ -56,20 +64,21 @@ final class CreditRefundFunding
                     // Only this receipt's pending share may replace cleared funding.
                     // A provider may also assume processing previously covered by Bookboll.
                     $pending=max(0,(int)$w->entries()->where('payment_id',$p->id)->processingAt(now())->sum('amount_minor'));
+                    if ($portion) $pending = max(0, $pending - ($ctx['partial_refund']['provider_debit_minor'] ?? 0));
                     $extraCost = $feePayer === 'provider' && $c['payer'] === 'bookboll' ? $processing : 0;
                     $providers[$business]=($providers[$business]??0)+max(0,$provider+$extraCost-$pending);
                 }
                 $company+=max(0,$bookboll-max(0,(int)$companyRow['under_process_minor']));
-                $result['rows'][]=['payment_id'=>$p->id,'user_id'=>$p->user_id,'native_minor'=>Money::toMinor($p->amount,$p->currency),
+                $result['rows'][]=['payment_id'=>$p->id,'user_id'=>$p->user_id,'native_minor'=>$portion['amount'] ?? Money::toMinor($p->amount,$p->currency),
                     'currency'=>$p->currency,'aud_minor'=>$gross,'provider_minor'=>$provider,'host_minor'=>$host,'bookboll_minor'=>$bookboll,
                     'provider_debit_minor'=>$provider+($business && $feePayer==='provider' && $c['payer']==='bookboll' ? $processing : 0),
                     'business_id'=>$business,'balance_transaction_id'=>$c['balance_transaction_id'],'fee_payer'=>$feePayer ?? $c['payer'],
-                    'processing_fee_minor'=>(int)$c['settlement_fee_minor'], 'processing_advance_minor'=>0,
+                    'processing_fee_minor'=>$processing, 'platform_fee_minor'=>$fee, 'processing_advance_minor'=>0,
                     'provider_advance_minor'=>0,
                     'reserve_policy'=>$allowProcessingAdvance?'bookboll_guarantee_v2':'receipt_reserve_v1'];
                 $result['amount_minor']+=$gross; $result['provider_minor']+=$provider; $result['bookboll_minor']+=$bookboll;
                 $result['host_minor']+=$host;
-                $result['original_processing_minor']+=(int)($c['settlement_fee_minor']??0);
+                $result['original_processing_minor']+=$processing;
             }
             foreach ($providers as $business=>$needed) {
                 $wallet=BusinessWallet::where('business_id',$business)->where('currency','AUD')->firstOrFail();
@@ -113,7 +122,7 @@ final class CreditRefundFunding
         $decision = isset($refund->credit_context['decision']);
         foreach ($funding['rows'] as $row) {
             $this->advanceProcessingFee($refund, $row);
-            $lot = Credit::firstOrCreate(['payment_id'=>$row['payment_id'],'source_type'=>'refund_credit'],[
+            $lot = Credit::firstOrCreate(['payment_id'=>$row['payment_id'],'source_type'=>'refund_credit','portion'=>$refund->portion ?? 0],[
                 'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'native_currency'=>$row['currency'],'native_amount_minor'=>$row['native_minor'],'available_at'=>now(),
                 'metadata'=>['title'=>$decision?'Refund reserved':'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],

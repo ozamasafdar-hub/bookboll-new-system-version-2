@@ -76,7 +76,7 @@ final class RefundReconciliation
             $push($credit->created_at, $host ? 'Host earnings' : ($decision ? 'Customer refund reserved' : 'Customer credit issued'),
                 $credit->native_amount_minor ?? $credit->amount_minor, $credit->amount_minor,
                 $host ? 'Credit only' : null);
-            $record = $credit->payment?->paymentRefund?->credit_context['decision']??[];
+            $record = $credit->linkedRefund()?->credit_context['decision']??[];
             if ($decision && ($when=$record['decided_at']??null)) {
                 $push(\Illuminate\Support\Carbon::parse($when),$record['state']==='credit_accepted'?'Customer accepted credit':'Customer chose original card',null,null);
                 if ($accepted=$record['recovered'][$credit->id]['at']??null) {

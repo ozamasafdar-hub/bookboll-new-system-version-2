@@ -58,14 +58,15 @@ class PaymentDetailController extends Controller
     {
         // Never silently turn an amount-specific request into a full receipt refund.
         abort_if($request->hasAny(['amount','amount_minor','refund_amount','refund_amount_minor']), 422,
-            'Custom refund amounts are unavailable. Select a whole receipt or one booking from a shared payment.');
+            'Use partial_minor for a custom refund in checkout minor units.');
     }
 
     public function preview(Request $request, int $id, PaymentRefundService $refunds)
     {
         $this->requireReceiptScope($request);
+        $request->validate(['partial_minor'=>'sometimes|required|integer|min:1|max:999999999']);
         $data=$request->validate(['booking_id'=>'nullable|integer|min:1']);
-        return sendSuccess('Review refund selection', $refunds->preview($request->user(), $id,isset($data['booking_id'])?(int)$data['booking_id']:null));
+        return sendSuccess('Review refund selection', $refunds->preview($request->user(), $id,isset($data['booking_id'])?(int)$data['booking_id']:null,$request->input('partial_minor')));
     }
     public function refundReview(Request $request, int $id, PaymentDetailService $details)
     {
@@ -107,11 +108,12 @@ class PaymentDetailController extends Controller
     public function refund(Request $request, int $id, PaymentRefundService $refunds)
     {
         $this->requireReceiptScope($request);
+        $request->validate(['partial_minor'=>'sometimes|required|integer|min:1|max:999999999']);
         $data = $request->validate(['fee_payer'=>'nullable|in:provider,bookboll','fingerprint'=>'required|string|size:64', 'reason'=>'required|in:requested_by_customer,duplicate,fraudulent', 'requested_for'=>'nullable|in:provider,bookboll,customer',
             'delivery_method'=>'nullable|in:online,bookboll_credit','customer_agreed'=>'nullable|boolean',
             'booking_id'=>'nullable|integer|min:1','cancel_booking_ids'=>'nullable|array','cancel_booking_ids.*'=>'integer|min:1|distinct']);
         return sendSuccess('Refund recorded', $refunds->refund($request->user(), $id, $data['fingerprint'], $data['reason'], $data['requested_for']??'provider', $data['delivery_method']??'bookboll_credit', $data['customer_agreed']??false,
-            isset($data['booking_id'])?(int)$data['booking_id']:null,$data['cancel_booking_ids']??[], $data['fee_payer']??null));
+            isset($data['booking_id'])?(int)$data['booking_id']:null,$data['cancel_booking_ids']??[], $data['fee_payer']??null,$request->input('partial_minor')));
     }
     public function refresh(Request $request, int $id, PaymentRefundService $refunds)
     {

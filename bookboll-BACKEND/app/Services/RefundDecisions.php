@@ -42,7 +42,7 @@ final class RefundDecisions
     public static function state(Credit $lot): ?string
     {
         if (empty($lot->metadata['decision_required'])) return null;
-        $refund = $lot->payment?->paymentRefund;
+        $refund = $lot->linkedRefund();
         if (!$refund || $refund->id != $lot->refund_id) return 'needs_review';
         if (isset($refund->credit_context['decision']['recovered'][$lot->id])) return 'credit_accepted';
         return $refund->credit_context['decision']['state'] ?? 'needs_review';
@@ -140,9 +140,9 @@ final class RefundDecisions
                 if ($automatic) abort_unless(CustomerCreditBankRefunds::originalPayment($lot), 409, 'Original payment needs review.');
                 $p = $lot->payment;
                 $row = $funding->get($lot->payment_id);
-                abort_unless($p && $p->payment_refund_id == $refund->id && $p->user_id == $payer->id
+                abort_unless($p && $lot->linkedRefund()?->id == $refund->id && $p->user_id == $payer->id
                     && $row && $lot->amount_minor === $row['aud_minor'] && $lot->native_amount_minor === $row['native_minor']
-                    && $p->charge_id === $refund->charge_id && $p->status === 'refunded' && $p->method === 'online'
+                    && $p->charge_id === $refund->charge_id && ($lot->portion || $p->status === 'refunded') && $p->method === 'online'
                     && empty($p->processor_adjustment['loss_minor']) && empty($p->processor_adjustment['dispute_id'])
                     && $lot->source_type === 'refund_credit' && $lot->user_id == $payer->id
                     && $lot->currency === 'AUD' && $lot->native_currency === $decision['currency']

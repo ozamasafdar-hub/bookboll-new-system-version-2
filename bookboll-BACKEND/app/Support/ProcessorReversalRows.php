@@ -7,7 +7,7 @@ final class ProcessorReversalRows
 {
     public static function expand(array $row): array
     {
-        $a = $row['processor_adjustment'] ?? null;
+        $a = $row['financial_context']['partial_refund'] ?? $row['processor_adjustment'] ?? null;
         if (! is_array($a) || empty($a['loss_minor']) || $row['status'] !== 'paid' || $row['row_kind'] === 'receipt') {
             return [$row];
         }

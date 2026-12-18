@@ -39,13 +39,13 @@ final class RefundCardDelivery
     public static function authorized(Credit $credit): bool
     {
         $payment = $credit->payment;
-        $refund = $payment?->paymentRefund;
+        $refund = $credit->linkedRefund();
         $decision = $refund?->credit_context['decision'] ?? [];
         $row = collect($refund?->credit_context['rows'] ?? [])->firstWhere('payment_id', $credit->payment_id);
         return ($decision['state']??null) === 'card_requested' && !empty($credit->metadata['decision_required'])
             && CustomerCreditBankRefunds::originalPayment($credit)
             && $refund->charge_id === $payment->charge_id && !$refund->stripe_account_id
-            && $payment->status === 'refunded' && $credit->currency === 'AUD'
+            && ($credit->portion || $payment->status === 'refunded') && $credit->currency === 'AUD'
             && ($decision['payer_id'] ?? null) == $credit->user_id && (
                 ($decision['decided_by'] ?? null) == $credit->user_id
                 || (($decision['decision_source'] ?? null) === 'deadline' && !isset($decision['decided_by'])
@@ -64,7 +64,7 @@ final class RefundCardDelivery
         app(RefundDecisions::class)->queueExpired();
         // The decision is the durable queue. Failed returns require an explicit retry.
         Credit::where('metadata->decision_required', true)
-            ->whereHas('payment.paymentRefund', fn($q) => $q->where('credit_context->decision->state','card_requested'))
+            ->whereHas('refund', fn($q) => $q->where('credit_context->decision->state','card_requested'))
             ->where(fn($q) => $q->doesntHave('bankRefunds')->orWhereHas('bankRefunds',
                 fn($q) => $q->whereNull('stripe_refund_id')->whereIn('status',['submitting','unknown'])))
             ->orderBy('updated_at')->orderBy('id')->limit(50)->get()->each(function ($credit) {

@@ -61,7 +61,7 @@ final class SaleTax
             ? $snapshot['total_minor'] - $amount : 0);
         $result = self::slice($snapshot, $payment->currency, $amount, $offset);
         if (!$result) return null;
-        $adjustment = $payment->processor_adjustment ?? [];
+        $adjustment = $context['partial_refund'] ?? $payment->processor_adjustment ?? [];
         // An approved in-app refund reverses the selected receipt once.
         // A later card delivery can have zero additional processor loss.
         if (($payment->paymentRefund->status ?? null) === 'succeeded') {
@@ -72,7 +72,7 @@ final class SaleTax
             $result['returned_minor'] = $returned['tax_minor'];
             // ProcessorReversalRows separates the returned amount from the balance.
             // Keep whole-receipt displays intact and give each allocation only its slice.
-            if ($reversalRow !== null && $payment->status === 'paid' && ($adjustment['provider_loss_minor'] ?? 0) > 0) {
+            if ($reversalRow !== null && $payment->status === 'paid' && (isset($context['partial_refund']) || ($adjustment['provider_loss_minor'] ?? 0) > 0)) {
                 if (!$reversalRow) return self::slice($snapshot, $payment->currency, $amount - $loss, $offset + $loss);
                 $returned['returned_minor'] = $returned['tax_minor'];
                 return $returned;

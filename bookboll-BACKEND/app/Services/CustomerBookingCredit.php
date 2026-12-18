@@ -90,8 +90,8 @@ class CustomerBookingCredit
         $basis=$native ? ($credit->native_amount_minor ?? $credit->amount_minor) : $credit->amount_minor;
         $p=$credit->payment;
         if ($credit->source_type==='refund_credit') {
-            if ($credit->revoked_at || !$p || $p->paymentRefund?->delivery_method!=='bookboll_credit'
-                || $p->paymentRefund?->status!=='succeeded') return $basis;
+            if ($credit->revoked_at || !$p || $credit->linkedRefund()?->delivery_method!=='bookboll_credit'
+                || $credit->linkedRefund()?->status!=='succeeded') return $basis;
             // A real external refund/dispute can still remove backing after an
             // internal refund. Unused credit is held; spent credit creates debt.
             return min($basis,(int)ceil($basis*max(0,(int)($p->processor_adjustment['loss_minor']??0))
@@ -119,8 +119,8 @@ class CustomerBookingCredit
             // scheduled credit still observes its original availability date.
             && ($decision === 'credit_accepted' || $credit->available_at->lte(now()))
             && $credit->currency==='AUD' && $credit->amount_minor>0
-            && !empty($credit->metadata['funded_at']) && $p?->paymentRefund?->delivery_method==='bookboll_credit'
-            && $p?->paymentRefund?->status==='succeeded' && (self::reservesReceipt($credit) || $this->banked($credit));
+            && !empty($credit->metadata['funded_at']) && $credit->linkedRefund()?->delivery_method==='bookboll_credit'
+            && $credit->linkedRefund()?->status==='succeeded' && (self::reservesReceipt($credit) || $this->banked($credit));
         return !$credit->blocked_at && $credit->available_at->lte(now()) && $p?->status === 'paid'
             && ($p->processing_cost['status']??'')==='confirmed'
             && ($p->processing_cost['settlement_currency']??'')==='AUD' && $credit->currency==='AUD' && $credit->amount_minor>0 && $this->banked($credit);
@@ -151,7 +151,7 @@ class CustomerBookingCredit
     public function statement(User $user, ?User $scopeActor=null): array
     {
         $credits=Credit::where('user_id',$user->id)->when($scopeActor,fn($q)=>\App\Support\CustomerWalletScope::apply($q,$scopeActor))->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
-            ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund',
+            ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund','refund',
                 'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'uses.payment','game','request','bankRefunds'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())])->orderByDesc('id')->get();
         $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
         foreach ($credits as $c) {
@@ -266,7 +266,7 @@ class CustomerBookingCredit
         $available=(int)($balance['available_minor']??0);
         abort_unless($quote->native_minor>0 && $quote->native_minor<=$available && $quote->aud_minor>0,409,'Available credit changed. Refresh your quote.');
         $fxCapacity=null; $fxNeeded=0;
-        $credits=Credit::where('user_id',$user->id)->where(fn($q)=>$q->where('native_currency',$currency)->orWhere(fn($q)=>$q->whereNull('native_currency')->where('currency',$currency)))->orderBy('id')->lockForUpdate()->with(['payment.paymentRefund','uses','game','request'])->get()->filter(fn($c)=>$this->ready($c));
+        $credits=Credit::where('user_id',$user->id)->where(fn($q)=>$q->where('native_currency',$currency)->orWhere(fn($q)=>$q->whereNull('native_currency')->where('currency',$currency)))->orderBy('id')->lockForUpdate()->with(['payment.paymentRefund','refund','uses','game','request'])->get()->filter(fn($c)=>$this->ready($c));
         $total=0; $nativeLeft=(int)$quote->native_minor; $audAllocated=0;
         foreach ($payments as $p) {
             $gross=Money::toMinor($p->amount,$currency); $take=min($gross,$nativeLeft);
@@ -364,7 +364,7 @@ class CustomerBookingCredit
      * unspent host credit offsets that debt only after its own cash has cleared. */
     public function backingRisk(): array
     {
-        $credits=Credit::with(['payment.paymentRefund','uses.payment','game','request'])->orderBy('id')->get();
+        $credits=Credit::with(['payment.paymentRefund','refund','uses.payment','game','request'])->orderBy('id')->get();
         $pendingRecovery=[]; $providerDebt=[];
         foreach ($credits as $c) {
             if (!$this->loss($c)) continue;
@@ -439,7 +439,7 @@ class CustomerBookingCredit
             'awaiting_decision_minor'=>0,'card_requested_minor'=>0,'unverified_reserves'=>0];
         $held = [];
         $issued = [];
-        foreach (Credit::with(['payment.paymentRefund','uses','game','request','bankRefunds'])->get() as $credit) {
+        foreach (Credit::with(['payment.paymentRefund','refund','uses','game','request','bankRefunds'])->get() as $credit) {
             $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
             $bank=$credit->bankRefunds->whereNotIn('status',['failed','canceled']);
             $remaining=max(0,$credit->amount_minor-$this->loss($credit)-$used-(int)$bank->sum('backing_minor'));
@@ -456,7 +456,7 @@ class CustomerBookingCredit
             if ($state) {
                 $issued[$credit->refund_id]=($issued[$credit->refund_id]??0)+$credit->amount_minor;
                 if ($credit->user_id != $credit->payment?->user_id || $credit->currency !== 'AUD'
-                    || $credit->payment?->paymentRefund?->status !== 'succeeded') $pool['unverified_reserves']++;
+                    || $credit->linkedRefund()?->status !== 'succeeded') $pool['unverified_reserves']++;
             }
             if ($state && $state !== 'credit_accepted') {
                 if (!in_array($state, ['awaiting_decision','card_requested'],true)) {

@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\PaymentRefund;
 use App\Models\WalletTransaction;
 use App\Support\Money;
+use App\Support\RefundPortion;
 use App\Support\PaymentRefundAccess;
 use App\Support\PaymentReportRules;
 use App\Support\StripeDocumentLink;
@@ -140,11 +141,100 @@ final class PaymentRefundService
         return [$sum, $scopedAmount];
     }
 
-    public function preview($actor, int $id, ?int $bookingScope = null): array
+    private function checkPortion($actor, array $plan, int $amount): array
+    {
+        abort_unless(PaymentRefundAccess::platform($actor) && config('refund_decisions.enabled')
+            && config('refund_decisions.deliver_cards'),403,'Custom refunds require an administrator and customer refund choices.');
+        $p = $plan['payments']->sole();
+        $charge = $plan['charge'];
+        abort_unless($p->charge_id === $charge['id'] && !$plan['account'] && empty($charge['transfer_data'])
+            && empty($charge['disputed']) && empty($charge['amount_refunded']) && empty($charge['refunds']['data'])
+            && empty($p->processor_adjustment['dispute_id']) && empty($p->processor_adjustment['loss_minor'])
+            && $p->status === 'paid' && !$p->payment_refund_id && $p->method === 'online'
+            && ($p->booking_id || $p->source_type === 'membership') && !in_array($p->source_type,['event_join','hosted_game'],true)
+            && in_array($p->type,['full','deposit','remaining','booking'],true),409,'Review the original receipt before refunding.');
+        $portion = RefundPortion::range($p, $amount);
+        $portion['fingerprint'] = hash('sha256',json_encode([$plan['fingerprint'],$portion],JSON_THROW_ON_ERROR));
+        return $portion;
+    }
+
+    private function approvePortion($actor, array $plan, int $amount, string $fingerprint, string $reason,
+                                    string $requestedFor, ?string $feePayer): array
+    {
+        abort_unless(PaymentRefundAccess::platform($actor),403);
+        abort_unless($plan['payments']->count() === 1,422,'Select one booking or membership receipt.');
+        $charge = $plan['charge'];
+        $approved = Cache::lock('stripe-refund:'.$charge['id'],120)->block(5, function () use ($actor,$plan,$amount,$fingerprint,$reason,$requestedFor,$feePayer,$charge) {
+            return DB::transaction(function () use ($actor,$plan,$amount,$fingerprint,$reason,$requestedFor,$feePayer,$charge) {
+                app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+                $this->lockFinancialBusinesses($plan['payments']);
+                $source = $plan['payments']->first();
+                if ($source->booking_id) Booking::whereKey($source->booking_id)->lockForUpdate()->firstOrFail();
+                $locked = Payment::whereKey($source->id)->with('ownedAllocations')->lockForUpdate()->get();
+                $p = $locked->sole();
+                $requests = PaymentRefund::where('charge_id',$charge['id'])->lockForUpdate()->get();
+                $previous = $requests->where('source_payment_id',$p->id)->where('portion','>',0);
+                foreach ($previous as $prior) {
+                    if (($prior->credit_context['partial']['fingerprint'] ?? null) !== $fingerprint) continue;
+                    abort_unless($prior->amount_minor == $amount && $prior->feePayer() === $feePayer
+                        && $prior->reason === $reason && $prior->requested_for === $requestedFor,
+                        409,'This refund was already recorded with different details.');
+                    return $prior;
+                }
+                abort_unless($this->facts($locked) === $plan['facts'] && $p->processor_adjustment === $source->processor_adjustment,
+                    409,'The payment changed. Review the amount again.');
+                $provider = ($p->financial_context['operator'] ?? '') === 'provider';
+                abort_unless($provider === ($feePayer !== null),422,'Check who covers the refund fees.');
+                $portion = $this->checkPortion($actor,$plan,$amount);
+                abort_unless(hash_equals($portion['fingerprint'],$fingerprint),409,'The refund amount changed. Review it again.');
+                abort_if($requests->contains(fn($r)=>!$r->portion && (!$r->booking_scope || $r->booking_scope == $p->booking_id))
+                    || $previous->sum('amount_minor') != $portion['start']
+                    || $requests->sum('amount_minor') + $amount > $charge['amount'],409,'The refund history needs reconciliation.');
+                $funding = app(CreditRefundFunding::class)->preview($locked,false,true,$feePayer==='provider',$feePayer,$portion);
+                abort_unless($funding['available'],409,$funding['reason'] ?? 'Check the refund funding.');
+                $row = $funding['rows'][0];
+                $funding += ['partial'=>$portion,'refund_fee_payer'=>$feePayer,'retain_platform_fee'=>$feePayer==='provider'];
+                $refund = PaymentRefund::create([
+                    'charge_id'=>$charge['id'],'booking_scope'=>$p->booking_id ?: 0,'portion'=>$portion['end'],
+                    'idempotency_key'=>(string)Str::uuid(),'requested_by'=>$actor->id,'requested_for'=>$requestedFor,
+                    'source_payment_id'=>$p->id,'payment_ids'=>[$p->id],'amount_minor'=>$amount,'currency'=>$p->currency,
+                    'reason'=>$reason,'policy_version'=>5,'before'=>[$p->getAttributes()],'status'=>'submitting',
+                    'delivery_method'=>'bookboll_credit','credit_context'=>$funding,
+                ]);
+                RefundDecisions::open($refund,$funding);
+                $refund->update(['status'=>'succeeded','synced_at'=>now()]);
+                $ctx = $p->financial_context;
+                $total = $ctx['partial_refund'] ?? ['state'=>'refunded','provider_debit_minor'=>0,'bookboll_minor'=>0,'fee_loss_minor'=>0];
+                $total['loss_minor'] = $portion['end'];
+                $total['fee_loss_minor'] += $portion['fee_minor'];
+                $total['provider_loss_minor'] = $portion['end'] - $total['fee_loss_minor'];
+                $total['provider_debit_minor'] += $row['provider_debit_minor'];
+                $total['bookboll_minor'] += $row['aud_minor'] - $row['provider_debit_minor'];
+                $ctx['partial_refund'] = $total;
+                Payment::withoutTimestamps(fn()=>$p->forceFill(['financial_context'=>$ctx])->saveQuietly());
+                if ($row['provider_debit_minor']) {
+                    $ledger = app(BusinessWalletLedger::class);
+                    $wallet = $ledger->wallet($row['business_id'],'AUD');
+                    $ledger->entry($wallet,'partial-refund:'.$refund->id,'refund',-$row['provider_debit_minor'],now(),[
+                        'payment_id'=>$p->id,'stripe_settlement_required'=>false,'description'=>'Partial refund · '.$p->payment_id,
+                        'metadata'=>['refund_id'=>$refund->id,'currency'=>$p->currency,'native_minor'=>$amount,'fee_payer'=>$feePayer],
+                    ]);
+                }
+                app(CreditRefundFunding::class)->issue($refund,$funding,$actor->id);
+                DB::table('payment_refund_reviews')->where('payment_id',$p->id)->where('status','pending')
+                    ->update(['status'=>'resolved','resolved_by'=>$actor->id,'refund_id'=>$refund->id,'updated_at'=>now()]);
+                return $refund;
+            });
+        });
+        return $this->details->refundSummary($approved);
+    }
+
+    public function preview($actor, int $id, ?int $bookingScope = null, ?int $partial = null): array
     {
         $this->authorize($actor);
         $source = $this->details->find($actor, $id);
         if ($source->source_type==='membership' && $source->method==='account_credit') {
+            abort_if($partial !== null,422,'Custom refunds require an online receipt.');
             return app(MembershipCreditPayments::class)->refundPreview($source,false);
         }
         abort_if($source->source_type === EventJoinPaymentService::CHECKOUT_SOURCE, 422, 'Event spot refunds are handled through event cancellation or player cancellation.');
@@ -162,21 +252,34 @@ final class PaymentRefundService
             'refundable'=>$rows->every(fn($p)=>$p->status==='paid' && !$p->payment_refund_id),
         ])->values()->all();
         $funding = app(CreditRefundFunding::class);
+        $single = $plan['payments']->count() === 1 ? $plan['payments']->first() : null;
+        $prior = $plan['payments']->sum(fn($p)=>$p->financial_context['partial_refund']['loss_minor'] ?? 0);
+        $custom = $single && $eligible && PaymentRefundAccess::platform($actor) && config('refund_decisions.enabled')
+            && config('refund_decisions.deliver_cards') && !$plan['account'] && !$requests->contains(fn($r)=>!$r->portion && (!$r->booking_scope || $r->booking_scope == $single->booking_id))
+            && ($single->booking_id || $single->source_type==='membership') && $single->source_type!=='hosted_game';
+        $remaining = $single ? Money::toMinor($single->amount,$single->currency) - $prior : 0;
+        if ($partial !== null) abort_unless($custom,422,'Select a single eligible booking or membership.');
+        if ($custom && $prior && $remaining > 0) $partial ??= $remaining;
+        $portion = $partial !== null ? $this->checkPortion($actor,$plan,$partial) : null;
+        if ($prior && !$portion) $eligible = false;
         $choices = [];
         if (PaymentRefundAccess::platform($actor) && $plan['payments']->every(fn($p)=>($p->financial_context['operator']??null)==='provider')) {
             foreach (['provider','bookboll'] as $payer) {
-                $choices[$payer] = $funding->preview($plan['payments'], false, true, $payer==='provider', $payer);
+                $choices[$payer] = $funding->preview($plan['payments'], false, true, $payer==='provider', $payer, $portion);
             }
         }
-        return ['tax'=>\App\Support\SaleTax::receipts($plan['payments']), 'credit_refund'=>$funding->preview($plan['payments']), 'fee_options'=>$choices,
+        return ['tax'=>$portion ? $portion['tax'] : \App\Support\SaleTax::receipts($plan['payments']),
+            'partial_minor'=>$partial, 'custom_allowed'=>$custom && $remaining > 0,
+            'remaining_minor'=>$remaining, 'factor'=>Money::factor($plan['currency']),
+            'credit_refund'=>$funding->preview($plan['payments'],false,true,false,null,$portion), 'fee_options'=>$choices,
             'customer_choice'=>(bool)config('refund_decisions.enabled'),
-            'platform_fee_aud_minor'=>(int)$plan['payments']->sum(fn($p)=>$p->processing_cost['settlement_bookboll_fee_minor']??0),
+            'platform_fee_aud_minor'=>$portion ? RefundPortion::slice($portion,(int)$single->processing_cost['settlement_bookboll_fee_minor']) : (int)$plan['payments']->sum(fn($p)=>$p->processing_cost['settlement_bookboll_fee_minor']??0),
             'eligible'=>$eligible,'booking_scope'=>$bookingScope,'bookings'=>$bookings,
             'selected_booking_ids'=>$plan['payments']->pluck('booking_id')->filter()->unique()->values()->all(),
             'selection_reason'=>$eligible?null:'Choose an unrefunded booking. Some receipts in this checkout have already been refunded.',
             'provider_authority'=>false,
-            'fingerprint'=>$plan['fingerprint'], 'charge_id'=>$charge['id'], 'currency'=>$plan['currency'],
-            'amount'=>Money::toMajor($bookingScope?$plan['scopedAmount']:$charge['amount'], $plan['currency']), 'amount_minor'=>$bookingScope?$plan['scopedAmount']:$charge['amount'],
+            'fingerprint'=>$portion['fingerprint'] ?? $plan['fingerprint'], 'charge_id'=>$charge['id'], 'currency'=>$plan['currency'],
+            'amount'=>Money::toMajor($partial ?? ($bookingScope?$plan['scopedAmount']:$charge['amount']), $plan['currency']), 'amount_minor'=>$partial ?? ($bookingScope?$plan['scopedAmount']:$charge['amount']),
             'payments'=>$plan['payments']->map(fn ($p) => ['id'=>$p->id, 'payment_id'=>$p->payment_id, 'booking_ref'=>$p->booking?->booking_id,
                 'amount'=>$p->amount, 'type'=>$p->type])->all(),
             'wallet_fee_policy'=>$plan['payments']->contains(fn($p)=>$p->booking && BusinessWalletLedger::uses($p->booking)),
@@ -190,7 +293,7 @@ final class PaymentRefundService
             'refunds_application_fee'=>!empty($charge['application_fee'])];
     }
 
-    public function refund($actor, int $id, string $fingerprint, string $reason, string $requestedFor = 'bookboll', string $delivery = 'bookboll_credit', bool $customerAgreed = false, ?int $bookingScope = null, array $cancelBookingIds = [], ?string $feePayer = null): array
+    public function refund($actor, int $id, string $fingerprint, string $reason, string $requestedFor = 'bookboll', string $delivery = 'bookboll_credit', bool $customerAgreed = false, ?int $bookingScope = null, array $cancelBookingIds = [], ?string $feePayer = null, ?int $partial = null): array
     {
         $this->authorize($actor);
         abort_unless(in_array($requestedFor,['bookboll','provider','customer'],true),422,'Choose who requested the refund.');
@@ -202,6 +305,7 @@ final class PaymentRefundService
         // The refund action explicitly issues credit; cash conversion is a separate platform operation.
         $source = $this->details->find($actor, $id);
         if ($source->source_type==='membership' && $source->method==='account_credit') {
+            abort_if($partial !== null,422,'Custom refunds require an online receipt.');
             abort_if($feePayer !== null,422,'Credit payments have no card processing fee.');
             return app(MembershipCreditPayments::class)->refund($source,$actor,$fingerprint,$reason,PaymentRefundAccess::platform($actor) && $requestedFor==='provider');
         }
@@ -210,11 +314,17 @@ final class PaymentRefundService
         abort_if($feePayer !== null && !$plan['payments']->every(fn($p)=>($p->financial_context['operator']??null)==='provider'),
             422,'Only provider sales can have refund fees assigned.');
         $charge = $plan['charge'];
+        if ($partial !== null) {
+            abort_if($cancelBookingIds,422,'A custom refund keeps the booking active.');
+            return $this->approvePortion($actor,$plan,$partial,$fingerprint,$reason,$requestedFor,$feePayer);
+        }
         $cancelBookingIds=array_values(array_unique(array_map('intval',$cancelBookingIds)));
         abort_if(array_diff($cancelBookingIds,$plan['payments']->pluck('booking_id')->filter()->all()),422,'Only bookings included in this refund can be cancelled here.');
         $amount=$bookingScope?$plan['scopedAmount']:(int)$charge['amount'];
         return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($actor, $source, $plan, $charge, $fingerprint, $reason, $requestedFor, $delivery, $bookingScope, $cancelBookingIds, $amount, $feePayer) {
             $requests=PaymentRefund::where('charge_id',$charge['id'])->get();
+            abort_if($requests->contains(fn($r)=>$r->portion && (!$bookingScope || $r->booking_scope==$bookingScope)),
+                409,'A partial refund exists. Review the remaining amount.');
             abort_if($bookingScope ? $requests->contains('booking_scope',0) : $requests->contains(fn($r)=>(int)$r->booking_scope>0),409,'This checkout has a different refund scope. Review each remaining booking separately.');
             if ($existing = $requests->firstWhere('booking_scope',$bookingScope??0)) {
                 return $this->details->refundSummary($existing);
@@ -282,6 +392,7 @@ final class PaymentRefundService
         [$charge] = $this->charge($source);
         return Cache::lock('stripe-refund:'.$charge['id'], 120)->block(5, function () use ($booking, $bookingId, $source, $minor, $charge) {
             $requests = PaymentRefund::where('charge_id', $charge['id'])->get();
+            abort_if($requests->contains(fn($r)=>$r->portion && $r->booking_scope==$bookingId),409,'Review the partial refund before cancelling.');
             $refund = $requests->firstWhere('booking_scope', $bookingId);
             if ($refund && in_array($refund->status, ['succeeded','failed','canceled'], true)) return $refund->status;
             $plan = $this->plan(null, $source, $bookingId);

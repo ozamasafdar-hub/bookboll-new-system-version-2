@@ -239,6 +239,7 @@ final class CustomerDocuments
     private function receiptTax(Payment $payment, ?PaymentRefund $refund): ?array
     {
         if (!$refund) return SaleTax::payment($payment);
+        if ($refund->portion) return $refund->credit_context['partial']['tax'] ?? null;
         $payments = Payment::whereIn('id', $refund->payment_ids ?: [$payment->id])->with('booking')->get();
         $tax = SaleTax::receipts($payments);
         return $tax && $tax['total_minor'] === (int)$refund->amount_minor && $tax['currency'] === $refund->currency ? $tax : null;

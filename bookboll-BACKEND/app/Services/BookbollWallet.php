@@ -50,13 +50,15 @@ class BookbollWallet
         if ($activeRefund || $p->status === 'refunded') $loss = $original;
         $reversed = (int)round($basis * $loss / $original);
         if ($activeRefund && (int)$refund->policy_version>=4 && $refund->retainsBookbollFee() && !$owned) $reversed=0;
+        $portion = $p->financial_context['partial_refund'] ?? null;
+        $reversed += $portion['bookboll_minor'] ?? 0;
         $heldFx = $fx > 0 && !StripeWalletAvailability::movementsReleased($movements) ? $fx : 0;
         $net = $confirmed ? $basis - $row['bookboll_processing_minor'] - $reversed + $fx : null;
         $released = !empty($state['released_at']) && ($state['balance_transaction_id']??null)===$row['stripe_transaction'] && ($state['currency']??null)==='AUD';
         if (!$released) $state['released_at']=null;
         $spendable = $net === null ? 0 : $net - $heldFx;
         $available = $released ? $spendable : min(0,$spendable);
-        $refundStatus = null;
+        $refundStatus = $portion ? ($portion['loss_minor'] >= $original ? 'Fully refunded' : 'Partially refunded') : null;
         if ($activeRefund) {
             $refundStatus = $refund->status === 'succeeded' ? 'Fully refunded' : 'Refund pending';
         } elseif (!$refund && $loss && ($p->processor_adjustment['state'] ?? '') === 'refunded' && empty($p->processor_adjustment['dispute_id'])) {

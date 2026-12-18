@@ -74,9 +74,9 @@ final class CustomerCreditBankRefunds
         return $credit->source_type==='refund_credit' && $payment?->method==='online'
             && $payment->charge_id && empty($payment->financial_context['stripe_account_id'])
             && (int)$credit->user_id>0 && (int)$payment->user_id===(int)$credit->user_id
-            && $credit->refund_id && (int)$credit->refund_id===(int)$payment->payment_refund_id
-            && $payment->paymentRefund?->delivery_method==='bookboll_credit'
-            && $payment->paymentRefund->status==='succeeded'
+            && $credit->refund_id && (int)$credit->refund_id===(int)$credit->linkedRefund()?->id
+            && $credit->linkedRefund()?->delivery_method==='bookboll_credit'
+            && $credit->linkedRefund()->status==='succeeded'
             && ($credit->metadata['funding']??null)!=='credit_transfer'
             && ($credit->native_currency?:$credit->currency)===strtoupper($payment->currency)
             && ($credit->native_amount_minor??$credit->amount_minor)<=Money::toMinor($payment->amount,$payment->currency);
