@@ -79,3 +79,106 @@ it('isolates groups and rejects malformed rates and duplicate components', funct
     $this->group['components'][0] = ['name' => 'LOCAL', 'rate_bps' => 0];
     $this->postJson($path, $this->group)->assertStatus(422);
 });
+
+function taxCatalog(User $owner): array
+{
+    $business = BusinessMembership::where('user_id', $owner->id)->value('business_id');
+    $venue = \App\Models\Venue::forceCreate(['name' => 'Courts', 'business_id' => $business, 'owner_user_id' => $owner->id]);
+    $listing = \App\Models\Listing::forceCreate(['name' => 'Court', 'venue_id' => $venue->id, 'base_price' => 100,
+        'slot_duration' => 60, 'capacity' => 4, 'payment_options' => []]);
+    $program = \App\Models\ClassProgram::forceCreate(['name' => 'Training', 'venue_id' => $venue->id, 'owner_user_id' => $owner->id]);
+    $addon = \App\Models\AddOn::forceCreate(['name' => 'Racket', 'price' => 5]);
+    $link = DB::table('add_on_listing')->insertGetId(['listing_id' => $listing->id, 'add_on_id' => $addon->id]);
+    return ['venues' => $venue->id, 'listings' => $listing->id, 'memberships' => $program->id, 'addons' => $link];
+}
+
+it('resolves venue, program, listing and shared extras dynamically and protects assigned groups', function () {
+    $targets = taxCatalog(taxActor());
+    $url = $this->url.'/assignments';
+    $create = ['effective_from' => '2020-01-01'] + $this->group;
+    $id = $this->postJson($this->url.'/groups', $create)->assertOk()->json('data.groups.0.id');
+    $other = $this->postJson($this->url.'/groups', ['revision' => 1, 'name' => 'Local'] + $create)->assertOk()->json('data.groups.0.id');
+    $this->putJson($this->url, ['revision' => 2, 'default_group_id' => $id])->assertOk();
+    $r = $this->getJson($url)->assertOk();
+    foreach ($targets as $type => $key) {
+        $r->assertJsonPath("data.assignments.$type.0.effective_id", $id)->assertJsonPath("data.assignments.$type.0.source", 'business');
+    }
+    $set = fn ($type, $choice, $rev) => $this->putJson($url, [
+        'revision' => $rev, 'type' => $type, 'id' => $targets[$type],
+        'mode' => is_int($choice) ? 'group' : $choice, 'group_id' => is_int($choice) ? $choice : null,
+    ]);
+    $set('venues', $other, 3)->assertOk()->assertJsonPath('data.assignments.memberships.0.effective_id', $other)
+        ->assertJsonPath('data.assignments.addons.0.source', 'venues');
+    $set('listings', 'none', 4)->assertOk()->assertJsonPath('data.assignments.addons.0.effective_id', null)
+        ->assertJsonPath('data.assignments.addons.0.source', 'listings');
+    $set('addons', $id, 5)->assertOk()->assertJsonPath('data.assignments.addons.0.effective_id', $id);
+    $set('memberships', 'none', 6)->assertOk()->assertJsonPath('data.assignments.memberships.0.effective_id', null);
+    $set('venues', 'inherit', 6)->assertStatus(409);
+    $this->deleteJson($this->url.'/groups/'.$other, ['revision' => 7])->assertStatus(422);
+    $this->putJson($this->url.'/groups/'.$other, ['revision' => 7, 'active' => false, 'name' => 'Local'] + $create)->assertStatus(422);
+    $set('listings', 'inherit', 7)->assertOk()->assertJsonPath('data.assignments.addons.0.source', 'addons');
+    $set('addons', 'inherit', 8)->assertOk()->assertJsonPath('data.assignments.addons.0.effective_id', $other);
+    $set('venues', 'inherit', 9)->assertOk()->assertJsonPath('data.assignments.addons.0.effective_id', $id)
+        ->assertJsonPath('data.assignments.memberships.0.effective_id', null);
+    $set('memberships', 'inherit', 10)->assertOk();
+    $this->assertDatabaseCount('provider_tax_assignments', 0);
+    $this->assertDatabaseHas('listings', ['id' => $targets['listings'], 'base_price' => 100]);
+});
+
+it('prevents foreign and paused assignments and keeps a scheduled override on its parent until the start date', function () {
+    $foreign = taxCatalog(taxActor());
+    $targets = taxCatalog(taxActor());
+    $url = $this->url.'/assignments';
+    $group = $this->postJson($this->url.'/groups', ['effective_from' => now()->addDay()->toDateString()] + $this->group)
+        ->assertOk()->json('data.groups.0.id');
+    $this->postJson($this->url.'/groups', ['active' => false, 'revision' => 1, 'name' => 'Paused'] + $this->group)->assertOk();
+    $paused = DB::table('provider_tax_groups')->where('name', 'Paused')->value('id');
+    $data = ['mode' => 'group', 'group_id' => $group, 'revision' => 2];
+    foreach ($foreign as $type => $id) {
+        $this->putJson($url, compact('type', 'id') + $data)->assertNotFound();
+    }
+    $target = ['type' => 'venues', 'id' => $targets['venues']];
+    $this->putJson($url, ['group_id' => $paused] + $target + $data)->assertStatus(422);
+    $this->putJson($url, $target + $data)->assertOk()->assertJsonPath('data.assignments.venues.0.choice', $group)
+        ->assertJsonPath('data.assignments.listings.0.effective_id', null);
+    $this->travel(2)->days();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.assignments.addons.0.effective_id', $group);
+    taxActor('provider_viewer');
+    $this->getJson($url)->assertForbidden();
+    $this->putJson($url, $target + $data)->assertForbidden();
+});
+
+it('isolates a shared add-on by listing and drops disconnected overrides', function () {
+    $targets = taxCatalog(taxActor());
+    $listing = \App\Models\Listing::forceCreate(['name' => 'Second court', 'venue_id' => $targets['venues'],
+        'base_price' => 80, 'slot_duration' => 60, 'capacity' => 3, 'payment_options' => []]);
+    $addon = DB::table('add_on_listing')->where('id', $targets['addons'])->value('add_on_id');
+    $second = DB::table('add_on_listing')->insertGetId(['listing_id' => $listing->id, 'add_on_id' => $addon]);
+    $group = $this->postJson($this->url.'/groups', ['effective_from' => '2020-01-01'] + $this->group)
+        ->assertOk()->json('data.groups.0.id');
+    $data = ['mode' => 'group', 'group_id' => $group, 'revision' => 1, 'type' => 'addons', 'id' => $targets['addons']];
+    $rows = collect($this->putJson($this->url.'/assignments', $data)->assertOk()->json('data.assignments.addons'))->keyBy('id');
+    expect($rows[$targets['addons']]['effective_id'])->toBe($group)
+        ->and($rows[$second]['choice'])->toBe('inherit')->and($rows[$second]['effective_id'])->toBeNull();
+    DB::table('add_on_listing')->where('id', $targets['addons'])->delete();
+    $this->assertDatabaseCount('provider_tax_assignments', 0);
+    $this->putJson($this->url.'/assignments', ['revision' => 2] + $data)->assertNotFound();
+});
+
+it('honours provider-operated standalone programs and excludes Bookboll and transferred venues', function () {
+    $first = taxActor();
+    $b = BusinessMembership::where('user_id', $first->id)->value('business_id');
+    $targets = taxCatalog($first);
+    $own = \App\Models\ClassProgram::forceCreate(['name' => 'Standalone', 'operator_type' => 'provider',
+        'operating_business_id' => $b, 'owner_user_id' => $first->id]);
+    \App\Models\ClassProgram::forceCreate(['name' => 'Platform', 'venue_id' => $targets['venues'],
+        'operator_type' => 'bookboll', 'owner_user_id' => $first->id]);
+    $this->getJson($this->url.'/assignments')->assertOk()->assertJsonCount(2, 'data.assignments.memberships');
+    $other = taxActor();
+    $otherBusiness = BusinessMembership::where('user_id', $other->id)->value('business_id');
+    DB::table('venues')->where('id', $targets['venues'])->update(['business_id' => $otherBusiness]);
+    Sanctum::actingAs($first->fresh());
+    $this->getJson($this->url.'/assignments')->assertOk()->assertJsonCount(0, 'data.assignments.venues')
+        ->assertJsonCount(0, 'data.assignments.listings')->assertJsonCount(0, 'data.assignments.addons')
+        ->assertJsonCount(1, 'data.assignments.memberships')->assertJsonPath('data.assignments.memberships.0.id', $own->id);
+});

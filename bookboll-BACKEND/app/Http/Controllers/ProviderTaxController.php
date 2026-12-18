@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Support\ProviderTaxAccess;
+use App\Support\ProviderTaxAssignments;
+use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -12,6 +14,28 @@ class ProviderTaxController extends Controller
     public function show(Request $request)
     {
         return $this->withSettings($request);
+    }
+
+    public function assignments(Request $request)
+    {
+        return $this->withSettings($request, assignments: true);
+    }
+
+    public function assign(Request $request)
+    {
+        return $this->withSettings($request, function ($groups, $default, $business, $catalog) use ($request) {
+            $input = $request->validate([
+                'type' => ['required', Rule::in(array_keys(ProviderTaxAssignments::TARGETS))],
+                'id' => 'required|integer|min:1',
+                'mode' => 'required|in:inherit,none,group',
+                'group_id' => 'required_if:mode,group|prohibited_unless:mode,group|nullable|integer|min:1',
+            ]);
+            if ($input['mode'] === 'group' && !$groups->where('id', $input['group_id'])->where('active', true)->exists()) {
+                throw ValidationException::withMessages(['group_id' => 'Choose an active tax group for this business.']);
+            }
+            $catalog->change($input);
+            return $default;
+        }, assignments: true);
     }
 
     public function preferences(Request $request)
@@ -56,6 +80,9 @@ class ProviderTaxController extends Controller
             if (!$data['active'] && $group !== null && $default === $group) {
                 throw ValidationException::withMessages(['active' => 'Change the business default before pausing this group.']);
             }
+            if (!$data['active'] && $group !== null) {
+                (new ProviderTaxAssignments($business))->guardUnused($group);
+            }
             if (array_sum(array_column($data['components'], 'rate_bps')) > 10000) {
                 throw ValidationException::withMessages(['components' => 'Combined tax cannot exceed 100%.']);
             }
@@ -74,10 +101,11 @@ class ProviderTaxController extends Controller
 
     public function remove(Request $request, int $group)
     {
-        return $this->withSettings($request, function ($groups, $default) use ($group) {
+        return $this->withSettings($request, function ($groups, $default, $business) use ($group) {
             if ($group === $default) {
                 throw ValidationException::withMessages(['group' => 'Change the business default before deleting this group.']);
             }
+            (new ProviderTaxAssignments($business))->guardUnused($group);
             abort_unless($groups->where('id', $group)->delete(), 404);
             return $default;
         });
@@ -92,19 +120,20 @@ class ProviderTaxController extends Controller
 
     // Lock even the first save when there is no settings row yet. A stale
     // editor must not overwrite a newer change to the default or rates.
-    private function withSettings(Request $request, ?callable $change = null)
+    private function withSettings(Request $request, ?callable $change = null, bool $assignments = false)
     {
         $business = $this->businessId($request);
-        return DB::transaction(function () use ($business, $request, $change) {
+        return DB::transaction(function () use ($business, $request, $change, $assignments) {
             abort_unless(DB::table('businesses')->where('id', $business)->lockForUpdate()->first(), 403);
             $settings = DB::table('provider_tax_settings')->where('business_id', $business)->first();
             $groups = DB::table('provider_tax_groups')->where('business_id', $business);
             $revision = (int) ($settings->revision ?? 0);
             $default = isset($settings->default_group_id) ? (int) $settings->default_group_id : null;
+            $catalog = $assignments ? new ProviderTaxAssignments($business) : null;
             if ($change) {
                 $input = $request->validate(['revision' => 'required|integer|min:0']);
                 abort_if((int) $input['revision'] !== $revision, 409, 'Taxes changed. Reload before saving.');
-                $default = $change(clone $groups, $default, $business);
+                $default = $change(clone $groups, $default, $business, $catalog);
                 DB::table('provider_tax_settings')->updateOrInsert(['business_id' => $business], [
                     'revision' => ++$revision, 'default_group_id' => $default, 'updated_by' => $request->user()->id,
                     'created_at' => $settings->created_at ?? now(), 'updated_at' => now(),
@@ -115,7 +144,11 @@ class ProviderTaxController extends Controller
                 $row->components = json_decode($row->components, true, flags: JSON_THROW_ON_ERROR);
                 $row->active = (bool) $row->active;
             }
-            return sendSuccess('Tax settings', ['revision' => $revision, 'default_group_id' => $default, 'groups' => $rows]);
+            $data = ['revision' => $revision, 'default_group_id' => $default, 'groups' => $rows, 'today' => now()->toDateString()];
+            if ($catalog) {
+                $data['assignments'] = $catalog->resolve($rows, $default, $data['today']);
+            }
+            return sendSuccess('Tax settings', $data);
         });
     }
 }

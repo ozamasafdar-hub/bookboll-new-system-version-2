@@ -1,10 +1,20 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { CalendarDays, Check, CirclePause, Info, Pencil, Plus, ReceiptText, Star, Trash2, X } from 'lucide-vue-next'
+import ProviderTaxAssignments from './ProviderTaxAssignments.vue'
 import { apiFetch } from '../lib/api.js'
 
 const base = '/business/settings/taxes'
 const settings = ref(null)
+const assigning = ref(false)
+
+function switchView(assign) {
+  if (busy.value || assigning.value === assign) return
+  assigning.value = assign
+  notice.value = error.value = ''
+  if (assign && (!settings.value?.assignments || stale.value)) request('GET', '/assignments')
+  else if (stale.value) request()
+}
 const dialog = ref(null)
 const draft = ref(null)
 const busy = ref(false)
@@ -69,15 +79,23 @@ function save() {
 
 <template>
   <section class="taxes">
-    <header>
+    <nav class="tax-views" aria-label="Tax settings">
+      <button :aria-pressed="!assigning" :disabled="busy" @click="switchView(false)">Tax groups</button>
+      <button :aria-pressed="assigning" :disabled="busy" @click="switchView(true)">Assignments</button>
+    </nav>
+    <header v-if="!assigning">
       <h2><ReceiptText :size="20" /> Tax groups</h2>
       <button v-if="settings" class="btn btn-primary" :disabled="busy || stale" @click="edit()"><Plus :size="16" />Add group</button>
     </header>
-    <p class="hint"><Info :size="16" />Set up your rates now. Checkout prices stay unchanged.</p>
+    <p class="hint"><Info :size="16" />These settings don’t change checkout prices yet.</p>
     <p v-if="notice" role="status" class="success"><Check :size="16" />{{ notice }}</p>
-    <div v-if="error && !draft" role="alert">{{ error }} <button class="link" @click="request()">Reload</button></div>
-    <p v-if="!settings && busy" role="status">Loading tax groups…</p>
-    <template v-if="settings">
+    <div v-if="error && !draft" role="alert">{{ error }} <button class="link" @click="request('GET', assigning ? '/assignments' : '')">Reload</button></div>
+    <p v-if="busy && (!settings || (assigning && !settings.assignments))" role="status">Loading tax settings…</p>
+    <ProviderTaxAssignments v-if="assigning && settings?.assignments"
+      :settings="settings" :busy="busy || stale"
+      @save="data => request('PUT', '/assignments', data)"
+      @reload="request('GET', '/assignments')" @groups="switchView(false)" />
+    <template v-if="settings && !assigning">
       <div v-if="!settings.groups.length" class="empty">
         <ReceiptText :size="32" />
         <h3>No tax groups yet</h3>
@@ -99,7 +117,7 @@ function save() {
           <div class="row">
             <strong>{{ sum(g.components) / 100 }}% · {{ g.pricing === 'inclusive' ? 'Included in price' : 'Added to price' }}</strong>
             <span v-if="!g.active" class="badge paused"><CirclePause :size="14" />Paused</span>
-            <span v-else-if="g.effective_from > localDate()" class="badge"><CalendarDays :size="14" />From {{ g.effective_from }}</span>
+            <span v-else-if="g.effective_from > settings.today" class="badge"><CalendarDays :size="14" />From {{ g.effective_from }}</span>
             <span v-else class="badge success"><Check :size="14" />Active</span>
           </div>
           <p>{{ g.components.map(c => c.name + ' ' + c.rate_bps / 100 + '%').join('  ·  ') }}</p>
@@ -159,6 +177,9 @@ function save() {
 </template>
 
 <style scoped>
+.tax-views { display: flex; border-bottom: 1px solid var(--border); gap: 18px; }
+.tax-views button { font: inherit; color: var(--text-secondary); min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: transparent; }
+.tax-views button[aria-pressed=true] { color: var(--primary-ink); border-color: currentColor; font-weight: 700; }
 .taxes { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
 header, .row, footer, .default { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
 h2, .link, .icon, strong, .badge, .default span, .hint, .success, .tax-switch { display: flex; align-items: center; gap: 7px; }

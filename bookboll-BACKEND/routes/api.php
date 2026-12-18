@@ -173,6 +173,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
     Route::prefix('business/settings/taxes')->controller(ProviderTaxController::class)->group(function () {
         Route::get('/', 'show');
         Route::put('/', 'preferences');
+        Route::get('assignments', 'assignments');
+        Route::put('assignments', 'assign');
         Route::post('groups', 'save');
         Route::put('groups/{group}', 'save')->whereNumber('group');
         Route::delete('groups/{group}', 'remove')->whereNumber('group');
