@@ -18,12 +18,7 @@ final class StoredPaymentAllocationCheck
         DB::query()->fromSub($groups, 'a')->leftJoin('payments as p','p.id','=','a.payment_id')
             ->leftJoin('bookings as b','b.id','=','p.booking_id')
             ->select('a.*','p.id as receipt_id','p.amount','p.currency','p.source_type','p.method')
-            ->selectRaw("EXISTS (
-                SELECT 1 FROM membership_collections mc
-                JOIN provider_member_payments r ON r.request_id = mc.reference AND r.member_id = mc.member_id AND r.charge_id = mc.charge_id
-                WHERE mc.payment_id = p.id AND mc.stripe_charge = p.charge_id AND mc.currency = p.currency
-                  AND mc.amount_minor = a.allocated_minor AND r.method = 'stripe' AND r.platform_fee_minor = a.platform_minor
-            ) AS matches_member_collection")
+            ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference')
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(b.creation_context, '$.channel')) AS creator_channel")
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.channel')) AS payment_channel")
             ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid) {
@@ -31,7 +26,11 @@ final class StoredPaymentAllocationCheck
                     $checked++;
                     $manual = $row->creator_channel === 'admin' || $row->payment_channel === 'admin';
                     $onlineMembership = $row->source_type === 'membership' && $row->method === 'online';
-                    $feeValid = $onlineMembership ? (bool) $row->matches_member_collection : (!$manual || (int) $row->platform_minor === 0);
+                    $feeValid = match (true) {
+                        $onlineMembership => self::membershipReceipts($row),
+                        $row->payment_channel === 'dashboard' => self::dashboardCollection($row),
+                        default => !$manual || (int)$row->platform_minor === 0,
+                    };
                     $valid = $row->receipt_id && $row->currency && $row->amount >= 0
                         && (int) $row->invalid_rows === 0 && (int) $row->allocation_count === (int) $row->bucket_count
                         && $row->min_currency === $row->currency && $row->max_currency === $row->currency
@@ -41,5 +40,66 @@ final class StoredPaymentAllocationCheck
                 }
             });
         return ['checked_receipts'=>$checked,'invalid_receipts'=>$invalid];
+    }
+
+    /** A staff-created booking can have a separately charged dashboard payment link. */
+    private static function dashboardCollection(object $row): bool
+    {
+        $context = json_decode($row->financial_context, true, 512, JSON_THROW_ON_ERROR);
+        if ($row->method !== 'online' || $row->source_type !== 'booking' || !$row->processor_charge
+            || ($context['collection_fee'] ?? false) !== true || empty($context['collection_id'])) return false;
+        $collection = DB::table('booking_online_collections')->where('id', $context['collection_id'])
+            ->where('payment_id', $row->receipt_id)->where('booking_id', $row->booking_id)->where('status','paid')->first();
+        return $collection && $row->reference === 'COLLECT-'.$collection->uuid
+            && $collection->currency === $row->currency && ($context['currency'] ?? null) === $row->currency
+            && (int)$collection->amount_minor === (int)$row->allocated_minor
+            && (int)$collection->fee_minor === (int)$row->platform_minor
+            && ($context['net_fee_minor'] ?? null) === (int)$collection->fee_minor
+            && Money::percentOf($collection->amount_minor, $collection->fee_rate) === (int)$collection->fee_minor;
+    }
+
+    /** Verify all linked Stripe and credit receipts by period, including split tender. */
+    private static function membershipReceipts(object $row): bool
+    {
+        $orders = DB::table('membership_collections')->where('payment_id', $row->receipt_id)->get();
+        if (count($orders) !== 1) return false;
+        $order = $orders->first();
+        if (!$order->member_id || !$order->stripe_charge || $order->stripe_charge !== $row->processor_charge
+            || $order->currency !== $row->currency) return false;
+        $terms = json_decode($order->terms, true, 512, JSON_THROW_ON_ERROR);
+        $credit = (int)($terms['credit']['native_minor'] ?? 0);
+        $gross = (int)$order->amount_minor;
+        if ($credit < 0 || $gross <= $credit || $gross - $credit !== (int)$row->allocated_minor) return false;
+
+        $periods = $terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$gross]];
+        $expected = [];
+        $through = $previousCredit = 0;
+        foreach ($periods as $period) {
+            $amount = (int)$period['amount_minor'];
+            $id = $period['charge_id'];
+            if (!$id || $amount <= 0 || isset($expected[$id])) return false;
+            $through += $amount;
+            $currentCredit = intdiv($credit * $through, $gross);
+            $part = $currentCredit - $previousCredit;
+            $expected[$id] = array_filter(['stripe'=>$amount - $part, 'account_credit'=>$part]);
+            $previousCredit = $currentCredit;
+        }
+        if ($through !== $gross) return false;
+        $receipts = DB::table('provider_member_payments')
+            ->where(fn ($q) => $q->where('request_id', $order->reference)->orWhere('collection_reference', $order->reference))->get();
+        $fee = 0;
+        foreach ($receipts as $receipt) {
+            $id = $receipt->charge_id;
+            $method = $receipt->method;
+            if ($receipt->member_id != $order->member_id || !isset($expected[$id][$method])
+                || ($receipt->collection_reference && $receipt->collection_reference !== $order->reference)
+                || Money::toMinor($receipt->amount, $row->currency) !== $expected[$id][$method]) return false;
+            if ($method === 'stripe') {
+                if ($receipt->reference !== $order->stripe_charge || $receipt->platform_fee_minor === null || $receipt->platform_fee_minor < 0) return false;
+                $fee += (int)$receipt->platform_fee_minor;
+            }
+            unset($expected[$id][$method]);
+        }
+        return !array_filter($expected) && $fee === (int)$row->platform_minor;
     }
 }

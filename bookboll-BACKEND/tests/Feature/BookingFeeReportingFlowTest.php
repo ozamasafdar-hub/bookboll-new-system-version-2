@@ -348,6 +348,11 @@ it('allocates a custom combined amount exactly and updates each invoice only aft
     $session=array_key_last($this->stripeTransport->sessions);
     $result=app(StripeService::class)->fulfillPaidCheckoutSession($session,$this->stripeTransport->paidSession($session));
     expect($result['processed'])->toBeTrue($result['error']??'');
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(0);
+    $first = $rows->first()->fresh();
+    $first->increment('fee_minor');
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(1);
+    $first->decrement('fee_minor');
     foreach([$a,$b] as $i=>$booking){
         $initial=$i===0?100:200;$part=$expected[$i]/100;$fresh=$booking->fresh();
         expect((float)$fresh->total_price)->toBe(max((float)$initial,$part))

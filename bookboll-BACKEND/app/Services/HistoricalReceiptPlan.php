@@ -77,7 +77,7 @@ final class HistoricalReceiptPlan
                 && $p['created_at'] && substr($p['created_at'], 0, 10) <= $cutoff
                 && in_array($p['status'], ['paid','pending'], true) && !$p['payment_refund_id']
                 && in_array($p['type'], ['full','booking','deposit','remaining','balance'], true)
-                && $p['source_type'] !== 'hosted_game' && !($c['dashboard_collection_fee'] ?? false), 'excluded receipt');
+                && $p['source_type'] !== 'hosted_game' && empty($c['collection_fee']) && ($c['channel'] ?? '') !== 'dashboard', 'excluded receipt');
             if ($rule === 'P08_OWNERSHIP_AND_TRANSFER') {
                 $this->require(!$state['allocations'][$id] && !$p['reconciliation_batch_id'], 'existing transfer or allocation');
                 $p['financial_context'] = self::json($this->ownership($c, $scope, $state));

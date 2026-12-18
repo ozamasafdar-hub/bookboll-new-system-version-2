@@ -441,6 +441,24 @@ class AutomaticMembershipBilling
         if ($event->account ?? null) return false;
         $payload = $event->data->object->toArray();
         $type = $event->type;
+        // A private database rehearsal can share this Stripe sandbox endpoint.
+        // Only explicitly tagged, foreign test subscriptions may be acknowledged here.
+        if (($event->livemode ?? null) === false && \App\Support\WorkspaceStripeSandbox::enabled()
+            && (str_starts_with($type, 'customer.subscription.') || str_starts_with($type, 'invoice.'))) {
+            $details = str_starts_with($type, 'customer.subscription.') ? $payload
+                : ($payload['parent']['subscription_details'] ?? $payload['subscription_details'] ?? []);
+            $metadata = $details['metadata'] ?? [];
+            $subscription = str_starts_with($type, 'customer.subscription.') ? $payload['id']
+                : ($details['subscription'] ?? $payload['subscription'] ?? null);
+            if (($metadata['source'] ?? null) === 'member_subscription'
+                && Str::isUuid($metadata['rehearsal'] ?? '') && Str::isUuid($metadata['reference'] ?? '')
+                && is_string($subscription) && str_starts_with($subscription, 'sub_')
+                && !MembershipCollection::where('reference', $metadata['reference'])
+                    ->orWhere('stripe_subscription_id', $subscription)->exists()) {
+                \Illuminate\Support\Facades\Log::info('Acknowledged isolated sandbox rehearsal', ['event'=>$event->id]);
+                return true;
+            }
+        }
         if (in_array($type, ['checkout.session.completed','checkout.session.expired'], true) && ($payload['metadata']['source'] ?? null) === 'membership_card_setup') {
             app(MembershipCardUpdates::class)->webhook($payload['metadata']['reference'], $payload['id']);
             return true;

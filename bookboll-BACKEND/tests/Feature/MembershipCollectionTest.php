@@ -1657,6 +1657,11 @@ it('batch two allocates combined partial collections once and reconciles refunds
         ->and((int)ProviderMemberPayment::sum('platform_fee_minor'))->toBe(500)
         ->and((int)BusinessWalletEntry::sum('amount_minor'))->toBe(9369)
         ->and($ledger->summary($m)['balance'])->toBe(200.01);
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect())->toBe(['checked_receipts'=>1,'invalid_receipts'=>0]);
+    $last = ProviderMemberPayment::orderByDesc('id')->first();
+    $last->increment('platform_fee_minor');
+    expect(\App\Support\StoredPaymentAllocationCheck::inspect()['invalid_receipts'])->toBe(1);
+    $last->decrement('platform_fee_minor');
     $receipts=app(\App\Services\TransactionRecords::class)->receipts($this->owner,$m);
     expect($receipts->pluck('payment_id')->unique()->all())->toBe([Payment::sole()->id]);
     $payment=Payment::sole();$payment->forceFill(['processor_adjustment'=>['loss_minor'=>1000]])->saveQuietly();
