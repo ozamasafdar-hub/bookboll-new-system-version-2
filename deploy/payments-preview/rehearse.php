@@ -56,8 +56,18 @@ $initial=$points();note('points='.$initial);
 ok($initial===280,'starting points');
 $s=new Stripe\StripeClient(config('services.stripe.secret'));
 $c=$s->testHelpers->testClocks;
-$billing=app(AutomaticMembershipBilling::class);
 $run=Str::uuid()->toString();
+// Keep this clone's subscriptions outside the shared preview webhook namespace.
+// Translate only this run's routing tag; all other Stripe evidence stays intact.
+app()->instance(App\Services\MembershipCheckoutGateway::class,new class($run) extends App\Services\MembershipCheckoutGateway {
+ public function __construct(private string $run){}
+ public function subscription(string $id):array{
+  $v=parent::subscription($id);
+  if(!$v['livemode'] && ($v['metadata']['rehearsal']??null)===$this->run && $v['metadata']['source']==='bb12_isolated')$v['metadata']['source']='member_subscription';
+  return $v;
+ }
+});
+$billing=app(AutomaticMembershipBilling::class);
 function advanceClock($id,$at){
  global $c;
  $c->advance($id,['frozen_time'=>$at]);
@@ -104,11 +114,11 @@ foreach(['QAR','CAD'] as $ccy){
   $program->forceFill(['billing_interval'=>'monthly','currency'=>$ccy,'status'=>'active','listing_details'=>['billing_mode'=>'automatic','type'=>'membership','promotion'=>'none']])->saveQuietly();
   $quote=App\Support\MembershipBillingQuote::for($program,null,false);
   ok($quote['automatic'] && $quote['regular_amount']==100 && $quote['currency']===$ccy,"$ccy real billing quote");
-  $meta=['source'=>'member_subscription','reference'=>$ref,'terms_fingerprint'=>$quote['fingerprint'],'rehearsal'=>$run];
+  $meta=['source'=>'bb12_isolated','reference'=>$ref,'terms_fingerprint'=>$quote['fingerprint'],'rehearsal'=>$run];
   $terms=['platform_fee'=>App\Support\CommissionPolicy::membershipRate($program,'marketplace',App\Models\Business::findOrFail(24)),
     'stripe_terms_version'=>1,'sale_quote'=>$quote];
   $order=Orders::create(['business_id'=>24,'program_id'=>$program->id,'title'=>'QA release renewal','currency'=>$ccy,'amount_minor'=>10000,'interval'=>'monthly','status'=>'open','customer_id'=>$payer->id,'channel'=>'marketplace','reference'=>$ref,'terms'=>$terms]);
-  $sub=$s->subscriptions->create(['customer'=>$customer->id,'items'=>[['price'=>$price->id]],'metadata'=>$meta,'default_payment_method'=>$method->id,'cancel_at'=>$start+50*86400,'proration_behavior'=>'none','payment_behavior'=>'error_if_incomplete']);
+  $sub=$s->subscriptions->create(['customer'=>$customer->id,'items'=>[['price'=>$price->id]],'metadata'=>$meta,'default_payment_method'=>$method->id,'cancel_at'=>$start+100*86400,'proration_behavior'=>'none','payment_behavior'=>'error_if_incomplete']);
   ok(!$sub->livemode && $sub->status==='active',"$ccy active");
   $order->update(['stripe_subscription_id'=>$sub->id,'billing_state'=>['next_sync'=>now()->timestamp],'status'=>'subscribed']);
   $children=fn()=>Orders::where('contract_id',$order->id)->whereNotNull('payment_id')->orderBy('id')->get();
@@ -116,12 +126,24 @@ foreach(['QAR','CAD'] as $ccy){
    if($round===2){
     $end=$sub->current_period_end??$sub->items->data[0]->current_period_end;
     advanceClock($clock->id,$end+60);
-    advanceClock($clock->id,$end+10800);
+    advanceClock($clock->id,$end+4*86400);
    }
    $invoices=$s->invoices->all(['subscription'=>$sub->id,'limit'=>3],['stripe_version'=>'2025-02-24.acacia'])->data;
+   note("$ccy invoices=".count($invoices)." last=".$invoices[0]->status." amount=".$invoices[0]->amount_paid);
    foreach($invoices as $inv)if($inv->charge)$charges[$inv->id]=$inv->charge;
    ok(count($invoices)===$round && $invoices[0]->status==='paid' && $invoices[0]->amount_paid===10000 && strtoupper($invoices[0]->currency)===$ccy,"$ccy invoice $round paid");
-   $billing->reconcile($order->fresh());
+   $scopes=Orders::getAllGlobalScopes();
+   Orders::addGlobalScope('rehearsal',function($q)use($order){$q->where(fn($x)=>$x->where('membership_collections.id',$order->id)->orWhere('membership_collections.contract_id',$order->id));});
+   $due=$order->fresh()->billing_state['next_sync'];
+   try{
+    Carbon::setTestNow(Carbon::createFromTimestamp($due-1));
+    Illuminate\Support\Facades\Artisan::call('memberships:sync-payments');
+    ok($children()->count()===$round-1,"$ccy not settled early");
+    Carbon::setTestNow(Carbon::createFromTimestamp($due+1));
+    Illuminate\Support\Facades\Artisan::call('memberships:sync-payments');
+    if($children()->count()!==$round){$billing->reconcile($order->fresh());throw new LogicException('scheduler skipped due contract');}
+    ok($children()->count()===$round && $order->fresh()->billing_state['next_sync']>$due,"$ccy due scan settled");
+   }finally{Carbon::setTestNow();Orders::setAllGlobalScopes($scopes);}
    $billing->reconcile($order->fresh());
    $billing->invoice($invoices[0]->id);
    $rows=$children();
@@ -135,10 +157,16 @@ foreach(['QAR','CAD'] as $ccy){
   if($ccy==='QAR'){
     $end=$reward->statement($payer,24,'QAR')['next_expiry']['date']??null;
     try{
-      Carbon::setTestNow(now()->addDays(35));
-      $expired=$points();
-      note("expiry available=$expired");
-      ok($expired===$initial,'only newly aged points expired');
+      $base=now()->timestamp;
+      $expiring=$reward->statement($payer,24,'QAR')['next_expiry'];
+      $ts=strtotime($end);
+      ok($ts>$base && $expiring['points']>=100,'expiry date displayed');
+      Carbon::setTestNow(Carbon::createFromTimestamp($ts-1));
+      ok($points()===$initial+200,'valid before expiry');
+      Carbon::setTestNow(Carbon::createFromTimestamp($ts));
+      ok($points()===$initial+200-$expiring['points'],'aged points expired exactly');
+      Carbon::setTestNow(Carbon::createFromTimestamp($base+86400*75));
+      ok($points()===$initial,'both expired without removing older long-lived lots');
     }finally{Carbon::setTestNow();}
     expireRefund($p,$p->charge_id);
     ok($points()===$initial+100,'renewal reversed');
