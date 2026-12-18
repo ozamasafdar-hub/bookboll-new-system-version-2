@@ -743,6 +743,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         });
 
         // Promotions
+        Route::middleware('capability:manage_promocodes')->group(function () {
+            Route::match(['get', 'put'], 'provider-rewards', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'rules']);
+            Route::post('provider-rewards/example', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'example']);
+        });
         Route::middleware('capability:manage_promocodes,manage_promocodes_platform')->group(function () {
             Route::get('promocodes/options', [PromocodeController::class, 'options'])->name('promocodes.options');
             Route::get('promocodes/venues/search', [PromocodeController::class, 'searchVenues'])->name('promocodes.venues.search');

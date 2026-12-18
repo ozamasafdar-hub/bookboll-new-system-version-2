@@ -83,6 +83,7 @@ const router = createRouter({
     } },
     { path:'/bookboll-fees', redirect:to=>({path:'/payments',query:to.query,hash:to.hash}) },
     admin('/promocodes', Promocodes),
+    admin('/provider-rewards', () => import('./pages/ProviderRewards.vue')),
     admin('/special-days', SpecialDays),
     admin('/team', Team),
     admin('/team/businesses', Team),

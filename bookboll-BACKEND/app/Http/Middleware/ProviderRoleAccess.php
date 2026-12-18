@@ -41,7 +41,7 @@ class ProviderRoleAccess
             'business-wallets','business-wallet-banks','business-payouts','wallet'=>[C::VIEW_WALLET,C::MANAGE_PAYOUTS],
             'users','team','business-team','businesses'=>[C::MANAGE_TEAM,C::MANAGE_TEAM],
             'storefront-sort','custom-types','listings','venues','membership-listings','programs','class-programs','special-days','resources','add-ons','locations','fetch-venues'=>[C::VIEW_BOOKINGS,C::MANAGE_LISTINGS],
-            'promocodes'=>[C::MANAGE_PROMOCODES,C::MANAGE_PROMOCODES],
+            'promocodes','provider-rewards'=>[C::MANAGE_PROMOCODES,C::MANAGE_PROMOCODES],
             'notifications'=>[C::VIEW_BOOKINGS,C::MANAGE_BOOKINGS],
             'plan','site-settings','website','website-settings','tracking','email-sender','whatsapp','brand','banners','domains','website-domain','website-embed'=>[C::MANAGE_WEBSITE,C::MANAGE_WEBSITE],
             'site-blog','website-blog'=>[C::MANAGE_WEBSITE_BLOG,C::MANAGE_WEBSITE_BLOG],

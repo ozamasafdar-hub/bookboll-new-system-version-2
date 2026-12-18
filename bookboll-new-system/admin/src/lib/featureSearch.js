@@ -26,6 +26,7 @@ export const FEATURE_DESTINATIONS = [
   entry('membership-members', 'Membership subscribers & attendance', 'Add offline members, manage cancellations and record attendance or payments received.', 'Memberships', '/subscriptions', 'member membership subscriber enrol enrollment offline manual cancel cancellation pause renew attendance check in register gym academy'),
   entry('special-days', 'Schedule exceptions', 'Change hours for holidays and one-off dates.', 'Day to day', '/special-days', 'holiday close closed block dates opening hours'),
   entry('promos', 'Promo codes', 'Manage discounts and promotional codes.', 'Marketing', '/promocodes', 'coupon voucher promotion discount sale offer'),
+  entry('provider-rewards', 'Loyalty rewards', 'Set earning and discount rules.', 'Marketing', '/provider-rewards', 'points earn redeem discounts', { providerOnly: true }),
   entry('email', 'Email sender', 'Configure the email address used for messages.', 'Marketing', '/email-sender', 'smtp email delivery sender notifications'),
   entry('whatsapp', 'WhatsApp', 'Set up your WhatsApp sender.', 'Marketing', '/whatsapp', 'whatsapp chat messages phone sender'),
   entry('notifications', 'Notification templates', 'Manage automated messages to customers.', 'Settings', '/notifications', 'email sms whatsapp confirmation reminder message notification template chat mention tagging alerts'),

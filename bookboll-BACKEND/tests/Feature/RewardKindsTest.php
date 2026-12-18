@@ -186,14 +186,13 @@ function rkHostCheckout(?Listing $listing, array $over = []): array
     ], $over);
 }
 
-it('prices a reward on a hosted event out of the seats fee and the court commission', function () {
+it('limits a host reward to the court commission, excluding future player fees', function () {
     $listing = rkListing(rkVenue(), 100, 20, ['deposit' => ['enabled' => true, 'percentage' => 20]]);
 
     $data = rkQuote(rkCustomer(), 'host_game', rkHostCheckout($listing))->assertOk()->json('data');
 
     expect($data['kind'])->toBe('host_game');
-    // Seats fee on 10 x 20 and the court deposit, which IS the commission.
-    expect($data['bookboll_share']['event_fee'])->toBeGreaterThan(0);
+    expect($data['bookboll_share']['event_fee'])->toBe(0);
     expect($data['bookboll_share']['commission'])->toBeGreaterThan(0);
     expect($data['discount'])->toBe(
         $data['bookboll_share']['event_fee'] + $data['bookboll_share']['commission']
@@ -205,7 +204,7 @@ it('never funds a hosted-event reward from the court money owed to the venue', f
     // share. Only the commission is Bookboll's, so that is the ceiling.
     $listing = rkListing(rkVenue(), 500, 20, ['online_payment_enabled' => true]);
 
-    $data = rkQuote(rkCustomer(), 'host_game', rkHostCheckout($listing, ['payment_method' => 'online']))
+    $data = rkQuote(rkCustomer(), 'host_game', rkHostCheckout($listing, ['payment_method' => 'online', 'price_per_person' => 50]))
         ->assertOk()->json('data');
 
     expect((float) $data['bookboll_share']['commission'])->toBe(100.0); // 20% of 500
@@ -230,21 +229,18 @@ it('prices a tournament the same way a game is priced', function () {
     expect($hashes[0])->not->toBe($hashes[1]);
 });
 
-it('prices an own-spot event, where every figure is Bookboll money', function () {
-    // No court, so the seats fee is the whole of Bookboll's share.
-    $data = rkQuote(rkCustomer(), 'host_game', rkHostCheckout(null, ['listing_id' => null]))
-        ->assertOk()->json('data');
-
-    expect($data['bookboll_share']['commission'])->toBe(0);
-    expect($data['bookboll_share']['event_fee'])->toBeGreaterThan(0);
+it('rejects a host quote without a court or with a below-minimum spot price', function () {
+    rkQuote(rkCustomer(), 'host_game', rkHostCheckout(null))->assertStatus(422);
+    $listing = rkListing(rkVenue(), 500, 20, ['online_payment_enabled' => true]);
+    rkQuote(rkCustomer(), 'host_game', rkHostCheckout($listing))->assertStatus(422);
 });
 
 it('offers nothing on a hosted event that collects nothing online', function () {
     $listing = rkListing(rkVenue(), 100, 20, ['cash_on_arrival' => true]);
 
-    // Cash on arrival with free seats: nothing is taken now.
+    // Cash on arrival. Player payments only happen later, at joining.
     $data = rkQuote(rkCustomer(), 'host_game', rkHostCheckout($listing, [
-        'payment_method' => 'cash', 'price_per_person' => 0,
+        'payment_method' => 'cash', 'price_per_person' => 10,
     ]))->assertOk()->json('data');
 
     expect($data['points'])->toBe(0);

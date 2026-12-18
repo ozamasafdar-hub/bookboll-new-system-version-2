@@ -252,7 +252,18 @@ class LoyaltyCheckoutQuoteService
 
         // host_game and host_tournament. One pricing path: the difference is the
         // event's format, not how it is charged.
-        $basis = app(CustomerGameService::class)->rewardBasis($user, $checkout);
+        if (empty($checkout['listing_id'])) {
+            return [null, sendError('Choose a court before requesting a host reward.', [], 422), null];
+        }
+        try {
+            $basis = app(CustomerGameService::class)->rewardBasis($user, $checkout);
+        } catch (\RuntimeException $e) {
+            // priceHost rejects invalid spot prices. Never expose database or other framework errors.
+            if ($e::class !== \RuntimeException::class) {
+                throw $e;
+            }
+            return [null, sendError('Check the spot price and payment options for this court.', [], 422), null];
+        }
         if (! $basis) {
             return [null, sendError('That court could not be found.', [], 422), null];
         }

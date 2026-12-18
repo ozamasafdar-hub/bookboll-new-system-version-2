@@ -203,6 +203,7 @@ export const PAGE_CAP = {
   '/special-days':  CAP.MANAGE_LISTINGS,
   '/payments':      [CAP.VIEW_PAYMENTS,CAP.ACCEPT_PAYMENTS],
   '/promocodes':    [CAP.MANAGE_PROMOCODES, CAP.MANAGE_PROMOCODES_PLATFORM],
+  '/provider-rewards': CAP.MANAGE_PROMOCODES,
   '/brand':         [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/banners':       CAP.MANAGE_WEBSITE,
   '/website-embed': CAP.MANAGE_WEBSITE,
@@ -227,6 +228,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
+  if (path === '/provider-rewards' && role !== 'provider_admin') return false
   if (role==='data_room') return path==='/dashboard'
   if (path==='/admin') return !['platform_staff','platform_viewer'].includes(role)
   if (['/tracking','/email-sender','/whatsapp','/roles'].includes(path) && PLATFORM_ROLES.includes(role)) return role==='super_admin'

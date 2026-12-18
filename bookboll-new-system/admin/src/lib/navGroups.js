@@ -20,6 +20,7 @@
  */
 import { LayoutDashboard, Calendar, BookOpen, Users, Wallet, ArrowLeftRight, Building2, CalendarDays, Globe as Globe2, SquareCheck as CheckSquare, ScrollText, Settings, Bell, UsersRound, Store, Flag, Home, Megaphone, ShieldCheck, Repeat, Newspaper, LineChart, Images, Code2, Banknote, Link2, MailCheck, QrCode, Ticket, GraduationCap } from 'lucide-vue-next'
 import { canAccessPage, PLATFORM_ROLES } from './permissions.js'
+import { Gift } from 'lucide-vue-next'
 import WhatsappIcon from '../components/WhatsappIcon.vue'
 
 export const NAV_GROUPS = [
@@ -83,6 +84,7 @@ export const NAV_GROUPS = [
     ],
     items: [
     { path: '/promocodes', label: 'Promo codes', icon: Ticket, desc: 'Discounts & campaigns' },
+    { path: '/provider-rewards', label: 'Loyalty rewards', icon: Gift, desc: 'Your points and discount rules' },
     { path: '/whatsapp', label: 'WhatsApp', icon: WhatsappIcon, desc: 'Your business messaging channel' },
     { path: '/email-sender', label: 'Email sender', icon: MailCheck, desc: 'Send from your own email address' },
     { path: '/blog-posts', label: 'Blogs', icon: Newspaper, desc: 'Marketplace & For Business posts' },
