@@ -31,7 +31,7 @@ const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
 const isSiteEditor = computed(() => route.path === '/brand')
-const showFloatingHelp = computed(() => !isSiteEditor.value && route.path !== '/provider-rewards')
+const showFloatingHelp = computed(() => !isSiteEditor.value && !['/provider-rewards', '/settings'].includes(route.path))
 const railCollapsed = ref(false)
 let navigationOpener
 watch(isSiteEditor, editing => { railCollapsed.value = editing }, { immediate: true })

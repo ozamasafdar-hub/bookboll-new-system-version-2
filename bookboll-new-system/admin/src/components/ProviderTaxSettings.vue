@@ -144,7 +144,7 @@ function save() {
             <label>Effective from<input v-model="draft.effective_from" type="date" required /></label>
             <label>Registration number<input v-model.trim="draft.registration_number" maxlength="64" placeholder="Optional" /></label>
           </div>
-          <label class="toggle"><input v-model="draft.active" type="checkbox" role="switch" :disabled="draft.id === settings.default_group_id" />Active</label>
+          <label class="tax-switch"><input v-model="draft.active" type="checkbox" role="switch" :disabled="draft.id === settings.default_group_id" />Active</label>
           <p v-if="draft.id === settings.default_group_id">Change the business default before pausing or deleting this group.</p>
         </div>
         <div v-if="error" role="alert">{{ error }} <button v-if="stale" type="button" class="link" @click="request()">Reload</button></div>
@@ -161,7 +161,7 @@ function save() {
 <style scoped>
 .taxes { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
 header, .row, footer, .default { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
-h2, .link, .icon, strong, .badge, .default span, .hint, .success, .toggle { display: flex; align-items: center; gap: 7px; }
+h2, .link, .icon, strong, .badge, .default span, .hint, .success, .tax-switch { display: flex; align-items: center; gap: 7px; }
 h2 { font-size: 18px; letter-spacing: -.4px; }
 h3 { font-size: 16px; }
 svg { flex-shrink: 0; }
@@ -202,20 +202,22 @@ input:not([type=radio],[type=checkbox]), select { width: 100%; min-width: 0; bor
 .percent input[type=number] { padding-inline-end: 28px; appearance: textfield; }
 .percent input::-webkit-inner-spin-button { appearance: none; }
 .percent span { position: absolute; right: 10px; top: 13px; color: var(--text-muted); }
-.modes label, .toggle { display: flex; align-items: center; cursor: pointer; min-height: 42px; }
+.modes label, .tax-switch { display: flex; align-items: center; cursor: pointer; min-height: 42px; }
 .modes label { padding: 8px; border-radius: 9px; border: 1px solid var(--border); }
 .modes label:has(:checked) { color: var(--primary-ink); background: var(--primary-soft); border-color: var(--primary-ink); }
 .modes input { accent-color: var(--primary-ink); width: 16px; height: 16px; flex-shrink: 0; }
-.toggle input { appearance: none; width: 38px; height: 22px; border-radius: 14px; background: var(--text-muted); cursor: pointer; }
-.toggle input:checked { background: var(--positive-ink); }
-.toggle input::after { content: ''; display: block; margin: 3px; background: var(--card); width: 16px; height: 16px; border-radius: 50%; }
-.toggle input:checked::after { transform: translateX(16px); }
+.tax-switch input { appearance: none; width: 38px; height: 22px; padding: 0; border: 0; flex-shrink: 0; border-radius: 14px; background: var(--text-muted); cursor: pointer; }
+.tax-switch input:checked { background: var(--positive-ink); }
+.tax-switch input::after { content: ''; display: block; margin: 3px; background: var(--card); width: 16px; height: 16px; border-radius: 50%; }
+.tax-switch input:checked::after { transform: translateX(16px); }
+.tax-switch input:disabled { cursor: default; opacity: .6; }
 .example { background: var(--bg-subtle); padding: 14px; font-size: 13px; display: grid; gap: 7px; font-variant-numeric: tabular-nums; border-radius: 10px; }
 .total { border-top: 1px dashed var(--border-strong); padding-top: 8px; font-weight: 700; }
 footer { border-top: 1px solid var(--border); justify-content: end; }
 .danger { color: var(--danger-ink); margin-inline-end: auto; }
 [role=alert], .delete { color: var(--danger-ink); background: var(--danger-bg); padding: 10px 16px; }
 @media(max-width: 520px) {
+  .rates { grid-template-columns: minmax(0,1fr) minmax(92px, 30%) auto; gap: 5px; }
   .details { grid-template-columns: minmax(0,1fr); }
   dialog { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; }
   .body, form header, footer { padding-inline: 15px; }
