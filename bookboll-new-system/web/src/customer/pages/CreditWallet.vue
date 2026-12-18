@@ -1,107 +1,342 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Wallet, RefreshCw, ArrowDownLeft, ArrowUpRight, ChevronDown, Clock3, LockKeyhole, ReceiptText, Instagram, CalendarCheck, Info, ShieldCheck } from 'lucide-vue-next'
+import {
+  Wallet, RefreshCw, ChevronDown, ChevronRight, Clock3, LockKeyhole, ReceiptText,
+  CalendarCheck, Ticket, Dumbbell, CircleHelp, CircleAlert, ArrowUpRight,
+  RotateCcw, Trophy, CreditCard, Check, Copy, ShieldCheck
+} from 'lucide-vue-next'
 import PersonalPage from '../components/PersonalPage.vue'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { apiFetch } from '../../lib/api.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { useSeo } from '../../lib/seo.js'
+import { isHost, movements, paymentRef, walletFilters, walletMoney, walletRows } from '../../lib/myWallet.js'
 
-useSeo({ title: 'My credit wallet', path: '/my-credit-wallet', noindex: true })
+useSeo({ title: 'My wallet', path: '/my-credit-wallet', noindex: true })
 const balances = ref([]), entries = ref([]), loading = ref(false), error = ref('')
 const currency = ref(''), filter = ref('all'), limit = ref(15)
-let request = 0
+const copyResult = ref(null)
+let request = 0, copyTimer
 const balance = computed(() => balances.value.find(b => b.currency === currency.value))
-const filtered = computed(() => entries.value.filter(e => e.currency === currency.value && (filter.value === 'all' || status(e).key === filter.value)))
-const visible = computed(() => filtered.value.slice(0, limit.value))
-function money(minor, code = currency.value) {
-  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: code || 'AUD', currencyDisplay: 'code' })
-  return formatter.format(Number(minor || 0) / 10 ** formatter.resolvedOptions().maximumFractionDigits)
+const rows = computed(() => walletRows(entries.value, currency.value))
+const filters = computed(() => walletFilters(rows.value))
+const filtered = computed(() => filters.value.find(([key]) => key === filter.value)[2])
+const visible = computed(() => filtered.value.slice(0,limit.value))
+const money = (minor,code = currency.value) => walletMoney(minor,code,code === currency.value ? balance.value?.factor : null)
+const date = value => value ? new Date(value).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : ''
+const shortcuts = [
+  [CalendarCheck,'Venues','/facilities'], [Ticket,'Events','/games'], [Dumbbell,'Memberships','/memberships']
+]
+const holds = computed(() => {
+  const b = balance.value
+  if (!b) return []
+  const decisions = rows.value.filter(r => r.info.held)
+  const cardOnly = decisions.length && decisions.every(r => r.decision_state === 'card_requested')
+  const choiceOnly = decisions.length && decisions.every(r => r.decision_state === 'awaiting_decision')
+  return [
+    [CreditCard,cardOnly ? 'Card refund requested' : choiceOnly ? 'Awaiting your choice' : 'Pending refunds',b.decision_minor],
+    [RotateCcw,'Refunds in progress',b.refund_pending_minor],
+    [Clock3,'Pending credit',b.pending_minor],
+    [LockKeyhole,'In checkout',b.reserved_minor],
+    [CircleAlert,'Balance to recover',b.debt_minor]
+  ].filter(([, ,amount]) => amount > 0)
+})
+const breakdown = computed(() => {
+  let refunds = 0, earnings = 0
+  for (const row of rows.value) {
+    if (!row.info.available) continue
+    if (isHost(row)) earnings += Number(row.remaining_minor)
+    else if (row.source_type === 'refund_credit') refunds += Number(row.remaining_minor)
+  }
+  if (earnings + refunds !== balance.value?.available_minor) return []
+  return [['Refund credit',refunds],['Host earnings',earnings]].filter(([,v]) => v)
+})
+function details(entry) {
+  const { returned, returning, spent, restoring, locked, held } = entry.info
+  return [
+    [isHost(entry) ? 'Host earnings' : 'Original refund',entry.amount_minor],
+    ['Returned to card',returned],['Returning to card',returning],['Spent',spent],
+    ['In checkout',locked],['Returning to wallet',restoring],['Reversed',entry.reversed_minor],
+    [held ? 'Reserved for refund' : 'Credit left',entry.remaining_minor]
+  ].filter(([,amount],i,list) => i === 0 || i === list.length - 1 || amount > 0)
 }
-function date(value) { return value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '' }
-function paymentRef(id) { return `PAY-${String(id).padStart(6, '0')}` }
-function status(entry) {
-  if (entry.state === 'on_hold') return { key: 'pending', label: 'On hold', tone: 'pending' }
-  if (entry.state === 'pending') return { key: 'pending', label: 'Under process', tone: 'pending' }
-  if (!Number(entry.remaining_minor)) return { key: 'used', label: 'No credit remaining', tone: 'neutral' }
-  if (entry.state === 'adjusted') return { key: 'adjusted', label: 'Adjusted', tone: 'neutral' }
-  return { key: 'available', label: 'Available', tone: 'available' }
+async function copyReference(entry) {
+  const current = request
+  let ok = true
+  try { await navigator.clipboard.writeText(paymentRef(entry.payment_id)) }
+  catch { ok = false }
+  if (current !== request) return
+  clearTimeout(copyTimer)
+  copyResult.value = {id:entry.id,ok}
+  copyTimer = setTimeout(() => { copyResult.value = null },3000)
 }
-const useLabel = state => ({ reserved: 'Reserved in checkout', spent: 'Paid with credit', refund_pending: 'Credit return processing', returned: 'Credit returned', released: 'Checkout reservation released' }[state] || 'Credit activity')
-const refundLabel = state => ({ succeeded: 'Refunded to original payment method', failed: 'Refund failed · credit restored', canceled: 'Refund cancelled · credit restored', pending: 'Bank refund pending', processing: 'Bank refund processing' }[state] || 'Bank refund processing')
 async function load() {
   const current = ++request
-  if (!isCustomer.value) { balances.value = []; entries.value = []; error.value = ''; loading.value = false; return }
-  loading.value = true; error.value = ''
+  error.value = ''
+  if (!isCustomer.value) { loading.value = false; return }
+  loading.value = true
   try {
     const result = await apiFetch('/customer/booking-credits')
     if (current !== request) return
-    if (!result.success) throw new Error(result.message || 'Your credit wallet could not be loaded.')
-    balances.value = result.data?.balances || []
-    entries.value = [...(result.data?.entries || [])].sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id)
-    if (!balances.value.some(b => b.currency === currency.value)) currency.value = balances.value[0]?.currency || ''
-  } catch (e) { if (current === request) error.value = e.message || 'Your credit wallet could not be loaded.' }
+    if (!result.success) throw new Error(result.message || 'Unable to load your wallet.')
+    balances.value = result.data.balances
+    entries.value = result.data.entries
+    if (!balances.value.some(b => b.currency === currency.value)) {
+      const initial = balances.value.find(b => b.decision_minor > 0) || balances.value.find(b => b.available_minor > 0) || balances.value[0]
+      currency.value = initial?.currency || ''
+    }
+  } catch (e) { if (current === request) error.value = e.message || 'Unable to load your wallet.' }
   finally { if (current === request) loading.value = false }
 }
-watch(() => customer.value?.id, () => { balances.value = []; entries.value = []; currency.value = ''; load() }, { immediate: true })
-watch([currency, filter], () => { limit.value = 15 })
-onBeforeUnmount(() => { request++ })
+watch(() => customer.value?.id, () => {
+  balances.value = []; entries.value = []; currency.value = ''; filter.value = 'all'; copyResult.value = null
+  load()
+}, { immediate: true })
+watch(currency, () => { filter.value = 'all' })
+watch([currency,filter], () => { limit.value = 15 })
+onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 </script>
 
 <template>
-  <PersonalPage title="My credit wallet" description="Your Bookboll credit, ready for your next visit.">
-    <template #actions><button v-if="isCustomer" class="personal-button" :disabled="loading" @click="load"><RefreshCw :size="17" :class="{ 'cw-spin': loading }" />Refresh</button></template>
-    <section v-if="!isCustomer" class="personal-empty"><Wallet :size="40" /><h2>Your credit, all in one place</h2><p>Sign in to view your balance and credit activity.</p><button class="personal-button primary" @click="ensureSignedIn()">Sign in</button></section>
-    <div v-else class="cw" :aria-busy="loading">
-      <div v-if="error" class="cw-error" role="alert"><Info :size="20" /><div><strong>We couldn’t refresh your wallet</strong><p>{{ error }}</p><button class="personal-button" :disabled="loading" @click="load">Try again</button></div></div>
-      <div v-if="loading && !balances.length" class="cw-loading" role="status"><RefreshCw :size="22" class="cw-spin" />Loading your credit wallet…</div>
-      <template v-else-if="!error || balances.length">
-        <div class="cw-overview">
-          <section class="cw-balance" aria-label="Credit balance">
-            <div class="cw-balance-heading"><span class="cw-wallet-icon"><Wallet :size="23" /></span><strong>Bookboll credit</strong><ShieldCheck :size="20" /></div>
-            <div v-if="balances.length > 1" class="cw-currencies" aria-label="Wallet currency"><button v-for="item in balances" :key="item.currency" :aria-pressed="currency === item.currency" @click="currency = item.currency">{{ item.currency }}</button></div>
-            <div class="cw-available"><span>Available to spend</span><strong v-if="balance">{{ money(balance.available_minor) }}</strong><strong v-else>No credit yet</strong><p>Refunds and eligible event earnings appear here.</p></div>
-            <dl v-if="balance && (balance.pending_minor || balance.reserved_minor || balance.refund_pending_minor || balance.debt_minor)" class="cw-pending">
-              <div v-if="balance.pending_minor"><dt><Clock3 :size="15" />Under process</dt><dd>{{ money(balance.pending_minor) }}</dd></div>
-              <div v-if="balance.reserved_minor"><dt><LockKeyhole :size="15" />Reserved in checkout</dt><dd>{{ money(balance.reserved_minor) }}</dd></div>
-              <div v-if="balance.refund_pending_minor"><dt><RefreshCw :size="15" />Credit return processing</dt><dd>{{ money(balance.refund_pending_minor) }}</dd></div>
-              <div v-if="balance.debt_minor"><dt><Info :size="15" />Balance to recover</dt><dd>{{ money(balance.debt_minor) }}</dd></div>
+  <PersonalPage class="wallet-page" title="My wallet">
+    <template #actions>
+      <button v-if="isCustomer" class="personal-button refresh" aria-label="Refresh" :disabled="loading" @click="load">
+        <RefreshCw :size="16" :class="{ spin:loading }" /><span>Refresh</span>
+      </button>
+    </template>
+    <section v-if="!isCustomer" class="personal-empty">
+      <Wallet :size="40"/><h2>Your Bookboll credit</h2><p>Sign in to see your balance, refunds and host earnings.</p>
+      <button class="personal-button primary" @click="ensureSignedIn()">Sign in</button>
+    </section>
+    <div v-else class="mw" :aria-busy="loading">
+      <div v-if="error" class="notice" role="alert">
+        <CircleAlert :size="19"/><div><strong>Couldn’t refresh your wallet</strong>
+          <p>{{ balances.length ? 'The amounts below may be out of date.' : error }}</p></div>
+        <button class="personal-button" :disabled="loading" @click="load">Try again</button>
+      </div>
+      <div v-if="loading && !balances.length" class="loading" role="status"><RefreshCw :size="20" class="spin"/>Loading wallet…</div>
+      <div v-else-if="!error || balances.length" class="wallet-layout">
+        <section class="balance" aria-label="Bookboll credit">
+          <div class="pitch">
+            <svg class="court" viewBox="0 0 230 280" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="6" y="6" width="218" height="268" rx="4"/><path d="M6 140h218M61 6v53h108V6M61 274v-53h108v53M88 6v19h54V6M88 274v-19h54v19"/>
+              <circle cx="115" cy="140" r="34"/><circle cx="115" cy="140" r="3" fill="currentColor"/>
+              <path d="M92 59q23 28 46 0M92 221q23-28 46 0"/>
+            </svg>
+            <div class="balance-head">
+              <Wallet :size="22"/>Bookboll credit
+              <label v-if="balances.length > 1" class="currency">
+                <span aria-hidden="true">{{ currency }}</span>
+                <select v-model="currency" aria-label="Wallet currency">
+                  <option v-for="b in balances" :key="b.currency" :value="b.currency">{{ b.currency }}{{ b.decision_minor ? ' · Pending refund' : '' }}</option>
+                </select><ChevronDown :size="15"/>
+              </label>
+            </div>
+            <div class="amount" aria-live="polite">
+              <span>Available to spend</span>
+              <strong>{{ balance ? money(balance.available_minor) : 'No credit yet' }}</strong>
+            </div>
+            <dl v-if="breakdown.length" class="sources">
+              <div v-for="[label,amount] in breakdown" :key="label"><dt>{{ label }}</dt><dd>{{ money(amount) }}</dd></div>
             </dl>
-            <router-link to="/facilities" class="cw-spend"><CalendarCheck :size="18" />Find a venue<ArrowUpRight :size="18" /></router-link>
-          </section>
-          <aside class="cw-guidance">
-            <section class="cw-use"><h2><Wallet :size="19" />Using your credit</h2><p>Use credit for bookings, events and memberships. Choose it at checkout in the same currency as your payment.</p><div class="cw-note"><ShieldCheck :size="16" /><span>Automatic memberships also need a saved card for future payments.</span></div></section>
-            <details class="cw-help"><summary><Clock3 :size="19" /><span>When is credit available?</span><ChevronDown :size="17" /></summary><div class="cw-help-body"><p>Event earnings become available after the event ends and payment funds clear. Any pending or reserved credit is shown separately from your available balance.</p><p>Money collected on arrival stays with you. Rewards points are separate from credit.</p></div></details>
-            <details class="cw-help"><summary><Instagram :size="19" /><span>Need help with a refund?</span><ChevronDown :size="17" /></summary><div class="cw-help-body cw-contact"><div><p>For unused refund credit, send our team your original payment reference. Open a credit activity entry below to find it.</p><a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact Bookboll <ArrowUpRight :size="16" /><span class="cw-sr">on Instagram, opens a new tab</span></a><small>@bookboll.qa · Event earnings cannot be withdrawn.</small></div></div></details>
-          </aside>
-        </div>
-
-        <section class="cw-activity" aria-labelledby="credit-activity-title">
-          <header class="cw-activity-heading"><div><h2 id="credit-activity-title">Credit activity</h2><p>Latest first. Open an entry to see how its credit was used.</p></div><span v-if="currency" class="cw-currency-label">{{ currency }}</span></header>
-          <div v-if="entries.length" class="cw-filters" aria-label="Credit activity filter"><button v-for="item in [{ key:'all',label:'All activity' },{ key:'available',label:'Available' },{ key:'pending',label:'Under process' }]" :key="item.key" :aria-pressed="filter === item.key" @click="filter = item.key">{{ item.label }}</button></div>
-          <div v-if="!filtered.length" class="cw-empty"><ReceiptText :size="32" /><h3>{{ entries.length ? 'No matching credit' : 'Your credit story starts here' }}</h3><p>{{ entries.length ? 'Choose another filter or currency to see more activity.' : 'When credit is added to your wallet, you’ll find the amount, status and payment reference here.' }}</p><button v-if="filter !== 'all'" class="personal-button" @click="filter = 'all'">Show all activity</button></div>
-          <div v-else class="cw-entries">
-            <details v-for="entry in visible" :key="entry.id" class="cw-entry">
-              <summary><span class="cw-entry-icon"><ArrowDownLeft :size="21" /></span><span class="cw-entry-main"><strong>{{ entry.title }}</strong><span>{{ date(entry.created_at) }}<span :class="['cw-status',status(entry).tone]">{{ status(entry).label }}</span></span></span><span class="cw-entry-amount"><strong>{{ money(entry.remaining_minor,entry.currency) }}</strong><small>remaining</small></span><ChevronDown :size="17" class="cw-chevron" /></summary>
-              <div class="cw-detail">
-                <dl><div><dt>Credit received</dt><dd>{{ money(entry.amount_minor,entry.currency) }}</dd></div><div v-if="entry.reversed_minor"><dt>Adjustment</dt><dd>−{{ money(entry.reversed_minor,entry.currency) }}</dd></div><div><dt>Credit reference</dt><dd>#{{ entry.id }}</dd></div><div v-if="entry.payment_id"><dt>Original payment</dt><dd>{{ paymentRef(entry.payment_id) }}</dd></div></dl>
-                <p v-if="entry.state === 'on_hold'" class="cw-detail-note"><LockKeyhole :size="16" />This credit is on hold. Contact Bookboll for help.</p>
-                <p v-else-if="entry.state === 'pending'" class="cw-detail-note"><Clock3 :size="16" />{{ entry.banked ? `Available after ${date(entry.available_at)} when eligibility checks are complete.` : 'Waiting for the event to finish and payment funds to clear.' }}</p>
-                <div v-if="entry.uses?.length || entry.bank_refunds?.length" class="cw-movements"><h3>Activity for this credit</h3><article v-for="use in entry.uses" :key="`use-${use.id}`"><span><strong>{{ useLabel(use.state) }}</strong><small>{{ date(use.created_at) }}<template v-if="use.booking_id"> · Booking #{{ use.booking_id }}</template><template v-else-if="use.title"> · {{use.title}}</template></small></span><b>{{ money(use.amount_minor,entry.currency) }}</b></article><article v-for="refund in entry.bank_refunds" :key="`refund-${refund.id}`"><span><strong>{{ refundLabel(refund.status) }}</strong><small>{{ date(refund.created_at) }}</small></span><b>{{ money(refund.amount_minor,refund.currency) }}</b></article></div>
-                <router-link v-if="entry.event_id" :to="`/games/${entry.event_id}`" class="cw-record-link">View event<ArrowUpRight :size="15" /></router-link>
-              </div>
-            </details>
+            <p v-else>{{ balance ? 'Use credit at checkout in ' + currency + '.' : 'Refunds and host earnings will appear here.' }}</p>
           </div>
-          <button v-if="visible.length < filtered.length" class="cw-more" @click="limit += 15">Show more activity<ChevronDown :size="17" /></button>
+          <dl v-if="holds.length" class="holds">
+            <div v-for="[icon,label,amount] in holds" :key="label"><dt><component :is="icon" :size="16"/>{{ label }}</dt><dd>{{ money(amount) }}</dd></div>
+          </dl>
+          <nav class="shortcuts" aria-label="Use Bookboll credit">
+            <router-link v-for="[icon,label,to] in shortcuts" :key="to" :to="to"><component :is="icon" :size="20"/>{{ label }}</router-link>
+          </nav>
         </section>
-      </template>
+        <section class="activity" aria-labelledby="activity-title">
+          <header><h2 id="activity-title">Wallet activity</h2><span v-if="currency">{{ currency }}</span></header>
+          <div v-if="rows.length" class="filters" role="group" aria-label="Filter wallet activity">
+            <button v-for="[key,label,items] in filters" v-show="key !== 'pending' || items.length || filter === key" :key="key" :aria-pressed="filter === key" @click="filter=key">{{ label }}</button>
+          </div>
+          <div v-if="!filtered.length" class="empty">
+            <ReceiptText :size="30"/><h3>{{ filter === 'all' ? 'No wallet activity yet' : 'No matching activity' }}</h3>
+            <p v-if="filter === 'all'">You’ll see refunds, host earnings and how you spend your credit here.</p>
+            <button v-else class="personal-button" @click="filter='all'">Show all activity</button>
+          </div>
+          <details v-for="entry in visible" :key="entry.id" class="entry">
+            <summary>
+              <span class="origin" :class="{host:isHost(entry)}"><component :is="isHost(entry) ? Trophy : RotateCcw" :size="19"/></span>
+              <span class="identity">
+                <strong>{{ isHost(entry) ? 'Host earnings' : 'Payment refund' }}</strong>
+                <span class="context">{{ isHost(entry) ? entry.title : entry.payment_id ? paymentRef(entry.payment_id) : 'Credit #' + entry.id }}</span>
+              </span>
+              <span class="value"><strong>{{ money(entry.amount_minor) }}</strong>
+                <small v-if="!entry.info.held && entry.remaining_minor > 0 && entry.remaining_minor < entry.amount_minor">{{ money(entry.remaining_minor) }} left</small>
+              </span>
+              <span class="meta"><span :class="['state',entry.info.tone]">{{ entry.info.label }}</span>{{ date(entry.created_at) }}</span>
+              <ChevronDown class="disclose" :size="17"/>
+            </summary>
+            <div class="expanded">
+              <dl>
+                <div v-for="[label,amount] in details(entry)" :key="label"><dt>{{ label }}</dt><dd>{{ money(amount) }}</dd></div>
+              </dl>
+              <p v-if="entry.state==='on_hold' || entry.decision_state==='needs_review'">This credit is on hold while Bookboll reviews it.</p>
+              <p v-else-if="entry.decision_state==='awaiting_decision'">This refund is set aside until you choose where it goes.</p>
+              <p v-else-if="entry.decision_state==='card_requested'">Reserved for your original card. This amount can’t be spent.</p>
+              <p v-else-if="entry.decision_state==='credit_accepted'">You chose Bookboll credit. This choice is final.</p>
+              <p v-else-if="entry.state==='pending' && !isHost(entry)">Your credit is still processing.</p>
+              <p v-if="isHost(entry)">{{ entry.state === 'pending' ? 'Available after the event ends and payments clear. ' : '' }}Host earnings can only be spent on Bookboll.</p>
+              <ul v-if="entry.uses?.length || entry.bank_refunds?.length" aria-label="Credit history">
+                <li v-for="move in movements(entry)" :key="move.key">
+                  <span>{{ move.label }}<small>{{ date(move.created_at) }}{{ move.detail ? ' · ' + move.detail : '' }}</small></span>
+                  <b>{{ money(move.amount_minor,move.currency || entry.currency) }}</b>
+                </li>
+              </ul>
+              <footer>
+                <span>Credit #{{ entry.id }}</span>
+                <button v-if="entry.payment_id" :aria-label="'Copy payment reference ' + paymentRef(entry.payment_id)" @click="copyReference(entry)">
+                  {{ paymentRef(entry.payment_id) }}<Check v-if="copyResult?.id === entry.id && copyResult.ok" :size="15"/><Copy v-else :size="15"/>
+                </button>
+                <router-link v-if="entry.event_id" :to="'/games/'+entry.event_id">View event <ArrowUpRight :size="15"/></router-link>
+              </footer>
+              <small v-if="copyResult?.id === entry.id" role="status">{{ copyResult.ok ? 'Reference copied' : 'Select the payment reference to copy it manually.' }}</small>
+            </div>
+          </details>
+          <button v-if="visible.length < filtered.length" class="more" @click="limit += 15">Show more activity <ChevronDown :size="16"/></button>
+        </section>
+        <aside class="help">
+          <details>
+            <summary><ShieldCheck :size="18"/>How credit works<ChevronRight :size="16"/></summary>
+            <p>Choose credit at checkout for bookings, events and memberships in the same currency. Automatic renewals still need a saved card.</p>
+            <p>Host earnings become available after the event ends and payments clear. They can’t be withdrawn. Rewards points are separate.</p>
+          </details>
+          <details>
+            <summary><CircleHelp :size="18"/>Refund help<ChevronRight :size="16"/></summary>
+            <p>Open a refund to see its status and copy the payment reference. Include it when contacting support.</p>
+            <p>Only eligible, unused refund credit can go back to the original card. A confirmed choice to keep credit is final.</p>
+            <a href="https://ig.me/m/bookboll.qa" target="_blank" rel="noopener noreferrer">Contact Bookboll on Instagram <ArrowUpRight :size="15"/></a>
+          </details>
+        </aside>
+      </div>
     </div>
   </PersonalPage>
 </template>
 
 <style scoped>
-.cw{--wallet-navy:#142b43;--wallet-blue:#1b66ff;--wallet-mint:#b8eddb;min-width:0}.cw-overview{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:28px;margin-bottom:32px}.cw h2{font-size:18px;line-height:1.4;margin:0}.cw p{line-height:1.65}.cw svg{flex-shrink:0}.cw button,.cw a{font:inherit}.cw button:disabled{opacity:.6;cursor:wait}.cw-balance{background:var(--wallet-navy);color:#fff;border-radius:22px;padding:28px;display:flex;flex-direction:column;min-width:0}.cw-balance-heading{display:flex;align-items:center;gap:12px;font-size:16px}.cw-balance-heading>svg{margin-inline-start:auto;color:var(--wallet-mint)}.cw-wallet-icon{width:42px;height:42px;display:grid;place-items:center;background:#ffffff14;border:1px solid #ffffff26;border-radius:13px;color:var(--wallet-mint)}.cw-currencies{display:flex;gap:7px;flex-wrap:wrap;margin-top:22px}.cw-currencies button{border:1px solid #ffffff40;color:#d2dfed;background:transparent;min-height:40px;padding:7px 13px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:650}.cw-currencies button[aria-pressed=true]{background:#fff;color:var(--wallet-navy);border-color:#fff}.cw-available{padding:28px 0 24px}.cw-available>span{display:block;font-size:14px;color:#c8d8e9}.cw-available>strong{display:block;font-size:clamp(28px,4vw,42px);font-variant-numeric:tabular-nums;letter-spacing:-1px;line-height:1.25;margin-top:8px;overflow-wrap:anywhere}.cw-available p{margin:9px 0 0;color:#c8d8e9;font-size:13px}.cw-pending{border-top:1px solid #ffffff26;padding:15px 0;margin:0;display:grid;gap:13px}.cw-pending>div,.cw-detail dl>div{display:flex;justify-content:space-between;gap:16px}.cw-pending dt{display:flex;gap:7px;align-items:center;font-size:13px;color:#d8e4ef}.cw-pending dd{font-size:13px;font-weight:650;margin:0;text-align:end}.cw-spend{margin-top:auto;min-height:46px;display:flex;align-items:center;gap:10px;padding:10px 15px;border-radius:10px;background:#fff;color:var(--wallet-navy);text-decoration:none;font-weight:700!important;font-size:14px!important}.cw-spend>svg:last-child{margin-inline-start:auto}.cw-guidance{display:flex;flex-direction:column;justify-content:center;gap:22px;min-width:0}.cw-use h2{display:flex;align-items:center;gap:9px}.cw-use h2 svg{color:var(--brand-ink)}.cw-use p,.cw-contact p{font-size:14px;color:var(--text-muted);margin:10px 0 14px}.cw-note{display:flex;gap:9px;font-size:12px;line-height:1.6;color:var(--text-muted)}.cw-note svg{margin-top:2px}.cw-contact{display:flex;align-items:flex-start;gap:13px;border-top:1px solid var(--border);padding-top:22px}.cw-instagram{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:var(--surface);border:1px solid var(--border);color:var(--brand-ink);flex-shrink:0}.cw-contact a{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 16px;border-radius:9px;background:var(--brand);color:#fff;font-size:14px;font-weight:650;text-decoration:none}.cw-contact small{display:block;margin-top:10px;font-size:12px;line-height:1.6;color:var(--text-muted)}.cw-activity{border:1px solid var(--border);border-radius:18px;background:var(--surface);overflow:hidden}.cw-activity-heading{padding:22px 24px 14px;display:flex;align-items:center;justify-content:space-between;gap:14px}.cw-activity-heading p{font-size:13px;color:var(--text-muted);margin:6px 0 0}.cw-currency-label{font-weight:650;font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:6px 10px}.cw-filters{display:flex;gap:6px;overflow-x:auto;padding:0 24px 17px}.cw-filters button{white-space:nowrap;min-height:42px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text-muted);padding:8px 12px;font-size:13px;cursor:pointer}.cw-filters button[aria-pressed=true]{color:var(--brand-ink);background:color-mix(in srgb,var(--brand) 8%,var(--surface));border-color:color-mix(in srgb,var(--brand) 25%,var(--border));font-weight:650}.cw-entry{border-top:1px solid var(--border)}.cw-entry summary{list-style:none;display:flex;align-items:center;gap:13px;padding:20px 24px;cursor:pointer}.cw-entry summary::-webkit-details-marker{display:none}.cw-entry summary:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}.cw-entry-icon{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:50%;background:var(--success-bg,#e8f6ef);color:var(--success-ink,#087450)}.cw-entry-main{min-width:0;flex:1}.cw-entry-main>strong{display:block;font-size:14px;overflow-wrap:anywhere;line-height:1.5}.cw-entry-main>span{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text-muted);font-size:12px;margin-top:6px}.cw-status{display:inline-block;padding:3px 7px;border-radius:5px;font-size:11px;font-weight:600}.cw-status.available{background:var(--success-bg,#e7f6ee);color:var(--success-ink,#087450)}.cw-status.pending{background:var(--warning-bg,#fff3d9);color:var(--warning-ink,#8b5600)}.cw-status.neutral{background:var(--bg);color:var(--text-muted)}.cw-entry-amount{text-align:end;flex-shrink:0;max-width:45%;overflow-wrap:anywhere}.cw-entry-amount strong{font-size:14px;font-variant-numeric:tabular-nums}.cw-entry-amount small{display:block;font-size:11px;color:var(--text-muted);margin-top:5px}.cw-chevron{color:var(--text-muted);transition:transform .15s}.cw-entry[open] .cw-chevron{transform:rotate(180deg)}.cw-detail{padding:0 24px 22px 75px}.cw-detail dl{display:grid;gap:12px;margin:0;font-size:13px;padding:17px;background:var(--bg);border-radius:10px}.cw-detail dt{color:var(--text-muted)}.cw-detail dd{margin:0;text-align:end;font-weight:600;overflow-wrap:anywhere}.cw-detail-note{display:flex;gap:8px;color:var(--text-muted);font-size:12px;margin:14px 0}.cw-detail-note svg{margin-top:3px}.cw-movements h3{font-size:13px;margin:20px 0 8px}.cw-movements article{display:flex;gap:14px;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);font-size:12px}.cw-movements strong{font-weight:600;line-height:1.5}.cw-movements small{display:block;color:var(--text-muted);margin-top:5px}.cw-movements b{flex-shrink:0}.cw-record-link{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin-top:10px;color:var(--brand-ink);font-size:13px!important;text-decoration:none;font-weight:650!important}.cw-empty{padding:38px 24px;display:flex;align-items:center;flex-direction:column;text-align:center;gap:12px}.cw-empty>svg{color:var(--text-muted)}.cw-empty h3{margin:0;font-size:17px}.cw-empty p{max-width:44ch;font-size:14px;color:var(--text-muted);margin:0}.cw-more{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;border:0;border-top:1px solid var(--border);padding:16px;color:var(--brand-ink);font-size:14px!important;cursor:pointer}.cw-error{display:flex;gap:12px;border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:20px;background:var(--surface)}.cw-error p{font-size:13px;margin:5px 0 12px}.cw-loading{display:flex;align-items:center;justify-content:center;gap:12px;padding:80px 20px;color:var(--text-muted)}.cw-spin{animation:cw-turn 1s linear infinite}.cw-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@keyframes cw-turn{to{transform:rotate(360deg)}}
-@media(max-width:760px){.cw-overview{grid-template-columns:minmax(0,1fr);gap:24px;margin-bottom:24px}.cw-balance{padding:22px;border-radius:18px}.cw-available>strong{font-size:34px}.cw-guidance{gap:20px}.cw-contact{padding-top:20px}.cw-activity-heading{padding:20px 16px 14px}.cw-filters{padding:0 12px 14px}.cw-entry summary{padding:17px 14px;gap:10px;display:grid;grid-template-columns:34px minmax(0,1fr) 16px}.cw-entry-icon{width:34px;height:34px;grid-row:1 / 3;align-self:start}.cw-entry-main{grid-column:2}.cw-chevron{grid-column:3;grid-row:1 / 3}.cw-entry-amount{grid-column:2;max-width:100%;text-align:start;display:flex;align-items:baseline;gap:7px}.cw-entry-amount small{margin:0}.cw-detail{padding:0 14px 18px}.cw-detail dl{padding:14px}.cw-movements article{flex-wrap:wrap}.cw-activity-heading p{font-size:12px}.cw-contact h2{font-size:17px}}
-.cw-help{border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden}.cw-help summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;min-height:52px;padding:12px 16px;font-size:14px;font-weight:650;box-sizing:border-box}.cw-help summary::-webkit-details-marker{display:none}.cw-help summary>svg:first-child{color:var(--brand-ink)}.cw-help summary>span{flex:1}.cw-help summary>svg:last-child{color:var(--text-muted)}.cw-help[open] summary>svg:last-child{transform:rotate(180deg)}.cw-help-body{padding:0 16px 16px}.cw-help-body p{font-size:13px;color:var(--text-muted);line-height:1.65;margin:0 0 12px}.cw-help-body p:last-child{margin:0}.cw-help-body.cw-contact{border:0;padding-top:0}.cw :is(a,button,summary):focus-visible{outline:3px solid var(--brand-ink);outline-offset:-3px}.cw-guidance{gap:14px}
-@media(prefers-reduced-motion:reduce){.cw-spin{animation:none}.cw-chevron{transition:none}}
+.wallet-page :deep(.personal-header) { align-items:center; margin-bottom:16px }
+.mw { font-variant-numeric:tabular-nums; line-height:1.45; font-size:14px; color:var(--text) }
+.mw :is(h2,h3,p,dl,dd,ul) { margin:0 }
+.mw :is(button,select) { font:inherit; cursor:pointer }
+.mw :is(button,a,summary,select):focus-visible { outline:2px solid var(--brand-ink); outline-offset:-3px }
+.mw :is(a,button) { text-decoration:none }
+.mw svg { flex:none }
+.mw :is(dt,dd,li,footer,strong,p) { overflow-wrap:anywhere }
+.mw summary { list-style:none; cursor:pointer }
+.mw summary::-webkit-details-marker { display:none }
+.wallet-layout { display:grid; grid-template-columns:minmax(320px,36%) minmax(0,1fr); grid-template-rows:auto 1fr; gap:16px 24px; align-items:start }
+.wallet-layout > * { min-width:0; background:var(--surface); border:1px solid var(--border); border-radius:18px; overflow:hidden }
+.balance { grid-column:1 }
+.pitch { isolation:isolate; overflow:hidden; position:relative; margin:-1px; border-radius:18px 18px 0 0; background:linear-gradient(118deg,#113394,#1548cb 60%,#155bcb); color:white; padding:22px 24px }
+.court { position:absolute; z-index:-1; color:#83c5ff; opacity:.32; width:68%; right:-27%; top:50%; transform:translateY(-50%) rotate(28deg); pointer-events:none }
+.balance-head,.mw dt,.currency,.holds>div,.expanded dl>div,.expanded footer,.help summary,.expanded li,.activity header,.notice,.loading,.more { display:flex; align-items:center; gap:9px }
+.balance-head { font-weight:650; min-height:38px; font-size:15px }
+.currency { position:relative; margin-inline-start:auto; flex:none; padding:0 11px; min-height:42px; background:#153d9a; border:1px solid #ffffff80; border-radius:9px; font-size:14px }
+.currency select { position:absolute; inset:0; width:100%; height:100%; opacity:0 }
+.currency:focus-within { outline:2px solid white; outline-offset:2px }
+.currency option { background:var(--surface); color:var(--text) }
+.currency svg { pointer-events:none }
+.amount { margin:23px 0 14px }
+.amount span,.pitch p,.sources dt { color:#e3eeff; font-size:13px }
+.amount strong { font-size:clamp(28px,3vw,38px); display:block; line-height:1.2; letter-spacing:-.035em; margin-top:4px }
+.sources { display:flex; gap:12px 22px; flex-wrap:wrap; padding-top:12px; border-top:1px solid #ffffff40 }
+.sources dd { font-size:15px; font-weight:650 }
+.holds { padding:10px 20px; font-size:13px; background:var(--warning-bg); color:var(--warning-ink) }
+.holds>div,.expanded dl>div,.expanded li,.activity header { justify-content:space-between }
+.holds>div { padding:6px 0 }
+.mw dd,.expanded li b { font-weight:650; text-align:end }
+.shortcuts { display:grid; grid-template-columns:1fr 1fr 1.25fr; padding:10px 6px }
+.shortcuts a { display:grid; justify-items:center; gap:6px; color:var(--text); font-weight:600; font-size:13px; padding:8px 0; border-radius:10px }
+.shortcuts svg,.help summary>svg:first-child { color:var(--brand-ink) }
+.shortcuts a:hover { background:var(--brand-tint) }
+.help details+details,.entry { border-top:1px solid var(--border) }
+.help summary { padding:16px 20px; font-weight:600 }
+.help summary>svg:last-child { margin-inline-start:auto; color:var(--text-muted) }
+.help details[open] summary>svg:last-child { transform:rotate(90deg) }
+.help p { font-size:13px; color:var(--text-secondary); padding:0 20px 14px; line-height:1.6 }
+.help a,.expanded :is(button,a),.more { display:inline-flex; gap:6px; align-items:center; color:var(--brand-ink); background:transparent; border:none; font-weight:650; min-height:44px; padding:0 }
+.help a { margin:-6px 20px 10px; font-size:13px }
+.activity { grid-column:2; grid-row:1/3; --pad:22px }
+.activity header { padding:20px var(--pad) 12px }
+.activity h2 { font-size:19px; letter-spacing:-.02em }
+.activity header span { color:var(--text-muted); font-weight:600; font-size:13px }
+.filters { display:flex; flex-wrap:wrap; gap:4px; padding:0 var(--pad) 14px }
+.filters button { padding:0 14px; min-height:42px; color:var(--text-secondary); background:none; border:0; border-radius:10px; font-size:13px; font-weight:600 }
+.filters button[aria-pressed=true] { color:var(--brand-ink); background:var(--brand-tint) }
+.entry summary { display:grid; grid-template-columns:40px minmax(0,1fr) auto 18px; align-items:center; gap:6px 13px; padding:18px var(--pad) }
+.entry summary:hover,.help summary:hover,.filters button[aria-pressed=false]:hover { background:var(--canvas) }
+.origin { align-self:start; grid-row:1/3; display:grid; place-items:center; color:var(--info-ink); background:var(--info-bg); width:40px; aspect-ratio:1; border-radius:50% }
+.origin.host { color:var(--violet-ink); background:var(--violet-bg) }
+.identity { min-width:0 }
+.context,.value small,.expanded li small { display:block; color:var(--text-muted); font-size:12px; margin-top:3px }
+.context { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.entry[open] .context { white-space:normal; overflow-wrap:anywhere }
+.value { text-align:end; align-self:start; max-width:16ch }
+.value strong { font-size:15px }
+.meta { grid-column:2/4; display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px; font-size:12px; color:var(--text-muted) }
+.state { padding:3px 8px; border-radius:6px; font-weight:600 }
+.state.neutral { background:var(--bg); color:var(--text-secondary) }
+.state.success { background:var(--success-bg); color:var(--success-ink) }
+.state.warning { background:var(--warning-bg); color:var(--warning-ink) }
+.state.info { background:var(--info-bg); color:var(--info-ink) }
+.disclose { grid-column:4; grid-row:1/3; color:var(--text-muted) }
+.entry[open] .disclose { transform:rotate(180deg) }
+.expanded { margin:0 var(--pad) 12px; font-size:13px }
+.expanded dl { padding:14px 16px; background:var(--canvas); border:1px solid var(--border); border-radius:12px }
+.expanded dl>div+div { margin-top:8px }
+.expanded dl>div:last-child { border-top:1px solid var(--border); padding-top:10px; font-weight:650 }
+.expanded p { margin:12px 0 4px; color:var(--text-secondary) }
+.expanded ul { list-style:none; padding:0 }
+.expanded li { padding:12px 0; border-bottom:1px solid var(--border) }
+.expanded footer { color:var(--text-muted); gap:0 16px; flex-wrap:wrap; margin-top:5px }
+.expanded footer a { margin-inline-start:auto }
+.more { width:100%; min-height:52px; justify-content:center; border-top:1px solid var(--border) }
+.empty { padding:32px 18px 42px; text-align:center }
+.empty svg { color:var(--text-muted) }
+.empty h3 { font-size:16px; margin:12px 0 }
+.empty p { max-width:38ch; color:var(--text-secondary); margin:auto }
+.loading { justify-content:center; padding:56px 0 }
+.notice { flex-wrap:wrap; color:var(--danger-ink); background:var(--danger-bg); border:1px solid var(--danger-border); padding:16px; margin-bottom:16px; border-radius:12px }
+.spin { animation:turn 1s linear infinite }
+@keyframes turn { to { transform:rotate(360deg) } }
+@media(prefers-reduced-motion:reduce) { .spin { animation:none } }
+@media(max-width:860px) {
+  .wallet-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; gap:16px }
+  .activity { grid-area:auto }
+  .court { width:260px; right:-86px }
+}
+@media(max-width:760px) {
+  .wallet-page :deep(.personal-header) { flex-direction:row; flex-wrap:wrap; gap:8px; margin-bottom:12px }
+  .wallet-page :deep(.personal-actions) { width:auto; gap:6px }
+  .wallet-page :deep(.personal-actions button) { padding:8px 10px; font-size:13px }
+  .wallet-page :deep(.personal-nav) { margin-bottom:16px; padding-bottom:8px }
+  .pitch { padding:14px 18px 19px }
+  .amount { margin:13px 0 10px }
+  .amount strong { font-size:31px }
+  .activity { --pad:15px }
+  .activity header { padding-top:16px }
+  .filters { gap:2px; padding-bottom:10px }
+  .filters button { min-height:44px; font-size:12px; padding:0 9px }
+  .entry summary { grid-template-columns:34px minmax(0,1fr) auto 15px; gap:7px 9px; padding-block:15px }
+  .origin { width:34px }
+  .value { max-width:12ch }
+  .value strong { font-size:14px }
+  .shortcuts a { font-size:12px }
+}
+@media(max-width:480px) {
+  .wallet-page :deep(.personal-actions .refresh) { min-width:44px; justify-content:center }
+  .refresh span { display:none }
+}
+@media(max-width:360px) {
+  .entry summary { grid-template-columns:32px minmax(0,1fr) 16px }
+  .origin,.disclose { grid-row:1/4 }
+  .disclose { grid-column:3 }
+  .value { grid-column:2; display:flex; flex-wrap:wrap; gap:2px 9px; align-items:baseline; max-width:none; text-align:start }
+  .value small { margin:0 }
+  .meta { grid-column:2 }
+}
 </style>

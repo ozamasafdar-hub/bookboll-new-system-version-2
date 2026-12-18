@@ -23,7 +23,7 @@ watch(navigationBar, revealCurrentPage)
 const links = computed(() => [
   { to: '/my-bookings', label: 'Bookings' },
   { to: '/my-memberships', label: 'Memberships' },
-  ...(!isWhiteLabel.value ? [{ to: '/my-credit-wallet', label: 'Credit wallet' }] : []),
+  ...(!isWhiteLabel.value ? [{ to: '/my-credit-wallet', label: 'Wallet' }] : []),
   ...(brandShows('events') ? [{ to: '/my-games', label: 'Events' }] : []),
   ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: 'Communities' }, { to: `/u/${customer.value?.id}`, label: 'My profile' }] : []),
   ...(!isWhiteLabel.value ? [{ to:'/my-documents', label:'Documents' }] : []),

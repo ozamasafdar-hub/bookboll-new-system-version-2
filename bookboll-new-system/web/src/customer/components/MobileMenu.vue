@@ -75,7 +75,7 @@ onBeforeUnmount(() => { desktop?.removeEventListener('change', onResize); unlock
             <nav aria-label="Your account" class="mm-nav">
               <router-link to="/my-bookings" @click="close"><CalendarCheck :size="19" />My bookings</router-link>
               <router-link to="/my-memberships" @click="close"><Dumbbell :size="19" />My memberships</router-link>
-              <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" @click="close"><Wallet :size="19" />My credit wallet</router-link>
+              <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" @click="close"><Wallet :size="19" />My wallet</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-documents" @click="close"><DocumentsIcon :size="19" />My documents</router-link>
 
               <router-link v-if="!isWhiteLabel" to="/my-games" @click="close"><CalendarDays :size="19" />My events</router-link>

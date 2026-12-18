@@ -6,7 +6,7 @@ import { customer } from '../../lib/customerSession.js'
 
 const balances = ref([]), currency = ref(''), loading = ref(true), error = ref(false)
 const balance = computed(() => balances.value.find(item => item.currency === currency.value))
-const hasPending = computed(() => balances.value.some(item => ['pending_minor', 'reserved_minor', 'refund_pending_minor', 'debt_minor'].some(key => Number(item[key]) > 0)))
+const hasPending = computed(() => balances.value.some(item => ['pending_minor', 'reserved_minor', 'refund_pending_minor', 'decision_minor', 'debt_minor'].some(key => Number(item[key]) > 0)))
 let request = 0
 function money(minor, code) {
   const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: code, currencyDisplay: 'code' })
@@ -40,7 +40,7 @@ onBeforeUnmount(() => { request++ })
       <p v-if="balance" class="cs-use">For bookings, events and memberships in {{ currency }}.</p>
       <p v-if="hasPending" class="cs-pending">Pending balances and activity are in your wallet.</p>
     </template>
-    <router-link class="cs-open" to="/my-credit-wallet">Open credit wallet<ArrowRight :size="17" /></router-link>
+    <router-link class="cs-open" to="/my-credit-wallet">Open my wallet<ArrowRight :size="17" /></router-link>
   </section>
 </template>
 
