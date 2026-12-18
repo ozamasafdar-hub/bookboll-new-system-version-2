@@ -171,7 +171,8 @@ final class RefundReconciliation
         $requests = $this->requests($charge);
         foreach ($requests as $r) {
             if ($r instanceof BankRefund) {
-                if (!$r->credit || !CustomerCreditBankRefunds::eligibleSource($r->credit)
+                if (!$r->credit || !CustomerCreditBankRefunds::originalPayment($r->credit)
+                    || (!empty($r->credit->metadata['decision_required']) && !RefundCardDelivery::authorized($r->credit))
                     || !in_array($r->credit->payment_id,$ids) || $r->credit->user_id != $source->user_id) {
                     throw new DomainException('This return cannot be tied to the original payer.');
                 }

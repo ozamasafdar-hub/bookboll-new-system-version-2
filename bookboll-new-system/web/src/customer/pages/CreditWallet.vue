@@ -92,6 +92,23 @@ async function load() {
   } catch (e) { if (current === request) error.value = e.message || 'Unable to load your wallet.' }
   finally { if (current === request) loading.value = false }
 }
+const retrying = ref(null), retryError = ref(null)
+async function retryCard(entry) {
+  if (retrying.value || !entry.retry_return_id) return
+  retrying.value = entry.id
+  retryError.value = null
+  try {
+    const response = await apiFetch('/customer/booking-credits/card-returns/'+entry.retry_return_id+'/retry',{
+      method:'POST', body:{ confirmed:true }
+    })
+    if (!response.success) throw new Error()
+  } catch {
+    retryError.value = entry.id
+  } finally {
+    await load()
+    retrying.value = null
+  }
+}
 function choiceSaved(result) {
   requests.value = requests.value.filter(item => item.id !== result.id)
   currency.value = result.currency
@@ -191,7 +208,17 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
               </dl>
               <p v-if="entry.state==='on_hold' || entry.decision_state==='needs_review'">This credit is on hold while Bookboll reviews it.</p>
               <p v-else-if="entry.decision_state==='awaiting_decision'">This refund is set aside until you choose where it goes.</p>
-              <p v-else-if="entry.decision_state==='card_requested'">Reserved for your original card. This amount can’t be spent.</p>
+              <p v-else-if="entry.decision_state==='card_requested'">Reserved for your original card. We’ll send the refund automatically.</p>
+              <p v-else-if="entry.decision_state==='card_processing'">Waiting for confirmation from Stripe. Your refund is protected.</p>
+              <p v-else-if="entry.decision_state==='card_returned'">Stripe confirmed your refund. Your bank may take a few days to show it.</p>
+              <div v-else-if="entry.decision_state==='card_failed'">
+                <p>Your bank return didn’t complete. Your refund is still reserved.</p>
+                <button v-if="entry.retry_return_id" class="personal-button primary" :disabled="!!retrying" @click="retryCard(entry)">
+                  <RotateCcw :size="16"/>{{ retrying===entry.id ? 'Checking with Stripe…' : 'Retry original card' }}
+                </button>
+                <p v-else>Contact support with your payment reference for help.</p>
+                <p role="alert" v-if="retryError===entry.id">We couldn’t confirm the retry. Refresh your wallet to check its status.</p>
+              </div>
               <p v-else-if="entry.decision_state==='credit_accepted'">You chose Bookboll credit. This choice is final.</p>
               <p v-else-if="entry.state==='pending' && !isHost(entry)">Your credit is still processing.</p>
               <p v-if="isHost(entry)">{{ entry.state === 'pending' ? 'Available after the event ends and payments clear. ' : '' }}Host earnings can only be spent on Bookboll.</p>

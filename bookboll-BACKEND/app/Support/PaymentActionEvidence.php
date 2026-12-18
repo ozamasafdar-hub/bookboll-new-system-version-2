@@ -11,6 +11,7 @@ final class PaymentActionEvidence
     public static function refund(PaymentRefund $refund): array
     {
         $decision = $refund->credit_context['decision']['state'] ?? null;
+        if ($decision==='card_requested') $decision=\App\Services\RefundCardDelivery::summary($refund);
         $credited = $refund->delivery_method==='bookboll_credit' && in_array($decision,[null,'credit_accepted'],true);
         return [
             'id'=>$refund->stripe_refund_id, 'status'=>$refund->status,

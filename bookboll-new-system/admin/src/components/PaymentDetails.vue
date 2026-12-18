@@ -55,6 +55,10 @@ const sourceId = computed(() => data.value?.refund_source_payment_id || active.v
 const mayRefund = computed(() => props.canRefund && data.value?.can_request_refund)
 const refundText = computed(() => refund.value?.decision_state==='awaiting_decision' ? 'Awaiting customer choice'
   : refund.value?.decision_state==='card_requested' ? 'Card refund requested'
+  : refund.value?.decision_state==='card_processing' ? 'Returning to card'
+  : refund.value?.decision_state==='card_returned' ? 'Returned to card'
+  : refund.value?.decision_state==='card_failed' ? 'Card refund failed'
+  : refund.value?.decision_state==='needs_review' ? 'Check card refund'
   : refund.value?.delivery_method==='bookboll_credit' ? 'Refunded as Bookboll credit' : ({succeeded:'Refunded',pending:'Refund pending',requires_action:'Refund needs attention',failed:'Refund failed',canceled:'Refund canceled',submitting:'Submitting refund',unknown:'Check refund status'}[refund.value?.status] || 'Refund'))
 const receiptUrl = computed(() => refund.value?.delivery_method==='bookboll_credit' ? null : safeStripeUrl(refund.value?.receipt_url) || stripeInvoiceUrl(current.value))
 const category = p => p.row_kind === 'receipt' ? paymentPurpose(p) + ' · Original payment' : paymentTitle(p)
@@ -198,6 +202,10 @@ onBeforeUnmount(() => { request++ })
             <div class="pay-refund-heading"><h3><RotateCcw :size="17"/> {{refundText}}</h3><strong>{{money(refund.amount,refund.currency)}}</strong></div>
             <p v-if="refund.decision_state==='awaiting_decision'">Reserved until the customer chooses credit or their original card.</p>
             <p v-else-if="refund.decision_state==='card_requested'">Reserved for the original card. The refund has not been sent yet.</p>
+            <p v-else-if="refund.decision_state==='card_processing'">Waiting for Stripe to confirm all card returns.</p>
+            <p v-else-if="refund.decision_state==='card_returned'">Stripe confirmed the refund to the original card.</p>
+            <p v-else-if="refund.decision_state==='card_failed'">The failed amount remains reserved. Check the refund history before taking action.</p>
+            <p v-else-if="refund.decision_state==='needs_review'">Verify the card return in Stripe. Do not issue a second refund.</p>
             <p v-else-if="refund.delivery_method==='bookboll_credit'">{{money(refund.credit_amount_minor/currencyFactor(refund.credit_currency),refund.credit_currency)}} credited instantly to the customer’s Bookboll wallet.</p><p v-else-if="refund.status==='succeeded'">Returned to the customer’s original payment method.</p><p v-else-if="['unknown','submitting'].includes(refund.status)">Waiting for Stripe confirmation. Check the status before taking further action.</p><p v-else-if="['pending','requires_action'].includes(refund.status)">Stripe has not completed the refund yet.</p><p v-else>The refund did not complete. Review the payment in Stripe.</p>
           </template>
           <ReceiptDocumentActions v-if="refund.status==='succeeded' && sourceId" :path="'/admin/payments/'+sourceId+'/refund'" title="Refund receipt"/>

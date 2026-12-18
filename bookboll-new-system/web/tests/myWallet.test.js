@@ -5,6 +5,22 @@ import { creditInfo, walletRows, walletFilters, movements, paymentRef, walletMon
 const refund = { id:1, source_type:'refund_credit', state:'available', currency:'QAR', amount_minor:10000, remaining_minor:10000, created_at:'2026-12-16' }
 const host = { ...refund,id:2,source_type:'event_earnings',state:'pending' }
 
+test('Automatic card refunds remain unavailable through processing, failure and retry', () => {
+  const row = (state,status,remaining_minor=0) => creditInfo({ ...refund, state, decision_state:state, remaining_minor,
+    bank_refunds:[{ status,amount_minor:10000 }] })
+  const processing = row('card_processing','pending')
+  assert.equal(processing.returning,10000)
+  assert.equal(processing.available,false)
+  const failed = row('card_failed','failed',10000)
+  assert.equal(failed.available,false)
+  assert.equal(failed.held,true)
+  assert.equal(failed.label,'Card refund failed')
+  const done = row('card_returned','succeeded')
+  assert.equal(done.pending,false)
+  assert.equal(done.returned,10000)
+  assert.equal(done.available,false)
+})
+
 test('Wallet separates currencies and distinguishes pending host earnings from refunds', () => {
   const rows = walletRows([host,refund,{ ...refund, currency:'CAD' }],'QAR')
   assert.deepEqual(walletFilters(rows).map(([, ,items])=>items.map(r=>r.id)),[[2,1],[1],[1],[2],[2]])

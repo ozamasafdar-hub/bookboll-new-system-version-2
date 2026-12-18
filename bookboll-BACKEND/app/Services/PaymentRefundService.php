@@ -559,6 +559,7 @@ final class PaymentRefundService
         $refunds = PaymentRefund::where('charge_id', $chargeId)->where('stripe_account_id', $event->account ?? null)->get();
         if ($refunds->isEmpty()) return;
         $charge = $this->gateway->charge($chargeId, null, $event->account ?? null);
+        if (empty($event->account)) app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
         foreach ($refunds as $refund) $this->sync($refund, $charge);
     }
 }

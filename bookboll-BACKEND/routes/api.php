@@ -1016,6 +1016,8 @@ Route::prefix('customer')->group(function () {
         Route::get('booking-credits', [\App\Http\Controllers\CustomerBookingCreditController::class, 'index'])->name('customer.booking-credits');
         Route::post('booking-credits/refunds/{refund}/choice', [\App\Http\Controllers\CustomerBookingCreditController::class, 'decide'])
             ->whereNumber('refund')->middleware('throttle:20,1')->name('customer.booking-credits.choice');
+        Route::post('booking-credits/card-returns/{attempt}/retry', [\App\Http\Controllers\CustomerBookingCreditController::class, 'retry'])
+            ->whereNumber('attempt')->middleware('throttle:5,1')->name('customer.booking-credits.retry');
         Route::post('booking-credits/quote',[\App\Http\Controllers\CustomerBookingCreditController::class,'quote'])->middleware('throttle:30,1');
         Route::get('games/mine/due-matches', [CustomerGameController::class, 'dueMatches'])->name('customer.games.mine.due-matches');
         Route::get('games/mine/hosted', [CustomerGameController::class, 'mineHosted'])->name('customer.games.mine.hosted');

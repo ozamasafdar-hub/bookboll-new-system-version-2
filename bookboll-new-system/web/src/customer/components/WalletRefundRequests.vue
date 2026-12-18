@@ -69,7 +69,7 @@ function refresh() {
   <div v-if="receipt" class="receipt" role="status">
     <CheckCircle2 v-if="receipt.state==='credit_accepted'" :size="21"/><Clock3 v-else :size="21"/>
     <div v-if="receipt.state==='credit_accepted'"><strong>{{ amount(receipt) }} added to your wallet</strong><p>Your credit is ready to spend.</p></div>
-    <div v-else><strong>Card refund requested · {{ amount(receipt) }}</strong><p>Your refund is reserved. It hasn’t been sent to your card yet.</p></div>
+    <div v-else><strong>Card refund requested · {{ amount(receipt) }}</strong><p>We’ll send it to your original card automatically. Follow its progress in Wallet activity.</p></div>
     <button aria-label="Dismiss update" @click="receipt=null"><X :size="18"/></button>
   </div>
   <dialog ref="dialog" aria-labelledby="refund-title" :aria-busy="busy" @cancel="busy && $event.preventDefault()" @close="reviewed=null">

@@ -1091,6 +1091,82 @@ it('denies provider refunds and lets admins assign fees independently of the req
         ->and($this->gateway->calls)->toBe(0);
 })->with([['provider',4000,400],['bookboll',3400,-200]]);
 
+
+function prepareCardDelivery($t): \App\Models\CustomerBookingCredit {
+    config(['refund_decisions.enabled'=>true,'refund_decisions.deliver_cards'=>true]);
+    fundedCreditRefundFixture($t,true);
+    $t->postJson('/api/admin/payments/'.$t->payment->id.'/refund',[
+        'fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer',
+        'requested_for'=>'provider','delivery_method'=>'bookboll_credit',
+    ])->assertOk();
+    $lot=\App\Models\CustomerBookingCredit::sole();
+    app(\App\Services\RefundDecisions::class)->choose($t->customer,$lot->refund_id,'card');
+    return $lot;
+}
+
+it('delivers card choices once and restores the reserve on late failure before an explicit retry',function(){
+    $lot=prepareCardDelivery($this);
+    $before=$this->wallet->entries()->sum('amount_minor');
+    $pool=fn()=>app(\App\Services\CustomerBookingCredit::class)->protectedPool();
+    $worker=app(\App\Services\RefundCardDelivery::class);
+    $this->gateway->resultStatus='pending';
+    $worker->run();
+    $first=$lot->bankRefunds()->sole();
+    expect($first->status)->toBe('pending')->and($pool()['protected_minor'])->toBe(4000)
+        ->and($pool()['unverified_reserves'])->toBe(0)->and($pool()['card_pending_minor'])->toBe(4000);
+    $worker->run();
+    $webhook=function($state){
+        $this->gateway->data['refunds']['data'][0]['status']=$state;
+        $this->gateway->data['amount_refunded']=$state==='succeeded'?10000:0;
+        $event=\Stripe\Event::constructFrom(['type'=>$state==='failed'?'refund.failed':'refund.updated',
+            'data'=>['object'=>$this->gateway->data['refunds']['data'][0]]]);
+        app(PaymentRefundService::class)->webhook($event);
+    };
+    $webhook('succeeded');
+    $webhook('succeeded');
+    expect($first->fresh()->status)->toBe('succeeded')->and($pool()['protected_minor'])->toBe(0)
+        ->and($pool()['unverified_reserves'])->toBe(0)->and($this->gateway->calls)->toBe(1);
+    $webhook('failed');
+    $webhook('failed');
+    $worker->run();
+    expect($first->fresh()->status)->toBe('failed')->and($pool()['protected_minor'])->toBe(4000)
+        ->and($pool()['unverified_reserves'])->toBe(0)->and($this->gateway->calls)->toBe(1);
+    $url='/api/customer/booking-credits/card-returns/'.$first->id.'/retry';
+    $this->actingAs($this->owner)->postJson($url,['confirmed'=>true])->assertNotFound();
+    $this->actingAs($this->customer)->postJson($url,[])->assertUnprocessable();
+    $this->gateway->resultStatus='succeeded';
+    $this->postJson($url,['confirmed'=>true])->assertOk();
+    $this->postJson($url,['confirmed'=>true])->assertConflict();
+    expect($pool()['protected_minor'])->toBe(0)->and($pool()['unverified_reserves'])->toBe(0)
+        ->and($this->gateway->calls)->toBe(2)->and($lot->bankRefunds()->count())->toBe(2)
+        ->and($this->wallet->entries()->sum('amount_minor'))->toBe($before)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+});
+
+it('reconciles a lost card delivery response without submitting twice',function(){
+    $lot=prepareCardDelivery($this);
+    $this->gateway->timeout=true;
+    $worker=app(\App\Services\RefundCardDelivery::class);
+    $worker->run();
+    expect($lot->bankRefunds()->sole()->status)->toBe('unknown');
+    $worker->run();
+    expect($lot->bankRefunds()->sole()->status)->toBe('succeeded')->and($this->gateway->calls)->toBe(1);
+});
+
+it('blocks card delivery when the source is disputed or the customer accepted credit',function(){
+    $lot=prepareCardDelivery($this);
+    $worker=app(\App\Services\RefundCardDelivery::class);
+    $this->gateway->data['disputed']=true;
+    expect(fn()=>$worker->deliver($lot->id))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $this->gateway->data['disputed']=false;
+    $r=$lot->payment->paymentRefund;
+    $context=$r->credit_context;
+    $context['decision']['state']='credit_accepted';
+    $r->update(['credit_context'=>$context]);
+    expect(fn()=>$worker->deliver($lot->id))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect($this->gateway->calls)->toBe(0);
+});
+
 it('protects a refund choice through acceptance or card selection without another sale reversal',function(string $destination){
     config(['refund_decisions.enabled'=>true]);
     fundedCreditRefundFixture($this,true);

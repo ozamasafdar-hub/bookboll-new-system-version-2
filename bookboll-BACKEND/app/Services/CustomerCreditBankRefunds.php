@@ -20,8 +20,11 @@ final class CustomerCreditBankRefunds
     {
         $id=$result['id']??null; $key=$result['metadata']['bookboll_refund_key']??null;
         if (!$id && !$key) return null;
-        return BankRefund::where(fn($q)=>$q->when($id,fn($q)=>$q->where('stripe_refund_id',$id))
+        $row=BankRefund::where(fn($q)=>$q->when($id,fn($q)=>$q->where('stripe_refund_id',$id))
             ->when($key,fn($q)=>$q->orWhere('idempotency_key',$key)))->first();
+        if ($row) abort_if(($row->stripe_refund_id && $row->stripe_refund_id !== $id)
+            || ($key && $row->idempotency_key !== $key),409,'Conflicting card refund references.');
+        return $row;
     }
 
     /** Remove only validated wallet conversions from provider reversal calculations. */
@@ -62,8 +65,13 @@ final class CustomerCreditBankRefunds
     /** A host and a joiner can have separate credits against the same payment. */
     public static function eligibleSource(Credit $credit): bool
     {
+        return empty($credit->metadata['decision_required']) && self::originalPayment($credit);
+    }
+
+    public static function originalPayment(Credit $credit): bool
+    {
         $payment=$credit->payment;
-        return $credit->source_type==='refund_credit' && empty($credit->metadata['decision_required']) && $payment?->method==='online'
+        return $credit->source_type==='refund_credit' && $payment?->method==='online'
             && $payment->charge_id && empty($payment->financial_context['stripe_account_id'])
             && (int)$credit->user_id>0 && (int)$payment->user_id===(int)$credit->user_id
             && $credit->refund_id && (int)$credit->refund_id===(int)$payment->payment_refund_id
@@ -167,7 +175,12 @@ final class CustomerCreditBankRefunds
             User::whereKey($refund->credit->user_id)->lockForUpdate()->firstOrFail();
             Credit::whereKey($refund->credit_id)->lockForUpdate()->firstOrFail();
             $r=BankRefund::whereKey($refund->id)->lockForUpdate()->firstOrFail();
-            if(in_array($r->status,['succeeded','failed','canceled'],true) && $r->status!==$status)return;
+            abort_unless(!empty($result['id']) && (!$r->stripe_refund_id || $r->stripe_refund_id===$result['id'])
+                && ($result['metadata']['bookboll_refund_key']??$r->idempotency_key)===$r->idempotency_key,
+                409,'Conflicting card refund evidence.');
+            // A settled return can still bounce. Never regress on stale pending/success events.
+            if (in_array($r->status,['failed','canceled'],true) && $r->status!==$status) return;
+            if ($r->status==='succeeded' && !in_array($status,['succeeded','failed','canceled'],true)) return;
             foreach(['balance_transaction','failure_balance_transaction'] as $field) {
                 $old=$r->processor[$field]??null;$incoming=$result[$field]??null;
                 if(is_array($old) && (!is_array($incoming) || ($incoming['id']??null)===($old['id']??null))) {
@@ -210,6 +223,12 @@ final class CustomerCreditBankRefunds
         return (int)$item['net'];
     }
 
+    public function reserveDelivery(BankRefund $refund): void
+    {
+        abort_unless(DB::transactionLevel() && $refund->status==='submitting',409);
+        $this->post($refund,-$refund->backing_minor);
+    }
+
     private function post(BankRefund $r,int $target): void
     {
         $a=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
@@ -218,7 +237,7 @@ final class CustomerCreditBankRefunds
         if(!$delta)return;
         $a->entries()->create(['event_key'=>'credit-bank-refund:'.$r->id.':'.((clone $rows)->count()+1),
             'payment_id'=>$r->credit->payment_id,'type'=>'customer_credit_bank_refund','amount_minor'=>$delta,
-            'description'=>$target===0?'Bank refund failed · credit restored':'Customer credit refunded to original payment method',
+            'description'=>$target===0?'Bank refund failed · reserve restored':'Customer credit refunded to original payment method',
             'metadata'=>['credit_bank_refund_id'=>$r->id,'credit_id'=>$r->credit_id,'currency'=>$r->currency,'native_minor'=>$r->amount_minor,'status'=>$r->status]]);
     }
 }

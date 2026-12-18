@@ -30,9 +30,12 @@ final class BookbollCreditStatement
             $decision = RefundDecisions::state($credit);
             if ($decision && $decision !== 'credit_accepted') {
                 $label='Refund reserved';
-                $state=match($decision) {
+                $state=match($decision==='card_requested' ? RefundCardDelivery::status($credit) : $decision) {
                     'awaiting_decision'=>'Awaiting customer decision',
                     'card_requested'=>'Card refund requested',
+                    'card_processing'=>'Returning to card',
+                    'card_returned'=>'Returned to original card',
+                    'card_failed'=>'Card refund failed · funds reserved',
                     default=>'Needs review',
                 };
             }
@@ -51,7 +54,7 @@ final class BookbollCreditStatement
                         $extra->push(array_replace($hold, [
                             'key'=>$hold['key'].':2', 'created_at'=>$refund->updated_at,
                             'description'=>$done ? 'Returned to original card' : 'Card hold released',
-                            'state'=>$done ? 'Completed' : 'Credit restored',
+                            'state'=>$done ? 'Completed' : ($decision==='card_requested' ? 'Refund reserved' : 'Credit restored'),
                             'amount_minor'=>$done ? -$refund->backing_minor : 0,
                             'original_earnings_minor'=>$done ? -$refund->amount_minor : $refund->amount_minor,
                         ]));

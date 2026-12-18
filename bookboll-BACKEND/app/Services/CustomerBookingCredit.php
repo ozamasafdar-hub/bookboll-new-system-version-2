@@ -167,6 +167,7 @@ class CustomerBookingCredit
             $nativeLoss=$native['reversed_minor'];
             $remaining=$native['remaining_minor'];
             $decision = RefundDecisions::state($c);
+            $delivery = $decision==='card_requested' ? RefundCardDelivery::status($c) : null;
             $heldForChoice = !in_array($decision, [null, 'credit_accepted'], true);
             $key=($this->ready($c) && $this->banked($c)) || $audRemaining<0 ? 'available_minor':'pending_minor';
             $backing[$key]+=$audRemaining;
@@ -184,8 +185,11 @@ class CustomerBookingCredit
             $entries[]=['id'=>$c->id,'event_id'=>$c->game_id,'source_type'=>$c->source_type,'refund_id'=>$c->refund_id,
                 'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
                 'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),
-                'decision_state'=>$decision, 'available_at'=>$heldForChoice?null:$c->available_at->toIso8601String(),
-                'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($heldForChoice?$decision:($this->ready($c)?'available':'pending'))),
+                'decision_state'=>$delivery??$decision, 'available_at'=>$heldForChoice?null:$c->available_at->toIso8601String(),
+                'retry_return_id'=>$delivery==='card_failed' && config('refund_decisions.deliver_cards')
+                    && !$c->blocked_at && !$c->revoked_at && $c->bankRefunds->count()<3
+                    ? $c->bankRefunds->max('id') : null,
+                'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($heldForChoice?($delivery??$decision):($this->ready($c)?'available':'pending'))),
                 'created_at'=>$c->created_at->toIso8601String(),
                 'bank_refunds'=>$c->bankRefunds->map->only(['id','amount_minor','currency','status','created_at'])->values()->all()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
@@ -452,7 +456,13 @@ class CustomerBookingCredit
                     $pool['unverified_reserves']++;
                 } else {
                     $pool[$state.'_minor']+=$remaining;
-                    $held[$credit->refund_id]=($held[$credit->refund_id]??0)+$remaining;
+                    // Bank returns already moved out of remaining. Pending returns are
+                    // protected in card_pending, completed ones discharge the liability.
+                    $delivered = $state==='card_requested' ? (int)$bank->sum('backing_minor') : 0;
+                    if ($delivered && ($bank->count()!==1 || $delivered!==$credit->amount_minor
+                        || !RefundCardDelivery::authorized($credit) || $bank->first()->amount_minor!==$credit->native_amount_minor
+                        || $bank->first()->charge_id!==$credit->payment->charge_id)) $pool['unverified_reserves']++;
+                    $held[$credit->refund_id]=($held[$credit->refund_id]??0)+$remaining+$delivered;
                 }
             }
             if ($credit->amount_minor <= 0 && !$credit->revoked_at && $credit->payment?->status === 'paid') {

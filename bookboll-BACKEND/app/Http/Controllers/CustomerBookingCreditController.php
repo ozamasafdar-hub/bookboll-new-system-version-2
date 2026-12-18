@@ -28,6 +28,17 @@ class CustomerBookingCreditController extends Controller
             'currency'=>$decision['currency'], 'decided_at'=>$decision['decided_at'],
         ]);
     }
+    public function retry(Request $request, \App\Services\RefundCardDelivery $delivery, int $attempt)
+    {
+        $request->validate(['confirmed'=>'required|accepted']);
+        $prior = \App\Models\CustomerCreditBankRefund::whereKey($attempt)
+            ->where('requested_by',$request->user()->id)
+            ->whereHas('credit',fn($q)=>$q->where('user_id',$request->user()->id))->firstOrFail();
+        abort_unless(in_array($prior->status,['failed','canceled'],true),409,'This return cannot be retried.');
+        $result = $delivery->deliver($prior->credit_id,$prior);
+        return sendSuccess('Card refund status',['status'=>$result->status]);
+    }
+
     public function quote(Request $request, \App\Services\CustomerCreditQuote $quotes)
     {
         $d=$request->validate(['currency'=>'required|string|size:3','due'=>'required|numeric|min:0.01|max:1000000']);

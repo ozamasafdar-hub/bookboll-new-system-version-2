@@ -133,6 +133,7 @@ Artisan::command('payments:sync-processing-costs {--limit=50}', function () {
 Schedule::command('payments:sync-processing-costs')->everyMinute()->withoutOverlapping();
 
 Artisan::command('payments:sync-customer-refunds', function () {
+    app(\App\Services\RefundCardDelivery::class)->run();
     $service = app(\App\Services\CustomerBookingCancellation::class);
     $ids = \Illuminate\Support\Facades\DB::table($service::TABLE)->where('next_attempt_at','<=',now())
         ->orderBy('next_attempt_at')->limit(50)->pluck('booking_id');
