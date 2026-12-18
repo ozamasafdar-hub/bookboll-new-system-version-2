@@ -214,6 +214,27 @@ class VerifyWalletAccountingPreview extends Command
             $this->same($result->fresh()->status,'succeeded','Platform admin can return unused credit');
             $this->same($fake->calls,2,'One card return per sale');
             $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Card return preserves the seller reversal');
+            // Future decision policy is enabled only inside this rollback fixture.
+            $previousPolicy=config('refund_decisions.enabled');
+            try {
+                config(['refund_decisions.enabled'=>true]);
+                [$sale,$charge,$wallet]=$this->membership();
+                $this->cleared($sale,$wallet,$charge);
+                $fake->value=$charge;
+                $start=BookbollTreasury::poolReservations();
+                $preview=$refunds->preview($platform,$sale->id);
+                $refunds->refund($platform,$sale->id,$preview['fingerprint'],'requested_by_customer','provider','bookboll_credit',false,null,[],'bookboll');
+                $lot=\App\Models\CustomerBookingCredit::where('payment_id',$sale->id)->where('source_type','refund_credit')->sole();
+                $this->same(BookbollTreasury::poolReservations()-$start,4200,'Membership decision protected in AUD');
+                $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Seller share reversed at approval');
+                $this->same($credits->statement($sale->user)['balances'][0]['decision_minor'],10000,'Membership decision held in QAR');
+                app(\App\Services\RefundDecisions::class)->choose($sale->user,$lot->refund_id,'credit');
+                $this->same(BookbollTreasury::poolReservations()-$start,4200,'Membership acceptance preserves reserve');
+                $this->same((int)$wallet->entries()->sum('amount_minor'),0,'Acceptance leaves seller debit unchanged');
+                $this->same($fake->calls,2,'Reserve and accept require no Stripe calls');
+            } finally {
+                config(['refund_decisions.enabled'=>$previousPolicy]);
+            }
             $this->info(json_encode(['wallet_accounting'=>'passed','credit_reuse'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;

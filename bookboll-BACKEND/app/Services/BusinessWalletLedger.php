@@ -357,6 +357,13 @@ class BusinessWalletLedger
             abort_if($this->pendingProcessingCosts($w) > 0, 409, 'Stripe settlement or fee conversion is still pending. Wait for confirmation before transferring.');
             abort_if($this->balances($w)['available_minor'] < 0, 409, 'New charges or refunds reduced the balance. Cancel this request and generate a revised payout before transferring.');
             app(CustomerBookingCredit::class)->assertPayoutBacking();
+            $holds = BookbollTreasury::reservations();
+            if ($holds['total_minor'] > 0 || $holds['unverified_refunds']) {
+                $checks = app(PayoutReconciliation::class);
+                $cash = $w->currency === 'AUD' && $p->sandbox_only ? $checks->sandboxCash() : null;
+                abort_if($cash === null, 409, 'Verify bank coverage of customer funds before marking this payout paid.');
+                $checks->requireCoverage($cash, $p->amount_minor);
+            }
             $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->period_label, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);
 

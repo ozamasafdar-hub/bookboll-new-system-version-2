@@ -27,6 +27,15 @@ final class BookbollCreditStatement
             }
             $state=$credit->blocked_at?'On hold':($credit->available_at->isFuture()?'Pending release':
                 ($this->credits->banked($credit)?'Cleared':'Awaiting settlement'));
+            $decision = RefundDecisions::state($credit);
+            if ($decision && $decision !== 'credit_accepted') {
+                $label='Refund reserved';
+                $state=match($decision) {
+                    'awaiting_decision'=>'Awaiting customer decision',
+                    'card_requested'=>'Card refund requested',
+                    default=>'Needs review',
+                };
+            }
             $extra->push($this->movement($credit,null,'issued',$label,$credit->amount_minor,$credit->created_at,$state));
             if ($activity) {
                 foreach ($credit->bankRefunds as $refund) {

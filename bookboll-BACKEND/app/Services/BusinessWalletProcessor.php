@@ -41,7 +41,10 @@ class BusinessWalletProcessor
         $charge=app(CustomerCreditBankRefunds::class)->withoutCashouts($charge);
         $before=Payment::where('charge_id',$charge['id'])->get()->mapWithKeys(fn($p)=>[$p->id=>json_encode([$p->status,$p->processor_adjustment])]);
         // Reserve principal first, even if cost evidence still needs reconciliation.
-        $this->reconcilePrincipal($charge, $dispute);
+        DB::transaction(function () use ($charge, $dispute) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+            $this->reconcilePrincipal($charge, $dispute);
+        });
         app(StripeDisputeFees::class)->reconcile($charge, $dispute);
         app(StripeReversalMovements::class)->reconcile($charge, $dispute);
         foreach (Payment::where('charge_id', $charge['id'])->whereNotNull('booking_id')->with('booking')->get()->filter(fn($p)=>$before->get($p->id)!==json_encode([$p->status,$p->processor_adjustment]))->unique('booking_id') as $p) {

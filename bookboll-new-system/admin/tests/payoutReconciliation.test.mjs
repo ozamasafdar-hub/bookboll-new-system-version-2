@@ -3,6 +3,12 @@ import assert from 'node:assert/strict'
 import { payoutLines, payoutStatus } from '../src/lib/payoutCheck.js'
 
 const holds = { credit_minor: 3700, company_held_minor: 100, provider_held_minor: 200, debit_minor: 1000 }
+test('decision holds divide protected credit while other pending refunds are additional', () => {
+  const lines = payoutLines({...holds, bank_minor:5500, awaiting_decision_minor:1200, card_requested_minor:500,
+    pending_refund_minor:500, remaining_minor:0})
+  assert.deepEqual(lines.map(([,value])=>value),[5500,-2000,-1200,-500,-500,-100,-200,-1000,0])
+  assert.equal(lines.reduce((total,[,value])=>total+value,0),0)
+})
 test('an unchecked bank balance cannot imply payout coverage', () => {
   assert.equal(payoutStatus(holds), 'Bank check needed')
   assert.equal(payoutStatus(holds, false, true), 'Bank balance unavailable')

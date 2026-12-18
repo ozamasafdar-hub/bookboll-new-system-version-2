@@ -357,7 +357,9 @@ it('keeps an external pending membership refund held and restores it on failure'
     $charge['refunds']['data']=[['id'=>'re_external','status'=>'pending','amount'=>2500]];
     $processor->reconcile($charge);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(2622);
+    expect(\App\Services\BookbollTreasury::reservations()['pending_refund_minor'])->toBe(1050);
     $charge['refunds']['data'][0]['status']='failed';$processor->reconcile($charge);
+    expect(\App\Services\BookbollTreasury::reservations()['pending_refund_minor'])->toBe(0);
     expect($this->ledger->balances($wallet)['available_minor'])->toBe(3567);
 });
 

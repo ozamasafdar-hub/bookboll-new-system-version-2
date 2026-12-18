@@ -146,9 +146,12 @@ class VerifyCustomerWalletPreview extends Command
             }
         };
         $original = app(StripeRefundGateway::class);
+        $originalPolicy = config('refund_decisions.enabled');
         app()->instance(StripeRefundGateway::class, $gateway);
         try {
             foreach (['early','late','deposit','cancelled'] as $case) {
+                config(['refund_decisions.enabled'=>true]);
+                $baseline = BookbollTreasury::reservations();
                 $deposit = in_array($case,['deposit','cancelled'],true);
                 $mode = $deposit ? 'deposit' : 'full_online';
                 $game = HostedGame::withoutEvents(fn()=>HostedGame::forceCreate([
@@ -201,12 +204,32 @@ class VerifyCustomerWalletPreview extends Command
                 $this->same($issued->count(),$refundable?1:0,'Player refund count for '.$case);
                 if ($refundable) {
                     $this->same((int)$issued->first()->native_amount_minor,10000,'Full captured payment credited for '.$case);
-                    $this->same(CustomerCreditBankRefunds::eligibleSource($issued->first()),true,'Only payer credit eligible for card return');
+                    $lot = $issued->sole();
+                    $this->same(CustomerCreditBankRefunds::eligibleSource($lot),false,'Unchosen funds cannot be manually withdrawn');
+                    $held = BookbollTreasury::reservations();
+                    $this->same($held['awaiting_decision_minor']-$baseline['awaiting_decision_minor'],4000,'Decision holds exact AUD settlement');
+                    $this->same($held['total_minor']-$baseline['total_minor'],4000,'Host and customer backing counted only once');
+                    $this->same($held['unverified_refunds'],$baseline['unverified_refunds'],'Refund backing reconciles');
+                    $check = app(\App\Services\PayoutReconciliation::class);
+                    $review = $check->review($held['total_minor']+99,100);
+                    $this->same($review['remaining_minor'],-1,'One cent below payout coverage');
+                    $this->same((bool)$review['blocked_reason'],true,'Company and provider payout guard blocks a shortfall');
+                    $statement = fn()=>app(CustomerBookingCredit::class)->statement($player)['balances'][0];
+                    $prior = $statement()['available_minor'];
+                    $this->same($statement()['decision_minor'],10000,'Unselected QAR refund is held separately');
+                    $destination = $deposit ? 'card' : 'credit';
+                    $decisions = app(\App\Services\RefundDecisions::class);
+                    $choice = $decisions->choose($player,$lot->refund_id,$destination);
+                    $this->same($decisions->choose($player,$lot->refund_id,$destination),$choice,'Choice replay is idempotent');
+                    $this->same($statement()['available_minor']-$prior,$deposit?0:10000,'Only accepted credit is spendable');
+                    $this->same(CustomerCreditBankRefunds::eligibleSource($lot->fresh()),false,'No second card refund');
+                    $this->same(BookbollTreasury::poolReservations(),$held['total_minor'],'Destination change keeps full backing');
                 }
                 if (!$deposit) $this->same((bool)$earnings->fresh()->revoked_at,true,'Host credit reversed after player leaves');
             }
         } finally {
             app()->instance(StripeRefundGateway::class, $original);
+            config(['refund_decisions.enabled'=>$originalPolicy]);
         }
     }
 }

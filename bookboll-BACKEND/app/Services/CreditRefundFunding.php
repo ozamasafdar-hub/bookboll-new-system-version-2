@@ -110,18 +110,23 @@ final class CreditRefundFunding
         abort_unless($funding['available'] && $consentedBy>0,409,'Verified credit entitlement and customer agreement are required.');
         BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);
         foreach (collect($funding['rows'])->pluck('user_id')->unique()->sort() as $id) User::whereKey($id)->lockForUpdate()->firstOrFail();
+        $decision = isset($refund->credit_context['decision']);
         foreach ($funding['rows'] as $row) {
             $this->advanceProcessingFee($refund, $row);
-            Credit::firstOrCreate(['payment_id'=>$row['payment_id'],'source_type'=>'refund_credit'],[
+            $lot = Credit::firstOrCreate(['payment_id'=>$row['payment_id'],'source_type'=>'refund_credit'],[
                 'user_id'=>$row['user_id'],'refund_id'=>$refund->id,'currency'=>'AUD','amount_minor'=>$row['aud_minor'],'native_currency'=>$row['currency'],'native_amount_minor'=>$row['native_minor'],'available_at'=>now(),
-                'metadata'=>['title'=>'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
+                'metadata'=>['title'=>$decision?'Refund reserved':'Payment refunded as Bookboll credit','original_currency'=>$row['currency'],'original_minor'=>$row['native_minor'],
                     'funded_at'=>now()->toIso8601String(),'balance_transaction_id'=>$row['balance_transaction_id'],
                     'reserve_policy'=>$row['reserve_policy']??null,'provider_advance_minor'=>$row['provider_advance_minor']??0,
                     'bookboll_shortfall_minor'=>$funding['bookboll_shortfall_minor']??0,
-                    'refund_id'=>$refund->id] + (($refund->credit_context['consent_basis'] ?? null) === 'platform_event_cancellation'
+                    'refund_id'=>$refund->id] + ($decision ? ['decision_required'=>true] : (($refund->credit_context['consent_basis'] ?? null) === 'platform_event_cancellation'
                     ? ['authorized_by'=>$consentedBy,'basis'=>'platform_event_cancellation']
-                    : ['consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String()]),
+                    : ['consented_by'=>$consentedBy,'consented_at'=>now()->toIso8601String()])),
             ]);
+            abort_unless($lot->refund_id == $refund->id && $lot->user_id == $row['user_id']
+                && $lot->amount_minor === (int)$row['aud_minor'] && $lot->native_amount_minor === (int)$row['native_minor']
+                && $lot->native_currency === $row['currency'] && !empty($lot->metadata['decision_required']) === $decision,
+                409, 'This receipt has a different refund reserve.');
         }
     }
 

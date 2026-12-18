@@ -231,6 +231,22 @@ it('requests only matured month-end funds and preserves the bank snapshot', func
     expect($this->ledger->balances($w)['balance_minor'])->toBe(9000)->and($this->ledger->balances($w)['awaiting_payout_minor'])->toBe(0);
     expect(fn () => $this->ledger->markPaid($request, $this->owner->id, 'duplicate', null))->toThrow(HttpException::class);
 });
+it('does not mark a manual payout paid without bank coverage for protected customer funds', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-11-10', 'UTC'));
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $this->ledger->online($b, [$p->id]);
+    $w = BusinessWallet::first();
+    $w->update(['bank_details' => ['country' => 'QA', 'account' => '123456']]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01', 'UTC'));
+    walletStripePayoutEvidence($w, '2026-11-25 12:00:00 UTC');
+    $payout = $this->ledger->requestMonthEnd($w);
+    \App\Models\CustomerBookingCredit::create(['user_id'=>$this->owner->id,'payment_id'=>$p->id,
+        'source_type'=>'event_earnings','game_id'=>0,'request_id'=>0,'currency'=>'AUD','amount_minor'=>100,'available_at'=>now()->addDay()]);
+    expect(fn () => $this->ledger->markPaid($payout, $this->owner->id, 'unverified', null))->toThrow(HttpException::class)
+        ->and($payout->fresh()->status)->toBe('pending');
+});
+
 it('prevents a payout after a refund reduces reserved funds', function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-10', 'UTC'));
     $b = walletBooking($this);

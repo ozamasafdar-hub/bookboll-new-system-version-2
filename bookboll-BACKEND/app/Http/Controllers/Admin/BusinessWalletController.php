@@ -341,10 +341,12 @@ class BusinessWalletController extends Controller
         if ($pending) {
             $checks = app(\App\Services\PayoutReconciliation::class);
             $balances = app(\App\Services\CustomerBookingCredit::class)->payoutBalances();
-            $cash = $wise ? $checks->sandboxCash() : null;
+            $cash = $super && $p->sandbox_only && $w->currency === 'AUD' ? $checks->sandboxCash() : null;
             $review = $checks->review($cash, $w->currency === 'AUD' ? $p->amount_minor : 0, $balances);
             if (!$canPay) $review['blocked_reason'] = 'Check the provider balance and pending fees before paying out.';
-            if ($wise && $cash === null) $review['blocked_reason'] = 'Bank balance unavailable. Refresh before approving.';
+            if (($wise || $review['total_minor'] > 0) && $cash === null && !$review['blocked_reason']) {
+                $review['blocked_reason'] = 'Bank balance unavailable. Verify coverage of protected funds before approving.';
+            }
             $canPay = !$review['blocked_reason'];
         }
         return sendSuccess('Review payout', ['payout' => $p->withoutRelations()->toArray(), 'bank' => $p->bank_snapshot,

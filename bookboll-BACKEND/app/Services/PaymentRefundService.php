@@ -412,6 +412,7 @@ final class PaymentRefundService
 
     private function completeCredit(PaymentRefund $refund, array $funding, int $actorId): void
     {
+        RefundDecisions::open($refund, $funding);
         $refund->update(['status'=>'succeeded','synced_at'=>now()]);
         DB::table('payment_refund_reviews')->whereIn('payment_id',$refund->payment_ids)->where('status','pending')
             ->update(['status'=>'resolved','resolved_by'=>$actorId,'refund_id'=>$refund->id,'updated_at'=>now()]);
@@ -504,6 +505,7 @@ final class PaymentRefundService
         abort_unless(($result['charge'] ?? null) === $refund->charge_id && (int)($result['amount'] ?? 0) === (int)$refund->amount_minor
             && strtoupper($result['currency'] ?? '') === $refund->currency, 409, 'Stripe refund does not match the requested payment.');
         DB::transaction(function () use ($refund, $result, $charge) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
             $this->lockFinancialBusinesses(Payment::whereIn('id', $refund->payment_ids)->get());
             $bookings = Booking::whereIn('id', Payment::whereIn('id',$refund->payment_ids)->pluck('booking_id')->filter())->orderBy('id')->lockForUpdate()->get();
             $locked = PaymentRefund::lockForUpdate()->findOrFail($refund->id);

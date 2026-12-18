@@ -182,12 +182,18 @@ class BookbollTreasury
         // customer obligation, including checkout and unsettled card returns.
         $companyHeld = (int)$company->sum('debit_minor');
         $providerHeld = (int)$provider->sum('debit_minor');
-        $credit = ($creditPool ?? app(CustomerBookingCredit::class)->protectedPool())['protected_minor'];
+        $pool = $creditPool ?? app(CustomerBookingCredit::class)->protectedPool();
+        $credit = $pool['protected_minor'];
+        $refunds = app(PayoutReconciliation::class)->pendingRefunds();
         return [
             'company_held_minor' => $companyHeld,
             'provider_held_minor' => $providerHeld,
             'credit_minor' => $credit,
-            'total_minor' => $companyHeld + $providerHeld + $credit,
+            'awaiting_decision_minor' => $pool['awaiting_decision_minor'] ?? 0,
+            'card_requested_minor' => $pool['card_requested_minor'] ?? 0,
+            'pending_refund_minor' => $refunds['pending_refund_minor'],
+            'unverified_refunds' => $refunds['unverified_refunds'] + ($pool['unverified_reserves'] ?? 0),
+            'total_minor' => $companyHeld + $providerHeld + $credit + $refunds['pending_refund_minor'],
         ];
     }
 
@@ -392,7 +398,8 @@ class BookbollTreasury
                 }
                 $connection=$this->verifiedConnection($t->bank_snapshot);
                 abort_unless($connection['bank'] === $t->bank_snapshot, 409, 'The approved recipient changed. Funding is on hold.');
-                app(PayoutReconciliation::class)->requireCoverage($connection['available_minor']);
+                app(PayoutReconciliation::class)->requireCoverage($connection['available_minor'], 0, 409,
+                    app(CustomerBookingCredit::class)->payoutBalances());
                 $t->update(['quote'=>($t->quote ?? []) + ['funding_attempted_at'=>now()->toIso8601String()]]);
                 return true;
             });

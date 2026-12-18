@@ -1091,6 +1091,72 @@ it('denies provider refunds and lets admins assign fees independently of the req
         ->and($this->gateway->calls)->toBe(0);
 })->with([['provider',4000,400],['bookboll',3400,-200]]);
 
+it('protects a refund choice through acceptance or card selection without another sale reversal',function(string $destination){
+    config(['refund_decisions.enabled'=>true]);
+    fundedCreditRefundFixture($this,true);
+    $path='/api/admin/payments/'.$this->payment->id.'/refund';
+    $body=['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit'];
+    $this->postJson($path,$body)->assertOk();
+    $this->postJson($path,$body)->assertOk();
+    $lot=\App\Models\CustomerBookingCredit::sole();
+    $credit=app(\App\Services\CustomerBookingCredit::class);
+    $decisions=app(\App\Services\RefundDecisions::class);
+    $check=app(\App\Services\PayoutReconciliation::class);
+    $provider=(int)$this->wallet->entries()->sum('amount_minor');
+    $view=fn()=>$credit->statement($this->customer)['balances'][0];
+    expect($view()['available_minor'])->toBe(0)->and($view()['decision_minor'])->toBe(10000)
+        ->and($credit->protectedPool()['awaiting_decision_minor'])->toBe(4000)
+        ->and($credit->protectedPool()['protected_minor'])->toBe(4000)
+        ->and(\App\Services\CustomerCreditBankRefunds::eligibleSource($lot))->toBeFalse()
+        ->and($lot->metadata)->not->toHaveKey('consented_by');
+    expect(fn()=>$check->requireCoverage(4999,1000,409,['customer_credit_pool'=>['protected_minor'=>0]]))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'Insufficient funds');
+    expect($check->requireCoverage(5000,1000)['remaining_minor'])->toBe(0);
+    expect(fn()=>$decisions->choose($this->owner,$lot->refund_id,$destination))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'original payer');
+    config(['refund_decisions.enabled'=>false]);
+    $result=$decisions->choose($this->customer,$lot->refund_id,$destination);
+    expect($decisions->choose($this->customer,$lot->refund_id,$destination))->toBe($result)
+        ->and($view()['available_minor'])->toBe($destination==='credit'?10000:0)
+        ->and($credit->protectedPool()['card_requested_minor'])->toBe($destination==='card'?4000:0)
+        ->and($credit->protectedPool()['protected_minor'])->toBe(4000)
+        ->and($credit->protectedPool()['unverified_reserves'])->toBe(0)
+        ->and((int)$this->wallet->entries()->sum('amount_minor'))->toBe($provider)
+        ->and(\App\Services\CustomerCreditBankRefunds::eligibleSource($lot->fresh()))->toBeFalse();
+    expect(fn()=>$decisions->choose($this->customer,$lot->refund_id,$destination==='credit'?'card':'credit'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'no longer awaiting');
+    $this->actingAs($this->admin)->postJson('/api/admin/customer-wallets/credits/'.$lot->id.'/bank-refund',[
+        'amount_minor'=>10000,'request_key'=>(string)\Illuminate\Support\Str::uuid(),'reason'=>'No manual conversion allowed'])->assertStatus(422);
+})->with(['credit','card']);
+
+it('blocks payouts when an approved decision loses its reserve',function(){
+    config(['refund_decisions.enabled'=>true]);
+    fundedCreditRefundFixture($this);
+    $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),
+        'reason'=>'requested_by_customer','requested_for'=>'bookboll','delivery_method'=>'bookboll_credit'])->assertOk();
+    \App\Models\CustomerBookingCredit::sole()->update(['amount_minor'=>3999]);
+    expect(fn()=>app(\App\Services\PayoutReconciliation::class)->requireCoverage(999999,1))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class,'unresolved refund');
+});
+
+it('reserves legacy pending returns and fails closed without AUD evidence',function(){
+    fundedCreditRefundFixture($this);
+    $r=\App\Models\PaymentRefund::create(['charge_id'=>$this->payment->charge_id,'source_payment_id'=>$this->payment->id,
+        'payment_ids'=>[$this->payment->id],'booking_scope'=>0,'idempotency_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'requested_by'=>$this->admin->id,'requested_for'=>'customer','reason'=>'requested_by_customer','policy_version'=>3,
+        'delivery_method'=>'online','status'=>'unknown','amount_minor'=>10000,'currency'=>'QAR','before'=>[]]);
+    $this->payment->forceFill(['payment_refund_id'=>$r->id])->saveQuietly();
+    $checks=app(\App\Services\PayoutReconciliation::class);
+    expect($checks->review(4000)['pending_refund_minor'])->toBe(4000)
+        ->and($checks->review(4000)['remaining_minor'])->toBe(0)
+        ->and(fn()=>$checks->requireCoverage(4000,1))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $this->payment->forceFill(['processing_cost'=>null])->saveQuietly();
+    expect($checks->review(10000)['unverified_refunds'])->toBe(1)
+        ->and(fn()=>$checks->requireCoverage(10000,1))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $r->update(['status'=>'failed']);
+    expect($checks->requireCoverage(10000,1)['remaining_minor'])->toBe(9999);
+});
+
 it('credit-only policy converts unused credit to card once without a second provider debit',function(){
     fundedCreditRefundFixture($this,true);
     $this->postJson('/api/admin/payments/'.$this->payment->id.'/refund',['fingerprint'=>refundPreviewForTest(),'reason'=>'requested_by_customer','requested_for'=>'provider','delivery_method'=>'bookboll_credit'])->assertOk();

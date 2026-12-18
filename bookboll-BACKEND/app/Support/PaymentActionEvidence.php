@@ -10,11 +10,14 @@ final class PaymentActionEvidence
 {
     public static function refund(PaymentRefund $refund): array
     {
+        $decision = $refund->credit_context['decision']['state'] ?? null;
+        $credited = $refund->delivery_method==='bookboll_credit' && in_array($decision,[null,'credit_accepted'],true);
         return [
             'id'=>$refund->stripe_refund_id, 'status'=>$refund->status,
+            'decision_state'=>$decision,
             'delivery_method'=>$refund->delivery_method??'online',
-            'credit_amount_minor'=>$refund->delivery_method==='bookboll_credit'?$refund->amount_minor:null,
-            'credit_currency'=>$refund->delivery_method==='bookboll_credit'?$refund->currency:null,
+            'credit_amount_minor'=>$credited?$refund->amount_minor:null,
+            'credit_currency'=>$credited?$refund->currency:null,
             'amount'=>Money::toMajor($refund->amount_minor, $refund->currency), 'currency'=>$refund->currency,
             'requested_at'=>$refund->created_at?->toIso8601String(), 'updated_at'=>$refund->synced_at?->toIso8601String(),
             'receipt_url'=>StripeDocumentLink::sanitize($refund->receipt_url), 'reason'=>$refund->reason,

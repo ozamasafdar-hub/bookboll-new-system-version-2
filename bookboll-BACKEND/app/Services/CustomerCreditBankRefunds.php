@@ -63,7 +63,7 @@ final class CustomerCreditBankRefunds
     public static function eligibleSource(Credit $credit): bool
     {
         $payment=$credit->payment;
-        return $credit->source_type==='refund_credit' && $payment?->method==='online'
+        return $credit->source_type==='refund_credit' && empty($credit->metadata['decision_required']) && $payment?->method==='online'
             && $payment->charge_id && empty($payment->financial_context['stripe_account_id'])
             && (int)$credit->user_id>0 && (int)$payment->user_id===(int)$credit->user_id
             && $credit->refund_id && (int)$credit->refund_id===(int)$payment->payment_refund_id

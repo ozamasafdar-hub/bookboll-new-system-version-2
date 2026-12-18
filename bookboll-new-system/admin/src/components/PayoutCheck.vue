@@ -41,7 +41,7 @@ const time = computed(() => new Date(props.review.checked_at).toLocaleString(und
           <dt>{{ label }}</dt><dd>{{ money(value) }}</dd>
         </div>
       </dl>
-      <small v-if="manual">Keep the reserved amount in the bank after this transfer. No bank balance was checked.</small>
+      <small v-if="manual && !checked">Bank balance unverified. Keep all protected funds in reserve.</small>
       <small v-else-if="checked"><template v-if="review.max_debit_minor != null">The payout limit is the lower of free bank cash and available Bookboll earnings. </template>Wise sandbox · {{ time }}. Funds are checked again before transfer.</small>
       <small v-else>The bank balance is unverified. Ledger figures alone do not confirm coverage.</small>
     </details>

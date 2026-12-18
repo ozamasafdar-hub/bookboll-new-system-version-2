@@ -109,11 +109,16 @@ class CustomerBookingCredit
 
     private function ready(Credit $credit): bool
     {
+        $decision = RefundDecisions::state($credit);
+        if (!in_array($decision, [null, 'credit_accepted'], true)) return false;
         $p=$credit->payment;
         if (($credit->metadata['funding']??null)==='credit_transfer') return !$credit->blocked_at && !$credit->revoked_at
             && $credit->available_at->lte(now()) && $credit->amount_minor>0 && $this->banked($credit) && !$this->loss($credit);
         if ($credit->source_type==='refund_credit') return !$credit->blocked_at && !$credit->revoked_at
-            && $credit->available_at->lte(now()) && $credit->currency==='AUD' && $credit->amount_minor>0
+            // Acceptance itself releases an immediately funded refund. Legacy
+            // scheduled credit still observes its original availability date.
+            && ($decision === 'credit_accepted' || $credit->available_at->lte(now()))
+            && $credit->currency==='AUD' && $credit->amount_minor>0
             && !empty($credit->metadata['funded_at']) && $p?->paymentRefund?->delivery_method==='bookboll_credit'
             && $p?->paymentRefund?->status==='succeeded' && (self::reservesReceipt($credit) || $this->banked($credit));
         return !$credit->blocked_at && $credit->available_at->lte(now()) && $p?->status === 'paid'
@@ -161,19 +166,26 @@ class CustomerBookingCredit
             $native=$this->nativeBreakdown($c, $returns);
             $nativeLoss=$native['reversed_minor'];
             $remaining=$native['remaining_minor'];
+            $decision = RefundDecisions::state($c);
+            $heldForChoice = !in_array($decision, [null, 'credit_accepted'], true);
             $key=($this->ready($c) && $this->banked($c)) || $audRemaining<0 ? 'available_minor':'pending_minor';
             $backing[$key]+=$audRemaining;
             foreach(['reserved','spent','refund_pending'] as $state) $backing[$state.'_minor']+=(int)$c->uses->where('state',$state)->sum('amount_minor');
             $balance=&$balances[$nativeCurrency];
             if (!$balance) $balance=['currency'=>$nativeCurrency,'factor'=>Money::factor($nativeCurrency),'available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0];
-            $balance[$this->ready($c) || $remaining<0 ? 'available_minor':'pending_minor'] += $remaining;
+            if ($heldForChoice) {
+                $balance['decision_minor']=($balance['decision_minor']??0)+$remaining;
+            } else {
+                $balance[$this->ready($c) || $remaining<0 ? 'available_minor':'pending_minor'] += $remaining;
+            }
             $balance['reserved_minor']+=$native['reserved_minor'];
             $balance['spent_minor']+=$native['spent_minor'];
             $balance['refund_pending_minor']+=$native['pending_card_minor']+$native['restoring_minor'];
             $entries[]=['id'=>$c->id,'event_id'=>$c->game_id,'source_type'=>$c->source_type,'refund_id'=>$c->refund_id,
                 'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
                 'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),
-                'available_at'=>$c->available_at->toIso8601String(),'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($this->ready($c)?'available':'pending')),
+                'decision_state'=>$decision, 'available_at'=>$heldForChoice?null:$c->available_at->toIso8601String(),
+                'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($heldForChoice?$decision:($this->ready($c)?'available':'pending'))),
                 'created_at'=>$c->created_at->toIso8601String(),
                 'bank_refunds'=>$c->bankRefunds->map->only(['id','amount_minor','currency','status','created_at'])->values()->all()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
@@ -415,7 +427,11 @@ class CustomerBookingCredit
      * Moving credit between available and reserved never changes company cash. */
     public function protectedPool(): array
     {
-        $pool=['outstanding_minor'=>0,'cleared_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'card_pending_minor'=>0,'return_pending_minor'=>0];
+        // Decision holds are a breakdown of pending funds, never an extra debit.
+        $pool=['outstanding_minor'=>0,'cleared_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'card_pending_minor'=>0,'return_pending_minor'=>0,
+            'awaiting_decision_minor'=>0,'card_requested_minor'=>0,'unverified_reserves'=>0];
+        $held = [];
+        $issued = [];
         foreach (Credit::with(['payment.paymentRefund','uses','game','request','bankRefunds'])->get() as $credit) {
             $used=(int)$credit->uses->whereIn('state',['spent','refund_pending'])->sum('amount_minor');
             $bank=$credit->bankRefunds->whereNotIn('status',['failed','canceled']);
@@ -425,8 +441,35 @@ class CustomerBookingCredit
             $reserved=min($remaining,(int)$credit->uses->where('state','reserved')->sum('amount_minor'));
             $pool['reserved_minor']+=$reserved;
             $pool['outstanding_minor']+=$remaining;
+            $state=RefundDecisions::state($credit);
+            if ($state) {
+                $issued[$credit->refund_id]=($issued[$credit->refund_id]??0)+$credit->amount_minor;
+                if ($credit->user_id != $credit->payment?->user_id || $credit->currency !== 'AUD'
+                    || $credit->payment?->paymentRefund?->status !== 'succeeded') $pool['unverified_reserves']++;
+            }
+            if ($state && $state !== 'credit_accepted') {
+                if (!in_array($state, ['awaiting_decision','card_requested'],true)) {
+                    $pool['unverified_reserves']++;
+                } else {
+                    $pool[$state.'_minor']+=$remaining;
+                    $held[$credit->refund_id]=($held[$credit->refund_id]??0)+$remaining;
+                }
+            }
+            if ($credit->amount_minor <= 0 && !$credit->revoked_at && $credit->payment?->status === 'paid') {
+                $pool['unverified_reserves']++;
+            }
             $bucket=$remaining && $this->ready($credit) && $this->banked($credit) ? 'cleared_minor' : 'pending_minor';
             $pool[$bucket]+=$remaining-$reserved;
+        }
+        // Check the approval independently so a missing lot cannot silently release its backing.
+        foreach (\App\Models\PaymentRefund::whereNotNull('credit_context->decision->state')
+            ->get(['id','credit_context']) as $refund) {
+            $decision = $refund->credit_context['decision'];
+            $expected = (int)($decision['backing_minor']??0);
+            if ($expected <= 0 || ($issued[$refund->id]??0) !== $expected
+                || ($decision['state'] !== 'credit_accepted' && ($held[$refund->id]??0) !== $expected)) {
+                $pool['unverified_reserves']++;
+            }
         }
         $pool['protected_minor']=$pool['outstanding_minor']+$pool['card_pending_minor']+$pool['return_pending_minor'];
         return $pool;
