@@ -301,7 +301,7 @@ describe('the admin listing form writes both flags', function () {
             'slot_duration'           => 1,
             'online_payment'          => 0,
             'allow_multiple_bookings' => 0,
-            'payment_options'         => ['cash_on_arrival' => 1],
+            'payment_options'         => ['cash_on_arrival' => 0],
             'amenities'               => [],
             'schedule'                => $schedule,
         ];

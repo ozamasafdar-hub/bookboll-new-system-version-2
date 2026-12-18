@@ -65,6 +65,20 @@ it('only lets the owner connect their own business and scopes the connection lis
     config(['preview.workspace'=>true]);
     $this->postJson("/api/admin/payment-connections/{$b->id}/connect")->assertStatus(409);
 });
+it('keeps Stripe setup closed for wallet businesses and non-owner roles',function () {
+    [$owner,$business]=stripeBusiness();
+    $manager=User::factory()->create(['status'=>User::ACTIVE]);
+    $manager->assignRole('facility_admin');
+    BusinessMembership::create(['user_id'=>$manager->id,'business_id'=>$business->id,'role'=>'facility_admin','status'=>'active','scope'=>'all']);
+    foreach ([$manager,$owner] as $actor) {
+        config(['business_wallet.enabled'=>$actor->is($owner)]);
+        $this->actingAs($actor)->getJson('/api/admin/payment-connections')->assertForbidden();
+        $this->postJson("/api/admin/payment-connections/{$business->id}/connect")->assertForbidden();
+        $this->postJson("/api/admin/payment-connections/{$business->id}/refresh")->assertForbidden();
+    }
+    expect(DB::table('business_connect_states')->count())->toBe(0);
+});
+
 it('consumes the OAuth state once and verifies account capabilities',function () {
     [$u,$b]=stripeBusiness(); $this->actingAs($u);
     $url=$this->postJson("/api/admin/payment-connections/{$b->id}/connect")->assertOk()->json('data.url'); parse_str(parse_url($url,PHP_URL_QUERY),$query);

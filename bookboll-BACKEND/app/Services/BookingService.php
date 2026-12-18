@@ -5038,7 +5038,7 @@ class BookingService
         $listing  = $this->mapDashboardListing($booking->listing);
         $location = $this->mapDashboardLocation($booking->venue);
 
-        $payments = $booking->payments->map(fn(Payment $p) => $this->mapDashboardPayment($p, $payCur))->values();
+        $payments = $this->dashboardPayments($booking);
 
         $auditLogs = AuditLog::query()
             ->where('resource', 'booking')
@@ -5697,7 +5697,7 @@ class BookingService
             return sendSuccess('Payment collected', [
                 'collected_payment_id' => (string)$payment->id,
                 'booking'    => $this->mapDashboardBooking($booking),
-                'payments'   => $booking->payments->map(fn(Payment $p) => $this->mapDashboardPayment($p, $booking->venue ? $this->venueCurrency($booking->venue) : null))->values(),
+                'payments'   => $this->dashboardPayments($booking),
                 'audit_logs' => $auditLogs,
             ]);
         } catch (Exception $e) {
@@ -5984,6 +5984,13 @@ class BookingService
     private function mayAccessDashboardBooking(Booking $booking, ?User $actor = null): bool
     {
         return AccessScope::canAccessBooking($actor ?? auth()->user(), $booking);
+    }
+
+    /** Both booking drawers prefer the original payment, then the booking's stamped currency. */
+    protected function dashboardPayments(Booking $booking): \Illuminate\Support\Collection
+    {
+        $fallback = $booking->currency ?: ($booking->venue ? $this->venueCurrency($booking->venue) : null);
+        return $booking->payments->map(fn(Payment $p) => $this->mapDashboardPayment($p, $fallback))->values();
     }
 
     protected function mapDashboardPayment(Payment $p, ?string $currencyFallback = null): array

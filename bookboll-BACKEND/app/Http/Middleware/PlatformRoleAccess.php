@@ -34,6 +34,9 @@ class PlatformRoleAccess
         }
         if($read && in_array($path,['reference-data','settings','mobile-app-status'],true))return $next($r);
         if(preg_match('#^(roles|business-support|payment-connections|platform-fees|security|tracking|email-sender|whatsapp)(/|$)#',$path))abort(403,'This action requires Superadmin.');
+        if (preg_match('#^payments/[0-9]+/review(?:-preview)?$#', $path)) {
+            abort_unless(\App\Support\PaymentRefundAccess::allows($u),403,'Only platform admins can resolve payment reviews.');
+        }
         if(str_starts_with($path,'bookboll-balance')) {
             abort_unless(in_array($role,['admin','country_admin'],true) && AccessScope::isGlobal($u),403,'Platform treasury requires entire-platform administration access.');
             abort_unless($u->hasCapability($read?C::VIEW_WALLET:C::MANAGE_PAYOUTS),403);

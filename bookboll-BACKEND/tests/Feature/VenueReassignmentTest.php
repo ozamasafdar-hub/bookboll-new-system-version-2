@@ -70,7 +70,14 @@ it('restricts changes to superadmins and active destinations',function(){
 });
 it('keeps new operators limited to fulfillment while the original owner retains arrival collection',function(){
     $b=reassignmentBooking($this);
+    $legacy=\App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::forceCreate([
+        'booking_id'=>$b->id,'user_id'=>$b->user_id,'payment_id'=>'QA-LEGACY-TRANSFER','method'=>'online',
+        'type'=>'full','amount'=>100,'currency'=>'QAR','status'=>'paid','financial_context'=>null,
+    ]));
     reassignmentCommit($this,reassignmentReview($this,$this->destination->id)->assertOk())->assertOk();
+    $reports=app(\App\Services\PaymentReportService::class);
+    expect($reports->authorizedQuery($this->oldOwner)->whereKey($legacy)->exists())->toBeTrue()
+        ->and($reports->authorizedQuery($this->newOwner)->whereKey($legacy)->exists())->toBeFalse();
     $this->actingAs($this->newOwner)->getJson('/api/admin/bookings/'.$b->id.'/crm')->assertOk()
         ->assertJsonPath('data.booking.fulfillment_only',true)->assertJsonMissingPath('data.booking.total_price')->assertJsonPath('data.payments',[]);
     expect(AccessScope::canCollectBooking($this->oldOwner,$b))->toBeTrue()->and(AccessScope::canCollectBooking($this->newOwner,$b))->toBeFalse();

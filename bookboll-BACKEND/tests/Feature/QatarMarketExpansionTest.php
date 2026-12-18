@@ -71,6 +71,7 @@ test('programs in Qatar expand to all cities in Qatar', function () {
     ]);
 
     ClassProgram::create([
+        'monthly_price' => 100,
         'name' => 'Doha Junior Academy',
         'venue_id' => $venueDoha->id,
         'status' => 'active',
@@ -79,6 +80,7 @@ test('programs in Qatar expand to all cities in Qatar', function () {
     ]);
 
     ClassProgram::create([
+        'monthly_price' => 100,
         'name' => 'Wakrah Adult Coaching',
         'venue_id' => $venueWakrah->id,
         'status' => 'active',

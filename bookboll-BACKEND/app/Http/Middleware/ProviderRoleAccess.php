@@ -22,7 +22,17 @@ class ProviderRoleAccess
         if ($r->is('api/business/*')) return $next($r); // Business controllers enforce ownership and capabilities.
         $path=preg_replace('#^api/admin/?#','',$r->path());
         $group=explode('/',$path)[0];
-        if (preg_match('#^(bookboll-balance|customer-wallets|wallet-payouts|data-room|roles|business-support|payment-connections|platform-fees|security|countries|cities|states|geography|commission-rates|loyalty-programs|audit-logs|approvals|registrations)(/|$)#',$path)) abort(403,'This action is available to the platform team only.');
+        // Personal app endpoints check audience and ownership in MobileAppAdoptionService.
+        if (in_array($path, ['mobile-app/sessions','mobile-app-preferences','mobile-app/adoption-report'], true)) return $next($r);
+        if ($group === 'payment-connections') {
+            // Legacy Stripe Connect setup is unavailable for wallet-based settlement.
+            abort_unless(!config('business_wallet.enabled') && $role === 'provider_admin' && $u->hasCapability(C::MANAGE_PAYOUTS)
+                && !AccessScope::pinnedVenueIds($u) && !AccessScope::pinnedListingIds($u) && !AccessScope::pinnedProgramIds($u)
+                && preg_match('#^payment-connections(?:/[0-9]+/(?:connect|refresh))?$#', $path),403);
+            // ProviderStripeService also checks the target business before any write.
+            return $next($r);
+        }
+        if (preg_match('#^(bookboll-balance|customer-wallets|wallet-payouts|data-room|roles|business-support|platform-fees|security|countries|cities|states|geography|commission-rates|loyalty-programs|audit-logs|approvals|registrations)(/|$)#',$path)) return sendError('This action is available to the platform team only.', [], 403);
         if (preg_match('#(^|/)(export|download|receipt|invoice|generate-invoice|fee-report)(/|$)#',$path) || $r->boolean('export') || $r->boolean('download')) {
             $export=match($group){'provider-rewards'=>C::EXPORT_REWARDS,'bookings'=>C::EXPORT_BOOKINGS,'customers','marketing'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions','offline-membership-receipts'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,'listings','venues','programs','class-programs','membership-listings'=>C::EXPORT_CATALOG,default=>C::EXPORT_PAYMENTS};
             abort_unless($u->hasCapability($export),403,'Export permission is required.');
@@ -48,6 +58,11 @@ class ProviderRoleAccess
             'site-blog','website-blog'=>[C::MANAGE_WEBSITE_BLOG,C::MANAGE_WEBSITE_BLOG],
             default=>null,
         };
+        if (preg_match('#^marketing/campaigns(?:/|$)#', $path)
+            || in_array($path, ['whatsapp/campaign-readiness','whatsapp/campaign-templates'], true)) {
+            $caps = [C::MANAGE_CUSTOMERS, C::MANAGE_CUSTOMERS];
+        }
+        if (preg_match('#^payments/[0-9]+/review(?:-preview)?$#', $path)) abort(403, 'Only platform admins can resolve payment reviews.');
         if (!$read && (str_starts_with($path,'subscriptions/programs') || in_array($group,['membership-plans','membership-classes','membership-schedule'],true))) $caps=[C::MANAGE_LISTINGS,C::MANAGE_LISTINGS];
         if ($read && $path==='promocodes/options') $caps=[C::MANAGE_BOOKINGS,C::MANAGE_BOOKINGS];
         if (preg_match('#/(refund|refund-preview|refund-review|refund-refresh)$#',$path)) abort(403, 'Arrange any refund directly with the customer offline.');
@@ -71,6 +86,7 @@ class ProviderRoleAccess
             foreach (array_unique(array_filter($ids)) as $id) {
                 $booking=Booking::findOrFail($id);
                 $method=$read?'canReadBooking':($collect?'canCollectBooking':'canAccessBooking');
+                if ($read && $path === "bookings/{$id}/crm" && \App\Support\BookingFulfillment::allowed($u, $booking)) continue;
                 abort_unless(AccessScope::$method($u,$booking),403,'This booking is outside your assigned access.');
             }
             if (preg_match('#^payments/(\d+)(?:/|$)#',$path,$m)) app(\App\Services\PaymentReportService::class)->authorizedQuery($u)->findOrFail((int)$m[1]);

@@ -1,7 +1,7 @@
 <?php
 
 /**
- * The "Other pending payments" list names the currency each amount is in.
+ * The booking drawer names the currency each amount is in.
  *
  * The mapper used to send a hardcoded empty currency, so the dashboard applied
  * its own AED fallback to every row — a Lahore booking in PKR and a Doha one in
@@ -46,13 +46,14 @@ function pendPayment(Booking $b, array $attrs = []): Payment
     ]);
 }
 
-/** The mapper's rows, keyed by payment id. */
+/** Exercise the current drawer mapping on real payment rows with eager-loaded venues. */
 function otherPending(Booking $current): array
 {
-    $m = new ReflectionMethod(BookingService::class, 'mapDashboardOtherPending');
-    $m->setAccessible(true);
-
-    return collect($m->invoke(app(BookingService::class), $current))->keyBy('id')->all();
+    $mapper = new ReflectionMethod(BookingService::class, 'dashboardPayments');
+    $service = app(BookingService::class);
+    return Booking::with(['payments', 'venue'])->whereKeyNot($current->id)->get()
+        ->flatMap(fn ($booking) => $mapper->invoke($service, $booking))
+        ->keyBy('id')->all();
 }
 
 it('names each pending amount in the currency it was actually charged in', function () {

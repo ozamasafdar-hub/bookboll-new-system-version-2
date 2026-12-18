@@ -61,8 +61,9 @@ it('does not let a venue-restricted manager widen staff access while editing',fu
     $owner=lifecycleUser('provider_admin');$b=lifecycleBusiness($owner);$manager=lifecycleMember($b);$staff=lifecycleMember($b,'staff');
     $one=Venue::forceCreate(['name'=>'One','business_id'=>$b->id]);$two=Venue::forceCreate(['name'=>'Two','business_id'=>$b->id]);
     $manager->update(['assigned_location_ids'=>[$one->id]]);
-    $this->actingAs($manager)->putJson('/api/admin/users/'.$staff->id,['assigned_location_ids'=>[$two->id]])->assertUnprocessable();
-    $this->putJson('/api/admin/users/'.$staff->id,['assigned_location_ids'=>[]])->assertUnprocessable();
+    $this->actingAs($manager)->putJson('/api/admin/users/'.$staff->id,['assigned_location_ids'=>[$two->id]])->assertForbidden();
+    $this->putJson('/api/admin/users/'.$staff->id,['assigned_location_ids'=>[]])->assertForbidden();
+    expect($staff->fresh()->assigned_location_ids)->toBeEmpty();
 });
 
 it('returns canonical membership and legacy venue pins on login and session refresh', function () {
@@ -126,7 +127,7 @@ it('enforces each provider role on team and booking actions', function ($role,$t
     ['facility_admin',true,true],['provider_supervisor',false,true],['staff',false,true],['provider_viewer',false,false],
 ]);
 
-it('transfers owned venues and reconciles receipts into businesses from both creation paths', function ($path) {
+it('transfers operations without assigning historical Bookboll receipts to either business creation path', function ($path) {
     $actor=lifecycleUser();
     if($path==='self_signup') {
         $owner=lifecycleUser('customer'); $id=lifecycleSignup($owner)->assertSuccessful()->json('data.business.id');
@@ -149,14 +150,19 @@ it('transfers owned venues and reconciles receipts into businesses from both cre
         if($type==='deposit') Payment::create(['booking_id'=>$booking->id,'user_id'=>$owner->id,'payment_id'=>'qa-'.uniqid(),'type'=>'remaining','method'=>'cash','status'=>'pending','amount'=>80,'currency'=>'QAR']);
     }
     $preview=$this->actingAs($actor)->postJson("/api/admin/venues/{$v->id}/transfer-preview",[
-        'business_id'=>$id,'effective_from'=>'2026-11-17','history_mode'=>'legacy_deposit_fee','arrival_policy'=>'keep_pending','from_date'=>'2026-11-01','to_date'=>'2026-11-16',
+        'business_id'=>$id,'effective_at'=>now()->toIso8601String(),'program_ids'=>[],'arrival_collection'=>'original_business',
     ])->assertOk()->json('data');
-    expect($preview['blockers'])->toBeEmpty();
+    expect($preview['impact']['blockers'])->toBeEmpty();
     $this->postJson("/api/admin/venues/{$v->id}/transfers",['preview_token'=>$preview['preview_token'],'idempotency_key'=>'qa-transfer-'.$path])->assertOk();
     expect($v->fresh()->business_id)->toBe($id)->and(AccessScope::allowedVenueIds($owner->fresh()))->toContain($v->id);
-    $report=$this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data.summary.0');
-    foreach(['platform_fees'=>20,'bookboll_received'=>20,'provider_received'=>30,'provider_pending'=>150] as $key=>$value) expect((float)$report[$key])->toBe((float)$value);
-    $this->actingAs($owner->fresh())->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->assertJsonPath('data.perspective','provider')->assertJsonPath('data.summary.0.provider_pending',150);
+    // Legacy receipts without an allocation stay in platform review. Transferring
+    // future operations must never fabricate the former deposit-fee split.
+    $report=$this->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->json('data');
+    expect($report['review_count'])->toBe(4)->and($report['summary'])->toBe([])
+        ->and(collect($report['payments']['data'])->sum('amount'))->toEqual(200);
+    $this->actingAs($owner->fresh())->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()
+        ->assertJsonPath('data.perspective','provider')->assertJsonPath('data.payments.total',0)
+        ->assertJsonPath('data.summary',[]);
     $other=lifecycleUser('provider_admin'); lifecycleBusiness($other);
     $this->actingAs($other)->getJson('/api/admin/payments/dashboard?report_version=2')->assertOk()->assertJsonPath('data.summary',[]);
 })->with(['self_signup','superadmin_invite']);

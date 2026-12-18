@@ -28,19 +28,31 @@ final class PaymentReportService
         $query = Payment::query();
         if ($pins=AccessScope::pinnedListingIds($actor)) $query->where(fn($q)=>$q->whereNull('booking_id')->orWhereHas('booking',fn($b)=>$b->whereIn('listing_id',$pins)));
         if ($pins=AccessScope::pinnedProgramIds($actor)) $query->where(fn($q)=>$q->where(fn($w)=>$w->whereNull('subscription_id')->where(fn($s)=>$s->whereNull('source_type')->orWhere('source_type','!=','membership')))->orWhereHas('subscription',fn($s)=>$s->whereIn('program_id',$pins))->orWhereIn('financial_context->program_id',$pins));
+        // Older receipts have no payment snapshot. A transfer freezes their seller
+        // in the booking contract, even when the venue now belongs to someone else.
+        $contracts = !$platform && $businessId && \Illuminate\Support\Facades\Schema::hasTable('financial_contracts');
+        $bookingContract = fn ($q) => $q->selectRaw('1')->from('financial_contracts as fc')
+            ->where('fc.subject_type','booking')->whereColumn('fc.subject_id','payments.booking_id');
+        $originalSeller = fn ($q) => $bookingContract($q)->where('fc.original_operator','provider')
+            ->where('fc.original_business_id',$businessId);
         if ($venueIds !== null) {
             $programIds = AccessScope::scopedProgramIds($actor, $venueIds);
             $historicalOwner = !$platform && $businessId && $actor->hasRole('provider_admin');
-            $query->where(function ($q) use ($venueIds, $programIds, $historicalOwner, $businessId) {
+            $query->where(function ($q) use ($venueIds, $programIds, $historicalOwner, $businessId, $contracts, $originalSeller) {
                 $q->whereHas('booking', fn ($b) => $b->whereIn('venue_id', $venueIds))
                     ->orWhereHas('subscription', fn ($s) => $s->whereIn('program_id', $programIds))
                     ->orWhere(fn($m)=>$m->where('source_type','membership')->whereIn('financial_context->program_id',$programIds))
                     ->orWhere(fn($w)=>$w->where('source_type','wallet_fee')->whereIn('financial_context->venue_id',$venueIds));
-                if ($historicalOwner) $q->orWhere('financial_context->business_id', $businessId);
+                if ($historicalOwner) {
+                    $q->orWhere('financial_context->business_id', $businessId);
+                    if ($contracts) $q->orWhere(fn ($legacy) => $legacy->whereNull('financial_context')->whereExists($originalSeller));
+                }
             });
         }
         if (!$platform && \Illuminate\Support\Facades\Schema::hasColumn('payments', 'financial_context')) {
-            $query->where(fn ($q) => $q->whereNull('financial_context')
+            $query->where(fn ($q) => $q->where(fn ($legacy) => $legacy->whereNull('financial_context')
+                ->when($contracts, fn ($rows) => $rows->where(fn ($scope) => $scope
+                    ->whereNotExists($bookingContract)->orWhereExists($originalSeller))))
                 ->orWhere('financial_context->business_id', $businessId ?? -1));
         }
         return $query;

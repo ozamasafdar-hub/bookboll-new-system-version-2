@@ -26,7 +26,7 @@ uses(RefreshDatabase::class);
  */
 function headersFor(string $path = '/api/marketplace/countries', bool $secure = false): array
 {
-    $url = ($secure ? 'https://localhost' : '').$path;
+    $url = ($secure ? 'https://localhost' : 'http://localhost').$path;
 
     $response = test()->withHeader('Accept', 'application/json')->get($url);
 

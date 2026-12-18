@@ -69,11 +69,27 @@ function parityResponse(User $actor,array $criteria=[],bool $analytics=false): a
     $request->attributes->set('payment_report_building',true);
     $expected=(new LegacyPaymentReportService)->dashboard($request,false,$analytics)->getData(true)['data'];
     $actual=(new PaymentReportService)->dashboard($request,false,$analytics)->getData(true)['data'];
-    // The frozen builder predates the additive company net-earnings columns.
+    // The frozen builder predates company earnings and fee classifications.
     // Preserve exact parity for every original receipt and financial field.
     $comparison=$actual;
-    foreach ($comparison['payments']['data'] as &$row) foreach (['bookboll_net_amount','bookboll_pending_amount','bookboll_processing_pending','bookboll_wallet_net_estimate'] as $key) unset($row[$key]);
-    unset($row);
+    expect($comparison['filter_options']['fee_kinds'])->toContain('booking_platform_fee','membership_platform_fee','event_fee');
+    unset($comparison['filter_options']['fee_kinds']);
+    // A group may contain full nested receipt rows as well as its top-level payment.
+    // Remove only extensions absent from the historical contract at the same path.
+    $originalFields = function (array $actualRow, array $oldRow) use (&$originalFields): array {
+        foreach ($actualRow as $key => $value) {
+            if (is_array($value) && is_array($oldRow[$key] ?? null)) {
+                $actualRow[$key] = $originalFields($value, $oldRow[$key]);
+            } elseif (!array_key_exists($key, $oldRow) && in_array($key, [
+                'fee_kind', 'fee_kind_label', 'collection_fee', 'retained_platform_fee',
+                'bookboll_net_amount','bookboll_pending_amount','bookboll_processing_pending','bookboll_wallet_net_estimate',
+            ], true)) {
+                unset($actualRow[$key]);
+            }
+        }
+        return $actualRow;
+    };
+    $comparison = $originalFields($comparison, $expected);
     expect($comparison)->toBe($expected);
     return $actual;
 }

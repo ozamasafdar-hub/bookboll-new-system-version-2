@@ -36,7 +36,7 @@ it('refuses a super-admin-only route to a token caller with a 403, never a 500',
     // No Accept header: the branch that used to try a session logout.
     $this->actingAs(larUser('facility_admin'))->get('/api/admin/roles')
         ->assertStatus(403)
-        ->assertJson(['message' => 'Forbidden. You do not have the required role.']);
+        ->assertJson(['message' => 'This action is available to the platform team only.']);
 });
 
 it('still serves the super-admin-only routes to a super admin', function () {

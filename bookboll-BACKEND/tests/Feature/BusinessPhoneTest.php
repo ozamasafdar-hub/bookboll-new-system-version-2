@@ -46,16 +46,24 @@ it('persists admin-created contact numbers and retries do not overwrite them',fu
     expect(Business::count())->toBe(1)->and($actor->fresh()->phone)->toBe('+97455509999');
 });
 
-it('lets only superadmins edit another business contact including ownerless businesses',function ($role) {
+it('allows platform administrators to edit in-scope business contacts including ownerless businesses',function ($role) {
     $b=phoneBusiness();$this->actingAs(phoneActor($role));
     $result=$this->putJson('/api/admin/businesses/'.$b->id.'/contact',['phone'=>'+974 5550 0002']);
-    if ($role==='super_admin') {
+    if (in_array($role,['super_admin','admin','country_admin'],true)) {
         $result->assertOk()->assertJsonPath('data.business.phone','+97455500002');
         expect($b->fresh()->phone)->toBe('+97455500002');
         $this->putJson('/api/admin/businesses/'.$b->id.'/contact',['phone'=>''])->assertUnprocessable();
         expect($b->fresh()->phone)->toBe('+97455500002');
     } else { $result->assertForbidden(); expect($b->fresh()->phone)->toBeNull(); }
 })->with(['super_admin','admin','country_admin','platform_staff','provider_admin','facility_admin','staff']);
+
+it('blocks a scoped administrator from changing an unrelated business phone', function () {
+    $actor=phoneActor('admin');
+    $b=phoneBusiness();
+    $actor->update(['assigned_business_ids'=>[$b->id+1], 'platform_scope_all'=>false]);
+    $this->actingAs($actor)->putJson('/api/admin/businesses/'.$b->id.'/contact',['phone'=>'+97455500002'])->assertNotFound();
+    expect($b->fresh()->phone)->toBeNull();
+});
 
 it('keeps provider contact edits within its own business and separate from personal details',function () {
     $owner=phoneActor('provider_admin');$mine=phoneBusiness($owner);$other=phoneBusiness();

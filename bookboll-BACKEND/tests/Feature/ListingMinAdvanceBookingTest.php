@@ -295,7 +295,7 @@ describe('the admin listing form round-trips the lead time', function () {
                 'allow_multiple_bookings' => 0,
                 'show_on_admin'           => 1,
                 'show_on_customer'        => 1,
-                'payment_options'         => ['cash_on_arrival' => 1],
+                'payment_options'         => ['cash_on_arrival' => 0],
                 'amenities'               => [],
                 'schedule'                => $schedule,
             ], $extra));

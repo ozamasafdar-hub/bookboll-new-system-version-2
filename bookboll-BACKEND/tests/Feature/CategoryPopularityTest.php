@@ -314,6 +314,8 @@ it('echoes the brand slug the storefront asked with, and never one it did not', 
         'status' => Business::STATUS_ACTIVE, 'plan' => 'free',
     ]);
 
+    $listing = popListing($this->lahore, 'sports', 'football');
+    Venue::whereKey($listing->venue_id)->update(['business_id'=>$business->id]);
     $scope = test()->withHeader('from', 'frontend-web')
         ->getJson("/api/marketplace/listings?brand_slug={$business->username}&city_id={$this->lahore->id}&city=Lahore&country_iso=PK")
         ->assertOk()->json('data.category_popularity_scope');
