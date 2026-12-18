@@ -5890,6 +5890,8 @@ class BookingService
             'base_price'     => $basePrice,
             'addon_total'    => $addonTotal,
             'total'          => (float) ($b->total_price ?? 0),
+            'provider_discount' => !empty($b->loyalty_policy['provider_rule_id']) || ($b->discount_amount > 0
+                && \App\Models\BookingOnlineCollection::where('booking_id',$b->id)->whereNotNull('payment_id')->where('context->reward_minor','>',0)->exists()),
             'discount'       => (float) ($b->discount_amount ?? 0),
             'amount_paid'    => $amountPaid,
             'notes'          => $b->notes ?: '',

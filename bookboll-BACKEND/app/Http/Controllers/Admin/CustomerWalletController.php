@@ -79,6 +79,9 @@ class CustomerWalletController extends Controller
             $meta=$source?->metadata??[];
             $entry['bank_refund_eligible']=$source && $entry['state']==='available' && $entry['remaining_minor']>0
                 && $entry['remaining_backing_aud_minor']>0 && \App\Services\CustomerCreditBankRefunds::eligibleSource($source);
+            if ($source?->payment && $source->source_type==='refund_credit') {
+                $entry['reward_sale']=\App\Services\RewardSettlement::forPayment($source->payment);
+            }
             $entry['payment_type']=$source?->payment?->source_type;
             $entry['card_eligible_minor'] = $entry['bank_refund_eligible'] ? $entry['remaining_minor'] : 0;
             if ($source?->payment?->charge_id && \App\Services\RefundReconciliation::allowed(request()->user())) {

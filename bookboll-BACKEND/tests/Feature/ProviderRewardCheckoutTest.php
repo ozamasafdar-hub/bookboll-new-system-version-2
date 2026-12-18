@@ -156,3 +156,65 @@ it('limits reward activity to the buyer or the actual owner and currency', funct
     $this->actingAs(User::factory()->create())->getJson('/api/customer/provider-rewards?business_id='.$this->venue->business_id)
         ->assertOk()->assertJsonCount(0,'data.accounts');
 });
+
+it('audits corrections once and reconciles refunds without buying points for cash', function(){
+    $sale = ($this->sale)(2);
+    $sale->payments()->update(['status'=>'paid']);
+    $sale->update(['payment_status'=>'fully_paid']);
+    $other = ($this->sale)(3,true);
+    $other->payments()->update(['status'=>'paid']);
+    $other->update(['payment_status'=>'fully_paid']);
+    $path='/api/admin/provider-rewards/';
+    $this->getJson($path.'analytics')->assertOk()->assertJsonPath('data.sales_minor',19500)
+        ->assertJsonPath('data.discount_minor',500)->assertJsonPath('data.returning',1);
+    $other->payments()->update(['status'=>'refunded']);
+    $this->getJson($path.'analytics')->assertOk()->assertJsonPath('data.restored',100)->assertJsonPath('data.reversed',95)
+        ->assertJsonPath('data.outstanding',100)->assertJsonPath('data.discount_minor',0);
+    $request=['currency'=>'QAR','customer'=>$this->buyer->id,'points'=>-30,'reason'=>'Duplicate award','request_id'=>(string)Str::uuid()];
+    foreach ([1,2] as $i) $this->postJson($path.'adjust',$request)->assertOk()->assertJsonPath('data.points',70);
+    $this->postJson($path.'adjust',['points'=>10]+$request)->assertStatus(409);
+    $this->postJson($path.'adjust',['points'=>-80,'request_id'=>(string)Str::uuid()]+$request)->assertStatus(422);
+    $this->postJson($path.'adjust',['points'=>30,'request_id'=>(string)Str::uuid()]+$request)->assertOk()->assertJsonPath('data.points',100);
+    $this->get($path.'export')->assertOk()->assertDownload('rewards-QAR.csv');
+});
+
+it('limits rewards by role, assigned service and explicit grants', function(string $role){
+    $b = ($this->sale)(2);
+    Role::findOrCreate($role,'web');
+    $actor=User::factory()->create(['status'=>'active']);
+    $actor->assignRole($role);
+    \App\Models\BusinessMembership::create(['user_id'=>$actor->id,'business_id'=>$this->venue->business_id,'role'=>$role,'scope'=>'all','status'=>'active']);
+    $path='/api/admin/provider-rewards';
+    $this->actingAs($actor)->getJson($path)->assertOk()->assertJsonPath('data.access.configure',$role==='facility_admin');
+    $this->getJson($path.'/activity')->assertOk()->assertJsonPath('data.accounts.0.id',$this->buyer->id);
+    $this->getJson($path.'/export')->assertForbidden();
+    $this->postJson($path.'/adjust',[])->assertForbidden();
+    $this->putJson($path,['published'=>false,'revision'=>1]+$this->rules)->assertForbidden();
+    $actor->forceFill(['assigned_listing_ids'=>[$this->listing->id+99],'custom_permissions'=>['grant'=>['export_rewards','adjust_points','configure_rewards']]])->save();
+    $this->actingAs($actor->fresh())->getJson($path.'/activity?customer='.$this->buyer->id)->assertNotFound();
+    $this->getJson($path.'/export')->assertForbidden();
+    $actor->forceFill(['assigned_listing_ids'=>[$this->listing->id]])->save();
+    $this->actingAs($actor->fresh())->getJson($path.'/activity?customer='.$this->buyer->id)->assertOk()->assertJsonPath('data.points',null);
+    $actor->forceFill(['assigned_listing_ids'=>[]])->save();
+    $this->actingAs($actor->fresh())->getJson($path)->assertOk()->assertJsonPath('data.access.configure',in_array($role,['provider_supervisor','facility_admin']))
+        ->assertJsonPath('data.access.adjust',$role==='facility_admin');
+})->with(['facility_admin','provider_supervisor','staff','provider_viewer']);
+
+it('keeps the card contribution separate from credit and points on a mixed refund',function(){
+    $sale=($this->sale)(2);
+    $sale->payments()->update(['status'=>'paid']);
+    $sale->update(['payment_status'=>'fully_paid']);
+    $next=($this->sale)(3,true);
+    $next->forceFill(['loyalty_policy'=>['provider_rule_id'=>1]])->save();
+    $card=$next->payments()->first();
+    $card->update(['method'=>'online','status'=>'paid','amount'=>65]);
+    $credit=$card->replicate();
+    $credit->forceFill(['payment_id'=>'mixed_credit','method'=>'account_credit','amount'=>30])->save();
+    $next->update(['payment_status'=>'fully_paid']);
+    expect(\App\Services\RewardSettlement::forPayment($card))->toMatchArray(['original'=>10000,'net'=>9500,'credit'=>3000,'card'=>6500,'discount'=>500]);
+    $read = fn () => $this->rewards->statement($this->buyer,$this->venue->business_id,'QAR');
+    $card->update(['status'=>'refunded']);
+    expect($read())->toMatchArray(['reversed'=>65,'restored'=>68,'points'=>98]);
+    $credit->update(['status'=>'refunded']);
+    expect($read())->toMatchArray(['reversed'=>95,'restored'=>100,'points'=>100]);
+});

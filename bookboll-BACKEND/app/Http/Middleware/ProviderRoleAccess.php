@@ -24,7 +24,7 @@ class ProviderRoleAccess
         $group=explode('/',$path)[0];
         if (preg_match('#^(bookboll-balance|customer-wallets|wallet-payouts|data-room|roles|business-support|payment-connections|platform-fees|security|countries|cities|states|geography|commission-rates|loyalty-programs|audit-logs|approvals|registrations)(/|$)#',$path)) abort(403,'This action is available to the platform team only.');
         if (preg_match('#(^|/)(export|download|receipt|invoice|generate-invoice|fee-report)(/|$)#',$path) || $r->boolean('export') || $r->boolean('download')) {
-            $export=match($group){'bookings'=>C::EXPORT_BOOKINGS,'customers','marketing'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions','offline-membership-receipts'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,'listings','venues','programs','class-programs','membership-listings'=>C::EXPORT_CATALOG,default=>C::EXPORT_PAYMENTS};
+            $export=match($group){'provider-rewards'=>C::EXPORT_REWARDS,'bookings'=>C::EXPORT_BOOKINGS,'customers','marketing'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions','offline-membership-receipts'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,'listings','venues','programs','class-programs','membership-listings'=>C::EXPORT_CATALOG,default=>C::EXPORT_PAYMENTS};
             abort_unless($u->hasCapability($export),403,'Export permission is required.');
         }
         if (in_array($group,['business-wallets','business-wallet-banks','business-payouts','wallet'],true)) {
@@ -41,7 +41,8 @@ class ProviderRoleAccess
             'business-wallets','business-wallet-banks','business-payouts','wallet'=>[C::VIEW_WALLET,C::MANAGE_PAYOUTS],
             'users','team','business-team','businesses'=>[C::MANAGE_TEAM,C::MANAGE_TEAM],
             'storefront-sort','custom-types','listings','venues','membership-listings','programs','class-programs','special-days','resources','add-ons','locations','fetch-venues'=>[C::VIEW_BOOKINGS,C::MANAGE_LISTINGS],
-            'promocodes','provider-rewards'=>[C::MANAGE_PROMOCODES,C::MANAGE_PROMOCODES],
+            'provider-rewards'=>[C::VIEW_REWARDS,C::VIEW_REWARDS],
+            'promocodes'=>[C::MANAGE_PROMOCODES,C::MANAGE_PROMOCODES],
             'notifications'=>[C::VIEW_BOOKINGS,C::MANAGE_BOOKINGS],
             'plan','site-settings','website','website-settings','tracking','email-sender','whatsapp','brand','banners','domains','website-domain','website-embed'=>[C::MANAGE_WEBSITE,C::MANAGE_WEBSITE],
             'site-blog','website-blog'=>[C::MANAGE_WEBSITE_BLOG,C::MANAGE_WEBSITE_BLOG],

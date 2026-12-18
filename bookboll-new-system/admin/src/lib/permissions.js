@@ -39,6 +39,12 @@ export const CAP = {
   MANAGE_CUSTOMERS:     'manage_customers',
   ACCEPT_PAYMENTS:      'accept_payments',
   MANAGE_LISTINGS:      'manage_listings',      // Venues & Programs
+  VIEW_REWARDS: 'view_rewards',
+  VIEW_POINTS: 'view_points',
+  CONFIGURE_REWARDS: 'configure_rewards',
+  ADJUST_POINTS: 'adjust_points',
+  PAUSE_REWARDS: 'pause_rewards',
+  EXPORT_REWARDS: 'export_rewards',
   MANAGE_PROMOCODES:    'manage_promocodes',    // Promotions
   MANAGE_WEBSITE:       'manage_website',       // My Website (site + tracking)
   MANAGE_WEBSITE_BLOG:  'manage_website_blog',  // My Website → Blog posts
@@ -81,7 +87,7 @@ const OPS_CAPS = [
 ]
 
 // ── Provider role tiers (each builds on the one below) ────────────────────────
-const VIEWER_CAPS = [CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.VIEW_SUBSCRIPTIONS, CAP.VIEW_CUSTOMERS, CAP.VIEW_PAYMENTS]
+const VIEWER_CAPS = [CAP.VIEW_REWARDS, CAP.VIEW_POINTS, CAP.VIEW_CALENDAR, CAP.VIEW_BOOKINGS, CAP.VIEW_SUBSCRIPTIONS, CAP.VIEW_CUSTOMERS, CAP.VIEW_PAYMENTS]
 const STAFF_CAPS = [
   ...VIEWER_CAPS, CAP.MANAGE_BOOKINGS, CAP.MANAGE_SUBSCRIPTIONS, CAP.MANAGE_CUSTOMERS, CAP.ACCEPT_PAYMENTS,
 ]
@@ -92,10 +98,10 @@ const SUPERVISOR_CAPS = [
 ]
 // Manager handles operations and lower-role team members; wallet and exports are opt-in.
 const MANAGER_CAPS = [
-  ...SUPERVISOR_CAPS,
+  ...SUPERVISOR_CAPS, CAP.CONFIGURE_REWARDS,
   CAP.MANAGE_WEBSITE, CAP.MANAGE_WEBSITE_BLOG, CAP.MANAGE_TEAM, CAP.VIEW_ANALYTICS,
 ]
-const OWNER_CAPS = [...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
+const OWNER_CAPS = [CAP.EXPORT_REWARDS, CAP.PAUSE_REWARDS, CAP.ADJUST_POINTS, ...MANAGER_CAPS, ...ALL_EXPORTS, CAP.VIEW_WALLET, CAP.WITHDRAW_FUNDS, CAP.MANAGE_PAYOUTS, CAP.VIEW_EVENTS, CAP.MODERATE_EVENTS, CAP.EXPORT_ANALYTICS, CAP.EXPORT_EVENTS]
 
 // Country Admin = super-equivalent BUT scoped to their countries, so they do NOT hold
 // the GLOBAL Bookboll-HQ content caps (one marketplace site/blog/catalog for everyone)
@@ -173,7 +179,7 @@ export function roleCeiling(role) {
     if (['provider_viewer','guard'].includes(role)) return [...VIEWER_CAPS,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS]
     if (role==='provider_admin') return [...OWNER_CAPS]
     if (role==='facility_admin') return OWNER_CAPS.filter(c=>c!==CAP.MANAGE_PAYOUTS)
-    return [...ROLE_CAPS[role],...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
+    return [...ROLE_CAPS[role],...(role==='provider_supervisor'?[CAP.CONFIGURE_REWARDS]:[]),...ALL_EXPORTS,CAP.MANAGE_PROMOCODES,CAP.VIEW_CUSTOMERS,CAP.VIEW_PAYMENTS,CAP.VIEW_WALLET,CAP.VIEW_ANALYTICS,CAP.VIEW_EVENTS,CAP.EXPORT_ANALYTICS,CAP.EXPORT_EVENTS]
   }
   if(role==='data_room') return [CAP.VIEW_ANALYTICS]
   if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
@@ -181,6 +187,7 @@ export function roleCeiling(role) {
   return ['admin','country_admin'].includes(role) ? ROLE_CAPS[role] : ALL
 }
 export const PLATFORM_DEPS = {
+  view_points:['view_rewards'], adjust_points:['view_points'], export_rewards:['view_points'], configure_rewards:['view_rewards'], pause_rewards:['view_rewards'],
   manage_payouts:[CAP.VIEW_WALLET],withdraw_funds:[CAP.VIEW_WALLET],export_catalog:[CAP.MANAGE_LISTINGS],
   manage_bookings:['view_bookings'],manage_subscriptions:['view_subscriptions'],manage_customers:['view_customers'],accept_payments:['view_payments'],refund_credit:['view_payments'],refund_stripe:['view_customer_wallets'],manage_credit_holds:['view_customer_wallets'],moderate_events:['view_events'],export_bookings:['view_bookings'],export_payments:['view_payments'],export_customers:['view_customers'],export_subscriptions:['view_subscriptions'],export_analytics:['view_analytics'],export_events:['view_events'],
 }
@@ -203,7 +210,7 @@ export const PAGE_CAP = {
   '/special-days':  CAP.MANAGE_LISTINGS,
   '/payments':      [CAP.VIEW_PAYMENTS,CAP.ACCEPT_PAYMENTS],
   '/promocodes':    [CAP.MANAGE_PROMOCODES, CAP.MANAGE_PROMOCODES_PLATFORM],
-  '/provider-rewards': CAP.MANAGE_PROMOCODES,
+  '/provider-rewards': CAP.VIEW_REWARDS,
   '/brand':         [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/banners':       CAP.MANAGE_WEBSITE,
   '/website-embed': CAP.MANAGE_WEBSITE,
@@ -228,7 +235,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
-  if (path === '/provider-rewards' && role !== 'provider_admin') return false
+  if (path === '/provider-rewards' && !PROVIDER_ROLES.includes(role)) return false
   if (role==='data_room') return path==='/dashboard'
   if (path==='/admin') return !['platform_staff','platform_viewer'].includes(role)
   if (['/tracking','/email-sender','/whatsapp','/roles'].includes(path) && PLATFORM_ROLES.includes(role)) return role==='super_admin'
@@ -268,6 +275,12 @@ export const CAP_INFO = {
   [CAP.MANAGE_CUSTOMERS]:     { label: 'Manage customers',     group: 'Operations', side: 'both' },
   [CAP.ACCEPT_PAYMENTS]:      { label: 'Accept payments',      group: 'Operations', side: 'both' },
   [CAP.MANAGE_LISTINGS]:      { label: 'Manage venues & programs', group: 'Catalog',   side: 'both' },
+  [CAP.VIEW_REWARDS]: { label: 'View loyalty programme', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.VIEW_POINTS]: { label: 'View customer points', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.CONFIGURE_REWARDS]: { label: 'Configure rewards', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.ADJUST_POINTS]: { label: 'Adjust points', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.PAUSE_REWARDS]: { label: 'Pause rewards', group: 'Loyalty rewards', side: 'provider' },
+  [CAP.EXPORT_REWARDS]: { label: 'Export rewards', group: 'Loyalty rewards', side: 'provider' },
   [CAP.MANAGE_PROMOCODES]:    { label: 'Manage provider promocodes', group: 'Marketing', side: 'both' },
   [CAP.MANAGE_WEBSITE]:       { label: 'Manage website',       group: 'My Website', side: 'provider' },
   [CAP.MANAGE_WEBSITE_BLOG]:  { label: 'Manage blog posts',    group: 'My Website', side: 'provider' },

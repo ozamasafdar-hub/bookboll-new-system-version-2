@@ -66,6 +66,12 @@ class Capabilities
     public const PLATFORM_ADMIN             = 'platform_admin';
 
     // ── Per-page exports ─────────────────────────────────────────────────────
+    public const VIEW_REWARDS = 'view_rewards';
+    public const VIEW_POINTS = 'view_points';
+    public const CONFIGURE_REWARDS = 'configure_rewards';
+    public const ADJUST_POINTS = 'adjust_points';
+    public const PAUSE_REWARDS = 'pause_rewards';
+    public const EXPORT_REWARDS = 'export_rewards';
     public const EXPORT_BOOKINGS      = 'export_bookings';
     public const EXPORT_PAYMENTS      = 'export_payments';
     public const EXPORT_CUSTOMERS     = 'export_customers';
@@ -76,6 +82,7 @@ class Capabilities
     public static function all(): array
     {
         return [
+            self::VIEW_REWARDS,self::VIEW_POINTS,self::CONFIGURE_REWARDS,self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,
             self::VIEW_ANALYTICS,self::VIEW_PAYMENTS,self::VIEW_CUSTOMERS,self::VIEW_EVENTS,self::REFUND_CREDIT,self::REFUND_STRIPE,self::VIEW_CUSTOMER_WALLETS,self::MANAGE_CREDIT_HOLDS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS,
             self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::MANAGE_BOOKINGS,
             self::VIEW_SUBSCRIPTIONS, self::MANAGE_SUBSCRIPTIONS, self::MANAGE_CUSTOMERS,
@@ -127,7 +134,7 @@ class Capabilities
     /** @return string[] */
     public static function viewerCaps(): array
     {
-        return [self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::VIEW_SUBSCRIPTIONS,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS];
+        return [self::VIEW_REWARDS, self::VIEW_POINTS, self::VIEW_CALENDAR, self::VIEW_BOOKINGS, self::VIEW_SUBSCRIPTIONS,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS];
     }
 
     /** @return string[] */
@@ -155,7 +162,7 @@ class Capabilities
     /** Manager handles operations and lower-role team members; wallet and exports are opt-in. @return string[] */
     public static function managerCaps(): array
     {
-        return array_merge(self::supervisorCaps(), [
+        return array_merge(self::supervisorCaps(), [self::CONFIGURE_REWARDS,
             self::MANAGE_WEBSITE, self::MANAGE_WEBSITE_BLOG, self::MANAGE_TEAM,
             self::VIEW_ANALYTICS,
         ]);
@@ -164,7 +171,7 @@ class Capabilities
     /** @return string[] */
     public static function ownerCaps(): array
     {
-        return array_merge(self::managerCaps(), self::exports(), [self::VIEW_WALLET,self::WITHDRAW_FUNDS,self::MANAGE_PAYOUTS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
+        return array_merge(self::managerCaps(), self::exports(), [self::ADJUST_POINTS,self::PAUSE_REWARDS,self::EXPORT_REWARDS,self::VIEW_WALLET,self::WITHDRAW_FUNDS,self::MANAGE_PAYOUTS,self::VIEW_EVENTS,self::MODERATE_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
     }
 
     /**
@@ -234,7 +241,7 @@ class Capabilities
             if (in_array($role,['provider_viewer','guard'],true)) return array_merge(self::viewerCaps(),[self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_ANALYTICS,self::VIEW_EVENTS]);
             if ($role==='provider_admin') return self::ownerCaps();
             if ($role==='facility_admin') return array_values(array_diff(self::ownerCaps(),[self::MANAGE_PAYOUTS]));
-            $base=$role==='provider_supervisor' ? self::supervisorCaps() : (self::roleMap()[$role]??[]);
+            $base=$role==='provider_supervisor' ? [...self::supervisorCaps(), self::CONFIGURE_REWARDS] : (self::roleMap()[$role]??[]);
             return array_merge($base,self::exports(),[self::MANAGE_PROMOCODES,self::VIEW_CUSTOMERS,self::VIEW_PAYMENTS,self::VIEW_WALLET,self::VIEW_ANALYTICS,self::VIEW_EVENTS,self::EXPORT_ANALYTICS,self::EXPORT_EVENTS]);
         }
         if ($role==='data_room') return [self::VIEW_ANALYTICS];
@@ -246,7 +253,7 @@ class Capabilities
 
     public static function prerequisites(): array
     {
-        return [self::MANAGE_PAYOUTS=>[self::VIEW_WALLET],self::WITHDRAW_FUNDS=>[self::VIEW_WALLET],self::EXPORT_CATALOG=>[self::MANAGE_LISTINGS],self::MANAGE_BOOKINGS=>[self::VIEW_BOOKINGS],self::MANAGE_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::MANAGE_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::ACCEPT_PAYMENTS=>[self::VIEW_PAYMENTS],self::REFUND_CREDIT=>[self::VIEW_PAYMENTS],self::REFUND_STRIPE=>[self::VIEW_CUSTOMER_WALLETS],self::MANAGE_CREDIT_HOLDS=>[self::VIEW_CUSTOMER_WALLETS],self::MODERATE_EVENTS=>[self::VIEW_EVENTS],self::EXPORT_BOOKINGS=>[self::VIEW_BOOKINGS],self::EXPORT_PAYMENTS=>[self::VIEW_PAYMENTS],self::EXPORT_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::EXPORT_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::EXPORT_ANALYTICS=>[self::VIEW_ANALYTICS],self::EXPORT_EVENTS=>[self::VIEW_EVENTS]];
+        return [self::VIEW_POINTS=>[self::VIEW_REWARDS],self::ADJUST_POINTS=>[self::VIEW_POINTS],self::EXPORT_REWARDS=>[self::VIEW_POINTS],self::CONFIGURE_REWARDS=>[self::VIEW_REWARDS],self::PAUSE_REWARDS=>[self::VIEW_REWARDS],self::MANAGE_PAYOUTS=>[self::VIEW_WALLET],self::WITHDRAW_FUNDS=>[self::VIEW_WALLET],self::EXPORT_CATALOG=>[self::MANAGE_LISTINGS],self::MANAGE_BOOKINGS=>[self::VIEW_BOOKINGS],self::MANAGE_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::MANAGE_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::ACCEPT_PAYMENTS=>[self::VIEW_PAYMENTS],self::REFUND_CREDIT=>[self::VIEW_PAYMENTS],self::REFUND_STRIPE=>[self::VIEW_CUSTOMER_WALLETS],self::MANAGE_CREDIT_HOLDS=>[self::VIEW_CUSTOMER_WALLETS],self::MODERATE_EVENTS=>[self::VIEW_EVENTS],self::EXPORT_BOOKINGS=>[self::VIEW_BOOKINGS],self::EXPORT_PAYMENTS=>[self::VIEW_PAYMENTS],self::EXPORT_CUSTOMERS=>[self::VIEW_CUSTOMERS],self::EXPORT_SUBSCRIPTIONS=>[self::VIEW_SUBSCRIPTIONS],self::EXPORT_ANALYTICS=>[self::VIEW_ANALYTICS],self::EXPORT_EVENTS=>[self::VIEW_EVENTS]];
     }
 
     /** Roles that see the whole platform, unscoped. @return string[] */

@@ -1362,7 +1362,7 @@ function paymentStatusLabel(status) {
                 <Check :size="14" />
                 <div style="flex:1;min-width:0">
                   <div>
-                    <strong>{{ existingPromo.code || 'Promocode' }}</strong> applied
+                    <strong>{{ booking?.provider_discount ? 'Provider rewards' : existingPromo.code || 'Promocode' }}</strong> applied
                     <span style="font-weight:600"> — saved {{ currency }} {{ Number(existingPromo.discount_amount || booking?.discount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
                   </div>
                   <div class="bdm-promo-absorbed">Already included in this booking's total.</div>

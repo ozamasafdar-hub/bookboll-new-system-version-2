@@ -1,4 +1,5 @@
 <script setup>
+import SaleContributions from '../components/SaleContributions.vue'
 import StatementSortButton from './StatementSortButton.vue'
 import WalletDrawer from "./WalletDrawer.vue"
 import WalletAmount from './WalletAmount.vue'
@@ -209,7 +210,8 @@ function period(key){
 </section>
 <WalletDrawer v-if="selected&&!bookingId" :title="title(selected)" :subtitle="date(selected.created_at)+' · '+time(selected.created_at)" @close="closeEntry">
 <div class="wa-transaction-amount"><WalletAmount :class="{'wa-credit':selected.amount_minor>0}" :minor="selected.amount_minor" :quote="selectedQuote" :recorded-minor="originalEntryFee(selected)" :allocated-minor="netEquivalent(selected)" :currency="wallet.currency" :factor="wallet.minor_factor" signed/><span v-if="selected.amount_minor===0">No net change to wallet</span><span v-else>{{selected.amount_minor>=0?'Added to':'Deducted from'}} the online wallet</span><span class="wa-state" :data-tone="walletStatusTone(selected.statement_status)">{{selected.statement_status}}<template v-if="held(selected) && selected.stripe_availability?.available_on"> · Stripe availability {{date(selected.stripe_availability.available_on)}}</template></span></div>
-  <RefundBreakdown v-if="customerRecord?.refund_breakdown" :summary="customerRecord.refund_breakdown"/>
+  <SaleContributions :sale="customerRecord?.reward_sale || undefined"/>
+      <RefundBreakdown v-if="customerRecord?.refund_breakdown" :summary="customerRecord.refund_breakdown"/>
   <section v-if="selected.kind==='advance'" class="wa-breakdown"><h3>Refund advance</h3>
     <div><span>Bookboll covered</span><strong>+{{money(selected.advance_minor)}}</strong></div>
     <div><span>Recorded as owed</span><strong>{{money(selected.amount_minor-selected.advance_minor)}}</strong></div>

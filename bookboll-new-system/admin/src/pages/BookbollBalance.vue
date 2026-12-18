@@ -1,4 +1,5 @@
 <script setup>
+import SaleContributions from '../components/SaleContributions.vue'
 import WalletMovement from '../components/WalletMovement.vue'
 import WalletTrace from '../components/WalletTrace.vue'
 import RefundReceipt from '../components/RefundReceipt.vue'
@@ -325,7 +326,8 @@ onUnmounted(()=>clearInterval(timer))
  <div v-else class="treasury-detail-amount"><span>Bookboll wallet</span><WalletAmount :minor="selected.amount_minor" :quote="selectedQuote" :recorded-minor="selected.original_earnings_minor" signed/><small>{{selected.state}}</small></div>
  <WalletTrace v-if="!selected.refund_status || selected.balance_after_minor!=null" :row="selected" :ledger="tab==='cash' && selected.type!=='receipt'?'cash':'company'"/>
  <TreasuryCreditDetails v-if="selected.credit_kind" :row="selected" @navigate="selected=null"/>
- <TransactionCustomer :record="selected.records" @navigate="selected=null"/>
+ <SaleContributions :sale="selected.records?.reward_sale || undefined"/>
+      <TransactionCustomer :record="selected.records" @navigate="selected=null"/>
  <HandoverReceiptDetails v-if="selected.handover" :handover="selected.handover"/>
  <dl v-if="selected.type==='receipt' && !selected.refund_status" class="treasury-breakdown">
  <dt>{{selected.ownership}} before adjustments</dt><dd><WalletAmount :minor="selected.income_minor" :quote="selectedQuote" signed/></dd>

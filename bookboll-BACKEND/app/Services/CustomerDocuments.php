@@ -65,7 +65,7 @@ final class CustomerDocuments
             }
             $items = [[$b->listing?->name ?: 'Booking',$this->minor($subtotal,$currency)],...$extras];
             $difference = $total - Money::toMinor($b->subtotal ?? $b->total_price,$currency);
-            if ($difference) $items[] = [$difference < 0 ? 'Discount' : 'Adjustment',$this->minor($difference,$currency)];
+            if ($difference) $items[] = [$difference < 0 ? (isset($b->loyalty_policy['provider_rule_id']) ? 'Provider rewards' : 'Discount') : 'Adjustment',$this->minor($difference,$currency)];
             $paid = Money::toMinor(BookingPaymentSync::collected($b),$currency);
             $payments = $b->payments()->whereIn('type',BookingPaymentSync::CUSTOMER_TYPES)
                 ->whereIn('status',['paid','refunded'])->orderBy('id')->get()->map(fn($p)=>[
@@ -137,6 +137,11 @@ final class CustomerDocuments
             'Date'=>$b ? BookingDate::labelOrUnknown($b->date) : null,
             'Time'=>$b ? BookingDate::rangeOrUnknown($b->start_time,$b->end_time) : null,
             'Payment method'=>$this->method($p->method)];
+        if ($sale = RewardSettlement::forPayment($p)) {
+            foreach (['original'=>'Original price','promo'=>'Promotion','discount'=>'Provider rewards','net'=>'Discounted sale','credit'=>'Bookboll credit','card'=>'Card payment'] as $key=>$label) {
+                if ($sale[$key]) $details[$label]=$this->minor($sale[$key],$currency);
+            }
+        }
         if (!$refund && $p->source_type==='event_join' && !empty($ctx['arrival_due_minor'])) {
             $details['Due on arrival at issue']=$this->minor((int)$ctx['arrival_due_minor'],$currency);
         }

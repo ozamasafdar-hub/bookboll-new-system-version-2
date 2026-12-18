@@ -64,6 +64,11 @@ final class TransactionRecords
 
     public function payment(User $actor, Payment $payment): array
     {
+        return $this->paymentRecord($actor,$payment) + ['reward_sale'=>RewardSettlement::forPayment($payment)];
+    }
+
+    private function paymentRecord(User $actor, Payment $payment): array
+    {
         $ctx = $payment->financial_context ?? [];
         if ($payment->source_type === 'membership') {
             $member = $this->visibleMember($actor, $ctx['member_id'] ?? null);

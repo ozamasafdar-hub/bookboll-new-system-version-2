@@ -1,7 +1,7 @@
 <script setup>
 defineProps({ account: {type:Object,required:true}, currency:String, factor:Number, busy:Boolean, error:String })
 defineEmits(['more'])
-const states = { pending:'Awaiting payment', paid:'Paid', adjusted:'Partly refunded', reversed:'Reversed' }
+const states = { correction:'Points correction', pending:'Awaiting payment', paid:'Paid', adjusted:'Partly refunded', reversed:'Reversed' }
 const count = value => Number(value).toLocaleString()
 const day = value => new Date(value).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
 </script>
@@ -18,7 +18,7 @@ const day = value => new Date(value).toLocaleDateString('en-GB',{day:'numeric',m
     <p v-if="account.next_expiry" class="ps-expiry">{{ count(account.next_expiry.points) }} points expire on {{ day(account.next_expiry.date) }}</p>
     <div v-for="entry in account.entries" :key="entry.id" class="ps-row">
       <div>
-        <strong>{{ entry.kind === 'bookings' ? 'Booking' : 'Membership' }} #{{ entry.reference }}</strong>
+        <strong>{{ entry.kind === 'adjustment' ? 'Correction' : entry.kind === 'bookings' ? 'Booking' : 'Membership' }} #{{ entry.reference }}</strong>
         <span>{{ day(entry.date) }} · {{ states[entry.state] }}</span>
         <span v-if="entry.discount_minor">Original discount · {{ currency }} {{ (entry.discount_minor/factor).toFixed(Math.log10(factor)) }}</span>
       </div>
@@ -26,9 +26,10 @@ const day = value => new Date(value).toLocaleDateString('en-GB',{day:'numeric',m
         <b v-if="entry.earned" class="ps-gain">+{{ count(entry.earned) }} earned</b>
         <b v-if="entry.used">−{{ count(entry.used) }} used</b>
         <b v-if="entry.held">{{ count(entry.held) }} on hold</b>
+        <span v-if="entry.reversed">{{ count(entry.reversed) }} earned points reversed</span>
         <span v-if="entry.restored">{{ count(entry.restored) }} restored</span>
         <span v-if="entry.expired">{{ count(entry.expired) }} expired</span>
-        <span v-if="!entry.earned && !entry.used && !entry.held && !entry.restored">No points</span>
+        <span v-if="!entry.earned && !entry.used && !entry.held && !entry.restored && !entry.reversed">No points</span>
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>

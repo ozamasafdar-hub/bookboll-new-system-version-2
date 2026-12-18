@@ -743,7 +743,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         });
 
         // Promotions
-        Route::middleware('capability:manage_promocodes')->group(function () {
+        Route::middleware('capability:view_rewards')->group(function () {
+            Route::get('provider-rewards/analytics', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'analytics']);
+            Route::get('provider-rewards/export', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'analytics']);
+            Route::post('provider-rewards/adjust', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'adjust']);
             Route::match(['get', 'put'], 'provider-rewards', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'rules']);
             Route::get('provider-rewards/activity', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'activity']);
             Route::post('provider-rewards/example', [\App\Http\Controllers\Admin\ProviderRewardsController::class, 'example']);

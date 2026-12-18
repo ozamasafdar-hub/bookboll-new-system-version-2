@@ -1,4 +1,5 @@
 <script setup>
+import SaleContributions from '../components/SaleContributions.vue'
 const currencyFactor=c=>10**new Intl.NumberFormat(undefined,{style:"currency",currency:c||"AUD"}).resolvedOptions().maximumFractionDigits
 import RefundMethodChoice from './RefundMethodChoice.vue'
 import RefundTimeline from './RefundTimeline.vue'
@@ -196,7 +197,8 @@ onBeforeUnmount(() => { request++ })
           </div></dl></section>
         <p v-if="loading" class="pay-detail-note" role="status">Loading payment…</p>
         <p v-if="error" class="pay-notice pay-error" role="alert">{{ error }} <button class="pay-link" @click="load()">Try again</button></p>
-        <RefundBreakdown v-if="!loading && !error && data?.refund_breakdown && !refundOpen" :summary="data.refund_breakdown"/>
+        <SaleContributions :sale="!loading && !error && !refundOpen && data?.records?.reward_sale || undefined"/>
+      <RefundBreakdown v-if="!loading && !error && data?.refund_breakdown && !refundOpen" :summary="data.refund_breakdown"/>
         <RefundTimeline v-if="data?.reconciliation_payment_id && !refundOpen" :key="data.reconciliation_payment_id" :payment-id="data.reconciliation_payment_id" @checked="load(active,false,true); emit('changed')"/>
         <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
           <template v-if="!data.refund_breakdown || refund.status!=='succeeded'">

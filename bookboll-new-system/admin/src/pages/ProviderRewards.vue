@@ -30,7 +30,7 @@ onBeforeUnmount(clearDirty)
 async function request(url, options) {
   const result = await apiFetch(url, options)
   if (!result.success) {
-    error.value = result.status === 403 ? 'Rewards are available to owners of active businesses.'
+    error.value = result.status === 403 ? 'Your account cannot access these reward rules.'
       : Object.values(result.errors || {}).flat()[0] || result.message || 'Try again.'
     return null
   }
@@ -95,12 +95,12 @@ onMounted(() => load())
     <p v-if="!program && busy" role="status">Loading rules…</p>
     <nav v-if="program" class="reward-nav" aria-label="Loyalty rewards">
       <button type="button" :aria-pressed="!activity" @click="activity=false"><Gift :size="17"/> Reward rules</button>
-      <button type="button" :aria-pressed="activity" @click="activity=true"><ReceiptText :size="17"/> Activity</button>
+      <button v-if="program.access.points" type="button" :aria-pressed="activity" @click="activity=true"><ReceiptText :size="17"/> Activity</button>
     </nav>
-    <ProviderRewardActivity v-if="program && activity" :key="currency" :currency="currency" :factor="program.factor"/>
+    <ProviderRewardActivity v-if="program?.access.points && activity" :access="program.access" :key="currency" :currency="currency" :factor="program.factor"/>
     <form v-if="program" v-show="!activity" @submit.prevent="submit" :aria-busy="busy">
       <p class="notice"><Gift :size="19" /> {{ program.published ? 'Live at checkout. Updates apply to new sales.' : 'Rewards are off. Publish to start awarding points.' }} Points stay with your business.</p>
-      <fieldset :disabled="busy">
+      <fieldset :disabled="busy || !program.access.configure">
         <section>
           <h2>Where customers earn and spend</h2>
           <div class="pair services">
@@ -138,12 +138,12 @@ onMounted(() => load())
           </div>
         </aside>
       </fieldset>
-      <footer>
+      <footer v-if="program.access.configure || program.access.pause">
         <span role="status"><Check v-if="saved" :size="16" />{{ changed ? 'Unsaved changes' : program.published ? 'Live' : program.revision ? 'Draft saved' : 'Suggested rules' }}</span>
         <button v-if="changed" type="button" class="btn" :disabled="busy" @click="load(currency)"><RotateCcw :size="15" /> Reset</button>
-        <button v-if="!program.published" type="submit" value="save" class="btn" :disabled="busy || (!changed && !!program.revision)"><Save :size="16" /> Save draft</button>
-        <button v-else type="submit" value="pause" class="btn" :disabled="busy || changed">Pause rewards</button>
-        <button type="submit" value="publish" class="btn btn-primary" :disabled="busy || (program.published && !changed)"><Gift :size="16" /> {{ program.published ? 'Update live rules' : 'Publish rewards' }}</button>
+        <button v-if="program.access.configure && !program.published" type="submit" value="save" class="btn" :disabled="busy || (!changed && !!program.revision)"><Save :size="16" /> Save draft</button>
+        <button v-if="program.access.pause && program.published" type="submit" value="pause" class="btn" :disabled="busy || changed">Pause rewards</button>
+        <button v-if="program.access.configure" type="submit" value="publish" class="btn btn-primary" :disabled="busy || (program.published && !changed)"><Gift :size="16" /> {{ program.published ? 'Update live rules' : 'Publish rewards' }}</button>
       </footer>
     </form>
   </div>

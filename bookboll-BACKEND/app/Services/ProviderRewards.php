@@ -165,30 +165,97 @@ final class ProviderRewards
         return $this->project($user, $business, $currency, $lock)['lots'];
     }
 
-    public function statement(User $user, int $business, string $currency, int $page = 1): array
+    public function statement(User $user, int $business, string $currency, int $page = 1, ?array $visible = null): array
     {
-        $result = $this->project($user, $business, $currency, false, true);
+        $result = $this->project($user, $business, $currency, false, true, $visible);
         $rows = array_reverse($result['history']);
         $totals = [];
-        foreach (['earned','used','held','restored','expired','pending'] as $metric) {
+        foreach (['earned','used','held','restored','expired','pending','reversed'] as $metric) {
             $totals[$metric] = array_sum(array_column($rows, $metric));
         }
         return $totals + [
-            'points'=>array_sum($result['lots']), 'next_expiry'=>$result['next'],
-            'offset'=>$result['debt'], 'entries'=>array_slice($rows, ($page - 1) * 10, 10),
+            'points'=>$visible === null ? array_sum($result['lots']) : null, 'next_expiry'=>$visible === null ? $result['next'] : null,
+            'offset'=>$visible === null ? $result['debt'] : 0, 'entries'=>array_slice($rows, ($page - 1) * 10, 10),
             'has_more'=>count($rows) > $page * 10,
         ];
     }
 
-    private function project(User $user, int $business, string $currency, bool $lock, bool $details = false): array
+    /** Each original slot carries its own share, including rounding cents.
+     * Legacy checkouts without item discounts fall back to stored net weights. */
+    private function pointShares(object $sale, $bookings, $linked): array
+    {
+        $weights = $sale->items;
+        if ($sale->kind === 'bookings' && $sale->discount_minor && count($weights)>1) {
+            $actual = [];
+            foreach ($weights as $id => $net) {
+                $actual[$id] = Money::toMinor($bookings->get($id)?->discount_amount ?? 0, $sale->currency);
+            }
+            if (array_sum($actual) === (int)$sale->discount_minor) $weights = $actual;
+        }
+        if ($sale->kind === 'booking_link' && $sale->discount_minor) {
+            $actual = [];
+            foreach ($weights as $id => $net) $actual[$id] = $linked->get($id)?->context['reward_minor'] ?? 0;
+            if (array_sum($actual) === (int)$sale->discount_minor) $weights = $actual;
+        }
+        $total = max(1, array_sum($weights));
+        $shares = [];
+        $through = $allocated = 0;
+        foreach ($weights as $id => $weight) {
+            $through += $weight;
+            $next = intdiv($sale->points_used * $through, $total);
+            $shares[$id] = $next - $allocated;
+            $allocated = $next;
+        }
+        return $shares;
+    }
+
+    public function report(User $user, int $business, string $currency, ?array $ids = null): array
+    {
+        return $this->project($user, $business, $currency, false, true, $ids);
+    }
+
+    /** Corrections consume the same expiring lots as checkout. A client request
+     * ID is immutable, so a retry cannot add or remove points twice. */
+    public function adjust(User $actor, User $user, int $business, string $currency, array $data): void
+    {
+        $user = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+        $source = hexdec(substr(hash('sha256', $business.'|'.$data['request_id']), 0, 15));
+        $key = ['kind'=>'adjustment','source_id'=>$source];
+        $existing = DB::table('provider_reward_sales')->where($key)->first();
+        $change = ['actor'=>$actor->id,'points'=>(int)$data['points'],'reason'=>trim($data['reason'])];
+        if ($existing) {
+            abort_unless((int)$existing->business_id === $business && (int)$existing->user_id === $user->id
+                && $existing->currency === $currency && json_decode($existing->items, true) === $change, 409);
+            return;
+        }
+        $rule = DB::table('provider_reward_rules')->where(['business_id'=>$business,'currency'=>$currency])
+            ->orderByDesc('revision')->firstOrFail();
+        $needed = max(0, -$change['points']);
+        $lots = [];
+        foreach ($this->available($user, $business, $currency, true) as $id => $count) {
+            if (!$needed) break;
+            $lots[$id] = min($needed, $count);
+            $needed -= $lots[$id];
+        }
+        abort_if($needed, 422, 'Only available points can be deducted.');
+        DB::table('provider_reward_sales')->insert($key + [
+            'rule_id'=>$rule->id,'business_id'=>$business,'user_id'=>$user->id,'currency'=>$currency,
+            'items'=>json_encode($change, JSON_THROW_ON_ERROR),'lots'=>json_encode($lots, JSON_THROW_ON_ERROR),
+            'net_minor'=>0,'discount_minor'=>0,'points_used'=>array_sum($lots),'created_at'=>now(),
+        ]);
+    }
+
+    private function project(User $user, int $business, string $currency, bool $lock, bool $details = false, ?array $visible = null): array
     {
         $sales = DB::table('provider_reward_sales as s')->join('provider_reward_rules as r', 's.rule_id', 'r.id')
             ->where(['s.user_id'=>$user->id, 's.business_id'=>$business, 's.currency'=>$currency])
+            ->when($visible !== null, fn ($q) => $q->whereIn('s.id', $visible))
             ->orderBy('s.id')->when($lock, fn ($q) => $q->lockForUpdate())->get(['s.*', 'r.rules']);
         if ($sales->isEmpty()) return ['lots'=>[], 'history'=>[], 'next'=>null, 'debt'=>0];
         $ids = ['bookings'=>[], 'memberships'=>[], 'booking_link'=>[]];
         foreach ($sales as $sale) {
             $sale->items = json_decode($sale->items, true);
+            if ($sale->kind === 'adjustment') continue;
             array_push($ids[$sale->kind], ...array_keys($sale->items));
         }
         $bookings = Booking::where('user_id', $user->id)->whereIn('id', $ids['bookings'])
@@ -201,13 +268,15 @@ final class ProviderRewards
             ->get()->keyBy('id');
         $earned = $expiry = $spent = $history = [];
         foreach ($sales as $sale) {
-            $paid = $returned = 0;
+            $manual = $sale->kind === 'adjustment';
+            $paid = $returned = $restored = $settled = 0;
+            $shares = $manual ? [] : $this->pointShares($sale, $bookings, $linked);
             $when = null;
-            foreach ($sale->items as $id => $net) {
+            foreach (($manual ? [] : $sale->items) as $id => $net) {
                 if ($sale->kind === 'booking_link') {
                     $collection = $linked->get($id);
                     if (!$collection || in_array($collection->status, ['closed','expired','cancelled'], true)) {
-                        $returned += $net;
+                        $returned += $net; $restored += $shares[$id];
                         continue;
                     }
                     if (!$collection->payment_id) continue;
@@ -215,15 +284,12 @@ final class ProviderRewards
                 } elseif ($sale->kind === 'bookings') {
                     $b = $bookings->get($id);
                     if (!$b) continue;
-                    if (in_array($b->status, ['cancelled','expired'], true) || $b->payment_status === 'refunded') {
-                        $returned += $net;
-                        continue;
-                    }
-                    $receipts = $b->payments;
+                    $receipts = $b->payments->whereIn('type', \App\Support\BookingPaymentSync::CUSTOMER_TYPES);
+                    $cancelled = in_array($b->status, ['cancelled','expired'], true) || $b->payment_status === 'refunded';
                 } else {
                     $m = $orders->get($id);
                     if (!$m) continue;
-                    if (in_array($m->status, ['expired','void'], true)) { $returned += $net; continue; }
+                    if (in_array($m->status, ['expired','void'], true)) { $returned += $net; $restored += $shares[$id]; continue; }
                     if (!$m->payment_id) continue;
                     $receipts = $payments->only(array_filter([$m->payment_id, $m->terms['credit']['payment_id'] ?? null]));
                 }
@@ -235,23 +301,30 @@ final class ProviderRewards
                     $reversed += $p->status === 'refunded' ? $amount : min($amount, max(0, (int) ($p->processor_adjustment['loss_minor'] ?? 0)));
                     $when = max($when, $p->paid_at ?? $p->created_at);
                 }
+                if ($sale->kind === 'bookings' && $cancelled) $reversed = $net;
                 $returned += min($net, $reversed);
+                $restored += intdiv($shares[$id] * min($net, $reversed), max(1, $net));
+                if ($received >= $net) $settled += $net;
                 if ($sale->kind !== 'bookings' || $b->payment_status === 'fully_paid' || $received >= $net) {
                     $paid += max(0, min($net, $received) - $reversed);
                 }
             }
             $rules = json_decode($sale->rules, true);
-            $earned[$sale->id] = ProviderRewardRules::example($rules, $currency, $paid, 0)['points_earned'];
+            $earned[$sale->id] = $manual ? max(0, $sale->items['points']) : ProviderRewardRules::example($rules, $currency, $paid, 0)['points_earned'];
             $expiry[$sale->id] = $rules['expiry_months']
                 ? Carbon::parse($when ?? $sale->created_at)->addMonthsNoOverflow($rules['expiry_months'])->timestamp : PHP_INT_MAX;
-            $held = $sale->points_used - intdiv($sale->points_used * $returned, max(1, $sale->net_minor));
+            $held = $sale->points_used - $restored;
             if ($details) {
                 $pending = $paid + $returned < $sale->net_minor;
                 $history[$sale->id] = [
                     'id'=>$sale->id, 'kind'=>$sale->kind === 'booking_link' ? 'bookings' : $sale->kind,
-                    'reference'=>$sale->kind === 'booking_link' ? $linked->get($sale->source_id)?->booking_id : $sale->source_id,
+                    'reversed'=>$settled ? max(0, ProviderRewardRules::example($rules, $currency, $settled, 0)['points_earned'] - $earned[$sale->id]) : 0,
+                    'original_minor'=>$sale->net_minor + $sale->discount_minor, 'net_minor'=>$sale->net_minor,
+                    'expiring'=>0, 'retained_discount_minor'=>$sale->points_used ? (int)round($sale->discount_minor * $held / $sale->points_used) : 0,
+                    'returned_minor'=>$returned, 'adjustment'=>$manual ? $sale->items['points'] : 0,
+                    'reference'=>$manual ? $sale->id : ($sale->kind === 'booking_link' ? $linked->get($sale->source_id)?->booking_id : $sale->source_id),
                     'date'=>Carbon::parse($sale->created_at)->toIso8601String(),
-                    'state'=>$returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid')),
+                    'state'=>$manual ? 'correction' : ($returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid'))),
                     'paid_minor'=>$paid, 'discount_minor'=>$sale->discount_minor,
                     'pending'=>$pending ? max(0, ProviderRewardRules::example($rules, $currency, $sale->net_minor - $returned, 0)['points_earned'] - $earned[$sale->id]) : 0,
                     'earned'=>$earned[$sale->id], 'used'=>$pending ? 0 : $held, 'held'=>$pending ? $held : 0,
@@ -279,6 +352,10 @@ final class ProviderRewards
             $debt -= min($debt, $left);
         }
         $lots = array_filter($lots);
+        if ($details) {
+            $cutoff = now()->addDays(30)->timestamp;
+            foreach ($lots as $id=>$points) if ($expiry[$id] <= $cutoff) $history[$id]['expiring'] = $points;
+        }
         $next = null;
         if ($details && $lots) {
             $end = $expiry[array_key_first($lots)];
