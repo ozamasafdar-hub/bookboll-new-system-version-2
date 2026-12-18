@@ -286,6 +286,21 @@ final class PaymentReportService
             if (!isset($entry['bookings'])) $documentRows[] = $entry;
             else foreach ($entry['bookings'] as $booking) foreach ($booking['allocations'] as $child) $documentRows[] = $child;
         }
+        if ($request->boolean('reward_export')) {
+            abort_unless($actor->hasCapability('export_payments'),403);
+            $ids = collect($documentRows)->flatMap(fn($r)=>$r['source_receipt_ids'] ?? [$r['source_payment_id'] ?? $r['id']])
+                ->filter(fn($id)=>is_numeric($id))->unique();
+            $sales = [];
+            foreach ($this->authorizedQuery($actor)->whereKey($ids->all())->get() as $payment) {
+                if ($sale = RewardSettlement::forPayment($payment)) {
+                    $sales[$payment->id] = $sale + ['reference'=>$payment->booking_id ? 'Booking '.$payment->booking_id : 'Membership '.($payment->financial_context['membership_reference'] ?? $payment->id)];
+                }
+            }
+            foreach ($documentRows as &$r) {
+                $r['sale_contributions'] = array_values(array_intersect_key($sales,array_flip($r['source_receipt_ids'] ?? [$r['source_payment_id'] ?? $r['id']])));
+            }
+            unset($r);
+        }
         $documented = collect($this->withDocuments($actor, $documentRows))->keyBy('id');
         foreach ($visible as &$entry) {
             if (!isset($entry['bookings'])) {

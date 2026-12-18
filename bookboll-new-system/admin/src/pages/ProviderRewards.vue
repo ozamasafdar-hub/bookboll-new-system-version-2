@@ -55,7 +55,7 @@ async function load(code) {
     rules.value = { ...data.rules }
     points.value = data.rules.redeem_points * 2
     spend.value = Math.max(100, data.rules.discount_units * 2)
-    await simulate()
+    if (data.access.configure) await simulate()
   } finally { busy.value = false }
 }
 async function submit(event) {
@@ -119,7 +119,7 @@ onMounted(() => load())
           </div>
           <p>Set months to 0 for no expiry. Discounts apply in whole rewards.</p>
         </section>
-        <aside>
+        <aside v-if="program.access.configure">
           <h2><ReceiptText :size="19" /> Sample checkout</h2>
           <div class="pair">
             <label>Price ({{ currency }})<input v-model.number="spend" type="number" inputmode="numeric" min="1" max="1000000" required /></label>

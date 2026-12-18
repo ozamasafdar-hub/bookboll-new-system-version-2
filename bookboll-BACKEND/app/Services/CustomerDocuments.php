@@ -181,11 +181,14 @@ final class CustomerDocuments
         $period = $member->charges()->find($r->charge_id);
         $order = $r->collection_reference ? MembershipCollection::where('reference',$r->collection_reference)
             ->where('member_id',$member->id)->first() : null;
+        $discount = $order ? (int)DB::table('provider_reward_sales')->where('kind','memberships')->where('source_id',$order->id)->value('discount_minor') : 0;
         return $this->record('member',$r->id,$order?->customer_id,'MEM-'.$r->id,[
             'title'=>'Membership receipt','date'=>substr((string)$r->paid_on,0,10),
             'business'=>$member->program?->venue?->name,'subject'=>$member->program?->name,
             'name'=>$member->name,'email'=>$member->email,'total'=>$this->amount($r->amount,$member->currency),
             'details'=>['Payment method'=>$this->method($r->method),
+                'Provider rewards on order'=>$discount ? $this->minor($discount,$member->currency) : null,
+                'Discounted order total'=>$discount ? $this->minor($order->amount_minor,$member->currency) : null,
                 'Period'=>$period ? substr($period->period_start,0,10).($period->period_end?' – '.substr($period->period_end,0,10):'') : null],
         ]);
     }

@@ -91,6 +91,8 @@ it('releases cancelled holds, invalidates stale quotes and retains existing poin
     $next = ($this->sale)(3, true);
     expect(($this->offer)()['proof'])->not->toBe($proof);
     $next->update(['status'=>'cancelled']);
+    expect($this->rewards->statement($this->buyer,$this->venue->business_id,'QAR'))
+        ->toMatchArray(['released'=>100,'restored'=>0,'reversed'=>0]);
     expect(($this->offer)()['available'])->toBe(100);
     $this->putJson('/api/admin/provider-rewards', array_replace($this->rules, ['revision'=>1,'published'=>false]))->assertOk();
     expect(($this->offer)())->toBeNull()

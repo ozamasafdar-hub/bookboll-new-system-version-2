@@ -1,7 +1,7 @@
 <script setup>
 defineProps({ account: {type:Object,required:true}, currency:String, factor:Number, busy:Boolean, error:String })
 defineEmits(['more'])
-const states = { correction:'Points correction', pending:'Awaiting payment', paid:'Paid', adjusted:'Partly refunded', reversed:'Reversed' }
+const states = { released:'Checkout closed', correction:'Points correction', pending:'Awaiting payment', paid:'Paid', adjusted:'Partly refunded', reversed:'Reversed' }
 const count = value => Number(value).toLocaleString()
 const day = value => new Date(value).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
 </script>
@@ -27,9 +27,10 @@ const day = value => new Date(value).toLocaleDateString('en-GB',{day:'numeric',m
         <b v-if="entry.used">−{{ count(entry.used) }} used</b>
         <b v-if="entry.held">{{ count(entry.held) }} on hold</b>
         <span v-if="entry.reversed">{{ count(entry.reversed) }} earned points reversed</span>
+        <span v-if="entry.released">{{ count(entry.released) }} released from hold</span>
         <span v-if="entry.restored">{{ count(entry.restored) }} restored</span>
         <span v-if="entry.expired">{{ count(entry.expired) }} expired</span>
-        <span v-if="!entry.earned && !entry.used && !entry.held && !entry.restored && !entry.reversed">No points</span>
+        <span v-if="!entry.earned && !entry.used && !entry.held && !entry.restored && !entry.reversed && !entry.released">No points</span>
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>

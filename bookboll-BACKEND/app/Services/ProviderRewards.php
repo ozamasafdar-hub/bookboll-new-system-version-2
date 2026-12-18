@@ -170,7 +170,7 @@ final class ProviderRewards
         $result = $this->project($user, $business, $currency, false, true, $visible);
         $rows = array_reverse($result['history']);
         $totals = [];
-        foreach (['earned','used','held','restored','expired','pending','reversed'] as $metric) {
+        foreach (['earned','used','held','restored','expired','pending','reversed','released'] as $metric) {
             $totals[$metric] = array_sum(array_column($rows, $metric));
         }
         return $totals + [
@@ -269,14 +269,14 @@ final class ProviderRewards
         $earned = $expiry = $spent = $history = [];
         foreach ($sales as $sale) {
             $manual = $sale->kind === 'adjustment';
-            $paid = $returned = $restored = $settled = 0;
+            $paid = $returned = $restored = $settled = $released = 0;
             $shares = $manual ? [] : $this->pointShares($sale, $bookings, $linked);
             $when = null;
             foreach (($manual ? [] : $sale->items) as $id => $net) {
                 if ($sale->kind === 'booking_link') {
                     $collection = $linked->get($id);
                     if (!$collection || in_array($collection->status, ['closed','expired','cancelled'], true)) {
-                        $returned += $net; $restored += $shares[$id];
+                        $returned += $net; $restored += $shares[$id]; $released += $shares[$id];
                         continue;
                     }
                     if (!$collection->payment_id) continue;
@@ -289,7 +289,7 @@ final class ProviderRewards
                 } else {
                     $m = $orders->get($id);
                     if (!$m) continue;
-                    if (in_array($m->status, ['expired','void'], true)) { $returned += $net; $restored += $shares[$id]; continue; }
+                    if (in_array($m->status, ['expired','void'], true)) { $returned += $net; $restored += $shares[$id]; $released += $shares[$id]; continue; }
                     if (!$m->payment_id) continue;
                     $receipts = $payments->only(array_filter([$m->payment_id, $m->terms['credit']['payment_id'] ?? null]));
                 }
@@ -303,7 +303,9 @@ final class ProviderRewards
                 }
                 if ($sale->kind === 'bookings' && $cancelled) $reversed = $net;
                 $returned += min($net, $reversed);
-                $restored += intdiv($shares[$id] * min($net, $reversed), max(1, $net));
+                $back = intdiv($shares[$id] * min($net, $reversed), max(1, $net));
+                $restored += $back;
+                if (!$received) $released += $back;
                 if ($received >= $net) $settled += $net;
                 if ($sale->kind !== 'bookings' || $b->payment_status === 'fully_paid' || $received >= $net) {
                     $paid += max(0, min($net, $received) - $reversed);
@@ -324,11 +326,11 @@ final class ProviderRewards
                     'returned_minor'=>$returned, 'adjustment'=>$manual ? $sale->items['points'] : 0,
                     'reference'=>$manual ? $sale->id : ($sale->kind === 'booking_link' ? $linked->get($sale->source_id)?->booking_id : $sale->source_id),
                     'date'=>Carbon::parse($sale->created_at)->toIso8601String(),
-                    'state'=>$manual ? 'correction' : ($returned >= $sale->net_minor ? 'reversed' : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid'))),
+                    'state'=>$manual ? 'correction' : ($returned >= $sale->net_minor ? ($released && $released === $restored && !$settled ? 'released' : 'reversed') : ($returned ? 'adjusted' : ($pending ? 'pending' : 'paid'))),
                     'paid_minor'=>$paid, 'discount_minor'=>$sale->discount_minor,
                     'pending'=>$pending ? max(0, ProviderRewardRules::example($rules, $currency, $sale->net_minor - $returned, 0)['points_earned'] - $earned[$sale->id]) : 0,
                     'earned'=>$earned[$sale->id], 'used'=>$pending ? 0 : $held, 'held'=>$pending ? $held : 0,
-                    'restored'=>$sale->points_used - $held, 'expired'=>0,
+                    'released'=>$released, 'restored'=>$restored - $released, 'expired'=>0,
                 ];
             }
             foreach (json_decode($sale->lots, true) as $lot => $points) {

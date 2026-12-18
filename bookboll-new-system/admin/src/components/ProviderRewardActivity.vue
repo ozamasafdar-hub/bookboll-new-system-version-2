@@ -37,6 +37,10 @@ async function open(item, number = 1) {
   account.value = {...item,...data,entries,page:number}
 }
 const change=ref(null), notice=ref('')
+function startAdjustment(){
+  notice.value=''
+  change.value={points:null,reason:'',request_id:crypto.randomUUID()}
+}
 async function adjust(){
   if (!change.value || busy.value) return
   busy.value=true
@@ -79,7 +83,7 @@ onMounted(() => accounts())
       <h2>{{ account.name || 'Customer' }} · #{{ account.id }}</h2>
       <p v-if="account.points!=null" class="ra-total">{{ account.points.toLocaleString() }} pts · {{ currency }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
-      <button v-if="access.adjust && !change" type="button" class="btn" @click="notice='';change={points:null,reason:'',request_id:crypto.randomUUID()}">Adjust points</button>
+      <button v-if="access.adjust && !change" type="button" class="btn" @click="startAdjustment">Adjust points</button>
       <form v-if="change" class="correction" @submit.prevent="adjust">
         <label>Points to add or deduct<input type="number" required min="-1000000" max="1000000" placeholder="50 or -50" v-model.number="change.points"></label>
         <label>Reason for the record<input required minlength="4" maxlength="200" v-model.trim="change.reason"></label>

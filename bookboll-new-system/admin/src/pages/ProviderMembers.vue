@@ -561,6 +561,7 @@ function activityNote(a) {
                   <ReceiptText :size="18"/>
                   <div>
                     <strong>{{money(p.amount,member.currency)}} · {{paymentMethods[p.method] || p.method}}</strong>
+                    <small v-if="p.collection_origin?.reward_discount">Order total {{money(p.collection_origin.discounted_total,member.currency)}} after {{money(p.collection_origin.reward_discount,member.currency)}} in rewards</small>
                       <small>{{date(p.paid_on)}}<template v-if="p.reference"> · {{p.reference}}</template>
                     </small>
                     <small v-if="p.platform_fee_minor!=null">{{p.method==='stripe'?'Bookboll fee':'System fee'}}{{p.platform_fee_rate!=null?' ('+Number(p.platform_fee_rate)+'%)':''}} · {{money(p.platform_fee,member.currency)}}</small>

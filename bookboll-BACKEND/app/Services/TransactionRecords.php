@@ -209,13 +209,17 @@ final class TransactionRecords
         $offline = $entries->whereNull('payment_id')->keyBy(fn ($entry) => $entry->metadata['member_payment_id'] ?? '');
 
         $recorders = User::whereIn('id', $receipts->pluck('recorded_by')->filter()->unique())->pluck('name','id');
-        return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member, $recorders) {
+        $discounts = \Illuminate\Support\Facades\DB::table('provider_reward_sales')->where('kind','memberships')
+            ->whereIn('source_id',$orders->pluck('id'))->pluck('discount_minor','source_id');
+        return $receipts->map(function ($receipt) use ($orders, $online, $offline, $member, $recorders, $discounts) {
             $order = $orders->get($receipt->collection_reference ?: $receipt->request_id);
             $payment = $order?->payment_id;
             $entry = $payment ? $online->get($payment) : $offline->get($receipt->id);
 
             $origin = $order ? [
                 'channel' => $order->channel === 'dashboard' ? ($order->terms['dashboard_origin'] ?? 'dashboard') : $order->channel,
+                'reward_discount' => Money::toMajor((int)$discounts->get($order->id,0),$order->currency),
+                'discounted_total' => Money::toMajor($order->amount_minor,$order->currency),
                 'subscription_invoice' => (bool) ($order->contract_id && $order->stripe_invoice_id),
                 'customer_id' => $order->customer_id,
                 'link_creator_id' => $order->channel === 'dashboard' ? $order->actor_id : null,
