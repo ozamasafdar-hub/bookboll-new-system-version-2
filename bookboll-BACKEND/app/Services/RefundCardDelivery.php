@@ -13,6 +13,7 @@ final class RefundCardDelivery
 
     public static function status(Credit $credit): string
     {
+        if (!empty($credit->metadata['accepted_after_failure'])) return 'credit_accepted';
         $last=$credit->bankRefunds->sortByDesc('id')->first();
         if (!$last) return 'card_requested';
         return match ($last->status) {
@@ -29,6 +30,7 @@ final class RefundCardDelivery
         $states=Credit::where('refund_id',$refund->id)->with('bankRefunds')->get()->map(self::status(...))->unique();
         if ($states->isEmpty() || $states->contains('needs_review')) return 'needs_review';
         if ($states->contains('card_failed')) return 'card_failed';
+        if ($states->count()===2 && $states->contains('credit_accepted') && $states->contains('card_returned')) return 'card_and_credit';
         return $states->count()===1 ? $states->first() : 'card_processing';
     }
 
@@ -38,7 +40,7 @@ final class RefundCardDelivery
         $refund = $payment?->paymentRefund;
         $decision = $refund?->credit_context['decision'] ?? [];
         $row = collect($refund?->credit_context['rows'] ?? [])->firstWhere('payment_id', $credit->payment_id);
-        return RefundDecisions::state($credit) === 'card_requested'
+        return ($decision['state']??null) === 'card_requested' && !empty($credit->metadata['decision_required'])
             && CustomerCreditBankRefunds::originalPayment($credit)
             && $refund->charge_id === $payment->charge_id && !$refund->stripe_account_id
             && $payment->status === 'refunded' && $credit->currency === 'AUD'
@@ -78,13 +80,13 @@ final class RefundCardDelivery
             });
     }
 
-    public function deliver(int $creditId, ?ReturnToCard $retry = null): ReturnToCard
+    public function deliver(int $creditId, ?ReturnToCard $retry = null, bool $acceptCredit = false): ReturnToCard
     {
         abort_unless(config('refund_decisions.deliver_cards'),409,'Automatic card refunds are paused.');
         $credit = Credit::with('payment.paymentRefund')->findOrFail($creditId);
         abort_unless(self::authorized($credit),409,'The original card request needs review.');
         $payment = $credit->payment;
-        return Cache::lock('stripe-refund:'.$payment->charge_id,120)->block(5,function () use ($payment,$credit,$retry) {
+        return Cache::lock('stripe-refund:'.$payment->charge_id,120)->block(5,function () use ($payment,$credit,$retry,$acceptCredit) {
             $charge = $this->gateway->charge($payment->charge_id,$payment->payment_intent_id);
             abort_unless(($charge['id']??null)===$payment->charge_id && ($charge['paid']??false) && ($charge['captured']??false)
                 && (!$payment->payment_intent_id || $payment->payment_intent_id===($charge['payment_intent']??null))
@@ -94,7 +96,7 @@ final class RefundCardDelivery
                 409,'The captured payment needs review.');
             // Check for an accepted request before any replay, including after a lost response.
             $clean = $this->bank->withoutCashouts($charge);
-            $attempt = DB::transaction(function () use ($charge,$clean,$credit,$retry) {
+            $attempt = DB::transaction(function () use ($charge,$clean,$credit,$retry,$acceptCredit) {
                 app(FinancialHandoverAccounting::class)->lockPayoutOwner();
                 User::whereKey($credit->user_id)->lockForUpdate()->firstOrFail();
                 $refund = PaymentRefund::whereKey($credit->refund_id)->lockForUpdate()->firstOrFail();
@@ -109,11 +111,17 @@ final class RefundCardDelivery
                     && empty($c->payment->processor_adjustment['loss_minor']) && empty($c->payment->processor_adjustment['dispute_id']),
                     409,'This refund is on hold for review.');
                 $last = $c->bankRefunds()->latest('id')->lockForUpdate()->first();
+                if (RefundDecisions::state($c)==='credit_accepted') {
+                    abort_unless($acceptCredit && $last && $retry?->is($last),409,'Already accepted as credit.');
+                    return $last;
+                }
                 if ($retry) {
-                    $prior = collect($charge['refunds']['data'])->firstWhere('id',$retry->stripe_refund_id);
-                    abort_unless($last && $retry->is($last) && in_array($last->status,['failed','canceled'],true)
+                    $ref=$retry->stripe_refund_id ?: ($retry->processor['previous_failed_refund']??null);
+                    $prior = collect($charge['refunds']['data'])->firstWhere('id',$ref);
+                    abort_unless($ref && $last && $retry->is($last) && in_array($last->status,['failed','canceled'],true)
                         && $prior && $prior['status']===$last->status && $last->requested_by==$c->user_id
-                        && $c->bankRefunds()->count()<3,409,'Refresh your wallet to see the latest refund status.');
+                        && ($acceptCredit || ($last->status==='canceled' && $c->bankRefunds()->count()<3)),
+                        409,'Refresh your wallet to see the latest refund status.');
                 } elseif ($last) {
                     if ($last->stripe_refund_id || !in_array($last->status,['submitting','unknown'],true)) return $last;
                     // Outside Stripe's guaranteed key retention window we only reconcile.
@@ -135,6 +143,19 @@ final class RefundCardDelivery
                     || $other->sum('amount_minor')+$known->sum('amount_minor')+$c->native_amount_minor>$charge['amount']
                     || $charge['amount_refunded']+$c->native_amount_minor>$charge['amount'],
                     409,'There is insufficient refundable card balance.');
+                if ($acceptCredit) {
+                    abort_unless($retry && $last && $c->bankRefunds()->where('stripe_refund_id',$ref)->where('status',$last->status)->exists()
+                        && !$c->bankRefunds()->whereNotIn('status',['failed','canceled'])->exists(),409,'Verify the card refund first.');
+                    $context=$refund->credit_context;
+                    $when=now()->toIso8601String();
+                    $context['decision']['recovered'][$c->id]=['attempt'=>$last->id,'accepted_by'=>$c->user_id,'at'=>$when];
+                    $refund->update(['credit_context'=>$context]);
+                    $c->update(['available_at'=>now(),'metadata'=>array_replace($c->metadata,[
+                        'title'=>'Bookboll credit accepted after card return failed','accepted_after_failure'=>true,
+                        'consented_by'=>$c->user_id,'consented_at'=>$when,
+                    ])]);
+                    return $last;
+                }
                 if ($last && !$retry) return $last;
                 $row = ReturnToCard::create(['credit_id'=>$c->id,'requested_by'=>$c->user_id,
                     'idempotency_key'=>'wallet-return-'.Str::uuid(),'charge_id'=>$charge['id'],
@@ -151,6 +172,11 @@ final class RefundCardDelivery
                     $this->bank->record($attempt,$result);
                 } catch (\Throwable $e) {
                     ReturnToCard::whereKey($attempt->id)->where('status','submitting')->update(['status'=>'unknown']);
+                    if ($e instanceof \Stripe\Exception\InvalidRequestException && $e->getHttpStatus()===400
+                        && str_starts_with($e->getMessage(),'A previous attempt to refund charge ')
+                        && $this->bank->rejectRetry($attempt,$this->gateway->charge($attempt->charge_id,null))) {
+                        return $attempt->fresh();
+                    }
                     report($e);
                 }
             }

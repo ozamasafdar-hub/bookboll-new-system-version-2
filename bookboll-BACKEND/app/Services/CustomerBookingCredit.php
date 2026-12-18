@@ -186,12 +186,13 @@ class CustomerBookingCredit
                 'title'=>$c->metadata['title']??$c->metadata['event_title']??'Event earnings','currency'=>$nativeCurrency,
                 'amount_minor'=>$nativeAmount,'remaining_minor'=>max(0,$remaining),'reversed_minor'=>$nativeLoss,'backing_aud_minor'=>$c->amount_minor,'remaining_backing_aud_minor'=>max(0,$audRemaining),
                 'decision_state'=>$delivery??$decision, 'available_at'=>$heldForChoice?null:$c->available_at->toIso8601String(),
-                'retry_return_id'=>$delivery==='card_failed' && config('refund_decisions.deliver_cards')
-                    && !$c->blocked_at && !$c->revoked_at && $c->bankRefunds->count()<3
+                'recovery_id'=>$delivery==='card_failed' && config('refund_decisions.deliver_cards')
+                    && !$c->blocked_at && !$c->revoked_at
                     ? $c->bankRefunds->max('id') : null,
                 'state'=>$nativeLoss>0?'adjusted':($c->blocked_at?'on_hold':($heldForChoice?($delivery??$decision):($this->ready($c)?'available':'pending'))),
                 'created_at'=>$c->created_at->toIso8601String(),
-                'bank_refunds'=>$c->bankRefunds->map->only(['id','amount_minor','currency','status','created_at'])->values()->all()];
+                'bank_refunds'=>$c->bankRefunds->reject(fn($r)=>!$r->stripe_refund_id && !empty($r->processor['rejected_before_creation']))
+                    ->map->only(['id','amount_minor','currency','status','created_at'])->values()->all()];
             $entries[array_key_last($entries)]+=['payment_id'=>$c->payment_id,'banked'=>$this->banked($c),'original_currency'=>$c->metadata['original_currency']??$c->payment?->currency,
                 'original_minor'=>$c->metadata['original_minor']??null,'settlement_pending'=>$c->amount_minor===0,'blocked_reason'=>$c->blocked_reason,
                 'uses'=>$c->uses->map(fn($u)=>['id'=>$u->id,'booking_id'=>$u->booking_id,'source_type'=>$u->payment?->source_type,'title'=>$u->payment?->financial_context['membership_title']??$u->payment?->financial_context['event_title']??null,'payment_id'=>$u->payment_id,'amount_minor'=>$u->native_amount_minor ?? $u->amount_minor,'backing_aud_minor'=>$u->amount_minor,'settlement_aud_minor'=>$u->settlement_minor,'state'=>$u->state,'created_at'=>$u->created_at->toIso8601String()])->values()->all()];
@@ -446,6 +447,10 @@ class CustomerBookingCredit
             $pool['reserved_minor']+=$reserved;
             $pool['outstanding_minor']+=$remaining;
             $state=RefundDecisions::state($credit);
+            if ($state==='credit_accepted' && !empty($credit->metadata['accepted_after_failure'])) {
+                if ($bank->isNotEmpty()) $pool['unverified_reserves']++;
+                $held[$credit->refund_id]=($held[$credit->refund_id]??0)+$credit->amount_minor;
+            }
             if ($state) {
                 $issued[$credit->refund_id]=($issued[$credit->refund_id]??0)+$credit->amount_minor;
                 if ($credit->user_id != $credit->payment?->user_id || $credit->currency !== 'AUD'

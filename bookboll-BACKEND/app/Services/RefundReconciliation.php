@@ -76,8 +76,12 @@ final class RefundReconciliation
             $push($credit->created_at, $host ? 'Host earnings' : ($decision ? 'Customer refund reserved' : 'Customer credit issued'),
                 $credit->native_amount_minor ?? $credit->amount_minor, $credit->amount_minor,
                 $host ? 'Credit only' : null);
-            if ($decision && ($when=$credit->payment?->paymentRefund?->credit_context['decision']['decided_at']??null)) {
-                $push(\Illuminate\Support\Carbon::parse($when),$decision==='credit_accepted'?'Customer accepted credit':'Customer chose original card',null,null);
+            $record = $credit->payment?->paymentRefund?->credit_context['decision']??[];
+            if ($decision && ($when=$record['decided_at']??null)) {
+                $push(\Illuminate\Support\Carbon::parse($when),$record['state']==='credit_accepted'?'Customer accepted credit':'Customer chose original card',null,null);
+                if ($accepted=$record['recovered'][$credit->id]['at']??null) {
+                    $push(\Illuminate\Support\Carbon::parse($accepted),'Customer accepted credit after failed card return',null,null);
+                }
             }
             if ($credit->blocked_at) $issues[] = 'Credit on hold. '.($credit->blocked_reason ?: 'Review the customer wallet.');
             if ($credit->revoked_at) $push($credit->revoked_at,'Credit revoked',null,null);
@@ -151,7 +155,8 @@ final class RefundReconciliation
     private function requests(string $charge): array
     {
         return [
-            ...BankRefund::where('charge_id',$charge)->with('credit.payment.paymentRefund')->orderBy('id')->get(),
+            ...BankRefund::where('charge_id',$charge)->with('credit.payment.paymentRefund')->orderBy('id')->get()
+                ->reject(fn($r)=>$r->status==='failed' && !$r->stripe_refund_id && !empty($r->processor['rejected_before_creation'])),
             ...PaymentRefund::where('charge_id',$charge)->where('delivery_method','online')->orderBy('id')->get(),
         ];
     }

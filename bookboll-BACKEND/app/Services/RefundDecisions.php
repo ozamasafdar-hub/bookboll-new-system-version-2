@@ -39,6 +39,7 @@ final class RefundDecisions
         if (empty($lot->metadata['decision_required'])) return null;
         $refund = $lot->payment?->paymentRefund;
         if (!$refund || $refund->id != $lot->refund_id) return 'needs_review';
+        if (isset($refund->credit_context['decision']['recovered'][$lot->id])) return 'credit_accepted';
         return $refund->credit_context['decision']['state'] ?? 'needs_review';
     }
 

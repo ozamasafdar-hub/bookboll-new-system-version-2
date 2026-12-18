@@ -229,6 +229,28 @@ final class CustomerCreditBankRefunds
         $this->post($refund,-$refund->backing_minor);
     }
 
+    /** A rejected retry created no Stripe object. Keep its local audit trail,
+     * return the reserve, and never treat an ambiguous timeout as a rejection. */
+    public function rejectRetry(BankRefund $attempt, array $charge): bool
+    {
+        if ($attempt->stripe_refund_id || ($charge['id']??null)!==$attempt->charge_id
+            || !empty($charge['refunds']['has_more']) || !isset($charge['refunds']['data'])) return false;
+        $prior=$attempt->credit->bankRefunds()->where('status','failed')->whereNotNull('stripe_refund_id')->latest('id')->first();
+        if (!$prior) return false;
+        $history=collect($charge['refunds']['data']);
+        if ($history->contains(fn($r)=>($r['metadata']['bookboll_refund_key']??null)===$attempt->idempotency_key)
+            || ($history->firstWhere('id',$prior->stripe_refund_id)['status']??null)!=='failed') return false;
+        return DB::transaction(function () use ($attempt,$prior) {
+            app(FinancialHandoverAccounting::class)->lockPayoutOwner();
+            $row=BankRefund::whereKey($attempt->id)->lockForUpdate()->firstOrFail();
+            if ($row->stripe_refund_id || !in_array($row->status,['unknown','submitting'],true)) return false;
+            $row->update(['status'=>'failed','processor'=>['rejected_before_creation'=>true,
+                'previous_failed_refund'=>$prior->stripe_refund_id]]);
+            $this->post($row,0);
+            return true;
+        },3);
+    }
+
     private function post(BankRefund $r,int $target): void
     {
         $a=BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded'],['currency'=>'AUD']);

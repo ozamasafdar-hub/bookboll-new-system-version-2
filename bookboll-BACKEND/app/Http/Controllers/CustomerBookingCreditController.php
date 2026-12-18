@@ -30,11 +30,17 @@ class CustomerBookingCreditController extends Controller
     }
     public function retry(Request $request, \App\Services\RefundCardDelivery $delivery, int $attempt)
     {
-        $request->validate(['confirmed'=>'required|accepted']);
+        $request->validate(['confirmed'=>'required|accepted','destination'=>'sometimes|in:credit,card',
+            'amount_minor'=>'required_if:destination,credit|integer|min:1','currency'=>'required_if:destination,credit|string|size:3']);
         $prior = \App\Models\CustomerCreditBankRefund::whereKey($attempt)
             ->where('requested_by',$request->user()->id)
             ->whereHas('credit',fn($q)=>$q->where('user_id',$request->user()->id))->firstOrFail();
         abort_unless(in_array($prior->status,['failed','canceled'],true),409,'This return cannot be retried.');
+        if ($request->input('destination')==='credit') {
+            abort_unless($prior->amount_minor===$request->integer('amount_minor') && $prior->currency===$request->input('currency'),409);
+            $delivery->deliver($prior->credit_id,$prior,true);
+            return sendSuccess('Bookboll credit accepted',['status'=>'credit_accepted']);
+        }
         $result = $delivery->deliver($prior->credit_id,$prior);
         return sendSuccess('Card refund status',['status'=>$result->status]);
     }

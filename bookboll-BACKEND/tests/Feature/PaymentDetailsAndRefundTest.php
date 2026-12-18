@@ -1104,7 +1104,7 @@ function prepareCardDelivery($t): \App\Models\CustomerBookingCredit {
     return $lot;
 }
 
-it('delivers card choices once and restores the reserve on late failure before an explicit retry',function(){
+it('delivers card choices once and restores the reserve on late failure before explicit credit acceptance',function(){
     $lot=prepareCardDelivery($this);
     $before=$this->wallet->entries()->sum('amount_minor');
     $pool=fn()=>app(\App\Services\CustomerBookingCredit::class)->protectedPool();
@@ -1141,13 +1141,16 @@ it('delivers card choices once and restores the reserve on late failure before a
     $url='/api/customer/booking-credits/card-returns/'.$first->id.'/retry';
     $this->actingAs($this->owner)->postJson($url,['confirmed'=>true])->assertNotFound();
     $this->actingAs($this->customer)->postJson($url,[])->assertUnprocessable();
-    $this->gateway->resultStatus='succeeded';
-    $this->postJson($url,['confirmed'=>true])->assertOk();
     $this->postJson($url,['confirmed'=>true])->assertConflict();
-    expect($pool()['protected_minor'])->toBe(0)->and($pool()['unverified_reserves'])->toBe(0)
-        ->and($this->gateway->calls)->toBe(2)->and($lot->bankRefunds()->count())->toBe(2)
+    $accept=['confirmed'=>true,'destination'=>'credit','amount_minor'=>10000,'currency'=>'QAR'];
+    $this->postJson($url,['amount_minor'=>9999]+$accept)->assertConflict();
+    $this->postJson($url,$accept)->assertOk();
+    $this->postJson($url,$accept)->assertOk();
+    $worker->run();
+    expect($pool()['protected_minor'])->toBe(4000)->and($pool()['unverified_reserves'])->toBe(0)
+        ->and($this->gateway->calls)->toBe(1)->and($lot->bankRefunds()->count())->toBe(1)
         ->and($this->wallet->entries()->sum('amount_minor'))->toBe($before)
-        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(0);
+        ->and(app(\App\Services\CustomerBookingCredit::class)->statement($this->customer)['balances'][0]['available_minor'])->toBe(10000);
 });
 
 it('reconciles a lost card delivery response without submitting twice',function(){
@@ -1158,6 +1161,23 @@ it('reconciles a lost card delivery response without submitting twice',function(
     expect($lot->bankRefunds()->sole()->status)->toBe('unknown');
     $worker->run();
     expect($lot->bankRefunds()->sole()->status)->toBe('succeeded')->and($this->gateway->calls)->toBe(1);
+});
+
+it('recovers a rejected card delivery retry only with a confirmed prior failure',function(){
+    $lot=prepareCardDelivery($this);
+    $this->gateway->resultStatus='failed';
+    $worker=app(\App\Services\RefundCardDelivery::class);
+    $first=$worker->deliver($lot->id);
+    $retry=$first->replicate();
+    $retry->forceFill(['status'=>'unknown','processor'=>null,'stripe_refund_id'=>null,'idempotency_key'=>'rejected-return'])->save();
+    $bank=app(\App\Services\CustomerCreditBankRefunds::class);
+    expect($bank->rejectRetry($retry,['id'=>$retry->charge_id]))->toBeFalse()
+        ->and($bank->rejectRetry($retry,$this->gateway->data))->toBeTrue();
+    $retry->refresh();
+    expect($retry->status)->toBe('failed')->and($retry->stripe_refund_id)->toBeNull();
+    $worker->deliver($lot->id,$retry,true);
+    expect(\App\Services\RefundDecisions::state($lot->fresh()))->toBe('credit_accepted')
+        ->and($this->gateway->calls)->toBe(1);
 });
 
 it('blocks card delivery when the source is disputed or the customer accepted credit',function(){

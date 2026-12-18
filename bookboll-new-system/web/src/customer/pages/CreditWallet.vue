@@ -93,13 +93,13 @@ async function load() {
   finally { if (current === request) loading.value = false }
 }
 const retrying = ref(null), retryError = ref(null)
-async function retryCard(entry) {
-  if (retrying.value || !entry.retry_return_id) return
+async function recoverCredit(entry) {
+  if (retrying.value || !entry.recovery_id) return
   retrying.value = entry.id
   retryError.value = null
   try {
-    const response = await apiFetch('/customer/booking-credits/card-returns/'+entry.retry_return_id+'/retry',{
-      method:'POST', body:{ confirmed:true }
+    const response = await apiFetch('/customer/booking-credits/card-returns/'+entry.recovery_id+'/retry',{
+      method:'POST', body:{ confirmed:true, destination:'credit', amount_minor:entry.amount_minor, currency:entry.currency }
     })
     if (!response.success) throw new Error()
   } catch {
@@ -213,11 +213,14 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
               <p v-else-if="entry.decision_state==='card_returned'">Stripe confirmed your refund. Your bank may take a few days to show it.</p>
               <div v-else-if="entry.decision_state==='card_failed'">
                 <p>The card refund didn’t go through. Your money is still reserved.</p>
-                <button v-if="entry.retry_return_id" class="personal-button primary" :disabled="!!retrying" @click="retryCard(entry)">
-                  <RotateCcw :size="16"/>{{ retrying===entry.id ? 'Checking with Stripe…' : 'Retry original card' }}
-                </button>
+                <template v-if="entry.recovery_id">
+                  <p>You can accept Bookboll credit instead. This is final. For help with a card refund, contact support.</p>
+                  <button class="personal-button primary" :disabled="!!retrying" @click="recoverCredit(entry)">
+                    <Wallet :size="16"/>{{ retrying===entry.id ? 'Checking with Stripe…' : 'Accept Bookboll credit' }}
+                  </button>
+                </template>
                 <p v-else>Contact support with your payment reference for help.</p>
-                <p role="alert" v-if="retryError===entry.id">We couldn’t confirm the retry. Refresh your wallet to check its status.</p>
+                <p role="alert" v-if="retryError===entry.id">We couldn’t confirm your choice. Refresh your wallet to check its status.</p>
               </div>
               <p v-else-if="entry.decision_state==='credit_accepted'">You chose Bookboll credit. This choice is final.</p>
               <p v-else-if="entry.state==='pending' && !isHost(entry)">Your credit is still processing.</p>
