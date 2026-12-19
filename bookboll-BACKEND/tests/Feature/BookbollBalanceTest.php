@@ -81,7 +81,7 @@ it('discovers only masked external AUD sandbox recipients before configuration i
     $bank=['id'=>3,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,'name'=>['fullName'=>'QA Business'],'details'=>['accountNumber'=>'12345678'],'email'=>'private@example.test'];
     Http::fake(['https://api.wise-sandbox.com/2026Q4/accounts?*'=>Http::response(['content'=>[$bank,array_replace($bank,['profileId'=>2]),array_replace($bank,['isInternal'=>true])],'seekPositionForNext'=>4])]);
     $response=$this->getJson('/api/admin/bookboll-balance/sandbox-recipients?seek=2')->assertOk()
-        ->assertJsonCount(1,'data.recipients')->assertJsonPath('data.recipients.0.last4','5678')->assertJsonPath('data.next',4);
+        ->assertJsonCount(1,'data.recipients')->assertJsonPath('data.recipients.0.linked',false)->assertJsonPath('data.recipients.0.last4','5678')->assertJsonPath('data.next',4);
     foreach (['sandbox-secret','12345678','private@example.test'] as $secret) expect($response->getContent())->not->toContain($secret);
     Http::assertSent(fn($r)=>$r->method()==='GET' && str_contains($r->url(),'profileId=1') && str_contains($r->url(),'seekPosition=2'));
     expect(BookbollTreasuryTransfer::count())->toBe(0);

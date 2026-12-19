@@ -157,7 +157,14 @@ class BookbollBalanceController extends Controller
         $this->authorizeActor($r);
         $d=$r->validate(['seek'=>'nullable|integer|min:1','recipient_id'=>'sometimes|required|integer|min:1|prohibits:seek']);
         if (isset($d['recipient_id'])) return sendSuccess('Verified Wise recipient', $wise->companyRecipient((int)$d['recipient_id']));
-        return sendSuccess('Sandbox recipient setup', $wise->sandboxRecipients(isset($d['seek']) ? (int)$d['seek'] : null));
+        $page = $wise->sandboxRecipients(isset($d['seek']) ? (int)$d['seek'] : null);
+        $account = BookbollTreasuryAccount::where('mode','recorded')->first();
+        $linked = collect($account?->payout_banks ?? [])
+            ->where('sandbox_profile_id', $page['profile_id'])->pluck('sandbox_recipient_id')->filter();
+        foreach ($page['recipients'] as $i => $recipient) {
+            $page['recipients'][$i]['linked'] = $linked->contains($recipient['id']);
+        }
+        return sendSuccess('Sandbox recipient setup', $page);
     }
 
     public function sandboxAccountStatus(Request $r, WiseTreasuryGateway $wise)

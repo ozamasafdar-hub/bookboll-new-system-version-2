@@ -53,6 +53,7 @@ const filters=ref({search:'',from:'',to:'',channel:'',status:'',page:1})
 const selected=ref(null), transfer=ref(null), formOpen=ref(false), amount=ref(''), notes=ref(''), confirmed=ref(false), returnAmount=ref('')
 const simulation=computed(()=>mode.value==='simulation'), testing=computed(()=>mode.value!=='recorded'), balances=computed(()=>data.value?.balances||{}), rows=computed(()=>result.value?.data||[])
 const banksOpen = ref(false)
+const bankRequest=(path,options)=>call(path,{timeout:30000,...options})
 const bankAttempted = ref(false), bankFailure = ref('')
 const historyMonth=ref(''),sentTotal=ref(null)
 function selectMonth(){
@@ -333,7 +334,7 @@ onUnmounted(()=>clearInterval(timer))
    <footer class="modal-footer"><button class="btn" :disabled="busy" @click="closeRecipients">Cancel</button><button class="btn btn-primary" :disabled="busy||!recipientId" @click="startSandbox(recipientId)">Use test bank</button></footer>
   </section>
  </div>
- <CompanyPayoutBanks v-if="banksOpen" :request="call" :wallet="!testing" :sandbox="data?.can_simulate && data?.wise_sandbox_configured" :can-transfer="testing || data?.can_pay_out" @transfer="transferToBank" @close="banksOpen=false" @changed="load"/>
+ <CompanyPayoutBanks v-if="banksOpen" :request="bankRequest" :wallet="!testing" :sandbox="data?.can_simulate && data?.wise_sandbox_configured" :can-transfer="testing || data?.can_pay_out" @transfer="transferToBank" @close="banksOpen=false" @changed="load"/>
  <WalletDrawer v-if="selected" :title="refundTitle(selected)" :subtitle="date(selected.created_at)" @close="close">
  <nav v-if="selected.checkout?.refund_payment_ids?.length" class="checkout-links" aria-label="Individual checkout receipts">
    <strong>Showing one payment from this checkout</strong>

@@ -73,6 +73,7 @@ class BusinessWalletController extends Controller
         $receiptMembers = app(TransactionRecords::class)->offlineReceiptMembers($r->user(), $receiptIds);
 
         return sendSuccess('Business wallets', [
+            'preview_workspace' => (bool) config('preview.workspace'),
             'can_manage_payouts' => $admin && ! BusinessSupport::session(),
             'can_edit_schedule' => $admin && $r->user()->hasRole('super_admin') && !BusinessSupport::session(),
             'pending_settlements'=>$settling->map(fn ($p) => ['payment_id'=>$p->id, 'business_id'=>$p->financial_context['business_id'],

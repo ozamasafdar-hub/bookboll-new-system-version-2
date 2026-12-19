@@ -148,3 +148,96 @@ test('statement search covers all entries and resets when navigating months',asy
   assert.equal(state.search.value,'')
   assert.equal(state.entries.value.length,55)
 })
+
+test('new banks require a masked review and only one confirmed save',async t=>{
+  const calls=[]
+  let complete
+  const {state:s,events}=picker(t,(path,opts)=>new Promise(resolve=>{calls.push([path,opts]);complete=resolve}))
+  s.bankCountry.value='AU'
+  s.currency.value='AUD'
+  s.form.value={bank_name:'QA Bank',holder:'Test Owner',routing:'062000',account:'12345678'}
+  await s.save()
+  s.showReview()
+  assert.equal(s.reviewingBank.value.last4,'5678')
+  assert.ok(!JSON.stringify(s.reviewingBank.value).includes('12345678'))
+  await s.save()
+  assert.equal(calls.length,0)
+  s.backToBanks()
+  assert.equal(s.form.value.account,'12345678')
+  s.showReview()
+  s.ownership.value=true
+  const saving=s.save()
+  await s.save()
+  assert.equal(calls.length,1)
+  assert.equal(calls[0][0],'/payout-banks')
+  complete({banks:[{id:'qa'}],default_id:'qa'})
+  await saving
+  assert.equal(s.defaultId.value,'qa')
+  assert.equal(s.form.value.account,'')
+  assert.deepEqual(events,[['changed',undefined]])
+})
+
+test('a stale route cannot restore details after changing country',async t=>{
+  let finish
+  const {state:s}=picker(t,()=>new Promise(resolve=>{finish=resolve}))
+  s.countries.value=[{code:'QA',currency:'QAR'},{code:'AU',currency:'AUD'}]
+  s.bankCountry.value='QA'
+  const first=s.changeCountry()
+  s.answers.value={iban:'old'}
+  s.bankCountry.value='AU'
+  await s.changeCountry()
+  finish({routes:[{type:'swift',fields:[{group:[{key:'bankCountry'}]}]}]})
+  await first
+  assert.deepEqual(s.answers.value,{})
+  assert.equal(s.routeType.value,'')
+  assert.equal(s.domestic.value,true)
+})
+
+test('unsupported routes block review and can recover without a second save',async t=>{
+  let n=0
+  const {state:s}=picker(t,async()=>({routes:n++?[{type:'swift',fields:[{group:[{key:'iban'}]}]}]:[]}))
+  s.countries.value=[{code:'QA',currency:'QAR'}]
+  s.bankCountry.value='QA'
+  await s.changeCountry()
+  s.showReview()
+  assert.ok(s.routeError.value)
+  assert.equal(s.reviewing.value,false)
+  await s.retryRoutes()
+  s.answers.value.iban='QA000011112222'
+  s.showReview()
+  assert.equal(s.reviewingBank.value.last4,'2222')
+  assert.equal(s.reviewing.value,true)
+})
+
+test('linked recipients and wallets without Wise cannot start a link',async t=>{
+  const calls=[]
+  const {state:s,props}=picker(t,async path=>calls.push(path))
+  await s.inspect({id:3,linked:true})
+  props.sandbox=false
+  await s.browse()
+  assert.deepEqual(calls,[])
+})
+
+test('provider bank review clears old routing and requires fresh consent after a save failure',async t=>{
+  const calls=[]
+  const {state:s,stop}=setupComponent('ProviderPayoutBank',{source:{},save:async data=>{calls.push(data);throw Error('Try again')}})
+  t.after(stop)
+  s.bank.value.country='US'
+  await vue.nextTick()
+  s.bank.value.account='0012345'
+  s.bank.value.routing='110000000'
+  s.bank.value.country='QA'
+  await vue.nextTick()
+  assert.equal(s.bank.value.account,'')
+  assert.equal(s.bank.value.routing,'')
+  Object.assign(s.bank.value,{holder:'QA',bank_name:'QA bank',iban:'QA1234'})
+  s.review()
+  await s.submit()
+  assert.equal(calls.length,0)
+  s.confirmed.value=true
+  await s.submit()
+  assert.equal(calls.length,1)
+  assert.equal(s.step.value,'edit')
+  assert.equal(s.confirmed.value,false)
+  assert.equal(s.error.value,'Try again')
+})
