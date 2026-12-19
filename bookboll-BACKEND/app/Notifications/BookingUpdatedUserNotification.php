@@ -16,7 +16,8 @@ class BookingUpdatedUserNotification extends Notification
 
     public function via($notifiable)
     {
-        return ['mail', 'database'];
+        // External delivery is handled once per transition by NotificationOutbox.
+        return ['database'];
     }
 
     public function toMail($notifiable)
@@ -40,7 +41,7 @@ class BookingUpdatedUserNotification extends Notification
             ->line('Activity: ' . $booking->listing->name)
             ->line('Date: ' . BookingDate::labelOrUnknown($booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($booking->start_time, $booking->end_time))
-            ->line('Total: QAR ' . number_format($booking->total_price, 2))
+            ->line('Total: ' . bookingMoney($booking->total_price, $booking))
             ->line('Status: ' . ucfirst($booking->status));
 
         if ($booking->addOns->isNotEmpty()) {
@@ -62,7 +63,7 @@ class BookingUpdatedUserNotification extends Notification
             $mail->action('View Location on Google Maps', $booking->venue->maps_url);
         }
 
-        $mail->action('View Booking', config('app.frontend_url'))
+        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings')
             ->line('If you have any questions about these changes, please contact us.')
             ->salutation('Best regards, ' . config('app.name') . ' Team');
 

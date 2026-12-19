@@ -18,7 +18,7 @@ class NotificationTemplateService
     // Reject untyped sends from old dashboard tabs as well as paused events.
     public static function deliveryEvents(): array
     {
-        $keys = ['booking_confirmation', 'booking_changed', 'booking_cancelled', 'payment_receipt', 'booking_reminder', 'hosted_event'];
+        $keys = [...array_keys(NotificationOutbox::EVENTS), 'hosted_event'];
         if (config('customer_reviews.enabled')) {
             $keys[] = 'review_request';
         }
@@ -57,6 +57,7 @@ class NotificationTemplateService
         $data = $request->validate([
             'templates' => 'required|array',
             'templates.events' => 'sometimes|array',
+            'templates.remind_before_days' => 'sometimes|numeric|in:0.125,0.5,1,2,3',
         ]);
 
         Setting::updateOrCreate(
@@ -105,8 +106,10 @@ class NotificationTemplateService
         $data = $request->validate([
             'templates' => 'required|array',
             'templates.events' => 'sometimes|array',
+            'templates.remind_before_days' => 'sometimes|numeric|in:0.125,0.5,1,2,3',
         ]);
 
+        abort_if(\App\Support\BusinessSupport::session(),403,'Exit support mode to change automated delivery.');
         $business->notification_templates = $this->forStorage($data['templates'], $business->notification_templates);
         $business->save();
 
@@ -121,7 +124,7 @@ class NotificationTemplateService
         ]);
     }
 
-    protected function readPlatformTemplates(): ?array
+    public function readPlatformTemplates(): ?array
     {
         $raw = Setting::where('key', self::SETTING_KEY)->value('value');
         if ($raw === null || $raw === '') {

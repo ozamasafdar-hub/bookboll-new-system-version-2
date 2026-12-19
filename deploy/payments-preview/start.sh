@@ -36,12 +36,20 @@ php artisan preview:verify-bookboll-wallet
 php artisan preview:verify-accounting-journal
 php artisan preview:verify-accounting-processor
 php artisan preview:verify-promotion-funding
+php artisan preview:verify-notifications
 php artisan preview:verify-venue-transfers
 php artisan preview:verify-financial-handovers
 php artisan preview:verify-customer-wallets
 php artisan accounting:shadow-readiness
 php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
+# Keep notification processing independent of checkout deadlines.
+su -s /bin/sh www-data -c '
+    while :; do
+        php artisan notifications:deliver || echo "Notification processing failed"
+        sleep 60
+    done
+' &
 # Opted-in payment deadlines need their own minute loop; the reconciliation
 # batch below can take longer. Only newly configured timed links are eligible.
 su -s /bin/sh www-data -c '

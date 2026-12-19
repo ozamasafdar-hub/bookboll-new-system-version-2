@@ -14,7 +14,6 @@ import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus, bookingInstallmentLabel } from '../lib/bookingActivity.js'
 import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
 import { dayWindows, slotsForWindows, slotInWindows } from '../lib/specialDays.js'
-import { notifyBookingChanged, notifyPaymentReceipt } from '../customer/notificationDispatch.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { bookingChannel, bookingCreatorLabel } from '../lib/bookingMeta.js'
 import { logAudit, AUDIT } from '../lib/audit.js'
@@ -333,22 +332,6 @@ async function saveEdit() {
   location.value = d.location || location.value
   payments.value = d.payments || payments.value
   auditLogs.value = d.audit_logs || auditLogs.value
-
-  // Fire-and-forget: tell the customer their booking was changed.
-  try {
-    if (customer.value) notifyBookingChanged({
-      ownerId: location.value?.owner_user_id || null,
-      customer: { id: customer.value.id, name: customer.value.full_name, email: customer.value.email, phone: customer.value.phone },
-      booking: {
-        listing: listing.value?.name, venue: location.value?.name, business_name: location.value?.name,
-        date: booking.value?.booking_date, start_time: booking.value?.start_time ? fmt12(booking.value.start_time) : '',
-        end_time: booking.value?.end_time ? fmt12(booking.value.end_time) : '',
-        // The booking's own reference, not a slice of the row id.
-        code: booking.value?.booking_id || String(booking.value?.id || ''),
-        currency: location.value?.currency_override || '',
-      },
-    })
-  } catch { /* non-blocking */ }
 
   // Activity trail: what changed, who did it, exactly when (best-effort, never blocks).
   await logAudit({
@@ -820,25 +803,6 @@ async function markPaid(pmtId) {
   clearInterval(payQrTimer)
   markSaving.value = false
   pushToast('Payment accepted.', 'success')
-  try {
-    if (customer.value) {
-      const pmt = payments.value.find(p => String(p.id) === String(res.data?.collected_payment_id || pmtId))
-      notifyPaymentReceipt({
-        ownerId: location.value?.owner_user_id || null,
-        customer: { id: customer.value.id, name: customer.value.full_name, email: customer.value.email, phone: customer.value.phone },
-        booking: {
-          listing: listing.value?.name, venue: location.value?.name, business_name: location.value?.name,
-          date: booking.value?.booking_date, start_time: booking.value?.start_time ? fmt12(booking.value.start_time) : '',
-          // The reference the customer can actually quote back, not a slice of
-          // the row id — see lib/bookingRef.js.
-          code: booking.value?.booking_id || String(booking.value?.id || ''),
-          amount: pmt?.amount, currency: pmt?.currency || location.value?.currency_override || '',
-          // Capitalised for the reader: "Cash", "Wire transfer", "Online".
-          payment_method: (pmt?.method || markMethod.value) ? methodLabel(pmt?.method || markMethod.value) : '',
-        },
-      })
-    }
-  } catch { /* non-blocking */ }
 }
 
 // ── Invoice & confirmation ──────────────────────────────────────────────────

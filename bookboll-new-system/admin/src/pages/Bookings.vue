@@ -29,7 +29,6 @@ import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
 import PaginationBar from '../components/PaginationBar.vue'
 import { fmt12, fmtRange12 } from '../lib/slots.js'
-import { notifyBookingCancelled } from '../customer/notificationDispatch.js'
 
 const { role, can, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocations, scopeListings, assignedListingIds } = useCurrentUser()
 const props=defineProps({customerAnalytics:Boolean,analytics:{type:Boolean,default:false}})
@@ -461,20 +460,6 @@ async function doCancel() {
     cancelling.value = false
     pushToast(firstError(res, 'Could not cancel booking.'), 'error')
     return
-  }
-  if (!cancellingAll.value && b.customer_id) {
-    try {
-      const loc = locations.value.find(l => l.id === b.location_id)
-      notifyBookingCancelled({
-        ownerId: loc?.owner_user_id || null,
-        customer: { id: b.customer_id, name: customerName(b), email: b.customer_email || '' },
-        booking: {
-          listing: listingName(b), venue: locationName(b), business_name: locationName(b),
-          date: b.booking_date, start_time: fmt12(b.start_time), end_time: fmt12(b.end_time),
-          code: b.booking_id || String(b.id || ''), currency: currencyOf(b),
-        },
-      })
-    } catch { /* never let a notification break the cancel */ }
   }
   cancelling.value = false; showCancelConfirm.value = false
   cancelTarget.value = null; cancellingAll.value = false

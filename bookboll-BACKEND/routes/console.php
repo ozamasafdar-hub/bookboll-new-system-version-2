@@ -8,6 +8,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+Schedule::command('notifications:deliver')->everyMinute()->withoutOverlapping(10);
 Schedule::command('chat:send-alerts')->everyMinute()->withoutOverlapping();
 
 Artisan::command('bookings:expire-payment-links', function () {

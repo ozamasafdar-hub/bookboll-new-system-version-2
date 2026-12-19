@@ -24,11 +24,12 @@ class NotificationFeedController extends Controller
 
     public function sweepDue(Request $request, NotificationSweepService $sweep)
     {
-        return $sweep->due($request);
+        // Older dashboards must never receive recipient contact lists.
+        return sendSuccess('Scheduled on server', ['bookings'=>[], 'subscriptions'=>[]]);
     }
 
     public function sweepSent(Request $request, NotificationSweepService $sweep)
     {
-        return $sweep->markSent($request);
+        return sendSuccess('Scheduled on server', ['ok'=>false, 'suppressed'=>true]);
     }
 }

@@ -38,33 +38,42 @@ final class DocumentDelivery
     // Read-only historical lookups must never send email.
     public function capture(string $kind,int $id): void
     {
-        DB::afterCommit(function () use ($kind,$id) {
+        $outbox = app(NotificationOutbox::class);
+        $intent = $outbox->stageDocument($kind,$id);
+        DB::afterCommit(function () use ($outbox,$intent) {
+            // Snapshot immediately when possible. The scheduler also sees the
+            // intent if this request stops between commit and preparation.
             try {
-                if ($kind==='member') {
-                    $receipt = ProviderMemberPayment::find($id);
-                    if (!$receipt || $receipt->voided_at) return;
-                    $doc = $this->documents->member($receipt);
-                    if ($receipt->collection_reference) return; // one checkout receipt, not one email per period
-                } elseif ($kind==='refund') {
-                    $refund = PaymentRefund::find($id);
-                    if (!$refund || $refund->status!=='succeeded') return;
-                    $payment = Payment::find($refund->source_payment_id);
-                    if (!$payment) return;
-                    $doc = $this->documents->payment($payment,$refund);
-                } else {
-                    $payment = Payment::find($id);
-                    if (!$payment || $payment->status!=='paid' || !$this->documents->eligible($payment)) return;
-                    $doc = $this->documents->payment($payment);
-                }
-                if (!$doc->wasRecentlyCreated || !$this->recipient($doc) || config('preview.workspace')) return;
-                // Do not let mail transport latency hold a checkout or a webhook open.
-                app()->terminating(function () use ($doc) {
-                    try {
-                        $current = $doc->fresh();
-                        if ($current && !$current->emailed_at && !$this->documents->status($current)) $this->send($current);
-                    } catch (\Throwable $e) { report($e); }
-                });
-            } catch (\Throwable $e) { report($e); }
+                $outbox->attempt($intent);
+            } catch (\Throwable $e) {
+                report($e);
+            }
         });
+    }
+
+    public function prepare(string $kind, int $id): void
+    {
+        if ($kind==='member') {
+            $receipt = ProviderMemberPayment::find($id);
+            if (!$receipt || $receipt->voided_at) return;
+            $doc = $this->documents->member($receipt);
+            if ($receipt->collection_reference) return; // one checkout receipt, not one email per period
+        } elseif ($kind==='refund') {
+            $refund = PaymentRefund::find($id);
+            if (!$refund || $refund->status!=='succeeded') return;
+            $payment = Payment::find($refund->source_payment_id);
+            if (!$payment) return;
+            $doc = $this->documents->payment($payment,$refund);
+        } else {
+            $payment = Payment::find($id);
+            if (!$payment || $payment->status!=='paid' || !$this->documents->eligible($payment)) return;
+            $doc = $this->documents->payment($payment);
+        }
+        if (!$doc->wasRecentlyCreated) return;
+        $outbox = app(NotificationOutbox::class);
+        if ($kind === 'payment' && $payment->booking) {
+            $outbox->booking($payment->booking,'payment_receipt',$payment);
+        }
+        if ($this->recipient($doc)) $outbox->document($doc);
     }
 }

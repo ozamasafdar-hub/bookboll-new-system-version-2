@@ -17,7 +17,8 @@ class BookingCancelledUserNotification extends Notification
 
     public function via()
     {
-        return ['mail', 'database'];
+        // External delivery is handled once per transition by NotificationOutbox.
+        return ['database'];
     }
 
     public function toMail($notifiable)

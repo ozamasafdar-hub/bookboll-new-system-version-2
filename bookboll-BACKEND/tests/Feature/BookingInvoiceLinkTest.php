@@ -182,7 +182,7 @@ it('keeps the single mail action pointing at the booking', function () {
     $mail = (new BookingConfirmedUserNotification($booking->fresh()))->toMail($user);
 
     expect($mail->actionText)->toBe('View Booking')
-        ->and($mail->actionUrl)->toBe(config('app.frontend_url'));
+        ->and($mail->actionUrl)->toBe(rtrim(config('app.frontend_url'), '/').'/my-bookings');
 });
 
 it('sends a link without attaching even a legacy file', function () {
@@ -289,7 +289,11 @@ it('delivers a lightweight message with linked invoice and payment facts', funct
     $invoice = invoiceFor($booking, 'invoices/invoice_INV_2026_00030_1.pdf');
     Storage::disk('public')->put($invoice->path, '%PDF-1.4 test');
 
+    config(['preview.enabled'=>false,'preview.workspace'=>false,'mail.default'=>'array']);
     $user->notify(new BookingConfirmedUserNotification($booking->fresh()));
+    expect(app('mail.manager')->mailer('array')->getSymfonyTransport()->messages())->toHaveCount(0);
+    $state = app(\App\Services\NotificationTransport::class)->send((object)['event'=>'booking_confirmation','audience'=>'client','channel'=>'email'], ['b'=>$booking->fresh(),'recipient'=>$user]);
+    expect($state)->toBe('accepted');
 
     $messages = app('mail.manager')->mailer('array')->getSymfonyTransport()->messages();
     expect($messages)->toHaveCount(1);

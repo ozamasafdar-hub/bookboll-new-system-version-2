@@ -33,7 +33,9 @@ class AdminAlerts
     {
         try {
             foreach (collect($users)->filter() as $user) {
-                if (! ProviderNotifications::allows($user, $event)) {
+                if ($user->status !== User::ACTIVE ||
+                    ($kind === 'wallet' && !$user->hasCapability(Capabilities::VIEW_WALLET)) ||
+                    ! ProviderNotifications::allows($user, $event)) {
                     continue;
                 }
                 $user->notify(new AdminAlert($kind, $tone, $title, $sub, $link));
@@ -66,12 +68,9 @@ class AdminAlerts
         return User::whereHas('roles', fn ($q) => $q->whereIn('name', self::PLATFORM_ROLES))
             ->get()
             ->filter(function (User $u) use ($countryId) {
-                if (! $countryId || $u->hasRole(['super_admin', 'admin'])) {
-                    return true;
-                }
-                $assigned = $u->assigned_country_ids ?: [];
-
-                return ! $assigned || in_array($countryId, array_map('intval', $assigned), true);
+                if ($u->status !== User::ACTIVE) return false;
+                $countries = AccessScope::jurisdictionCountryIds($u);
+                return $countries === null || ($countryId && in_array($countryId,$countries,true));
             });
     }
 

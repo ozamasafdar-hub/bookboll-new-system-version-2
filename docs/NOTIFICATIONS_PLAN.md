@@ -23,7 +23,7 @@ Example rows
 - **Payout sent** · Owner and authorised finance contacts · Email · Always sent
 - **Renewal payment failed** · Member · Email and inbox · Always sent
 
-## What the current code does
+## Baseline before the rollout
 
 - [ProviderNotifications](../bookboll-BACKEND/app/Support/ProviderNotifications.php) and [General settings](../bookboll-new-system/admin/src/pages/Settings.vue) contain personal preferences. The four provider switches cover new bookings, cancellations, payments and memberships. [AdminAlerts](../bookboll-BACKEND/app/Support/AdminAlerts.php) checks them per recipient.
 - [Automated notifications](../bookboll-new-system/admin/src/pages/Notifications.vue) uses [platform defaults and business overrides](../bookboll-BACKEND/app/Services/NotificationTemplateService.php). Its [template catalogue](../bookboll-new-system/admin/src/lib/notificationTemplates.js) lists six types, including review requests. [The dashboard sender](../bookboll-new-system/admin/src/customer/notificationDispatch.js) resolves the owner for provider delivery. SMS has no live transport. A saved template alone does not establish delivery.
@@ -32,7 +32,14 @@ Example rows
 
 ## Batch 1 audit · 19 December 2026
 
-**Status**  Implemented for Railway preview. Confirm the deployed revision and rerun the checklist below before any rollout. The next implementation batch is **2 — Reliable delivery and permissions**. The two settings screens stay separate until Batch 3.
+**Status**  Batch 1 passed Railway preview verification on 19 December 2026 at `960ad2d6`. Batch 2 delivery changes are ready for preview verification. The two settings screens stay separate until Batch 3. Production is unchanged.
+
+**Verification record**
+
+- 477 dashboard tests passed and the build succeeded. 211 targeted backend tests passed with 2,102 assertions. Local fixtures verified a past visit, a future booking reminder, disabled transport validation and restoration of archived provider and platform templates.
+- Railway preview passed 48 Chrome layout checks at 1474, 390 and 320 pixels in both themes. Platform admin checked the template editor, approvals and payout calculation overview. Provider checked the editor and personal preferences. A signed-in customer checked home, listing 177 and My bookings. No page errors or horizontal overflow were recorded. These are browser viewport checks.
+- The eight signed-in review endpoint probes and the signed-out index returned 404. Home, listing search and listing details returned 200 without review fields. The platform and business templates and provider personal settings matched the baseline digest. A stale review acknowledgement was suppressed. Workspace guards blocked recipient-free email and WhatsApp probes with 409. External delivery was not tested.
+- Batch 2 should also reconcile the platform General switches for new bookings, failed payments, signups and daily summaries. The dashboard saves them, but no corresponding backend reads were found outside settings metadata. Refresh dashboard tabs opened before this release so automated sends include event keys.
 
 ### Delivery inventory
 
@@ -74,6 +81,15 @@ Create a shared list of supported events and one server-side delivery path per e
 Resolve scope before sending and again when a link is opened. Respect account, provider, venue, listing, program and country permissions. Restrict payout details to finance-authorised contacts. Never give a support session additional access. Keep security notices, financial facts and action links under Bookboll control. Providers can customise greetings, instructions, branding and optional reminder timing. Personal preferences can mute optional alerts. Marketing requires an eligible audience and channel consent.
 
 **Pass when** duplicate and out-of-order events, failed jobs, disabled users and permission changes cause no duplicate or unauthorised delivery. A failed email never repeats a financial operation.
+
+
+### Delivery changes in Batch 2
+
+- [NotificationOutbox](../bookboll-BACKEND/app/Services/NotificationOutbox.php) records new booking confirmations, changes, cancellations and reminders, plus payment, refund and membership document delivery. No backfill. Receipt preparation can resume after a crash. Browser send and reminder sweep endpoints are retired. Existing in-app notices, event workflows and marketing jobs remain separate.
+- [NotificationAudience](../bookboll-BACKEND/app/Services/NotificationAudience.php) checks current customer identity, provider ownership, account status, business access, scope and preferences again at dispatch. Provider email currently routes to the eligible owner. Team routing belongs in Batch 3. Wallet alerts require wallet access.
+- Reminders use venue time and a lead of 3, 12, 24, 48 or 72 hours. New bookings inside the window receive a confirmation only. The worker checks the current booking before handoff. Required customer emails use Bookboll messages. Platform General no longer offers four switches without working senders. Existing values remain stored. Provider personal preferences are unchanged.
+- Run `php artisan notifications:deliver` every minute. Railway preview uses a separate loop and suppresses outbound transport. Run `php artisan preview:verify-notifications` only in the isolated preview workspace. Its QA transaction rolls back.
+- For a delivery problem, inspect the reference, state, reason, attempts and due time in `notification_deliveries`. Temporary rejections retry after 1, 5 and 30 minutes. After fixing a definite failure, run `php artisan notifications:deliver --retry-failed=ID` once and recheck the state. An interrupted send or ambiguous result becomes `uncertain`. Check sender evidence before taking action. The retry command refuses these rows. Never repeat a payment or refund to resend a message. Accepted means the sender took the message. Preview verifies routing without contacting a recipient.
 
 ### Batch 3 — Unified settings and inbox
 

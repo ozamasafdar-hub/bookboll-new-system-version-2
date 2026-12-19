@@ -6,7 +6,7 @@ import { Settings as SettingsIcon, Bell, Shield, DollarSign, Globe as Globe2, Ma
 import { pushToast } from '../lib/toast.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { changeOwnPassword, authError } from '../lib/auth.js'
-import { fetchSettings, updateSettings, asBool, asNumber } from '../lib/settings.js'
+import { fetchSettings, updateSettings, asNumber } from '../lib/settings.js'
 import { useRouter } from 'vue-router'
 import BookingPolicyEditor from '../components/BookingPolicyEditor.vue'
 import FeatureSearch from '../components/FeatureSearch.vue'
@@ -29,12 +29,6 @@ const savingAll = ref(false)
 const savedAll = ref(false)
 
 const platform = ref({ name: 'Bookboll', tagline: 'Book your game', currency: '' })
-const notifications = ref({
-  newBooking: true,
-  paymentFailed: true,
-  providerSignup: true,
-  daily: false,
-})
 
 const policies = ref(null)
 const publishedPolicies = ref(null)
@@ -56,8 +50,6 @@ const policiesSaving = ref(false)
 const policiesSaved = ref(false)
 const platformSaving = ref(false)
 const platformSaved = ref(false)
-const notificationsSaving = ref(false)
-const notificationsSaved = ref(false)
 
 function applySettingsMap(map, bookingPolicies) {
   const s = map || {}
@@ -69,12 +61,6 @@ function applySettingsMap(map, bookingPolicies) {
   if (bookingPolicies) {
     publishedPolicies.value = { ...bookingPolicies, payment_timeout_grace_minutes: asNumber(s.payment_timeout_grace_minutes, 0) }
     policies.value = { ...publishedPolicies.value }
-  }
-  notifications.value = {
-    newBooking: asBool(s.notify_new_booking, true),
-    paymentFailed: asBool(s.notify_payment_failed, true),
-    providerSignup: asBool(s.notify_provider_signup, true),
-    daily: asBool(s.notify_daily_summary, false),
   }
 }
 
@@ -104,14 +90,6 @@ function policyRows() {
     .map(([key, value]) => ({ key, value: String(value) }))
 }
 
-function notificationRows() {
-  return [
-    { key: 'notify_new_booking', value: notifications.value.newBooking ? '1' : '0' },
-    { key: 'notify_payment_failed', value: notifications.value.paymentFailed ? '1' : '0' },
-    { key: 'notify_provider_signup', value: notifications.value.providerSignup ? '1' : '0' },
-    { key: 'notify_daily_summary', value: notifications.value.daily ? '1' : '0' },
-  ]
-}
 
 async function saveRows(rows) {
   const res = await updateSettings(rows)
@@ -145,15 +123,6 @@ async function savePolicies() {
   setTimeout(() => { policiesSaved.value = false }, 2500)
 }
 
-async function saveNotifications() {
-  notificationsSaving.value = true
-  const ok = await saveRows(notificationRows())
-  notificationsSaving.value = false
-  if (!ok) return
-  notificationsSaved.value = true
-  pushToast('Notification preferences saved', 'success')
-  setTimeout(() => { notificationsSaved.value = false }, 2500)
-}
 
 async function saveAllChanges() {
   if (!settingsReady.value || savingAll.value || policiesSaving.value) return
@@ -167,7 +136,6 @@ async function saveAllChanges() {
   const ok = await saveRows([
     ...platformRows(),
     ...policyRows(),
-    ...notificationRows(),
   ])
   savingAll.value = false
   if (!ok) return
@@ -338,7 +306,6 @@ async function changePassword() {
             <button type="button" class="set-item" :class="{active: tab==='platform'}" @click="tab='platform'"><SettingsIcon :size="16" />Platform</button>
             <button type="button" class="set-item" :class="{active: tab==='commission'}" @click="tab='commission'"><DollarSign :size="16" />Commission</button>
             <button type="button" class="set-item" :class="{active: tab==='policies'}" @click="tab='policies'"><FileText :size="16" />Policies</button>
-            <button type="button" class="set-item" :class="{active: tab==='notifications'}" @click="tab='notifications'"><Bell :size="16" />Notifications</button>
             <button type="button" class="set-item" :class="{active: tab==='security'}" @click="tab='security'"><Shield :size="16" />Security</button>
             <button type="button" class="set-item" :class="{active: tab==='email'}" @click="tab='email'"><Mail :size="16" />Email Templates</button>
             <button type="button" class="set-item" :class="{active: tab==='regional'}" @click="tab='regional'"><Globe2 :size="16" />Regional</button>
@@ -393,22 +360,6 @@ async function changePassword() {
             <p v-else-if="loading" role="status">Loading booking policies…</p>
             <p v-else role="alert">Booking policies could not be loaded. <button class="btn" @click="loadAdminSettings">Retry</button></p>
           </template>
-          <div v-if="tab==='notifications'">
-            <h3>Notifications</h3>
-            <p class="muted">Choose which platform events should notify Bookboll staff.</p>
-            <label class="toggle"><input type="checkbox" v-model="notifications.newBooking" />New booking alerts</label>
-            <label class="toggle"><input type="checkbox" v-model="notifications.paymentFailed" />Payment failure alerts</label>
-            <label class="toggle"><input type="checkbox" v-model="notifications.providerSignup" />New provider signups</label>
-            <label class="toggle"><input type="checkbox" v-model="notifications.daily" />Daily summary emails</label>
-            <div style="display:flex; align-items:center; gap:12px; margin-top:16px;">
-              <button class="btn btn-primary" :disabled="notificationsSaving" @click="saveNotifications">
-                {{ notificationsSaving ? 'Saving…' : 'Save Notifications' }}
-              </button>
-              <span v-if="notificationsSaved" style="display:flex;align-items:center;gap:5px;color:var(--primary);font-size:13px;font-weight:600;">
-                <Check :size="14" /> Saved
-              </span>
-            </div>
-          </div>
           <div v-if="tab==='security'">
             <h3>Security</h3>
             <p class="muted">Change the password for the account you're signed in with ({{ currentUser?.email }}).</p>

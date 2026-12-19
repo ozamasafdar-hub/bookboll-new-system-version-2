@@ -552,6 +552,27 @@ class WhatsappService
      * triggers them, so the sender is the platform one and never the caller's — a
      * provider's marketing number must not carry Bookboll's service messages.
      */
+    // Send the approved utility template once. Do not fall back to a second
+    // request after a timeout. The outbox retains status without message bodies.
+    public function deliverServiceNotice(string $phone, string $body, string $link): string
+    {
+        $sender = $this->platformSender();
+        if (empty($sender['phone_number_id']) || empty($sender['token'])) return 'failed';
+        $text = preg_replace('/\s+/u',' ',trim($body));
+        try {
+            $result = $this->dispatch($sender, self::normalizeNumber($phone), self::templatePayload(
+                ['name'=>'bookboll_event_update','language'=>'en_US'], [$text,$link ?: 'Bookboll']
+            ));
+            return $result['status'] === 'unknown' ? 'uncertain' : 'accepted';
+        } catch (\RuntimeException $e) {
+            return match ($e->getCode()) {
+                4, 80007, 130429, 131056 => 'retry',
+                100, 190, 132000, 132001 => 'failed',
+                default => 'uncertain',
+            };
+        }
+    }
+
     public function send(array $payload): array
     {
         $sender = $this->platformSender();

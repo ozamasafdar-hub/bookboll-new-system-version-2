@@ -24,17 +24,12 @@ class WhatsappController extends Controller
             'ownerId'    => 'nullable',
         ]);
 
-        return sendSuccess('OK', $this->whatsappService->send($data));
+        // Legacy dashboards cannot supply arbitrary contacts, amounts or action links.
+        abort(410, 'Notifications are now sent automatically. Refresh the dashboard.');
     }
 
     public function ownerPhone(Request $request)
     {
-        $id = $request->query('owner_id');
-
-        // Phone AND email: the notification dispatcher needs both to reach the owner,
-        // and `phone` is kept at the top level so existing callers are unaffected.
-        $contact = $this->whatsappService->ownerContact($id);
-
-        return sendSuccess('OK', $contact);
+        abort(410, 'Recipients are now resolved on the server.');
     }
 }

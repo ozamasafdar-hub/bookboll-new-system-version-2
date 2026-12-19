@@ -26,14 +26,7 @@ class NotificationEmailController extends Controller
             'body'    => 'required|string',
         ]);
 
-        // The sender comes from the caller's own business, never from the request.
-        $result = $this->mail->sendNotification(
-            $this->mail->ownerFor($request->user()),
-            $data['to'],
-            $data['subject'],
-            $data['body'],
-        );
-
-        return sendSuccess('OK', $result);
+        // Legacy dashboards cannot supply arbitrary contacts, amounts or action links.
+        abort(410, 'Notifications are now sent automatically. Refresh the dashboard.');
     }
 }

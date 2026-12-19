@@ -22,7 +22,8 @@ class BookingConfirmedUserNotification extends Notification
 
     public function via($notifiable)
     {
-        return ['mail', 'database'];
+        // External delivery is handled once per transition by NotificationOutbox.
+        return ['database'];
     }
 
     public function toMail($notifiable)
@@ -60,7 +61,7 @@ class BookingConfirmedUserNotification extends Notification
             $mail->action('View Location on Google Maps', $this->booking->venue->maps_url);
         }
 
-        $mail->action('View Booking', config('app.frontend_url'));
+        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings');
 
         if ($invoice = $this->invoice()) {
             $url = $invoice->document?->link() ?? $invoice->full_path;

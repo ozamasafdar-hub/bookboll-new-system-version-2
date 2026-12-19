@@ -14,19 +14,20 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatNotificationSettings from '../components/ChatNotificationSettings.vue'
+import { supportSession } from '../lib/businessSupport.js'
 import FeatureSearch from '../components/FeatureSearch.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import { useProviderSmtp } from '../lib/emailSender.js'
 import {
-  notificationEvents, CHANNELS, AUDIENCES, templateVars,
+  notificationEvents, CHANNELS as channels, templateVars,
   builtinSettings, renderPreview, smsSegments,
   loadPlatformNotificationSettings, loadProviderNotificationSettings,
   savePlatformNotificationSettings, saveProviderNotificationSettings,
 } from '../lib/notificationTemplates.js'
 import {
-  Bell, Mail, MessageSquare, MessageCircle, ChevronDown, ChevronRight, Eye, Loader,
+  Bell, LockKeyhole, Mail, MessageSquare, MessageCircle, ChevronDown, ChevronRight, Eye, Loader,
   Copy, Check, Hash, Info, CalendarCheck, CalendarClock, CalendarX, Clock, Receipt,
   GraduationCap, Hourglass, Repeat, UserX, Star, RotateCcw, MailCheck, CreditCard, HeartHandshake,
 } from 'lucide-vue-next'
@@ -39,6 +40,11 @@ const router = useRouter()
 // Which address automated emails go out from (optional own SMTP vs Bookboll's shared sender).
 const { smtp, configured: smtpConfigured, automated: smtpAutomated, load: loadSmtp } = useProviderSmtp()
 
+const readOnly = Boolean(supportSession())
+const CHANNELS = channels.filter(ch => ch.key !== 'sms')
+const AUDIENCES = [{key:'client',label:'Customer'}, {key:'provider',label:'Business owner'}]
+const required = (event, audience, channel) =>
+  audience === 'client' && channel === 'email' && ['booking_confirmation','booking_changed','booking_cancelled','payment_receipt'].includes(event)
 const EVENT_ICONS = { CalendarCheck, Clock, CalendarClock, CalendarX, Receipt, GraduationCap, Hourglass, Repeat, UserX, Star, CreditCard, HeartHandshake }
 const CHANNEL_ICONS = { email: Mail, sms: MessageSquare, whatsapp: MessageCircle }
 
@@ -109,7 +115,7 @@ function insertVar(code) {
 
 // Live preview of the active template with sample data.
 const showPreview = ref(true)
-const previewSubject = computed(() => renderPreview(activeTpl.value?.subject || ''))
+const previewSubject = computed(() => openEventDef.value?.label + ' · #7AF320')
 const previewBody    = computed(() => renderPreview(activeTpl.value?.body || ''))
 const previewSegs    = computed(() => smsSegments(activeTpl.value?.body || ''))
 
@@ -155,10 +161,10 @@ async function save() {
         <p class="page-sub">
           {{ isPlatformMode
             ? 'Marketplace default templates — every business starts with these until they customise their own.'
-            : 'The automatic messages your customers and team receive — customise the wording per channel.' }}
+            : 'Choose which updates customers and the business owner receive.' }}
         </p>
       </div>
-      <button class="btn btn-primary" :disabled="saving" @click="save">
+      <button class="btn btn-primary" :disabled="saving || loading || readOnly" @click="save">
         <Loader v-if="saving" :size="15" class="nt-spin" /> {{ saving ? 'Saving…' : 'Save templates' }}
       </button>
     </div>
@@ -169,7 +175,6 @@ async function save() {
     <!-- Channel setup and availability -->
     <div class="nt-channels">
       <span class="nt-chan"><Mail :size="14" /> Email — <b>included</b></span>
-      <span class="nt-chan dim"><MessageSquare :size="14" /> SMS — <b>delivery coming soon</b></span>
       <span class="nt-chan"><MessageCircle :size="14" /> WhatsApp — <b>requires setup</b></span>
     </div>
 
@@ -203,7 +208,7 @@ async function save() {
       <label class="nt-search">Find a notification<input v-model="search" type="search" placeholder="Search confirmations, reminders, payments…" /></label>
       <label>Show<select v-model="eventGroup"><option value="all">All notifications</option><option value="bookings">Bookings &amp; payments</option></select></label>
     </div>
-    <p class="nt-help">Choose a notification to edit its message. Use the switches to choose who receives it.</p>
+    <p class="nt-help">{{ readOnly ? 'View only during a support session.' : 'Open a message to see its settings. Bookboll sends required emails automatically.' }}</p>
     <!-- ── Event × audience × channel matrix ── -->
     <div class="card">
       <div class="table-scroll">
@@ -211,7 +216,7 @@ async function save() {
           <thead>
             <tr>
               <th class="nt-th-event">Notification</th>
-              <th v-for="aud in AUDIENCES" :key="aud.key" class="nt-th-group" colspan="3">{{ aud.label }}</th>
+              <th v-for="aud in AUDIENCES" :key="aud.key" class="nt-th-group" colspan="2">{{ aud.label }}</th>
             </tr>
             <tr class="nt-subhead">
               <th></th>
@@ -223,7 +228,7 @@ async function save() {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="!visibleEvents.length"><td colspan="7" class="nt-no-results">No notifications match your search.</td></tr>
+            <tr v-if="!visibleEvents.length"><td colspan="5" class="nt-no-results">No notifications match your search.</td></tr>
             <template v-for="ev in visibleEvents" :key="ev.key">
               <tr class="nt-row" :class="{ open: openEvent === ev.key }" @click="toggleEditor(ev)">
                 <td class="nt-ev">
@@ -236,9 +241,10 @@ async function save() {
                 </td>
                 <template v-for="aud in AUDIENCES" :key="ev.key + aud.key">
                   <td v-for="ch in CHANNELS" :key="ev.key + aud.key + ch.key" class="nt-cell" @click.stop>
-                    <span class="nt-mobile-channel" aria-hidden="true">{{ aud.key === 'client' ? 'Customer' : 'Team' }}<b>{{ ch.label }}</b></span>
-                    <label v-if="tpl(ev.key, aud.key, ch.key)" class="nt-switch" :title="`${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to your team'}`">
-                      <input type="checkbox" v-model="tpl(ev.key, aud.key, ch.key).on" :aria-label="`${ev.label}: ${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to your team'}`" />
+                    <span class="nt-mobile-channel" aria-hidden="true">{{ aud.key === 'client' ? 'Customer' : 'Owner' }}<b>{{ ch.label }}</b></span>
+                    <span v-if="required(ev.key, aud.key, ch.key)" class="nt-required"><LockKeyhole :size="13" /> Required</span>
+                    <label v-else-if="tpl(ev.key, aud.key, ch.key)" class="nt-switch" :title="`${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to the business owner'}`">
+                      <input type="checkbox" :disabled="readOnly" v-model="tpl(ev.key, aud.key, ch.key).on" :aria-label="`${ev.label}: ${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to the business owner'}`" />
                       <span class="nt-slider"></span>
                     </label>
                     <span v-else class="nt-na">—</span>
@@ -248,9 +254,9 @@ async function save() {
 
               <!-- Inline reminder lead-time controls -->
               <tr v-if="ev.remind && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="7" class="nt-lead">
+                <td colspan="5" class="nt-lead">
                   <Clock :size="13" /> Send
-                  <select v-model.number="settings.remind_before_days" class="nt-lead-sel" @click.stop>
+                  <select :disabled="readOnly" v-model.number="settings.remind_before_days" class="nt-lead-sel" @click.stop>
                     <option :value="0.125">3 hours</option>
                     <option :value="0.5">12 hours</option>
                     <option :value="1">1 day</option>
@@ -261,7 +267,7 @@ async function save() {
                 </td>
               </tr>
               <tr v-if="ev.remindTrial && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="7" class="nt-lead">
+                <td colspan="5" class="nt-lead">
                   <Hourglass :size="13" /> Send
                   <select v-model.number="settings.trial_ending_days" class="nt-lead-sel" @click.stop>
                     <option :value="1">1 day</option>
@@ -274,7 +280,7 @@ async function save() {
                 </td>
               </tr>
               <tr v-if="ev.remindDunning && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="7" class="nt-lead">
+                <td colspan="5" class="nt-lead">
                   <CreditCard :size="13" /> Give members
                   <select v-model.number="settings.dunning_retry_days" class="nt-lead-sel" @click.stop>
                     <option :value="1">1 day</option>
@@ -287,7 +293,7 @@ async function save() {
                 </td>
               </tr>
               <tr v-if="ev.remindRenewal && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="7" class="nt-lead">
+                <td colspan="5" class="nt-lead">
                   <Hourglass :size="13" /> Send
                   <select v-model.number="settings.renewal_reminder_days" class="nt-lead-sel" @click.stop>
                     <option :value="1">1 day</option>
@@ -302,7 +308,7 @@ async function save() {
 
               <!-- ── Expanded editor ── -->
               <tr v-if="openEvent === ev.key" class="nt-editor-row">
-                <td colspan="7">
+                <td colspan="5">
                   <div class="nt-editor">
                     <div class="nt-ed-tabs">
                       <div class="nt-ed-aud">
@@ -318,31 +324,27 @@ async function save() {
                           @click="editorCh = ch.key"
                         >
                           <component :is="CHANNEL_ICONS[ch.key]" :size="13" /> {{ ch.label }}
-                          <em v-if="!tpl(ev.key, editorAud, ch.key)?.on">off</em>
+                          <em v-if="!required(ev.key, editorAud, ch.key) && !tpl(ev.key, editorAud, ch.key)?.on">off</em>
                         </button>
                       </div>
                     </div>
 
-                    <div v-if="activeTpl" class="nt-ed-grid">
+                    <p v-if="required(ev.key, editorAud, editorCh)" class="nt-managed"><LockKeyhole :size="16" /> Bookboll sends the verified details and secure links directly to the customer.</p>
+                    <div v-else-if="activeTpl" class="nt-ed-grid">
                       <div class="nt-ed-form">
-                        <label v-if="editorCh === 'email'" class="nt-field">
-                          <span>Subject</span>
-                          <input class="nt-input" data-field="subject" v-model="activeTpl.subject" @focus="trackFocus" placeholder="Email subject…" />
-                        </label>
                         <label class="nt-field">
                           <span>{{ editorCh === 'email' ? 'Message' : editorCh === 'sms' ? 'SMS text' : 'WhatsApp text' }}</span>
                           <textarea
-                            class="nt-input nt-body" data-field="body" v-model="activeTpl.body" @focus="trackFocus"
+                            :readonly="readOnly" class="nt-input nt-body" data-field="body" v-model="activeTpl.body" @focus="trackFocus"
                             :rows="editorCh === 'email' ? 10 : 4"
                             :placeholder="editorCh === 'email' ? 'Write the email…' : 'Short message text…'"
                           ></textarea>
                         </label>
                         <div class="nt-ed-hints">
-                          <span v-if="editorCh !== 'email'" class="nt-seg">{{ previewSegs }} SMS part{{ previewSegs === 1 ? '' : 's' }} with sample data</span>
-                          <button class="nt-reset" @click="resetActive"><RotateCcw :size="12" /> Reset to default wording</button>
+                          <button v-if="!readOnly" class="nt-reset" @click="resetActive"><RotateCcw :size="12" /> Reset to default wording</button>
                         </div>
                         <!-- Insertable variables -->
-                        <div class="nt-vars-mini">
+                        <div v-if="!readOnly" class="nt-vars-mini">
                           <span class="nt-vars-mini-t"><Hash :size="12" /> Click to insert:</span>
                           <template v-for="g in variables" :key="g.group">
                             <button v-for="v in g.vars" :key="v.code" class="nt-var" :title="v.label" @click="insertVar(v.code)">{{ v.code }}</button>
@@ -385,7 +387,7 @@ async function save() {
       </div>
     </details>
 
-    <div class="nt-foot-note"><Info :size="13" /> Connect WhatsApp in Marketing to enable delivery. SMS templates can be saved, but SMS delivery is not available yet.</div>
+    <div class="nt-foot-note"><Info :size="13" /> WhatsApp uses Bookboll’s approved template. Owner alerts also follow personal preferences.</div>
   </div>
 </template>
 
@@ -418,6 +420,11 @@ async function save() {
 .nt-sender-cta { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; font-weight: 700; color: var(--primary-ink); flex-shrink: 0; }
 
 /* Matrix */
+.nt-required, .nt-managed { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--primary-ink); }
+.nt-managed { gap: 8px; color: var(--text); margin: 10px 0; font-size: 13px; line-height: 1.5; }
+.nt-managed svg { flex-shrink: 0; }
+.nt-switch:has(input:disabled) { opacity: .65; }
+.nt-switch input:disabled { cursor: not-allowed; }
 .nt-table { width: 100%; border-collapse: collapse; }
 .nt-th-event { min-width: 260px; }
 .nt-th-group { text-align: center; border-left: 2px solid var(--border); font-size: 11.5px; }
@@ -433,7 +440,7 @@ async function save() {
 .nt-ev-txt b { font-size: 13.5px; }
 .nt-ev-txt small { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
 .nt-cell { text-align: center; cursor: default; }
-.nt-cell:nth-child(2), .nt-cell:nth-child(5) { border-left: 2px solid var(--border); }
+.nt-cell:nth-child(2), .nt-cell:nth-child(4) { border-left: 2px solid var(--border); }
 .nt-na { color: var(--text-light, #cbd5e1); }
 
 /* Toggle switch */
@@ -562,7 +569,7 @@ async function save() {
   .table-scroll { overflow-x: visible; }
   .nt-table, .nt-table tbody { display: block; min-width: 0; width: 100%; }
   .nt-table thead { display: none; }
-  .nt-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 14px; border-bottom: 1px solid var(--border); }
+  .nt-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 14px; border-bottom: 1px solid var(--border); }
   .nt-row:not(:first-child) { border-top: 8px solid var(--bg); }
   .nt-ev { grid-column: 1 / -1; border: 0; padding: 0 0 14px; white-space: normal; }
   .nt-ev-txt small { font-size: 12px; line-height: 1.5; margin-top: 4px; }

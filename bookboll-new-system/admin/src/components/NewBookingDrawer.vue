@@ -16,7 +16,6 @@ import {
 } from 'lucide-vue-next'
 import { slotConflicts, toMinutes, fmt12, fmtRange12 } from '../lib/slots.js'
 import { dayWindows, slotsForWindows, slotInWindows, applySpecialDayPrice } from '../lib/specialDays.js'
-import { notifyBookingConfirmation } from '../customer/notificationDispatch.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
@@ -470,15 +469,6 @@ async function save() {
     })
     if(!res.success) throw new Error(firstError(res,'Could not create these bookings.'))
     const created=res.data?.bookings || []
-    if(customerMode.value==='existing' && selectedCustomer.value && created.length) {
-      const c=selectedCustomer.value,location=locations.value.find(l=>l.id===venueId.value),first=picks.value[0]
-      try { notifyBookingConfirmation({ownerId:location?.owner_user_id || null,
-        customer:{id:c.id,name:c.full_name,email:c.email,phone:c.phone},
-        booking:{listing:selectedListing.value?.name,venue:location?.name,business_name:location?.name,
-          date:first.booking_date,start_time:fmt12(first.start_time),end_time:fmt12(first.end_time),
-          code:created[0].booking_id,amount:batchTotal.value,balance_due:paymentChoice.value==='paid'?0:batchTotal.value,currency:currency.value}
-      }) } catch { /* Booking is saved even if notification delivery fails. */ }
-    }
     savedLinks.value=res.data?.payment_links || []
     clearDirty();pushToast('Bookings created.','success');
     if(['arrival','link'].includes(paymentChoice.value) && can(CAP.ACCEPT_PAYMENTS) && !inBusinessSupport && created.length) savedBookings.value=created
