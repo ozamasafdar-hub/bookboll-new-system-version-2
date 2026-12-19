@@ -6,6 +6,10 @@
  * (private-refresh.{userId}) for live updates; falls back to a slow poll.
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { visibleNotices } from '../lib/notificationCenter.js'
+import { apiFetch } from '../lib/api.js'
+import { supportSession } from '../lib/businessSupport.js'
+import { Settings2, CreditCard } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { loadBellFeed, markAllRead as apiMarkAllRead } from '../lib/bellFeed.js'
@@ -18,6 +22,13 @@ const uid = computed(() => activeUserId.value || currentUser.value?.id || '')
 
 const open = ref(false)
 const items = ref([])
+const filter = ref('all')
+const support = Boolean(supportSession())
+const visible = computed(() => visibleNotices(items.value,filter.value))
+async function openItem(n) {
+  open.value = false
+  if (!support && !n.read && (await apiFetch('/admin/notifications/read/'+n.id,{ method:'POST' })).success) refresh()
+}
 const unread = ref(0)
 let timer = null
 let busy = false
@@ -63,7 +74,7 @@ const unreadCount = computed(() => unread.value)
 
 async function markAllSeen() {
   if (!unread.value) return
-  await apiMarkAllRead()
+  if (support || !await apiMarkAllRead()) return
   items.value = items.value.map(n => ({ ...n, read: true }))
   unread.value = 0
 }
@@ -94,7 +105,7 @@ onUnmounted(() => {
 watch(uid, () => { refresh(); setupPusher() })
 watch(() => route.fullPath, () => { if (!open.value) refresh() })
 
-const ICONS = { booking: CalendarCheck, member: GraduationCap, approval: ListChecks, wallet: Banknote, provider: UserPlus }
+const ICONS = { payment: CreditCard, booking: CalendarCheck, member: GraduationCap, approval: ListChecks, wallet: Banknote, provider: UserPlus }
 function iconFor(n) { return n.tone === 'warn' ? AlertTriangle : (ICONS[n.kind] || Bell) }
 
 function ago(ts) {
@@ -116,17 +127,20 @@ function ago(ts) {
     <div v-if="open" class="ab-panel">
       <div class="ab-head">
         <span>Notifications</span>
-        <button v-if="items.length" class="ab-clear" @click="markAllSeen">Mark all read</button>
+        <button v-if="unread && !support" class="ab-clear" @click="markAllSeen">Mark all read</button>
       </div>
 
-      <div v-if="!items.length" class="ab-empty">
+      <div class="ab-tabs" aria-label="Inbox filters">
+        <button v-for="(label,k) in {all:'All',unread:'Unread',action:'Action needed'}" :key="k" :aria-pressed="filter===k" @click="filter=k">{{ label }}</button>
+      </div>
+      <div v-if="!visible.length" class="ab-empty">
         <Inbox :size="26" />
         <span>You're all caught up</span>
         <small>Bookings, members, approvals and payout updates show up here.</small>
       </div>
 
       <div v-else class="ab-list">
-        <router-link v-for="n in items" :key="n.id" :to="n.to" class="ab-item" :class="{ unread: isUnread(n) }" @click="open = false">
+        <router-link v-for="n in visible" :key="n.id" :to="n.to" class="ab-item" :class="{ unread: isUnread(n) }" @click="openItem(n)">
           <span class="ab-ico" :class="n.tone"><component :is="iconFor(n)" :size="15" /></span>
           <span class="ab-body">
             <span class="ab-title">{{ n.title }}</span>
@@ -136,6 +150,7 @@ function ago(ts) {
           <span v-if="isUnread(n)" class="ab-dot"></span>
         </router-link>
       </div>
+      <router-link class="ab-settings" to="/notifications" @click="open=false"><Settings2 :size="16"/>Notification settings</router-link>
     </div>
   </div>
 </template>
@@ -182,4 +197,9 @@ function ago(ts) {
   .ab-head { position: sticky; top: 0; background: var(--card, #fff); z-index: 1; }
   .ab-title, .ab-sub { overflow-wrap: anywhere; }
 }
+.ab-tabs,.ab-settings {display:flex;align-items:center;gap:6px;padding:9px 14px;border-top:1px solid var(--border);color:var(--primary-ink);font-size:13px;font-weight:600}
+.ab-settings {padding-block:14px}
+.ab-tabs button {border:0;background:none;color:var(--text-muted);padding:9px 8px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer}
+.ab-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 12%,transparent);color:var(--primary-ink)}
+.ab-panel {max-height:calc(100dvh - 96px);overflow:auto}
 </style>

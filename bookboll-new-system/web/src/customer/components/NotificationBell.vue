@@ -1,20 +1,23 @@
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
-import { notifications, unreadCount, loadNotifications, markAllSeen } from '../../customer/notifications.js'
-import { Bell, Trophy, Users, Check, X as XIcon, Inbox, AlertTriangle, Wallet } from 'lucide-vue-next'
+import { notifications, unreadCount, loadNotifications, markAllSeen, markNoticeSeen } from '../../customer/notifications.js'
+import { Settings2, Clock, Bell, Trophy, Users, Check, X as XIcon, Inbox, AlertTriangle, Wallet } from 'lucide-vue-next'
 
 const route = useRoute()
 defineProps({ labeled: Boolean })
 const open = ref(false)
+const filter=ref('all')
+const visible=computed(()=>notifications.value.filter(n=>filter.value==='all'||(filter.value==='unread'?n.unread:
+  n.kind==='refund'||(n.kind==='host'&&n.status==='pending')||n.status==='due')))
 let timer = null
 
 async function refresh() { await loadNotifications(customer.value?.id) }
 
 function toggle() {
   open.value = !open.value
-  if (open.value) { refresh().then(() => setTimeout(markAllSeen, 1200)) }  // let the user see the highlight, then clear the badge
+  if (open.value) refresh()
 }
 function close() { open.value = false }
 
@@ -52,22 +55,25 @@ function ago(ts) {
     <div v-if="open" class="nb-panel">
       <div class="nb-head">
         <span>Notifications</span>
-        <button v-if="notifications.length" class="nb-clear" @click="markAllSeen">Mark all read</button>
+        <button v-if="unreadCount" class="nb-clear" @click="markAllSeen">Mark all read</button>
       </div>
 
-      <div v-if="!notifications.length" class="nb-empty">
+      <nav class="nb-tabs" aria-label="Inbox filters">
+        <button v-for="(label,key) in {all:'All',unread:'Unread',action:'Action needed'}" :key="key" :aria-pressed="filter===key" @click="filter=key">{{label}}</button>
+      </nav>
+      <div v-if="!visible.length" class="nb-empty">
         <Inbox :size="26" />
-        <span>No notifications yet</span>
+        <span>{{filter==='all'?'No notifications yet':'You’re all caught up'}}</span>
         <small>Join requests and updates will show up here.</small>
       </div>
 
-      <router-link v-for="n in notifications" :key="n.id" :to="n.link" class="nb-item" :class="{ unread: n.unread }" @click="close">
+      <router-link v-for="n in visible" :key="n.id" :to="n.link" class="nb-item" :class="{ unread: n.unread }" @click="markNoticeSeen(n); close()">
         <span class="nb-ico" :class="n.kind === 'mod' ? 'warn' : (n.kind === 'host' ? 'host' : (n.status === 'accepted' ? 'good' : 'muted'))">
           <Wallet v-if="n.kind === 'refund'" :size="15" />
           <AlertTriangle v-else-if="n.kind === 'mod'" :size="15" />
           <Users v-else-if="n.kind === 'host'" :size="15" />
           <Check v-else-if="n.status === 'accepted'" :size="15" />
-          <XIcon v-else :size="15" />
+          <Clock v-else-if="n.kind==='soon'" :size="15"/><Trophy v-else-if="n.kind==='result'" :size="15"/><XIcon v-else :size="15" />
         </span>
         <span class="nb-body">
           <span class="nb-text">{{ n.text }}</span>
@@ -75,6 +81,7 @@ function ago(ts) {
         </span>
         <span v-if="n.unread" class="nb-dot"></span>
       </router-link>
+      <router-link class="nb-config" to="/account#preferences-section" @click="close"><Settings2 :size="16"/>Notification settings</router-link>
     </div>
   </div>
 </template>
@@ -117,4 +124,9 @@ function ago(ts) {
 .nb-labeled .nb-label { flex: 1; }
 .nb-labeled .nb-badge { position: static; border: 0; min-width: 22px; height: 22px; }
 .nb-labeled .nb-panel { position: static; width: 100%; max-width: none; max-height: 360px; overflow-y: auto; margin-block: 4px 12px; box-shadow: none; }
+.nb-tabs,.nb-config{display:flex;align-items:center;gap:6px;padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--border);color:var(--brand-ink,var(--brand));font-size:13px;font-weight:650}
+.nb-config{position:sticky;bottom:0;padding:14px;border-top:1px solid var(--border)}
+.nb-tabs button{font:inherit;color:var(--text-muted);border:none;padding:8px;background:transparent;border-radius:8px;cursor:pointer}
+.nb-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 13%,transparent);color:var(--brand-ink,var(--brand))}
+.nb-panel{max-height:min(72dvh,540px);overflow-y:auto}
 </style>

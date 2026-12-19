@@ -8,14 +8,27 @@ import { uploadImage } from '../../lib/imageUpload.js'
 import { profileStrength } from '../../lib/social.js'
 import { useSeo } from '../../lib/seo.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import ChatPreferences from '../components/ChatPreferences.vue'
+import { apiFetch } from '../../lib/api.js'
 import PersonalPage from '../components/PersonalPage.vue'
 import CreditSummary from '../components/CreditSummary.vue'
 useSeo({ title: 'My account', noindex: true, path: '/account' })
 import BrandMark from '../../components/BrandMark.vue'
-import { User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
+import { Bell, Users, MessageCircle, User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
 
 const router = useRouter()
+const alerts=ref(null), host=ref(false), originalAlerts=ref(''), alertsError=ref('')
+const choices=computed(()=>[
+  ['booking_reminders','Booking reminders',CalendarCheck],
+  ...(brandShows('events')?[['event_reminders','Events I’m joining',Ticket],...(host.value?[['host_reminders','Events I’m hosting',Users]]:[])]:[]),
+  ...(!isWhiteLabel?[['email','Unread messages by email',Mail],['whatsapp','Unread messages on WhatsApp',MessageCircle]]:[])
+])
+async function loadAlerts(){
+  const result=await apiFetch('/customer/messages/preferences')
+  if(!result.success){alertsError.value='Could not load alert preferences.';return}
+  alerts.value={...result.data.preferences,...result.data.reminders}
+  originalAlerts.value=JSON.stringify(alerts.value)
+  host.value=result.data.host===true
+}
 const edit = ref({ full_name: '', bio: '', is_private: false, is_discoverable: true, photos: [], marketing_email: false, marketing_sms: false, marketing_whatsapp: false })
 // Live profile-strength meter (mirrors what hosts see when accepting join requests).
 const strength = computed(() => profileStrength({
@@ -57,11 +70,12 @@ async function load() {
   loadInFlight = true
   loading.value = true
   loadError.value = ''
-  const res = await loadCustomerAccount()
+  const [res] = await Promise.all([loadCustomerAccount(),loadAlerts()])
   if (res.error) loadError.value = res.error
   fillFromCustomer()
   loading.value = false
   loadInFlight = false
+  if(location.hash==='#preferences-section') requestAnimationFrame(()=>document.getElementById('preferences-section')?.scrollIntoView())
 }
 onMounted(load)
 // Watch the two values SEPARATELY. A getter returning a fresh array is a new
@@ -110,6 +124,11 @@ async function saveProfile() {
     marketing_whatsapp: edit.value.marketing_whatsapp,
     marketing_updated_at: new Date().toISOString(),
   })
+  if(!res.error&&alerts.value&&JSON.stringify(alerts.value)!==originalAlerts.value){
+    const response=await apiFetch('/customer/messages/preferences',{method:'PUT',body:alerts.value})
+    if(!response.success){saving.value=false;saveErr.value='Profile saved. Could not save alerts. Try again.';return}
+    originalAlerts.value=JSON.stringify(alerts.value)
+  }
   saving.value = false
   if (res.error) { saveErr.value = res.error; return }
   saved.value = true
@@ -154,6 +173,7 @@ function signOut() { customerSignOut(); router.push('/') }
 
       <CreditSummary v-if="!isWhiteLabel" />
       <div class="acc-links">
+        <a href="#preferences-section" class="acc-link"><Bell :size="20"/><span>Notifications</span></a>
         <router-link to="/my-bookings" class="acc-link"><CalendarCheck :size="20" /><span>My Bookings</span></router-link>
         <router-link to="/my-memberships" class="acc-link"><Dumbbell :size="20" /><span>My memberships</span></router-link>
 
@@ -227,18 +247,19 @@ function signOut() { customerSignOut(); router.push('/') }
 
         </section>
         <section class="acc-section" aria-labelledby="preferences-section">
-        <!-- Marketing preferences — per-channel consent, editable any time. Shown on the
-             marketplace AND white-label sites (providers may message their own customers). -->
-        <h2 id="preferences-section" class="acc-section-title">Messages &amp; offers</h2><p class="acc-section-intro">Choose where you receive marketing messages. Save your changes below.</p>
+        <h2 id="preferences-section" class="acc-section-title"><Bell :size="19"/> Notifications</h2>
+        <div class="acc-required"><Lock :size="16"/> Booking, membership and wallet updates are always on.</div>
+        <p v-if="alertsError" role="alert">{{alertsError}}</p>
+        <template v-if="alerts">
+          <button v-for="[key,label,icon] of choices" :key="key" type="button" role="switch" :aria-checked="alerts[key]" class="acc-priv acc-priv-mkt" :class="{on:alerts[key]}" @click="alerts[key]=!alerts[key]">
+            <component :is="icon" :size="18"/><span class="acc-priv-txt"><b>{{label}}</b></span><span class="acc-toggle" :class="{on:alerts[key]}"><span class="acc-knob"></span></span>
+          </button>
+        </template>
+        <h3>Offers</h3><p class="acc-section-intro">Choose where you receive promotions.</p>
         <button type="button" role="switch" :aria-checked="edit.marketing_email" aria-label="Marketing by email" class="acc-priv acc-priv-mkt" :class="{ on: edit.marketing_email }" @click="edit.marketing_email = !edit.marketing_email">
           <Mail :size="18" />
           <span class="acc-priv-txt"><b>Email</b><small>Offers, news &amp; updates by email. One-click unsubscribe in every message.</small></span>
           <span class="acc-toggle" :class="{ on: edit.marketing_email }"><span class="acc-knob"></span></span>
-        </button>
-        <button type="button" role="switch" :aria-checked="edit.marketing_sms" aria-label="Marketing by sms" class="acc-priv acc-priv-mkt" :class="{ on: edit.marketing_sms }" @click="edit.marketing_sms = !edit.marketing_sms">
-          <Mail :size="18" />
-          <span class="acc-priv-txt"><b>SMS</b><small>Time-sensitive offers &amp; reminders by text message.</small></span>
-          <span class="acc-toggle" :class="{ on: edit.marketing_sms }"><span class="acc-knob"></span></span>
         </button>
         <button type="button" role="switch" :aria-checked="edit.marketing_whatsapp" aria-label="Marketing by whatsapp" class="acc-priv acc-priv-mkt" :class="{ on: edit.marketing_whatsapp }" @click="edit.marketing_whatsapp = !edit.marketing_whatsapp">
           <Mail :size="18" />
@@ -247,7 +268,7 @@ function signOut() { customerSignOut(); router.push('/') }
         </button>
 
         </section>
-        <ChatPreferences v-if="!isWhiteLabel" />
+
         <div class="acc-save">
         <p class="acc-save-hint">Profile and preference changes apply when you save. Your profile picture saves immediately.</p>
         <div v-if="saveErr" class="acc-err">{{ saveErr }}</div>
@@ -427,4 +448,7 @@ function signOut() { customerSignOut(); router.push('/') }
 @media(max-width:860px) { .acc.acc-signed-in { grid-template-columns: 1fr; gap: 22px; }.acc-prof { flex-direction: row; align-items: center; }.acc-links { grid-template-columns: 1fr 1fr; }.acc-link { font-size: 12px; padding: 12px; border-bottom: 0; }.acc-section { padding: 20px 16px; }.acc-bio, .acc-field input { font-size: 16px; }.acc-save .acc-btn { width: 100%; } }
 .credit-summary { margin-top: 16px; }
 @media(max-width:860px) { .acc-summary { display: contents; }.acc-prof { grid-row: 1; }.credit-summary { grid-row: 2; margin-top: 0; }.acc-edit { grid-row: 3; }.acc-links { grid-row: 4; }.acc-out { grid-row: 5; } }
+#preferences-section{scroll-margin-top:160px;display:flex;gap:9px;align-items:center}
+.acc-required{display:flex;gap:8px;align-items:center;padding:12px 0;color:var(--text-muted);font-size:13px}
+.acc-required svg{flex:none}
 </style>

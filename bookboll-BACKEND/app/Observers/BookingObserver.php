@@ -3,7 +3,7 @@
 namespace App\Observers;
 
 use App\Models\Booking;
-use App\Support\AdminAlerts;
+use App\Services\NotificationTeam;
 use BookingStatus;
 use App\Services\NotificationOutbox;
 use Illuminate\Support\Str;
@@ -19,14 +19,13 @@ class BookingObserver
         app(\App\Services\BusinessWalletLedger::class)->offline($booking);
         $booking->loadMissing(['listing:id,name', 'venue:id,name', 'user:id,name']);
 
-        AdminAlerts::toVenueOwner(
-            $booking->venue_id,
+        NotificationTeam::routeBell(
+            $booking, $booking->status === BookingStatus::CANCELLED ? 'booking_cancelled' : 'booking_confirmation',
             'booking',
             'ok',
             'New booking — '.($booking->listing?->name ?: $booking->venue?->name ?: 'your venue'),
             $this->subtitle($booking),
-            '/bookings',
-            'booking_new'
+            '/bookings?booking='.$booking->id
         );
     }
 
@@ -63,14 +62,13 @@ class BookingObserver
         app(NotificationOutbox::class)->booking($booking,'booking_cancelled');
         $booking->loadMissing(['listing:id,name', 'venue:id,name', 'user:id,name']);
 
-        AdminAlerts::toVenueOwner(
-            $booking->venue_id,
+        NotificationTeam::routeBell(
+            $booking, $booking->status === BookingStatus::CANCELLED ? 'booking_cancelled' : 'booking_confirmation',
             'booking',
             'warn',
             'Booking cancelled — '.($booking->listing?->name ?: $booking->venue?->name ?: 'your venue'),
             $this->subtitle($booking),
-            '/bookings',
-            'booking_cancelled'
+            '/bookings?booking='.$booking->id
         );
     }
 

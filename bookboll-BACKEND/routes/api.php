@@ -702,6 +702,13 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::apiResource('resources', ResourceController::class);
         });
 
+        Route::prefix('notifications')->controller(\App\Http\Controllers\NotificationCenterController::class)->group(function () {
+            Route::get('center','show');
+            Route::put('center','update');
+            Route::post('sample','sample')->middleware('throttle:4,1');
+            Route::post('read/{id}','read')->whereUuid('id');
+        });
+
         // Notification bell feed (derived from recent domain activity)
         Route::get('notifications/feed', [NotificationFeedController::class, 'index'])->name('notifications.feed');
         Route::post('notifications/read-all', [NotificationFeedController::class, 'markAllRead'])->name('notifications.read-all');

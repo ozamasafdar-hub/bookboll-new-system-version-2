@@ -28,9 +28,15 @@ class ChatController extends Controller
     {
         if ($r->isMethod('put')) {
             $d = $r->validate(['email' => 'required|boolean', 'whatsapp' => 'required|boolean']);
-            $r->user()->update(['notification_preferences' => array_replace($r->user()->notification_preferences ?? [], ['chat' => $d])]);
+            $extra=$r->validate(['booking_reminders'=>'sometimes|boolean','event_reminders'=>'sometimes|boolean','host_reminders'=>'sometimes|boolean']);
+            $r->user()->update(['notification_preferences' => array_replace($r->user()->notification_preferences ?? [], ['chat' => $d],$extra)]);
         }
-        return sendSuccess('Chat preferences', ['preferences' => $this->chat->preferences($r->user())]);
+        return sendSuccess('Chat preferences', [
+            'preferences' => $this->chat->preferences($r->user()),
+            'reminders' => array_intersect_key(array_replace(['booking_reminders'=>true,'event_reminders'=>true,'host_reminders'=>true],
+                $r->user()->notification_preferences ?? []),array_flip(['booking_reminders','event_reminders','host_reminders'])),
+            'host'=>(bool)$r->user()->uuid && \App\Models\HostedGame::where('host_customer_id',$r->user()->uuid)->exists(),
+        ]);
     }
     public function settings(Request $r)
     {

@@ -18,6 +18,10 @@ class ProviderRoleAccess
         $read=in_array($r->method(),['GET','HEAD','OPTIONS'],true);
         $role=RoleGrantGuard::primaryTeamRole($u);
         if (!$r->is('api/admin/*') && !$r->is('api/business/*')) return $next($r);
+        // All dashboard members can read their own inbox and adjust personal alerts.
+        // Team and template changes have separate capability checks in the controller.
+        if ($r->is('api/admin/notifications/center','api/admin/notifications/read/*',
+            'api/admin/notifications/read-all','api/admin/notifications/feed','api/admin/notifications/sample')) return $next($r);
         if (in_array($role,['provider_viewer','guard'],true)) abort_unless($read,403,'Viewer accounts are read-only.');
         if ($r->is('api/business/*')) return $next($r); // Business controllers enforce ownership and capabilities.
         $path=preg_replace('#^api/admin/?#','',$r->path());

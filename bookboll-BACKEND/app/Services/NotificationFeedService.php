@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Notifications\AdminAlert;
+use App\Support\{AccessScope,Capabilities as C};
+use App\Models\{Booking,Payment};
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -30,6 +32,28 @@ class NotificationFeedService
             ->limit(self::LIMIT)
             ->get();
 
+        // Old bell entries have no record id. Never expose their details to a
+        // member who now has a narrower assignment.
+        $restricted = AccessScope::pinnedVenueIds($user) || AccessScope::pinnedListingIds($user) || AccessScope::pinnedProgramIds($user);
+        $ids = $rows->map(function ($row) {
+            parse_str(parse_url($row->data['link'] ?? '', PHP_URL_QUERY) ?? '', $args);
+            return [(int)($args['booking'] ?? 0),(int)($args['payment'] ?? 0)];
+        });
+        $payments=Payment::whereIn('id',$ids->pluck(1))->pluck('booking_id','id');
+        $bookings=Booking::whereIn('id',$ids->pluck(0)->merge($payments->values()))->get()->keyBy('id');
+        $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments) {
+            $kind=$n->data['kind'] ?? '';
+            $cap=match($kind) {
+                'wallet'=>C::VIEW_WALLET,'payment'=>C::VIEW_PAYMENTS,'booking'=>C::VIEW_BOOKINGS,
+                'member'=>C::VIEW_SUBSCRIPTIONS,default=>null,
+            };
+            if ($cap && !$user->hasCapability($cap)) return false;
+            [$booking,$payment]=$ids[$i];
+            if (!$booking && !$payment) return !$restricted || !in_array($kind,['payment','booking','member'],true);
+            $b=$bookings->get($booking ?: $payments->get($payment));
+            return $b && AccessScope::canAccessBooking($user,$b) &&
+                (!($pins=AccessScope::pinnedProgramIds($user)) || in_array((int)$b->program_id,$pins,true));
+        });
         return sendSuccess('Notifications', [
             'items'  => $rows->map(fn ($n) => [
                 'id'    => (string) $n->id,
@@ -40,8 +64,10 @@ class NotificationFeedService
                 'to'    => $n->data['link'] ?? '/admin',
                 'ts'    => optional($n->created_at)?->toIso8601String(),
                 'read'  => (bool) $n->read_at,
+                'action'=> ($n->data['tone'] ?? '')==='warn' || (($n->data['tone'] ?? '')==='info' &&
+                    in_array($n->data['kind'] ?? '',['approval','provider','wallet'],true)),
             ])->values(),
-            'unread' => $user->unreadNotifications()->where('type', AdminAlert::class)->count(),
+            'unread' => $rows->whereNull('read_at')->count(),
         ]);
     }
 

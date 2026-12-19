@@ -85,27 +85,27 @@ const T = (subject, body, sms = '', whatsapp = '') => ({
 const ALL_EVENTS = [
   {
     key: 'booking_confirmation', label: 'Booking confirmation', icon: 'CalendarCheck',
-    desc: 'Sent right after a booking is placed (online or by your front desk).',
+    desc: 'When the booking is confirmed.',
     audiences: ['client', 'provider'],
   },
   {
     key: 'booking_reminder', label: 'Booking reminder', icon: 'Clock',
-    desc: 'Reminds the customer before their session. Pick how long before below.',
+    desc: 'Before the session, in the venue’s time zone.',
     audiences: ['client', 'provider'], remind: true,
   },
   {
     key: 'booking_changed', label: 'Booking change', icon: 'CalendarClock',
-    desc: 'Sent when the date, time or court of a booking is edited.',
+    desc: 'When the date, time or court changes.',
     audiences: ['client', 'provider'],
   },
   {
     key: 'booking_cancelled', label: 'Booking cancellation', icon: 'CalendarX',
-    desc: 'Sent when a booking is cancelled by either side.',
+    desc: 'When either side cancels.',
     audiences: ['client', 'provider'],
   },
   {
     key: 'payment_receipt', label: 'Payment receipt', icon: 'Receipt',
-    desc: 'Sent when a payment is collected (online or marked paid at the venue).',
+    desc: 'After a successful payment.',
     audiences: ['client', 'provider'],
   },
   {
@@ -218,11 +218,12 @@ export function builtinSettings(reviews = false) {
   }
 }
 
-function deepMerge(base, patch) {
+export function deepMerge(base, patch) {
   if (patch === null || patch === undefined) return base
   if (typeof base !== 'object' || base === null || Array.isArray(base)) return patch
   const out = { ...base }
   for (const [k, v] of Object.entries(patch)) {
+    if (Array.isArray(v) && !v.length && base[k] && typeof base[k]==='object' && !Array.isArray(base[k])) continue
     out[k] = (typeof v === 'object' && v !== null && !Array.isArray(v)) ? deepMerge(base[k], v) : v
   }
   return out

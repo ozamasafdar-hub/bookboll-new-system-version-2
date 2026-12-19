@@ -1,584 +1,287 @@
 <script setup>
-/**
- * Notifications.vue — automated Email / SMS / WhatsApp templates for booking and
- * membership lifecycle events (the Bookboll take on SimplyBook's "Email & SMS settings").
- *
- * Dual-mode like Banners/Tracking:
- *  - Super admin (platform): edits the MARKETPLACE DEFAULT templates every business inherits.
- *  - Provider: edits their own copy (defaults pre-filled; saving stores their version).
- *
- * Matrix: one row per event × two audience groups (customer / your team) × three channel
- * toggles. Clicking a row expands the editor: audience + channel tabs, subject/body,
- * click-to-insert [token] chips and a live preview rendered with sample data.
- */
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
-import ChatNotificationSettings from '../components/ChatNotificationSettings.vue'
-import { supportSession } from '../lib/businessSupport.js'
-import FeatureSearch from '../components/FeatureSearch.vue'
-import { useCurrentUser } from '../lib/currentUser.js'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { Bell, Users, History, Mail, SlidersHorizontal, LockKeyhole, ChevronDown, CalendarCheck,
+  CalendarClock, CalendarX, Clock, Receipt, Search, Check, MessageCircle, RotateCcw, Send, Inbox,
+  CheckCheck, AlertTriangle, GraduationCap, Building2, ClipboardCheck } from 'lucide-vue-next'
+import { apiFetch } from '../lib/api.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
-import { useProviderSmtp } from '../lib/emailSender.js'
-import {
-  notificationEvents, CHANNELS as channels, templateVars,
-  builtinSettings, renderPreview, smsSegments,
-  loadPlatformNotificationSettings, loadProviderNotificationSettings,
-  savePlatformNotificationSettings, saveProviderNotificationSettings,
-} from '../lib/notificationTemplates.js'
-import {
-  Bell, LockKeyhole, Mail, MessageSquare, MessageCircle, ChevronDown, ChevronRight, Eye, Loader,
-  Copy, Check, Hash, Info, CalendarCheck, CalendarClock, CalendarX, Clock, Receipt,
-  GraduationCap, Hourglass, Repeat, UserX, Star, RotateCcw, MailCheck, CreditCard, HeartHandshake,
-} from 'lucide-vue-next'
+import { builtinSettings, deepMerge, NOTIFICATION_EVENTS as events, renderPreview, TEMPLATE_VARS } from '../lib/notificationTemplates.js'
+import { teamPreview, overrides } from '../lib/notificationCenter.js'
+import ChatNotificationSettings from '../components/ChatNotificationSettings.vue'
 
-const { isSuperAdmin, isCountryAdmin, role, currentOwnerUserId } = useCurrentUser()
-const isPlatformMode = computed(() =>
-  (isSuperAdmin.value || role.value === 'platform_staff' || isCountryAdmin.value) && !currentOwnerUserId.value)
-
-const router = useRouter()
-// Which address automated emails go out from (optional own SMTP vs Bookboll's shared sender).
-const { smtp, configured: smtpConfigured, automated: smtpAutomated, load: loadSmtp } = useProviderSmtp()
-
-const readOnly = Boolean(supportSession())
-const CHANNELS = channels.filter(ch => ch.key !== 'sms')
-const AUDIENCES = [{key:'client',label:'Customer'}, {key:'provider',label:'Business owner'}]
-const required = (event, audience, channel) =>
-  audience === 'client' && channel === 'email' && ['booking_confirmation','booking_changed','booking_cancelled','payment_receipt'].includes(event)
-const EVENT_ICONS = { CalendarCheck, Clock, CalendarClock, CalendarX, Receipt, GraduationCap, Hourglass, Repeat, UserX, Star, CreditCard, HeartHandshake }
-const CHANNEL_ICONS = { email: Mail, sms: MessageSquare, whatsapp: MessageCircle }
-
-const settings = ref(builtinSettings())
-const variables = computed(() => templateVars(settings.value))
-const loading  = ref(true)
-const saving   = ref(false)
-const search = ref('')
-const eventGroup = ref('all')
-const visibleEvents = computed(() => notificationEvents(settings.value).filter(event => {
-  const membership = event.key.startsWith('membership_') || event.key === 'trial_ending'
-  return (eventGroup.value === 'all' || (eventGroup.value === 'memberships' ? membership : !membership)) &&
-    (event.label + ' ' + event.desc).toLowerCase().includes(search.value.trim().toLowerCase())
-}))
-
-async function load() {
-  loading.value = true
-  if (isPlatformMode.value) {
-    settings.value = await loadPlatformNotificationSettings()
-  } else {
-    const { settings: s } = await loadProviderNotificationSettings(currentOwnerUserId.value)
-    settings.value = s
-  }
-  await nextTick()          // let the deep watcher flush while still "loading"
-  loading.value = false
-  clearDirty()
+const route=useRoute()
+const endpoint='/admin/notifications/center'
+const tab=ref('mine'), data=ref(null), loading=ref(true), busy=ref(false), error=ref('')
+const prefs=ref({}), routes=ref({}), settings=ref({}), defaults=ref({}), saved=ref('')
+const expanded=ref(''), query=ref(''), audience=ref('client'), channel=ref('email')
+const copy=x=>JSON.parse(JSON.stringify(x))
+const icons={CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
+  payment_received:Receipt,member_new:GraduationCap,platform_approval:ClipboardCheck,platform_provider:Building2}
+const roles={owner:'Owner',facility_admin:'Manager',provider_supervisor:'Supervisor',staff:'Staff',provider_viewer:'Viewer',provider_admin:'Admin'}
+const status={pending:'Scheduled',checking:'Checking',sending:'Sending',accepted:'Accepted by sender',failed:'Failed',preview:'Preview only',retry:'Retry scheduled',uncertain:'Check delivery',suppressed:'Skipped'}
+const tabs=computed(()=>[
+  ['mine','My alerts',Bell],
+  ...(data.value.manage ? [['messages',data.value.platform?'Defaults':'Customer messages',Mail]] : []),
+  ...(data.value.team ? [['team','Team alerts',Users]] : []),
+  ...(data.value.operations ? [['operations','Operations',SlidersHorizontal]] : []),
+  ['history','Delivery history',History],
+])
+const path=computed(()=>data.value.platform?'/admin/notification-templates':'/business/notification-templates')
+const state=computed(()=>JSON.stringify([prefs.value,routes.value,settings.value]))
+const dirty=computed(()=>!!saved.value && saved.value!==state.value)
+watch(dirty,v=>v?markDirty():clearDirty())
+const audienceName=computed(()=>audience.value==='client'?'Customers':'Team')
+const active=computed(()=>settings.value.events?.[expanded.value]?.[audience.value]?.[channel.value])
+const baseline=computed(()=>defaults.value.events?.[expanded.value]?.[audience.value]?.[channel.value])
+const locked=(key)=>audience.value==='client' && channel.value==='email' && key!=='booking_reminder'
+const matches=text=>text.toLowerCase().includes(query.value.trim().toLowerCase())
+const shown=computed(()=>events.filter(e=>matches(e.label+' '+e.desc)))
+const roleList=computed(()=>[...new Set(data.value.people.map(p=>p.role))])
+const availableKeys=['customer_name','customer_first_name','business_name','venue','venue_address','listing','date','start_time','end_time','booking_code','players','amount','currency','deposit_amount','balance_due','payment_method','booking_link','cancel_link']
+const tokens=TEMPLATE_VARS.flatMap(g=>g.vars).filter(v=>availableKeys.includes(v.code.slice(1,-1)))
+const groups=computed(()=>[
+  ['Inbox',data.value.personal,Bell],['Email',data.value.emails,Mail]
+].map(([name,list,icon])=>[name,Object.entries(list).filter(([,v])=>matches(v)),icon]).filter(([,list])=>list.length))
+function preview(key){
+  const emailOnly=['booking_changed','booking_reminder'].includes(key)
+  if (emailOnly&&!data.value.channels[key]) return {recipients:[],excluded:0}
+  return teamPreview(data.value.people,routes.value,key,emailOnly)
 }
-onMounted(() => { load(); if (!isPlatformMode.value) loadSmtp() })
-watch(currentOwnerUserId, load)
-
-// Dirty tracking (any edit after load)
-watch(settings, () => { if (!loading.value) markDirty() }, { deep: true })
-
-const tpl = (evKey, aud, ch) => settings.value.events?.[evKey]?.[aud]?.[ch] || null
-
-// ── Expandable editor ─────────────────────────────────────────────────────────
-const openEvent  = ref('')          // event key currently expanded ('' = none)
-const editorAud  = ref('client')
-const editorCh   = ref('email')
-function toggleEditor(ev) {
-  if (openEvent.value === ev.key) { openEvent.value = ''; return }
-  openEvent.value = ev.key
-  editorAud.value = ev.audiences.includes(editorAud.value) ? editorAud.value : ev.audiences[0]
-  editorCh.value  = 'email'
+function ruleFor(key){
+  const raw=data.value.routes[key] || {roles:['owner'],people:[]}
+  return {roles:raw.roles.filter(r=>roleList.value.includes(r)),people:raw.people.filter(id=>data.value.people.some(p=>p.id===id))}
 }
-const openEventDef = computed(() => notificationEvents(settings.value).find(e => e.key === openEvent.value) || null)
-const activeTpl = computed(() => openEvent.value ? tpl(openEvent.value, editorAud.value, editorCh.value) : null)
-
-// Click a var chip → insert at the cursor of the last-focused textarea/input.
-let lastField = null
-function trackFocus(e) { lastField = e.target }
-function insertVar(code) {
-  const el = lastField
-  const t = activeTpl.value
-  if (!t) return
-  if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && document.body.contains(el)) {
-    const start = el.selectionStart ?? el.value.length
-    const end   = el.selectionEnd ?? el.value.length
-    const next = el.value.slice(0, start) + code + el.value.slice(end)
-    // Write through the model (subject vs body by data attribute)
-    if (el.dataset.field === 'subject') t.subject = next
-    else t.body = next
-    requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = start + code.length })
-  } else {
-    t.body = (t.body || '') + code
-  }
+function reset(){const k=expanded.value;settings.value.events[k][audience.value][channel.value]=copy(baseline.value)}
+function switchTab(id){
+  if (id===tab.value) return
+  if (dirty.value) { pushToast('Save or discard changes before switching tabs.','error');return }
+  tab.value=id; expanded.value='';query.value='';error.value='';channel.value='email';audience.value='client'
 }
-
-// Live preview of the active template with sample data.
-const showPreview = ref(true)
-const previewSubject = computed(() => openEventDef.value?.label + ' · #7AF320')
-const previewBody    = computed(() => renderPreview(activeTpl.value?.body || ''))
-const previewSegs    = computed(() => smsSegments(activeTpl.value?.body || ''))
-
-// Reset the ACTIVE template back to the built-in default wording.
-function resetActive() {
-  const d = builtinSettings(!!settings.value.events.review_request).events?.[openEvent.value]?.[editorAud.value]?.[editorCh.value]
-  const t = activeTpl.value
-  if (!d || !t) return
-  t.subject = d.subject || ''
-  t.body = d.body || ''
-  pushToast('Template reset to the default wording', 'success')
+async function load(initial=false){
+  loading.value=true; error.value=''
+  try {
+    const res=await apiFetch(endpoint)
+    if (!res.success) throw Error(res.message||'Could not load notification settings.')
+    data.value=res.data
+    prefs.value={...res.data.preferences}
+    routes.value=Object.fromEntries(events.map(e=>[e.key,ruleFor(e.key)]))
+    if (res.data.manage) {
+      const t=await apiFetch(path.value)
+      if(!t.success) throw Error(t.message||'Could not load messages.')
+      defaults.value=deepMerge(builtinSettings(),t.data.platform||{})
+      settings.value=deepMerge(copy(defaults.value),t.data.templates||{})
+    }
+    if(initial)tab.value=tabs.value.find(([id])=>id===route.query.tab)?.[0]||'mine'
+    saved.value=state.value
+    clearDirty()
+  } catch(e){error.value=e.message;data.value=null}
+  finally{loading.value=false}
 }
-
-// ── Template-vars reference: click to copy ────────────────────────────────────
-const copiedVar = ref('')
-async function copyVar(code) {
-  try { await navigator.clipboard.writeText(code) } catch { /* clipboard blocked */ }
-  copiedVar.value = code
-  setTimeout(() => { if (copiedVar.value === code) copiedVar.value = '' }, 1200)
+onMounted(()=>load(true))
+async function save(){
+  if(busy.value||data.value.readOnly||!dirty.value)return
+  busy.value=true;error.value=''
+  try{
+    const templates=tab.value==='messages'
+    const changed=events.filter(e=>JSON.stringify(routes.value[e.key])!==JSON.stringify(ruleFor(e.key)))
+    const body=templates ? {templates:{events:{},...overrides(settings.value,defaults.value)}} :
+      {version:data.value.version,...(tab.value==='mine'?{preferences:prefs.value}:{routes:Object.fromEntries(changed.map(e=>[e.key,routes.value[e.key]]))})}
+    const res=await apiFetch(templates?path.value:endpoint,{method:'PUT',body})
+    if(!res.success)throw Error(res.message||'Could not save. Try again.')
+    pushToast('Notification settings saved','success')
+    await load()
+  } catch(e){error.value=e.message}
+  finally{busy.value=false}
 }
-
-// ── Save ──────────────────────────────────────────────────────────────────────
-async function save() {
-  saving.value = true
-  const { error } = isPlatformMode.value
-    ? await savePlatformNotificationSettings(settings.value)
-    : await saveProviderNotificationSettings(currentOwnerUserId.value, settings.value)
-  saving.value = false
-  if (error) {
-    pushToast(error.message || 'Could not save.', 'error')
-    return
-  }
-  clearDirty()
-  pushToast(isPlatformMode.value ? 'Marketplace default templates saved.' : 'Notification templates saved.', 'success')
+async function sample(){
+  busy.value=true
+  try {
+    const res=await apiFetch('/admin/notifications/sample',{method:'POST',body:{event:expanded.value}})
+    pushToast(res.message||(res.success?'Test accepted':'Could not send test.'),res.success?'success':'error')
+  } finally {busy.value=false}
 }
+const waiting=e=>data.value.channels[e] || !['booking_reminder','booking_changed'].includes(e)
+const muted=k=>prefs.value[{email_booking_confirmation:'booking_new',email_booking_cancelled:'booking_cancelled',email_payment_receipt:'payment_received'}[k]]===false
 </script>
 
 <template>
-  <div class="page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title"><Bell :size="22" style="vertical-align:-3px" /> Notifications</h1>
-        <p class="page-sub">
-          {{ isPlatformMode
-            ? 'Marketplace default templates — every business starts with these until they customise their own.'
-            : 'Choose which updates customers and the business owner receive.' }}
-        </p>
+<div class="page nc">
+  <header><h1>Notifications</h1><span v-if="data?.readOnly" class="tag"><LockKeyhole/> View only in support mode</span></header>
+  <p v-if="loading" role="status">Loading notifications…</p>
+  <div v-else-if="!data" role="alert">{{ error }} <button class="link" @click="load(true)">Try again</button></div>
+  <template v-else>
+    <nav aria-label="Notification settings">
+      <button v-for="[id,label,icon] of tabs" :key="id" :aria-pressed="id===tab" @click="switchTab(id)"><component :is="icon"/>{{label}}</button>
+    </nav>
+    <p v-if="error" class="bad" role="alert">{{error}}</p>
+    <section v-if="tab==='history'" class="panel">
+      <h2><History/> Recent deliveries</h2>
+      <p v-if="data.preview">Preview records delivery attempts without sending messages.</p>
+      <div v-if="!data.history.length" class="empty"><Inbox/> No recent deliveries</div>
+      <div v-for="(row,i) in data.history" :key="i" class="line">
+        <span class="glyph"><Mail v-if="row.channel==='email'"/><MessageCircle v-else/></span>
+        <div class="grow"><b>{{ events.find(e=>e.key===row.event)?.label || row.event.replaceAll('_',' ') }}</b><small>{{row.channel==='email'?'Email':'WhatsApp'}} · {{row.updated_at}}</small></div>
+        <span class="tag" :class="{bad:['failed','uncertain'].includes(row.state)}">{{status[row.state]||row.state}}</span>
       </div>
-      <button class="btn btn-primary" :disabled="saving || loading || readOnly" @click="save">
-        <Loader v-if="saving" :size="15" class="nt-spin" /> {{ saving ? 'Saving…' : 'Save templates' }}
-      </button>
-    </div>
-
-    <FeatureSearch />
-    <ChatNotificationSettings v-if="isSuperAdmin && isPlatformMode" />
-
-    <!-- Channel setup and availability -->
-    <div class="nt-channels">
-      <span class="nt-chan"><Mail :size="14" /> Email — <b>included</b></span>
-      <span class="nt-chan"><MessageCircle :size="14" /> WhatsApp — <b>requires setup</b></span>
-    </div>
-
-    <!-- Sending address for automated emails (optional own SMTP) -->
-    <div v-if="!isPlatformMode" class="nt-sender" role="link" tabindex="0" @keydown.enter="router.push('/email-sender')" :class="{ own: smtpAutomated }" @click="router.push('/email-sender')">
-      <MailCheck :size="16" class="nt-sender-ic" />
-      <div class="nt-sender-txt">
-        <template v-if="smtpAutomated">
-          Automated emails are sent from <b>{{ smtp.from_email }}</b> — your own address.
-        </template>
-        <template v-else-if="smtpConfigured">
-          Your email sender is connected, but automated emails still use <b>Bookboll's shared address</b>. Turn on “use for automated” to switch.
-        </template>
-        <template v-else>
-          Automated emails are sent from <b>Bookboll's shared address</b>. Connect your own email so they come from you.
-        </template>
+    </section>
+    <section v-else-if="tab==='operations'">
+      <ChatNotificationSettings/>
+    </section>
+    <template v-else>
+      <div class="tools">
+        <label class="find"><Search/><input v-model="query" type="search" aria-label="Search notifications" placeholder="Search notifications" /></label>
+        <div class="segment" v-if="tab==='messages'"><button v-for="(label,k) in {client:'Customers',provider:'Team'}" :key="k" :aria-pressed="audience===k" @click="audience=k;channel='email'">{{label}}</button></div>
       </div>
-      <span class="nt-sender-cta">{{ smtpAutomated ? 'Manage' : 'Set up' }} <ChevronRight :size="14" /></span>
-    </div>
-
-    <div class="nt-models">
-      <section class="nt-model-card"><h2>Comeback offers</h2><p>Set up an offer in each listing’s Extras section. Customers receive a personal code after their first completed visit.</p><p>The business funds its listing’s offer; Bookboll funds offers for its own venues. Email and WhatsApp follow customer consent.</p><router-link class="btn btn-primary" to="/listings">Manage listing offers</router-link></section>
-      <section class="nt-model-card">
-        <h2>Membership enrolment and payments</h2>
-        <p>Customers join on the marketplace or your website. For recurring plans, the terms at signup tell members whether their card will be charged automatically or they need to pay each renewal.</p>
-        <p>In the member register, your team can add members, record offline collections and share a QR code or payment link.</p>
-        <router-link class="btn btn-secondary" to="/subscriptions">Manage members</router-link>
-      </section>
-    </div>
-    <div class="nt-tools">
-      <label class="nt-search">Find a notification<input v-model="search" type="search" placeholder="Search confirmations, reminders, payments…" /></label>
-      <label>Show<select v-model="eventGroup"><option value="all">All notifications</option><option value="bookings">Bookings &amp; payments</option></select></label>
-    </div>
-    <p class="nt-help">{{ readOnly ? 'View only during a support session.' : 'Open a message to see its settings. Bookboll sends required emails automatically.' }}</p>
-    <!-- ── Event × audience × channel matrix ── -->
-    <div class="card">
-      <div class="table-scroll">
-        <table class="nt-table">
-          <thead>
-            <tr>
-              <th class="nt-th-event">Notification</th>
-              <th v-for="aud in AUDIENCES" :key="aud.key" class="nt-th-group" colspan="2">{{ aud.label }}</th>
-            </tr>
-            <tr class="nt-subhead">
-              <th></th>
-              <template v-for="aud in AUDIENCES" :key="aud.key + '-ch'">
-                <th v-for="ch in CHANNELS" :key="aud.key + ch.key" class="nt-th-ch">
-                  <component :is="CHANNEL_ICONS[ch.key]" :size="13" /> {{ ch.label }}
-                </th>
+      <fieldset :disabled="busy||data.readOnly" v-if="tab==='mine'">
+        <section class="panel" v-for="[title,rows,icon] in groups" :key="title">
+          <h2><component :is="icon"/>{{ title }}</h2>
+          <label class="line pref" v-for="[key,label] in rows" :key="key">
+            <span class="glyph"><component :is="icons[key]||Mail"/></span>
+            <span class="grow">{{label}}<small v-if="muted(key)">Turn on this inbox alert to receive email.</small></span>
+            <input type="checkbox" role="switch" :aria-label="title+' · '+label" v-model="prefs[key]" :disabled="muted(key)">
+          </label>
+        </section>
+        <p v-if="!groups.length&&query" class="empty">No matching alerts</p>
+        <div v-if="!query" class="note"><LockKeyhole/><div><b>Always sent</b><small>Account security and required updates for your role.</small></div></div>
+      </fieldset>
+      <template v-else>
+        <p v-if="tab==='team'">Choose roles or people. Each person receives alerts only for their assigned records.</p>
+        <p v-else-if="audience==='provider'">Set email delivery for the team. WhatsApp goes to the owner only.</p>
+        <p v-else>Bookboll sends required emails. Open a message to preview it or adjust optional alerts.</p>
+        <div class="panel list">
+          <div v-if="!shown.length" class="empty">No matching notifications</div>
+          <article v-for="ev in shown" :key="ev.key">
+            <button class="line trigger" :aria-expanded="expanded===ev.key" @click="expanded=expanded===ev.key?'':ev.key;channel='email'">
+              <span class="glyph" :class="ev.key"><component :is="icons[ev.icon]"/></span>
+              <span class="grow"><b>{{ev.label}}</b><small>{{ev.desc}}</small></span>
+              <span class="tag" v-if="tab==='team'">{{preview(ev.key).recipients.length}} eligible</span>
+              <span class="tag" v-else-if="audience==='client'&&ev.key!=='booking_reminder'"><LockKeyhole/>Always sent</span>
+              <span v-else class="tag" :class="{yes:settings.events[ev.key][audience].email.on}">Email {{settings.events[ev.key][audience].email.on?'on':'off'}}</span>
+              <ChevronDown class="chev"/>
+            </button>
+            <div class="expanded" v-if="expanded===ev.key">
+              <template v-if="tab==='team'">
+                <fieldset :disabled="data.readOnly||busy">
+                  <legend>Include roles</legend>
+                  <div class="picks"><label v-for="r in roleList" :key="r"><input type="checkbox" v-model="routes[ev.key].roles" :value="r">{{roles[r]||r.replaceAll('_',' ')}}</label></div>
+                  <details><summary>Add specific people</summary>
+                    <label class="person" v-for="p of data.people" :key="p.id"><input type="checkbox" :value="p.id" v-model="routes[ev.key].people">{{p.name}} · {{roles[p.role]||p.role}}</label>
+                  </details>
+                </fieldset>
+                <section class="sample" aria-live="polite">
+                  <b><Users/> Who can receive this</b>
+                  <p v-if="!waiting(ev.key)">Email is off. Enable it under Customer messages → Team.</p>
+                  <p v-else-if="!preview(ev.key).recipients.length">No eligible recipients selected.</p>
+                  <div class="who" v-for="p of preview(ev.key).recipients" :key="p.id">
+                    <div>{{p.name}}<small v-if="p.venues.length||p.listings.length||p.programs.length">Assigned records only</small></div>
+                    <small>{{!['booking_reminder','booking_changed'].includes(ev.key)?'Inbox':''}} {{data.channels[ev.key]&&p.email.includes(ev.key)?'Email':''}}</small>
+                  </div>
+                  <small v-if="preview(ev.key).excluded">{{preview(ev.key).excluded}} excluded by permissions or personal preferences.</small>
+                </section>
               </template>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!visibleEvents.length"><td colspan="5" class="nt-no-results">No notifications match your search.</td></tr>
-            <template v-for="ev in visibleEvents" :key="ev.key">
-              <tr class="nt-row" :class="{ open: openEvent === ev.key }" @click="toggleEditor(ev)">
-                <td class="nt-ev">
-                  <component :is="openEvent === ev.key ? ChevronDown : ChevronRight" :size="15" class="nt-caret" />
-                  <component :is="EVENT_ICONS[ev.icon] || Bell" :size="15" class="nt-ev-ic" />
-                  <div class="nt-ev-txt">
-                    <button type="button" class="nt-event-button" :aria-expanded="openEvent === ev.key" @click.stop="toggleEditor(ev)">{{ ev.label }}</button>
-                    <small>{{ ev.desc }}</small>
-                  </div>
-                </td>
-                <template v-for="aud in AUDIENCES" :key="ev.key + aud.key">
-                  <td v-for="ch in CHANNELS" :key="ev.key + aud.key + ch.key" class="nt-cell" @click.stop>
-                    <span class="nt-mobile-channel" aria-hidden="true">{{ aud.key === 'client' ? 'Customer' : 'Owner' }}<b>{{ ch.label }}</b></span>
-                    <span v-if="required(ev.key, aud.key, ch.key)" class="nt-required"><LockKeyhole :size="13" /> Required</span>
-                    <label v-else-if="tpl(ev.key, aud.key, ch.key)" class="nt-switch" :title="`${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to the business owner'}`">
-                      <input type="checkbox" :disabled="readOnly" v-model="tpl(ev.key, aud.key, ch.key).on" :aria-label="`${ev.label}: ${ch.label} ${aud.key === 'client' ? 'to the customer' : 'to the business owner'}`" />
-                      <span class="nt-slider"></span>
-                    </label>
-                    <span v-else class="nt-na">—</span>
-                  </td>
-                </template>
-              </tr>
-
-              <!-- Inline reminder lead-time controls -->
-              <tr v-if="ev.remind && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="5" class="nt-lead">
-                  <Clock :size="13" /> Send
-                  <select :disabled="readOnly" v-model.number="settings.remind_before_days" class="nt-lead-sel" @click.stop>
-                    <option :value="0.125">3 hours</option>
-                    <option :value="0.5">12 hours</option>
-                    <option :value="1">1 day</option>
-                    <option :value="2">2 days</option>
-                    <option :value="3">3 days</option>
-                  </select>
-                  before the session
-                </td>
-              </tr>
-              <tr v-if="ev.remindTrial && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="5" class="nt-lead">
-                  <Hourglass :size="13" /> Send
-                  <select v-model.number="settings.trial_ending_days" class="nt-lead-sel" @click.stop>
-                    <option :value="1">1 day</option>
-                    <option :value="2">2 days</option>
-                    <option :value="3">3 days</option>
-                    <option :value="5">5 days</option>
-                    <option :value="7">7 days</option>
-                  </select>
-                  before the trial ends
-                </td>
-              </tr>
-              <tr v-if="ev.remindDunning && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="5" class="nt-lead">
-                  <CreditCard :size="13" /> Give members
-                  <select v-model.number="settings.dunning_retry_days" class="nt-lead-sel" @click.stop>
-                    <option :value="1">1 day</option>
-                    <option :value="2">2 days</option>
-                    <option :value="3">3 days</option>
-                    <option :value="5">5 days</option>
-                    <option :value="7">7 days</option>
-                  </select>
-                  to update their card
-                </td>
-              </tr>
-              <tr v-if="ev.remindRenewal && openEvent !== ev.key" class="nt-lead-row">
-                <td colspan="5" class="nt-lead">
-                  <Hourglass :size="13" /> Send
-                  <select v-model.number="settings.renewal_reminder_days" class="nt-lead-sel" @click.stop>
-                    <option :value="1">1 day</option>
-                    <option :value="2">2 days</option>
-                    <option :value="3">3 days</option>
-                    <option :value="5">5 days</option>
-                    <option :value="7">7 days</option>
-                  </select>
-                  before the charge
-                </td>
-              </tr>
-
-              <!-- ── Expanded editor ── -->
-              <tr v-if="openEvent === ev.key" class="nt-editor-row">
-                <td colspan="5">
-                  <div class="nt-editor">
-                    <div class="nt-ed-tabs">
-                      <div class="nt-ed-aud">
-                        <button
-                          v-for="aud in AUDIENCES.filter(a => ev.audiences.includes(a.key))" :key="aud.key"
-                          class="nt-tab" :class="{ active: editorAud === aud.key }" @click="editorAud = aud.key"
-                        >{{ aud.label }}</button>
-                      </div>
-                      <div class="nt-ed-ch">
-                        <button
-                          v-for="ch in CHANNELS" :key="ch.key"
-                          class="nt-tab nt-tab-ch" :class="{ active: editorCh === ch.key, off: !tpl(ev.key, editorAud, ch.key)?.on }"
-                          @click="editorCh = ch.key"
-                        >
-                          <component :is="CHANNEL_ICONS[ch.key]" :size="13" /> {{ ch.label }}
-                          <em v-if="!required(ev.key, editorAud, ch.key) && !tpl(ev.key, editorAud, ch.key)?.on">off</em>
-                        </button>
-                      </div>
-                    </div>
-
-                    <p v-if="required(ev.key, editorAud, editorCh)" class="nt-managed"><LockKeyhole :size="16" /> Bookboll sends the verified details and secure links directly to the customer.</p>
-                    <div v-else-if="activeTpl" class="nt-ed-grid">
-                      <div class="nt-ed-form">
-                        <label class="nt-field">
-                          <span>{{ editorCh === 'email' ? 'Message' : editorCh === 'sms' ? 'SMS text' : 'WhatsApp text' }}</span>
-                          <textarea
-                            :readonly="readOnly" class="nt-input nt-body" data-field="body" v-model="activeTpl.body" @focus="trackFocus"
-                            :rows="editorCh === 'email' ? 10 : 4"
-                            :placeholder="editorCh === 'email' ? 'Write the email…' : 'Short message text…'"
-                          ></textarea>
-                        </label>
-                        <div class="nt-ed-hints">
-                          <button v-if="!readOnly" class="nt-reset" @click="resetActive"><RotateCcw :size="12" /> Reset to default wording</button>
-                        </div>
-                        <!-- Insertable variables -->
-                        <div v-if="!readOnly" class="nt-vars-mini">
-                          <span class="nt-vars-mini-t"><Hash :size="12" /> Click to insert:</span>
-                          <template v-for="g in variables" :key="g.group">
-                            <button v-for="v in g.vars" :key="v.code" class="nt-var" :title="v.label" @click="insertVar(v.code)">{{ v.code }}</button>
-                          </template>
-                        </div>
-                      </div>
-
-                      <!-- Live preview -->
-                      <div class="nt-ed-prev">
-                        <div class="nt-prev-head"><Eye :size="13" /> Preview with sample data
-                          <button class="nt-prev-toggle" @click="showPreview = !showPreview">{{ showPreview ? 'hide' : 'show' }}</button>
-                        </div>
-                        <div v-if="showPreview" class="nt-prev-box" :class="editorCh">
-                          <div v-if="editorCh === 'email'" class="nt-prev-subject">{{ previewSubject || '(no subject)' }}</div>
-                          <div class="nt-prev-body">{{ previewBody || '(empty message)' }}</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- ── Template vars reference ── -->
-    <details class="card nt-vars-card">
-      <summary class="nt-vars-title"><Hash :size="15" /> Template variables <span>Show reference</span></summary>
-      <div class="nt-vars-sub">Use these tags anywhere in a subject or message — they’re replaced with the real values when the message is sent. Click a tag to copy it.</div>
-      <div v-for="g in variables" :key="g.group" class="nt-vars-group">
-        <div class="nt-vars-g">{{ g.group }}</div>
-        <div class="nt-vars-list">
-          <button v-for="v in g.vars" :key="v.code" class="nt-var nt-var-lg" @click="copyVar(v.code)">
-            <code>{{ v.code }}</code><span>{{ v.label }}</span>
-            <Check v-if="copiedVar === v.code" :size="12" class="nt-var-ok" /><Copy v-else :size="12" class="nt-var-cp" />
-          </button>
+              <template v-else>
+                <div class="segment"><button v-for="(label,k) in {email:'Email',whatsapp:'WhatsApp'}" :key="k" :aria-pressed="channel===k" @click="channel=k">{{label}}</button></div>
+                <div v-if="locked(ev.key)" class="note"><LockKeyhole/>Bookboll manages the payment details and secure links.</div>
+                <fieldset v-else :disabled="data.readOnly||busy">
+                  <label class="line">{{audienceName}} · {{channel==='email'?'Email':'WhatsApp'}}<input type="checkbox" role="switch" v-model="active.on"></label>
+                  <label v-if="ev.remind" class="line">Send before the booking<select v-model.number="settings.remind_before_days"><option v-for="h of [3,12,24,48,72]" :key="h" :value="h/24">{{h}} hours</option></select></label>
+                  <label>Message<textarea rows="5" maxlength="4000" v-model="active.body"></textarea></label>
+                  <details><summary>Insert a detail</summary><div class="picks"><button v-for="v of tokens" :key="v.code" @click="active.body+=' '+v.code">{{v.label}}</button></div></details>
+                  <div class="line"><small>{{ overrides(active,baseline)?'Custom message':data.platform?'Default message':'Inherited default' }}</small><button class="link" @click="reset"><RotateCcw/>Reset to default</button></div>
+                </fieldset>
+                <section class="sample"><b><Mail/> Sample preview</b><div class="body">{{renderPreview(active.body)}}</div>
+                  <button v-if="channel==='email'&&data.canTest" class="link" :disabled="busy" @click="sample"><Send/>{{data.preview?'Simulate test email':'Send test to my email'}}</button>
+                  <small v-else-if="channel==='email'&&!data.readOnly">Verify your account email to send a test.</small>
+                </section>
+              </template>
+            </div>
+          </article>
         </div>
-      </div>
-    </details>
-
-    <div class="nt-foot-note"><Info :size="13" /> WhatsApp uses Bookboll’s approved template. Owner alerts also follow personal preferences.</div>
-  </div>
+      </template>
+      <div class="savebar" v-if="dirty"><span>Unsaved changes</span><button class="link" :disabled="busy" @click="load()">Discard</button><button class="btn btn-primary" :disabled="busy" @click="save"><Check/>{{busy?'Saving…':'Save changes'}}</button></div>
+    </template>
+  </template>
+</div>
 </template>
-
 <style scoped>
-.nt-models { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin:24px 0; }
-.nt-model-card { padding:22px; border:1px solid var(--border); border-radius:14px; background:var(--surface); }
-.nt-model-tag { color:var(--primary-ink); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
-.nt-model-card h2 { font-size:18px; margin:10px 0; }
-.nt-model-card p { font-size:13px; line-height:1.65; color:var(--text-muted); margin:10px 0; }
-.nt-model-card .btn { margin-top:6px; }
-.nt-model-card small { display:block; margin-top:12px; color:var(--text-muted); line-height:1.5; }
-@media(max-width:760px) { .nt-models { grid-template-columns:1fr; } }
-
-.page-sub { color: var(--text-muted); font-size: 13.5px; margin-top: 4px; max-width: 640px; }
-.nt-spin { animation: ntspin 1s linear infinite; }
-@keyframes ntspin { to { transform: rotate(360deg); } }
-
-/* Channel strip */
-.nt-channels { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0; }
-.nt-chan { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; }
-.nt-chan.dim { color: var(--text-muted); background: var(--bg); }
-.nt-chan-note { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); margin-left: auto; }
-
-/* Sending-address banner */
-.nt-sender { display: flex; align-items: center; gap: 11px; padding: 11px 15px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface, #ffffff); cursor: pointer; transition: border-color .12s, background .12s; }
-.nt-sender:hover { border-color: var(--primary); background: var(--surface-hover, #f8fafc); }
-.nt-sender.own { border-color: var(--primary-border, #99f6e4); background: var(--primary-soft, #f0fdfa); }
-.nt-sender-ic { color: var(--primary-ink); flex-shrink: 0; }
-.nt-sender-txt { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
-.nt-sender-cta { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; font-weight: 700; color: var(--primary-ink); flex-shrink: 0; }
-
-/* Matrix */
-.nt-required, .nt-managed { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--primary-ink); }
-.nt-managed { gap: 8px; color: var(--text); margin: 10px 0; font-size: 13px; line-height: 1.5; }
-.nt-managed svg { flex-shrink: 0; }
-.nt-switch:has(input:disabled) { opacity: .65; }
-.nt-switch input:disabled { cursor: not-allowed; }
-.nt-table { width: 100%; border-collapse: collapse; }
-.nt-th-event { min-width: 260px; }
-.nt-th-group { text-align: center; border-left: 2px solid var(--border); font-size: 11.5px; }
-.nt-subhead th { padding-top: 4px; padding-bottom: 8px; }
-.nt-th-ch { text-align: center; font-size: 10.5px; white-space: nowrap; }
-.nt-th-ch svg { vertical-align: -2px; }
-.nt-row { cursor: pointer; }
-.nt-row.open { background: var(--surface-hover, #f8fafc); }
-.nt-ev { display: flex; align-items: flex-start; gap: 8px; padding: 13px 16px; }
-.nt-caret { color: var(--text-light, #94a3b8); margin-top: 3px; flex-shrink: 0; }
-.nt-ev-ic { color: var(--primary-ink); margin-top: 2px; flex-shrink: 0; }
-.nt-ev-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.nt-ev-txt b { font-size: 13.5px; }
-.nt-ev-txt small { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
-.nt-cell { text-align: center; cursor: default; }
-.nt-cell:nth-child(2), .nt-cell:nth-child(4) { border-left: 2px solid var(--border); }
-.nt-na { color: var(--text-light, #cbd5e1); }
-
-/* Toggle switch */
-.nt-switch { position: relative; display: inline-block; width: 32px; height: 18px; }
-.nt-switch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; z-index: 1; cursor: pointer; }
-.nt-slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border, #e2e8f0); transition: background .15s; cursor: pointer; }
-.nt-slider::before { content: ""; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
-.nt-switch input:checked + .nt-slider { background: var(--primary); }
-.nt-switch input:checked + .nt-slider::before { transform: translateX(14px); }
-
-/* Reminder lead rows */
-.nt-lead-row td { padding: 0 16px 10px 46px; border-bottom: 1px solid var(--border); }
-.nt-lead { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-muted); }
-.nt-lead-sel { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; font-size: 12.5px; background: var(--surface, #ffffff); }
-
-/* Editor */
-.nt-editor-row td { padding: 0; background: var(--surface-hover, #f8fafc); border-bottom: 1px solid var(--border); }
-.nt-editor { padding: 16px; }
-.nt-ed-tabs { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.nt-ed-aud, .nt-ed-ch { display: flex; gap: 6px; flex-wrap: wrap; }
-.nt-tab { border: 1.5px solid var(--border); background: var(--surface, #ffffff); border-radius: 999px; padding: 7px 14px; font-size: 12.5px; font-weight: 700; color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.nt-tab.active { border-color: var(--primary); color: var(--primary-ink); background: var(--primary-soft, #f0fdfa); }
-.nt-tab-ch em { font-style: normal; font-size: 10px; font-weight: 800; text-transform: uppercase; color: var(--text-light, #94a3b8); }
-.nt-ed-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
-@media (max-width: 900px) {
-  .nt-ed-grid { grid-template-columns: 1fr; }
-  /* The matrix is ~600px+ wide (event col + 6 toggle cols): scroll it inside
-     its own container instead of blowing out / clipping the page. */
-  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-}
-.nt-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
-.nt-field > span { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); }
-.nt-input { width: 100%; border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 13.5px; background: var(--surface, #ffffff); font-family: inherit; }
-.nt-input:focus { outline: none; border-color: var(--primary); }
-.nt-body { resize: vertical; line-height: 1.55; }
-.nt-ed-hints { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.nt-seg { font-size: 11.5px; color: var(--text-muted); }
-.nt-reset { display: inline-flex; align-items: center; gap: 5px; border: none; background: transparent; color: var(--text-muted); font-size: 11.5px; cursor: pointer; text-decoration: underline; }
-.nt-reset:hover { color: var(--text); }
-
-/* Var chips */
-.nt-vars-mini { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.nt-vars-mini-t { font-size: 11px; font-weight: 700; color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; margin-right: 3px; }
-.nt-var { border: 1px solid var(--border); background: var(--surface, #ffffff); border-radius: 7px; padding: 3px 8px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--primary-ink, #0f766e); cursor: pointer; }
-.nt-var:hover { border-color: var(--primary); background: var(--primary-soft, #f0fdfa); }
-
-/* Preview */
-.nt-ed-prev { min-width: 0; }
-.nt-prev-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); margin-bottom: 8px; }
-.nt-prev-toggle { margin-left: auto; border: none; background: transparent; color: var(--primary-ink); font-size: 11.5px; font-weight: 700; cursor: pointer; }
-.nt-prev-box { border: 1px solid var(--border); border-radius: 12px; background: var(--surface, #ffffff); padding: 14px 16px; }
-.nt-prev-box.sms, .nt-prev-box.whatsapp { border-radius: 16px; background: var(--positive-bg, #f0fdf4); border-color: var(--positive-border, #bbf7d0); max-width: 340px; }
-.nt-prev-box.sms { background: var(--info-bg, #eff6ff); border-color: var(--info-border, #bfdbfe); }
-.nt-prev-subject { font-weight: 800; font-size: 13.5px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.nt-prev-body { font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--text); }
-
-/* Vars reference card */
-.nt-vars-card { margin-top: 16px; padding: 18px 20px; }
-.nt-vars-title { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 800; }
-.nt-vars-sub { font-size: 12.5px; color: var(--text-muted); margin: 4px 0 12px; }
-.nt-vars-group { margin-bottom: 12px; }
-.nt-vars-g { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin-bottom: 6px; }
-.nt-vars-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.nt-var-lg { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; }
-.nt-var-lg code { font-size: 11.5px; color: var(--primary-ink, #0f766e); }
-.nt-var-lg span { font-size: 11.5px; color: var(--text-muted); font-family: inherit; }
-.nt-var-cp { color: var(--text-light, #cbd5e1); }
-.nt-var-ok { color: var(--positive-ink, #16a34a); }
-
-.nt-foot-note { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); margin-top: 14px; }
-
-/* ── Phone (≤600px) — narrow-screen (360px) fixes; desktop untouched ── */
-@media (max-width: 600px) {
-  /* Stack the header; full-width, comfortably tall primary action. */
-  .page-header { flex-direction: column; align-items: stretch; gap: 10px; }
-  .page-header .btn { width: 100%; min-height: 44px; justify-content: center; }
-
-  /* When the channel strip wraps, the note takes its own left-aligned line. */
-  .nt-chan-note { margin-left: 0; width: 100%; }
-
-  /* The expanded editor + reminder lead controls pin to the viewport while the
-     wide matrix scrolls underneath — no sideways scrolling to edit a template.
-     100vw − 32px ≈ page gutters (12px × 2) + card borders, with a little slack. */
-  .nt-editor { position: sticky; left: 0; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 12px; }
-  .nt-lead { position: sticky; left: 0; max-width: calc(100vw - 32px); flex-wrap: wrap; row-gap: 6px; }
-
-  /* 16px fields stop iOS auto-zoom (scoped sizes beat the global phone rule). */
-  .nt-input, .nt-lead-sel { font-size: 16px; }
-
-  /* Segments label + reset button can exceed the narrow editor — let them wrap. */
-  .nt-ed-hints { flex-wrap: wrap; row-gap: 6px; }
-
-  /* Comfortable tap targets. */
-  .nt-tab { padding: 10px 14px; }
-  .nt-reset, .nt-prev-toggle { padding: 8px 0; }
-
-  /* Keep type readable — nothing under 11px. */
-  .nt-th-ch { font-size: 11px; }
-  .nt-tab-ch em { font-size: 11px; }
-
-  /* The channel on/off toggle is the primary control — enlarge it for
-     easier tapping in the dense matrix (desktop keeps 32×18). Thumb travel
-     = 40 − 20 − (2+2 edge gaps) = 16px, so it still seats in both states. */
-  .nt-switch { width: 40px; height: 24px; }
-  .nt-slider::before { width: 20px; height: 20px; }
-  .nt-switch input:checked + .nt-slider::before { transform: translateX(16px); }
-}
-
-.nt-tools { display: flex; align-items: end; gap: 16px; margin: 24px 0 8px; }
-.nt-tools label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 600; }
-.nt-search { flex: 1; }
-.nt-tools select { min-width: 200px; }
-.nt-help { color: var(--text-muted); font-size: 13px; margin-bottom: 16px; }
-.nt-event-button { text-align: start; background: none; border: 0; color: var(--text); padding: 0; font-size: 14px; font-weight: 650; cursor: pointer; }
-.nt-event-button:hover { color: var(--primary-ink); }
-.nt-no-results { padding: 32px; text-align: center; color: var(--text-muted); }
-.nt-switch:has(input:focus-visible) { outline: 2px solid var(--primary-ink); outline-offset: 4px; border-radius: 12px; }
-.nt-mobile-channel { display: none; }
-.nt-field > span { font-size: 13px; text-transform: none; letter-spacing: 0; }
-.nt-vars-title { cursor: pointer; min-height: 32px; }
-.nt-vars-title span { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--text-muted); }
-.nt-vars-card[open] .nt-vars-title span { display: none; }
-@media (max-width: 600px) { .nt-tools { align-items: stretch; flex-direction: column; } .nt-tools select { width: 100%; } }
-@media (max-width: 600px) {
-  /* Keep each notification and its recipients together, without a wide matrix. */
-  .table-scroll { overflow-x: visible; }
-  .nt-table, .nt-table tbody { display: block; min-width: 0; width: 100%; }
-  .nt-table thead { display: none; }
-  .nt-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 14px; border-bottom: 1px solid var(--border); }
-  .nt-row:not(:first-child) { border-top: 8px solid var(--bg); }
-  .nt-ev { grid-column: 1 / -1; border: 0; padding: 0 0 14px; white-space: normal; }
-  .nt-ev-txt small { font-size: 12px; line-height: 1.5; margin-top: 4px; }
-  .nt-row .nt-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border: 0; border-top: 1px solid var(--border); min-width: 0; }
-  .nt-mobile-channel { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }
-  .nt-mobile-channel b { font-size: 12px; font-weight: 600; color: var(--text); }
-  .nt-editor-row, .nt-editor-row > td, .nt-lead-row, .nt-no-results { display: block; width: 100%; }
-  .nt-editor { position: static; max-width: none; padding: 16px; }
-  .nt-lead-row .nt-lead { position: static; max-width: none; padding: 12px 16px; white-space: normal; }
-  .nt-ed-form { min-width: 0; }
+.nc{max-width:1050px;margin:0 auto;color:var(--text);padding-bottom:90px}
+.nc header,.nc nav,.tools,.line,.note,.savebar,.who,.picks,.person,.nc h2,.segment,.find,.nc button,.tag,.sample>b{display:flex;align-items:center;gap:10px}
+.nc header,.tools,.line,.who{justify-content:space-between}
+.nc h1{font-size:26px;letter-spacing:-.7px;margin:0}
+.nc h2{margin:0;padding:16px 20px;font-size:16px}
+.nc svg{width:17px;height:17px;flex:none}
+.nc button,summary{cursor:pointer;font:inherit;color:inherit;background:none;border:0}
+.nc :focus-visible{outline:3px solid var(--primary);outline-offset:3px}
+.nc nav{margin:14px 0 22px;border-bottom:1px solid var(--border);gap:22px;flex-wrap:wrap}
+.nc nav button{font-size:14px;font-weight:600;color:var(--text-muted);padding:12px 1px;border-bottom:3px solid transparent}
+.nc nav button[aria-pressed=true]{border-color:var(--primary);color:var(--primary-ink)}
+.nc small,.nc p{display:block;color:var(--text-muted);font-weight:400;line-height:1.55;font-size:13px;margin:3px 0}
+.nc p{margin:0 0 15px}
+.tools{margin-bottom:16px;flex-wrap:wrap}
+.find,.nc textarea,.nc select,.panel,.sample,.savebar{border:1px solid var(--border);background:var(--surface);border-radius:13px}
+.find{max-width:420px;width:100%;padding:0 14px;color:var(--text-muted);height:44px}
+.find input{background:transparent;color:var(--text);border:0;outline:none;min-width:0;width:100%;font-size:14px}
+.find:focus-within{border-color:var(--primary)}
+.panel{overflow:hidden;margin-bottom:16px}
+.line{padding:15px 20px;text-align:start;width:100%;gap:14px;font-size:14px}
+.pref,.trigger{cursor:pointer}
+.pref,article+article,.panel>.line{border-top:1px solid var(--border)}
+.nc .trigger:hover,.nc .pref:hover,.trigger[aria-expanded=true],.expanded{background:color-mix(in srgb,var(--primary) 4%,var(--surface))}
+.trigger[aria-expanded=true] .chev{transform:rotate(180deg)}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.glyph,.tag,.segment button[aria-pressed=true],.note,.picks label:has(:checked){color:var(--primary-ink);background:color-mix(in srgb,var(--primary) 10%,var(--surface))}
+.glyph{height:38px;width:38px;display:grid;place-items:center;border-radius:11px;flex:none}
+.tag{display:inline-flex;padding:6px 9px;border-radius:8px;font-weight:600;font-size:12px;gap:5px}
+.tag svg{width:13px;height:13px}
+.yes,.payment_receipt{color:#06745b;background:#dcf6ed}
+.booking_cancelled,.bad{color:#ad2942;background:#ffebef}
+.booking_reminder{color:#8c5107;background:#fff0cc}
+:global(.adm-dark) .nc :is(.payment_receipt,.yes){color:#71e3c0;background:#133b39}
+:global(.adm-dark) .nc :is(.booking_cancelled,.bad){color:#ff9caf;background:#402534}
+:global(.adm-dark) .nc .booking_reminder{color:#ffd079;background:#393122}
+.nc fieldset{min-width:0;margin:0;border:none;padding:0}
+.nc legend,.nc label{font-weight:550;font-size:14px}
+.nc input{accent-color:var(--primary)}
+.nc input[role=switch]{appearance:none;background:#8796a9;width:42px;height:24px;border:0;border-radius:22px;padding:3px;margin:0;flex:none;cursor:pointer}
+.nc input[role=switch]:checked{background:var(--primary)}
+.nc input[role=switch]:before{display:block;content:'';width:18px;height:18px;border-radius:50%;background:white}
+.nc input[role=switch]:checked:before{margin-inline-start:18px}
+.nc :disabled:not(fieldset){opacity:.62;cursor:default}
+.note{padding:14px;border-radius:10px;font-size:14px;margin-top:14px}
+.segment{gap:3px;padding:3px;background:var(--surface);border:1px solid var(--border);border-radius:11px;width:fit-content}
+.segment button,.nc .link,.savebar button,summary{font-size:13px;font-weight:600;min-height:36px;padding:8px 12px;border-radius:8px;gap:6px}
+.nc .link,summary{color:var(--primary-ink)}
+.expanded{padding:4px 24px 20px 72px}
+.expanded .line{padding:12px 0;flex-wrap:wrap}
+.nc select,.nc textarea{color:var(--text);padding:10px;font:inherit;border-radius:8px}
+.nc textarea{display:block;width:100%;margin:8px 0;line-height:1.55;font-weight:400}
+.sample{padding:18px;font-size:14px;margin-top:14px;overflow-wrap:anywhere}
+.body{white-space:pre-wrap;font-size:14px;line-height:1.55;margin:12px 0}
+.picks{flex-wrap:wrap;margin:10px 0}
+.picks label,.picks button,.person{display:flex;gap:8px;align-items:center;padding:10px;font-size:13px}
+.picks>*{border:1px solid var(--border)!important;border-radius:9px}
+.who{padding:10px 0;border-bottom:1px solid var(--border)}
+.savebar{position:sticky;bottom:12px;padding:10px 16px;font-size:14px;box-shadow:0 6px 20px #0002;z-index:3}
+.savebar span{margin-inline-end:auto}
+.savebar .btn{background:var(--primary);color:white;padding:12px 16px;justify-content:center}
+.empty{text-align:center;color:var(--text-muted);padding:34px}
+@media(max-width:760px){
+.nc nav{display:grid;grid-template-columns:1fr 1fr;gap:4px;border:0}
+.nc nav button{padding:10px 7px;border:none;border-radius:9px;gap:5px;font-size:13px}
+.nc nav button[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 12%,var(--surface))}
+.nc .trigger{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px}
+.trigger .tag{grid-column:2;justify-self:start}
+.trigger .chev{grid-column:3;grid-row:1}
+.line,.expanded{padding:14px}
+.nc .expanded{padding-top:4px}
+.nc .segment,.find{max-width:none;width:100%}
+.segment button{flex:1;justify-content:center}
+.nc textarea,.nc select,.find input{font-size:16px}
+.nc header,.savebar,.panel>.line{flex-wrap:wrap}
+.savebar{bottom:6px;gap:4px}
+.savebar .btn{width:100%}
+.sample{padding:12px}
 }
 </style>

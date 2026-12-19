@@ -140,7 +140,7 @@ class ProviderSettingsService
             return sendError('Those notification settings could not be saved.', $errors, 422);
         }
 
-        $user->notification_preferences = $merged;
+        $user->notification_preferences = array_replace($user->notification_preferences ?? [], $merged);
         $user->save();
 
         return sendSuccess('Notification preferences saved', [

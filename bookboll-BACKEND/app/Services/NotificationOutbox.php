@@ -65,11 +65,15 @@ final class NotificationOutbox
             'booking_changed' => (string)$b->notification_revision,
             default => '1',
         };
-        foreach (['client'=>$b->user_id, 'provider'=>$business?->owner_id] as $who=>$id) {
+        $targets = [['client',$b->user_id]];
+        foreach (NotificationTeam::ids($business,$event) as $id) $targets[] = ['provider',$id];
+        foreach ($targets as [$who,$id]) {
             if (!$id || ($who === 'provider' && (int)$id === (int)$b->user_id)) continue;
             $recipient = User::find($id);
             if (!$recipient || !$this->audience->allowed($recipient,$b,$business,$who,$event)) continue;
             foreach (['email','whatsapp'] as $channel) {
+                if ($who === 'provider' && $channel === 'email' && !NotificationTeam::email($recipient,$event)) continue;
+                if ($who === 'provider' && $channel === 'whatsapp' && (int)$id !== (int)$business->owner_id) continue;
                 // DocumentDelivery owns the customer's one linked payment receipt.
                 if ($payment && $who === 'client' && $channel === 'email') continue;
                 if (!$this->audience->enabled($settings,$event,$who,$channel)) continue;
@@ -106,6 +110,8 @@ final class NotificationOutbox
             !$this->audience->allowed($recipient,$b,$business,$row->audience,$row->event)) return null;
         $settings = $this->audience->settings($business);
         if (!$this->audience->enabled($settings,$row->event,$row->audience,$row->channel)) return null;
+        if ($row->audience==='provider' && ($row->channel==='email' ? !NotificationTeam::email($recipient,$row->event)
+            : (int)$recipient->id !== (int)$business->owner_id)) return null;
         if (!$payment && $b->status !== ($row->event === 'booking_cancelled' ? 'cancelled' : 'confirmed')) return null;
         if ($row->event === 'booking_changed' && $row->revision !== $b->notification_revision) return null;
         $start = $this->audience->start($b);

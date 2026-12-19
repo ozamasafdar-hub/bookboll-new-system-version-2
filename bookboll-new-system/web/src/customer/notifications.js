@@ -16,13 +16,13 @@ import { loadNotificationFeed } from './apiGames.js'
 import { myCommunities, loadPendingMembers } from './community.js'
 import { walletMoney } from '../lib/myWallet.js'
 
-const SEEN_KEY = 'bb_game_notif_seen'
+let seenKey = 'bb_game_notif_seen'
 
 export const notifications = ref([])   // [{ id, kind, text, link, status, ts, unread }]
 export const unreadCount = ref(0)
 
-function readSeen() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') } catch { return {} } }
-function writeSeen(map) { localStorage.setItem(SEEN_KEY, JSON.stringify(map)) }
+function readSeen() { try { return JSON.parse(localStorage.getItem(seenKey) || '{}') } catch { return {} } }
+function writeSeen(map) { localStorage.setItem(seenKey, JSON.stringify(map)) }
 
 function linkFor(game) {
   if (!game) return '/games'
@@ -41,6 +41,7 @@ let generation = 0
 export async function loadNotifications(customerId) {
   const current = ++generation
   if (!customerId) { notifications.value = []; unreadCount.value = 0; return }
+  seenKey = 'bb_game_notif_seen_'+customerId
   const seen = readSeen()
   const items = []
 
@@ -75,7 +76,7 @@ export async function loadNotifications(customerId) {
         })
       }
       // HOST: your event starts today/tomorrow — final heads-up.
-      if (g.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
+      if (feed.hostReminders !== false && g.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
         items.push({
           id: 'hs_' + g.id, kind: 'soon', reqId: 'hsoon_' + g.id, status: g.game_date,
           text: `Your event “${gameLabel(g)}” starts ${g.game_date === TODAY ? 'today' : 'tomorrow'} — check who's coming`,
@@ -178,7 +179,7 @@ export async function loadNotifications(customerId) {
         })
       }
       // I'm in and it starts today/tomorrow — reminder.
-      if (r.status === 'accepted' && g?.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
+      if (feed.eventReminders !== false && r.status === 'accepted' && g?.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
         items.push({
           id: 'js_' + r.id, kind: 'soon', reqId: 'soon_' + r.id, status: g.game_date,
           text: `“${gameLabel(g)}” starts ${g.game_date === TODAY ? 'today' : 'tomorrow'} — see the details & directions`,
@@ -219,6 +220,13 @@ export async function loadNotifications(customerId) {
 }
 
 // Acknowledge everything currently shown → badge clears, items stay readable.
+export function markNoticeSeen(item) {
+  const seen = readSeen()
+  seen[item.reqId]=item.status
+  writeSeen(seen)
+  item.unread=false
+  unreadCount.value=notifications.value.filter(n=>n.unread).length
+}
 export function markAllSeen() {
   const seen = readSeen()
   for (const n of notifications.value) seen[n.reqId] = n.status

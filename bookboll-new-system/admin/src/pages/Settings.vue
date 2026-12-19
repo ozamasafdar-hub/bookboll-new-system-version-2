@@ -12,7 +12,7 @@ import BookingPolicyEditor from '../components/BookingPolicyEditor.vue'
 import FeatureSearch from '../components/FeatureSearch.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { askConfirm } from '../lib/confirm.js'
-import { loadProviderSettings, saveBusinessProfile, saveAccountDetails, saveNotificationPreferences } from '../lib/providerSettings.js'
+import { loadProviderSettings, saveBusinessProfile, saveAccountDetails } from '../lib/providerSettings.js'
 import {
   planState, ensurePlan, openUpgrade, endPlan, keepPlan,
   PREMIUM_YEARLY_TOTAL,
@@ -191,9 +191,6 @@ const providerUnsupported = ref(false)
 const providerError = ref('')
 const providerFieldErrors = ref({})
 const canEditBusiness = ref(false)
-const notificationPrefs = ref({})
-const notificationCatalogue = ref([])
-const notificationAlwaysOn = ref([])
 
 const providerSaveHint = computed(() => {
   if (providerUnsupported.value) return 'Updates are not available on this server yet'
@@ -212,9 +209,6 @@ function applyProviderSettings(settings) {
     account_phone: settings.account.phone,
     email: settings.account.email,
   }
-  notificationPrefs.value = { ...settings.notifications.preferences }
-  notificationCatalogue.value = settings.notifications.available
-  notificationAlwaysOn.value = settings.notifications.always_on
 }
 
 async function loadProvider() {
@@ -236,9 +230,7 @@ async function saveProviderSection() {
 
   const result = providerTab.value === 'profile'
     ? await saveBusinessProfile({ name: providerForm.value.business_name, phone: providerForm.value.phone, description: providerForm.value.description })
-    : providerTab.value === 'account'
-      ? await saveAccountDetails({ name: providerForm.value.full_name, phone: providerForm.value.account_phone })
-      : await saveNotificationPreferences(notificationPrefs.value, notificationCatalogue.value)
+    : await saveAccountDetails({ name: providerForm.value.full_name, phone: providerForm.value.account_phone })
 
   saving.value = false
   providerFieldErrors.value = result.fields || {}
@@ -251,10 +243,9 @@ async function saveProviderSection() {
     return
   }
 
-  if (result.notifications) notificationPrefs.value = { ...result.notifications.preferences }
   saved.value = true
   setTimeout(() => { saved.value = false }, 2500)
-  pushToast(providerTab.value === 'notifications' ? 'Notification preferences saved' : 'Saved', 'success')
+  pushToast('Saved', 'success')
 }
 
 onMounted(async () => {
@@ -399,7 +390,7 @@ async function changePassword() {
           <div class="page-subtitle">Manage your business profile and preferences</div>
         </div>
         <button
-          v-if="['profile', 'account', 'notifications'].includes(providerTab)"
+          v-if="['profile', 'account'].includes(providerTab)"
           class="btn btn-primary"
           :disabled="saving || providerLoading || providerUnsupported || (providerTab === 'profile' && !canEditBusiness)"
           :title="providerSaveHint"
@@ -417,7 +408,6 @@ async function changePassword() {
             <button type="button" class="set-item" :class="{active: providerTab==='profile'}" @click="providerTab='profile'"><Building2 :size="16" />Business Profile</button>
             <button v-if="canManageTaxes" type="button" class="set-item" :class="{active: providerTab==='taxes'}" @click="providerTab='taxes'"><ReceiptText :size="16" />Taxes</button>
             <button type="button" class="set-item" :class="{active: providerTab==='account'}" @click="providerTab='account'"><User :size="16" />My Account</button>
-            <button type="button" class="set-item" :class="{active: providerTab==='notifications'}" @click="providerTab='notifications'"><Bell :size="16" />Notifications</button>
             <button type="button" class="set-item" :class="{active: providerTab==='security'}" @click="providerTab='security'"><Shield :size="16" />Security</button>
             <button type="button" class="set-item" :class="{active: providerTab==='plan'}" @click="providerTab='plan'"><Crown :size="16" />Plan &amp; billing</button>
           </div>
@@ -475,21 +465,6 @@ async function changePassword() {
             </div>
             <div class="form-group"><label class="form-label">Email</label><input :value="providerForm.email" disabled style="opacity:0.6; cursor:not-allowed;" /></div>
             <div class="info-banner"><Shield :size="16" /><div>Email changes require contacting support to verify your identity.</div></div>
-          </div>
-
-          <div v-if="providerTab==='notifications' && !providerLoading && !providerUnsupported">
-            <h3>Notifications</h3>
-            <p class="muted">Choose which messages you receive. These are your own settings — other people on this business choose separately.</p>
-            <label v-for="row in notificationCatalogue" :key="row.key" class="toggle">
-              <input type="checkbox" :checked="notificationPrefs[row.key] === true" @change="notificationPrefs[row.key] = $event.target.checked" />{{ row.label }}
-            </label>
-            <p v-if="!notificationCatalogue.length" class="muted">This server does not offer any personal notification settings yet.</p>
-
-            <!-- Alerts nobody may switch off, named rather than quietly absent. -->
-            <div v-if="notificationAlwaysOn.length" class="info-banner">
-              <Shield :size="16" />
-              <div>Always sent: <template v-for="(row, i) in notificationAlwaysOn" :key="row.kind">{{ i ? ' · ' : '' }}{{ row.reason }}</template></div>
-            </div>
           </div>
 
           <div v-if="providerTab==='plan'">

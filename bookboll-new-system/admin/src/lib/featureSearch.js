@@ -29,7 +29,7 @@ export const FEATURE_DESTINATIONS = [
   entry('provider-rewards', 'Loyalty rewards', 'Set earning and discount rules.', 'Marketing', '/provider-rewards', 'points earn redeem discounts', { providerOnly: true }),
   entry('email', 'Email sender', 'Configure the email address used for messages.', 'Marketing', '/email-sender', 'smtp email delivery sender notifications'),
   entry('whatsapp', 'WhatsApp', 'Set up your WhatsApp sender.', 'Marketing', '/whatsapp', 'whatsapp chat messages phone sender'),
-  entry('notifications', 'Notification templates', 'Manage automated messages to customers.', 'Settings', '/notifications', 'email sms whatsapp confirmation reminder message notification template chat mention tagging alerts'),
+  entry('notifications', 'Notifications', 'Choose your alerts and review recent updates.', 'Settings', '/notifications', 'email whatsapp confirmation reminder message template team inbox notification tagging alerts'),
   entry('team', 'Team & users', 'Manage staff roles and access to your business.', 'Administration', '/team', 'invite employee staff permissions access owner add user business'),
   entry('platform-team', 'Platform team', 'Manage Bookboll staff accounts and roles.', 'Administration', '/team/platform', 'platform admin employee account refund access'),
   entry('business-directory', 'Provider businesses', 'Manage business owners and teams.', 'Administration', '/team/businesses', 'provider directory business owner staff venue access'),

@@ -33,6 +33,8 @@ class AdminAlerts
     {
         try {
             foreach (collect($users)->filter() as $user) {
+                if (in_array($kind,['approval','provider'],true) && AccessScope::isPlatform($user)
+                    && !($user->notification_preferences['platform_'.$kind] ?? true)) continue;
                 if ($user->status !== User::ACTIVE ||
                     ($kind === 'wallet' && !$user->hasCapability(Capabilities::VIEW_WALLET)) ||
                     ! ProviderNotifications::allows($user, $event)) {

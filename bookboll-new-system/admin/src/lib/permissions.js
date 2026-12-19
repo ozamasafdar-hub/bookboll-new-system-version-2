@@ -217,7 +217,7 @@ export const PAGE_CAP = {
   '/website-embed': CAP.MANAGE_WEBSITE,
   '/website-domain': CAP.MANAGE_WEBSITE,
   '/tracking':      CAP.MANAGE_WEBSITE,
-  '/notifications': CAP.MANAGE_WEBSITE,   // automated message templates (manager+)
+  '/notifications': null, // Personal alerts. Server gates each shared control.
   '/email-sender':  CAP.MANAGE_WEBSITE,   // own SMTP sending identity (manager+)
   '/whatsapp':      [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/website-blog':  CAP.MANAGE_WEBSITE_BLOG,

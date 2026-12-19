@@ -54,6 +54,8 @@ class NotificationTemplateService
 
     public function savePlatform(Request $request)
     {
+        abort_if(\App\Support\BusinessSupport::session(),403);
+        if ($request->user() && \App\Support\AccessScope::isPlatform($request->user())) abort_unless(\App\Support\AccessScope::isGlobal($request->user()),403);
         $data = $request->validate([
             'templates' => 'required|array',
             'templates.events' => 'sometimes|array',
@@ -98,6 +100,7 @@ class NotificationTemplateService
 
     public function saveBusiness(Request $request)
     {
+        abort_unless(NotificationTeam::manages($request->user(),\App\Support\Capabilities::MANAGE_WEBSITE),403);
         $business = $this->resolveBusiness($request->user());
         if (! $business) {
             return sendError('No business found for this account.', [], 404);

@@ -57,18 +57,9 @@ final class NotificationAudience
     public function allowed(User $user, Booking $b, ?Business $business, string $audience, string $event): bool
     {
         if ($user->status !== User::ACTIVE) return false;
-        if ($audience === 'client') return (int)$b->user_id === (int)$user->id;
-        if (!$business || (int)$business->owner_id !== (int)$user->id || AccessScope::isPlatform($user)
-            || AccessScope::businessId($user) !== (int)$business->id || !AccessScope::canAccessBooking($user, $b)) return false;
-        if ($b->program_id && ($pins = AccessScope::pinnedProgramIds($user)) && !in_array((int)$b->program_id,$pins,true)) return false;
-        if ($user->businessMemberships()->exists() && !$user->activeBusinessMembership()->where('business_id',$business->id)->exists()) return false;
-        $capability = $event === 'payment_receipt' ? Capabilities::VIEW_PAYMENTS : Capabilities::VIEW_BOOKINGS;
-        return $user->hasCapability($capability) && ProviderNotifications::allows($user, match ($event) {
-            'booking_confirmation' => 'booking_new',
-            'booking_cancelled' => 'booking_cancelled',
-            'payment_receipt' => 'payment_received',
-            default => null,
-        });
+        if ($audience === 'client') return (int)$b->user_id === (int)$user->id &&
+            ($event !== 'booking_reminder' || ($user->notification_preferences['booking_reminders'] ?? true));
+        return $business && NotificationTeam::allows($user,$b,$business,$event);
     }
 
     public function documentCurrent(CustomerDocument $doc, object $row): bool

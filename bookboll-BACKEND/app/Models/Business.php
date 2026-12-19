@@ -15,7 +15,7 @@ class Business extends Model
     use LogsModelActivity;
     use BumpsCatalogCache;
 
-    protected $hidden = ['wallet_bank_profile'];
+    protected $hidden = ['wallet_bank_profile','notification_routes'];
 
     public const STATUS_ACTIVE    = 'active';
     public const STATUS_PENDING   = 'pending';
@@ -86,6 +86,7 @@ class Business extends Model
             'business_types'          => 'array',
             'brand_enabled'           => 'boolean',
             'notification_templates'  => 'array',
+            'notification_routes' => 'array',
             'whatsapp_config'         => 'array',
             'smtp_config'             => 'array',
             'hero_banners'            => 'array',
@@ -256,6 +257,7 @@ class Business extends Model
             'brand_meta_title',
             'brand_meta_description',
             'notification_templates',
+            'notification_routes',
         ];
     }
 }

@@ -99,8 +99,8 @@ class PaymentObserver
 
         $amount = trim(($payment->currency ? $payment->currency.' ' : '').rtrim(rtrim(number_format((float) $payment->amount, 2, '.', ''), '0'), '.'));
 
-        AdminAlerts::toVenueOwner(
-            (int) $venueId,
+        \App\Services\NotificationTeam::routeBell(
+            \App\Models\Booking::findOrFail($payment->booking_id), 'payment_receipt',
             'payment',
             'ok',
             'Payment received'.($amount !== '' ? ' — '.$amount : ''),
@@ -109,8 +109,7 @@ class PaymentObserver
                 $payment->method ? ucfirst((string) $payment->method) : null,
                 optional($payment->booking)->date,
             ])),
-            '/payments',
-            'payment_received'
+            '/payments?payment='.$payment->id
         );
     }
 }

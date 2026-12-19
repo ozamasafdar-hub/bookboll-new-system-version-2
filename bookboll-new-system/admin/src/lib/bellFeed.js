@@ -15,5 +15,5 @@ export async function loadBellFeed() {
 }
 
 export async function markAllRead() {
-  await apiFetch('/admin/notifications/read-all', { method: 'POST' })
+  return (await apiFetch('/admin/notifications/read-all', { method: 'POST' })).success
 }

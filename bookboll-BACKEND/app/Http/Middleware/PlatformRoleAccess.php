@@ -24,6 +24,10 @@ class PlatformRoleAccess
             abort_unless($read && $path==='data-room/analytics',403,'Data Room accounts can view analytics only.');
             return $next($r);
         }
+        // All dashboard members can read their own inbox and adjust personal alerts.
+        // Team and template changes have separate capability checks in the controller.
+        if ($r->is('api/admin/notifications/center','api/admin/notifications/read/*',
+            'api/admin/notifications/read-all','api/admin/notifications/feed','api/admin/notifications/sample')) return $next($r);
         if($role==='platform_viewer')abort_unless($read,403,'Viewer accounts are read-only.');
         $group=explode('/',$path)[0];
         // Download flags and legacy invoice actions must pass the same gate as exports,

@@ -109,11 +109,11 @@ export const NAV_GROUPS = [
   { key: 'settings', label: 'Settings', icon: Settings,
     blurb: 'Your account preferences, and the automatic messages customers receive.',
     tips: [
-      'Automated notifications are service messages — booking confirmations, payment receipts, reminders — sent without you lifting a finger.',
+      'Notifications includes your inbox, personal alerts and any business messages you manage.',
     ],
     items: [
     { path: '/settings', label: 'General', icon: Settings, desc: 'Account & preferences' },
-    { path: '/notifications', label: 'Automated notifications', icon: Bell, desc: 'Booking & payment service messages' },
+    { path: '/notifications', label: 'Notifications', icon: Bell, desc: 'Inbox and alert preferences' },
   ]},
 ]
 
