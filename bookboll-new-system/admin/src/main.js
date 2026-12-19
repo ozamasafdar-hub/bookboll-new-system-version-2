@@ -99,6 +99,7 @@ const router = createRouter({
     admin('/website-domain', WebsiteDomain),
     admin('/tracking', Tracking),
     admin('/notifications', Notifications),
+    admin('/platform-policies', () => import('./pages/PlatformPolicies.vue')),
     admin('/email-sender', EmailSender),
     admin('/whatsapp', WhatsAppPage),
     admin('/audit-logs', AuditLogs),

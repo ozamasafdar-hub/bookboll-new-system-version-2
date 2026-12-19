@@ -113,6 +113,7 @@ export const NAV_GROUPS = [
     ],
     items: [
     { path: '/settings', label: 'General', icon: Settings, desc: 'Account & preferences' },
+    { path: '/platform-policies', label: 'Platform policies', icon: ScrollText, desc: 'Review and publish Bookboll terms and privacy' },
     { path: '/notifications', label: 'Notifications', icon: Bell, desc: 'Inbox and alert preferences' },
   ]},
 ]

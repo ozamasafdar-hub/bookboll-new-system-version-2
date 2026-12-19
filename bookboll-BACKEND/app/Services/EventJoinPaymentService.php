@@ -12,6 +12,7 @@ use Stripe\StripeClient;
 /** One paid spot, one immutable receipt, one non-withdrawable host-credit grant. */
 class EventJoinPaymentService
 {
+    public const CREDIT_HOURS = 48;
     public const CHECKOUT_SOURCE = 'event_join';
 
     public static function uses(HostedGame $game): bool { return (int) $game->payment_model_version === 2; }
@@ -24,7 +25,7 @@ class EventJoinPaymentService
 
     public function creditDeadline(HostedGame $game): Carbon
     {
-        return $this->startsAt($game)->utc()->subHours(48);
+        return $this->startsAt($game)->utc()->subHours(self::CREDIT_HOURS);
     }
 
     public function assertRemovable(GameJoinRequest $request): void

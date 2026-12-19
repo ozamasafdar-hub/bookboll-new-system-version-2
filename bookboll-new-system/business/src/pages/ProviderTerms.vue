@@ -1,4 +1,5 @@
 <script setup>
+import PublishedPolicy from '../../../shared/PublishedPolicy.vue'
 /** Provider terms: the booking wallet applies only to new bookings after rollout. */
 import { webBaseUrl } from '../lib/appBase.js'
 import { useSeo } from '../lib/seo.js'
@@ -38,6 +39,7 @@ const SECTIONS = [
   <div class="pt">
     <!-- ── Top bar (matches the For Business landing) ─────────────────────── -->
     <BusinessHeader />
+  <PublishedPolicy policy="provider">
 
     <!-- ── Header ─────────────────────────────────────────────────────────── -->
     <section class="pt-hero">
@@ -224,6 +226,7 @@ const SECTIONS = [
       </article>
     </div>
 
+  </PublishedPolicy>
     <footer class="pt-foot">
       <span>© {{ new Date().getFullYear() }} Bookboll</span>
       <div class="pt-foot-links">

@@ -64,6 +64,7 @@ export const CAP = {
   APPROVE_LISTINGS:           'approve_listings',           // Approvals: venues & programs
   APPROVE_WITHDRAWALS:        'approve_withdrawals',        // Approvals: withdrawal requests (wallet verification)
   APPROVE_PAYOUTS:            'approve_payouts',            // Approvals: manual payout-method KYC setup
+  DRAFT_POLICIES:              'draft_platform_policies',
   PLATFORM_ADMIN:             'platform_admin',             // Audit Logs (+ super-admin umbrella)
   // Per-page export buttons (granted individually under "Export data").
   EXPORT_BOOKINGS:      'export_bookings',
@@ -119,8 +120,8 @@ const ROLE_CAPS = {
   // ── Platform (Bookboll) ──
   super_admin:    ALL,
   // Spatie seed role used by admin@bookboll.com — same as super_admin in the shell.
-  admin:          ALL.filter(c => ![CAP.MANAGE_TAXES,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
-  country_admin:  ALL.filter(c => ![CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  admin:          ALL.filter(c => ![CAP.DRAFT_POLICIES,CAP.MANAGE_TAXES,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
+  country_admin:  ALL.filter(c => ![CAP.DRAFT_POLICIES,CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG].includes(c)),
   // Full platform powers (per the matrix), scoped to assigned venues/countries.
   // Owner-business website/blog/team/payouts and audit logs are NOT included;
   // event moderation + exports are granted per-person.
@@ -184,7 +185,8 @@ export function roleCeiling(role) {
   }
   if(role==='data_room') return [CAP.VIEW_ANALYTICS]
   if(role==='platform_viewer') return [...ROLE_CAPS[role],CAP.VIEW_ANALYTICS,CAP.VIEW_WALLET,CAP.VIEW_CUSTOMER_WALLETS]
-  if(role==='platform_staff') return ALL.filter(c=>![CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
+  if(role==='platform_staff') return ALL.filter(c=>![CAP.DRAFT_POLICIES,CAP.MANAGE_TAXES,CAP.REFUND_STRIPE,CAP.MANAGE_TEAM,CAP.MANAGE_PAYOUTS,CAP.WITHDRAW_FUNDS,CAP.APPROVE_PAYOUTS,CAP.APPROVE_WITHDRAWALS,CAP.MANAGE_GEOGRAPHY,CAP.MANAGE_LOYALTY,CAP.MANAGE_PLATFORM_WEBSITE,CAP.MANAGE_PLATFORM_BLOG,CAP.MANAGE_PLATFORM_CATALOG,CAP.PLATFORM_ADMIN].includes(c))
+  if (role === 'admin') return [...ROLE_CAPS.admin, CAP.DRAFT_POLICIES]
   return ['admin','country_admin'].includes(role) ? ROLE_CAPS[role] : ALL
 }
 export const PLATFORM_DEPS = {
@@ -236,6 +238,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
+  if (path === '/platform-policies') return role === 'super_admin' || (role === 'admin' && can(CAP.DRAFT_POLICIES, role, overrides))
   if (path === '/provider-rewards' && !PROVIDER_ROLES.includes(role)) return false
   if (role==='data_room') return path==='/dashboard'
   if (path==='/admin') return !['platform_staff','platform_viewer'].includes(role)
@@ -302,6 +305,7 @@ export const CAP_INFO = {
   [CAP.APPROVE_LISTINGS]:           { label: 'Approve venues & programs',   group: 'Platform admin', side: 'platform' },
   [CAP.APPROVE_WITHDRAWALS]:        { label: 'Approve withdrawal requests', group: 'Platform admin', side: 'platform' },
   [CAP.APPROVE_PAYOUTS]:            { label: 'Approve payout-method setup', group: 'Platform admin', side: 'platform' },
+  [CAP.DRAFT_POLICIES]: { label:'Draft platform policies', group:'Platform admin', side:'platform' },
   [CAP.PLATFORM_ADMIN]:             { label: 'View audit logs',            group: 'Platform admin', side: 'platform' },
   [CAP.EXPORT_BOOKINGS]:      { label: 'Export bookings',          group: 'Export data', side: 'both' },
   [CAP.EXPORT_PAYMENTS]:      { label: 'Export payments',          group: 'Export data', side: 'both' },

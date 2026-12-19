@@ -129,10 +129,20 @@ Route::prefix('business')->name('business.')->group(function () {
     Route::get('countries', [BusinessController::class, 'countries'])->name('countries');
 });
 
+Route::get('marketplace/policies/{document}/{version?}', [\App\Http\Controllers\PlatformPolicyController::class, 'read'])
+    ->whereNumber('version');
+
 Route::get('documents/{id}/{until}/{signature}/{format?}',[\App\Http\Controllers\CustomerDocumentController::class,'show'])
     ->whereNumber('id')->whereNumber('until')->where('signature','[a-f0-9]{64}')->where('format','pdf')->middleware('throttle:60,1');
 
 Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::class])->group(function () {
+
+    Route::controller(\App\Http\Controllers\PlatformPolicyController::class)->prefix('admin/platform-policies/{document}')->group(function () {
+        Route::get('/', 'editor');
+        Route::put('/', 'save');
+        Route::post('publish', 'publish');
+        Route::delete('rehearsal', 'cleanup');
+    });
 
     Route::post('admin/businesses/{business}/support-session', [\App\Http\Controllers\Admin\BusinessSupportController::class, 'store'])->middleware('throttle:20,1');
     Route::post('business-support/exit', [\App\Http\Controllers\Admin\BusinessSupportController::class, 'destroy']);

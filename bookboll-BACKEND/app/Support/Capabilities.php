@@ -63,6 +63,7 @@ class Capabilities
     public const APPROVE_LISTINGS           = 'approve_listings';
     public const APPROVE_WITHDRAWALS        = 'approve_withdrawals';
     public const APPROVE_PAYOUTS            = 'approve_payouts';
+    public const DRAFT_POLICIES = 'draft_platform_policies';
     public const PLATFORM_ADMIN             = 'platform_admin';
 
     // ── Per-page exports ─────────────────────────────────────────────────────
@@ -94,7 +95,7 @@ class Capabilities
             self::MANAGE_PLATFORM_WEBSITE, self::MANAGE_PLATFORM_BLOG,
             self::MANAGE_PROMOCODES_PLATFORM, self::MANAGE_PLATFORM_CATALOG,
             self::APPROVE_LISTINGS, self::APPROVE_WITHDRAWALS, self::APPROVE_PAYOUTS,
-            self::PLATFORM_ADMIN,
+            self::PLATFORM_ADMIN, self::DRAFT_POLICIES,
             self::EXPORT_BOOKINGS, self::EXPORT_PAYMENTS, self::EXPORT_CUSTOMERS,
             self::EXPORT_SUBSCRIPTIONS, self::EXPORT_CATALOG,
         ];
@@ -232,7 +233,7 @@ class Capabilities
 
     public static function adminCaps(): array
     {
-        return array_values(array_diff(self::all(), [self::MANAGE_TAXES,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG]));
+        return array_values(array_diff(self::all(), [self::DRAFT_POLICIES,self::MANAGE_TAXES,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG]));
     }
 
     /** Hard role ceilings also apply to legacy stored grants. */
@@ -247,9 +248,9 @@ class Capabilities
         }
         if ($role==='data_room') return [self::VIEW_ANALYTICS];
         if ($role==='platform_viewer') return array_merge(self::roleMap()[$role],[self::VIEW_ANALYTICS,self::VIEW_WALLET,self::VIEW_CUSTOMER_WALLETS]);
-        if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::MANAGE_TAXES,self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN]));
+        if ($role==='platform_staff') return array_values(array_diff(self::all(), [self::MANAGE_TAXES,self::REFUND_STRIPE,self::MANAGE_TEAM,self::MANAGE_PAYOUTS,self::WITHDRAW_FUNDS,self::APPROVE_PAYOUTS,self::APPROVE_WITHDRAWALS,self::MANAGE_GEOGRAPHY,self::MANAGE_LOYALTY,self::MANAGE_PLATFORM_WEBSITE,self::MANAGE_PLATFORM_BLOG,self::MANAGE_PLATFORM_CATALOG,self::PLATFORM_ADMIN,self::DRAFT_POLICIES]));
         if ($role==='country_admin') return self::roleMap()[$role];
-        return $role==='admin' ? self::adminCaps() : self::all();
+        return $role==='admin' ? [...self::adminCaps(), self::DRAFT_POLICIES] : self::all();
     }
 
     public static function prerequisites(): array

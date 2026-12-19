@@ -67,6 +67,7 @@ class PlatformRoleAccess
             'countries','cities','geography'=>[C::MANAGE_GEOGRAPHY,C::MANAGE_GEOGRAPHY],
             'listings','venues','membership-listings','programs','class-programs','special-days','resources','add-ons'=>[C::VIEW_BOOKINGS,C::MANAGE_LISTINGS],
             'promocodes'=>[C::MANAGE_PROMOCODES,C::MANAGE_PROMOCODES],
+            'platform-policies'=>[C::DRAFT_POLICIES,C::DRAFT_POLICIES],
             'notifications'=>[C::VIEW_BOOKINGS,C::MANAGE_BOOKINGS],
             'checkin'=>[C::VIEW_SUBSCRIPTIONS,C::MANAGE_SUBSCRIPTIONS],
             'locations','fetch-venues'=>[C::VIEW_BOOKINGS,C::MANAGE_LISTINGS],

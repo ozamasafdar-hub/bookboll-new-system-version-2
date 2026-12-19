@@ -1,4 +1,5 @@
 <script setup>
+import PublishedPolicy from '../../../../shared/PublishedPolicy.vue'
 import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { cancellationNotice, cancellationRule, paymentDeadline, refundFeeRule, trialRule } from '../../../../shared/bookingPolicies.js'
 import { useSeo } from '../../lib/seo.js'
@@ -35,6 +36,8 @@ const SECTIONS = [
 </script>
 
 <template>
+  <PublishedPolicy policy="customer">
+    <template #links="{ar}"><a :href="businessHomeUrl('/terms')">{{ar?'شروط مقدمي الخدمة':'Provider terms'}}</a></template>
   <div class="tc">
     <header class="tc-hero">
       <div class="tc-badge"><ScrollText :size="14" /> Customer agreement</div>
@@ -213,6 +216,7 @@ const SECTIONS = [
       </section>
     </article>
   </div>
+  </PublishedPolicy>
 </template>
 
 <style scoped>

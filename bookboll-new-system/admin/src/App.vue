@@ -1,6 +1,8 @@
 <script setup>
+import { businessBaseUrl, webBaseUrl } from './lib/appBase.js'
+import { ScrollText } from 'lucide-vue-next'
 import { appLang } from './lib/autoTranslate.js'
-const navLabel = label => appLang.value === 'ar' && label === 'Notifications' ? 'الإشعارات' : label
+const navLabel = label => appLang.value === 'ar' && label === 'Platform policies' ? 'سياسات المنصة' : appLang.value === 'ar' && label === 'Notifications' ? 'الإشعارات' : label
 import BusinessSupportBanner from './components/BusinessSupportBanner.vue'
 import { supportSession } from './lib/businessSupport.js'
 import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
@@ -33,7 +35,7 @@ const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
 const isSiteEditor = computed(() => route.path === '/brand')
-const showFloatingHelp = computed(() => !isSiteEditor.value && !['/provider-rewards', '/settings', '/notifications'].includes(route.path))
+const showFloatingHelp = computed(() => !isSiteEditor.value && !['/provider-rewards', '/settings', '/notifications', '/platform-policies'].includes(route.path))
 const railCollapsed = ref(false)
 let navigationOpener
 watch(isSiteEditor, editing => { railCollapsed.value = editing }, { immediate: true })
@@ -352,6 +354,8 @@ const initials = computed(() => {
                 <div class="acct-head-name" data-no-translate>{{ currentUser?.full_name || 'Super Admin' }}</div>
                 <div class="acct-head-role">{{ roleLabel[role] || role }}<span v-if="currentBusinessName"> · {{ currentBusinessName }}</span></div>
               </div>
+              <a class="acct-item" target="_blank" rel="noopener" :href="businessBaseUrl()+'/terms'"><ScrollText :size="16"/>{{appLang==='ar'?'شروط مقدمي الخدمة':'Provider terms'}}</a>
+              <a class="acct-item" target="_blank" rel="noopener" :href="webBaseUrl()+'/privacy-policy'"><ScrollText :size="16"/>{{appLang==='ar'?'الخصوصية':'Privacy policy'}}</a>
               <button class="acct-item" @click="accountOpen=false; handleSignOut()"><LogOut :size="16" /> Sign out</button>
             </div>
             <div v-if="accountOpen" class="acct-backdrop" @click="accountOpen=false"></div>

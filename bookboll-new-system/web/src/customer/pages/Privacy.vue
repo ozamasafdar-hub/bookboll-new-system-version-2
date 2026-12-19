@@ -1,4 +1,5 @@
 <script setup>
+import PublishedPolicy from '../../../../shared/PublishedPolicy.vue'
 /**
  * Privacy.vue — Customer Privacy Policy (public storefront page, /privacy-policy).
  *
@@ -46,6 +47,8 @@ const SECTIONS = [
 </script>
 
 <template>
+  <PublishedPolicy policy="privacy">
+    <template #links="{ar}"><router-link to="/terms">{{ar?'شروط العملاء':'Customer terms'}}</router-link></template>
   <div class="pp">
     <header class="pp-hero">
       <div class="pp-badge"><ShieldCheck :size="14" /> Privacy</div>
@@ -187,6 +190,7 @@ const SECTIONS = [
       </section>
     </article>
   </div>
+  </PublishedPolicy>
 </template>
 
 <style scoped>
