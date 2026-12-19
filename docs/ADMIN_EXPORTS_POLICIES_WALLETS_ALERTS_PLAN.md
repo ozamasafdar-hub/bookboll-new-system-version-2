@@ -12,7 +12,7 @@
 | 4 | Shared export controls and Bookings | Verified on Railway preview at `9140320d` |
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
 | 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
-| 7 | Versioned agreements at sign-in | Planned |
+| 7 | Versioned agreements at sign-in | Verified on Railway preview at `a57f0305` |
 | 8 | Complete preview checks and release evidence | Planned |
 
 ## Batch 1 results · 19 December 2026
@@ -74,7 +74,7 @@ Railway preview deployed `32875c99a4f7d695a52ca9eb0b9f99034d1ec4a1`. Production 
 
 ## Batch 6 results · 20 December 2026
 
-Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the editor and API. The shared reader shipped at `b9c47ee99b2785982bbcd3757498d1d9fb3169bd`. Production was untouched. Continue with **Batch 7 · Acceptance on the next login** when requested.
+Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the editor and API. The shared reader shipped at `b9c47ee99b2785982bbcd3757498d1d9fb3169bd`. Production was untouched.
 
 - Open [Settings → Platform policies](https://bookboll-admin-preview.up.railway.app/platform-policies). Super Admins can publish. A Platform Admin needs **Draft platform policies** to edit. Provider roles, platform staff and customers cannot edit policies. Each document has an independent private draft. A stale revision or changed checkout configuration blocks submission.
 - Search 16 customer, 17 provider and 12 privacy topics. Edit English and Arabic, preview resolved values and compare with the last release. On the first release compare with the original using **View live page**. Save a change summary. Review both languages and confirm the audience and surfaces. Publish immediately or schedule using local time. The API stores UTC and immutable snapshots with the editor, publisher and change summary. A scheduled version locks editing until it takes effect.
@@ -83,6 +83,17 @@ Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the edit
 - Local checks passed for the admin build, 495 frontend tests and 31 backend tests with 246 assertions. The backend suite includes the opt-in drafting permission, denied publication, immutable history, conflicts, language validation, rule changes, UTC scheduling and preview isolation.
 - Railway preview browser tests used Chrome at 1474 and 390 pixels in light and dark mode. Arabic checks covered 320 pixels in dark mode and 1474 in light mode. Search, keyboard navigation, language switching, value insertion, saving, comparing, review, publishing and history passed without layout overflow or browser errors. Tested the shared reader in both languages on all three pages, including an open tab switching at the scheduled time, a previous version, customer terms in both themes and provider-branded terms on desktop and mobile.
 - Six restricted accounts received denials for editor reads, saves and publishing. The provider dashboard also hid the editor. The separate drafting grant and support-session restrictions were checked locally through tests or code inspection. Preview releases used synthetic text in disposable namespaces. All rehearsal records were removed. Normal public pages retained their original wording. Available, under process, in transfer and statement totals were unchanged.
+
+## Batch 7 results · 20 December 2026
+
+Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production was untouched. Continue with **Batch 8 · Preview sign-off** when requested.
+
+- The customer prompt covers [marketplace accounts](https://bookboll-marketplace-preview.up.railway.app/account) and branded provider sites. Open **Account settings → Agreements** to review an accepted version or resume after choosing **Not now**. Acceptance is per customer account across sites. A separate provider acceptance belongs to the business resolved by the authenticated dashboard session. Open the [dashboard](https://bookboll-admin-preview.up.railway.app/bookings) account menu and choose **Agreements**. Only a verified business owner can sign. Staff see that an owner needs to act.
+- Only effective customer and provider terms trigger a decision. Privacy notices and marketing permissions stay separate. The dialog shows the latest summary, earlier missed changes, the full version in English or Arabic, and links for support or sign-out. Change summaries display the text entered by the publisher, so include both languages in the summary where needed. The user can defer. New bookings, participation, membership purchases and protected business changes require the applicable version. Existing records, cancellation and refund routes remain accessible under their ordinary permissions.
+- A protected request from an outdated session receives HTTP 428. The app requests the current version and asks for a manual retry after acceptance to avoid repeating a payment or other write. A stale decision receives HTTP 409 and refreshes the prompt. The database keeps the first decision for each subject and immutable release, including the signer, role, business if applicable, language, surface and UTC time. No previous purchases or marketing choices were changed.
+- Both frontend builds passed, along with 495 admin and 295 marketplace tests. The focused backend suite passed 35 tests with 278 assertions. Preview checks used authenticated test accounts and private rehearsal versions. They covered three concurrent submissions, stale versions, skipped summaries, a privacy-only release, separate customer and business decisions, owner approval, staff restrictions and branded site acceptance carrying over to the marketplace.
+- Chrome preview checks passed using both sign-in forms and fresh sessions after acceptance. For both customer and provider prompts the English matrix covered 390 and 1474 pixels in light and dark, and Arabic covered 320 pixels in dark and 1474 in light. Tested keyboard access, history, reading earlier versions, deferral, sign-out, a new version published while the prompt was open and first-visit location picker behavior. Final runs reported no layout overflow or page errors.
+- All test releases and linked agreements were removed. Available, processing, in-transfer and statement totals were unchanged. No general terms were published. Before a general rollout, complete the Arabic policy bodies, review both languages and publish the intended documents. No production deployment or approval is implied.
 
 ## Original investigation before Batch 1
 
