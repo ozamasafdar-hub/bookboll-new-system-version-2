@@ -11,7 +11,7 @@ import { apiFetch } from './api.js'
 export async function loadBellFeed() {
   const res = await apiFetch('/admin/notifications/feed')
   if (!res.success) return { items: [], unread: 0 }
-  return { digest:!!res.data?.digest, operations:res.data?.operations||0, items: res.data?.items || [], unread: res.data?.unread || 0 }
+  return { actionCounts:res.data?.actionCounts||{}, digest:!!res.data?.digest, operations:res.data?.operations||0, items: res.data?.items || [], unread: res.data?.unread || 0 }
 }
 
 export async function markAllRead() {

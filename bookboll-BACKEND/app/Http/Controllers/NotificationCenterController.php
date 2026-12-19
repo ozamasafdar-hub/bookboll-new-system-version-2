@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\{Business, User};
 use App\Notifications\AdminAlert;
+use App\Services\{PlatformActions,DeliveryOperations};
+use App\Models\Setting;
 use App\Services\{NotificationAudience,NotificationTeam as Team,NotificationOutbox,NotificationTemplateService};
 use App\Support\{AccessScope, BusinessSupport, Capabilities as C, ProviderNotifications};
 use Illuminate\Http\Request;
@@ -24,10 +26,11 @@ class NotificationCenterController extends Controller
         $team = $biz && Team::manages($u,C::MANAGE_TEAM);
         $prefs = $u->notification_preferences ?? [];
         $personal = [];
+        $types=PlatformActions::types($u);
+        $staffRoutes=$manage && DeliveryOperations::operator($u) ? PlatformActions::routes() : null;
+        $emails=[];
         if ($platform) {
-            if ($u->hasCapability(C::APPROVE_LISTINGS)) {
-                $personal = ['platform_approval'=>'Listing and program submissions','platform_provider'=>'Business signups'];
-            }
+            [$personal,$emails]=PlatformActions::preferences($u);
         } else {
             foreach (ProviderNotifications::EVENTS as $key=>$row) {
                 $cap = match ($row['kind']) {
@@ -37,7 +40,7 @@ class NotificationCenterController extends Controller
             }
         }
         $effective = app(NotificationAudience::class)->settings($biz);
-        $emails = [];
+
         $channels = [];
         foreach (Team::EVENTS as $event=>$key) {
             $channels[$event]=app(NotificationAudience::class)->enabled($effective,$event,'provider','email');
@@ -53,7 +56,9 @@ class NotificationCenterController extends Controller
             if ($u->email_verified_at && $u->hasCapability(C::EXPORT_PAYMENTS)) $finance['payout_pdf']='Attach a PDF summary to payout emails';
         }
         $values = ['daily_digest'=>(bool)($prefs['daily_digest']??false)];
-        foreach ($personal+$emails as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? true);
+        foreach ($personal+$emails as $k=>$label) $values[$k]=$platform
+            ? (str_starts_with($k,'email_') ? (bool)($prefs[$k]??false) : PlatformActions::wants($u,substr($k,9)))
+            : (bool)($prefs[$k] ?? true);
         foreach ($finance as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? false);
         $people = [];
         if ($team) foreach (Team::members($biz) as $person) {
@@ -69,12 +74,19 @@ class NotificationCenterController extends Controller
         $preview = config('preview.enabled') || config('preview.workspace');
         return [
             'platform'=>$platform,'operations'=>\App\Services\DeliveryOperations::operator($u),'manage'=>$manage,'team'=>$team,'readOnly'=>$support,
+            'actionTypes'=>$types,'staffRoutes'=>$staffRoutes,
             'personal'=>$personal,'emails'=>$emails,'finance'=>$finance,'preferences'=>$values,'people'=>$people,
             'routes'=>$team ? ($biz->notification_routes ?? []) : [],'channels'=>$channels,
             'history'=>$support ? [] : $history,'preview'=>(bool)$preview,
             'canTest'=>!$support && ($preview || ($u->email_verified_at && filter_var($u->email,FILTER_VALIDATE_EMAIL))),
-            'version'=>hash('sha256',json_encode([$values,$biz?->id,$team?$biz->notification_routes:null,$people,$channels])),
+            'version'=>hash('sha256',json_encode([$values,$staffRoutes,$biz?->id,$team?$biz->notification_routes:null,$people,$channels])),
         ];
+    }
+
+    public function actions(Request $r)
+    {
+        abort_unless(PlatformActions::types($r->user()),403);
+        return sendSuccess('Needs attention',PlatformActions::queue($r->user()));
     }
 
     public function show(Request $r)
@@ -85,7 +97,8 @@ class NotificationCenterController extends Controller
     public function update(Request $r)
     {
         abort_if(BusinessSupport::session(),403);
-        $r->validate(['preferences'=>'sometimes|array','preferences.*'=>'boolean','routes'=>'sometimes|array',
+        $r->validate(['staffRoutes'=>'sometimes|array:signup,venue,listing,program','staffRoutes.*'=>'boolean',
+            'preferences'=>'sometimes|array','preferences.*'=>'boolean','routes'=>'sometimes|array',
             'routes.*'=>'array:people,roles','routes.*.people'=>'sometimes|array','routes.*.roles'=>'sometimes|array',
             'routes.*.people.*'=>'integer','routes.*.roles.*'=>'string','version'=>'required|string']);
         return DB::transaction(function () use ($r) {
@@ -93,6 +106,10 @@ class NotificationCenterController extends Controller
             if ($r->has('routes')) {
                 abort_if(AccessScope::isPlatform($u) || !Team::manages($u,C::MANAGE_TEAM),403);
                 $biz = Business::lockForUpdate()->findOrFail(AccessScope::businessId($u));
+            }
+            if ($r->has('staffRoutes')) {
+                abort_unless(DeliveryOperations::operator($u),403);
+                Setting::where('key',PlatformActions::SETTING)->lockForUpdate()->first();
             }
             $data = $this->data($u);
             abort_unless(hash_equals($data['version'],$r->version),409,'Settings changed. Refresh before saving.');
@@ -108,6 +125,11 @@ class NotificationCenterController extends Controller
                     $rules[$event]=['roles'=>$roles,'people'=>$ids];
                 }
                 $biz->forceFill(['notification_routes'=>$rules])->save();
+            }
+            if ($r->has('staffRoutes')) {
+                abort_unless($data['staffRoutes']!==null,403);
+                Setting::updateOrCreate(['key'=>PlatformActions::SETTING],['type'=>'json',
+                    'value'=>json_encode(array_replace($data['staffRoutes'],array_map('boolval',$r->input('staffRoutes'))))]);
             }
             $prefs=$u->notification_preferences ?? [];
             foreach ($r->input('preferences',[]) as $key=>$value) {

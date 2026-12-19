@@ -9,7 +9,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class RequestNotices
 {
-    public const TITLES = ['team_invite'=>'Team invitation','access_changed'=>'Your access changed',
+    public const TITLES = ['staff_submission'=>'Platform review','team_invite'=>'Team invitation','access_changed'=>'Your access changed',
         'review_approved'=>'Approved','review_changes'=>'Changes requested'];
 
     public static function pending(User $user, string $type, int $id): bool
@@ -48,6 +48,7 @@ final class RequestNotices
 
     public static function resolve(object $row): ?array
     {
+        if ($row->event==='staff_submission') return PlatformActions::message($row);
         $user=User::find($row->recipient_id);
         if (!$user || $user->status!==User::ACTIVE || !ServiceNotices::valid($user->email)) return null;
         $subject=self::TITLES[$row->event];

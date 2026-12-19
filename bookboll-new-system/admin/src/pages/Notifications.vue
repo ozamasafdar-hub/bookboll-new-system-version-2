@@ -11,29 +11,32 @@ import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import { builtinSettings, deepMerge, NOTIFICATION_EVENTS as events, renderPreview, TEMPLATE_VARS } from '../lib/notificationTemplates.js'
 import { teamPreview, overrides } from '../lib/notificationCenter.js'
+import PlatformActions from '../components/PlatformActions.vue'
 import DeliveryHistory from '../components/DeliveryHistory.vue'
 import ChatNotificationSettings from '../components/ChatNotificationSettings.vue'
 
 const route=useRoute()
 const endpoint='/admin/notifications/center'
-const attention=ref(false)
+const attention=ref(false), staffRoutes=ref({})
+const staffLabels={signup:'New business signups',listing:'Listings awaiting approval',program:'Programs awaiting approval',venue:'Venues awaiting approval'}
+const staffIcons={signup:Building2,listing:ClipboardCheck,program:GraduationCap,venue:Building2}
 const tab=ref('mine'), data=ref(null), loading=ref(true), busy=ref(false), error=ref('')
 const prefs=ref({}), routes=ref({}), settings=ref({}), defaults=ref({}), saved=ref('')
 const expanded=ref(''), query=ref(''), audience=ref('client'), channel=ref('email')
 const copy=x=>JSON.parse(JSON.stringify(x))
 const icons={daily_digest:CalendarClock,payout_ready:Landmark,payout_updates:Landmark,payout_pdf:FileText,CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
-  payment_received:Receipt,member_new:GraduationCap,platform_approval:ClipboardCheck,platform_provider:Building2}
+  payment_received:Receipt,member_new:GraduationCap,...Object.fromEntries(Object.entries(staffIcons).map(([k,v])=>['platform_'+k,v]))}
 const roles={owner:'Owner',facility_admin:'Manager',provider_supervisor:'Supervisor',staff:'Staff',provider_viewer:'Viewer',provider_admin:'Admin'}
 watch(()=>route.query.tab,id=>{if(data.value && tabs.value.some(t=>t[0]===id))switchTab(id)})
 const tabs=computed(()=>[
   ['mine','My alerts',Bell],
   ...(data.value.manage ? [['messages',data.value.platform?'Defaults':'Customer messages',Mail]] : []),
   ...(data.value.team ? [['team','Team alerts',Users]] : []),
-  ...(data.value.operations ? [['operations','Operations',SlidersHorizontal]] : []),
+  ...(data.value.operations || data.value.actionTypes?.length ? [['operations','Operations',SlidersHorizontal]] : []),
   ...(!data.value.readOnly ? [['history','Delivery history',History]] : []),
 ])
 const path=computed(()=>data.value.platform?'/admin/notification-templates':'/business/notification-templates')
-const state=computed(()=>JSON.stringify([prefs.value,routes.value,settings.value]))
+const state=computed(()=>JSON.stringify([prefs.value,routes.value,settings.value,staffRoutes.value]))
 const dirty=computed(()=>!!saved.value && saved.value!==state.value)
 watch(dirty,v=>v?markDirty():clearDirty())
 const audienceName=computed(()=>audience.value==='client'?'Customers':'Team')
@@ -78,6 +81,7 @@ async function load(initial=false){
     if (!res.success) throw Error(res.message||'Could not load notification settings.')
     data.value=res.data
     prefs.value={...res.data.preferences}
+    staffRoutes.value={...res.data.staffRoutes}
     routes.value=Object.fromEntries(events.map(e=>[e.key,ruleFor(e.key)]))
     if (res.data.manage) {
       const t=await apiFetch(path.value)
@@ -96,9 +100,10 @@ async function save(){
   if(busy.value||data.value.readOnly||!dirty.value)return
   busy.value=true;error.value=''
   try{
-    const templates=tab.value==='messages'
+    const staff=tab.value==='messages'&&audience.value==='platform'
+    const templates=tab.value==='messages'&&!staff
     const changed=events.filter(e=>JSON.stringify(routes.value[e.key])!==JSON.stringify(ruleFor(e.key)))
-    const body=templates ? {templates:{events:{},...overrides(settings.value,defaults.value)}} :
+    const body=staff ? {version:data.value.version,staffRoutes:staffRoutes.value} : templates ? {templates:{events:{},...overrides(settings.value,defaults.value)}} :
       {version:data.value.version,...(tab.value==='mine'?{preferences:prefs.value}:{routes:Object.fromEntries(changed.map(e=>[e.key,routes.value[e.key]]))})}
     const res=await apiFetch(templates?path.value:endpoint,{method:'PUT',body})
     if(!res.success)throw Error(res.message||'Could not save. Try again.')
@@ -115,7 +120,7 @@ async function sample(){
   } finally {busy.value=false}
 }
 const waiting=e=>data.value.channels[e] || !['booking_reminder','booking_changed'].includes(e)
-const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.value[{email_booking_confirmation:'booking_new',email_booking_cancelled:'booking_cancelled',email_payment_receipt:'payment_received'}[k]]===false
+const muted=k=>k.startsWith('email_platform_') ? !prefs.value[k.slice(6)] : k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.value[{email_booking_confirmation:'booking_new',email_booking_cancelled:'booking_cancelled',email_payment_receipt:'payment_received'}[k]]===false
 </script>
 
 <template>
@@ -130,13 +135,14 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
     <p v-if="error" class="bad" role="alert">{{local(error)}}</p>
     <DeliveryHistory v-if="tab==='history'" :attention="attention" :preview="data.preview" :key="'history'" />
     <section v-else-if="tab==='operations'">
-      <DeliveryHistory operations :preview="data.preview" :key="'operations'" @history="key=>{switchTab('history');attention=key==='messages'}"/>
-      <ChatNotificationSettings/>
+      <PlatformActions v-if="data.actionTypes?.length"/>
+      <DeliveryHistory v-if="data.operations" operations :preview="data.preview" :key="'operations'" @history="key=>{switchTab('history');attention=key==='messages'}"/>
+      <ChatNotificationSettings v-if="data.operations"/>
     </section>
     <template v-else>
       <div class="tools">
         <label class="find"><Search/><input v-model="query" type="search" :aria-label="local('Search notifications')" :placeholder="local('Search notifications')" /></label>
-        <div class="segment" v-if="tab==='messages'"><button v-for="(label,k) in {client:'Customers',provider:'Team'}" :key="k" :aria-pressed="audience===k" @click="audience=k;channel='email'">{{local(label)}}</button></div>
+        <div class="segment" v-if="tab==='messages'"><button v-for="(label,k) in {client:'Customers',provider:'Team',...(data.staffRoutes?{platform:'Platform team'}:{})}" :key="k" :aria-pressed="audience===k" @click="dirty ? pushToast(local('Unsaved changes'),'error') : (audience=k,channel='email',expanded='',query='')">{{local(label)}}</button></div>
       </div>
       <fieldset :disabled="busy||data.readOnly" v-if="tab==='mine'">
         <section class="panel" v-for="[title,rows,icon] in groups" :key="title">
@@ -148,8 +154,28 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
             <input type="checkbox" role="switch" :aria-label="local(title)+' · '+local(label)" v-model="prefs[key]" :disabled="muted(key)">
           </label>
         </section>
+        <section v-if="data.actionTypes?.length && !query" class="panel">
+          <h2><LockKeyhole/>{{local('Always sent')}}</h2>
+          <div v-if="data.actionTypes.includes('payout')" class="line"><span class="glyph"><Landmark/></span><span>{{local('Payout requests and transfer issues')}}<small>{{local('Only authorised super admins can review payouts.')}}</small></span></div>
+          <div class="line"><span class="glyph"><CalendarClock/></span><span>{{local('Overdue reviews')}}<small>{{local('One inbox reminder per day after 48 hours.')}}</small></span></div>
+        </section>
         <p v-if="!groups.length&&query" class="empty">{{local("No matching alerts")}}</p>
-        <div v-if="!query" class="note"><LockKeyhole/><div><b>{{local("Always sent")}}</b><small>{{local("Account security and required updates for your role.")}}</small></div></div>
+        <div v-if="!query&&!data.actionTypes?.length" class="note"><LockKeyhole/><div><b>{{local("Always sent")}}</b><small>{{local("Account security and required updates for your role.")}}</small></div></div>
+      </fieldset>
+      <fieldset v-else-if="audience==='platform'" :disabled="busy||data.readOnly">
+        <p>{{local('Applications go to global reviewers. Other reviews follow staff assignments.')}}</p>
+        <section class="panel">
+          <h2><Mail/>{{local('Optional email alerts')}}</h2>
+          <p class="finance-copy">{{local('Staff can opt in with a verified email.')}}</p>
+          <template v-for="(label,key) in staffLabels" :key="key">
+            <label v-if="matches(label)" class="line pref">
+              <span class="glyph"><component :is="staffIcons[key]"/></span><span class="grow">{{local(label)}}</span>
+              <input type="checkbox" role="switch" :aria-label="local(label)" v-model="staffRoutes[key]">
+            </label>
+          </template>
+          <div v-if="!Object.values(staffLabels).some(label=>matches(label))" class="empty">{{local('No matching alerts')}}</div>
+        </section>
+        <div class="note"><LockKeyhole/><div><b>{{local('Payout requests and transfer issues')}}</b><small>{{local('Only authorised super admins can review payouts.')}}</small></div></div>
       </fieldset>
       <template v-else>
         <p v-if="tab==='team'">{{local("Choose roles or people. Each person receives alerts only for their assigned records.")}}</p>
@@ -303,7 +329,7 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 .line,.expanded{padding:14px}
 .nc .expanded{padding-top:4px}
 .nc .segment,.find{max-width:none;width:100%}
-.segment button{flex:1;justify-content:center}
+.segment button{flex:1;justify-content:center;padding-inline:4px;font-size:12px;line-height:1.3}
 .nc textarea,.nc select,.find input{font-size:16px}
 .nc header,.savebar,.panel>.line{flex-wrap:wrap}
 .savebar{bottom:6px;gap:4px}

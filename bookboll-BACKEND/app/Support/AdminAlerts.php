@@ -61,6 +61,11 @@ class AdminAlerts
     /** Send to Bookboll staff — country admins only for their own countries. */
     public static function toPlatform(string $kind, string $tone, string $title, string $sub = '', string $link = '/approvals', ?int $countryId = null): void
     {
+        if (in_array($kind,['provider','approval'],true) && str_starts_with($link,'/approvals?')) {
+            parse_str(parse_url($link,PHP_URL_QUERY),$args);
+            rescue(fn()=>\App\Services\PlatformActions::submission($args['type'],(int)$args['review']));
+            return;
+        }
         self::toUsers(self::platformStaff($countryId), $kind, $tone, $title, $sub, $link);
     }
 

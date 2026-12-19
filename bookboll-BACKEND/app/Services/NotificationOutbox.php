@@ -38,6 +38,11 @@ final class NotificationOutbox
         return $key;
     }
 
+    public function staff(string $type,int $id,string $revision,int $recipient): void
+    {
+        $this->record('staff_submission',$type,$id,$revision,'provider',$recipient,null,'email',now()->timestamp);
+    }
+
     public function service(string $event,string $source,int $id,string $revision,?int $customer,?int $business,?int $due=null): void
     {
         $this->record($event,$source,$id,$revision,'client',$customer,$business,'email',$due ?? now()->timestamp);

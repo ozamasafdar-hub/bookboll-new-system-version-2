@@ -138,6 +138,19 @@ async function showEntryPayout(id){
     } catch (e) { error.value = e.message }
   }
 }
+// Only open the authorised request after the matching wallet is loaded.
+watch(()=>[route.query.reviewPayout,route.query.business,route.query.wallet,detail.value],async ([id,bid,wid,loaded])=>{
+  if(!loaded || !admin.value || !/^\d+$/.test(String(id)) || bid!==businessId.value || wid!==walletId.value)return
+  await router.replace({query:{...route.query,reviewPayout:undefined}})
+  try{
+    const matches=p=>String(p.id)===id
+    const found=loaded.payouts?.some(matches) ||
+      (await call('/admin/business-wallets/'+wid+'/entries',{query:{payout_id:id}})).payouts.some(matches)
+    if(bid!==businessId.value||wid!==walletId.value)return
+    if(found)await openReview({id})
+    else error.value='This payout is unavailable in this wallet.'
+  }catch(e){error.value=e.message}
+})
 // An inbox or email link must open only its own business, wallet and request.
 watch(()=>[route.query.report,route.query.business,route.query.wallet,businessId.value,walletId.value,detail.value],async ([id,bid,wid,b,w,loaded],old,onCleanup)=>{
   if(!loaded || !/^\d+$/.test(String(id)) || bid!==b || wid!==w)return

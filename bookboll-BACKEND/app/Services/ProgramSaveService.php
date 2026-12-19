@@ -270,7 +270,7 @@ class ProgramSaveService
                     ($existing ? 'Programme resubmitted for review — ' : 'New programme awaiting review — ')
                         .($program?->name ?: 'Untitled'),
                     $venue?->name ?: '',
-                    '/approvals',
+                    '/approvals?type=program&review='.$program->id,
                     $venue?->country_id ? (int) $venue->country_id : null,
                 );
             } catch (\Throwable $e) {

@@ -49,6 +49,8 @@ class ApprovalsDashboardService
                     'business_name'=>$review->business_name ?: 'Bookboll','created_at'=>$review->created_at,'status'=>'pending',
                     'review_url'=>'/payments?payment='.$review->payment_id,'readiness'=>[$review->reason]];
             }
+        }
+        if (PayoutNotifications::approver($request->user())) {
             foreach (\App\Models\BusinessWalletPayout::with(['wallet.business','wiseTransfer'])->where('status','pending')->get() as $payout) {
                 $transfer = $payout->wiseTransfer;
                 $items[] = ['id'=>(string)$payout->id, '_type'=>'payout', 'name'=>'Payout · '.$payout->period_label,

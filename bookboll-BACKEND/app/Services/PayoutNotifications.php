@@ -148,7 +148,10 @@ final class PayoutNotifications
         }
         if (in_array($event,['payout_requested','payout_review','payout_bounced','payout_check','payout_returned','payout_mismatch'],true)) {
             foreach (User::role('super_admin')->get() as $user) {
-                if (self::approver($user)) self::bell($user,$key,'Review payout #'.$p->id,$body,$link.'&payouts=1',true,null);
+                if (!self::approver($user)) continue;
+                $target=in_array($event,['payout_returned','payout_mismatch'],true) ? $link.'&payouts=1'
+                    : '/payment-setup?payouts=1&business='.$w->business_id.'&wallet='.$w->id.'&reviewPayout='.$p->id;
+                self::bell($user,$key,'Review payout #'.$p->id,$body,$target,true,null);
             }
         }
     }

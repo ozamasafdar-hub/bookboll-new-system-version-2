@@ -41,12 +41,19 @@ class NotificationFeedService
         });
         $payments=Payment::whereIn('id',$ids->pluck(1))->pluck('booking_id','id');
         $bookings=Booking::whereIn('id',$ids->pluck(0)->merge($payments->values()))->get()->keyBy('id');
-        $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments) {
+        $types=PlatformActions::types($user);
+        $actions=$types ? PlatformActions::queue($user) : ['counts'=>[],'items'=>[]];
+        $links=array_column($actions['items'],'to');
+        $due=in_array(true,array_column($actions['items'],'overdue'),true);
+        $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments,$links,$due) {
             $kind=$n->data['kind'] ?? '';
             $link=$n->data['link']??'';
+            if (isset($n->data['staff_due'])) return $due && $n->data['staff_due']===now('UTC')->toDateString();
+            if ($link==='/approvals' && $kind==='approval') return false;
             if (str_starts_with($link,'/approvals?')) {
                 parse_str(parse_url($link,PHP_URL_QUERY)??'',$args);
-                if (isset($args['review'])) return RequestNotices::pending($user,(string)($args['type']??''),(int)$args['review']);
+                if (isset($args['review'])) return in_array($link,$links,true) && (!isset($n->data['staff_revision']) ||
+                    PlatformActions::allowed($user,(string)($args['type']??''),(int)$args['review'],$n->data['staff_revision']));
             }
             $cap=match($kind) {
                 'wallet'=>C::VIEW_WALLET,'payment'=>C::VIEW_PAYMENTS,'booking'=>C::VIEW_BOOKINGS,
@@ -61,7 +68,7 @@ class NotificationFeedService
             if (array_key_exists('payout_business',$n->data)) {
                 $business=$n->data['payout_business'];
                 return $business ? PayoutNotifications::provider($user) && (int)AccessScope::businessId($user)===(int)$business
-                    : PayoutNotifications::approver($user);
+                    : PayoutNotifications::approver($user) && (!str_contains($link,'reviewPayout=') || in_array($link,$links,true));
             }
             [$booking,$payment]=$ids[$i];
             if (!$booking && !$payment) return !$restricted || !in_array($kind,['payment','booking','member'],true);
@@ -70,6 +77,7 @@ class NotificationFeedService
                 (!($pins=AccessScope::pinnedProgramIds($user)) || in_array((int)$b->program_id,$pins,true));
         });
         return sendSuccess('Notifications', [
+            'actionCounts'=>$actions['counts'],
             'digest'=>(bool)($user->notification_preferences['daily_digest']??false),
             'operations'=>DeliveryOperations::operator($user) ? DB::table(NotificationOutbox::TABLE)
                 ->whereIn('state',DeliveryOperations::ATTENTION)->count() : 0,

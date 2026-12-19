@@ -22,6 +22,11 @@ const route = useRoute()
 const { currentUser, activeUserId } = useCurrentUser()
 const uid = computed(() => activeUserId.value || currentUser.value?.id || '')
 
+import PlatformActions from './PlatformActions.vue'
+const actionCounts=ref({})
+function updateCounts(event){ actionCounts.value=event.detail }
+onMounted(()=>window.addEventListener('bb-review-counts',updateCounts))
+onUnmounted(()=>window.removeEventListener('bb-review-counts',updateCounts))
 const open = ref(false)
 const items = ref([])
 const filter = ref('all')
@@ -44,6 +49,7 @@ async function refresh() {
   busy = true
   try {
     const feed = await loadBellFeed()
+    actionCounts.value = feed.actionCounts||{}
     digest.value = feed.digest
     operations.value = feed.operations
     items.value = feed.items
@@ -137,13 +143,14 @@ function ago(ts) {
         <button v-if="unread && !support" class="ab-clear" @click="markAllSeen">{{local("Mark all read")}}</button>
       </div>
 
+      <PlatformActions v-if="!support && Object.keys(actionCounts).length" compact :counts="actionCounts" @close="open=false"/>
       <div class="ab-tabs" :aria-label="local('Inbox filters')">
         <button v-for="(label,k) in {all:'All',unread:'Unread',action:'Action needed'}" :key="k" :aria-pressed="filter===k" @click="filter=k">{{local(label)}}</button>
       </div>
       <router-link v-if="operations" class="ab-settings" to="/notifications?tab=operations" @click="open=false"><AlertTriangle :size="16"/>{{local('Delivery issues')}} ({{operations}})</router-link>
       <div v-if="!visible.length" class="ab-empty">
         <Inbox :size="26" />
-        <span>{{local("You're all caught up")}}</span>
+        <span>{{local("No new messages")}}</span>
         <small>{{local("Bookings, members, approvals and payout updates show up here.")}}</small>
       </div>
 

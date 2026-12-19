@@ -704,6 +704,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
 
         Route::prefix('notifications')->controller(\App\Http\Controllers\NotificationCenterController::class)->group(function () {
             Route::get('center','show');
+            Route::get('actions','actions');
             $operations=\App\Http\Controllers\DeliveryOperationsController::class;
             Route::get('deliveries',[$operations,'history']);
             Route::post('deliveries/{id}',[$operations,'action'])->whereNumber('id')->middleware('throttle:10,1');

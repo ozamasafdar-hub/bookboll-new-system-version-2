@@ -27,7 +27,10 @@ class DeliverNotifications extends Command
             $outbox->attempt((int)$retry);
             return self::SUCCESS;
         }
-        if (now()->minute % 15 === 0) \App\Services\ServiceNotices::scan();
+        if (now()->minute % 15 === 0) {
+            rescue(fn()=>\App\Services\PlatformActions::remind());
+            \App\Services\ServiceNotices::scan();
+        }
         $outbox->run(max(1,min(500,(int)$this->option('limit'))));
         return self::SUCCESS;
     }

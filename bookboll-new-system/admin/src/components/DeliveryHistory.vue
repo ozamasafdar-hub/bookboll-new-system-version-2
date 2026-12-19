@@ -27,10 +27,8 @@ const issues=computed(()=>[
   ['messages',tr('Delivery issues','مشاكل الإرسال'),'history'],
   ['preparation',tr('Receipt or refund preparation failed','تعذّر تجهيز الإيصال أو الاسترداد'),'/payments'],
   ['overdue',tr('Over 15 minutes behind schedule','تأخير أكثر من 15 دقيقة'),'history'],
-  ['payouts',tr('Transfers to review','حوالات للمراجعة'),'/payment-setup?payouts=1'],
   ['refunds',tr('Card returns to check','استردادات تحتاج للتحقق'),'/customer-wallets'],
   ['pool',tr('Credit reconciliation','مطابقة أرصدة العملاء'),'/customer-wallets'],
-  ['approvals',tr('Reviews waiting over 48 hours','مراجعات تجاوزت 48 ساعة'),'/approvals']
 ].filter(([key])=>data.value.issues[key]!==0))
 const state=row=>row.paused?'paused':row.state==='pending' && row.due*1000<=Date.now()?'waiting':row.state
 const tone=row=>['failed','bounced','uncertain'].includes(row.state)?'issue':row.state==='delivered'?'good':''
