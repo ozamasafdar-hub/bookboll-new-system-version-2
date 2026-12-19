@@ -70,13 +70,13 @@ final class RefundNotifications
             'refund_credit','refund_recovered'=>'This credit stays in My Wallet for future purchases.',
             'refund_requested'=>'We’re processing your refund to the original card.',
             'refund_sent'=>'Your bank may take a few days to show the refund.',
-            'refund_failed','refund_reversed'=>'Check your options in My Wallet. No second refund is needed.',
+            'refund_failed','refund_reversed'=>'Your refund is still reserved. Review your options in My Wallet.',
             'refund_split'=>'See the amount returned to each destination below.',
             default=>'We’re checking the status. You don’t need to submit another request.',
         };
         $totals=$withTotals ? ReceiptRefundEvidence::summary($payments) : null;
         return ['id'=>$id,'event'=>$event,'title'=>self::TITLES[$event],'message'=>$message,
-            'amount_minor'=>$d['amount_minor'],'currency'=>$r->currency,'attempt'=>$attempt,'since'=>$since,
+            'payment_ids'=>$ids->all(),'amount_minor'=>$d['amount_minor'],'currency'=>$r->currency,'attempt'=>$attempt,'since'=>$since,
             'totals'=>$totals,'partial'=>(bool)$r->portion,'action'=>in_array($event,['refund_choice','refund_failed','refund_reversed'],true)];
     }
 
@@ -113,9 +113,13 @@ final class RefundNotifications
         if (in_array($event,['refund_check','refund_delayed','refund_failed','refund_reversed'],true)) {
             self::alert($id,$event.'-'.$info['attempt'],self::TITLES[$event].'. Check the delivery status.');
         }
-        $version = in_array($event,['refund_failed','refund_reversed','refund_sent','refund_delayed','refund_check'],true)
+        $out->service($event,'refund_update',$id,self::version($info),$payer->id,null);
+    }
+
+    private static function version(array $info): string
+    {
+        return in_array($info['event'],['refund_failed','refund_reversed','refund_sent','refund_delayed','refund_check'],true)
             ? (string)$info['attempt'] : '1';
-        $out->service($event,'refund_update',$id,$version,$payer->id,null);
     }
 
     private static function restored(User $payer,int $id): ?array
@@ -135,9 +139,10 @@ final class RefundNotifications
         $u=User::find($row->recipient_id);
         if (!$u || $u->status!==User::ACTIVE || !ServiceNotices::valid($u->email)) return null;
         $info=$row->source==='credit_return' ? self::restored($u,$row->source_id) : self::detail($u,$row->source_id);
-        if (!$info || $row->event!==$info['event'] || ($row->revision!=='1' && (int)$row->revision!==$info['attempt'])) return null;
+        if (!$info || $row->event!==$info['event'] || $row->revision!==self::version($info)) return null;
         $amount=self::money($info['amount_minor'],$info['currency']);
         $lines=[$info['title'].' · '.$amount,$info['message']];
+        if (!empty($info['payment_ids'])) $lines[]='Payment · '.implode(', ',array_map(fn($id)=>sprintf('PAY-%06d',$id),$info['payment_ids']));
         $url=rtrim(config('app.frontend_url'),'/').'/my-credit-wallet';
         if (isset($info['id'])) {
             $url.='?refund='.$info['id'];
@@ -176,16 +181,24 @@ final class RefundNotifications
     private static function provider(PaymentRefund $r): void
     {
         $entries=BusinessWalletEntry::whereIn('payment_id',$r->payment_ids??[])
-            ->where('metadata->refund_id',$r->id)->with('wallet.business')->get();
+            ->where(fn($q)=>$q->where('metadata->refund_id',$r->id)
+                ->orWhere('event_key','like','settlement-refund:'.$r->id.':%'))
+            ->with('wallet.business')->get();
         foreach ($entries->groupBy('wallet_id') as $rows) {
             $w=$rows->first()->wallet;
-            $net=(int)$rows->sum('amount_minor');
-            if (!$w?->business || !$net) continue;
-            $body='Wallet change · '.self::money($net,$w->currency);
+            if (!$w?->business) continue;
+            // Full refunds can also move processing costs between the parties.
+            // Use this business’s recorded allocation, including those fee changes.
+            $funding=collect($r->credit_context['rows']??[])->where('business_id',$w->business_id);
+            $net=$w->currency==='AUD' && $funding->isNotEmpty() && $funding->every(fn($row)=>isset($row['provider_debit_minor']))
+                ? -(int)$funding->sum('provider_debit_minor') : (int)$rows->sum('amount_minor');
+            if (!$net) continue;
+            $entry=$rows->firstWhere('type','refund') ?? $rows->first();
+            $body='Wallet change · '.self::money($net,$w->currency).' · Entry #'.$entry->id;
             foreach (NotificationTeam::members($w->business) as $u) {
                 if (!PayoutNotifications::provider($u)) continue;
                 self::bell($u,'provider-'.$r->id.'-'.$w->id,'Customer refund',$body,
-                    '/payment-setup?business='.$w->business_id.'&wallet='.$w->id,$w->business_id);
+                    '/payment-setup?business='.$w->business_id.'&wallet='.$w->id.'&entry='.$entry->id,$w->business_id);
             }
         }
     }
@@ -216,7 +229,7 @@ final class RefundNotifications
 
     private static function bell(User $u,string $key,string $title,string $body,string $link,?int $business): void
     {
-        $data=(new AdminAlert($business?'wallet':'payment',$business?'info':'warn',$title,$body,$link))->toArray($u);
+        $data=(new AdminAlert($business?'wallet':'payment',$business?'ok':'warn',$title,$body,$link))->toArray($u);
         $data+=['refund_business'=>$business,'action'=>!$business];
         DB::table('notifications')->insertOrIgnore([
             'id'=>(string)Uuid::uuid5(Uuid::NAMESPACE_URL,'bookboll/refund/'.$key.'/'.$u->id),

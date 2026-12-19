@@ -1568,13 +1568,17 @@ it('keeps only the commission portion paid by the provider across mixed refund f
 it('rechecks the payer and suppresses a stale choice while delivering one wallet outcome',function(){
     $this->customer->update(['email'=>'wallet-test@example.com']);
     $lot=prepareCardDelivery($this,false);
-    config(['preview.enabled'=>true]);
     $id=$lot->refund_id;
     $out=app(\App\Services\NotificationOutbox::class);
     $rows=fn($event)=>\Illuminate\Support\Facades\DB::table($out::TABLE)
         ->where('source','refund_update')->where('source_id',$id)->where('event',$event);
     \App\Services\RefundNotifications::prepare($id,'initial');
     \App\Services\RefundNotifications::prepare($id,'initial');
+    $provider=$this->actingAs($this->owner)->getJson('/api/admin/notifications/feed')->assertOk()->json('data.items');
+    $effect=collect($provider)->where('title','Customer refund')->sole();
+    expect($effect['sub'])->toContain('AUD','Entry #')->not->toContain('QAR')
+        ->and($effect['to'])->toContain('entry=')->and($effect['action'])->toBeFalse();
+    config(['preview.enabled'=>true]);
     $prompt=$rows('refund_choice')->sole();
     $message=\App\Services\RefundNotifications::resolve($prompt);
     expect($message['body'])->toContain('/my-credit-wallet?refund='.$id,'QAR 100.00')

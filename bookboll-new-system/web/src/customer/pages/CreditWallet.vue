@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Wallet, RefreshCw, ChevronDown, ChevronRight, Clock3, LockKeyhole, ReceiptText,
   CalendarCheck, Ticket, Dumbbell, CircleHelp, CircleAlert, ArrowUpRight,
@@ -109,6 +109,22 @@ async function load() {
   finally { if (current === request) loading.value = false }
 }
 const retrying = ref(null), retryError = ref(null)
+const recovery = computed(() => update.value?.action && entries.value.find(entry =>
+  entry.refund_id === update.value.id && entry.recovery_id))
+async function showRecovery() {
+  const entry = recovery.value
+  if (!entry) return
+  currency.value = entry.currency
+  filter.value = 'all'
+  await nextTick()
+  limit.value = Math.max(limit.value, rows.value.findIndex(row => row.id === entry.id) + 1)
+  await nextTick()
+  const panel = document.getElementById('wallet-entry-' + entry.id)
+  if (!panel) return
+  panel.open = true
+  panel.querySelector('summary')?.focus({ preventScroll:true })
+  panel.scrollIntoView({ block:'center' })
+}
 async function recoverCredit(entry) {
   if (retrying.value || !entry.recovery_id) return
   retrying.value = entry.id
@@ -122,6 +138,7 @@ async function recoverCredit(entry) {
     retryError.value = entry.id
   } finally {
     await load()
+    loadNotifications(customer.value?.id)
     retrying.value = null
   }
 }
@@ -166,7 +183,11 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
           <h2>{{ update.title }}</h2>
           <strong>{{ walletMoney(update.amount_minor, update.currency) }}</strong>
         </header>
+        <small v-if="update.payment_ids?.length">{{ update.payment_ids.map(paymentRef).join(' · ') }}</small>
         <p>{{ update.message }}</p>
+        <button v-if="recovery" class="personal-button primary" :disabled="loading" @click="showRecovery">
+          Review refund options <ChevronRight :size="16"/>
+        </button>
         <dl v-if="totals.length" aria-label="All refunds for this payment">
           <div v-for="[label,amount] in totals" :key="label"><dt>{{ label }}</dt><dd>{{ amount }}</dd></div>
         </dl>
@@ -224,7 +245,7 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
             <p v-if="filter === 'all'">You’ll see refunds, host earnings and how you spend your credit here.</p>
             <button v-else class="personal-button" @click="filter='all'">Show all activity</button>
           </div>
-          <details v-for="entry in visible" :key="entry.id" class="entry">
+          <details v-for="entry in visible" :key="entry.id" :id="'wallet-entry-' + entry.id" class="entry">
             <summary>
               <span class="origin" :class="{host:isHost(entry)}"><component :is="isHost(entry) ? Trophy : RotateCcw" :size="19"/></span>
               <span class="identity">
@@ -302,10 +323,11 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 .refund-update header .attention { color:var(--warning-ink) }
 .refund-update h2 { font-size:16px; margin:0; flex:1 1 145px; color:var(--text) }
 .refund-update p,.refund-update small,.refund-update dt { color:var(--text-muted); font-size:13px }
-.refund-update p { margin:6px 0 0 }
-.refund-update dl { display:flex; flex-wrap:wrap; gap:10px 16px; border-top:1px solid var(--border); margin:12px 0 0; padding-top:12px }
+.refund-update button { margin-top:10px }
+.mw .refund-update p { margin:6px 0 0 }
+.mw .refund-update dl { display:flex; flex-wrap:wrap; gap:10px 16px; border-top:1px solid var(--border); margin:12px 0 0; padding-top:12px }
 .refund-update dl div { flex:1 1 150px; min-width:0 }
-.refund-update dd { margin:2px 0 0; font-weight:700 }
+.mw .refund-update dd { margin:2px 0 0; font-weight:700; text-align:start }
 .refund-update small { display:block; margin-top:8px }
 @media(max-width:600px){.refund-update dl div { flex-basis:100%; display:flex; justify-content:space-between; align-items:baseline; gap:10px }}
 .wallet-rewards { display:flex; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--border); border-radius:14px; background:color-mix(in srgb,#f59e0b 8%,transparent); color:inherit; font-weight:700; margin-bottom:14px; }

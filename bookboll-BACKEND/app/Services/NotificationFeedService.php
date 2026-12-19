@@ -74,7 +74,8 @@ class NotificationFeedService
                 'to'    => $n->data['link'] ?? '/admin',
                 'ts'    => optional($n->created_at)?->toIso8601String(),
                 'read'  => (bool) $n->read_at,
-                'action'=> ($n->data['tone'] ?? '')==='warn' || (($n->data['tone'] ?? '')==='info' &&
+                'action'=> array_key_exists('refund_business',$n->data) ? !$n->data['refund_business']
+                    : ($n->data['tone'] ?? '')==='warn' || (($n->data['tone'] ?? '')==='info' &&
                     in_array($n->data['kind'] ?? '',['approval','provider','wallet'],true)),
             ])->values(),
             'unread' => $rows->whereNull('read_at')->count(),
